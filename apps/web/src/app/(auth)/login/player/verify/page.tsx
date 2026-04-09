@@ -8,6 +8,7 @@ import { verifyOtp } from '../../../auth-actions'
 function VerifyContent() {
   const searchParams = useSearchParams()
   const phone = searchParams.get('phone') || ''
+  const flow = searchParams.get('flow') || 'login'
   const [state, formAction, isPending] = useActionState(verifyOtp, null)
 
   return (
@@ -52,6 +53,7 @@ function VerifyContent() {
 
           <form action={formAction} className="space-y-10">
             <input type="hidden" name="phone" value={phone} />
+            <input type="hidden" name="flow" value={flow} />
             
             <div className="group relative">
               <input
