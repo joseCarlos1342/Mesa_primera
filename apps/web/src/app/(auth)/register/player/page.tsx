@@ -3,6 +3,7 @@
 import { useActionState, useState } from 'react'
 import { registerPlayer } from '../../auth-actions'
 import { AvatarSelector } from '@/components/auth/avatar-selector'
+import { GoogleSignInButton } from '@/components/auth/google-sign-in-button'
 import Link from 'next/link'
 import { UserPlus } from 'lucide-react'
 import { fullNameSchema, nicknameSchema, phoneSchema } from '@/lib/validations'
@@ -209,6 +210,16 @@ export default function PlayerRegisterPage() {
               <div className="absolute inset-0 bg-white/20 translate-x-[-105%] skew-x-[-20deg] group-hover:translate-x-[155%] transition-transform duration-1000 ease-in-out" />
             </button>
           </form>
+
+          {/* Divider */}
+          <div className="flex items-center gap-4 my-8">
+            <div className="flex-1 h-px bg-white/10" />
+            <span className="text-xs font-black text-white/30 uppercase tracking-widest">o</span>
+            <div className="flex-1 h-px bg-white/10" />
+          </div>
+
+          {/* Google Sign-in */}
+          <GoogleSignInButton label="Registrarme con Google" />
 
           <footer className="mt-10 pt-10 border-t-2 border-white/5 text-center">
             <p className="text-sm text-text-secondary">
