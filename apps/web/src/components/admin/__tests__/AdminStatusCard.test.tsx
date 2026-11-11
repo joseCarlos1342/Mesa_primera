@@ -17,22 +17,22 @@ describe('AdminStatusCard', () => {
 
     const trigger = screen.getByRole('button', { name: /ver detalle de bóveda/i })
 
-    expect(screen.queryByTestId('admin-status-card-mobile-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('admin-status-card-panel')).not.toBeInTheDocument()
 
     fireEvent.click(trigger)
 
-    const panel = screen.getByTestId('admin-status-card-mobile-panel')
+    const panel = screen.getByTestId('admin-status-card-panel')
 
     expect(within(panel).getByText(/detalle extendido de la bóveda/i)).toBeInTheDocument()
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
 
     fireEvent.click(trigger)
 
-    expect(screen.queryByTestId('admin-status-card-mobile-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('admin-status-card-panel')).not.toBeInTheDocument()
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('renders the mobile detail panel inside the card flow instead of using absolute positioning', () => {
+  it('muestra el detalle en línea en todos los tamaños, sin posicionamiento absoluto', () => {
     render(
       <AdminStatusCard
         label="Libro Mayor"
@@ -46,10 +46,10 @@ describe('AdminStatusCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /ver detalle de libro mayor/i }))
 
-    const mobilePanel = screen.getByTestId('admin-status-card-mobile-panel')
+    const panel = screen.getByTestId('admin-status-card-panel')
 
-    expect(mobilePanel.className).toContain('sm:hidden')
-    expect(mobilePanel.className).not.toContain('absolute')
+    expect(panel.className).not.toMatch(/hidden|absolute/)
+    expect(screen.getByText('CRÍTICO').className).toContain('text-adm-danger')
   })
 
   it('renders without detail when not provided', () => {

@@ -1,11 +1,33 @@
 'use client'
 
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
 import { AlertCircle, Check, CheckCircle2, Loader2, type LucideIcon } from 'lucide-react'
-import { DocumentBackground } from './DocumentBackground'
 
-/* Auth del admin: tokens de DESIGN-admin.md (gris azulado, indigo funcional, Source Sans 3).
-   Ningún dorado, paño ni carta del mundo player. */
+/* Auth del admin: tokens adm-* de DESIGN-admin.md. Sigue el modo claro/oscuro del
+   dispositivo (data-theme="system"). Ningún dorado, paño ni carta del mundo player. */
+
+/** Pinta html/body con el fondo del tema activo para que el rebote del scroll no muestre otro color. */
+function useCanvasBackground(ref: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const { documentElement: html, body } = document
+    const previous = [html.style.backgroundColor, body.style.backgroundColor] as const
+    const paint = () => {
+      const color = getComputedStyle(node).backgroundColor
+      html.style.backgroundColor = color
+      body.style.backgroundColor = color
+    }
+    paint()
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)')
+    media?.addEventListener?.('change', paint)
+    return () => {
+      media?.removeEventListener?.('change', paint)
+      html.style.backgroundColor = previous[0]
+      body.style.backgroundColor = previous[1]
+    }
+  }, [ref])
+}
 
 interface AdminAuthShellProps {
   readonly icon: LucideIcon
@@ -15,24 +37,27 @@ interface AdminAuthShellProps {
 }
 
 export function AdminAuthShell({ icon: Icon, title, description, children }: AdminAuthShellProps) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  useCanvasBackground(rootRef)
   return (
-    <div className="admin-layout flex min-h-dvh flex-col bg-gray-900 font-sans text-white selection:bg-indigo-500/40">
-      <DocumentBackground color="#111827" />
-      <header className="flex h-14 items-center border-b border-white/10 bg-gray-900/80 px-4 backdrop-blur-sm sm:px-6">
-        <p className="text-lg font-bold tracking-tight text-white">
-          Mesa Primera <span className="font-semibold text-slate-400">· Admin</span>
+    <div ref={rootRef} data-theme="system" className="admin-layout flex min-h-dvh flex-col font-sans">
+      <header className="flex h-14 items-center border-b border-adm-line px-4 sm:px-6">
+        <p className="flex items-center gap-2 text-[14px] font-semibold text-adm-fg">
+          <span aria-hidden className="flex size-6 items-center justify-center rounded-[6px] bg-adm-inverse font-mono text-[11px] text-adm-inverse-fg">4A</span>
+          Mesa Primera
+          <span className="rounded-full border border-adm-line-strong px-1.5 py-px text-[11px] font-medium text-adm-fg-muted">Admin</span>
         </p>
       </header>
 
       <main className="flex flex-1 items-start justify-center px-4 py-10 sm:items-center sm:px-6 sm:py-16">
-        <div className="w-full max-w-md rounded-[2rem] border border-white/10 bg-gray-950/40 p-6 shadow-2xl sm:p-8">
-          <div className="mb-8 flex items-start gap-4">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/20">
-              <Icon className="h-6 w-6 text-indigo-300" aria-hidden="true" />
+        <div className="w-full max-w-[400px] rounded-xl border border-adm-line bg-adm-surface p-6 sm:p-8">
+          <div className="mb-6 flex flex-col items-start gap-4">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-adm-line-strong">
+              <Icon className="size-5 text-adm-fg" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h1 className="text-[1.75rem] font-extrabold leading-tight tracking-[-0.02em] text-white">{title}</h1>
-              {description && <div className="mt-2 text-sm leading-6 text-slate-300">{description}</div>}
+              <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-adm-fg">{title}</h1>
+              {description && <div className="mt-1.5 text-sm leading-relaxed text-adm-fg-muted">{description}</div>}
             </div>
           </div>
           {children}
@@ -46,11 +71,11 @@ export function AdminAuthShell({ icon: Icon, title, description, children }: Adm
 
 export function adminInputClass(error?: string | null, valid?: boolean): string {
   const tone = error
-    ? 'border-red-400/70 focus:border-red-400 focus:ring-red-400/30'
+    ? 'border-adm-danger focus:border-adm-danger focus:ring-adm-danger/25'
     : valid
-      ? 'border-emerald-400/60 focus:border-emerald-400 focus:ring-emerald-400/30'
-      : 'border-white/10 hover:border-white/20 focus:border-indigo-500 focus:ring-indigo-500/30'
-  return `h-12 w-full min-w-0 rounded-xl border bg-gray-800 px-4 text-sm text-white caret-indigo-400 placeholder:text-slate-500 outline-none transition-colors focus:bg-gray-700 focus:ring-2 sm:text-base ${tone}`
+      ? 'border-adm-success/70 focus:border-adm-success focus:ring-adm-success/25'
+      : 'border-adm-line-strong hover:border-adm-fg-subtle focus:border-adm-accent focus:ring-adm-accent/25'
+  return `h-11 w-full min-w-0 rounded-[6px] border bg-adm-surface px-3 text-base text-adm-fg placeholder:text-adm-fg-subtle outline-none transition-colors focus:ring-2 sm:text-sm ${tone}`
 }
 
 interface AdminFieldProps extends InputHTMLAttributes<HTMLInputElement> {
@@ -65,7 +90,7 @@ export function AdminField({ label, error, valid = false, id, className = '', ..
   const errorId = `${inputId}-error`
   return (
     <div className="space-y-2">
-      <label htmlFor={inputId} className="block text-xs font-bold uppercase tracking-[0.1em] text-slate-400">
+      <label htmlFor={inputId} className="block text-[13px] font-medium text-adm-fg">
         {label}
       </label>
       <div className="relative">
@@ -79,13 +104,13 @@ export function AdminField({ label, error, valid = false, id, className = '', ..
         {valid && !error && (
           <Check
             data-testid="field-valid"
-            className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-400"
+            className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-adm-success"
             aria-hidden="true"
           />
         )}
       </div>
       {error && (
-        <p id={errorId} role="alert" className="text-sm font-semibold text-red-300">
+        <p id={errorId} role="alert" className="text-[13px] text-adm-danger">
           {error}
         </p>
       )}
@@ -111,14 +136,14 @@ export function AdminButton({
 }: AdminButtonProps) {
   const look =
     variant === 'primary'
-      ? 'bg-indigo-500 text-white hover:bg-indigo-400 active:bg-indigo-700'
-      : 'border border-white/10 bg-transparent text-slate-300 hover:bg-gray-700 hover:text-white'
+      ? 'bg-adm-inverse text-adm-inverse-fg hover:bg-adm-inverse/85'
+      : 'border border-adm-line-strong bg-adm-surface text-adm-fg hover:bg-adm-hover'
   return (
     <button
       type={type}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
-      className={`inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 disabled:cursor-not-allowed disabled:opacity-50 ${look} ${className}`}
+      className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-[6px] px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${look} ${className}`}
       {...props}
     >
       {pending && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
@@ -135,16 +160,16 @@ export function AdminAlert({ tone = 'error', children }: { readonly tone?: 'erro
   return (
     <div
       role={isError ? 'alert' : 'status'}
-      className={`mb-6 flex items-start gap-3 rounded-xl border px-4 py-3 text-sm ${
-        isError ? 'border-red-400/30 bg-red-400/10 text-red-200' : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
+      className={`mb-6 flex items-start gap-3 rounded-[6px] border px-3 py-2.5 text-[13px] text-adm-fg ${
+        isError ? 'border-adm-danger/30 bg-adm-danger/10' : 'border-adm-success/30 bg-adm-success/10'
       }`}
     >
-      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${isError ? 'text-red-400' : 'text-emerald-400'}`} aria-hidden="true" />
+      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${isError ? 'text-adm-danger' : 'text-adm-success'}`} aria-hidden="true" />
       <div className="min-w-0 [overflow-wrap:anywhere]">{children}</div>
     </div>
   )
 }
 
-/** Enlace de texto indigo del auth admin. */
+/** Enlace de texto del auth admin. */
 export const adminTextLink =
-  'rounded-sm font-semibold text-indigo-300 underline decoration-indigo-400/40 underline-offset-4 transition-colors hover:text-indigo-200 hover:decoration-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400'
+  'rounded-sm font-medium text-adm-accent underline decoration-adm-accent/40 underline-offset-4 transition-colors hover:decoration-adm-accent'

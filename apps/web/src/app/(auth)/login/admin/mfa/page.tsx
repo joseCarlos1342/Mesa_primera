@@ -60,7 +60,7 @@ export default function AdminMFAPage() {
         {error && <AdminAlert>{error}</AdminAlert>}
 
         <div className="space-y-2">
-          <label htmlFor="admin-totp" className="block text-xs font-bold uppercase tracking-[0.1em] text-slate-400">
+          <label htmlFor="admin-totp" className="block text-[13px] font-medium text-adm-fg">
             Código de la app
           </label>
           <input
@@ -73,7 +73,7 @@ export default function AdminMFAPage() {
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
             placeholder="000000"
             required
-            className={`${adminInputClass()} h-14 text-center font-mono text-2xl tabular-nums tracking-[0.5em] sm:text-2xl`}
+            className={`${adminInputClass()} h-14 text-center font-mono text-2xl tabular-nums tracking-[0.4em] sm:text-2xl`}
           />
         </div>
 
@@ -82,11 +82,11 @@ export default function AdminMFAPage() {
         </AdminButton>
       </form>
 
-      <section aria-labelledby="admin-recovery-title" className="mt-8 border-t border-white/10 pt-6">
-        <h2 id="admin-recovery-title" className="text-base font-bold text-white">
+      <section aria-labelledby="admin-recovery-title" className="mt-8 border-t border-adm-line pt-6">
+        <h2 id="admin-recovery-title" className="text-[15px] font-semibold text-adm-fg">
           ¿Perdiste tu app autenticadora?
         </h2>
-        <p className="mt-1 text-sm leading-6 text-slate-400">
+        <p className="mt-1 text-sm leading-6 text-adm-fg-muted">
           Usa uno de tus recovery codes para invalidar el factor actual y volver a configurarlo.
         </p>
 

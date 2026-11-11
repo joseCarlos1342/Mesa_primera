@@ -1,113 +1,145 @@
-/* Generated from DESIGN-admin.md — Mesa Primera Admin Theme */
-/* Tailwind v4 @theme block */
+/* Mesa Primera — Admin Theme (fuente de verdad: DESIGN-admin.md) */
+/*
+ * Se importa desde globals.css para que Tailwind genere las utilidades
+ * (`bg-adm-surface`, `text-adm-fg-muted`, `border-adm-line`...).
+ * El prefijo `adm-` evita choques con los tokens del player.
+ * Los valores viven en variables `--adm-*` que solo existen dentro de
+ * `.admin-layout`, con tema claro, oscuro o del sistema vía `data-theme`.
+ */
 
 @theme inline {
-  /* Colors */
-  --color-background: #111827;
-  --color-surface: #1f2937;
-  --color-surface-elevated: #374151;
-  --color-surface-card: #111827;
-  --color-surface-card-hover: #0b0f19;
-  --color-primary: #6265f1;
-  --color-primary-light: #818cf8;
-  --color-primary-dark: #4338ca;
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #cbd5e1;
-  --color-text-tertiary: #94a3b8;
-  --color-text-muted: #64748b;
-  --color-text-on-primary: #ffffff;
-  --color-border-subtle: #f8f9fa;
-  --color-border-default: #f1f3f5;
-  --color-border-hover: #e9ecef;
-  --color-success: #34d399;
-  --color-warning: #fbbf24;
-  --color-danger: #f87171;
-  --color-info: #60a5fa;
-  --color-accent-indigo: #6366f1;
-  --color-accent-emerald: #34d399;
-  --color-accent-blue: #60a5fa;
-  --color-accent-amber: #fbbf24;
-  --color-accent-red: #f87171;
-  --color-accent-purple: #a78bfa;
-  --color-accent-teal: #2dd4bf;
-  --color-accent-pink: #f472b6;
-  --color-accent-rose: #fb7185;
+  --color-adm-canvas: var(--adm-canvas);
+  --color-adm-surface: var(--adm-surface);
+  --color-adm-surface-2: var(--adm-surface-2);
+  --color-adm-hover: var(--adm-hover);
+  --color-adm-line: var(--adm-line);
+  --color-adm-line-strong: var(--adm-line-strong);
+  --color-adm-fg: var(--adm-fg);
+  --color-adm-fg-muted: var(--adm-fg-muted);
+  --color-adm-fg-subtle: var(--adm-fg-subtle);
+  --color-adm-inverse: var(--adm-inverse);
+  --color-adm-inverse-fg: var(--adm-inverse-fg);
+  --color-adm-accent: var(--adm-accent);
+  --color-adm-success: var(--adm-success);
+  --color-adm-warning: var(--adm-warning);
+  --color-adm-danger: var(--adm-danger);
+  --color-adm-info: var(--adm-info);
 
-  /* Font Families */
-  --font-headline-display: var(--font-ui);
-  --font-headline-lg: var(--font-ui);
-  --font-headline-md: var(--font-ui);
-  --font-headline-sm: var(--font-ui);
-  --font-body-lg: var(--font-ui);
-  --font-body-md: var(--font-ui);
-  --font-body-sm: var(--font-ui);
-  --font-label-lg: var(--font-ui);
-  --font-label-md: var(--font-ui);
-  --font-label-sm: var(--font-ui);
-  --font-mono: var(--font-data);
+  --animate-adm-fade: adm-fade 180ms ease-out both;
+  --animate-adm-sheet: adm-sheet 260ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-adm-pop: adm-pop 140ms ease-out both;
 
-  /* Font Sizes */
-  --text-headline-display: 36px;
-  --text-headline-lg: 28px;
-  --text-headline-md: 20px;
-  --text-headline-sm: 18px;
-  --text-body-lg: 16px;
-  --text-body-md: 14px;
-  --text-body-sm: 12px;
-  --text-label-lg: 12px;
-  --text-label-md: 11px;
-  --text-label-sm: 10px;
-  --text-mono: 10px;
+  @keyframes adm-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes adm-sheet {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+  @keyframes adm-pop {
+    from { opacity: 0; transform: translateY(4px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+}
 
-  /* Letter Spacing */
-  --tracking-headline-display: -0.025em;
-  --tracking-headline-lg: -0.02em;
-  --tracking-headline-md: 0em;
-  --tracking-headline-sm: 0em;
-  --tracking-label-lg: 0.1em;
-  --tracking-label-md: 0.1em;
-  --tracking-label-sm: 0.1em;
+/* Claro */
+.admin-layout,
+.admin-layout[data-theme="light"] {
+  --adm-canvas: #ffffff;
+  --adm-surface: #ffffff;
+  --adm-surface-2: #fafafa;
+  --adm-hover: #f2f2f2;
+  --adm-line: #eaeaea;
+  --adm-line-strong: #d4d4d4;
+  --adm-fg: #171717;
+  --adm-fg-muted: #5c5c5c;
+  --adm-fg-subtle: #737373;
+  --adm-inverse: #171717;
+  --adm-inverse-fg: #ffffff;
+  --adm-accent: #4f46e5;
+  --adm-success: #15803d;
+  --adm-warning: #a35200;
+  --adm-danger: #d32f2f;
+  --adm-info: #0062c4;
+  color-scheme: light;
+}
 
-  /* Line Heights */
-  --leading-headline-display: 1.1;
-  --leading-headline-lg: 1.2;
-  --leading-headline-md: 1.3;
-  --leading-headline-sm: 1.3;
-  --leading-body-lg: 1.6;
-  --leading-body-md: 1.5;
-  --leading-body-sm: 1.4;
-  --leading-mono: 1.5;
+/* Oscuro */
+.admin-layout[data-theme="dark"] {
+  --adm-canvas: #000000;
+  --adm-surface: #0a0a0a;
+  --adm-surface-2: #111111;
+  --adm-hover: #1a1a1a;
+  --adm-line: #1f1f1f;
+  --adm-line-strong: #2e2e2e;
+  --adm-fg: #ededed;
+  --adm-fg-muted: #a1a1a1;
+  --adm-fg-subtle: #8f8f8f;
+  --adm-inverse: #ededed;
+  --adm-inverse-fg: #0a0a0a;
+  --adm-accent: #8b93ff;
+  --adm-success: #4ade80;
+  --adm-warning: #f5a524;
+  --adm-danger: #ff6166;
+  --adm-info: #52a8ff;
+  color-scheme: dark;
+}
 
-  /* Font Weights */
-  --font-weight-headline-display: 900;
-  --font-weight-headline-lg: 800;
-  --font-weight-headline-md: 700;
-  --font-weight-headline-sm: 700;
-  --font-weight-body-lg: 400;
-  --font-weight-body-md: 400;
-  --font-weight-body-sm: 400;
-  --font-weight-label-lg: 800;
-  --font-weight-label-md: 700;
-  --font-weight-label-sm: 700;
-  --font-weight-mono: 400;
+/* Sistema: sigue la preferencia del dispositivo */
+@media (prefers-color-scheme: dark) {
+  .admin-layout[data-theme="system"] {
+    --adm-canvas: #000000;
+    --adm-surface: #0a0a0a;
+    --adm-surface-2: #111111;
+    --adm-hover: #1a1a1a;
+    --adm-line: #1f1f1f;
+    --adm-line-strong: #2e2e2e;
+    --adm-fg: #ededed;
+    --adm-fg-muted: #a1a1a1;
+    --adm-fg-subtle: #8f8f8f;
+    --adm-inverse: #ededed;
+    --adm-inverse-fg: #0a0a0a;
+    --adm-accent: #8b93ff;
+    --adm-success: #4ade80;
+    --adm-warning: #f5a524;
+    --adm-danger: #ff6166;
+    --adm-info: #52a8ff;
+    color-scheme: dark;
+  }
+}
 
-  /* Border Radius */
-  --radius-none: 0px;
-  --radius-sm: 6px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
-  --radius-2xl: 32px;
-  --radius-card: 32px;
-  --radius-full: 9999px;
+/* Superficies del navegador con la paleta del admin */
+.admin-layout {
+  background-color: var(--adm-canvas);
+  color: var(--adm-fg);
+  accent-color: var(--adm-accent);
+  caret-color: var(--adm-accent);
+  scrollbar-color: var(--adm-line-strong) transparent;
+  -webkit-tap-highlight-color: transparent;
+}
 
-  /* Spacing */
-  --spacing-xs: 4px;
-  --spacing-sm: 8px;
-  --spacing-md: 16px;
-  --spacing-lg: 24px;
-  --spacing-xl: 32px;
-  --spacing-2xl: 48px;
-  --spacing-gutter: 24px;
-  --spacing-section: 40px;
+.admin-layout ::selection {
+  background-color: color-mix(in srgb, var(--adm-accent) 28%, transparent);
+  color: var(--adm-fg);
+}
+
+.admin-layout :focus-visible {
+  outline: 2px solid var(--adm-accent);
+  outline-offset: 2px;
+}
+
+.admin-layout ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.admin-layout ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.admin-layout ::-webkit-scrollbar-thumb {
+  background: var(--adm-line-strong);
+  border-radius: 9999px;
+}
+.admin-layout ::-webkit-scrollbar-thumb:hover {
+  background: var(--adm-fg-subtle);
 }

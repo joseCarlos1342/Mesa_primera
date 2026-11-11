@@ -1,146 +1,61 @@
 /**
- * RED phase — Admin navigation header redesign.
- *
- * Covers:
- * - Admin layout exposes a visible link "Panel Administrativo" → /admin
- * - First-level admin subpages no longer contain redundant back-to-dashboard links
+ * Navegación del admin: marca a /admin, Broadcast como acción de la barra superior,
+ * volver en subrutas y sin enlaces redundantes al panel en páginas de primer nivel.
  */
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import fs from 'fs'
 import path from 'path'
 import { usePathname, useRouter } from 'next/navigation'
 
-jest.mock('next/navigation', () => ({
-  usePathname: jest.fn(),
-  useRouter: jest.fn(),
-}))
-
+jest.mock('next/navigation', () => ({ usePathname: jest.fn(), useRouter: jest.fn() }))
+jest.mock('next/headers', () => ({ cookies: jest.fn().mockResolvedValue({ get: () => undefined }) }))
 jest.mock('@/utils/supabase/server', () => ({
-  createClient: jest.fn().mockResolvedValue({
-    auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
-  }),
+  createClient: jest.fn().mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } }),
 }))
+jest.mock('@/app/actions/admin-nav', () => ({ getAdminNavCounts: jest.fn().mockResolvedValue({ deposits: 2 }) }))
+jest.mock('@/components/OneSignalPushOptIn', () => ({ OneSignalPushOptIn: () => null, logoutOneSignalUser: jest.fn() }))
+jest.mock('@/app/(auth)/auth-actions', () => ({ signOut: jest.fn() }))
 
-jest.mock('@/components/OneSignalPushOptIn', () => ({
-  OneSignalPushOptIn: () => null,
-}))
+async function renderLayout(pathname: string) {
+  jest.mocked(usePathname).mockReturnValue(pathname)
+  jest.mocked(useRouter).mockReturnValue({ push: jest.fn() } as never)
+  const { default: AdminLayout } = await import('@/app/(admin)/admin/layout')
+  return render(await AdminLayout({ children: <p>contenido</p> }))
+}
 
-// ────────────────────────────────────────────────
-// 1. Admin layout — clickable home title
-// ────────────────────────────────────────────────
-describe('Admin layout header home link', () => {
-  beforeEach(() => {
-    jest.mocked(usePathname).mockReturnValue('/admin')
-    jest.mocked(useRouter).mockReturnValue({ push: jest.fn() } as never)
+describe('Admin layout', () => {
+  it('pinta el tema del sistema por defecto y enlaza la marca a /admin', async () => {
+    const { container } = await renderLayout('/admin')
+    expect(container.querySelector('.admin-layout')).toHaveAttribute('data-theme', 'system')
+    expect(screen.getAllByRole('link', { name: /mesa primera/i })[0]).toHaveAttribute('href', '/admin')
   })
 
-  it('renders "Admin" as a link to /admin', async () => {
-    const { default: AdminLayout } = await import(
-      '@/app/(admin)/admin/layout'
-    )
-    render(await AdminLayout({ children: <p>dashboard</p> }))
-    const link = screen.getByRole('link', { name: /^admin$/i })
-    expect(link).toBeInTheDocument()
-    expect(link).toHaveAttribute('href', '/admin')
+  it('muestra Broadcast como acción de la barra superior fuera de broadcast', async () => {
+    await renderLayout('/admin/users')
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: /broadcast/i })).toHaveAttribute('href', '/admin/broadcast')
   })
 
-  it('shows the broadcast shortcut in the topbar on /admin', async () => {
-    const { default: AdminLayout } = await import(
-      '@/app/(admin)/admin/layout'
-    )
-    render(await AdminLayout({ children: <p>dashboard</p> }))
-
-    const broadcastLink = screen.getByRole('link', { name: /nuevo broadcast/i })
-    expect(broadcastLink).toBeInTheDocument()
-    expect(broadcastLink).toHaveAttribute('href', '/admin/broadcast')
+  it('ofrece volver en el detalle del ledger y en el historial de broadcast', async () => {
+    const { unmount } = await renderLayout('/admin/ledger/user-123')
+    expect(screen.getByRole('link', { name: 'Volver' })).toHaveAttribute('href', '/admin/ledger')
+    unmount()
+    await renderLayout('/admin/broadcast/history')
+    expect(screen.getByRole('link', { name: 'Volver' })).toHaveAttribute('href', '/admin/broadcast')
   })
 
-  it('keeps broadcast and sign-out controls on matching topbar sizes', async () => {
-    const { default: AdminLayout } = await import(
-      '@/app/(admin)/admin/layout'
-    )
-    render(await AdminLayout({ children: <p>dashboard</p> }))
-
-    const broadcastLink = screen.getByRole('link', { name: /nuevo broadcast/i })
-    const signOutButton = screen.getByRole('button', { name: /cerrar sesión/i })
-
-    expect(broadcastLink.className).toContain('h-10')
-    expect(broadcastLink.className).toContain('w-10')
-    expect(signOutButton.className).toContain('h-10')
-    expect(signOutButton.className).toContain('w-10')
-  })
-
-  it('hides the broadcast shortcut outside the admin dashboard root', async () => {
-    jest.mocked(usePathname).mockReturnValue('/admin/users')
-
-    const { default: AdminLayout } = await import(
-      '@/app/(admin)/admin/layout'
-    )
-    render(await AdminLayout({ children: <p>dashboard</p> }))
-
-    expect(screen.queryByRole('link', { name: /nuevo broadcast/i })).not.toBeInTheDocument()
-  })
-
-  it('shows a compact ledger return icon next to sign-out on ledger detail pages', async () => {
-    jest.mocked(usePathname).mockReturnValue('/admin/ledger/user-123')
-
-    const { default: AdminLayout } = await import(
-      '@/app/(admin)/admin/layout'
-    )
-    render(await AdminLayout({ children: <p>detalle</p> }))
-
-    const backLink = screen.getByRole('link', { name: /volver al libro mayor/i })
-    const signOutButton = screen.getByRole('button', { name: /cerrar sesión/i })
-
-    expect(backLink).toBeInTheDocument()
-    expect(backLink).toHaveAttribute('href', '/admin/ledger')
-    expect(backLink.className).toContain('h-10')
-    expect(backLink.className).toContain('w-10')
-    expect(signOutButton.className).toContain('h-10')
-    expect(signOutButton.className).toContain('w-10')
-    expect(screen.queryByRole('link', { name: /nuevo broadcast/i })).not.toBeInTheDocument()
-  })
-
-  it('shows a compact broadcast history return icon next to sign-out on broadcast history pages', async () => {
-    jest.mocked(usePathname).mockReturnValue('/admin/broadcast/history')
-
-    const { default: AdminLayout } = await import(
-      '@/app/(admin)/admin/layout'
-    )
-    render(await AdminLayout({ children: <p>historial</p> }))
-
-    const backLink = screen.getByRole('link', { name: /volver a broadcast/i })
-    const signOutButton = screen.getByRole('button', { name: /cerrar sesión/i })
-
-    expect(backLink).toBeInTheDocument()
-    expect(backLink).toHaveAttribute('href', '/admin/broadcast')
-    expect(backLink.className).toContain('h-10')
-    expect(backLink.className).toContain('w-10')
-    expect(signOutButton.className).toContain('h-10')
-    expect(signOutButton.className).toContain('w-10')
+  it('expone cerrar sesión y los contadores de pendientes', async () => {
+    await renderLayout('/admin')
+    expect(screen.getAllByRole('button', { name: /cerrar sesión|administrador/i }).length).toBeGreaterThan(0)
+    expect(within(screen.getByRole('navigation', { name: 'Navegación principal' })).getByText('2')).toBeInTheDocument()
   })
 })
 
-// ────────────────────────────────────────────────
-// 2. First-level admin pages — no redundant back links
-// ────────────────────────────────────────────────
-const FIRST_LEVEL_PAGES = [
-  { name: 'broadcast', file: '../app/(admin)/admin/broadcast/page.tsx' },
-  { name: 'alerts',    file: '../app/(admin)/admin/alerts/page.tsx' },
-  { name: 'audit',     file: '../app/(admin)/admin/audit/page.tsx' },
-  { name: 'deposits',  file: '../app/(admin)/admin/deposits/page.tsx' },
-  { name: 'withdrawals', file: '../app/(admin)/admin/withdrawals/page.tsx' },
-  { name: 'ganancias', file: '../app/(admin)/admin/ganancias/page.tsx' },
-]
+const FIRST_LEVEL_PAGES = ['broadcast', 'alerts', 'audit', 'deposits', 'withdrawals', 'ganancias']
 
-describe('First-level admin pages have no redundant dashboard return link', () => {
-  for (const { name, file } of FIRST_LEVEL_PAGES) {
-    it(`${name}/page.tsx does not contain a Link back to /admin`, () => {
-      const source = fs.readFileSync(
-        path.resolve(__dirname, file),
-        'utf-8'
-      )
-      // Must not contain a <Link href="/admin" pattern (the global header handles it)
+describe('Páginas de primer nivel sin enlace redundante al panel', () => {
+  for (const name of FIRST_LEVEL_PAGES) {
+    it(`${name}/page.tsx no enlaza a /admin`, () => {
+      const source = fs.readFileSync(path.resolve(__dirname, `../app/(admin)/admin/${name}/page.tsx`), 'utf-8')
       expect(source).not.toMatch(/href=["']\/admin["']/)
     })
   }

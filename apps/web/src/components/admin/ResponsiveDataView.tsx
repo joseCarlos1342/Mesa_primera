@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
+import { EmptyState } from "./ui/empty-state";
 
 /* ─── Column definition ─────────────────────────────────────── */
 
@@ -25,15 +26,12 @@ export type ColumnDef<T> = {
 /* ─── Component props ────────────────────────────────────────── */
 
 type ResponsiveDataViewProps<T> = {
-  /** Column definitions */
   columns: ColumnDef<T>[];
-  /** Data rows */
   data: T[];
-  /** Unique key extractor per row */
   keyExtractor: (row: T, index: number) => string;
-  /** Message when data is empty */
   emptyMessage?: string;
-  /** Optional icon for empty state */
+  /** Optional secondary line for the empty state */
+  emptyDescription?: ReactNode;
   emptyIcon?: ReactNode;
   /** Optional header bar (filters, title, etc.) rendered above the data */
   header?: ReactNode;
@@ -41,15 +39,12 @@ type ResponsiveDataViewProps<T> = {
   footer?: ReactNode;
   /** Optional custom card renderer — overrides the default label/value grid */
   renderCard?: (row: T, index: number) => ReactNode;
-  /** Extra className on the outer container */
   className?: string;
-  /** Row className (table) */
   rowClassName?: (row: T, index: number) => string;
-  /** Card className */
   cardClassName?: (row: T, index: number) => string;
+  /** Accessible table caption */
+  caption?: string;
 };
-
-/* ─── Alignment helpers ──────────────────────────────────────── */
 
 const alignClass = {
   left: "text-left",
@@ -57,13 +52,16 @@ const alignClass = {
   right: "text-right",
 };
 
-/* ─── Component ──────────────────────────────────────────────── */
-
+/**
+ * Tabla densa en escritorio (≥1024px) y lista de tarjetas-fila en móvil.
+ * Ambas vistas comparten columnas y estado vacío.
+ */
 export function ResponsiveDataView<T>({
   columns,
   data,
   keyExtractor,
   emptyMessage = "Sin registros.",
+  emptyDescription,
   emptyIcon,
   header,
   footer,
@@ -71,130 +69,83 @@ export function ResponsiveDataView<T>({
   className,
   rowClassName,
   cardClassName,
+  caption,
 }: ResponsiveDataViewProps<T>) {
   const isEmpty = data.length === 0;
+  const empty = <EmptyState title={emptyMessage} description={emptyDescription} icon={emptyIcon} />;
 
   return (
-    <div
-      className={cn(
-        "bg-slate-900/40 backdrop-blur-xl border border-white/5 rounded-3xl overflow-hidden shadow-2xl",
-        className
-      )}
-    >
+    <div className={cn("min-w-0 overflow-hidden rounded-xl border border-adm-line bg-adm-surface", className)}>
       {header}
 
       {/* ─── Desktop table (lg+) ─────────────────────── */}
-      <div className="hidden lg:block overflow-x-auto">
-        <table className="w-full text-sm text-slate-300">
-          <thead className="text-xs uppercase bg-slate-950/80 text-slate-500 font-black tracking-widest border-b border-white/5">
-            <tr>
-              {columns.map((col) => (
-                <th
-                  key={col.key}
-                  className={cn(
-                    "px-6 py-4",
-                    alignClass[col.headerAlign ?? col.align ?? "left"]
-                  )}
-                >
-                  {col.header}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/5">
-            {isEmpty ? (
+      <div className="hidden overflow-x-auto lg:block">
+        {isEmpty ? (
+          empty
+        ) : (
+          <table className="w-full text-[13px] text-adm-fg">
+            {caption ? <caption className="sr-only">{caption}</caption> : null}
+            <thead className="border-b border-adm-line bg-adm-surface-2 text-[12px] font-medium text-adm-fg-muted">
               <tr>
-                <td
-                  colSpan={columns.length}
-                  className="px-6 py-12 text-center text-slate-500 font-medium"
-                >
-                  <div className="flex flex-col items-center gap-3">
-                    {emptyIcon}
-                    {emptyMessage}
-                  </div>
-                </td>
+                {columns.map((col) => (
+                  <th
+                    key={col.key}
+                    scope="col"
+                    className={cn("h-10 whitespace-nowrap px-4 font-medium", alignClass[col.headerAlign ?? col.align ?? "left"])}
+                  >
+                    {col.header}
+                  </th>
+                ))}
               </tr>
-            ) : (
-              data.map((row, i) => (
+            </thead>
+            <tbody className="divide-y divide-adm-line">
+              {data.map((row, i) => (
                 <tr
                   key={keyExtractor(row, i)}
-                  className={cn(
-                    "hover:bg-white/5 transition-colors",
-                    rowClassName?.(row, i)
-                  )}
+                  className={cn("transition-colors duration-150 hover:bg-adm-hover/50", rowClassName?.(row, i))}
                 >
                   {columns.map((col) => (
                     <td
                       key={col.key}
-                      className={cn(
-                        "px-6 py-4 align-middle",
-                        alignClass[col.align ?? "left"],
-                        col.className
-                      )}
+                      className={cn("px-4 py-3 align-middle", alignClass[col.align ?? "left"], col.className)}
                     >
                       {col.render(row, i)}
                     </td>
                   ))}
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* ─── Mobile cards (<lg) ──────────────────────── */}
       <div className="lg:hidden">
         {isEmpty ? (
-          <div className="px-6 py-12 text-center text-slate-500 font-medium">
-            <div className="flex flex-col items-center gap-3">
-              {emptyIcon}
-              {emptyMessage}
-            </div>
-          </div>
+          empty
         ) : (
-          <div className="divide-y divide-white/5">
+          <ul className="divide-y divide-adm-line">
             {data.map((row, i) =>
               renderCard ? (
-                <div
-                  key={keyExtractor(row, i)}
-                  className={cn(
-                    "p-4",
-                    cardClassName?.(row, i)
-                  )}
-                >
+                <li key={keyExtractor(row, i)} className={cn("p-4", cardClassName?.(row, i))}>
                   {renderCard(row, i)}
-                </div>
+                </li>
               ) : (
-                <div
-                  key={keyExtractor(row, i)}
-                  className={cn(
-                    "p-4 space-y-3",
-                    cardClassName?.(row, i)
-                  )}
-                >
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                <li key={keyExtractor(row, i)} className={cn("p-4", cardClassName?.(row, i))}>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
                     {columns.map((col) => (
-                      <div
-                        key={col.key}
-                        className={cn(
-                          col.cardFullWidth && "col-span-2"
-                        )}
-                      >
+                      <div key={col.key} className={cn("min-w-0", col.cardFullWidth && "col-span-2")}>
                         {!col.hideCardLabel && (
-                          <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-0.5">
-                            {col.header}
-                          </p>
+                          <dt className="mb-0.5 text-[12px] text-adm-fg-subtle">{col.header}</dt>
                         )}
-                        <div className="text-sm text-slate-300">
-                          {col.render(row, i)}
-                        </div>
+                        <dd className="min-w-0 text-[13px] text-adm-fg">{col.render(row, i)}</dd>
                       </div>
                     ))}
-                  </div>
-                </div>
+                  </dl>
+                </li>
               )
             )}
-          </div>
+          </ul>
         )}
       </div>
 

@@ -1,482 +1,273 @@
-import { LayoutDashboard, Users, CreditCard, ShieldAlert, BarChart3, Gamepad2, AlertTriangle, CheckCircle2, MessageSquare, Bell, Film, ScrollText, Info, Search, Scale, HelpCircle, RotateCcw } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Bell,
+  MessageSquare,
+  RotateCcw,
+  Scale,
+  Search,
+  Smartphone,
+} from "lucide-react";
 import Link from "next/link";
 import { getAdminDashboardStats } from "@/app/actions/admin-dashboard";
-import { formatCurrency } from "@/utils/format";
-import { DashboardWarnings } from "@/components/admin/DashboardWarnings";
-import { DashboardAutoRefresh } from "@/components/admin/DashboardAutoRefresh";
+import { getAdminDashboardMetrics } from "@/app/actions/admin-dashboard-metrics";
 import { AdminStatusCard, type AdminStatusTone } from "@/components/admin/AdminStatusCard";
+import { DashboardAutoRefresh } from "@/components/admin/DashboardAutoRefresh";
+import { DashboardWarnings } from "@/components/admin/DashboardWarnings";
+import { Card, CardBody, CardHeader } from "@/components/admin/ui/card";
+import { AreaChart } from "@/components/admin/ui/charts";
+import { EmptyState } from "@/components/admin/ui/empty-state";
+import { AttentionRow, KpiTile, MetricRow } from "@/components/admin/ui/kpi";
+import { PageHeader, SectionHeading } from "@/components/admin/ui/page-header";
+import {
+  ageTone,
+  formatAge,
+  formatCompactCurrency,
+  formatDayLabel,
+  formatDuration,
+  formatNumber,
+  percentChange,
+} from "@/lib/admin-format";
+import { parseMetricsPeriod, type AdminDashboardMetrics } from "@/lib/admin-metrics";
+import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/utils/format";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function AdminPage() {
+type PageProps = { searchParams?: Promise<{ period?: string | string[] }> };
+
+function PeriodToggle({ days }: { days: 7 | 30 }) {
+  return (
+    <div role="group" aria-label="Periodo" className="inline-flex rounded-[6px] border border-adm-line-strong p-0.5">
+      {([7, 30] as const).map((value) => (
+        <Link
+          key={value}
+          href={value === 7 ? "/admin" : "/admin?period=30"}
+          aria-current={days === value ? "true" : undefined}
+          className={cn(
+            "inline-flex h-8 items-center rounded-[4px] px-3 font-mono text-[12px] tabular-nums transition-colors lg:h-7",
+            days === value ? "bg-adm-hover text-adm-fg" : "text-adm-fg-muted hover:text-adm-fg",
+          )}
+        >
+          {value} días
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+function StatusDetail({ rows, footer }: { rows: Array<[string, string, string?]>; footer?: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <dl className="space-y-1 font-mono text-[12px] tabular-nums">
+        {rows.map(([label, value, className]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt className="text-adm-fg-muted">{label}</dt>
+            <dd className={className ?? "text-adm-fg"}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {footer}
+    </div>
+  );
+}
+
+export default async function AdminPage(props: PageProps) {
+  const searchParams = (await props.searchParams) ?? {};
+  const period = parseMetricsPeriod(Array.isArray(searchParams.period) ? searchParams.period[0] : searchParams.period);
+
   let statsData: Awaited<ReturnType<typeof getAdminDashboardStats>>;
+  let metricsResult: Awaited<ReturnType<typeof getAdminDashboardMetrics>>;
   try {
-    statsData = await getAdminDashboardStats();
-  } catch (err: any) {
+    [statsData, metricsResult] = await Promise.all([getAdminDashboardStats(), getAdminDashboardMetrics(period)]);
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === "NEXT_REDIRECT") throw err;
     console.error("[AdminPage] Error cargando estadísticas:", err);
     return (
-      <div className="min-h-full flex items-center justify-center animate-in fade-in duration-700">
-        <div className="bg-red-500/10 border border-red-500/30 rounded-3xl p-10 max-w-lg text-center">
-          <LayoutDashboard className="w-12 h-12 text-red-400 mx-auto mb-4" />
-          <h2 className="text-xl font-black text-red-400 mb-2">Error al cargar el Dashboard</h2>
-          <p className="text-slate-400 text-sm">{err?.message || "Error desconocido"}</p>
-        </div>
-      </div>
+      <Card className="mx-auto mt-10 max-w-lg">
+        <EmptyState
+          tone="danger"
+          icon={<AlertTriangle />}
+          title="No se pudo cargar el resumen"
+          description={err instanceof Error && err.message ? err.message : "Error desconocido"}
+          action={
+            <Link href="/admin" className="text-[13px] font-medium text-adm-accent hover:underline">
+              Reintentar
+            </Link>
+          }
+        />
+      </Card>
     );
   }
 
-  const warnings = "warnings" in statsData ? statsData.warnings : [];
-  const fetchedAt = "fetchedAt" in statsData ? statsData.fetchedAt : null;
-  const vaultTone: AdminStatusTone =
-    statsData.vaultStatus === "OPERATIVO"
-      ? "success"
-      : statsData.vaultStatus === "ALERTA"
-        ? "warning"
-        : statsData.vaultStatus === "DESCONOCIDO"
-          ? "neutral"
-          : "danger";
-  const ledgerTone: AdminStatusTone =
-    statsData.ledgerIntegrityStatus === "OPERATIVO"
-      ? "success"
-      : statsData.ledgerIntegrityStatus === "ALERTA"
-        ? "warning"
-        : "danger";
+  const metrics: AdminDashboardMetrics | null = metricsResult.ok ? metricsResult.metrics : null;
+  const warnings = [...(statsData.warnings ?? []), ...(metricsResult.ok ? [] : [metricsResult.warning])];
+  const gameServerDown = warnings.some((warning) => warning.startsWith("Game server"));
 
-  const stats = [
-    { 
-      label: "Fichas en Plataforma", 
-      value: formatCurrency(statsData.totalUsersBalance), 
-      icon: <CreditCard className="w-5 h-5" />, 
-      color: "text-indigo-400",
-      mobileFullWidth: true,
-      href: "/admin/users"
+  const vaultTone: AdminStatusTone =
+    statsData.vaultStatus === "OPERATIVO" ? "success" : statsData.vaultStatus === "ALERTA" ? "warning" : statsData.vaultStatus === "DESCONOCIDO" ? "neutral" : "danger";
+  const ledgerTone: AdminStatusTone =
+    statsData.ledgerIntegrityStatus === "OPERATIVO" ? "success" : statsData.ledgerIntegrityStatus === "ALERTA" ? "warning" : "danger";
+  const statusLabel = (status: string) => status.charAt(0) + status.slice(1).toLowerCase();
+
+  const series = metrics?.series ?? [];
+  const trend = (key: "rake" | "volume" | "games" | "signups") => ({
+    series: series.map((point) => point[key]),
+    delta: metrics ? percentChange(metrics.current[key], metrics.previous[key]) : undefined,
+  });
+  const periodHint = `últimos ${period} días`;
+
+  const attention = [
+    {
+      href: "/admin/deposits",
+      icon: <ArrowDownToLine />,
+      title: "Depósitos por aprobar",
+      count: statsData.pendingDeposits,
+      detail: metrics?.oldestPendingDepositAt ? `El más antiguo ${formatAge(metrics.oldestPendingDepositAt)}` : "Sin solicitudes pendientes",
+      tone: ageTone(metrics?.oldestPendingDepositAt) === "danger" ? ("danger" as const) : ("warning" as const),
     },
-    { 
-      label: "Ganancias (Rake)", 
-      value: formatCurrency(statsData.totalRake), 
-      icon: <BarChart3 className="w-5 h-5" />, 
-      color: "text-emerald-400",
-      mobileFullWidth: true,
-      href: "/admin/ganancias"
+    {
+      href: "/admin/withdrawals",
+      icon: <ArrowUpFromLine />,
+      title: "Retiros por pagar",
+      count: statsData.pendingWithdrawals,
+      detail: metrics?.oldestPendingWithdrawalAt ? `El más antiguo ${formatAge(metrics.oldestPendingWithdrawalAt)}` : "Sin solicitudes pendientes",
+      tone: ageTone(metrics?.oldestPendingWithdrawalAt) === "danger" ? ("danger" as const) : ("warning" as const),
     },
-    { 
-      label: "Mesas en Curso", 
-      value: statsData.activeGames.toString(), 
-      icon: <Gamepad2 className="w-5 h-5" />, 
-      color: "text-blue-400",
-      mobileFullWidth: false,
-      href: "/admin/tables"
-    },
-    { 
-      label: "Alertas de Fraude", 
-      value: statsData.fraudAccountsCount.toString(), 
-      icon: <ShieldAlert className="w-5 h-5" />, 
-      color: statsData.fraudAccountsCount > 0 ? "text-red-400" : "text-slate-400",
-      mobileFullWidth: false,
-      href: "/admin/users?q=fraud"
-    },
-  ];
+    { href: "/admin/alerts", icon: <Bell />, title: "Alertas de mesa", count: statsData.pendingAlerts, detail: "Jugadores que llamaron al admin", tone: "danger" as const },
+    { href: "/admin/support", icon: <MessageSquare />, title: "Chats de soporte", count: statsData.pendingSupport, detail: "Conversaciones esperando respuesta", tone: "warning" as const },
+    { href: "/admin/consultas", icon: <Search />, title: "Reportes de jugadores", count: metrics?.openIssues ?? 0, detail: "Problemas reportados sin resolver", tone: "warning" as const },
+    { href: "/admin/disputes", icon: <Scale />, title: "Investigaciones abiertas", count: metrics?.openDisputes ?? 0, detail: "Casos abiertos o en curso", tone: "warning" as const },
+    { href: "/admin/recovery", icon: <RotateCcw />, title: "Incidentes de recovery", count: metrics?.openRecoveryIncidents ?? 0, detail: "Partidas caídas pendientes de cierre", tone: "danger" as const },
+    { href: "/admin/users?q=fraud", icon: <Smartphone />, title: "Cuentas con dispositivo compartido", count: statsData.fraudAccountsCount, detail: "Posible multi-cuenta", tone: "danger" as const },
+  ].sort((a, b) => Number(b.count > 0) - Number(a.count > 0));
+  const pendingTotal = attention.reduce((total, row) => total + row.count, 0);
 
   return (
-    <div className="min-h-full space-y-10 animate-in fade-in duration-700">
+    <div className="space-y-8 lg:space-y-10">
+      <PageHeader
+        title="Resumen"
+        description="Lo que necesita tu atención y cómo va el club."
+        actions={
+          <>
+            {statsData.fetchedAt ? <DashboardAutoRefresh fetchedAt={statsData.fetchedAt} /> : null}
+            <PeriodToggle days={period} />
+          </>
+        }
+      />
+
       {warnings.length > 0 ? <DashboardWarnings warnings={warnings} /> : null}
 
-      {/* Dashboard Header */}
-      <div className="flex flex-col gap-5 border-b border-white/5 pb-6 md:flex-row md:items-end md:justify-between">
-        <div className="max-w-xl">
-          <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.28em] text-indigo-300">
-            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
-            Resumen operativo
-          </div>
-          <h1 className="bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text pr-2 text-3xl font-black tracking-tight text-transparent sm:text-4xl">
-            Panel de control
-          </h1>
-        </div>
-        <div className="grid w-full min-w-0 grid-cols-2 items-start gap-3 md:w-auto md:min-w-[26rem]">
-          <AdminStatusCard
-            label="Bóveda"
-            tone={vaultTone}
-            icon={
-              statsData.vaultStatus === "OPERATIVO" ? (
-                <CheckCircle2 className="h-4 w-4" />
-              ) : statsData.vaultStatus === "DESCONOCIDO" ? (
-                <HelpCircle className="h-4 w-4" />
-              ) : (
-                <AlertTriangle className="h-4 w-4" />
-              )
-            }
-            title={statsData.vaultStatus}
-            detail={
-              statsData.vaultStatus === "DESCONOCIDO"
-                ? "Sin lectura disponible"
-                : `Cobertura ${statsData.vaultCoverage}%`
-            }
-            tooltip={
-              <>
-                <div className="mb-2 flex items-center gap-2">
-                  <Info className="h-3.5 w-3.5 text-slate-400" />
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                    ¿Qué mide?
-                  </p>
-                </div>
-                <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
-                  Cobertura de la bóveda: compara los depósitos recibidos y los
-                  retiros procesados frente a los saldos de usuarios.
-                </p>
-                <div className="space-y-1.5 font-mono text-[10px]">
-                  <div className="flex justify-between text-slate-400">
-                    <span>Depósitos:</span>
-                    <span className="text-emerald-400">
-                      {formatCurrency(statsData.vaultTotalDeposits)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-400">
-                    <span>Retiros:</span>
-                    <span className="text-red-400">
-                      -{formatCurrency(statsData.vaultTotalWithdrawals)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between border-t border-white/5 pt-1.5 font-bold text-slate-300">
-                    <span>Bóveda neta:</span>
-                    <span>{formatCurrency(statsData.vaultBalance)}</span>
-                  </div>
-                </div>
-              </>
-            }
+      <div className="grid gap-8 lg:grid-cols-3 lg:gap-6">
+        <section aria-labelledby="attention-title" className="min-w-0 lg:col-span-2">
+          <SectionHeading
+            id="attention-title"
+            title="Requiere atención"
+            description={pendingTotal > 0 ? `${formatNumber(pendingTotal)} elementos pendientes` : "Todo al día"}
           />
+          <Card className="divide-y divide-adm-line">
+            {attention.map((row) => (
+              <AttentionRow key={row.href} {...row} />
+            ))}
+          </Card>
+        </section>
 
-          <AdminStatusCard
-            label="Libro Mayor"
-            tone={ledgerTone}
-            icon={
-              statsData.ledgerIntegrityStatus === "OPERATIVO" ? (
-                <CheckCircle2 className="h-4 w-4" />
-              ) : (
-                <AlertTriangle className="h-4 w-4" />
-              )
-            }
-            title={statsData.ledgerIntegrityStatus}
-            detail={
-              statsData.ledgerIntegrityDiff === 0
-                ? "Sin diferencias"
-                : `Diff ${formatCurrency(statsData.ledgerIntegrityDiff)}`
-            }
-            tooltip={
-              <>
-                <div className="mb-2 flex items-center gap-2">
-                  <Info className="h-3.5 w-3.5 text-slate-400" />
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                    ¿Qué mide?
-                  </p>
-                </div>
-                <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
-                  Consistencia financiera: compara el neto del ledger con la suma
-                  de saldos en wallets.
-                </p>
-                <div className="space-y-1.5 font-mono text-[10px]">
-                  <div className="flex justify-between text-slate-400">
-                    <span>Ledger neto:</span>
-                    <span>{formatCurrency(statsData.totalLedgerBalance)}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-400">
-                    <span>Saldo wallets:</span>
-                    <span>{formatCurrency(statsData.totalUsersBalance)}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-white/5 pt-1.5 font-bold">
-                    <span className="text-slate-300">Diferencia:</span>
-                    <span
-                      className={
-                        statsData.ledgerIntegrityDiff === 0
-                          ? "text-emerald-400"
-                          : "text-red-400"
-                      }
-                    >
-                      {formatCurrency(statsData.ledgerIntegrityDiff)}
-                    </span>
-                  </div>
-                </div>
-                <div className="mt-3 space-y-1 border-t border-white/5 pt-2 text-[10px] text-slate-500">
-                  <p>• <span className="text-emerald-400">OPERATIVO</span>: Diff = 0</p>
-                  <p>• <span className="text-amber-400">ALERTA</span>: Diff {'<='} $1.000</p>
-                  <p>• <span className="text-red-400">CRÍTICO</span>: Diff {'>'} $1.000</p>
-                </div>
-              </>
-            }
-          />
-        </div>
+        <section aria-labelledby="health-title" className="min-w-0">
+          <SectionHeading id="health-title" title="Salud del sistema" />
+          <Card className="divide-y divide-adm-line">
+            <AdminStatusCard
+              label="Bóveda"
+              tone={vaultTone}
+              title={statusLabel(statsData.vaultStatus)}
+              detail={statsData.vaultStatus === "DESCONOCIDO" ? "Sin lectura disponible" : `Cobertura ${statsData.vaultCoverage}%`}
+              tooltip={
+                <StatusDetail
+                  rows={[
+                    ["Depósitos", formatCurrency(statsData.vaultTotalDeposits), "text-adm-success"],
+                    ["Retiros", `-${formatCurrency(statsData.vaultTotalWithdrawals)}`, "text-adm-danger"],
+                    ["Bóveda neta", formatCurrency(statsData.vaultBalance)],
+                  ]}
+                  footer={<p className="pt-1 text-[12px]">Compara depósitos y retiros procesados con los saldos de los jugadores.</p>}
+                />
+              }
+            />
+            <AdminStatusCard
+              label="Libro mayor"
+              tone={ledgerTone}
+              title={statusLabel(statsData.ledgerIntegrityStatus)}
+              detail={statsData.ledgerIntegrityDiff === 0 ? "Sin diferencias" : `Diferencia ${formatCurrency(statsData.ledgerIntegrityDiff)}`}
+              tooltip={
+                <StatusDetail
+                  rows={[
+                    ["Ledger neto", formatCurrency(statsData.totalLedgerBalance)],
+                    ["Saldo en wallets", formatCurrency(statsData.totalUsersBalance)],
+                    ["Diferencia", formatCurrency(statsData.ledgerIntegrityDiff), statsData.ledgerIntegrityDiff === 0 ? "text-adm-success" : "text-adm-danger"],
+                  ]}
+                  footer={<p className="pt-1 text-[12px]">Operativo con diferencia 0; alerta hasta $1; crítico por encima.</p>}
+                />
+              }
+            />
+            <AdminStatusCard
+              label="Motor de juego"
+              tone={gameServerDown ? "warning" : "success"}
+              title={gameServerDown ? "Sin respuesta" : "Operativo"}
+              detail={gameServerDown ? "Mesas estimadas desde la base de datos" : `${formatNumber(statsData.activeGames)} mesas con jugadores`}
+              tooltip={<p className="text-[12px]">Consulta en vivo al matchmaker de Colyseus. Si no responde, se cuentan las partidas abiertas de las últimas 24 h.</p>}
+            />
+          </Card>
+        </section>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-        {stats.map((stat, i) => (
-          <Link 
-            key={i} 
-            href={stat.href}
-            className={`group min-w-0 rounded-[2rem] border border-white/5 bg-slate-900/40 p-5 shadow-lg backdrop-blur-lg transition-all hover:border-white/20 hover:bg-slate-900/60 sm:p-6 ${stat.mobileFullWidth ? "col-span-2 lg:col-span-1" : ""}`}
-          >
-            <div className="flex items-start justify-between mb-4">
-              <div className={`p-3 rounded-2xl bg-slate-950/50 border border-white/5 ${stat.color} group-hover:scale-110 transition-transform`}>
-                {stat.icon}
-              </div>
-              {fetchedAt ? <DashboardAutoRefresh fetchedAt={fetchedAt} /> : null}
-            </div>
-            <p className="text-slate-500 text-xs font-black uppercase tracking-widest mb-1">{stat.label}</p>
-            <p className="min-w-0 whitespace-nowrap text-[clamp(1.65rem,6vw,3rem)] font-black leading-none tracking-[-0.05em] text-white tabular-nums">{stat.value}</p>
-          </Link>
-        ))}
-      </div>
+      <section aria-labelledby="now-title">
+        <SectionHeading id="now-title" title="Ahora" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          <KpiTile label="Jugadores en mesa" value={formatNumber(metrics?.playersAtTables ?? 0)} href="/admin/tables" />
+          <KpiTile label="Mesas en curso" value={formatNumber(statsData.activeGames)} href="/admin/tables" />
+          <KpiTile label="Activos 24 h" value={formatNumber(statsData.activeUsers)} hint="con sesión iniciada" href="/admin/users" />
+          <KpiTile label="Fichas en plataforma" value={formatCompactCurrency(statsData.totalUsersBalance)} hint="saldo de jugadores" href="/admin/ledger" />
+        </div>
+      </section>
 
-      {/* Quick Navigation Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
-        <Link href="/admin/deposits" className="group relative overflow-hidden bg-gradient-to-br from-indigo-500/10 to-transparent backdrop-blur-2xl border border-indigo-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-indigo-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 flex items-center justify-center border border-indigo-500/30">
-              <CreditCard className="w-6 h-6 text-indigo-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Depósitos</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">{statsData.pendingDeposits}</span>
-                <span className="text-sm text-slate-400 font-medium mb-1">pendientes</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <CreditCard className="w-20 h-20" />
-          </div>
-        </Link>
+      <section aria-labelledby="trend-title">
+        <SectionHeading id="trend-title" title="Tendencias" description={`Comparado con los ${period} días anteriores`} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
+          <KpiTile label="Rake" value={formatCompactCurrency(metrics?.current.rake ?? 0)} {...trend("rake")} seriesTone="accent" href="/admin/ganancias" />
+          <KpiTile label="Volumen apostado" value={formatCompactCurrency(metrics?.current.volume ?? statsData.volume24h)} {...trend("volume")} hint={metrics ? undefined : "últimas 24 h"} />
+          <KpiTile label="Partidas jugadas" value={formatNumber(metrics?.current.games ?? 0)} {...trend("games")} href="/admin/replays" />
+          <KpiTile label="Registros nuevos" value={formatNumber(metrics?.current.signups ?? 0)} {...trend("signups")} href="/admin/users" />
+        </div>
 
-        <Link href="/admin/withdrawals" className="group relative overflow-hidden bg-gradient-to-br from-amber-500/10 to-transparent backdrop-blur-2xl border border-amber-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-amber-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/20 flex items-center justify-center border border-amber-500/30">
-              <ShieldAlert className="w-6 h-6 text-amber-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Retiros</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">{statsData.pendingWithdrawals}</span>
-                <span className="text-sm text-slate-400 font-medium mb-1">pendientes</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <ShieldAlert className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/users" className="group relative overflow-hidden bg-gradient-to-br from-emerald-500/10 to-transparent backdrop-blur-2xl border border-emerald-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-emerald-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center border border-emerald-500/30">
-              <Users className="w-6 h-6 text-emerald-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Usuarios</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">Gestión</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <Users className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/ledger" className="group relative overflow-hidden bg-gradient-to-br from-blue-500/10 to-transparent backdrop-blur-2xl border border-blue-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-blue-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-blue-500/20 flex items-center justify-center border border-blue-500/30">
-              <LayoutDashboard className="w-6 h-6 text-blue-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Ledger</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">Auditar</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <LayoutDashboard className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/support" className="group relative overflow-hidden bg-gradient-to-br from-purple-500/10 to-transparent backdrop-blur-2xl border border-purple-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-purple-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-purple-500/20 flex items-center justify-center border border-purple-500/30">
-              <MessageSquare className="w-6 h-6 text-purple-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Soporte</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">{statsData.pendingSupport}</span>
-                <span className="text-sm text-slate-400 font-medium mb-1">pendientes</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <MessageSquare className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/alerts" className="group relative overflow-hidden bg-gradient-to-br from-red-500/10 to-transparent backdrop-blur-2xl border border-red-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-red-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-red-500/20 flex items-center justify-center border border-red-500/30">
-              <Bell className="w-6 h-6 text-red-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Alertas Mesa</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">{statsData.pendingAlerts}</span>
-                <span className="text-sm text-slate-400 font-medium mb-1">pendientes</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <Bell className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/replays" className="group relative overflow-hidden bg-linear-to-br from-purple-500/10 to-transparent backdrop-blur-2xl border border-purple-500/20 p-6 rounded-4xl hover:scale-[1.02] transition-all hover:border-purple-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-purple-500/20 flex items-center justify-center border border-purple-500/30">
-              <Film className="w-6 h-6 text-purple-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Repeticiones</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">Auditar</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <Film className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/audit" className="group relative overflow-hidden bg-linear-to-br from-amber-500/10 to-transparent backdrop-blur-2xl border border-amber-500/20 p-6 rounded-4xl hover:scale-[1.02] transition-all hover:border-amber-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/20 flex items-center justify-center border border-amber-500/30">
-              <ScrollText className="w-6 h-6 text-amber-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Auditoría</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">Registro Admin</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <ScrollText className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/security" className="group relative overflow-hidden bg-linear-to-br from-red-500/10 to-transparent backdrop-blur-2xl border border-red-500/20 p-6 rounded-4xl hover:scale-[1.02] transition-all hover:border-red-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-red-500/20 flex items-center justify-center border border-red-500/30">
-              <ShieldAlert className="w-6 h-6 text-red-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Seguridad</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">MFA y sesiones</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <ShieldAlert className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/server-log" className="group relative overflow-hidden bg-linear-to-br from-rose-500/10 to-transparent backdrop-blur-2xl border border-rose-500/20 p-6 rounded-4xl hover:scale-[1.02] transition-all hover:border-rose-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/20 flex items-center justify-center border border-rose-500/30">
-              <AlertTriangle className="w-6 h-6 text-rose-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Log del Servidor</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">Motor</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <AlertTriangle className="w-20 h-20" />
-          </div>
-        </Link>
-        <Link href="/admin/recovery" className="group relative overflow-hidden bg-linear-to-br from-rose-500/10 to-transparent backdrop-blur-2xl border border-rose-500/20 p-6 rounded-4xl hover:scale-[1.02] transition-all hover:border-rose-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/20 flex items-center justify-center border border-rose-500/30">
-              <RotateCcw className="w-6 h-6 text-rose-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Recovery</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-            <div className="flex items-end gap-2">
-              <span className="text-3xl font-black text-white">Incidentes</span>
-            </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <RotateCcw className="w-20 h-20" />
-          </div>
-        </Link>
-        <Link href="/admin/consultas" className="group relative overflow-hidden bg-gradient-to-br from-teal-500/10 to-transparent backdrop-blur-2xl border border-teal-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-teal-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-teal-500/20 flex items-center justify-center border border-teal-500/30">
-              <Search className="w-6 h-6 text-teal-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Consultas</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">Investigar</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <Search className="w-20 h-20" />
-          </div>
-        </Link>
-
-        <Link href="/admin/disputes" className="group relative overflow-hidden bg-gradient-to-br from-pink-500/10 to-transparent backdrop-blur-2xl border border-pink-500/20 p-6 rounded-[2rem] hover:scale-[1.02] transition-all hover:border-pink-500/40 shadow-2xl">
-          <div className="relative z-10 flex gap-4 items-center mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-pink-500/20 flex items-center justify-center border border-pink-500/30">
-              <Scale className="w-6 h-6 text-pink-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-black tracking-tight text-white">Investigaciones</h3>
-            </div>
-          </div>
-          <div className="relative z-10">
-             <div className="flex items-end gap-2">
-                <span className="text-3xl font-black text-white">Gestión</span>
-             </div>
-          </div>
-          <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-            <Scale className="w-20 h-20" />
-          </div>
-        </Link>      </div>
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">
+          <Card className="lg:col-span-2">
+            <CardHeader title="Rake diario" description={`Comisión de la casa, ${periodHint}`} />
+            <CardBody>
+              <AreaChart
+                label="Rake diario"
+                data={series.map((point) => ({ label: formatDayLabel(point.day), value: point.rake }))}
+                format="currency"
+              />
+            </CardBody>
+          </Card>
+          <Card className="divide-y divide-adm-line">
+            <CardHeader title="Colas" description={`Tiempo medio de resolución, ${periodHint}`} className="pb-3" />
+            <MetricRow label="Depósitos" value={formatDuration(metrics?.avgDepositResolutionMinutes)} hint="de la solicitud a la decisión" />
+            <MetricRow label="Retiros" value={formatDuration(metrics?.avgWithdrawalResolutionMinutes)} hint="de la solicitud a la decisión" />
+            <MetricRow
+              label="Depósito más antiguo"
+              value={formatAge(metrics?.oldestPendingDepositAt) ?? "—"}
+              tone={ageTone(metrics?.oldestPendingDepositAt)}
+            />
+            <MetricRow
+              label="Retiro más antiguo"
+              value={formatAge(metrics?.oldestPendingWithdrawalAt) ?? "—"}
+              tone={ageTone(metrics?.oldestPendingWithdrawalAt)}
+            />
+            <MetricRow label="Rake histórico" value={formatCompactCurrency(metrics?.totalRake ?? statsData.totalRake)} />
+          </Card>
+        </div>
+      </section>
     </div>
   );
 }

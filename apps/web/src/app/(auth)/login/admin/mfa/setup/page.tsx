@@ -59,8 +59,8 @@ export default function AdminMFASetupPage() {
       description="Escanea el código QR con tu app autenticadora (Google Authenticator o Authy)."
     >
       {enrolling ? (
-        <div role="status" className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-slate-400">
-          <Loader2 className="h-6 w-6 animate-spin text-indigo-400 motion-reduce:animate-none" aria-hidden="true" />
+        <div role="status" className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-adm-fg-muted">
+          <Loader2 className="h-6 w-6 animate-spin text-adm-fg-muted motion-reduce:animate-none" aria-hidden="true" />
           Generando código QR…
         </div>
       ) : (
@@ -75,8 +75,8 @@ export default function AdminMFASetupPage() {
               </div>
 
               <div className="space-y-2">
-                <p className="text-center text-xs font-bold uppercase tracking-[0.1em] text-slate-400">Clave manual</p>
-                <p className="select-all break-all rounded-xl border border-white/10 bg-gray-800 p-3 text-center font-mono text-sm text-slate-300">
+                <p className="text-center text-[13px] font-medium text-adm-fg">Clave manual</p>
+                <p className="select-all break-all rounded-[6px] border border-adm-line bg-adm-surface-2 p-3 text-center font-mono text-sm text-adm-fg">
                   {secret}
                 </p>
               </div>
@@ -87,7 +87,7 @@ export default function AdminMFASetupPage() {
             {error && <AdminAlert>{error}</AdminAlert>}
 
             <div className="space-y-2">
-              <label htmlFor="admin-totp-setup" className="block text-xs font-bold uppercase tracking-[0.1em] text-slate-400">
+              <label htmlFor="admin-totp-setup" className="block text-[13px] font-medium text-adm-fg">
                 Código de verificación
               </label>
               <input
@@ -100,7 +100,7 @@ export default function AdminMFASetupPage() {
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
                 placeholder="000000"
                 required
-                className={`${adminInputClass()} h-14 text-center font-mono text-2xl tabular-nums tracking-[0.5em] sm:text-2xl`}
+                className={`${adminInputClass()} h-14 text-center font-mono text-2xl tabular-nums tracking-[0.4em] sm:text-2xl`}
               />
             </div>
 

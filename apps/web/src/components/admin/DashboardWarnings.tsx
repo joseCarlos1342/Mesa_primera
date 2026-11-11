@@ -3,24 +3,24 @@
 import { AlertTriangle } from 'lucide-react';
 
 /**
- * Displays a banner when the dashboard has degraded data sources.
- * Each warning indicates a specific data source that failed.
+ * Aviso cuando el dashboard tiene fuentes de datos degradadas.
+ * Cada aviso indica una fuente concreta que falló.
  */
 export function DashboardWarnings({ warnings = [] }: { warnings?: string[] }) {
   if (!warnings.length) return null;
 
   return (
-    <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 space-y-2">
+    <div role="status" className="rounded-xl border border-adm-warning/30 bg-adm-warning/10 px-4 py-3">
       <div className="flex items-center gap-2">
-        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-        <span className="text-xs font-black uppercase tracking-widest text-amber-400">
+        <AlertTriangle className="h-4 w-4 shrink-0 text-adm-warning" aria-hidden />
+        <span className="text-[13px] font-medium text-adm-fg">
           {warnings.length} fuente{warnings.length > 1 ? 's' : ''} degradada{warnings.length > 1 ? 's' : ''}
         </span>
       </div>
-      <ul className="space-y-1">
+      <ul className="mt-1.5 space-y-0.5 pl-6">
         {warnings.map((w, i) => (
-          <li key={i} className="text-[11px] text-amber-300/80 font-mono pl-6">
-            • {w}
+          <li key={i} className="break-words font-mono text-[12px] text-adm-fg-muted">
+            {w}
           </li>
         ))}
       </ul>

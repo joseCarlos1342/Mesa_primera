@@ -1,10 +1,11 @@
 import { render, screen, within } from '@testing-library/react'
 import AdminPage, { dynamic, revalidate } from '../page'
 import { getAdminDashboardStats, type AdminDashboardStats } from '@/app/actions/admin-dashboard'
+import { getAdminDashboardMetrics } from '@/app/actions/admin-dashboard-metrics'
+import type { AdminDashboardMetrics } from '@/lib/admin-metrics'
 
-jest.mock('@/app/actions/admin-dashboard', () => ({
-  getAdminDashboardStats: jest.fn(),
-}))
+jest.mock('@/app/actions/admin-dashboard', () => ({ getAdminDashboardStats: jest.fn() }))
+jest.mock('@/app/actions/admin-dashboard-metrics', () => ({ getAdminDashboardMetrics: jest.fn() }))
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -12,9 +13,7 @@ jest.mock('next/link', () => ({
 }))
 
 jest.mock('@/components/admin/DashboardWarnings', () => ({
-  DashboardWarnings: ({ warnings }: { warnings: string[] }) => (
-    <aside aria-label="Advertencias dashboard">{warnings.join(' | ')}</aside>
-  ),
+  DashboardWarnings: ({ warnings }: { warnings: string[] }) => <aside aria-label="Advertencias dashboard">{warnings.join(' | ')}</aside>,
 }))
 
 jest.mock('@/components/admin/DashboardAutoRefresh', () => ({
@@ -22,13 +21,7 @@ jest.mock('@/components/admin/DashboardAutoRefresh', () => ({
 }))
 
 jest.mock('@/components/admin/AdminStatusCard', () => ({
-  AdminStatusCard: ({ label, tone, title, detail, tooltip }: {
-    label: string
-    tone: string
-    title: string
-    detail: string
-    tooltip: React.ReactNode
-  }) => (
+  AdminStatusCard: ({ label, tone, title, detail, tooltip }: { label: string; tone: string; title: string; detail: string; tooltip: React.ReactNode }) => (
     <section aria-label={`Estado ${label}`} data-tone={tone}>
       <strong>{title}</strong>
       <p>{detail}</p>
@@ -37,7 +30,8 @@ jest.mock('@/components/admin/AdminStatusCard', () => ({
   ),
 }))
 
-const mockGetAdminDashboardStats = getAdminDashboardStats as jest.MockedFunction<typeof getAdminDashboardStats>
+const mockStats = getAdminDashboardStats as jest.MockedFunction<typeof getAdminDashboardStats>
+const mockMetrics = getAdminDashboardMetrics as jest.MockedFunction<typeof getAdminDashboardMetrics>
 
 const baseStats: AdminDashboardStats = {
   activeUsers: 12,
@@ -58,14 +52,36 @@ const baseStats: AdminDashboardStats = {
   vaultBalance: 2_000_000,
   vaultTotalDeposits: 2_500_000,
   vaultTotalWithdrawals: 500_000,
-  warnings: ['Game server fallback activo'],
+  warnings: ['Game server /matchmake/ no responde — usando fallback DB'],
   fetchedAt: '2026-05-25T12:00:00.000Z',
+}
+
+const metrics: AdminDashboardMetrics = {
+  days: 7,
+  series: [
+    { day: '2026-05-24', rake: 10_000, volume: 100_000, games: 2, signups: 1 },
+    { day: '2026-05-25', rake: 20_000, volume: 200_000, games: 3, signups: 0 },
+  ],
+  current: { rake: 30_000, volume: 300_000, games: 5, signups: 1 },
+  previous: { rake: 15_000, volume: 300_000, games: 0, signups: 2 },
+  rake24h: 20_000,
+  volume24h: 200_000,
+  totalRake: 900_000,
+  oldestPendingDepositAt: new Date(Date.now() - 30 * 3_600_000).toISOString(),
+  oldestPendingWithdrawalAt: null,
+  avgDepositResolutionMinutes: 95,
+  avgWithdrawalResolutionMinutes: null,
+  playersAtTables: 7,
+  openDisputes: 1,
+  openIssues: 2,
+  openRecoveryIncidents: 0,
 }
 
 describe('AdminPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    mockGetAdminDashboardStats.mockResolvedValue(baseStats)
+    mockStats.mockResolvedValue(baseStats)
+    mockMetrics.mockResolvedValue({ ok: true, metrics })
   })
 
   it('fuerza render dinamico sin cache', () => {
@@ -73,72 +89,74 @@ describe('AdminPage', () => {
     expect(revalidate).toBe(0)
   })
 
-  it('renderiza resumen operativo, estados financieros y accesos principales', async () => {
-    render(await AdminPage())
+  it('muestra colas pendientes, salud del sistema, KPIs y tendencias', async () => {
+    render(await AdminPage({ searchParams: Promise.resolve({}) }))
 
-    expect(mockGetAdminDashboardStats).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('heading', { name: /panel de control/i })).toBeInTheDocument()
-    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('Game server fallback activo')
+    expect(mockMetrics).toHaveBeenCalledWith(7)
+    expect(screen.getByRole('heading', { level: 1, name: 'Resumen' })).toBeInTheDocument()
+    expect(screen.getByText('Actualizado 2026-05-25T12:00:00.000Z')).toBeInTheDocument()
+    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('Game server')
+
+    const deposits = screen.getByRole('link', { name: /depósitos por aprobar/i })
+    expect(deposits).toHaveAttribute('href', '/admin/deposits')
+    expect(deposits).toHaveTextContent('hace 30 h')
+    expect(deposits).toHaveTextContent('3')
+    expect(screen.getByRole('link', { name: /incidentes de recovery/i })).toHaveTextContent('Al día')
+    expect(screen.getByRole('link', { name: /dispositivo compartido/i })).toHaveAttribute('href', '/admin/users?q=fraud')
+    expect(screen.getByText('20 elementos pendientes')).toBeInTheDocument()
 
     const vault = screen.getByLabelText('Estado Bóveda')
     expect(vault).toHaveAttribute('data-tone', 'success')
-    expect(within(vault).getByText('OPERATIVO')).toBeInTheDocument()
+    expect(within(vault).getByText('Operativo')).toBeInTheDocument()
     expect(within(vault).getByText('Cobertura 98%')).toBeInTheDocument()
-    expect(within(vault).getByText((text) => text.includes('25.000'))).toBeInTheDocument()
+    expect(screen.getByLabelText('Estado Libro mayor')).toHaveTextContent('Sin diferencias')
+    expect(screen.getByLabelText('Estado Motor de juego')).toHaveAttribute('data-tone', 'warning')
 
-    const ledger = screen.getByLabelText('Estado Libro Mayor')
-    expect(ledger).toHaveAttribute('data-tone', 'success')
-    expect(within(ledger).getByText('Sin diferencias')).toBeInTheDocument()
-
-    expect(screen.getByRole('link', { name: /Fichas en Plataforma/i })).toHaveAttribute('href', '/admin/users')
-    expect(screen.getByRole('link', { name: /Ganancias \(Rake\)/i })).toHaveAttribute('href', '/admin/ganancias')
-    expect(screen.getByRole('link', { name: /Mesas en Curso/i })).toHaveAttribute('href', '/admin/tables')
-    expect(screen.getByRole('link', { name: /Alertas de Fraude/i })).toHaveAttribute('href', '/admin/users?q=fraud')
-    expect(screen.getAllByText('Actualizado 2026-05-25T12:00:00.000Z')).toHaveLength(4)
-
-    expect(screen.getByRole('link', { name: /Depósitos/i })).toHaveAttribute('href', '/admin/deposits')
-    expect(screen.getByRole('link', { name: /Retiros/i })).toHaveAttribute('href', '/admin/withdrawals')
-    expect(screen.getByRole('link', { name: /Soporte/i })).toHaveAttribute('href', '/admin/support')
-    expect(screen.getByRole('link', { name: /Alertas Mesa/i })).toHaveAttribute('href', '/admin/alerts')
-    expect(screen.getByRole('link', { name: /Log del Servidor/i })).toHaveAttribute('href', '/admin/server-log')
-    expect(screen.getByRole('link', { name: /Recovery Incidentes/i })).toHaveAttribute('href', '/admin/recovery')
-    expect(screen.getByRole('link', { name: /Investigaciones/i })).toHaveAttribute('href', '/admin/disputes')
+    expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('7')
+    expect(screen.getByRole('link', { name: /^rake/i })).toHaveTextContent('+100%')
+    expect(screen.getByRole('link', { name: /partidas jugadas/i })).toHaveTextContent('Sin periodo previo')
+    expect(screen.getByText('1 h 35 min')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /rake diario: 2 puntos/i })).toBeInTheDocument()
   })
 
-  it('mapea estados de alerta/desconocido y omite advertencias/refresh si no vienen en datos', async () => {
-    mockGetAdminDashboardStats.mockResolvedValue({
+  it('usa 30 días cuando lo pide la URL y degrada si la RPC falla', async () => {
+    mockMetrics.mockResolvedValue({ ok: false, warning: 'get_admin_dashboard_metrics no disponible' })
+    mockStats.mockResolvedValue({
       ...baseStats,
-      totalLedgerBalance: 1_500_050,
       ledgerIntegrityStatus: 'ALERTA',
       ledgerIntegrityDiff: 50,
       vaultStatus: 'DESCONOCIDO',
-      vaultCoverage: 0,
       warnings: [],
       fetchedAt: '',
     })
 
-    render(await AdminPage())
+    render(await AdminPage({ searchParams: Promise.resolve({ period: '30' }) }))
 
-    const vault = screen.getByLabelText('Estado Bóveda')
-    expect(vault).toHaveAttribute('data-tone', 'neutral')
-    expect(within(vault).getByText('DESCONOCIDO')).toBeInTheDocument()
-    expect(within(vault).getByText('Sin lectura disponible')).toBeInTheDocument()
-
-    const ledger = screen.getByLabelText('Estado Libro Mayor')
-    expect(ledger).toHaveAttribute('data-tone', 'warning')
-    expect(ledger).toHaveTextContent(/Diff\s+\$\s*1/)
-    expect(screen.queryByLabelText('Advertencias dashboard')).not.toBeInTheDocument()
+    expect(mockMetrics).toHaveBeenCalledWith(30)
+    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('get_admin_dashboard_metrics')
+    expect(screen.getByLabelText('Estado Bóveda')).toHaveAttribute('data-tone', 'neutral')
+    expect(screen.getByLabelText('Estado Bóveda')).toHaveTextContent('Sin lectura disponible')
+    expect(screen.getByLabelText('Estado Libro mayor')).toHaveAttribute('data-tone', 'warning')
+    expect(screen.getByLabelText('Estado Motor de juego')).toHaveAttribute('data-tone', 'success')
     expect(screen.queryByText(/Actualizado/)).not.toBeInTheDocument()
+    expect(screen.getByText('Sin datos para el periodo')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '30 días' })).toHaveAttribute('aria-current', 'true')
   })
 
-  it('muestra error visible si falla la carga del dashboard', async () => {
+  it('muestra un estado de error si falla la carga', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    mockGetAdminDashboardStats.mockRejectedValue(new Error('stats offline'))
+    mockStats.mockRejectedValue(new Error('stats offline'))
 
-    render(await AdminPage())
+    render(await AdminPage({}))
 
-    expect(screen.getByRole('heading', { name: /error al cargar el dashboard/i })).toBeInTheDocument()
+    expect(screen.getByText('No se pudo cargar el resumen')).toBeInTheDocument()
     expect(screen.getByText('stats offline')).toBeInTheDocument()
     expect(consoleError).toHaveBeenCalledWith('[AdminPage] Error cargando estadísticas:', expect.any(Error))
+    consoleError.mockRestore()
+  })
+
+  it('propaga las redirecciones de Next', async () => {
+    mockStats.mockRejectedValue(new Error('NEXT_REDIRECT'))
+    await expect(AdminPage({})).rejects.toThrow('NEXT_REDIRECT')
   })
 })

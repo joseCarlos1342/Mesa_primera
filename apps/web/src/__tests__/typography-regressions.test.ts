@@ -28,12 +28,17 @@ describe('sistema tipográfico de Mesa Primera', () => {
 
   it('mantiene los tokens de player y admin en una única fuente CSS', () => {
     const playerTheme = readSource('../app/(player)/player.css')
-    const adminTheme = readSource('../app/(admin)/admin/admin.css')
+    const adminLayoutCss = readSource('../app/(admin)/admin/admin.css')
+    const adminTheme = readSource('../design/admin-theme.css')
+    const globals = readSource('../app/globals.css')
 
     expect(playerTheme).toMatch(/@import\s+["']\.\.\/\.\.\/design\/player-theme\.css["']/)
-    expect(adminTheme).toMatch(/@import\s+["']\.\.\/\.\.\/\.\.\/design\/admin-theme\.css["']/)
+    // Los tokens admin se registran junto a Tailwind y quedan aislados con el prefijo adm-.
+    expect(globals).toMatch(/@import\s+["']\.\.\/design\/admin-theme\.css["']/)
+    expect(adminTheme).toMatch(/--color-adm-canvas:\s*var\(--adm-canvas\)/)
+    expect(adminTheme).not.toMatch(/--color-(primary|surface|background):/)
     expect(playerTheme).not.toMatch(/--font-headline-lg:/)
-    expect(adminTheme).not.toMatch(/--font-headline-lg:/)
+    expect(adminLayoutCss).not.toMatch(/--font-headline-lg:/)
   })
 
   it('respeta la preferencia de movimiento reducido', () => {

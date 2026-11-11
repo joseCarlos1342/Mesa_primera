@@ -11,13 +11,13 @@ describe('Admin security entry points', () => {
     expect(source).toContain('href="/login/admin/recovery"')
   })
 
-  it('adds a security shortcut to the admin dashboard', () => {
+  it('mantiene Seguridad en la navegación fija del admin', () => {
     const source = fs.readFileSync(
-      path.resolve(__dirname, '../app/(admin)/admin/page.tsx'),
+      path.resolve(__dirname, '../components/admin/admin-nav.ts'),
       'utf-8'
     )
 
-    expect(source).toContain('href="/admin/security"')
+    expect(source).toContain("href: '/admin/security'")
   })
 
   it('exposes a recovery code fallback on the admin MFA page', () => {

@@ -51,7 +51,7 @@ export default function AdminRegisterPage() {
         </AdminButton>
       </form>
 
-      <p className="mt-6 border-t border-white/5 pt-5 text-sm text-slate-400">
+      <p className="mt-6 border-t border-adm-line pt-5 text-sm text-adm-fg-muted">
         ¿Ya estás autorizado?{' '}
         <Link href="/login/admin" className={adminTextLink}>
           Iniciar sesión admin

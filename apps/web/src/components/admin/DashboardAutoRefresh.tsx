@@ -32,19 +32,19 @@ export function DashboardAutoRefresh({ fetchedAt }: { fetchedAt: string }) {
     };
   }, [fetchedAt, router]);
 
-  const label = secondsAgo < 5
-    ? 'ACTUALIZADO'
-    : `HACE ${secondsAgo}s`;
+  const fresh = secondsAgo < 35;
+  const label = secondsAgo < 5 ? 'Actualizado' : `Hace ${secondsAgo} s`;
 
   return (
     <span
-      className="text-[10px] font-bold tracking-tighter"
-      title={`Última carga: ${new Date(fetchedAt).toLocaleTimeString('es-ES')}`}
+      className="inline-flex items-center gap-1.5 text-[12px] text-adm-fg-muted"
+      title={`Última carga: ${new Date(fetchedAt).toLocaleTimeString('es-CO')}`}
     >
-      <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 ${secondsAgo < 35 ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
-      <span className={secondsAgo < 35 ? 'text-emerald-500' : 'text-amber-500'}>
-        {label}
-      </span>
+      <span
+        aria-hidden
+        className={`inline-block size-1.5 rounded-full ${fresh ? 'bg-adm-success' : 'bg-adm-warning animate-pulse'}`}
+      />
+      <span className="font-mono tabular-nums">{label}</span>
     </span>
   );
 }

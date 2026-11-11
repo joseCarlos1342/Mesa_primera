@@ -64,7 +64,7 @@ describe('admin small controls', () => {
       jest.advanceTimersByTime(1000)
     })
 
-    expect(screen.getByText('HACE 11s')).toBeInTheDocument()
+    expect(screen.getByText('Hace 11 s')).toBeInTheDocument()
 
     act(() => {
       jest.advanceTimersByTime(29_000)

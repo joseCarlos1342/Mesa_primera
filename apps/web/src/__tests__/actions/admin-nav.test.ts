@@ -1,0 +1,39 @@
+/**
+ * @jest-environment node
+ */
+import { getAdminNavCounts } from '@/app/actions/admin-nav'
+import { createClient } from '@/utils/supabase/server'
+
+jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
+
+const COUNTS: Record<string, number> = { deposit_requests: 2, withdrawal_requests: 1, support_tickets: 3, table_help_requests: 4 }
+
+function mockClient({ role = 'admin', user = { id: 'a' } as { id: string } | null } = {}) {
+  const from = jest.fn((table: string) => {
+    if (table === 'profiles') {
+      return { select: () => ({ eq: () => ({ single: jest.fn().mockResolvedValue({ data: { role } }) }) }) }
+    }
+    const result = Promise.resolve({ count: COUNTS[table] })
+    return { select: () => ({ eq: () => result, in: () => result }) }
+  })
+  ;(createClient as jest.Mock).mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user } }) }, from })
+  return from
+}
+
+describe('getAdminNavCounts', () => {
+  it('devuelve los pendientes para un admin', async () => {
+    mockClient()
+    await expect(getAdminNavCounts()).resolves.toEqual({ deposits: 2, withdrawals: 1, support: 3, alerts: 4 })
+  })
+
+  it('devuelve {} para un jugador sin consultar colas', async () => {
+    const from = mockClient({ role: 'player' })
+    await expect(getAdminNavCounts()).resolves.toEqual({})
+    expect(from).toHaveBeenCalledTimes(1)
+  })
+
+  it('devuelve {} sin sesión', async () => {
+    mockClient({ user: null })
+    await expect(getAdminNavCounts()).resolves.toEqual({})
+  })
+})

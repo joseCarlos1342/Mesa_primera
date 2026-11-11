@@ -1,347 +1,277 @@
 ---
 version: alpha
 name: Mesa Primera — Admin
-description: Identidad visual del panel de administración. Interfaz oscura, corporativa y funcional orientada a operadores y gestión de plataforma.
+description: Consola de operación del club. Neutra, densa y precisa, con tema claro, oscuro y del sistema. El color solo comunica estado.
 colors:
-  background: "#111827"
-  surface: "#1f2937"
-  surface-elevated: "#374151"
-  surface-card: "#111827"
-  surface-card-hover: "#0b0f19"
-  primary: "#6265f1"
-  primary-light: "#818cf8"
-  primary-dark: "#4338ca"
-  text-primary: "#ffffff"
-  text-secondary: "#cbd5e1"
-  text-tertiary: "#94a3b8"
-  text-muted: "#64748b"
-  text-on-primary: "#ffffff"
-  border-subtle: "#f8f9fa"
-  border-default: "#f1f3f5"
-  border-hover: "#e9ecef"
-  success: "#34d399"
-  warning: "#fbbf24"
-  danger: "#f87171"
-  info: "#60a5fa"
-  accent-indigo: "#6366f1"
-  accent-emerald: "#34d399"
-  accent-blue: "#60a5fa"
-  accent-amber: "#fbbf24"
-  accent-red: "#f87171"
-  accent-purple: "#a78bfa"
-  accent-teal: "#2dd4bf"
-  accent-pink: "#f472b6"
-  accent-rose: "#fb7185"
+  primary: "#171717"
+  canvas: "#ffffff"
+  surface: "#ffffff"
+  surface-2: "#fafafa"
+  hover: "#f2f2f2"
+  line: "#eaeaea"
+  line-strong: "#d4d4d4"
+  fg: "#171717"
+  fg-muted: "#5c5c5c"
+  fg-subtle: "#737373"
+  inverse: "#171717"
+  inverse-fg: "#ffffff"
+  accent: "#4f46e5"
+  success: "#15803d"
+  warning: "#a35200"
+  danger: "#d32f2f"
+  info: "#0062c4"
 typography:
-  headline-display:
+  page-title:
     fontFamily: Source Sans 3
-    fontSize: 36px
-    fontWeight: 900
-    lineHeight: 1.1
-    letterSpacing: -0.025em
-  headline-lg:
-    fontFamily: Source Sans 3
-    fontSize: 28px
-    fontWeight: 800
-    lineHeight: 1.2
+    fontSize: 24px
+    fontWeight: 600
+    lineHeight: 1.25
     letterSpacing: -0.02em
-  headline-md:
-    fontFamily: Source Sans 3
-    fontSize: 20px
-    fontWeight: 700
-    lineHeight: 1.3
-  headline-sm:
-    fontFamily: Source Sans 3
-    fontSize: 18px
-    fontWeight: 700
-    lineHeight: 1.3
-  body-lg:
+  section-title:
     fontFamily: Source Sans 3
     fontSize: 16px
-    fontWeight: 400
-    lineHeight: 1.6
-  body-md:
+    fontWeight: 600
+    lineHeight: 1.4
+  body:
     fontFamily: Source Sans 3
     fontSize: 14px
     fontWeight: 400
     lineHeight: 1.5
-  body-sm:
+  small:
+    fontFamily: Source Sans 3
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 1.45
+  label:
+    fontFamily: Source Sans 3
+    fontSize: 13px
+    fontWeight: 500
+    lineHeight: 1.3
+  caption:
     fontFamily: Source Sans 3
     fontSize: 12px
+    fontWeight: 500
+    lineHeight: 1.3
+  metric:
+    fontFamily: Geist Mono
+    fontSize: 24px
+    fontWeight: 500
+    lineHeight: 1.1
+    letterSpacing: -0.02em
+  data:
+    fontFamily: Geist Mono
+    fontSize: 13px
     fontWeight: 400
     lineHeight: 1.4
-  label-lg:
-    fontFamily: Source Sans 3
-    fontSize: 12px
-    fontWeight: 800
-    lineHeight: 1
-    letterSpacing: 0.1em
-  label-md:
-    fontFamily: Source Sans 3
-    fontSize: 11px
-    fontWeight: 700
-    lineHeight: 1
-    letterSpacing: 0.1em
-  label-sm:
-    fontFamily: Source Sans 3
-    fontSize: 10px
-    fontWeight: 700
-    lineHeight: 1
-    letterSpacing: 0.1em
-  mono:
-    fontFamily: Geist Mono
-    fontSize: 10px
-    fontWeight: 400
-    lineHeight: 1.5
 rounded:
   none: 0px
-  sm: 6px
-  md: 12px
-  lg: 16px
-  xl: 24px
-  2xl: 32px
-  card: 32px
+  control: 6px
+  card: 12px
+  sheet: 16px
   full: 9999px
 spacing:
   xs: 4px
   sm: 8px
-  md: 16px
-  lg: 24px
-  xl: 32px
-  2xl: 48px
-  gutter: 24px
+  md: 12px
+  lg: 16px
+  xl: 24px
+  2xl: 32px
   section: 40px
 components:
-  button-primary:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.text-on-primary}"
-    rounded: "{rounded.md}"
-    padding: 10px 20px
-    typography: "{typography.label-md}"
-  button-primary-hover:
-    backgroundColor: "{colors.primary-light}"
-  button-primary-active:
-    backgroundColor: "{colors.primary-dark}"
-  button-secondary:
-    backgroundColor: "{colors.background}"
-    textColor: "{colors.text-secondary}"
-    rounded: "{rounded.md}"
-    padding: 10px 20px
-    typography: "{typography.label-md}"
+  page:
+    backgroundColor: "{colors.canvas}"
+    textColor: "{colors.fg}"
+    typography: "{typography.body}"
   card:
-    backgroundColor: "{colors.surface-card}"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.card}"
-    padding: 24px
-    typography: "{typography.body-md}"
-  card-hover:
-    backgroundColor: "{colors.surface-card-hover}"
-    textColor: "{colors.text-primary}"
-  header:
-    backgroundColor: "#111827cc"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.none}"
-    padding: 14px 24px
-    typography: "{typography.headline-sm}"
-  stat-card:
-    backgroundColor: "{colors.surface-card}"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.card}"
-    padding: 20px
-    typography: "{typography.label-sm}"
-  nav-card:
     backgroundColor: "{colors.surface}"
-    textColor: "{colors.text-primary}"
+    textColor: "{colors.fg}"
     rounded: "{rounded.card}"
-    padding: 24px
-    typography: "{typography.headline-sm}"
-  nav-card-hover:
-    backgroundColor: "{colors.surface-elevated}"
-    textColor: "{colors.text-primary}"
+    padding: 16px
+    typography: "{typography.body}"
+  card-footer:
+    backgroundColor: "{colors.surface-2}"
+    textColor: "{colors.fg-muted}"
+    padding: 12px 16px
+    typography: "{typography.small}"
+  card-divider:
+    backgroundColor: "{colors.line}"
+    height: 1px
+  control-border:
+    backgroundColor: "{colors.line-strong}"
+    height: 1px
+  row-hover:
+    backgroundColor: "{colors.hover}"
+    textColor: "{colors.fg}"
+  button-primary:
+    backgroundColor: "{colors.inverse}"
+    textColor: "{colors.inverse-fg}"
+    rounded: "{rounded.control}"
+    padding: 0 12px
+    height: 36px
+    typography: "{typography.label}"
+  button-secondary:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.fg}"
+    rounded: "{rounded.control}"
+    padding: 0 12px
+    height: 36px
+    typography: "{typography.label}"
+  button-danger:
+    backgroundColor: "{colors.danger}"
+    textColor: "{colors.inverse-fg}"
+    rounded: "{rounded.control}"
+    padding: 0 12px
+    height: 36px
+    typography: "{typography.label}"
   input:
     backgroundColor: "{colors.surface}"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.md}"
-    padding: 10px 16px
-    typography: "{typography.body-md}"
-  input-focus:
-    backgroundColor: "{colors.surface-elevated}"
+    textColor: "{colors.fg}"
+    rounded: "{rounded.control}"
+    padding: 0 12px
+    height: 40px
+    typography: "{typography.body}"
+  nav-item:
+    textColor: "{colors.fg-muted}"
+    rounded: "{rounded.control}"
+    padding: 6px 8px
+    typography: "{typography.label}"
+  nav-item-active:
+    backgroundColor: "{colors.hover}"
+    textColor: "{colors.fg}"
+  section-heading:
+    textColor: "{colors.fg}"
+    typography: "{typography.section-title}"
   metadata:
-    textColor: "{colors.text-tertiary}"
-    typography: "{typography.label-sm}"
-  divider-subtle:
-    backgroundColor: "{colors.border-subtle}"
-    height: 1px
-  divider-default:
-    backgroundColor: "{colors.border-default}"
-    height: 1px
-  divider-hover:
-    backgroundColor: "{colors.border-hover}"
-    height: 1px
+    textColor: "{colors.fg-subtle}"
+    typography: "{typography.caption}"
+  kpi-value:
+    textColor: "{colors.fg}"
+    typography: "{typography.metric}"
+  data-cell:
+    textColor: "{colors.fg}"
+    typography: "{typography.data}"
+  link:
+    textColor: "{colors.accent}"
+    typography: "{typography.label}"
   status-success:
     textColor: "{colors.success}"
-    typography: "{typography.label-md}"
+    typography: "{typography.caption}"
   status-warning:
     textColor: "{colors.warning}"
-    typography: "{typography.label-md}"
-  status-info:
-    textColor: "{colors.info}"
-    typography: "{typography.label-md}"
+    typography: "{typography.caption}"
   status-danger:
     textColor: "{colors.danger}"
-    typography: "{typography.label-md}"
-  status-neutral:
-    textColor: "{colors.text-muted}"
-    typography: "{typography.label-md}"
-  incident-log-marker:
-    textColor: "{colors.accent-rose}"
-    typography: "{typography.label-sm}"
-  finance-accent:
-    textColor: "{colors.accent-indigo}"
-  user-accent:
-    textColor: "{colors.accent-emerald}"
-  table-accent:
-    textColor: "{colors.accent-blue}"
-  warning-accent:
-    textColor: "{colors.accent-amber}"
-  critical-accent:
-    textColor: "{colors.accent-red}"
-  support-accent:
-    textColor: "{colors.accent-purple}"
-  investigation-accent:
-    textColor: "{colors.accent-teal}"
-  dispute-accent:
-    textColor: "{colors.accent-pink}"
+    typography: "{typography.caption}"
+  status-info:
+    textColor: "{colors.info}"
+    typography: "{typography.caption}"
+  primary-mark:
+    textColor: "{colors.primary}"
 ---
 
 ## Overview
 
-El panel de administración de **Mesa Primera** está diseñado para operadores que necesitan información crítica al instante. El diseño es:
+El panel de administración de **Mesa Primera** es la consola donde el equipo del club aprueba dinero, atiende jugadores y vigila la integridad del sistema. Toma como referencia el dashboard de Vercel:
 
-- **Funcional y denso:** Máxima densidad de información sin sacrificar legibilidad. Labels pequeños (10-11px), números grandes y monoespaciados.
-- **Oscuro y profesional:** Fondo gris-azulado oscuro (#111827) para reducir fatiga visual en sesiones prolongadas de monitoreo.
-- **Semántico por color:** Cada funcionalidad tiene un color de acento distintivo (indigo para finanzas, emerald para usuarios, rojo para alertas) que permite identificar secciones a golpe de vista.
-- **Tipografía técnica:** Source Sans 3 para UI limpia y Geist Mono para datos numéricos y auditoría.
+- **Neutro y estructurado.** Fondos blancos o negros, bordes de 1px y texto en dos o tres grises. La jerarquía sale del tamaño, el peso y el espacio, no del color.
+- **El color significa algo.** Verde, ámbar, rojo y azul solo aparecen como estado (operativo, alerta, crítico, informativo). El índigo queda para enlaces, foco y la selección actual. No hay color por sección.
+- **Móvil primero.** En el teléfono se usa como una app: barra inferior de pestañas, panel "Más" que sube desde abajo, acciones al alcance del pulgar y zonas táctiles de 44px.
+- **Denso en escritorio.** Barra lateral fija con grupos y contadores, tablas compactas y cifras alineadas en Geist Mono.
+
+Es un mundo visual distinto del jugador: nada de dorado, verde de tapete ni Alegreya.
 
 ## Colors
 
-La paleta sigue una estructura semántica funcional:
+El formato DESIGN.md admite una sola paleta. El YAML define el **tema claro**; el **tema oscuro** usa los mismos roles con los valores de la tabla. Ambos viven en `src/design/admin-theme.css` como variables `--adm-*` dentro de `.admin-layout`, seleccionadas por `data-theme="light|dark|system"`. Las utilidades de Tailwind llevan el prefijo `adm-` (`bg-adm-surface`, `text-adm-fg-muted`, `border-adm-line`) para no chocar con los tokens del player.
 
-- **Background (#111827):** Gris azulado muy oscuro. Fondo principal del dashboard.
-- **Surface (#1f2937):** Gris azulado para tarjetas, inputs y elementos elevados.
-- **Surface Elevated (#374151):** Gris medio para estados hover y elementos secundarios.
-- **Surface Card (rgba(17,24,39,0.4)):** Tarjetas con fondo semitransparente y backdrop-blur.
-- **Surface Card Hover (rgba(17,24,39,0.6)):** Estado hover de tarjetas.
-- **Primary (#6366f1):** Indigo. Color principal de interacción: enlaces, botones primarios, acentos de navegación.
-- **Primary Light (#818cf8):** Indigo claro para hovers.
-- **Primary Dark (#4338ca):** Indigo oscuro para estados activos.
-- **Text Primary (#ffffff):** Blanco puro para títulos y datos críticos.
-- **Text Secondary (#cbd5e1):** Gris claro para subtítulos y descripciones.
-- **Text Tertiary (#94a3b8):** Gris medio para metadata y labels.
-- **Text Muted (#64748b):** Gris apagado para texto deshabilitado o menos relevante.
-- **Border Subtle (rgba(255,255,255,0.05)):** Bordes casi invisibles para separar secciones sin romper la continuidad visual.
-- **Border Default (rgba(255,255,255,0.1)):** Bordes estándar para tarjetas y contenedores.
-- **Border Hover (rgba(255,255,255,0.2)):** Bordes más visibles en estado hover.
+| Rol | Claro | Oscuro | Uso |
+|:--|:--|:--|:--|
+| canvas | `#ffffff` | `#000000` | Fondo de página |
+| surface | `#ffffff` | `#0a0a0a` | Tarjetas, barra lateral, paneles |
+| surface-2 | `#fafafa` | `#111111` | Pie de tarjeta, cabecera de tabla, campos deshabilitados |
+| hover | `#f2f2f2` | `#1a1a1a` | Hover de filas y elemento de navegación activo |
+| line | `#eaeaea` | `#1f1f1f` | Bordes de tarjetas y divisores |
+| line-strong | `#d4d4d4` | `#2e2e2e` | Bordes de controles y hover de tarjetas |
+| fg | `#171717` | `#ededed` | Texto principal y cifras |
+| fg-muted | `#5c5c5c` | `#a1a1a1` | Descripciones y etiquetas |
+| fg-subtle | `#737373` | `#8f8f8f` | Metadatos y marcas de tiempo |
+| inverse / inverse-fg | `#171717` / `#fff` | `#ededed` / `#0a0a0a` | Botón primario invertido |
+| accent | `#4f46e5` | `#8b93ff` | Enlaces, foco, selección |
+| success | `#15803d` | `#4ade80` | Operativo, aprobado, delta positivo |
+| warning | `#a35200` | `#f5a524` | Alerta, pendiente con antigüedad |
+| danger | `#d32f2f` | `#ff6166` | Crítico, rechazar, errores |
+| info | `#0062c4` | `#52a8ff` | Informativo, en curso |
 
-### Acentos Funcionales
+`primary` es la tinta principal (`#171717`) para cumplir el formato; en la interfaz se usa como `fg` e `inverse`. Los fondos suaves de estado se derivan con `color-mix` o la opacidad de Tailwind (`bg-adm-danger/10`), nunca con colores sueltos.
 
-Cada área del admin tiene un color semántico asignado:
-
-- **Indigo (#6366f1):** Finanzas, saldos, bóveda, ledger.
-- **Emerald (#34d399):** Usuarios, estados operativos, éxito.
-- **Blue (#60a5fa):** Mesas en curso, juego activo.
-- **Amber (#fbbf24):** Retiros, advertencias, estados de alerta.
-- **Red (#f87171):** Alertas de fraude, disputas, errores críticos.
-- **Purple (#a78bfa):** Soporte, repeticiones, tickets.
-- **Teal (#2dd4bf):** Consultas, investigación, búsquedas.
-- **Pink (#f472b6):** Disputas, mediación.
-- **Rose (#fb7185):** Logs del servidor, incidentes.
+Todos los pares de texto cumplen WCAG AA (4.5:1) en ambos temas sobre `surface` y `surface-2`.
 
 ## Typography
 
-La tipografía es puramente funcional y técnica:
-
-- **Source Sans 3:** Sans humanista, legible y consistente con la experiencia player sin mezclar su paleta ni su atmósfera.
-- **Geist Mono:** Usada exclusivamente para datos numéricos, balances, timestamps y auditoría.
-
-Los tamaños tipográficos son deliberadamente pequeños para maximizar la densidad de información:
-
-- **Labels:** 10-11px, uppercase, tracking 0.1em, font-weight 700. Identifican secciones y métricas.
-- **Datos numéricos:** 10px monoespaciado para alineación perfecta en tablas de balances.
-- **Headlines:** 28-36px, font-weight 900, tracking tight. Solo para títulos de página.
-- **Body:** 12-14px para descripciones y tooltips.
+- **Source Sans 3** (`--font-ui`) para toda la interfaz. **Geist Mono** (`--font-data`) solo para cifras, importes, identificadores, timestamps y logs, siempre con `tabular-nums`.
+- Escala fija en rem con pasos cortos: título de página 24px/600, título de sección 16px/600, cuerpo 14px, secundario 13px, metadatos 12px/500.
+- Etiquetas en minúscula normal (tipo oración) con peso 500. Sin mayúsculas con tracking, sin cursivas, sin `font-black`, sin texto degradado.
+- Valores de KPI: Geist Mono 24px/500 (28px en escritorio grande).
 
 ## Layout
 
-El layout es denso y eficiente:
-
-- **Header fijo:** Altura compacta (~56px), fondo semitransparente con blur.
-- **Grid de stats:** 2 columnas en móvil, 4 en desktop. Tarjetas de estadísticas con ancho mínimo cero para truncamiento controlado.
-- **Grid de navegación:** 1 columna en móvil, 2 en tablet, 3-5 en desktop.
-- **Spacing:** Basado en 8px. Padding de tarjetas: 20-24px. Gap entre tarjetas: 24px.
+- **Escritorio (≥1024px):** barra lateral fija de 240px (buscador "Find" con atajo `F` o `/`, grupos separados por líneas, contadores, menú de usuario al pie) y barra superior de 56px con migas, título y acciones. El contenido se centra con un máximo de 1200px y padding de 24-32px.
+- **Móvil (<1024px):** barra superior de 52px con volver, título centrado y acciones; barra inferior de 5 pestañas (Inicio · Finanzas · Mesas · Soporte · Más) con `safe-area-inset-bottom`. "Más" abre un panel inferior con búsqueda y todos los grupos. Las subsecciones se recorren con pestañas segmentadas desplazables.
+- **Navegación:** Inicio; Operación (Mesas, Alertas de mesa, Repeticiones, Reglas); Finanzas (Depósitos, Retiros, Ledger, Ganancias, Recovery); Jugadores (Usuarios, Soporte, Consultas, Investigaciones, Broadcast); Sistema (Auditoría, Seguridad, Log del servidor). Una sola fuente: `components/admin/admin-nav.ts`.
+- **Ritmo:** base de 4px. Tarjetas con padding de 16px (20px en escritorio), 12-16px entre tarjetas y 32-40px entre secciones. Más espacio sobre un título que debajo.
 
 ## Elevation & Depth
 
-La profundidad es mínima y funcional:
-
-- **Backdrop blur:** blur-sm (8px) en el header; blur-lg (16px) en tarjetas de navegación.
-- **Sombras:** shadow-lg y shadow-2xl sutiles para tarjetas interactivas.
-- **Gradientes:** Degradados muy sutiles de color/10 a transparente para crear jerarquía sin peso visual (ej: `from-indigo-500/10 to-transparent`).
-- **Sin sombras planas:** No se usan sombras duras. La separación se logra mediante bordes y transparencia.
+- La separación se hace con bordes de 1px (`line`) y con el salto entre `canvas`, `surface` y `surface-2`.
+- Sin glassmorphism, sin `backdrop-blur` decorativo, sin degradados ni halos de color.
+- Solo los elementos que flotan llevan sombra: menús, paneles inferiores y diálogos (`0 8px 30px rgb(0 0 0 / 0.12)` en claro, borde `line-strong` en oscuro).
+- La barra superior y la inferior son opacas con borde, sin desenfoque.
 
 ## Shapes
 
-Las formas son modernas y amplias:
-
-- **Tarjetas:** Radio extremo de 32px (rounded-card). Proporciona un aspecto moderno y distintivo.
-- **Iconos contenedores:** 48x48px con radio 16px (rounded-2xl), fondo color/20, borde color/30.
-- **Botones:** Radio 12px (rounded-md).
-- **Inputs:** Radio 12px (rounded-md).
+- Controles (botones, campos, selectores, pestañas): 6px.
+- Tarjetas y tablas: 12px.
+- Paneles inferiores y diálogos: 16px arriba en móvil, 12px en escritorio.
+- Píldoras (`full`) solo para badges pequeños, contadores y el punto de estado.
+- Iconos de Lucide a 16px (18-20px en la barra inferior) con trazo 1.75.
 
 ## Components
 
-### Buttons
+Los componentes viven en `src/components/admin/ui/` y solo usan tokens `adm-*`.
 
-- **Primary:** Fondo indigo (#6366f1), texto blanco, radio 12px, padding 10px 20px. Hover: indigo claro.
-- **Secondary:** Fondo transparente, borde blanco/10, texto gris claro. Hover: fondo elevado.
+### Botones
+- **Primario:** invertido (negro sobre blanco en claro, blanco sobre negro en oscuro), 36px de alto (40px en móvil), radio 6px.
+- **Secundario:** fondo `surface`, borde `line-strong`, hover `hover`.
+- **Peligro:** fondo `danger`, texto blanco. Solo para acciones destructivas o de rechazo.
+- **Fantasma:** sin fondo ni borde, hover `hover`. Para acciones de icono.
+- Estados: hover, foco con anillo `accent`, activo, deshabilitado al 50 % y cargando con spinner y etiqueta.
 
-### Cards
+### Tarjetas
+- **Card:** `surface`, borde `line`, radio 12px. Título 14-16px/600 y descripción `fg-muted`.
+- **Tarjeta de ajustes:** título, descripción y campo; pie en `surface-2` con la pista a la izquierda y el botón a la derecha. Se usa en Reglas, Seguridad, Broadcast y la configuración de mesas.
+- Nunca tarjetas dentro de tarjetas.
 
-- **Stat Card:** Fondo semitransparente (#111827/40), borde blanco/5, radio 32px, padding 20px. Contiene: icono con fondo de color, label uppercase 10px, valor numérico grande en blanco.
-- **Nav Card:** Degradado desde color de acento/10 hacia transparente, borde color/20, radio 32px. Hover: borde color/40, scale 1.02.
+### Datos
+- **KpiTile:** etiqueta `fg-muted`, valor en `metric`, delta coloreado por signo y gráfica pequeña a la derecha.
+- **AttentionRow:** fila enlazada con icono, título, detalle (antigüedad) y contador; el contador se pinta en `warning` o `danger` solo cuando hay trabajo pendiente.
+- **Tabla (ResponsiveDataView):** cabecera `surface-2` con etiquetas 12px/500, filas de 44-52px con hover `hover`. Por debajo de 1024px se transforma en lista de tarjetas-fila.
+- **Gráficas:** SVG propio, línea de 1.5px en `fg` o `accent` y área al 8-12 %. `role="img"` con resumen textual.
+- **StatusDot + Badge:** punto de 8px y badge 12px/500 con fondo del estado al 10 %.
 
-### Header
+### Estado vacío
+Icono de 20px dentro de un círculo de 40px con borde `line`, título 14px/600, una línea de ayuda en `fg-muted` y, si aplica, un botón secundario.
 
-- Fijo top-0, z-50.
-- Fondo #111827/80 con backdrop-blur-sm.
-- Borde inferior blanco/10.
-- Contiene: logo "Admin" en blanco (hover indigo-300), acciones del header a la derecha.
-
-### Status Cards
-
-- Componentes específicos para estados operativos (Bóveda, Ledger Mayor).
-- Icono + label + título + detalle + tooltip informativo.
-- Colores semánticos: emerald para OPERATIVO, amber para ALERTA, red para CRÍTICO, slate para DESCONOCIDO.
-
-### Inputs
-
-- Fondo #1f2937, borde blanco/10, radio 12px.
-- Texto blanco, placeholder en gris muted.
-- Focus: borde indigo.
-
-### Autenticación admin (login, 2FA, recuperación, alta)
-
-- **AdminAuthShell** (`src/components/auth/AdminAuthShell.tsx`): header compacto de 56px como el del panel y una tarjeta centrada de 28rem (`surface-card` al 40%, borde blanco/10, radio 32px) con icono indigo en contenedor de 48px y título `headline-lg`.
-- Campos de 48px sobre `surface` con label `label-lg` en `text-tertiary`; foco indigo, error `danger`, válido `success`. Códigos TOTP y recovery codes en Geist Mono.
-- Un botón primario indigo por formulario; el recovery code usa el secundario.
-- Sin rojo decorativo, líneas de escaneo, cursivas ni texto degradado: el rojo queda solo para errores.
+### Autenticación admin
+`AdminAuthShell` (login, 2FA, recuperación y alta) usa los mismos tokens: fondo `canvas`, tarjeta centrada de 400px, campos de 40px, un botón primario por formulario y códigos TOTP en Geist Mono. Sigue el tema guardado o el del sistema.
 
 ## Do's and Don'ts
 
-- **Do** usar el color de acento semántico correcto para cada sección (indigo para finanzas, emerald para usuarios, etc.).
-- **Don't** usar los colores dorados/verdes del tema de jugadores en el admin. Son mundos visuales separados.
-- **Do** mantener los números de balance en fuente monoespaciada para alineación perfecta.
-- **Don't** usar tipografía grande (18px+) para labels o metadata. Reservar tamaños grandes solo para valores críticos.
-- **Do** usar bordes blanco/5 para separación sutil y blanco/10 para contenedores.
-- **Don't** usar fondos opacos pesados. Preferir transparencia + backdrop-blur.
-- **Do** respetar la secuencia de colores semánticos para estados: emerald (éxito), amber (alerta), red (crítico), slate (neutral).
+- **Do** usar color solo para estado; todo lo demás en neutros.
+- **Do** mostrar cifras en Geist Mono con `tabular-nums` y alineadas a la derecha en tablas.
+- **Do** dar a cada pantalla un `PageHeader` con título, descripción breve y acciones.
+- **Do** probar cada cambio en 390px, 768px y 1440px, en claro y oscuro.
+- **Don't** usar dorado, verde de tapete ni la tipografía del player.
+- **Don't** usar `backdrop-blur`, degradados, `font-black`, mayúsculas con tracking, cursivas ni `hover:scale`.
+- **Don't** usar radios mayores de 16px en contenedores.
+- **Don't** escribir colores sueltos (`bg-slate-900`, `text-indigo-400`); usar tokens `adm-*`.
+- **Don't** mostrar estado de manos activas: el admin solo ve agregados (Admin Blindness).

@@ -1,23 +1,19 @@
-/* Admin Theme — tokens live in src/design/admin-theme.css */
-@import "../../../design/admin-theme.css";
+/* Admin — los tokens y la paleta viven en src/design/admin-theme.css
+   (importado desde globals.css para que Tailwind genere las utilidades adm-*). */
 
-/* Admin layout overrides */
 .admin-layout {
-  --background: #111827;
-  --foreground: #ffffff;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Scrollbar theming scoped to admin layout */
-.admin-layout ::-webkit-scrollbar {
-  width: 6px;
-}
-.admin-layout ::-webkit-scrollbar-track {
-  background: transparent;
-}
-.admin-layout ::-webkit-scrollbar-thumb {
-  background: rgba(99, 102, 241, 0.3);
-  border-radius: 10px;
-}
-.admin-layout ::-webkit-scrollbar-thumb:hover {
-  background: rgba(99, 102, 241, 0.5);
+@media (prefers-reduced-motion: reduce) {
+  .admin-layout *,
+  .admin-layout *::before,
+  .admin-layout *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

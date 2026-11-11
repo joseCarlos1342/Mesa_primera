@@ -33,6 +33,8 @@ declare global {
 type OneSignalPushOptInProps = {
   userId: string;
   compact?: boolean;
+  /** `admin` usa los tokens neutros del panel en lugar del dorado del jugador. */
+  appearance?: 'player' | 'admin';
 };
 
 let activeOneSignalClient: OneSignalClient | null = null;
@@ -55,7 +57,7 @@ function getAppId(): string | null {
     || null;
 }
 
-export function OneSignalPushOptIn({ userId, compact = false }: OneSignalPushOptInProps) {
+export function OneSignalPushOptIn({ userId, compact = false, appearance = 'player' }: OneSignalPushOptInProps) {
   const [oneSignal, setOneSignal] = useState<OneSignalClient | null>(null);
   const [supported, setSupported] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission>('default');
@@ -131,14 +133,17 @@ export function OneSignalPushOptIn({ userId, compact = false }: OneSignalPushOpt
         onClick={() => void enablePush()}
         disabled={busy}
         aria-label="Activar notificaciones push"
-        className={compact
+        title="Activar notificaciones push"
+        className={appearance === 'admin'
+          ? 'inline-flex size-10 items-center justify-center rounded-[6px] text-adm-fg-muted transition-colors hover:bg-adm-hover hover:text-adm-fg disabled:opacity-50 lg:size-9'
+          : compact
           ? 'inline-flex h-12 w-12 items-center justify-center rounded-lg border border-brand-gold/80 bg-[#0a2c20] text-brand-gold-light transition-colors hover:border-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:opacity-50'
           : 'flex items-center gap-2 rounded-button border border-brand-gold/30 bg-black/30 px-4 py-3 text-sm font-bold text-brand-gold transition hover:bg-brand-gold/10 disabled:opacity-50'}
       >
-        <BellRing className={compact ? 'h-6 w-6' : 'h-4 w-4'} aria-hidden="true" />
-        {!compact && (busy ? 'Activando…' : 'Activar avisos')}
+        <BellRing className={appearance === 'admin' ? 'h-4 w-4' : compact ? 'h-6 w-6' : 'h-4 w-4'} aria-hidden="true" />
+        {appearance !== 'admin' && !compact && (busy ? 'Activando…' : 'Activar avisos')}
       </button>
-      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+      {error && <span role="alert" className={appearance === 'admin' ? 'sr-only' : 'text-xs text-danger'}>{error}</span>}
     </div>
   );
 }

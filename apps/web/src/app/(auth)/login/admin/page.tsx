@@ -82,7 +82,7 @@ export default function AdminLoginPage() {
           {isPending ? 'Verificando...' : 'Acceder'}
         </AdminButton>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-5 text-sm text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-adm-line pt-5 text-sm text-adm-fg-muted">
           <span>2FA obligatorio</span>
           <Link href="/login/admin/recovery" className={adminTextLink}>
             Restablecer acceso
