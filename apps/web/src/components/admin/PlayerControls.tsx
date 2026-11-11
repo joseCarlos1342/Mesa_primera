@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Ban } from "lucide-react";
 import { kickPlayer } from "@/app/actions/admin-tables";
 import { useRouter } from "next/navigation";
+import { Button } from "./ui/button";
 
 export function PlayerControls({ gameId, playerId }: { gameId: string, playerId: string }) {
   const [loading, setLoading] = useState(false);
@@ -24,13 +25,16 @@ export function PlayerControls({ gameId, playerId }: { gameId: string, playerId:
   };
 
   return (
-    <button 
+    <Button
+      size="icon"
+      variant="ghost"
       onClick={handleKick}
       disabled={loading}
-      className="p-2 rounded-lg bg-red-500/10 text-red-400 border border-red-500/20 opacity-0 group-hover:opacity-100 transition-all hover:bg-red-500/20 hover:text-red-300 disabled:opacity-50"
+      className="hover:text-adm-danger"
       title="Expulsar jugador"
+      aria-label="Expulsar jugador"
     >
-        <Ban className="w-4 h-4" />
-    </button>
+      <Ban aria-hidden />
+    </Button>
   );
 }

@@ -22,18 +22,17 @@ describe('AdminRulesPage', () => {
     render(await AdminRulesPage())
 
     expect(mockGetRulebook).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('heading', { name: /reglamento del local/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Reglas del local' })).toBeInTheDocument()
     expect(screen.getByLabelText('Editor de reglas')).toHaveValue('# Reglamento vigente')
   })
 
   it('explica formato markdown e historial de auditoria', async () => {
     render(await AdminRulesPage())
 
-    expect(screen.getByText('Formato Soportado')).toBeInTheDocument()
-    expect(screen.getByText(/Puedes utilizar formato/)).toBeInTheDocument()
-    expect(screen.getByText('#')).toBeInTheDocument()
-    expect(screen.getByText('Historial de Cambios')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Formato Markdown' })).toBeInTheDocument()
+    expect(screen.getByText('# Título')).toBeInTheDocument()
+    expect(screen.getByText('Lista numerada')).toBeInTheDocument()
     expect(screen.getByText(/registro de auditoría/)).toBeInTheDocument()
-    expect(screen.getByText(/no modifica las reglas técnicas/i)).toBeInTheDocument()
+    expect(screen.getByText(/no cambia las reglas técnicas/i)).toBeInTheDocument()
   })
 })

@@ -86,7 +86,7 @@ describe('UserLedgerTable', () => {
     expect(screen.getAllByText('Comisión').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Retiro').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Mesa VIP').length).toBeGreaterThan(0)
-    expect(screen.getByText('Ana, Beto')).toBeInTheDocument()
+    expect(screen.getAllByText('Ana, Beto').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/deposit-refe/).length).toBeGreaterThan(0)
   })
 

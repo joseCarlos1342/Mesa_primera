@@ -6,22 +6,33 @@ jest.mock('@/app/actions/admin-rake', () => ({
   getAdminRakeData: jest.fn(),
 }))
 
+jest.mock('@/app/actions/admin-dashboard-metrics', () => ({
+  getAdminDashboardMetrics: jest.fn().mockResolvedValue({
+    ok: true,
+    metrics: { series: [{ day: '2026-05-24', rake: 100, volume: 0, games: 0, signups: 0 }, { day: '2026-05-25', rake: 300, volume: 0, games: 0, signups: 0 }] },
+  }),
+}))
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ children, href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => <a href={href} {...props}>{children}</a>,
+}))
+
 jest.mock('@/components/admin/ResponsiveDataView', () => ({
-  ResponsiveDataView: ({ columns, data, emptyMessage, header, footer, renderCard, cardClassName, keyExtractor }: {
+  ResponsiveDataView: ({ columns, data, emptyMessage, header, footer, renderCard, keyExtractor }: {
     columns: Array<{ key: string; header: string; render?: (entry: RakeEntry) => React.ReactNode }>
     data: RakeEntry[]
     emptyMessage: string
     header: React.ReactNode
     footer?: React.ReactNode
     renderCard: (entry: RakeEntry) => React.ReactNode
-    cardClassName: (entry: RakeEntry) => string
     keyExtractor: (entry: RakeEntry) => string
   }) => (
     <div data-testid="rake-data-view">
       {header}
       {data.length === 0 ? <p>{emptyMessage}</p> : null}
       {data.map((entry) => (
-        <article key={keyExtractor(entry)} className={cardClassName(entry)}>
+        <article key={keyExtractor(entry)}>
           {columns.map((column) => (
             <section key={column.key} aria-label={column.header}>{column.render?.(entry)}</section>
           ))}
@@ -53,12 +64,13 @@ describe('GananciasPage', () => {
     render(await GananciasPage({ searchParams: Promise.resolve({ page: '2' }) }))
 
     expect(mockGetAdminRakeData).toHaveBeenCalledWith(2, 50)
-    expect(screen.getByRole('heading', { name: /ganancias 5%/i })).toBeInTheDocument()
-    expect(screen.getByText('Total Acumulado')).toBeInTheDocument()
-    expect(screen.getByText('Historial de Comisiones')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Ganancias' })).toBeInTheDocument()
+    expect(screen.getByText('Total acumulado')).toBeInTheDocument()
+    expect(screen.getByText('Historial de comisiones')).toBeInTheDocument()
     expect(screen.getAllByText('Ana')).toHaveLength(2)
-    expect(screen.getByText('game-1')).toBeInTheDocument()
-    expect(screen.getByText('ID: game-1')).toBeInTheDocument()
+    expect(screen.getByTitle('game-1')).toHaveTextContent('game-1')
+    expect(screen.getByText('Partida game-1')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /rake diario: 2 puntos/i })).toBeInTheDocument()
     expect(screen.getAllByText((_, node) => node?.textContent === '$ 500').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('Página 2 de 2 (75 registros)')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /anterior/i })).toHaveAttribute('href', '/admin/ganancias?page=1')

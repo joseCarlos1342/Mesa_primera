@@ -63,7 +63,7 @@ describe('AdminLedgerPage', () => {
     expect(mockGetLedgerEntries).toHaveBeenCalledWith(50)
     expect(mockGetUsersWithBalances).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('heading', { name: /libro mayor/i })).toBeInTheDocument()
-    expect(screen.getByText(/Registro de auditoría inmutable/)).toBeInTheDocument()
+    expect(screen.getByText(/Libro mayor inmutable/)).toBeInTheDocument()
     expect(screen.getByTestId('ledger-realtime-refresh')).toBeInTheDocument()
     expect(screen.getByTestId('ledger-users')).toHaveTextContent('Usuarios: 1')
     expect(screen.getByTestId('ledger-transactions')).toHaveTextContent('Movimientos: 1')
@@ -75,7 +75,7 @@ describe('AdminLedgerPage', () => {
 
     render(await AdminLedgerPage({}))
 
-    expect(screen.getByRole('heading', { name: /error al cargar el libro mayor/i })).toBeInTheDocument()
+    expect(screen.getByText(/error al cargar el libro mayor/i)).toBeInTheDocument()
     expect(screen.getByText('RPC caida')).toBeInTheDocument()
     expect(screen.queryByTestId('ledger-users')).not.toBeInTheDocument()
     expect(consoleError).toHaveBeenCalledWith('[AdminLedgerPage] Error cargando datos:', expect.any(Error))

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Power } from "lucide-react";
 import { toggleTableActive } from "@/app/actions/admin-tables";
 import { useRouter } from "next/navigation";
+import { Button } from "./ui/button";
 
 export function TableActiveToggle({ tableId, isActive }: { tableId: string; isActive: boolean }) {
   const [loading, setLoading] = useState(false);
@@ -25,17 +26,17 @@ export function TableActiveToggle({ tableId, isActive }: { tableId: string; isAc
   };
 
   return (
-    <button
+    <Button
+      size="icon"
+      variant="ghost"
       onClick={handleToggle}
       disabled={loading}
-      className={`p-3 rounded-xl transition-all disabled:opacity-50 ${
-        isActive
-          ? "bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/20"
-          : "bg-slate-800 text-slate-500 hover:bg-slate-700 border border-white/5"
-      }`}
+      aria-pressed={isActive}
+      className={isActive ? "text-adm-success" : "text-adm-fg-subtle"}
       title={isActive ? "Desactivar mesa" : "Activar mesa"}
+      aria-label={isActive ? "Desactivar mesa" : "Activar mesa"}
     >
-      <Power className="w-5 h-5" />
-    </button>
+      <Power aria-hidden />
+    </Button>
   );
 }

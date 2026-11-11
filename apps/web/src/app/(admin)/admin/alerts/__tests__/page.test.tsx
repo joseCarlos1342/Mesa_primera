@@ -157,7 +157,7 @@ describe('AdminAlertsPage', () => {
     render(<AdminAlertsPage />)
 
     expect(screen.getByRole('heading', { name: /supervisión de mesas/i })).toBeInTheDocument()
-    expect(await screen.findByText('1 EN VIVO')).toBeInTheDocument()
+    expect(await screen.findByText('1 en vivo')).toBeInTheDocument()
     expect(screen.getByText('3 jugadores')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /supervisar/i })).toHaveAttribute('href', '/admin/spectate/room-alpha-1')
     expect(await screen.findByText('ana')).toBeInTheDocument()
@@ -235,7 +235,7 @@ describe('AdminAlertsPage', () => {
 
   it('permite refrescar manualmente el catálogo de salas', async () => {
     render(<AdminAlertsPage />)
-    await screen.findByText('1 EN VIVO')
+    await screen.findByText('1 en vivo')
 
     fireEvent.click(screen.getByRole('button', { name: /actualizar/i }))
 
@@ -304,7 +304,7 @@ describe('AdminAlertsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /historial/i }))
     const carlaCard = await screen.findByText('carla')
-    const card = carlaCard.closest('div[class*="backdrop-blur"]')
+    const card = carlaCard.closest('[data-alert-card]')
     expect(card).not.toBeNull()
     await waitFor(() => expect(within(card as HTMLElement).getByText('Resuelto')).toBeInTheDocument())
     expect(within(card as HTMLElement).getByText('Nota admin: Cerrado por admin')).toBeInTheDocument()

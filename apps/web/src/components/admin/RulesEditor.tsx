@@ -2,8 +2,11 @@
 
 import { useState } from "react";
 import { updateRulebook } from "@/app/actions/admin-settings";
-import { Save, Loader2 } from "lucide-react";
+import { Save } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { Button } from "./ui/button";
+import { Card, CardBody, CardFooter, CardHeader } from "./ui/card";
+import { Textarea } from "./ui/field";
 
 export function RulesEditor({ initialContent }: { initialContent: string }) {
   const [content, setContent] = useState(initialContent);
@@ -24,24 +27,26 @@ export function RulesEditor({ initialContent }: { initialContent: string }) {
     }
   };
 
+  const dirty = content !== initialContent;
+
   return (
-    <div className="flex flex-col gap-4">
-      <textarea
-        className="w-full bg-slate-900/50 border border-white/10 rounded-2xl p-6 text-slate-300 font-mono text-sm min-h-[500px] focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 resize-y"
-        value={content}
-        onChange={(e) => setContent(e.target.value)}
-        placeholder="Escribe el reglamento en formato Markdown..."
-      />
-      <div className="flex justify-end">
-         <button
-            onClick={handleSave}
-            disabled={loading || content === initialContent}
-            className="px-6 py-3 rounded-xl font-black tracking-widest text-sm flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 disabled:opacity-50 disabled:pointer-events-none bg-indigo-600 hover:bg-indigo-500 text-white"
-         >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            GUARDAR CAMBIOS
-         </button>
-      </div>
-    </div>
+    <Card>
+      <CardHeader title="Reglamento" description="Se publica en la sección de reglas del jugador." />
+      <CardBody>
+        <label htmlFor="rules-editor" className="sr-only">Reglamento en Markdown</label>
+        <Textarea
+          id="rules-editor"
+          className="min-h-[420px] resize-y font-mono text-[13px]"
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          placeholder="Escribe el reglamento en formato Markdown..."
+        />
+      </CardBody>
+      <CardFooter hint={dirty ? "Hay cambios sin guardar." : "Sin cambios pendientes."}>
+        <Button variant="primary" onClick={handleSave} disabled={!dirty} loading={loading} icon={<Save aria-hidden />}>
+          Guardar cambios
+        </Button>
+      </CardFooter>
+    </Card>
   );
 }

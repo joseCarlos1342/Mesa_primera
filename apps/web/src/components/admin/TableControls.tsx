@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Play, Pause, XCircle } from "lucide-react";
 import { setGameStatus } from "@/app/actions/admin-tables";
 import { useRouter } from "next/navigation";
+import { Button } from "./ui/button";
 
 export function TableControls({ gameId, currentStatus }: { gameId: string, currentStatus: string }) {
   const [loading, setLoading] = useState(false);
@@ -24,35 +25,20 @@ export function TableControls({ gameId, currentStatus }: { gameId: string, curre
   };
 
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap gap-2">
       {currentStatus === 'playing' && (
-        <button 
-          onClick={() => handleStatusChange("paused")}
-          disabled={loading}
-          className="px-4 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border border-amber-500/20 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-lg disabled:opacity-50"
-        >
-          <Pause className="w-3 h-3 fill-current" />
-          PAUSAR
-        </button>
+        <Button size="sm" onClick={() => handleStatusChange("paused")} disabled={loading} icon={<Pause aria-hidden />}>
+          Pausar
+        </Button>
       )}
       {currentStatus === 'paused' && (
-        <button 
-          onClick={() => handleStatusChange("playing")}
-          disabled={loading}
-          className="px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500 border border-emerald-500/20 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-lg disabled:opacity-50"
-        >
-          <Play className="w-3 h-3 fill-current" />
-          REANUDAR
-        </button>
+        <Button size="sm" onClick={() => handleStatusChange("playing")} disabled={loading} icon={<Play aria-hidden />}>
+          Reanudar
+        </Button>
       )}
-      <button 
-        onClick={() => handleStatusChange("closed_by_admin")}
-        disabled={loading}
-        className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/20 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-lg disabled:opacity-50"
-      >
-        <XCircle className="w-3 h-3" />
-        CERRAR SALA
-      </button>
+      <Button size="sm" variant="danger" onClick={() => handleStatusChange("closed_by_admin")} disabled={loading} icon={<XCircle aria-hidden />}>
+        Cerrar sala
+      </Button>
     </div>
   );
 }

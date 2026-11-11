@@ -139,13 +139,13 @@ describe('Ledger filters', () => {
 
     expect(screen.getByText('Transacciones (3)')).toBeInTheDocument()
     expect(screen.getAllByText('Ana Rivera').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('SISTEMA / BÓVEDA').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Sistema / bóveda').length).toBeGreaterThan(0)
 
     const typeSelect = screen.getByDisplayValue('Todos los tipos')
     fireEvent.change(typeSelect, { target: { value: 'rake' } })
 
     expect(screen.getByText('Transacciones (1)')).toBeInTheDocument()
-    expect(screen.getAllByText(/RAKE|rake/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Comisión/).length).toBeGreaterThan(0)
     expect(screen.queryByText('Ana Rivera')).not.toBeInTheDocument()
 
     fireEvent.change(typeSelect, { target: { value: 'all' } })

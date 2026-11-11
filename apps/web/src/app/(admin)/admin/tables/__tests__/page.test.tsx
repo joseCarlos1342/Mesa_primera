@@ -15,17 +15,16 @@ jest.mock('@/components/admin/PlayerControls', () => ({ PlayerControls: ({ gameI
 jest.mock('@/components/admin/DeleteTableButton', () => ({ DeleteTableButton: ({ tableId, size }: { tableId: string; size?: string }) => <button>Eliminar {tableId} {size ?? 'md'}</button> }))
 
 jest.mock('@/components/admin/ResponsiveDataView', () => ({
-  ResponsiveDataView: ({ columns, data, emptyMessage, renderCard, keyExtractor, cardClassName }: {
+  ResponsiveDataView: ({ columns, data, emptyMessage, renderCard, keyExtractor }: {
     columns: Array<{ header: string; render: (row: Record<string, unknown>) => React.ReactNode }>
     data: Array<Record<string, unknown>>
     emptyMessage: string
     renderCard: (row: Record<string, unknown>) => React.ReactNode
     keyExtractor: (row: Record<string, unknown>) => string
-    cardClassName: (row: Record<string, unknown>) => string
   }) => (
     <div data-testid="responsive-data-view">
       {data.length === 0 ? <p>{emptyMessage}</p> : data.map((row) => (
-        <article key={keyExtractor(row)} className={cardClassName(row)}>
+        <article key={keyExtractor(row)}>
           {columns.map((column) => <section key={column.header}>{column.render(row)}</section>)}
           <div data-testid={`card-${keyExtractor(row)}`}>{renderCard(row)}</div>
         </article>
@@ -114,13 +113,13 @@ describe('AdminTablesPage', () => {
     expect(mockGetActiveGames).toHaveBeenCalledTimes(1)
     expect(mockGetTablesList).toHaveBeenCalledTimes(1)
     expect(mockGetTableFinancials).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('heading', { name: /control de mesas/i })).toBeInTheDocument()
-    expect(screen.getByText('2 ACTIVAS')).toBeInTheDocument()
-    expect(screen.getByText('PLAYING')).toBeInTheDocument()
-    expect(screen.getByText('PAUSED')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Mesas' })).toBeInTheDocument()
+    expect(screen.getByText('2 salas activas')).toBeInTheDocument()
+    expect(screen.getByText('En juego')).toBeInTheDocument()
+    expect(screen.getByText('Pausada')).toBeInTheDocument()
     expect(screen.getByText('Ana')).toBeInTheDocument()
-    expect(screen.getByText('Mesa libre... esperando jugadores')).toBeInTheDocument()
-    expect(screen.getByText('1 MESAS')).toBeInTheDocument()
+    expect(screen.getByText('Mesa libre, esperando jugadores.')).toBeInTheDocument()
+    expect(screen.getByText('1 mesas en el local')).toBeInTheDocument()
     expect(screen.getAllByText('Mesa comun')).toHaveLength(4)
     expect(screen.getByRole('button', { name: /Eliminar table-1 sm/ })).toBeInTheDocument()
   })
@@ -132,9 +131,9 @@ describe('AdminTablesPage', () => {
 
     render(await AdminTablesPage())
 
-    expect(screen.getByText('SIN ACCIÓN EN VIVO')).toBeInTheDocument()
-    expect(screen.getByText('No hay registros financieros aún.')).toBeInTheDocument()
-    expect(screen.getByText('No hay mesas configuradas.')).toBeInTheDocument()
+    expect(screen.getByText('Sin partidas en vivo')).toBeInTheDocument()
+    expect(screen.getByText('Aún no hay resultados')).toBeInTheDocument()
+    expect(screen.getByText('No hay mesas configuradas')).toBeInTheDocument()
     expect(consoleError).toHaveBeenCalledWith('[AdminTablesPage] Error cargando juegos/mesas:', expect.any(Error))
     expect(consoleError).toHaveBeenCalledWith('[AdminTablesPage] Error cargando financieros:', 'finance down')
     consoleError.mockRestore()
@@ -159,7 +158,7 @@ describe('AdminTablesPage', () => {
     render(await AdminTablesPage())
 
     // The status badge should render the status as text
-    expect(screen.getByText('WAITING')).toBeInTheDocument()
+    expect(screen.getByText('Esperando')).toBeInTheDocument()
   })
 
   it('muestra "Sin actividad" en la columna cuando un financial tiene last_activity=null', async () => {
@@ -221,6 +220,6 @@ describe('AdminTablesPage', () => {
     render(await AdminTablesPage())
 
     // The fallback path is exercised; assert that the page renders without crashing
-    expect(screen.getByRole('heading', { name: /control de mesas/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Mesas' })).toBeInTheDocument()
   })
 })

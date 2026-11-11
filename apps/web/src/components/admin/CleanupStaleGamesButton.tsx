@@ -4,6 +4,7 @@ import { Trash2 } from "lucide-react";
 import { cleanupStaleGames } from "@/app/actions/admin-tables";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Button } from "./ui/button";
 
 export function CleanupStaleGamesButton() {
   const router = useRouter();
@@ -24,14 +25,8 @@ export function CleanupStaleGamesButton() {
   };
 
   return (
-    <button
-      type="button"
-      disabled={pending}
-      onClick={handleCleanup}
-      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/10 text-red-400 hover:bg-red-500/20 hover:text-red-300 text-xs font-black uppercase tracking-wider transition-all disabled:opacity-50"
-    >
-      <Trash2 className="w-4 h-4" />
+    <Button type="button" size="sm" disabled={pending} onClick={handleCleanup} icon={<Trash2 aria-hidden />}>
       {pending ? "Limpiando..." : "Limpiar huérfanas"}
-    </button>
+    </Button>
   );
 }
