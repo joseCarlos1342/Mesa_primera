@@ -4,12 +4,24 @@ import { useState, useEffect, useCallback, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
 import { getServerAlerts, resolveAlert, type ServerAlert } from "@/app/actions/admin-server-alerts";
 import { createClient } from "@/utils/supabase/client";
-import { AlertTriangle, CheckCircle2, Info, ShieldAlert, Search, Filter, Bell } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, ShieldAlert, Search } from "lucide-react";
+import { Badge, type Tone } from "@/components/admin/ui/badge";
+import { Button } from "@/components/admin/ui/button";
+import { Card } from "@/components/admin/ui/card";
+import { EmptyState, Skeleton } from "@/components/admin/ui/empty-state";
+import { Input, Select } from "@/components/admin/ui/field";
+import { PageHeader } from "@/components/admin/ui/page-header";
+import { cn } from "@/lib/utils";
 
-const SEVERITY_CONFIG: Record<string, { label: string; color: string; bg: string; border: string; icon: typeof AlertTriangle }> = {
-  critical: { label: "CRÍTICO", color: "text-red-400", bg: "bg-red-500/10", border: "border-red-500/20", icon: ShieldAlert },
-  warning: { label: "ALERTA", color: "text-amber-400", bg: "bg-amber-500/10", border: "border-amber-500/20", icon: AlertTriangle },
-  info: { label: "INFO", color: "text-blue-400", bg: "bg-blue-500/10", border: "border-blue-500/20", icon: Info },
+const TONE_TEXT: Record<Tone, string> = {
+  neutral: "text-adm-fg-muted", success: "text-adm-success", warning: "text-adm-warning",
+  danger: "text-adm-danger", info: "text-adm-info", accent: "text-adm-accent",
+};
+
+const SEVERITY_CONFIG: Record<string, { label: string; tone: Tone; icon: typeof AlertTriangle }> = {
+  critical: { label: "CRÍTICO", tone: "danger", icon: ShieldAlert },
+  warning: { label: "ALERTA", tone: "warning", icon: AlertTriangle },
+  info: { label: "INFO", tone: "info", icon: Info },
 };
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -92,159 +104,103 @@ export default function ServerLogPage() {
 
   const categories = [...new Set(alerts.map((a) => a.category))];
 
+  const header = <PageHeader title="Log del servidor" description="Alertas críticas emitidas por el motor de juego en tiempo real." />;
+
   if (loading) {
     return (
-      <div className="min-h-full flex items-center justify-center animate-in fade-in duration-700">
-        <div className="text-slate-500 font-bold animate-pulse">Cargando alertas del servidor...</div>
+      <div>
+        {header}
+        <div className="space-y-3" aria-hidden>
+          {[0, 1, 2].map((key) => <Skeleton key={key} className="h-24 rounded-xl" />)}
+        </div>
+        <p role="status" className="mt-3 text-center text-[13px] text-adm-fg-muted">Cargando alertas del servidor...</p>
       </div>
     );
   }
 
   return (
-    <div className="min-h-full space-y-8 animate-in fade-in duration-700">
-      {/* Header */}
-      <div className="pb-6 border-b border-white/5">
-        <h1 className="text-4xl font-black italic tracking-tighter bg-gradient-to-br from-white to-slate-500 bg-clip-text text-transparent flex items-center gap-4">
-          <Bell className="w-10 h-10 text-red-400" />
-          LOG DEL SERVIDOR
-        </h1>
-        <p className="text-slate-500 font-medium mt-2">
-          Alertas críticas emitidas por el motor de juego en tiempo real.
-        </p>
-      </div>
+    <div className="space-y-4">
+      {header}
 
-      {/* Filters */}
-      <div className="flex flex-wrap gap-3 items-center">
-        {/* Search */}
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-          <input
-            type="text"
-            placeholder="Buscar en alertas..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 bg-slate-900/60 border border-white/10 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500/50 transition-colors"
-          />
-        </div>
-
-        {/* Severity */}
-        <div className="flex items-center gap-1">
-          <Filter className="w-4 h-4 text-slate-500 mr-1" />
+      <div className="flex flex-col gap-2 rounded-xl border border-adm-line bg-adm-surface p-3 lg:flex-row lg:items-center">
+        <Input
+          leading={<Search />}
+          type="search"
+          aria-label="Buscar en alertas"
+          placeholder="Buscar en alertas..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          className="lg:w-64"
+        />
+        <div role="group" aria-label="Severidad" className="inline-flex w-fit rounded-[6px] border border-adm-line-strong p-0.5">
           {["all", "critical", "warning", "info"].map((s) => (
             <button
               key={s}
+              type="button"
+              aria-pressed={severityFilter === s}
               onClick={() => setSeverityFilter(s)}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
-                severityFilter === s
-                  ? s === "critical" ? "bg-red-500/20 text-red-400 border border-red-500/30"
-                    : s === "warning" ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                    : s === "info" ? "bg-blue-500/20 text-blue-400 border border-blue-500/30"
-                    : "bg-white/10 text-white border border-white/20"
-                  : "bg-slate-900/40 text-slate-500 border border-white/5 hover:border-white/10"
-              }`}
+              className={cn(
+                "inline-flex h-8 items-center rounded-[4px] px-2.5 text-[12px] font-medium transition-colors lg:h-7",
+                severityFilter === s ? "bg-adm-hover text-adm-fg" : "text-adm-fg-muted hover:text-adm-fg",
+              )}
             >
               {s === "all" ? "Todos" : SEVERITY_CONFIG[s]?.label || s}
             </button>
           ))}
         </div>
-
-        {/* Category */}
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-3 py-2 bg-slate-900/60 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500/50"
-        >
+        <Select aria-label="Categoría" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="lg:w-52">
           <option value="all">Todas las categorías</option>
           {categories.map((c) => (
             <option key={c} value={c}>
               {CATEGORY_LABELS[c] || c}
             </option>
           ))}
-        </select>
-
-        {/* Show Resolved toggle */}
-        <button
-          onClick={() => setShowResolved(!showResolved)}
-          className={`px-3 py-2 rounded-xl text-xs font-bold transition-all border ${
-            showResolved
-              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-              : "bg-slate-900/40 text-slate-500 border-white/5"
-          }`}
-        >
+        </Select>
+        <Button size="sm" variant={showResolved ? "primary" : "secondary"} aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)} className="w-fit">
           {showResolved ? "✓ Resueltas visibles" : "Mostrar resueltas"}
-        </button>
-
-        <span className="text-xs font-mono text-slate-600 ml-auto">
+        </Button>
+        <span className="font-mono text-[12px] text-adm-fg-subtle lg:ml-auto">
           {filtered.length} de {alerts.length}
         </span>
       </div>
 
-      {/* Alert Cards */}
-      <div className="space-y-3">
-        {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-500">
-            <CheckCircle2 className="w-12 h-12 mb-4 opacity-30" />
-            <p className="font-bold">Sin alertas{!showResolved ? " pendientes" : ""}</p>
-          </div>
-        ) : (
-          filtered.map((alert) => {
+      {filtered.length === 0 ? (
+        <Card><EmptyState icon={<CheckCircle2 />} title={`Sin alertas${!showResolved ? " pendientes" : ""}`} /></Card>
+      ) : (
+        <Card className="divide-y divide-adm-line">
+          {filtered.map((alert) => {
             const config = SEVERITY_CONFIG[alert.severity] || SEVERITY_CONFIG.info;
             const Icon = config.icon;
             return (
-              <div
-                key={alert.id}
-                className={`${config.bg} border ${config.border} rounded-2xl p-5 transition-all ${
-                  alert.resolved ? "opacity-50" : ""
-                }`}
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-3 flex-1 min-w-0">
-                    <Icon className={`w-5 h-5 ${config.color} shrink-0 mt-0.5`} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded ${config.bg} ${config.color}`}>
-                          {config.label}
-                        </span>
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 px-2 py-0.5 bg-slate-900/40 rounded">
-                          {CATEGORY_LABELS[alert.category] || alert.category}
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-600">
-                          {new Date(alert.created_at).toLocaleString("es-ES")}
-                        </span>
-                      </div>
-                      <h3 className="text-sm font-bold text-white mt-1.5">{alert.title}</h3>
-                      {alert.message && (
-                        <p className="text-xs text-slate-400 mt-1 break-all">{alert.message}</p>
-                      )}
-                      {alert.room_id && (
-                        <p className="text-[10px] font-mono text-slate-600 mt-1">
-                          Sala: {alert.room_id}
-                          {alert.game_id ? ` • Juego: ${alert.game_id.substring(0, 8)}...` : ""}
-                        </p>
-                      )}
-                    </div>
+              <article key={alert.id} className={cn("flex items-start gap-3 px-4 py-3", alert.resolved && "opacity-60")}>
+                <Icon className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT[config.tone])} aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone={config.tone}>{config.label}</Badge>
+                    <Badge>{CATEGORY_LABELS[alert.category] || alert.category}</Badge>
+                    <span className="font-mono text-[12px] text-adm-fg-subtle">{new Date(alert.created_at).toLocaleString("es-CO")}</span>
                   </div>
-
-                  {!alert.resolved && (
-                    <button
-                      onClick={() => handleResolve(alert.id)}
-                      disabled={isPending}
-                      className="shrink-0 px-3 py-1.5 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all border border-emerald-500/20 disabled:opacity-50"
-                    >
-                      Resolver
-                    </button>
-                  )}
-                  {alert.resolved && (
-                    <span className="shrink-0 text-[10px] font-black uppercase tracking-widest text-emerald-400/50">
-                      ✓ Resuelta
-                    </span>
+                  <h3 className="mt-1.5 text-[14px] font-medium text-adm-fg">{alert.title}</h3>
+                  {alert.message && <p className="mt-0.5 break-all text-[13px] text-adm-fg-muted">{alert.message}</p>}
+                  {alert.room_id && (
+                    <p className="mt-1 break-all font-mono text-[12px] text-adm-fg-subtle">
+                      Sala: {alert.room_id}
+                      {alert.game_id ? ` • Juego: ${alert.game_id.substring(0, 8)}...` : ""}
+                    </p>
                   )}
                 </div>
-              </div>
+                {alert.resolved ? (
+                  <Badge tone="success" dot>Resuelta</Badge>
+                ) : (
+                  <Button size="sm" onClick={() => handleResolve(alert.id)} disabled={isPending}>
+                    Resolver
+                  </Button>
+                )}
+              </article>
             );
-          })
-        )}
-      </div>
+          })}
+        </Card>
+      )}
     </div>
   );
 }

@@ -95,7 +95,7 @@ describe('ServerLogPage', () => {
     expect(screen.getByText('Cargando alertas del servidor...')).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: /log del servidor/i })).toBeInTheDocument()
     expect(mockGetServerAlerts).toHaveBeenCalledWith(200)
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    expect(await screen.findByText('Patron sospechoso')).toBeInTheDocument()
     expect(screen.getByText('Documento pendiente')).toBeInTheDocument()
     expect(screen.queryByText('Heartbeat recuperado')).not.toBeInTheDocument()
     expect(screen.getAllByText('CRÍTICO').length).toBeGreaterThanOrEqual(2)
@@ -109,7 +109,7 @@ describe('ServerLogPage', () => {
     await screen.findByText('Patron sospechoso')
 
     fireEvent.click(screen.getByRole('button', { name: 'CRÍTICO' }))
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    expect(await screen.findByText('Patron sospechoso')).toBeInTheDocument()
     expect(screen.queryByText('Documento pendiente')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Todos' }))
@@ -119,7 +119,7 @@ describe('ServerLogPage', () => {
 
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'all' } })
     fireEvent.change(screen.getByPlaceholderText('Buscar en alertas...'), { target: { value: 'dispositivo' } })
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    expect(await screen.findByText('Patron sospechoso')).toBeInTheDocument()
     expect(screen.queryByText('Documento pendiente')).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByPlaceholderText('Buscar en alertas...'), { target: { value: '' } })
@@ -134,13 +134,13 @@ describe('ServerLogPage', () => {
     const search = screen.getByPlaceholderText('Buscar en alertas...')
 
     fireEvent.change(search, { target: { value: 'alert-critical' } })
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    expect(await screen.findByText('Patron sospechoso')).toBeInTheDocument()
     fireEvent.change(search, { target: { value: 'game-abcdefgh1234' } })
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    expect(await screen.findByText('Patron sospechoso')).toBeInTheDocument()
     fireEvent.change(search, { target: { value: 'player-1' } })
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    expect(await screen.findByText('Patron sospechoso')).toBeInTheDocument()
     fireEvent.change(search, { target: { value: 'collusion' } })
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    expect(await screen.findByText('Patron sospechoso')).toBeInTheDocument()
   })
 
   it('usa fallbacks para severidad y categoría desconocidas', async () => {

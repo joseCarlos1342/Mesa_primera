@@ -4,6 +4,8 @@ import { useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Download, Filter, X } from 'lucide-react'
 import { exportAuditLog } from '@/app/actions/admin-audit-export'
+import { Button } from './ui/button'
+import { Input, Select } from './ui/field'
 
 const CONTEXTS = [
   { value: '', label: 'Todos' },
@@ -74,97 +76,56 @@ export function AuditFilters() {
     }
   }
 
+  const label = 'mb-1 block text-[12px] font-medium text-adm-fg-muted'
+
   return (
-    <div className="flex flex-col gap-4 p-4 bg-slate-900/50 border border-white/5 rounded-2xl">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-slate-400">
-          <Filter className="w-4 h-4" />
-          <span className="text-xs font-black uppercase tracking-widest">Filtros</span>
-        </div>
-        <div className="flex items-center gap-2">
+    <div className="flex flex-col gap-3 rounded-xl border border-adm-line bg-adm-surface p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-2 text-[13px] font-medium text-adm-fg">
+          <Filter className="size-4 text-adm-fg-muted" aria-hidden />
+          Filtros
+        </span>
+        <div className="flex items-center gap-1.5">
           {hasFilters && (
-            <button
-              onClick={clearFilters}
-              className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
-            >
-              <X className="w-3 h-3" />
+            <Button size="sm" variant="ghost" onClick={clearFilters} icon={<X aria-hidden />}>
               Limpiar
-            </button>
+            </Button>
           )}
-          <button
-            onClick={() => handleExport('csv')}
-            disabled={isExporting}
-            className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 rounded-lg transition-colors disabled:opacity-50"
-          >
-            <Download className="w-3 h-3" />
+          <Button size="sm" onClick={() => handleExport('csv')} disabled={isExporting} icon={<Download aria-hidden />}>
             CSV
-          </button>
-          <button
-            onClick={() => handleExport('json')}
-            disabled={isExporting}
-            className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-blue-400 hover:text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 rounded-lg transition-colors disabled:opacity-50"
-          >
-            <Download className="w-3 h-3" />
+          </Button>
+          <Button size="sm" onClick={() => handleExport('json')} disabled={isExporting} icon={<Download aria-hidden />}>
             JSON
-          </button>
+          </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* Action filter */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <div>
-          <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 block">Acción</label>
-          <input
-            type="text"
-            placeholder="ej: broadcast_sent"
-            value={currentAction}
-            onChange={(e) => applyFilters({ action: e.target.value })}
-            className="w-full px-3 py-2 bg-slate-800 border border-white/10 rounded-lg text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500/50"
-          />
+          <label htmlFor="audit-action" className={label}>Acción</label>
+          <Input id="audit-action" type="text" placeholder="ej: broadcast_sent" value={currentAction} onChange={(e) => applyFilters({ action: e.target.value })} className="font-mono" />
         </div>
-
-        {/* Context filter */}
         <div>
-          <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 block">Contexto</label>
-          <select
-            value={currentContext}
-            onChange={(e) => applyFilters({ context: e.target.value })}
-            className="w-full px-3 py-2 bg-slate-800 border border-white/10 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500/50"
-          >
+          <label htmlFor="audit-context" className={label}>Contexto</label>
+          <Select id="audit-context" value={currentContext} onChange={(e) => applyFilters({ context: e.target.value })}>
             {CONTEXTS.map((c) => (
               <option key={c.value} value={c.value}>
                 {c.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
-
-        {/* Date from */}
         <div>
-          <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 block">Desde</label>
-          <input
-            type="date"
-            value={currentDateFrom}
-            onChange={(e) => applyFilters({ dateFrom: e.target.value ? `${e.target.value}T00:00:00Z` : '' })}
-            className="w-full px-3 py-2 bg-slate-800 border border-white/10 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500/50"
-          />
+          <label htmlFor="audit-from" className={label}>Desde</label>
+          <Input id="audit-from" type="date" value={currentDateFrom} onChange={(e) => applyFilters({ dateFrom: e.target.value ? `${e.target.value}T00:00:00Z` : '' })} />
         </div>
-
-        {/* Date to */}
         <div>
-          <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 block">Hasta</label>
-          <input
-            type="date"
-            value={currentDateTo}
-            onChange={(e) => applyFilters({ dateTo: e.target.value ? `${e.target.value}T23:59:59Z` : '' })}
-            className="w-full px-3 py-2 bg-slate-800 border border-white/10 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500/50"
-          />
+          <label htmlFor="audit-to" className={label}>Hasta</label>
+          <Input id="audit-to" type="date" value={currentDateTo} onChange={(e) => applyFilters({ dateTo: e.target.value ? `${e.target.value}T23:59:59Z` : '' })} />
         </div>
       </div>
 
-      {isPending && (
-        <div className="text-center text-xs text-slate-500 animate-pulse">Filtrando...</div>
-      )}
+      {isPending && <p role="status" className="text-center text-[12px] text-adm-fg-muted">Filtrando...</p>}
     </div>
   )
 }

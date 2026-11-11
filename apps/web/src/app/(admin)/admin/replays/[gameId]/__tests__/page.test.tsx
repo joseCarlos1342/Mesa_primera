@@ -113,7 +113,7 @@ describe('AdminReplayDetailPage', () => {
 
     render(await AdminReplayDetailPage({ params: Promise.resolve({ gameId: replay.game_id }) }))
 
-    const grid = screen.getByText('Manos Finales').nextElementSibling
+    const grid = screen.getByText('Manos Finales').closest('.rounded-xl')?.querySelector('.grid')
     expect(grid).toHaveClass(...expectedClass.split(' '))
   })
 
