@@ -51,16 +51,16 @@ jest.mock('next/server', () => {
   }
 })
 
-function makeRequest(pathname: string, cookies: Record<string, string> = {}) {
-  const url = new URL(`http://localhost:3000${pathname}`)
+function makeRequest(pathname: string, cookies: Record<string, string> = {}, hostname = 'localhost') {
+  const url = new URL(`http://${hostname}:3000${pathname}`)
   return {
-    nextUrl: { pathname, clone: () => url },
+    nextUrl: { pathname, hostname: '0.0.0.0', clone: () => url },
     cookies: {
       getAll: () => Object.entries(cookies).map(([name, value]) => ({ name, value })),
       get: (name: string) => cookies[name] ? { value: cookies[name] } : undefined,
       set: jest.fn(),
     },
-    headers: new Headers(),
+    headers: new Headers({ host: `${hostname}:3000` }),
   } as any
 }
 
@@ -529,5 +529,69 @@ describe('middleware – profile completeness enforcement', () => {
     const location = res.headers?.get('location') ?? ''
     expect(location).not.toContain('/register/player/complete')
     expect(location).not.toContain('/register/player/pin')
+  })
+})
+
+describe('middleware – salto temporal de MFA en desarrollo local', () => {
+  let updateSession: typeof import('../middleware').updateSession
+  const env = process.env as Record<string, string | undefined>
+  const originalNodeEnv = env.NODE_ENV
+  const originalBypass = env.ADMIN_MFA_DEV_BYPASS
+
+  const adminProfile = { role: 'admin', last_device_id: null, phone: null, username: 'admin', full_name: 'Admin', avatar_url: 'avatar', has_pin: true }
+
+  beforeAll(async () => {
+    ;({ updateSession } = await import('../middleware'))
+  })
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    ;(getSupabaseEnvErrorMessage as jest.Mock).mockReturnValue(null)
+  })
+
+  afterEach(() => {
+    env.NODE_ENV = originalNodeEnv
+    env.ADMIN_MFA_DEV_BYPASS = originalBypass
+  })
+
+  it.each(['localhost', '127.0.0.1'])('omite la redirección MFA en %s con la variable activa', async (host) => {
+    env.NODE_ENV = 'development'
+    env.ADMIN_MFA_DEV_BYPASS = '1'
+    const supabase = mockSupabase({ user: { id: 'admin1' }, profile: adminProfile, aalData: { currentLevel: 'aal1', nextLevel: 'aal2' } })
+
+    const res = await updateSession(makeRequest('/admin', {}, host))
+
+    expect(res.headers.get('location')).toBeFalsy()
+    expect(supabase.auth.mfa.getAuthenticatorAssuranceLevel).not.toHaveBeenCalled()
+  })
+
+  it('exige MFA en producción aunque la variable esté activa', async () => {
+    env.NODE_ENV = 'production'
+    env.ADMIN_MFA_DEV_BYPASS = '1'
+    mockSupabase({ user: { id: 'admin1' }, profile: adminProfile, aalData: { currentLevel: 'aal1', nextLevel: 'aal2' } })
+
+    const res = await updateSession(makeRequest('/admin'))
+
+    expect(res.headers.get('location')).toContain('/login/admin/mfa')
+  })
+
+  it('exige MFA en hosts no locales', async () => {
+    env.NODE_ENV = 'development'
+    env.ADMIN_MFA_DEV_BYPASS = '1'
+    mockSupabase({ user: { id: 'admin1' }, profile: adminProfile, aalData: { currentLevel: 'aal1', nextLevel: 'aal2' } })
+
+    const res = await updateSession(makeRequest('/admin', {}, '192.168.1.74'))
+
+    expect(res.headers.get('location')).toContain('/login/admin/mfa')
+  })
+
+  it('exige MFA sin la variable', async () => {
+    env.NODE_ENV = 'development'
+    delete env.ADMIN_MFA_DEV_BYPASS
+    mockSupabase({ user: { id: 'admin1' }, profile: adminProfile, aalData: { currentLevel: 'aal1', nextLevel: 'aal2' } })
+
+    const res = await updateSession(makeRequest('/admin'))
+
+    expect(res.headers.get('location')).toContain('/login/admin/mfa')
   })
 })

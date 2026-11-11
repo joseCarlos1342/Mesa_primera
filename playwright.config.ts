@@ -1,4 +1,10 @@
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import { defineConfig } from '@playwright/test'
+
+// Credenciales locales de QA (ignorado por git, ver .gitignore `.env.*.local`).
+const e2eEnvFile = path.join(__dirname, '.env.e2e.local')
+if (existsSync(e2eEnvFile)) process.loadEnvFile(e2eEnvFile)
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3000'
 const target = new URL(baseURL)

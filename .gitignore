@@ -122,3 +122,6 @@ skills*.json
 # ── Internal documentation (business logic, sprints, deployment) ──
 plan_primera.md
 CHANGELOG.md
+
+# Capturas y sesiones locales del QA visual del admin
+qa-artifacts/

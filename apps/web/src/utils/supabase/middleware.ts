@@ -159,8 +159,16 @@ export async function updateSession(
       return NextResponse.redirect(url)
     }
 
+    // TEMPORAL (QA visual del rediseño admin): omite solo la redirección de MFA
+    // del middleware en desarrollo local. Server actions y RPC siguen exigiendo aal2.
+    const isLocalMfaBypass =
+      process.env.NODE_ENV === 'development'
+      && process.env.ADMIN_MFA_DEV_BYPASS === '1'
+      // nextUrl.hostname es 0.0.0.0 cuando `next dev` escucha en todas las interfaces.
+      && ['localhost', '127.0.0.1'].includes((request.headers.get('host') ?? '').replace(/:\d+$/, ''))
+
     // 1.5 Enforce MFA for admin users accessing admin routes
-    if (role === 'admin' && (isAdminPath || pathname === '/')) {
+    if (role === 'admin' && (isAdminPath || pathname === '/') && !isLocalMfaBypass) {
       let aalData: { currentLevel?: string | null; nextLevel?: string | null } | null = null
       try {
         const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
