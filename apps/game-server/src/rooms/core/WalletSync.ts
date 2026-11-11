@@ -1,0 +1,137 @@
+import type { MesaRoom } from "../MesaRoom";
+import type { Player } from "../../schemas/GameState";
+import { SupabaseService } from "../../services/SupabaseService";
+import { EXTERNAL_WALLET_MOVEMENT_TYPES } from "../../services/wallet-movements";
+
+/**
+ * WalletSync — refleja en `player.chips` las recargas y ajustes del admin que
+ * ocurren mientras el jugador está sentado, en cualquier fase.
+ *
+ * - La web publica `{ userId }` en el canal Redis `wallet_credit` tras aprobar.
+ *   El mensaje es solo un aviso: el monto se lee del ledger, nunca del payload.
+ * - Cada sala guarda por usuario el último `ledger.sequence` aplicado. Se aplican
+ *   solo filas `deposit`/`adjustment` con sequence mayor, así un aviso repetido
+ *   o una sincronización de respaldo no suman dos veces.
+ * - Las sincronizaciones de un mismo usuario se serializan.
+ */
+
+export const WALLET_CREDIT_CHANNEL = "wallet_credit";
+
+const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EXTERNAL_TYPES = new Set(EXTERNAL_WALLET_MOVEMENT_TYPES);
+
+interface RoomWalletState {
+  cursors: Map<string, number>;
+  inFlight: Map<string, Promise<number>>;
+}
+
+const roomStates = new WeakMap<MesaRoom, RoomWalletState>();
+
+function stateOf(room: MesaRoom): RoomWalletState {
+  let state = roomStates.get(room);
+  if (!state) {
+    state = { cursors: new Map(), inFlight: new Map() };
+    roomStates.set(room, state);
+  }
+  return state;
+}
+
+function findPlayerByUserId(room: MesaRoom, userId: string): [string, Player] | undefined {
+  for (const [sessionId, player] of room.state.players.entries() as IterableIterator<[string, Player]>) {
+    if (player.supabaseUserId === userId) return [sessionId, player];
+  }
+  return undefined;
+}
+
+export function setWalletCursor(room: MesaRoom, userId: string, cursor: number): void {
+  if (!userId || !Number.isSafeInteger(cursor) || cursor < 0) return;
+  stateOf(room).cursors.set(userId, cursor);
+}
+
+export function hasWalletCursor(room: MesaRoom, userId: string): boolean {
+  return stateOf(room).cursors.has(userId);
+}
+
+export function clearWalletCursor(room: MesaRoom, userId: string): void {
+  if (!userId) return;
+  stateOf(room).cursors.delete(userId);
+}
+
+async function applyExternalMovements(room: MesaRoom, userId: string): Promise<number> {
+  const state = stateOf(room);
+  const startCursor = state.cursors.get(userId);
+  if (startCursor === undefined) return 0;
+
+  let rows;
+  try {
+    rows = await SupabaseService.getExternalWalletMovements(userId, startCursor);
+  } catch (err) {
+    console.warn(`[WalletSync] No se pudo leer el ledger de ${userId}:`, (err as Error)?.message);
+    return 0;
+  }
+  if (!rows || rows.length === 0) return 0;
+
+  // El cursor pudo reiniciarse durante la espera (reingreso en LOBBY con saldo nuevo).
+  let cursor = state.cursors.get(userId);
+  if (cursor === undefined) return 0;
+  const entry = findPlayerByUserId(room, userId);
+  if (!entry) return 0;
+  const [sessionId, player] = entry;
+
+  let delta = 0;
+  for (const row of rows) {
+    if (row.sequence <= cursor || !EXTERNAL_TYPES.has(row.type) || row.amount_cents <= 0) continue;
+    delta += row.direction === "credit" ? row.amount_cents : -row.amount_cents;
+    cursor = row.sequence;
+  }
+  state.cursors.set(userId, cursor);
+  if (delta === 0) return 0;
+
+  const before = player.chips;
+  player.chips = Math.max(0, before + delta);
+  if (before + delta < 0) {
+    console.warn(`[WalletSync] Ajuste negativo de ${player.nickname} supera las fichas libres en mesa; se dejan en 0.`);
+  }
+  console.log(`[WalletSync] ${player.nickname}: ${before} → ${player.chips} (delta ${delta}, fase ${room.state.phase})`);
+
+  room.clientMap.get(sessionId)?.send("wallet-updated", { deltaCents: delta, chips: player.chips });
+  return player.chips - before;
+}
+
+/** Aplica los movimientos externos pendientes del usuario. Devuelve el cambio en fichas. */
+export function syncPlayerWallet(room: MesaRoom, userId: string): Promise<number> {
+  if (!userId) return Promise.resolve(0);
+  const state = stateOf(room);
+  const previous = state.inFlight.get(userId) ?? Promise.resolve(0);
+  const next = previous
+    .catch(() => 0)
+    .then(() => applyExternalMovements(room, userId))
+    .catch(() => 0);
+  state.inFlight.set(userId, next);
+  void next.finally(() => {
+    if (state.inFlight.get(userId) === next) state.inFlight.delete(userId);
+  });
+  return next;
+}
+
+/** Respaldo cuando Redis no avisa: sincroniza a todos los jugadores identificados. */
+export async function syncAllSeatedWallets(room: MesaRoom): Promise<void> {
+  const userIds = (Array.from(room.state.players.values()) as Player[])
+    .map((player) => player.supabaseUserId)
+    .filter((userId): userId is string => Boolean(userId));
+  await Promise.all(userIds.map((userId) => syncPlayerWallet(room, userId)));
+}
+
+/** Maneja un mensaje del canal `wallet_credit`. Ignora usuarios que no están en esta sala. */
+export function handleWalletCreditMessage(room: MesaRoom, message: string): void {
+  let userId: unknown;
+  try {
+    userId = (JSON.parse(message) as { userId?: unknown })?.userId;
+  } catch {
+    console.warn("[WalletSync] Payload inválido en wallet_credit");
+    return;
+  }
+  if (typeof userId !== "string" || !USER_ID_PATTERN.test(userId)) return;
+  if (!findPlayerByUserId(room, userId)) return;
+  void syncPlayerWallet(room, userId);
+}

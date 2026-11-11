@@ -16,6 +16,8 @@ import { handleToggleReady, handleAbandon, handleRequestResync } from "./command
 import { handleDismissShowdown, handleShowMuck, handleDeclararJuego, handleDismissReveal, handleLlevoJuego, handlePasoJuegoResponse, handleJuegoValidationResponse } from "./commands/ShowdownCommand";
 import { handlePlayerAction } from "./commands/PlayerActionCommand";
 import { setupSessionKickListener, handleSessionKick } from "../services/SessionEnforcer";
+import { WALLET_CREDIT_CHANNEL, clearWalletCursor, syncAllSeatedWallets } from "./core/WalletSync";
+import { releaseAllTableSeats, releaseTableSeat, startTableSeatHeartbeat } from "./core/TableSeats";
 import { handleConnectionJoin, handleConnectionLeave } from "./core/ConnectionManager";
 import {
   revealBottomCardPhase,
@@ -266,6 +268,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Subscribe to single-session kick events ──
     setupSessionKickListener(this);
+    startTableSeatHeartbeat(this);
 
     this.onMessage("delete-room", async (client, message) => {
       if (this.recoveryLocked) return;
@@ -592,8 +595,13 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public removePlayer(sessionId: string) {
+    const removedUserId = this.state.players.get(sessionId)?.supabaseUserId;
     this.state.players.delete(sessionId);
     this.clientMap.delete(sessionId);
+    if (removedUserId) {
+      clearWalletCursor(this, removedUserId);
+      void releaseTableSeat(this, removedUserId);
+    }
     // Liberar el asiento del jugador del orden estable
     const seatIdx = this.seatOrder.indexOf(sessionId);
     if (seatIdx !== -1) this.seatOrder.splice(seatIdx, 1);
@@ -732,6 +740,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * Se llama cada vez que la partida vuelve a LOBBY.
    */
   public notifyInsufficientBalance() {
+    // Respaldo si se perdió el aviso de Redis: aplica recargas pendientes al volver a LOBBY.
+    void syncAllSeatedWallets(this);
     const minRequired = this.state.minPique;
     this.state.players.forEach((p: Player, sessionId: string) => {
       if (!p.connected) return;
@@ -2980,9 +2990,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     // Cleanup Redis subscriber when room is destroyed
     if (this.redisSub) {
       this.redisSub.unsubscribe("session_kick").catch(() => {});
+      this.redisSub.unsubscribe(WALLET_CREDIT_CHANNEL).catch(() => {});
       this.redisSub.disconnect();
       this.redisSub = undefined;
     }
+    void releaseAllTableSeats(this);
   }
 
   // ──────────────────────────────────────────────────────────────────

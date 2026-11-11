@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { ReplayFileService, type ReplayData } from './ReplayFileService';
 import { redis } from './redis';
+import { EXTERNAL_WALLET_MOVEMENT_TYPES } from './wallet-movements';
 import { REPLAY_VERSION, type ReplayFrame } from './ReplayV2';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321';
@@ -92,6 +93,19 @@ export interface SocketIdentity {
   role: 'admin' | 'player';
 }
 
+export interface WalletSnapshot {
+  balanceCents: number;
+  /** `ledger.sequence` de la última fila incluida en `balanceCents` (0 si no hay ledger). */
+  cursor: number;
+}
+
+export interface WalletMovement {
+  sequence: number;
+  type: string;
+  direction: 'credit' | 'debit';
+  amount_cents: number;
+}
+
 export interface SupportMessageEvent {
   messageId: string;
   ticketId: string;
@@ -134,6 +148,67 @@ export class SupabaseService {
       .single();
     if (error || typeof data?.balance_cents !== 'number') return null;
     return data.balance_cents;
+  }
+
+  /**
+   * Saldo y cursor del ledger leídos de la misma fila, para que la sala no
+   * cuente dos veces un movimiento que ya está incluido en el saldo inicial.
+   */
+  static async getWalletSnapshot(userId: string): Promise<WalletSnapshot | null> {
+    if (!supabaseKey) return null;
+    const { data, error } = await supabase
+      .from('ledger')
+      .select('sequence, balance_after_cents')
+      .eq('user_id', userId)
+      .order('sequence', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) return null;
+    if (data && typeof data.sequence === 'number' && typeof data.balance_after_cents === 'number') {
+      return { balanceCents: data.balance_after_cents, cursor: data.sequence };
+    }
+    const balance = await SupabaseService.getWalletBalance(userId);
+    return balance === null ? null : { balanceCents: balance, cursor: 0 };
+  }
+
+  /** Recargas y ajustes del admin posteriores al cursor, en orden del ledger. */
+  static async getExternalWalletMovements(userId: string, afterSequence: number): Promise<WalletMovement[] | null> {
+    if (!supabaseKey) return null;
+    const { data, error } = await supabase
+      .from('ledger')
+      .select('sequence, type, direction, amount_cents')
+      .eq('user_id', userId)
+      .gt('sequence', afterSequence)
+      .in('type', [...EXTERNAL_WALLET_MOVEMENT_TYPES])
+      .eq('status', 'completed')
+      .order('sequence', { ascending: true })
+      .limit(100);
+    if (error || !Array.isArray(data)) return null;
+    return (data as Array<Record<string, unknown>>).filter((row) =>
+      typeof row.sequence === 'number'
+      && typeof row.amount_cents === 'number'
+      && (row.direction === 'credit' || row.direction === 'debit')
+      && typeof row.type === 'string') as unknown as WalletMovement[];
+  }
+
+  /** Registra o renueva los asientos de una sala (heartbeat). */
+  static async upsertTableSeats(roomId: string, userIds: string[]): Promise<boolean> {
+    if (!supabaseKey || userIds.length === 0) return false;
+    const now = new Date().toISOString();
+    const { error } = await supabase
+      .from('table_seats')
+      .upsert(userIds.map((userId) => ({ user_id: userId, room_id: roomId, last_seen_at: now })), { onConflict: 'user_id' });
+    return !error;
+  }
+
+  /** Libera asientos de esta sala; no toca un asiento que ya pertenece a otra. */
+  static async releaseTableSeats(roomId: string, userIds?: string[]): Promise<boolean> {
+    if (!supabaseKey) return false;
+    if (userIds && userIds.length === 0) return true;
+    let query = supabase.from('table_seats').delete().eq('room_id', roomId);
+    if (userIds) query = query.in('user_id', userIds);
+    const { error } = await query;
+    return !error;
   }
 
   /** Verifica en Supabase Auth la identidad usada exclusivamente en recovery. */

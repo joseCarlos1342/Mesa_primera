@@ -6,6 +6,8 @@ import { AlertService } from "../../services/AlertService";
 import { LiveKitModerationService } from "../../services/LiveKitModerationService";
 import { redis } from "../../services/redis";
 import { MIN_BALANCE_CENTS, COLYSEUS_CONSENTED_CLOSE_CODE } from "./constants";
+import { hasWalletCursor, setWalletCursor, syncPlayerWallet } from './WalletSync';
+import { registerTableSeat } from './TableSeats';
 
 /**
  * ConnectionManager — lift-and-shift de los métodos lifecycle `onJoin` y `onLeave`
@@ -115,12 +117,14 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   const avatarUrl = normalizeAvatarUrl(options.avatarUrl);
   const requestedChips = normalizeJoinChips(options.chips ?? 0);
   let chips = requestedChips;
+  let walletCursor: number | null = null;
   if (process.env.NODE_ENV !== 'test' && !process.env.VITEST && options.userId) {
-    const verifiedBalance = await SupabaseService.getWalletBalance(options.userId);
-    if (verifiedBalance === null) {
+    const snapshot = await SupabaseService.getWalletSnapshot(options.userId);
+    if (snapshot === null) {
       throw new Error('No se pudo verificar el saldo de la cuenta');
     }
-    chips = verifiedBalance;
+    chips = snapshot.balanceCents;
+    walletCursor = snapshot.cursor;
   }
   const deviceId = options.deviceId;
 
@@ -193,6 +197,10 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     // Si reconecta en LOBBY, actualizar chips con el saldo actual de opciones
     if (r.state.phase === "LOBBY") {
       newPlayer.chips = chips;
+      if (walletCursor !== null) setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
+    } else if (walletCursor !== null && !hasWalletCursor(r, newPlayer.supabaseUserId)) {
+      // Sala restaurada sin cursor: se toma el actual y no se re-aplican movimientos previos.
+      setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
     }
 
     r.state.players.delete(oldSessionId);
@@ -235,6 +243,12 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
       isCustom: meta?.isCustom || false,
     });
 
+    if (newPlayer.supabaseUserId) {
+      void registerTableSeat(r, newPlayer.supabaseUserId);
+      // Recargas aprobadas mientras estaba fuera: se aplican aunque haya mano en curso.
+      void syncPlayerWallet(r, newPlayer.supabaseUserId);
+    }
+
     r.updateLobbyMetadata();
     await r.unlockRecoveryWhenRosterReturns();
     if (!r.recoveryLocked) r.checkStartCountdown();
@@ -271,7 +285,11 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
 
   r.state.players.set(client.sessionId, newPlayer);
   r.clientMap.set(client.sessionId, client);
+  if (newPlayer.supabaseUserId && walletCursor !== null) {
+    setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
+  }
   await reapplyVoiceMute(r, newPlayer, client);
+  if (newPlayer.supabaseUserId) void registerTableSeat(r, newPlayer.supabaseUserId);
 
   // Solo agregar al seatOrder si no está esperando (los que esperan se agregan al volver a LOBBY)
   if (!newPlayer.isWaiting) {
@@ -381,6 +399,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     r.clientMap.set(client.sessionId, client);
     await reapplyVoiceMute(r, player, client);
     r.updateLobbyMetadata();
+    if (player.supabaseUserId) void syncPlayerWallet(r, player.supabaseUserId);
     console.log(`[RECONNECT:NATIVE] ${player.nickname} (${client.sessionId}), phase=${r.state.phase}, hasCards=${!!player.cards}, dealerId=${r.state.dealerId}, activeManoId=${r.state.activeManoId}`);
 
     if (r.state.phase !== "LOBBY" && player.cards) {

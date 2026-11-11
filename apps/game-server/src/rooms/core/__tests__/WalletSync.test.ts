@@ -1,0 +1,267 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EventEmitter } from 'events';
+
+vi.mock('../../../services/SupabaseService', () => ({
+  SupabaseService: {
+    getExternalWalletMovements: vi.fn(),
+    upsertTableSeats: vi.fn().mockResolvedValue(true),
+    releaseTableSeats: vi.fn().mockResolvedValue(true),
+  },
+}));
+
+const subscriber = new EventEmitter() as EventEmitter & { subscribe: ReturnType<typeof vi.fn> };
+vi.mock('../../../services/redis', () => ({
+  createRedisSubscriber: vi.fn(() => {
+    subscriber.removeAllListeners();
+    subscriber.subscribe = vi.fn().mockResolvedValue(undefined);
+    return subscriber;
+  }),
+}));
+
+import { SupabaseService } from '../../../services/SupabaseService';
+import {
+  WALLET_CREDIT_CHANNEL,
+  clearWalletCursor,
+  handleWalletCreditMessage,
+  hasWalletCursor,
+  setWalletCursor,
+  syncAllSeatedWallets,
+  syncPlayerWallet,
+} from '../WalletSync';
+import {
+  TABLE_SEAT_HEARTBEAT_MS,
+  heartbeatTableSeats,
+  registerTableSeat,
+  releaseAllTableSeats,
+  releaseTableSeat,
+  startTableSeatHeartbeat,
+} from '../TableSeats';
+import { setupSessionKickListener } from '../../../services/SessionEnforcer';
+
+const USER_A = '00000000-0000-4000-8000-00000000000a';
+const USER_B = '00000000-0000-4000-8000-00000000000b';
+
+type FakePlayer = { nickname: string; supabaseUserId: string; chips: number; deviceId?: string };
+
+function makeRoom(players: Record<string, FakePlayer>, phase = 'LOBBY') {
+  const send = vi.fn();
+  const room = {
+    roomId: 'sala-1',
+    state: { phase, players: new Map(Object.entries(players)) },
+    clientMap: new Map(Object.keys(players).map((id) => [id, { send }])),
+    clients: [],
+    clock: { setInterval: vi.fn() },
+  };
+  return { room: room as any, send };
+}
+
+const movements = vi.mocked(SupabaseService.getExternalWalletMovements);
+
+describe('WalletSync', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('suma una recarga en plena mano y avisa al cliente', async () => {
+    const { room, send } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0 } }, 'APUESTA_4_CARTAS');
+    setWalletCursor(room, USER_A, 10);
+    movements.mockResolvedValueOnce([{ sequence: 11, type: 'deposit', direction: 'credit', amount_cents: 5_000_000 }]);
+
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(5_000_000);
+
+    expect(movements).toHaveBeenCalledWith(USER_A, 10);
+    expect(room.state.players.get('s1').chips).toBe(5_000_000);
+    expect(send).toHaveBeenCalledWith('wallet-updated', { deltaCents: 5_000_000, chips: 5_000_000 });
+  });
+
+  it('no aplica dos veces la misma fila del ledger', async () => {
+    const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 100 } });
+    setWalletCursor(room, USER_A, 10);
+    const row = { sequence: 11, type: 'deposit', direction: 'credit' as const, amount_cents: 1_000 };
+    movements.mockResolvedValue([row]);
+
+    await Promise.all([syncPlayerWallet(room, USER_A), syncPlayerWallet(room, USER_A)]);
+    await syncPlayerWallet(room, USER_A);
+
+    expect(room.state.players.get('s1').chips).toBe(1_100);
+    expect(movements).toHaveBeenLastCalledWith(USER_A, 11);
+  });
+
+  it('aplica ajustes negativos sin dejar fichas por debajo de cero', async () => {
+    const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 300 } });
+    setWalletCursor(room, USER_A, 1);
+    movements.mockResolvedValueOnce([
+      { sequence: 2, type: 'adjustment', direction: 'debit', amount_cents: 500 },
+    ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(-300);
+
+    expect(room.state.players.get('s1').chips).toBe(0);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('ignora tipos que la sala ya contabiliza y filas viejas o inválidas', async () => {
+    const { room, send } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 100 } });
+    setWalletCursor(room, USER_A, 5);
+    movements.mockResolvedValueOnce([
+      { sequence: 4, type: 'deposit', direction: 'credit', amount_cents: 999 },
+      { sequence: 6, type: 'bet', direction: 'debit', amount_cents: 50 },
+      { sequence: 7, type: 'deposit', direction: 'credit', amount_cents: 0 },
+    ]);
+
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(0);
+    expect(room.state.players.get('s1').chips).toBe(100);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('no consulta el ledger sin cursor y no aplica si el jugador ya salió', async () => {
+    const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 100 } });
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(0);
+    expect(movements).not.toHaveBeenCalled();
+    await expect(syncPlayerWallet(room, '')).resolves.toBe(0);
+
+    setWalletCursor(room, USER_A, 1);
+    expect(hasWalletCursor(room, USER_A)).toBe(true);
+    movements.mockImplementationOnce(async () => {
+      room.state.players.delete('s1');
+      return [{ sequence: 2, type: 'deposit', direction: 'credit', amount_cents: 10 }];
+    });
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(0);
+
+    clearWalletCursor(room, USER_A);
+    clearWalletCursor(room, '');
+    expect(hasWalletCursor(room, USER_A)).toBe(false);
+  });
+
+  it('respeta un cursor reiniciado durante la consulta y tolera errores del ledger', async () => {
+    const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 100 } });
+    setWalletCursor(room, USER_A, 1);
+    movements.mockImplementationOnce(async () => {
+      setWalletCursor(room, USER_A, 3);
+      return [{ sequence: 2, type: 'deposit', direction: 'credit', amount_cents: 10 }];
+    });
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(0);
+
+    movements.mockImplementationOnce(async () => {
+      clearWalletCursor(room, USER_A);
+      return [{ sequence: 4, type: 'deposit', direction: 'credit', amount_cents: 10 }];
+    });
+    setWalletCursor(room, USER_A, 3);
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(0);
+
+    setWalletCursor(room, USER_A, 3);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    movements.mockRejectedValueOnce(new Error('ledger caído'));
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(0);
+    movements.mockResolvedValueOnce(null);
+    await expect(syncPlayerWallet(room, USER_A)).resolves.toBe(0);
+    warn.mockRestore();
+
+    setWalletCursor(room, USER_A, -1);
+    setWalletCursor(room, '', 1);
+    expect(room.state.players.get('s1').chips).toBe(100);
+  });
+
+  it('sincroniza a todos los jugadores identificados', async () => {
+    const { room } = makeRoom({
+      s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0 },
+      s2: { nickname: 'Beto', supabaseUserId: USER_B, chips: 0 },
+      s3: { nickname: 'Anon', supabaseUserId: '', chips: 0 },
+    });
+    setWalletCursor(room, USER_A, 0);
+    setWalletCursor(room, USER_B, 0);
+    movements.mockResolvedValue([{ sequence: 1, type: 'deposit', direction: 'credit', amount_cents: 200 }]);
+
+    await syncAllSeatedWallets(room);
+
+    expect(movements).toHaveBeenCalledTimes(2);
+    expect(room.state.players.get('s1').chips).toBe(200);
+    expect(room.state.players.get('s2').chips).toBe(200);
+  });
+
+  it('el aviso de Redis solo dispara la sincronización de usuarios de esta sala', async () => {
+    const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0 } });
+    setWalletCursor(room, USER_A, 0);
+    movements.mockResolvedValue([{ sequence: 1, type: 'deposit', direction: 'credit', amount_cents: 700 }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    handleWalletCreditMessage(room, 'no-json{');
+    handleWalletCreditMessage(room, JSON.stringify({ userId: 'no-es-uuid' }));
+    handleWalletCreditMessage(room, JSON.stringify({ userId: USER_B }));
+    expect(movements).not.toHaveBeenCalled();
+
+    handleWalletCreditMessage(room, JSON.stringify({ userId: USER_A, amountCents: 999_999_999 }));
+    await syncPlayerWallet(room, USER_A);
+
+    expect(room.state.players.get('s1').chips).toBe(700);
+    warn.mockRestore();
+  });
+});
+
+describe('SessionEnforcer + wallet_credit', () => {
+  it('suscribe ambos canales y no confunde un aviso de saldo con un kick', async () => {
+    const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0, deviceId: 'dev-1' } });
+    setupSessionKickListener(room);
+    expect(subscriber.subscribe).toHaveBeenCalledWith('session_kick', WALLET_CREDIT_CHANNEL);
+
+    setWalletCursor(room, USER_A, 0);
+    movements.mockResolvedValue([{ sequence: 1, type: 'deposit', direction: 'credit', amount_cents: 50 }]);
+    subscriber.emit('message', WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: USER_A }));
+    subscriber.emit('message', 'otro-canal', JSON.stringify({ userId: USER_A, deviceId: 'dev-2' }));
+    await syncPlayerWallet(room, USER_A);
+
+    const client = room.clientMap.get('s1');
+    expect(client.send).not.toHaveBeenCalledWith('ForceLogout', expect.anything());
+    expect(room.state.players.get('s1').chips).toBe(50);
+  });
+});
+
+describe('TableSeats', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('registra, renueva y libera asientos de la sala', async () => {
+    const { room } = makeRoom({
+      s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0 },
+      s2: { nickname: 'Anon', supabaseUserId: '', chips: 0 },
+    });
+
+    await registerTableSeat(room, USER_A);
+    await registerTableSeat(room, '');
+    expect(SupabaseService.upsertTableSeats).toHaveBeenCalledTimes(1);
+    expect(SupabaseService.upsertTableSeats).toHaveBeenCalledWith('sala-1', [USER_A]);
+
+    await heartbeatTableSeats(room);
+    expect(SupabaseService.upsertTableSeats).toHaveBeenLastCalledWith('sala-1', [USER_A]);
+
+    // Sigue sentado con otra sesión: no se libera.
+    await releaseTableSeat(room, USER_A);
+    expect(SupabaseService.releaseTableSeats).not.toHaveBeenCalled();
+
+    room.state.players.delete('s1');
+    await releaseTableSeat(room, USER_A);
+    await releaseTableSeat(room, '');
+    expect(SupabaseService.releaseTableSeats).toHaveBeenCalledWith('sala-1', [USER_A]);
+
+    await heartbeatTableSeats(room);
+    expect(SupabaseService.upsertTableSeats).toHaveBeenCalledTimes(2);
+
+    await releaseAllTableSeats(room);
+    expect(SupabaseService.releaseTableSeats).toHaveBeenLastCalledWith('sala-1');
+  });
+
+  it('programa el heartbeat cada 30 s y no propaga errores de la base', async () => {
+    const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0 } });
+    startTableSeatHeartbeat(room);
+    expect(room.clock.setInterval).toHaveBeenCalledWith(expect.any(Function), TABLE_SEAT_HEARTBEAT_MS);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(SupabaseService.upsertTableSeats).mockRejectedValueOnce(new Error('db caída'));
+    const tick = room.clock.setInterval.mock.calls[0][0] as () => void;
+    tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(warn).toHaveBeenCalledWith('[TableSeats] heartbeat falló:', 'db caída');
+    warn.mockRestore();
+  });
+});

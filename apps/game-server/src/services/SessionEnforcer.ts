@@ -1,6 +1,7 @@
 import type { MesaRoom } from "../rooms/MesaRoom";
 import type { Player } from "../schemas/GameState";
 import { createRedisSubscriber } from "./redis";
+import { WALLET_CREDIT_CHANNEL, handleWalletCreditMessage } from "../rooms/core/WalletSync";
 
 /**
  * SessionEnforcer — Redis pub/sub para enforcement de sesión única (Fase 3).
@@ -14,11 +15,16 @@ export function setupSessionKickListener(room: MesaRoom): void {
   const r: RoomCtx = room;
   try {
     r.redisSub = createRedisSubscriber();
-    r.redisSub.subscribe("session_kick").catch((err: Error) => {
+    r.redisSub.subscribe("session_kick", WALLET_CREDIT_CHANNEL).catch((err: Error) => {
       console.warn("[MesaRoom] Redis subscribe failed:", err.message);
     });
 
-    r.redisSub.on("message", (_channel: string, message: string) => {
+    r.redisSub.on("message", (channel: string, message: string) => {
+      if (channel === WALLET_CREDIT_CHANNEL) {
+        handleWalletCreditMessage(room, message);
+        return;
+      }
+      if (channel !== "session_kick") return;
       try {
         const { userId, deviceId } = JSON.parse(message);
         handleSessionKick(room, userId, deviceId);
