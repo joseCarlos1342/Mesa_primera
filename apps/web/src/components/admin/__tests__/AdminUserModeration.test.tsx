@@ -132,7 +132,7 @@ describe('admin user moderation controls', () => {
     fireEvent.click(await screen.findByRole('button', { name: /sumar/i }))
     expect(screen.getByText('Ingresa un monto válido mayor a $0')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' })[0])
     expect(screen.queryByText('Ingresa un monto válido mayor a $0')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByTitle('Ajustar Saldo'))

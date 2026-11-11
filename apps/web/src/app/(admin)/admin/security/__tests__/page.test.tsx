@@ -70,7 +70,7 @@ describe('AdminSecurityPage', () => {
 
     expect(mockGetAdminSecuritySnapshot).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('link', { name: /volver al panel/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /blindaje de acceso/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Seguridad' })).toBeInTheDocument()
     expect(screen.getByText('TOTP verificado · AAL2')).toBeInTheDocument()
     expect(screen.getByText('Cambio endurecido de email')).toBeInTheDocument()
   })

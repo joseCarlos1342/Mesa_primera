@@ -154,7 +154,7 @@ export function CreateTableModal() {
   const chip = (active: boolean) =>
     cn(
       "h-10 rounded-[6px] border px-3 text-[13px] font-medium transition-colors lg:h-9",
-      active ? "border-adm-fg bg-adm-inverse text-adm-inverse-fg" : "border-adm-line-strong bg-adm-surface text-adm-fg-muted hover:bg-adm-hover hover:text-adm-fg",
+      active ? "border-adm-inverse bg-adm-inverse text-adm-inverse-fg" : "border-adm-line-strong bg-adm-surface text-adm-fg-muted hover:bg-adm-hover hover:text-adm-fg",
     );
 
   return (

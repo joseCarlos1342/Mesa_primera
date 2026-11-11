@@ -2,15 +2,11 @@
 
 import { startTransition, useActionState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import {
-  KeyRound,
-  LogOut,
-  Mail,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Smartphone,
-} from 'lucide-react'
+import { ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Badge } from '@/components/admin/ui/badge'
+import { Button } from '@/components/admin/ui/button'
+import { Card, CardBody, CardFooter, CardHeader } from '@/components/admin/ui/card'
+import { Input } from '@/components/admin/ui/field'
 import {
   requestAdminEmailChange,
   requestAdminPasswordReset,
@@ -32,11 +28,11 @@ function ActionNotice({ state }: { state: AdminSecurityActionState | null }) {
   }
 
   if (state.error) {
-    return <p className="rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-300">{state.error}</p>
+    return <p role="alert" className="rounded-[6px] border border-adm-danger/30 bg-adm-danger/10 px-3 py-2.5 text-[13px] text-adm-fg">{state.error}</p>
   }
 
   if (state.success) {
-    return <p className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{state.success}</p>
+    return <p role="status" className="rounded-[6px] border border-adm-success/30 bg-adm-success/10 px-3 py-2.5 text-[13px] text-adm-fg">{state.success}</p>
   }
 
   return null
@@ -47,7 +43,30 @@ function FieldError({ message }: { message?: string }) {
     return null
   }
 
-  return <p className="text-xs font-semibold text-red-300">{message}</p>
+  return <p className="text-[12px] text-adm-danger">{message}</p>
+}
+
+function TotpField({ id, error }: { id: string; error?: string }) {
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-[13px] font-medium text-adm-fg">Código TOTP actual</label>
+      <Input
+        id={id}
+        name="code"
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        maxLength={6}
+        required
+        placeholder="000000"
+        className="max-w-48 font-mono tracking-[0.3em]"
+      />
+      <FieldError message={error} />
+    </div>
+  )
+}
+
+function Fact({ children }: { children: React.ReactNode }) {
+  return <div className="rounded-[6px] border border-adm-line bg-adm-surface-2 px-3 py-2.5 text-[13px] text-adm-fg-muted">{children}</div>
 }
 
 export function AdminSecurityPanel({ snapshot }: Props) {
@@ -72,271 +91,125 @@ export function AdminSecurityPanel({ snapshot }: Props) {
   }, [globalState?.redirectTo, router, totpState?.redirectTo])
 
   return (
-    <div className="grid gap-6 xl:grid-cols-2">
-      <section className="rounded-[2rem] border border-white/8 bg-slate-900/60 p-6 shadow-2xl shadow-black/20 backdrop-blur-2xl">
-        <div className="mb-6 flex items-start gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/15">
-            <Mail className="h-6 w-6 text-indigo-300" />
-          </div>
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.24em] text-indigo-300">Correo</p>
-            <h2 className="mt-1 text-xl font-black tracking-tight text-white">Cambio endurecido de email</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-400">
-              Se exige un código TOTP válido antes de abrir el flujo de confirmación por correo.
-            </p>
-          </div>
-        </div>
-
-        <div className="mb-4 rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-sm text-slate-300">
-          Correo actual: <span className="font-semibold text-white">{snapshot.email}</span>
-        </div>
-
-        <form action={emailAction} className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Nuevo correo</label>
-            <input
-              name="email"
-              type="email"
-              required
-              defaultValue={snapshot.email}
-              className="h-14 w-full rounded-2xl border border-white/8 bg-black/30 px-4 text-sm text-white outline-none transition focus:border-indigo-400/40 focus:ring-2 focus:ring-indigo-500/20"
-            />
-            <FieldError message={emailState?.fieldErrors?.email} />
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Código TOTP actual</label>
-            <input
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              required
-              placeholder="000000"
-              className="h-14 w-full rounded-2xl border border-white/8 bg-black/30 px-4 text-sm tracking-[0.3em] text-white outline-none transition focus:border-indigo-400/40 focus:ring-2 focus:ring-indigo-500/20"
-            />
-            <FieldError message={emailState?.fieldErrors?.code} />
-          </div>
-
-          <div className="flex justify-center sm:justify-start">
-            <button
-              type="submit"
-              disabled={emailPending}
-              className="inline-flex h-12 w-full max-w-xs items-center justify-center rounded-2xl bg-indigo-500 px-5 text-sm font-black uppercase tracking-[0.18em] text-slate-950 transition hover:bg-indigo-400 disabled:opacity-60 sm:w-auto"
-            >
+    <div className="space-y-4">
+      <Card>
+        <form action={emailAction}>
+          <CardHeader title="Cambio endurecido de email" description="Se exige un código TOTP válido antes de abrir el flujo de confirmación por correo." />
+          <CardBody className="space-y-4">
+            <Fact>Correo actual: <span className="font-medium text-adm-fg">{snapshot.email}</span></Fact>
+            <div className="space-y-1.5">
+              <label htmlFor="security-new-email" className="block text-[13px] font-medium text-adm-fg">Nuevo correo</label>
+              <Input id="security-new-email" name="email" type="email" required defaultValue={snapshot.email} className="max-w-md" />
+              <FieldError message={emailState?.fieldErrors?.email} />
+            </div>
+            <TotpField id="security-email-code" error={emailState?.fieldErrors?.code} />
+            <ActionNotice state={emailState} />
+          </CardBody>
+          <CardFooter hint="Recibirás un enlace de confirmación en el correo nuevo.">
+            <Button type="submit" variant="primary" loading={emailPending}>
               {emailPending ? 'Validando...' : 'Solicitar cambio'}
-            </button>
-          </div>
+            </Button>
+          </CardFooter>
         </form>
+      </Card>
 
-        <div className="mt-4">
-          <ActionNotice state={emailState} />
-        </div>
-      </section>
-
-      <section className="rounded-[2rem] border border-white/8 bg-slate-900/60 p-6 shadow-2xl shadow-black/20 backdrop-blur-2xl">
-        <div className="mb-6 flex items-start gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-500/30 bg-amber-500/15">
-            <KeyRound className="h-6 w-6 text-amber-300" />
-          </div>
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.24em] text-amber-300">Contraseña</p>
-            <h2 className="mt-1 text-xl font-black tracking-tight text-white">Recuperación controlada</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-400">
-              Envía un enlace seguro al correo administrativo actual para rotar la contraseña sin exponer un cambio directo desde esta pantalla.
-            </p>
-          </div>
-        </div>
-
-        <form action={passwordAction} className="space-y-4">
-          <input type="hidden" name="email" value={snapshot.email} />
-          <div className="rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-sm text-slate-300">
-            El enlace se enviará a <span className="font-semibold text-white">{snapshot.email}</span>
-          </div>
-          <div className="flex justify-center sm:justify-start">
-            <button
-              type="submit"
-              disabled={passwordPending}
-              className="inline-flex h-12 w-full max-w-xs items-center justify-center rounded-2xl bg-amber-400 px-5 text-sm font-black uppercase tracking-[0.18em] text-slate-950 transition hover:bg-amber-300 disabled:opacity-60 sm:w-auto"
-            >
+      <Card>
+        <form action={passwordAction}>
+          <CardHeader title="Recuperación controlada" description="Envía un enlace seguro al correo administrativo actual para rotar la contraseña sin exponer un cambio directo desde esta pantalla." />
+          <CardBody className="space-y-4">
+            <input type="hidden" name="email" value={snapshot.email} />
+            <Fact>El enlace se enviará a <span className="font-medium text-adm-fg">{snapshot.email}</span></Fact>
+            <ActionNotice state={passwordState} />
+          </CardBody>
+          <CardFooter hint="El enlace caduca y solo sirve una vez.">
+            <Button type="submit" variant="primary" loading={passwordPending}>
               {passwordPending ? 'Enviando...' : 'Enviar enlace'}
-            </button>
-          </div>
+            </Button>
+          </CardFooter>
         </form>
+      </Card>
 
-        <div className="mt-4">
-          <ActionNotice state={passwordState} />
-        </div>
-      </section>
-
-      <section className="rounded-[2rem] border border-white/8 bg-slate-900/60 p-6 shadow-2xl shadow-black/20 backdrop-blur-2xl">
-        <div className="mb-6 flex items-start gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/15">
-            <Smartphone className="h-6 w-6 text-red-300" />
-          </div>
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.24em] text-red-300">TOTP</p>
-            <h2 className="mt-1 text-xl font-black tracking-tight text-white">Restablecer factor</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-400">
-              El factor actual solo se elimina después de validar el código vigente. Luego se fuerza un nuevo enrolamiento.
-            </p>
-          </div>
-        </div>
-
-        <div className="mb-4 flex items-center gap-3 rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-sm text-slate-300">
-          {snapshot.hasTotpFactor ? <ShieldCheck className="h-5 w-5 text-emerald-300" /> : <ShieldAlert className="h-5 w-5 text-amber-300" />}
-          <span>{snapshot.hasTotpFactor ? 'Factor TOTP activo y verificado.' : 'No hay factor TOTP verificado.'}</span>
-        </div>
-
-        <form action={totpAction} className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Código TOTP actual</label>
-            <input
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              required
-              placeholder="000000"
-              className="h-14 w-full rounded-2xl border border-white/8 bg-black/30 px-4 text-sm tracking-[0.3em] text-white outline-none transition focus:border-red-400/40 focus:ring-2 focus:ring-red-500/20"
-            />
-            <FieldError message={totpState?.fieldErrors?.code} />
-          </div>
-
-          <div className="flex justify-center sm:justify-start">
-            <button
-              type="submit"
-              disabled={totpPending}
-              className="inline-flex h-12 w-full max-w-xs items-center justify-center rounded-2xl bg-red-500 px-5 text-sm font-black uppercase tracking-[0.18em] text-white transition hover:bg-red-400 disabled:opacity-60 sm:w-auto"
-            >
+      <Card>
+        <form action={totpAction}>
+          <CardHeader
+            title="Restablecer factor"
+            description="El factor actual solo se elimina después de validar el código vigente. Luego se fuerza un nuevo enrolamiento."
+            actions={snapshot.hasTotpFactor ? <Badge tone="success" dot>Activo</Badge> : <Badge tone="warning" dot>Pendiente</Badge>}
+          />
+          <CardBody className="space-y-4">
+            <Fact>
+              <span className="inline-flex items-center gap-2">
+                {snapshot.hasTotpFactor ? <ShieldCheck className="size-4 text-adm-success" /> : <ShieldAlert className="size-4 text-adm-warning" />}
+                {snapshot.hasTotpFactor ? 'Factor TOTP activo y verificado.' : 'No hay factor TOTP verificado.'}
+              </span>
+            </Fact>
+            <TotpField id="security-totp-code" error={totpState?.fieldErrors?.code} />
+            <ActionNotice state={totpState} />
+          </CardBody>
+          <CardFooter hint="Tendrás que escanear un QR nuevo con tu app.">
+            <Button type="submit" variant="danger" loading={totpPending}>
               {totpPending ? 'Revocando...' : 'Eliminar y volver a configurar'}
-            </button>
-          </div>
+            </Button>
+          </CardFooter>
         </form>
+      </Card>
 
-        <div className="mt-4">
-          <ActionNotice state={totpState} />
-        </div>
-      </section>
-
-      <section className="rounded-[2rem] border border-white/8 bg-slate-900/60 p-6 shadow-2xl shadow-black/20 backdrop-blur-2xl">
-        <div className="mb-6 flex items-start gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-cyan-500/30 bg-cyan-500/15">
-            <RefreshCw className="h-6 w-6 text-cyan-300" />
-          </div>
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.24em] text-cyan-300">Recovery codes</p>
-            <h2 className="mt-1 text-xl font-black tracking-tight text-white">Respaldo de MFA</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-400">
-              Genera códigos de un solo uso para recuperar el acceso si pierdes la app autenticadora. Rotarlos invalida el lote anterior.
-            </p>
-          </div>
-        </div>
-
-        <div className="mb-4 rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-sm text-slate-300">
-          Códigos activos: <span className="font-semibold text-white">{snapshot.activeRecoveryCodes}</span>
-        </div>
-
-        <form action={recoveryAction} className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Código TOTP actual</label>
-            <input
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              required
-              placeholder="000000"
-              className="h-14 w-full rounded-2xl border border-white/8 bg-black/30 px-4 text-sm tracking-[0.3em] text-white outline-none transition focus:border-cyan-400/40 focus:ring-2 focus:ring-cyan-500/20"
-            />
-            <FieldError message={recoveryState?.fieldErrors?.code} />
-          </div>
-
-          <div className="flex justify-center sm:justify-start">
-            <button
-              type="submit"
-              disabled={recoveryPending}
-              className="inline-flex h-12 w-full max-w-xs items-center justify-center rounded-2xl bg-cyan-400 px-5 text-sm font-black uppercase tracking-[0.18em] text-slate-950 transition hover:bg-cyan-300 disabled:opacity-60 sm:w-auto"
-            >
-              {recoveryPending ? 'Regenerando...' : 'Regenerar códigos'}
-            </button>
-          </div>
-        </form>
-
-        <div className="mt-4 space-y-4">
-          <ActionNotice state={recoveryState} />
-
-          {recoveryState?.recoveryCodes?.length ? (
-            <div className="rounded-[1.75rem] border border-cyan-500/20 bg-cyan-500/10 p-4">
-              <p className="text-[11px] font-black uppercase tracking-[0.18em] text-cyan-200">Guárdalos fuera del panel</p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {recoveryState.recoveryCodes.map((recoveryCode) => (
-                  <div
-                    key={recoveryCode}
-                    className="rounded-2xl border border-white/8 bg-black/30 px-4 py-3 font-mono text-sm tracking-[0.18em] text-white"
-                  >
-                    {recoveryCode}
-                  </div>
-                ))}
+      <Card>
+        <form action={recoveryAction}>
+          <CardHeader title="Respaldo de MFA" description="Genera códigos de un solo uso para recuperar el acceso si pierdes la app autenticadora. Rotarlos invalida el lote anterior." />
+          <CardBody className="space-y-4">
+            <Fact>Códigos activos: <span className="font-mono font-medium text-adm-fg">{snapshot.activeRecoveryCodes}</span></Fact>
+            <TotpField id="security-recovery-code" error={recoveryState?.fieldErrors?.code} />
+            <ActionNotice state={recoveryState} />
+            {recoveryState?.recoveryCodes?.length ? (
+              <div className="rounded-[6px] border border-adm-warning/30 bg-adm-warning/5 p-3">
+                <p className="text-[13px] font-medium text-adm-fg">Guárdalos fuera del panel</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {recoveryState.recoveryCodes.map((recoveryCode) => (
+                    <div key={recoveryCode} className="select-all rounded-[6px] border border-adm-line bg-adm-surface px-3 py-2 font-mono text-[13px] text-adm-fg">
+                      {recoveryCode}
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-3 text-[12px] text-adm-fg-muted">
+                  Cada código sirve una sola vez. Si alguien ve este lote, regénéralo inmediatamente.
+                </p>
               </div>
-              <p className="mt-4 text-xs leading-5 text-cyan-100/80">
-                Cada código sirve una sola vez. Si alguien ve este lote, regénéralo inmediatamente.
-              </p>
-            </div>
-          ) : null}
-        </div>
-      </section>
+            ) : null}
+          </CardBody>
+          <CardFooter hint="Los códigos solo se muestran una vez.">
+            <Button type="submit" loading={recoveryPending}>
+              {recoveryPending ? 'Regenerando...' : 'Regenerar códigos'}
+            </Button>
+          </CardFooter>
+        </form>
+      </Card>
 
-      <section className="rounded-[2rem] border border-white/8 bg-slate-900/60 p-6 shadow-2xl shadow-black/20 backdrop-blur-2xl">
-        <div className="mb-6 flex items-start gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/15">
-            <LogOut className="h-6 w-6 text-emerald-300" />
-          </div>
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.24em] text-emerald-300">Sesiones</p>
-            <h2 className="mt-1 text-xl font-black tracking-tight text-white">Cierre remoto</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-400">
-              Revoca otras sesiones abiertas o fuerza cierre global si sospechas compromiso del dispositivo.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <form action={revokeAction} className="space-y-4 rounded-[1.75rem] border border-white/5 bg-black/20 p-4">
+      <Card>
+        <CardHeader title="Cierre remoto" description="Revoca otras sesiones abiertas o fuerza cierre global si sospechas compromiso del dispositivo." />
+        <CardBody className="grid gap-3 sm:grid-cols-2">
+          <form action={revokeAction} className="space-y-3 rounded-[6px] border border-adm-line p-3">
             <div>
-              <h3 className="text-sm font-black uppercase tracking-[0.18em] text-white">Otras sesiones</h3>
-              <p className="mt-2 text-sm leading-6 text-slate-400">Mantiene esta sesión activa y cierra el resto.</p>
+              <h3 className="text-[14px] font-medium text-adm-fg">Otras sesiones</h3>
+              <p className="mt-1 text-[13px] text-adm-fg-muted">Mantiene esta sesión activa y cierra el resto.</p>
             </div>
-            <div className="flex justify-center sm:justify-start">
-              <button
-                type="submit"
-                disabled={revokePending}
-                className="inline-flex h-11 w-full max-w-xs items-center justify-center rounded-2xl bg-emerald-500 px-4 text-xs font-black uppercase tracking-[0.18em] text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60 sm:w-auto"
-              >
-                {revokePending ? 'Cerrando...' : 'Revocar otras'}
-              </button>
-            </div>
+            <Button type="submit" size="sm" loading={revokePending}>
+              {revokePending ? 'Cerrando...' : 'Revocar otras'}
+            </Button>
             <ActionNotice state={revokeState} />
           </form>
-
-          <form action={globalAction} className="space-y-4 rounded-[1.75rem] border border-red-500/15 bg-red-500/5 p-4">
+          <form action={globalAction} className="space-y-3 rounded-[6px] border border-adm-danger/30 p-3">
             <div>
-              <h3 className="text-sm font-black uppercase tracking-[0.18em] text-white">Cierre total</h3>
-              <p className="mt-2 text-sm leading-6 text-slate-400">Revoca todo y devuelve el acceso al login administrativo.</p>
+              <h3 className="text-[14px] font-medium text-adm-fg">Cierre total</h3>
+              <p className="mt-1 text-[13px] text-adm-fg-muted">Revoca todo y devuelve el acceso al login administrativo.</p>
             </div>
-            <div className="flex justify-center sm:justify-start">
-              <button
-                type="submit"
-                disabled={globalPending}
-                className="inline-flex h-11 w-full max-w-xs items-center justify-center rounded-2xl bg-white px-4 text-xs font-black uppercase tracking-[0.18em] text-slate-950 transition hover:bg-red-100 disabled:opacity-60 sm:w-auto"
-              >
-                {globalPending ? 'Revocando...' : 'Cerrar todo'}
-              </button>
-            </div>
+            <Button type="submit" size="sm" variant="danger" loading={globalPending}>
+              {globalPending ? 'Revocando...' : 'Cerrar todo'}
+            </Button>
             <ActionNotice state={globalState} />
           </form>
-        </div>
-      </section>
+        </CardBody>
+      </Card>
     </div>
   )
 }

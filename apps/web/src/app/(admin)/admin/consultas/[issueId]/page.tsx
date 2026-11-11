@@ -1,29 +1,87 @@
 import Link from 'next/link'
+import { AlertCircle } from 'lucide-react'
 import { getAdminIssueMessages, getAdminIssueTicket } from '@/app/actions/admin-issues'
 import { IssueAdminActions } from '@/components/admin/IssueAdminActions'
 import { IssueAttachmentList } from '@/components/IssueAttachmentList'
+import { Badge } from '@/components/admin/ui/badge'
+import { Card, CardBody, CardHeader } from '@/components/admin/ui/card'
+import { EmptyState } from '@/components/admin/ui/empty-state'
+import { PageHeader, SectionHeading } from '@/components/admin/ui/page-header'
+import { cn } from '@/lib/utils'
+
+function ErrorState({ message }: { message: string }) {
+  return (
+    <div>
+      <PageHeader title="Consulta" />
+      <Card><EmptyState tone="danger" icon={<AlertCircle />} title={message} /></Card>
+    </div>
+  )
+}
 
 export default async function IssueTicketPage({ params }: { params: Promise<{ issueId: string }> }) {
   const { issueId } = await params
   const result = await getAdminIssueTicket(issueId)
-  if (result.error) return <p className="p-6 text-red-300">{result.error}</p>
+  if (result.error) return <ErrorState message={result.error} />
   const issue = result.data
-  if (!issue) return <p className="p-6 text-red-300">Consulta no encontrada</p>
+  if (!issue) return <ErrorState message="Consulta no encontrada" />
   const messages = await getAdminIssueMessages(issue.id)
+
+  const facts: Array<[string, React.ReactNode]> = [
+    ['Referencia', <span key="ref" className="font-mono">{issue.transaction_reference || '—'}</span>],
+    ['Mesa', <span key="table" className="font-mono">{issue.table_reference || '—'}</span>],
+    ['Jugador', <Link key="player" href={`/admin/ledger/${issue.user_id}`} className="font-medium text-adm-accent hover:underline">Ver historial financiero</Link>],
+    ['Momento reportado', new Date(issue.occurred_at).toLocaleString('es-CO')],
+  ]
+
   return (
-    <div className="mx-auto max-w-3xl space-y-6 py-8">
-      <header className="rounded-2xl border border-teal-300/20 bg-surface p-6">
-        <p className="text-xs font-black uppercase tracking-widest text-teal-300">{issue.category.replaceAll('_', ' ')}</p>
-        <h1 className="mt-2 text-2xl font-black text-white">Consulta {issue.status}</h1>
-        <p className="mt-4 whitespace-pre-wrap text-sm text-gray-300">{issue.description}</p>
-      </header>
-      <section className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-[10px] font-black uppercase text-gray-500">Referencia</p><p className="mt-1 font-mono text-xs text-white">{issue.transaction_reference || '—'}</p></div>
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-[10px] font-black uppercase text-gray-500">Mesa</p><p className="mt-1 font-mono text-xs text-white">{issue.table_reference || '—'}</p></div>
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-[10px] font-black uppercase text-gray-500">Jugador</p><Link href={`/admin/ledger/${issue.user_id}`} className="mt-1 block font-mono text-xs text-indigo-300 hover:underline">Ver historial financiero</Link></div>
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-[10px] font-black uppercase text-gray-500">Momento reportado</p><p className="mt-1 text-xs text-white">{new Date(issue.occurred_at).toLocaleString('es-CO')}</p></div>
+    <div className="space-y-8">
+      <PageHeader
+        title={`Consulta ${issue.status}`}
+        description={<span className="capitalize">{issue.category.replaceAll('_', ' ')}</span>}
+        actions={<Badge tone={issue.status === 'open' ? 'warning' : issue.status === 'investigating' ? 'info' : 'success'} dot>{issue.status}</Badge>}
+      />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader title="Descripción del jugador" />
+          <CardBody>
+            <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-adm-fg">{issue.description}</p>
+          </CardBody>
+        </Card>
+        <Card>
+          <dl className="divide-y divide-adm-line text-[13px]">
+            {facts.map(([label, value]) => (
+              <div key={label} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <dt className="text-adm-fg-muted">{label}</dt>
+                <dd className="min-w-0 truncate text-right text-adm-fg">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+      </div>
+
+      <section aria-labelledby="case-history-title">
+        <SectionHeading id="case-history-title" title="Historial del caso" />
+        <div className="space-y-2">
+          {messages.data?.length ? (
+            messages.data.map((message) => (
+              <div
+                key={message.id}
+                className={cn(
+                  'max-w-[85%] rounded-xl border px-3 py-2 text-[13px] leading-relaxed',
+                  message.from_admin ? 'ml-auto border-adm-line-strong bg-adm-hover text-adm-fg' : 'border-adm-line bg-adm-surface text-adm-fg',
+                )}
+              >
+                <p className="mb-1 text-[12px] font-medium text-adm-fg-muted">{message.from_admin ? 'Administración' : 'Jugador'}</p>
+                {message.message}
+              </div>
+            ))
+          ) : (
+            <p className="text-[13px] text-adm-fg-muted">Aún no hay mensajes en el caso.</p>
+          )}
+        </div>
       </section>
-      <section className="space-y-2"><h2 className="text-xs font-black uppercase tracking-widest text-indigo-300">Historial del caso</h2>{messages.data?.map((message) => <div key={message.id} className={`rounded-xl p-3 text-sm ${message.from_admin ? 'bg-indigo-500/15 text-indigo-100' : 'bg-white/5 text-gray-200'}`}><p className="mb-1 text-[10px] font-black uppercase">{message.from_admin ? 'Administración' : 'Jugador'}</p>{message.message}</div>)}</section>
+
       <IssueAttachmentList ticketId={issue.id} />
       <IssueAdminActions issueId={issue.id} status={issue.status} />
     </div>

@@ -2,6 +2,9 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { buttonClasses } from '@/components/admin/ui/button'
+import { controlClasses } from '@/components/admin/ui/field'
+import { PageHeader } from '@/components/admin/ui/page-header'
 import { createDispute } from '@/app/actions/admin-disputes'
 import type { DisputePriority, InvestigationType } from '@/types/admin-search'
 
@@ -49,18 +52,18 @@ export default function NewDisputePage() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto py-8">
-      <h1 className="mb-6 text-2xl font-bold">Nueva investigación</h1>
+    <div className="max-w-2xl">
+      <PageHeader title="Nueva investigación" description="Abre un expediente con jugadores, partida y evidencia vinculada." />
 
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="space-y-5 rounded-xl border border-adm-line bg-adm-surface p-4 lg:p-5">
         {error && (
-          <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-3 text-sm text-red-300">
+          <div role="alert" className="rounded-[6px] border border-adm-danger/30 bg-adm-danger/10 px-3 py-2.5 text-[13px] text-adm-fg">
             {error}
           </div>
         )}
 
         <div>
-          <label htmlFor="title" className="block text-sm font-medium text-gray-300 mb-1">
+          <label htmlFor="title" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
             Título *
           </label>
           <input
@@ -69,13 +72,13 @@ export default function NewDisputePage() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
-            className="w-full rounded-md bg-gray-800 border border-white/10 px-3 py-2 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className={`${controlClasses} h-10 px-3`}
             placeholder="Ej: Sospecha de colusión mesa #3"
           />
         </div>
 
         <div>
-          <label htmlFor="description" className="block text-sm font-medium text-gray-300 mb-1">
+          <label htmlFor="description" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
             Descripción
           </label>
           <textarea
@@ -83,20 +86,20 @@ export default function NewDisputePage() {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={4}
-            className="w-full rounded-md bg-gray-800 border border-white/10 px-3 py-2 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
+            className={`${controlClasses} min-h-24 px-3 py-2 resize-y`}
             placeholder="Detalle de la situación observada…"
           />
         </div>
 
         <div>
-          <label htmlFor="investigationType" className="mb-1 block text-sm font-medium text-text-secondary">
+          <label htmlFor="investigationType" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
             Tipo de investigación
           </label>
           <select
             id="investigationType"
             value={investigationType}
             onChange={(event) => setInvestigationType(event.target.value as InvestigationType)}
-            className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary"
+            className={`${controlClasses} h-10 px-3`}
           >
             <option value="game_integrity">Integridad del juego</option>
             <option value="collusion">Colusión</option>
@@ -107,14 +110,14 @@ export default function NewDisputePage() {
         </div>
 
         <div>
-          <label htmlFor="priority" className="block text-sm font-medium text-gray-300 mb-1">
+          <label htmlFor="priority" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
             Prioridad
           </label>
           <select
             id="priority"
             value={priority}
             onChange={(e) => setPriority(e.target.value as DisputePriority)}
-            className="w-full rounded-md bg-gray-800 border border-white/10 px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className={`${controlClasses} h-10 px-3`}
           >
             <option value="low">Baja</option>
             <option value="medium">Media</option>
@@ -124,7 +127,7 @@ export default function NewDisputePage() {
         </div>
 
         <div>
-          <label htmlFor="subjectUserIds" className="mb-1 block text-sm font-medium text-text-secondary">
+          <label htmlFor="subjectUserIds" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
             Jugadores relacionados (UUID separados por coma)
           </label>
           <input
@@ -132,44 +135,44 @@ export default function NewDisputePage() {
             type="text"
             value={subjectUserIds}
             onChange={(event) => setSubjectUserIds(event.target.value)}
-            className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary"
+            className={`${controlClasses} h-10 px-3`}
             placeholder="UUID del sospechoso o afectado"
           />
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label htmlFor="gameId" className="mb-1 block text-sm font-medium text-text-secondary">
+            <label htmlFor="gameId" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
               ID de partida terminada (opcional)
             </label>
-            <input id="gameId" value={gameId} onChange={(event) => setGameId(event.target.value)} className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
+            <input id="gameId" value={gameId} onChange={(event) => setGameId(event.target.value)} className={`${controlClasses} h-10 px-3`} />
           </div>
           <div>
-            <label htmlFor="roomId" className="mb-1 block text-sm font-medium text-text-secondary">
+            <label htmlFor="roomId" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
               Sala (opcional)
             </label>
-            <input id="roomId" value={roomId} onChange={(event) => setRoomId(event.target.value)} className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
+            <input id="roomId" value={roomId} onChange={(event) => setRoomId(event.target.value)} className={`${controlClasses} h-10 px-3`} />
           </div>
         </div>
 
         {sourceQuery && (
-          <p className="rounded-md border border-info/20 bg-info/10 p-3 text-sm text-text-secondary">
+          <p className="rounded-[6px] border border-adm-line bg-adm-surface-2 px-3 py-2.5 text-[13px] text-adm-fg-muted">
             La evidencia se resolverá de nuevo en el servidor desde la consulta <code>{sourceQuery}</code>; no se confiará en datos serializados por URL.
           </p>
         )}
 
-        <div className="flex gap-3 pt-2">
+        <div className="flex flex-col-reverse gap-2 border-t border-adm-line pt-4 sm:flex-row sm:justify-end">
           <button
             type="submit"
             disabled={isPending}
-            className="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            className={buttonClasses({ variant: 'primary', size: 'sm' })}
           >
             {isPending ? 'Creando…' : 'Crear investigación'}
           </button>
           <button
             type="button"
             onClick={() => router.back()}
-            className="inline-flex items-center rounded-md bg-gray-700 px-4 py-2 text-sm font-medium text-gray-300 hover:bg-gray-600 transition-colors"
+            className={buttonClasses({ variant: 'secondary', size: 'sm' })}
           >
             Cancelar
           </button>

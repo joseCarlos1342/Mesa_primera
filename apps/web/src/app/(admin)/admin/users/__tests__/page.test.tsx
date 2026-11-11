@@ -20,19 +20,23 @@ jest.mock('@/components/admin/UserBanControl', () => ({
   ),
 }))
 
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ children, href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => <a href={href} {...props}>{children}</a>,
+}))
+
 jest.mock('@/components/admin/ResponsiveDataView', () => ({
-  ResponsiveDataView: ({ columns, data, emptyMessage, renderCard, rowClassName, cardClassName, keyExtractor }: {
+  ResponsiveDataView: ({ columns, data, emptyMessage, renderCard, rowClassName, keyExtractor }: {
     columns: Array<{ header: string; render: (row: Record<string, unknown>) => React.ReactNode }>
     data: Array<Record<string, unknown>>
     emptyMessage: string
     renderCard: (row: Record<string, unknown>) => React.ReactNode
     rowClassName: (row: Record<string, unknown>) => string
-    cardClassName: (row: Record<string, unknown>) => string
     keyExtractor: (row: Record<string, unknown>) => string
   }) => (
     <div data-testid="responsive-data-view">
       {data.length === 0 ? <p>{emptyMessage}</p> : data.map((row) => (
-        <article key={keyExtractor(row)} data-row-class={rowClassName(row)} className={cardClassName(row)}>
+        <article key={keyExtractor(row)} data-row-class={rowClassName(row)}>
           {columns.map((column) => <section key={column.header}>{column.render(row)}</section>)}
           <div data-testid={`card-${keyExtractor(row)}`}>{renderCard(row)}</div>
         </article>
@@ -105,10 +109,10 @@ describe('AdminUsersPage', () => {
   it('renderiza directorio, fraude por dispositivo compartido y controles de moderacion', async () => {
     render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
 
-    expect(screen.getByRole('heading', { name: /directorio de usuarios/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Usuarios' })).toBeInTheDocument()
     expect(screen.getByLabelText('Buscar usuarios')).toBeInTheDocument()
-    expect(screen.getByText('Multi-cuenta sospechosa')).toBeInTheDocument()
-    expect(screen.getByText('Multi-cuenta')).toBeInTheDocument()
+    expect(screen.getAllByText('Multi-cuenta sospechosa').length).toBeGreaterThan(0)
+    expect(screen.getByRole('link', { name: 'Dispositivo compartido' })).toHaveAttribute('href', '/admin/users?q=fraud')
   })
 
   it('el titulo permite wrap para no desbordar el viewport en mobile', async () => {
@@ -125,8 +129,8 @@ describe('AdminUsersPage', () => {
       heading.className.includes('break-all') ||
       heading.parentElement?.className.includes('break-words')
     expect(hasMinW0 || hasWrap || hasBreak).toBe(true)
-    expect(screen.getAllByText('BANEADO')).toHaveLength(2)
-    expect(screen.getAllByText('ADMIN')).toHaveLength(2)
+    expect(screen.getAllByText('Sancionado')).toHaveLength(2)
+    expect(screen.getAllByText('Admin')).toHaveLength(2)
     expect(screen.getByRole('button', { name: /Ajustar Ana Mesa desktop/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Banear Ana Mesa mobile-split/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ajustar Admin Uno/ })).not.toBeInTheDocument()
@@ -135,7 +139,7 @@ describe('AdminUsersPage', () => {
   it('filtra por busqueda textual y muestra empty state', async () => {
     render(await AdminUsersPage({ searchParams: Promise.resolve({ q: 'no-existe' }) }))
 
-    expect(screen.getByText('No hay usuarios registrados.')).toBeInTheDocument()
+    expect(screen.getByText('Ningún usuario coincide')).toBeInTheDocument()
   })
 
   it('filtra posibles fraudes por huella compartida', async () => {
@@ -144,5 +148,21 @@ describe('AdminUsersPage', () => {
     expect(screen.getAllByText('Ana Mesa')).toHaveLength(2)
     expect(screen.getAllByText('Beto Bloqueado')).toHaveLength(2)
     expect(screen.queryByText('Admin Uno')).not.toBeInTheDocument()
+  })
+
+  it('explica que hace falta 2FA en lugar de romper la página', async () => {
+    jest.mocked(getUsersList).mockRejectedValueOnce(new Error('Se requiere autenticación multifactor'))
+    render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
+
+    expect(screen.getByText('Verifica tu 2FA para ver los usuarios')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Verificar código' })).toHaveAttribute('href', '/login/admin/mfa')
+  })
+
+  it('muestra el error genérico de carga', async () => {
+    jest.mocked(getUsersList).mockRejectedValueOnce(new Error('timeout'))
+    render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
+
+    expect(screen.getByText('No se pudo cargar el directorio')).toBeInTheDocument()
+    expect(screen.getByText('timeout')).toBeInTheDocument()
   })
 })

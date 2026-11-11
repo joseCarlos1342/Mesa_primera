@@ -356,27 +356,29 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
   }, [activeTicketId, isFinalized, emitSocketEvent]);
 
   if (embedded) {
+    // Vista incrustada del panel admin: usa los tokens adm-* del tema activo.
+    const mine = (sender: string) => sender === 'Tú' || (isAdmin && sender === 'Soporte')
     return (
-      <div className="flex flex-col h-full bg-slate-950/20">
-        <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-3 custom-scrollbar">
+      <div className="flex h-full flex-col">
+        <div className="flex flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4">
           {messages.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-3 opacity-50">
-               <div className="w-16 h-16 bg-white/5 rounded-3xl flex items-center justify-center border border-white/5">
-                 <MessageSquare className="w-8 h-8 text-slate-500" />
-               </div>
-               <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Sin mensajes previos</p>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              <span className="flex size-10 items-center justify-center rounded-full border border-adm-line-strong text-adm-fg-muted">
+                <MessageSquare className="size-5" />
+              </span>
+              <p className="text-[13px] text-adm-fg-muted">Sin mensajes previos</p>
             </div>
           ) : (
             messages.map((msg) => (
-              <div key={msg.id} className={`flex flex-col max-w-[90%] ${msg.sender === 'Tú' || (isAdmin && msg.sender === 'Soporte') ? 'self-end items-end' : 'self-start items-start'}`}>
-                <span className="text-[8px] font-black text-slate-600 uppercase tracking-widest mb-1 px-1">
-                  {msg.sender} • {msg.time}
+              <div key={msg.id} className={`flex max-w-[85%] flex-col ${mine(msg.sender) ? 'items-end self-end' : 'items-start self-start'}`}>
+                <span className="mb-1 px-1 text-[11px] text-adm-fg-subtle">
+                  {msg.sender} · {msg.time}
                 </span>
-                <div className={`px-4 py-2 rounded-2xl text-xs font-medium leading-relaxed shadow-md ${
-                  msg.sender === 'Tú' || (isAdmin && msg.sender === 'Soporte')
-                    ? 'bg-linear-to-br from-indigo-600 to-indigo-700 text-white rounded-tr-none' 
-                    : 'bg-slate-800 text-slate-200 rounded-tl-none border border-white/5'
-                }`}>
+                <div
+                  className={`rounded-xl px-3 py-2 text-[13px] leading-relaxed ${
+                    mine(msg.sender) ? 'rounded-tr-sm bg-adm-inverse text-adm-inverse-fg' : 'rounded-tl-sm border border-adm-line bg-adm-surface-2 text-adm-fg'
+                  }`}
+                >
                   {msg.text}
                 </div>
               </div>
@@ -386,47 +388,50 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
         </div>
 
         {isFinalized ? (
-          <div className="p-6 border-t border-white/5 bg-slate-900/60 flex flex-col items-center gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
-             <div className="flex items-center gap-2 text-emerald-400">
-               <CheckCircle2 className="w-4 h-4" />
-               <span className="text-[10px] font-black uppercase tracking-widest">Chat Finalizado</span>
-             </div>
-             <p className="text-[11px] text-slate-500 text-center font-medium">Esta consulta ha sido cerrada.</p>
-             {!isAdmin && (
-               <button 
-                 onClick={startNewTicket}
-                 className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition-all shadow-lg shadow-indigo-600/20 active:scale-[0.98]"
-               >
-                 Iniciar nueva consulta
-               </button>
-             )}
+          <div className="flex flex-col items-center gap-3 border-t border-adm-line bg-adm-surface-2 p-4">
+            <p className="flex items-center gap-2 text-[13px] font-medium text-adm-success">
+              <CheckCircle2 className="size-4" />
+              Chat finalizado
+            </p>
+            <p className="text-center text-[12px] text-adm-fg-muted">Esta consulta ha sido cerrada.</p>
+            {!isAdmin && (
+              <button
+                onClick={startNewTicket}
+                className="h-10 w-full rounded-[6px] bg-adm-inverse text-[13px] font-medium text-adm-inverse-fg transition-colors hover:bg-adm-inverse/85"
+              >
+                Iniciar nueva consulta
+              </button>
+            )}
           </div>
         ) : (
-          <form onSubmit={sendMessage} className="p-4 border-t border-white/5 bg-slate-900/40 flex gap-2">
+          <form onSubmit={sendMessage} className="flex gap-2 border-t border-adm-line bg-adm-surface p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:pb-3">
             <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" className="hidden" onChange={handleFileSelect} />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading || isFinalized}
-              className="bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white w-10 min-w-10 h-10 rounded-xl transition-all flex items-center justify-center disabled:opacity-50"
+              className="flex size-10 shrink-0 items-center justify-center rounded-[6px] border border-adm-line-strong text-adm-fg-muted transition-colors hover:bg-adm-hover hover:text-adm-fg disabled:opacity-50"
               title="Adjuntar archivo"
+              aria-label="Adjuntar archivo"
             >
-              <Paperclip className="w-4 h-4" />
+              <Paperclip className="size-4" />
             </button>
-            <input 
-              type="text" 
+            <input
+              type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={isFinalized || isSending}
+              aria-label={isAdmin ? 'Responder al usuario' : 'Escribe tu consulta'}
               placeholder={isAdmin ? "Responder al usuario..." : "Escribe tu consulta..."}
-              className="flex-1 bg-slate-950 border border-white/10 rounded-xl px-4 py-3 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-indigo-500 transition-all shadow-inner"
+              className="h-10 min-w-0 flex-1 rounded-[6px] border border-adm-line-strong bg-adm-surface px-3 text-base text-adm-fg placeholder:text-adm-fg-subtle focus-visible:border-adm-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-adm-accent/25 sm:text-sm"
             />
-            <button 
-              type="submit" 
+            <button
+              type="submit"
               disabled={isSending || !input.trim()}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white w-10 min-w-10 h-10 rounded-xl font-black transition-all flex items-center justify-center shadow-lg shadow-indigo-600/30 active:scale-90 disabled:opacity-50"
+              aria-label="Enviar"
+              className="flex size-10 shrink-0 items-center justify-center rounded-[6px] bg-adm-inverse text-adm-inverse-fg transition-colors hover:bg-adm-inverse/85 disabled:opacity-50"
             >
-              <Send className="w-4 h-4" />
+              <Send className="size-4" />
             </button>
           </form>
         )}

@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { buttonClasses } from '@/components/admin/ui/button'
+import { controlClasses } from '@/components/admin/ui/field'
 import { useRouter } from 'next/navigation'
 import {
   approveDisputeCompensation,
@@ -107,11 +109,11 @@ export function DisputeActions({
   }
 
   return (
-    <section className="bg-gray-800/50 border border-white/10 rounded-lg p-4">
-      <h2 className="text-sm font-medium text-gray-400 mb-3">Acciones</h2>
+    <section className="rounded-xl border border-adm-line bg-adm-surface p-4 lg:p-5">
+      <h2 className="mb-3 text-[15px] font-semibold text-adm-fg">Acciones</h2>
 
       {error && (
-        <div className="bg-red-500/10 border border-red-500/20 rounded p-2 text-sm text-red-300 mb-3">
+        <div role="alert" className="mb-3 rounded-[6px] border border-adm-danger/30 bg-adm-danger/10 px-3 py-2.5 text-[13px] text-adm-fg">
           {error}
         </div>
       )}
@@ -122,7 +124,7 @@ export function DisputeActions({
           <button
             onClick={handleStart}
             disabled={isPending}
-            className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-text-on-primary transition-colors hover:bg-primary-light disabled:cursor-not-allowed disabled:opacity-40"
+            className={buttonClasses({ variant: 'primary', size: 'sm' })}
           >
             {isPending ? 'Iniciando…' : 'Iniciar investigación'}
           </button>
@@ -133,20 +135,20 @@ export function DisputeActions({
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setShowResolve(true)}
-              className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 transition-colors"
+              className={buttonClasses({ variant: 'primary', size: 'sm' })}
             >
               Resolver
             </button>
             <button
               onClick={() => setShowDismiss(true)}
-              className="rounded-md bg-gray-600 px-3 py-1.5 text-sm font-medium text-gray-300 hover:bg-gray-500 transition-colors"
+              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
             >
               Descartar
             </button>
             {subjectUserIds.length > 0 && (
               <button
                 onClick={() => setShowCompensation(true)}
-                className="rounded-md bg-warning/15 px-3 py-1.5 text-sm font-medium text-warning transition-colors hover:bg-warning/25"
+                className={buttonClasses({ variant: 'secondary', size: 'sm' })}
               >
                 Proponer compensación
               </button>
@@ -158,66 +160,66 @@ export function DisputeActions({
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setShowApproval(true)}
-              className="rounded-md bg-warning px-3 py-1.5 text-sm font-medium text-background transition-colors hover:brightness-110"
+              className={buttonClasses({ variant: 'primary', size: 'sm' })}
             >
               Aprobar y acreditar
             </button>
-            <button onClick={() => setShowCancellation(true)} className="rounded-md bg-danger/15 px-3 py-1.5 text-sm font-medium text-danger hover:bg-danger/25">
+            <button onClick={() => setShowCancellation(true)} className={buttonClasses({ variant: 'secondary', size: 'sm' })}>
               Cancelar propuesta
             </button>
           </div>
         )}
 
         {showCancellation && (
-          <div className="space-y-3 rounded-md border border-danger/30 bg-danger/10 p-3">
-            <label htmlFor="compensation-cancellation" className="block text-xs font-medium text-text-secondary">Motivo de cancelación</label>
-            <textarea id="compensation-cancellation" value={cancellationReason} onChange={(event) => setCancellationReason(event.target.value)} rows={3} className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-text-primary" />
+          <div className="space-y-3 rounded-[6px] border border-adm-danger/30 bg-adm-danger/5 p-3">
+            <label htmlFor="compensation-cancellation" className="mb-1.5 block text-[13px] font-medium text-adm-fg">Motivo de cancelación</label>
+            <textarea id="compensation-cancellation" value={cancellationReason} onChange={(event) => setCancellationReason(event.target.value)} rows={3} className={`${controlClasses} h-10 px-3`} />
             <div className="flex gap-2">
-              <button onClick={handleCancelCompensation} disabled={isPending || cancellationReason.trim().length < 10} className="rounded-md bg-danger px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40">Confirmar cancelación</button>
-              <button onClick={() => setShowCancellation(false)} className="rounded-md bg-surface-elevated px-3 py-1.5 text-sm text-text-secondary">Volver</button>
+              <button onClick={handleCancelCompensation} disabled={isPending || cancellationReason.trim().length < 10} className={buttonClasses({ variant: 'danger', size: 'sm' })}>Confirmar cancelación</button>
+              <button onClick={() => setShowCancellation(false)} className={buttonClasses({ variant: 'secondary', size: 'sm' })}>Volver</button>
             </div>
           </div>
         )}
 
         {showApproval && (
-          <div className="space-y-3 rounded-md border border-warning/30 bg-warning/10 p-3">
-            <p className="text-sm text-text-secondary">
+          <div className="space-y-3 rounded-[6px] border border-adm-warning/30 bg-adm-warning/5 p-3">
+            <p className="text-sm text-adm-fg-muted">
               Esta operación crea un movimiento inmutable en el ledger y no puede repetirse para este expediente.
             </p>
-            <dl className="space-y-1 rounded-md bg-background/50 p-3 text-xs">
-              <div><dt className="text-text-muted">Beneficiario</dt><dd className="font-mono text-text-primary">{compensationUserId || '—'}</dd></div>
-              <div><dt className="text-text-muted">Monto</dt><dd className="font-semibold text-text-primary">{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format((compensationAmountCents ?? 0) / 100)}</dd></div>
-              <div><dt className="text-text-muted">Motivo</dt><dd className="text-text-secondary">{savedCompensationReason || '—'}</dd></div>
+            <dl className="space-y-1 rounded-[6px] border border-adm-line bg-adm-surface p-3 text-[13px]">
+              <div><dt className="text-adm-fg-subtle">Beneficiario</dt><dd className="font-mono text-adm-fg">{compensationUserId || '—'}</dd></div>
+              <div><dt className="text-adm-fg-subtle">Monto</dt><dd className="font-semibold text-adm-fg">{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format((compensationAmountCents ?? 0) / 100)}</dd></div>
+              <div><dt className="text-adm-fg-subtle">Motivo</dt><dd className="text-adm-fg-muted">{savedCompensationReason || '—'}</dd></div>
             </dl>
             <div className="flex gap-2">
-              <button onClick={handleApproveCompensation} disabled={isPending} className="rounded-md bg-warning px-3 py-1.5 text-sm font-medium text-background disabled:opacity-40">
+              <button onClick={handleApproveCompensation} disabled={isPending} className={buttonClasses({ variant: 'primary', size: 'sm' })}>
                 {isPending ? 'Acreditando…' : 'Confirmar acreditación'}
               </button>
-              <button onClick={() => setShowApproval(false)} className="rounded-md bg-surface-elevated px-3 py-1.5 text-sm text-text-secondary">Cancelar</button>
+              <button onClick={() => setShowApproval(false)} className={buttonClasses({ variant: 'secondary', size: 'sm' })}>Cancelar</button>
             </div>
           </div>
         )}
 
         {showCompensation && (
-          <div className="space-y-3 rounded-md border border-warning/30 bg-warning/5 p-3">
+          <div className="space-y-3 rounded-[6px] border border-adm-warning/30 bg-adm-warning/5 p-3">
             <div>
-              <label htmlFor="compensation-user" className="mb-1 block text-xs font-medium text-text-secondary">Jugador beneficiario</label>
-              <select id="compensation-user" value={beneficiaryUserId} onChange={(event) => setBeneficiaryUserId(event.target.value)} className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-text-primary">
+              <label htmlFor="compensation-user" className="mb-1.5 block text-[13px] font-medium text-adm-fg">Jugador beneficiario</label>
+              <select id="compensation-user" value={beneficiaryUserId} onChange={(event) => setBeneficiaryUserId(event.target.value)} className={`${controlClasses} h-10 px-3`}>
                 <option value="">Selecciona un jugador vinculado</option>
                 {subjectUserIds.map((userId) => <option key={userId} value={userId}>{userId}</option>)}
               </select>
             </div>
             <div>
-              <label htmlFor="compensation-amount" className="mb-1 block text-xs font-medium text-text-secondary">Monto en COP</label>
-              <input id="compensation-amount" type="number" min="1000" step="1000" value={amountCop} onChange={(event) => setAmountCop(event.target.value)} className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-text-primary" />
+              <label htmlFor="compensation-amount" className="mb-1.5 block text-[13px] font-medium text-adm-fg">Monto en COP</label>
+              <input id="compensation-amount" type="number" min="1000" step="1000" value={amountCop} onChange={(event) => setAmountCop(event.target.value)} className={`${controlClasses} h-10 px-3`} />
             </div>
             <div>
-              <label htmlFor="compensation-reason" className="mb-1 block text-xs font-medium text-text-secondary">Motivo de compensación</label>
-              <textarea id="compensation-reason" value={compensationReason} onChange={(event) => setCompensationReason(event.target.value)} rows={3} className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-text-primary" />
+              <label htmlFor="compensation-reason" className="mb-1.5 block text-[13px] font-medium text-adm-fg">Motivo de compensación</label>
+              <textarea id="compensation-reason" value={compensationReason} onChange={(event) => setCompensationReason(event.target.value)} rows={3} className={`${controlClasses} h-10 px-3`} />
             </div>
             <div className="flex gap-2">
-              <button onClick={handleProposeCompensation} disabled={isPending} className="rounded-md bg-warning px-3 py-1.5 text-sm font-medium text-background disabled:opacity-40">Guardar propuesta</button>
-              <button onClick={() => setShowCompensation(false)} className="rounded-md bg-surface-elevated px-3 py-1.5 text-sm text-text-secondary">Cancelar</button>
+              <button onClick={handleProposeCompensation} disabled={isPending} className={buttonClasses({ variant: 'primary', size: 'sm' })}>Guardar propuesta</button>
+              <button onClick={() => setShowCompensation(false)} className={buttonClasses({ variant: 'secondary', size: 'sm' })}>Cancelar</button>
             </div>
           </div>
         )}
@@ -226,14 +228,14 @@ export function DisputeActions({
           <div className="space-y-2">
             {showResolve && (
               <div>
-                <label htmlFor="resolution-outcome" className="mb-1 block text-xs font-medium text-text-secondary">
+                <label htmlFor="resolution-outcome" className="mb-1.5 block text-[13px] font-medium text-adm-fg">
                   Resultado
                 </label>
                 <select
                   id="resolution-outcome"
                   value={outcome}
                   onChange={(event) => setOutcome(event.target.value as typeof outcome)}
-                  className="w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-primary"
+                  className={`${controlClasses} h-10 px-3`}
                 >
                   <option value="no_action">Sin acción</option>
                   <option value="warning">Advertencia</option>
@@ -246,21 +248,19 @@ export function DisputeActions({
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
               placeholder={showResolve ? 'Notas de resolución…' : 'Razón del descarte…'}
-              className="w-full rounded-md bg-gray-700 border border-white/10 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
+              className={`${controlClasses} min-h-24 px-3 py-2 resize-y`}
             />
             <div className="flex gap-2">
               <button
                 onClick={showResolve ? handleResolve : handleDismiss}
                 disabled={isPending || !notes.trim()}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
-                  showResolve ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-gray-600 hover:bg-gray-500'
-                }`}
+                className={buttonClasses({ variant: showResolve ? 'primary' : 'secondary', size: 'sm' })}
               >
                 {isPending ? 'Procesando…' : showResolve ? 'Confirmar resolución' : 'Confirmar descarte'}
               </button>
               <button
                 onClick={() => { setShowResolve(false); setShowDismiss(false); setNotes('') }}
-                className="rounded-md bg-gray-700 px-3 py-1.5 text-sm text-gray-400 hover:text-white transition-colors"
+                className={buttonClasses({ variant: 'secondary', size: 'sm' })}
               >
                 Cancelar
               </button>

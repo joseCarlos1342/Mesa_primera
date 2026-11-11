@@ -80,7 +80,6 @@ describe('DisputeDetailPage', () => {
     render(await DisputeDetailPage({ params: Promise.resolve({ id: 'dispute-1' }) }))
 
     expect(mockGetDispute).toHaveBeenCalledWith('dispute-1')
-    expect(screen.getByRole('link', { name: /volver a investigaciones/i })).toHaveAttribute('href', '/admin/disputes')
     expect(screen.getByRole('heading', { name: 'Cobro sospechoso' })).toBeInTheDocument()
     expect(screen.getByText('open')).toBeInTheDocument()
     expect(screen.getByText('critical')).toBeInTheDocument()

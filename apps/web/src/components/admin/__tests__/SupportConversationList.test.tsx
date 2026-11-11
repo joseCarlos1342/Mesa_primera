@@ -127,9 +127,9 @@ describe('SupportConversationList', () => {
     )
 
     expect(screen.getByText('Centro de Comando')).toBeInTheDocument()
-    expect(screen.getByText('Pendientes')).toBeInTheDocument()
-    expect(screen.getByText('Atendidos')).toBeInTheDocument()
-    expect(screen.getByText('Finalizados')).toBeInTheDocument()
+    expect(screen.getAllByText('Pendientes').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Atendidos').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Finalizados').length).toBeGreaterThan(0)
     expect(screen.getByText(/Ayuda con saldo/)).toBeInTheDocument()
     expect(screen.queryByText('Te respondi')).not.toBeInTheDocument()
 
@@ -252,7 +252,7 @@ describe('SupportConversationList', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'FINALIZADOS' }))
     fireEvent.click(screen.getByText('Ana Mesa'))
-    expect(screen.getByText('FINALIZADO')).toBeInTheDocument()
+    expect(screen.getAllByText('Finalizado').length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /finalizar chat/i })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'PENDIENTES' }))
@@ -264,7 +264,7 @@ describe('SupportConversationList', () => {
     await waitFor(() => expect(mockIo).toHaveBeenCalled())
     fireEvent.click(screen.getByText('Ana Mesa'))
 
-    fireEvent.click(screen.getByRole('button', { name: /finalizar chat en móvil/i }))
+    fireEvent.click(screen.getByRole('button', { name: /finalizar/i }))
 
     await waitFor(() => expect(socket.emit).toHaveBeenCalledWith('support:ticket-finalized', {
       ticketId: 'ticket-mobile-close', closedByRole: 'admin',
@@ -377,7 +377,7 @@ describe('SupportConversationList', () => {
 
     fireEvent.click(screen.getByText('Avatar User'))
     expect(screen.getAllByTestId('support-avatar')).toHaveLength(2)
-    expect(screen.getByText('CHAT FINALIZADO')).toBeInTheDocument()
+    expect(screen.getAllByText('Finalizado').length).toBeGreaterThan(0)
   })
 
   it('muestra empty states, respeta errores de cierre y desconecta el socket', async () => {

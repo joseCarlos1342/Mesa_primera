@@ -2,33 +2,19 @@ import { getDispute } from '@/app/actions/admin-disputes'
 import { notFound } from 'next/navigation'
 import { DisputeActions } from './dispute-actions'
 import Link from 'next/link'
+import { Badge, type Tone } from '@/components/admin/ui/badge'
+import { Card, CardBody, CardHeader } from '@/components/admin/ui/card'
+import { PageHeader } from '@/components/admin/ui/page-header'
+
+const STATUS_TONE: Record<string, Tone> = { open: 'warning', investigating: 'info', resolved: 'success', dismissed: 'neutral' }
+const PRIORITY_TONE: Record<string, Tone> = { critical: 'danger', high: 'warning', medium: 'neutral', low: 'neutral' }
 
 function StatusBadge({ status }: { status: string }) {
-  const colors: Record<string, string> = {
-    open: 'bg-yellow-500/20 text-yellow-300',
-    investigating: 'bg-blue-500/20 text-blue-300',
-    resolved: 'bg-emerald-500/20 text-emerald-300',
-    dismissed: 'bg-gray-500/20 text-gray-400',
-  }
-  return (
-    <span className={`inline-block rounded-full px-3 py-1 text-sm font-medium ${colors[status] || 'bg-gray-500/20 text-gray-300'}`}>
-      {status}
-    </span>
-  )
+  return <Badge tone={STATUS_TONE[status] ?? 'neutral'} dot>{status}</Badge>
 }
 
 function PriorityBadge({ priority }: { priority: string }) {
-  const colors: Record<string, string> = {
-    critical: 'bg-red-500/20 text-red-300 border border-red-500/30',
-    high: 'bg-orange-500/20 text-orange-300',
-    medium: 'bg-yellow-500/20 text-yellow-300',
-    low: 'bg-gray-500/20 text-gray-400',
-  }
-  return (
-    <span className={`inline-block rounded-full px-3 py-1 text-sm font-medium ${colors[priority] || 'bg-gray-500/20 text-gray-300'}`}>
-      {priority}
-    </span>
-  )
+  return <Badge tone={PRIORITY_TONE[priority] ?? 'neutral'}>{priority}</Badge>
 }
 
 function entityLink(entity: string, id: string, targetId?: string): string {
@@ -59,99 +45,92 @@ export default async function DisputeDetailPage({
 
   const isClosed = dispute.status === 'resolved' || dispute.status === 'dismissed'
 
-  return (
-    <div className="max-w-3xl mx-auto py-8">
-      <Link href="/admin/disputes" className="text-sm text-gray-400 hover:text-white transition-colors mb-4 inline-block">
-        ← Volver a investigaciones
-      </Link>
+  const facts: Array<[string, React.ReactNode]> = [
+    ...(dispute.investigation_type ? [['Tipo', <span key="t" className="font-mono">{dispute.investigation_type}</span>] as [string, React.ReactNode]] : []),
+    ...(dispute.source ? [['Origen', dispute.source] as [string, React.ReactNode]] : []),
+    ...(dispute.game_id ? [['Partida terminada', <span key="g" className="break-all font-mono text-[12px]">{dispute.game_id}</span>] as [string, React.ReactNode]] : []),
+    ...(dispute.room_id ? [['Sala', <span key="r" className="break-all font-mono text-[12px]">{dispute.room_id}</span>] as [string, React.ReactNode]] : []),
+    ['Creada', new Date(dispute.created_at).toLocaleString('es-CO')],
+    ...(dispute.resolved_at ? [['Cerrada', new Date(dispute.resolved_at).toLocaleString('es-CO')] as [string, React.ReactNode]] : []),
+  ]
 
-      <div className="flex items-start justify-between gap-4 mb-6">
-        <div>
-          <h1 className="text-2xl font-bold mb-2">{dispute.title}</h1>
-          <div className="flex items-center gap-2">
-            <StatusBadge status={dispute.status} />
-            <PriorityBadge priority={dispute.priority} />
-          </div>
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={dispute.title}
+        actions={<div className="flex gap-1.5"><StatusBadge status={dispute.status} /><PriorityBadge priority={dispute.priority} /></div>}
+      />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
+          <Card>
+            <CardHeader title="Descripción" />
+            <CardBody><p className="whitespace-pre-wrap text-[14px] leading-relaxed text-adm-fg">{dispute.description || '—'}</p></CardBody>
+          </Card>
+
+          {dispute.evidence_snapshot.length > 0 && (
+            <Card>
+              <CardHeader title={`Evidencia vinculada (${dispute.evidence_snapshot.length})`} className="pb-3" />
+              <ul className="divide-y divide-adm-line border-t border-adm-line">
+                {dispute.evidence_snapshot.map((ev, i) => (
+                  <li key={i}>
+                    <Link href={entityLink(ev.entity, ev.entity_id, ev.target_id)} className="flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-adm-hover/60">
+                      <Badge className="w-20 justify-center font-mono">{ev.entity}</Badge>
+                      <span className="truncate text-adm-fg">{ev.label}</span>
+                      <span className="ml-auto truncate font-mono text-[12px] text-adm-fg-subtle">{ev.entity_id}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
+          {dispute.resolution_notes && (
+            <Card>
+              <CardHeader title={dispute.status === 'dismissed' ? 'Razón de descarte' : 'Notas de resolución'} />
+              <CardBody><p className="whitespace-pre-wrap text-[14px] text-adm-fg">{dispute.resolution_notes}</p></CardBody>
+            </Card>
+          )}
         </div>
-        <div className="text-right text-sm text-gray-400">
-          <div>Creada: {new Date(dispute.created_at).toLocaleString('es-CO')}</div>
-          {dispute.resolved_at && (
-            <div>Cerrada: {new Date(dispute.resolved_at).toLocaleString('es-CO')}</div>
+
+        <div className="min-w-0 space-y-4">
+          <Card>
+            <dl className="divide-y divide-adm-line text-[13px]">
+              {facts.map(([label, value]) => (
+                <div key={label} className="flex items-start justify-between gap-3 px-4 py-2.5">
+                  <dt className="shrink-0 text-adm-fg-muted">{label}</dt>
+                  <dd className="min-w-0 text-right text-adm-fg">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+
+          {dispute.support_ticket_id && (
+            <Card>
+              <CardHeader title="Ticket de soporte vinculado" />
+              <CardBody className="pt-2">
+                <Link href={`/admin/support?ticket=${encodeURIComponent(dispute.support_ticket_id)}`} className="break-all font-mono text-[13px] text-adm-accent hover:underline">
+                  {dispute.support_ticket_id}
+                </Link>
+              </CardBody>
+            </Card>
+          )}
+
+          {dispute.compensation_status && (
+            <Card className="border-adm-warning/40">
+              <CardHeader title={`Compensación ${dispute.compensation_status}`} />
+              <CardBody className="space-y-2 text-[13px]">
+                <dl className="space-y-1.5">
+                  <div className="flex justify-between gap-3"><dt className="text-adm-fg-muted">Beneficiario</dt><dd className="truncate font-mono text-adm-fg">{dispute.compensation_user_id}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-adm-fg-muted">Monto</dt><dd className="font-mono text-adm-fg">{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format((dispute.compensation_amount_cents ?? 0) / 100)}</dd></div>
+                </dl>
+                {dispute.compensation_reason && <p className="text-adm-fg-muted">{dispute.compensation_reason}</p>}
+                {dispute.compensation_ledger_id && <Link href={`/admin/ledger?q=${encodeURIComponent(dispute.compensation_ledger_id)}`} className="inline-block font-medium text-adm-accent hover:underline">Ver movimiento en ledger</Link>}
+              </CardBody>
+            </Card>
           )}
         </div>
       </div>
-
-      {(dispute.investigation_type || dispute.source || dispute.game_id || dispute.room_id) && (
-        <section className="mb-6 grid gap-3 rounded-lg border border-white/10 bg-surface p-4 text-sm sm:grid-cols-2">
-          {dispute.investigation_type && <div><span className="text-text-muted">Tipo</span><p className="font-medium text-accent-red">{dispute.investigation_type}</p></div>}
-          {dispute.source && <div><span className="text-text-muted">Origen</span><p className="font-medium text-text-primary">{dispute.source}</p></div>}
-          {dispute.game_id && <div><span className="text-text-muted">Partida terminada</span><p className="font-mono text-xs text-text-primary">{dispute.game_id}</p></div>}
-          {dispute.room_id && <div><span className="text-text-muted">Sala</span><p className="font-mono text-xs text-text-primary">{dispute.room_id}</p></div>}
-        </section>
-      )}
-
-      {/* Description */}
-      <section className="bg-gray-800/50 border border-white/10 rounded-lg p-4 mb-6">
-        <h2 className="text-sm font-medium text-gray-400 mb-2">Descripción</h2>
-        <p className="text-white whitespace-pre-wrap">{dispute.description || '—'}</p>
-      </section>
-
-      {/* Evidence */}
-      {dispute.evidence_snapshot.length > 0 && (
-        <section className="bg-gray-800/50 border border-white/10 rounded-lg p-4 mb-6">
-          <h2 className="text-sm font-medium text-gray-400 mb-3">
-            Evidencia vinculada ({dispute.evidence_snapshot.length})
-          </h2>
-          <div className="space-y-1.5">
-            {dispute.evidence_snapshot.map((ev, i) => (
-              <Link
-                key={i}
-                href={entityLink(ev.entity, ev.entity_id, ev.target_id)}
-                className="flex items-center gap-2 bg-gray-700/50 rounded px-3 py-2 text-sm hover:bg-gray-700 transition-colors"
-              >
-                <span className="text-xs text-indigo-300 font-medium w-16 shrink-0">{ev.entity}</span>
-                <span className="text-white truncate">{ev.label}</span>
-                <span className="text-gray-500 font-mono text-xs ml-auto truncate">{ev.entity_id}</span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Support ticket link */}
-      {dispute.support_ticket_id && (
-        <section className="bg-gray-800/50 border border-white/10 rounded-lg p-4 mb-6">
-          <h2 className="text-sm font-medium text-gray-400 mb-2">Ticket de soporte vinculado</h2>
-          <Link
-            href={`/admin/support?ticket=${encodeURIComponent(dispute.support_ticket_id)}`}
-            className="text-indigo-400 hover:text-indigo-300 transition-colors font-mono text-sm"
-          >
-            {dispute.support_ticket_id}
-          </Link>
-        </section>
-      )}
-
-      {/* Resolution notes */}
-      {dispute.resolution_notes && (
-        <section className="bg-gray-800/50 border border-white/10 rounded-lg p-4 mb-6">
-          <h2 className="text-sm font-medium text-gray-400 mb-2">
-            {dispute.status === 'dismissed' ? 'Razón de descarte' : 'Notas de resolución'}
-          </h2>
-          <p className="text-white whitespace-pre-wrap">{dispute.resolution_notes}</p>
-        </section>
-      )}
-
-      {dispute.compensation_status && (
-        <section className="mb-6 rounded-lg border border-warning/30 bg-warning/10 p-4">
-          <h2 className="mb-2 text-sm font-medium text-warning">Compensación {dispute.compensation_status}</h2>
-          <dl className="grid gap-2 text-sm sm:grid-cols-2">
-            <div><dt className="text-text-muted">Beneficiario</dt><dd className="font-mono text-text-primary">{dispute.compensation_user_id}</dd></div>
-            <div><dt className="text-text-muted">Monto</dt><dd className="text-text-primary">{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format((dispute.compensation_amount_cents ?? 0) / 100)}</dd></div>
-          </dl>
-          {dispute.compensation_reason && <p className="mt-3 text-sm text-text-secondary">{dispute.compensation_reason}</p>}
-          {dispute.compensation_ledger_id && <Link href={`/admin/ledger?q=${encodeURIComponent(dispute.compensation_ledger_id)}`} className="mt-3 inline-block text-sm text-primary-light hover:underline">Ver movimiento en ledger</Link>}
-        </section>
-      )}
 
       {/* Actions */}
       {!isClosed && <DisputeActions

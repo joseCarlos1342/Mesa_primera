@@ -48,9 +48,9 @@ describe('AdminSupportPage', () => {
 
     expect(supabase.from).toHaveBeenCalledWith('support_tickets')
     expect(supabase.auth.getUser).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('heading', { name: /soporte técnico/i })).toBeInTheDocument()
-    expect(screen.getByText(/Gestiona las consultas/)).toBeInTheDocument()
-    expect(screen.getByText('Servicio En Línea')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Soporte' })).toBeInTheDocument()
+    expect(screen.getByText(/Responde en tiempo real/)).toBeInTheDocument()
+    expect(screen.getByText('Servicio en línea')).toBeInTheDocument()
     expect(screen.getByTestId('support-conversation-list')).toHaveTextContent('Tickets: 2 Admin: admin-42')
   })
 

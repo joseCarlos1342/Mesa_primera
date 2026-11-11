@@ -1,6 +1,10 @@
 import { createClient } from '@/utils/supabase/server';
 import { SupportConversationList } from '@/components/admin/SupportConversationList';
-import { Headphones } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
+import { Badge } from '@/components/admin/ui/badge';
+import { Card } from '@/components/admin/ui/card';
+import { EmptyState } from '@/components/admin/ui/empty-state';
+import { PageHeader } from '@/components/admin/ui/page-header';
 
 export default async function AdminSupportPage(props: { searchParams?: Promise<{ ticket?: string }> }) {
   const { searchParams } = props
@@ -19,8 +23,11 @@ export default async function AdminSupportPage(props: { searchParams?: Promise<{
 
   if (error) {
     return (
-      <div className="p-8 text-red-500 bg-red-500/10 border border-red-500/20 rounded-2xl font-mono text-sm">
-        Error al cargar soporte: {error.message}
+      <div>
+        <PageHeader title="Soporte" />
+        <Card>
+          <EmptyState tone="danger" icon={<AlertCircle />} title={`Error al cargar soporte: ${error.message}`} />
+        </Card>
       </div>
     );
   }
@@ -29,29 +36,13 @@ export default async function AdminSupportPage(props: { searchParams?: Promise<{
   const { data: { user } } = await supabase.auth.getUser();
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-700 min-h-screen pb-20">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/5 pb-8">
-        <div className="space-y-2">
-          <h1 className="text-3xl md:text-4xl font-black text-white italic uppercase tracking-tighter flex items-center gap-4">
-            <Headphones className="w-8 h-8 md:w-10 md:h-10 text-indigo-500" />
-            Soporte <span className="text-indigo-500">Técnico</span>
-          </h1>
-          <p className="text-slate-500 font-medium max-w-xl">
-            Gestiona las consultas de los jugadores en tiempo real. Responde preguntas técnicas y asiste en el flujo de juego.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-4">
-            <div className="px-6 py-3 bg-white/5 border border-white/10 rounded-2xl flex items-center gap-3">
-                <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-xs font-black uppercase tracking-widest text-slate-300">Servicio En Línea</span>
-            </div>
-        </div>
-      </div>
-
-      <div className="bg-slate-900/20 border border-white/5 rounded-[2.5rem] p-4 lg:p-6 backdrop-blur-3xl shadow-3xl">
-        <SupportConversationList initialTickets={tickets || []} adminId={user?.id || ''} initialTicketId={selectedTicketId} />
-      </div>
+    <div>
+      <PageHeader
+        title="Soporte"
+        description="Responde en tiempo real a las consultas de los jugadores."
+        actions={<Badge tone="success" dot>Servicio en línea</Badge>}
+      />
+      <SupportConversationList initialTickets={tickets || []} adminId={user?.id || ''} initialTicketId={selectedTicketId} />
     </div>
   );
 }

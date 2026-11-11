@@ -2,7 +2,10 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { Clock, User, MessageCircle, CheckCircle2, History, Inbox, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, History, Inbox, MessageCircle, User, X } from 'lucide-react';
+import { Badge, CountBadge, StatusDot, type Tone } from './ui/badge';
+import { Button } from './ui/button';
+import { cn } from '@/lib/utils';
 import { SupportChat } from '@/components/SupportChat';
 import { getAvatarSvg } from '@/utils/avatars';
 import { closeSupportTicket, type SupportTicket, type SupportTicketStatus } from '@/app/actions/support';
@@ -22,11 +25,26 @@ const STATUS_LABELS: Record<SupportTicketStatus, string> = {
   finalized: 'Finalizado',
 };
 
-const STATUS_STYLES: Record<SupportTicketStatus, string> = {
-  pending: 'bg-amber-500/20 text-amber-400',
-  attended: 'bg-indigo-500/20 text-indigo-400',
-  finalized: 'bg-emerald-500/20 text-emerald-400',
+const STATUS_TONES: Record<SupportTicketStatus, Tone> = {
+  pending: 'warning',
+  attended: 'info',
+  finalized: 'success',
 };
+
+const FILTERS: Array<{ value: TicketFilter; label: string }> = [
+  { value: 'pending', label: 'PENDIENTES' },
+  { value: 'attended', label: 'ATENDIDOS' },
+  { value: 'finalized', label: 'FINALIZADOS' },
+];
+
+function TicketAvatar({ ticket, size = 'md' }: { ticket: TicketWithUser; size?: 'md' | 'lg' }) {
+  const svg = ticket.user?.avatar_url ? getAvatarSvg(ticket.user.avatar_url) : null;
+  return (
+    <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-adm-line-strong bg-adm-surface-2 text-[12px] font-semibold text-adm-fg-muted ${size === 'lg' ? 'size-10' : 'size-9'}`}>
+      {svg ? <span className="size-full">{svg}</span> : ticket.user ? ticket.user.username?.[0]?.toUpperCase() || 'U' : <User className="size-4" />}
+    </span>
+  );
+}
 
 export function SupportConversationList({ initialTickets, adminId: _adminId, initialTicketId }: { initialTickets: TicketWithUser[]; adminId: string; initialTicketId?: string }) {
   const [tickets, setTickets] = useState<TicketWithUser[]>(
@@ -174,211 +192,150 @@ export function SupportConversationList({ initialTickets, adminId: _adminId, ini
   const filteredTickets = tickets.filter(t => t.status === filter);
   const activeTicket = tickets.find(t => t.id === selectedTicketId);
 
+  const countFor = (status: SupportTicketStatus) => tickets.filter((t) => t.status === status).length;
+
   return (
-    <div className="flex flex-col lg:flex-row gap-6 h-[75vh] min-h-155">
-      {/* Tickets List */}
-      <div className={`w-full lg:w-96 flex flex-col gap-4 overflow-hidden ${selectedTicketId ? 'hidden lg:flex' : 'flex'}`}>
-        <div className="flex items-center justify-center px-2 shrink-0 lg:justify-between">
-          <h3 className="hidden text-[10px] font-black text-slate-500 uppercase tracking-widest lg:block">Canales de Soporte</h3>
-            <div className="flex bg-slate-900/60 p-1 rounded-xl border border-white/5">
-                <button 
-                  onClick={() => setFilter('pending')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-black tracking-widest transition-all whitespace-nowrap ${filter === 'pending' ? 'bg-amber-600 text-white' : 'text-slate-500 hover:text-slate-300'}`}
-                >
-                  PENDIENTES
-                </button>
-                <button 
-                  onClick={() => setFilter('attended')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-black tracking-widest transition-all whitespace-nowrap ${filter === 'attended' ? 'bg-indigo-600 text-white' : 'text-slate-500 hover:text-slate-300'}`}
-                >
-                  ATENDIDOS
-                </button>
-                <button 
-                  onClick={() => setFilter('finalized')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-black tracking-widest transition-all whitespace-nowrap ${filter === 'finalized' ? 'bg-emerald-600 text-white' : 'text-slate-500 hover:text-slate-300'}`}
-                >
-                  FINALIZADOS
-                </button>
-            </div>
+    <div className="grid min-h-[32rem] overflow-hidden rounded-xl border border-adm-line bg-adm-surface lg:h-[calc(100dvh-13rem)] lg:grid-cols-[22rem_1fr]">
+      {/* Bandeja */}
+      <div className={cn('min-h-0 flex-col border-adm-line lg:flex lg:border-r', selectedTicketId ? 'hidden' : 'flex')}>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-adm-line p-2">
+          <h3 className="sr-only">Canales de soporte</h3>
+          <div role="group" aria-label="Estado de los chats" className="grid w-full grid-cols-3 gap-1 rounded-[6px] bg-adm-surface-2 p-0.5">
+            {FILTERS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={label}
+                aria-pressed={filter === value}
+                onClick={() => setFilter(value)}
+                className={cn(
+                  'inline-flex h-9 items-center justify-center gap-1.5 rounded-[4px] text-[13px] font-medium capitalize transition-colors lg:h-8',
+                  filter === value ? 'bg-adm-surface text-adm-fg shadow-[0_1px_2px_rgb(0_0_0/0.08)]' : 'text-adm-fg-muted hover:text-adm-fg',
+                )}
+              >
+                {label.charAt(0) + label.slice(1).toLowerCase()}
+                <CountBadge count={countFor(value)} />
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto pr-1 space-y-2 custom-scrollbar">
-          {filteredTickets.map((ticket) => (
-            <div 
-              key={ticket.id} 
-              onClick={() => setSelectedTicketId(ticket.id)}
-              className={`p-4 rounded-2xl border transition-all cursor-pointer group relative overflow-hidden ${
-                selectedTicketId === ticket.id 
-                  ? 'bg-indigo-600 border-indigo-500 shadow-lg' 
-                  : ticket.awaitingResponse 
-                    ? 'bg-indigo-500/10 border-indigo-500/30' 
-                    : 'bg-slate-900/40 border-white/5 hover:border-white/10'
-              }`}
-            >
-              <div className="flex justify-between items-start mb-2">
-                <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xs font-bold transition-colors overflow-hidden border border-brand-gold/20 ${
-                       selectedTicketId === ticket.id ? 'bg-white text-indigo-600' : 'bg-slate-800'
-                  }`}>
-                    {ticket.user?.avatar_url && getAvatarSvg(ticket.user.avatar_url) ? (
-                      <div className="w-full h-full scale-[1.2]">
-                        {getAvatarSvg(ticket.user.avatar_url)}
-                      </div>
-                    ) : (
-                      <span className={selectedTicketId === ticket.id ? 'text-indigo-600' : 'text-white'}>
-                        {ticket.user?.username?.[0]?.toUpperCase() || 'U'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="overflow-hidden">
-                    <p className={`text-sm font-black uppercase truncate tracking-tight ${selectedTicketId === ticket.id ? 'text-white' : 'text-slate-200'}`}>
+        <ul className="min-h-0 flex-1 divide-y divide-adm-line overflow-y-auto overscroll-contain">
+          {filteredTickets.map((ticket) => {
+            const active = selectedTicketId === ticket.id;
+            return (
+              <li key={ticket.id}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTicketId(ticket.id)}
+                  aria-current={active ? 'true' : undefined}
+                  className={cn('flex w-full items-start gap-3 px-3 py-3 text-left transition-colors', active ? 'bg-adm-hover' : 'hover:bg-adm-hover/60')}
+                >
+                  <TicketAvatar ticket={ticket} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className={cn('truncate text-[14px]', ticket.awaitingResponse ? 'font-semibold text-adm-fg' : 'font-medium text-adm-fg')}>
                         {ticket.user?.full_name || ticket.user?.username || 'Usuario'}
-                    </p>
-                    <p className={`text-[9px] font-mono leading-none mt-1 ${selectedTicketId === ticket.id ? 'text-indigo-200' : 'text-slate-500'}`}>
-                        Ticket: {ticket.id.slice(0, 8)}
-                    </p>
-                  </div>
-                </div>
-                {ticket.awaitingResponse && (
-                  <div className="w-2 h-2 rounded-full bg-rose-500 animate-pulse mt-1" />
-                )}
-              </div>
-              <p className={`text-xs italic line-clamp-1 font-medium ${selectedTicketId === ticket.id ? 'text-indigo-100' : 'text-slate-400'}`}>
-                &ldquo;{ticket.last_message_preview}&rdquo;
-              </p>
-              <div className="flex justify-between items-center mt-3">
-                <p className={`text-[9px] flex items-center gap-1 font-black uppercase tracking-widest ${selectedTicketId === ticket.id ? 'text-indigo-200' : 'text-slate-600'}`}>
-                  <Clock className="w-3 h-3" /> {new Date(ticket.last_message_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </p>
-                <div className={`text-[8px] font-black uppercase tracking-widest px-2 py-1 rounded-lg ${STATUS_STYLES[ticket.status]}`}>
-                    {STATUS_LABELS[ticket.status]}
-                </div>
-              </div>
-            </div>
-          ))}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-adm-fg-subtle">
+                        {new Date(ticket.last_message_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </span>
+                    <span className={cn('mt-0.5 block truncate text-[13px]', ticket.awaitingResponse ? 'text-adm-fg' : 'text-adm-fg-muted')}>
+                      &ldquo;{ticket.last_message_preview}&rdquo;
+                    </span>
+                    <span className="mt-1.5 flex items-center gap-2">
+                      <Badge tone={STATUS_TONES[ticket.status]}>{STATUS_LABELS[ticket.status]}</Badge>
+                      <span className="font-mono text-[11px] text-adm-fg-subtle">Ticket: {ticket.id.slice(0, 8)}</span>
+                      {ticket.awaitingResponse && <StatusDot tone="danger" pulse label="Esperando respuesta" className="ml-auto" />}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
 
           {filteredTickets.length === 0 && (
-            <div className="text-center py-12 bg-slate-900/20 rounded-3xl border border-dashed border-white/5 text-slate-600 italic text-xs flex flex-col items-center gap-4">
-               {filter === 'finalized' ? <History className="w-8 h-8 opacity-10" /> : <Inbox className="w-8 h-8 opacity-10" />}
-               <span>No hay {filter === 'pending' ? 'tickets pendientes' : filter === 'attended' ? 'tickets atendidos' : 'historial'}</span>
-            </div>
+            <li className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+              <span className="flex size-10 items-center justify-center rounded-full border border-adm-line-strong text-adm-fg-muted">
+                {filter === 'finalized' ? <History className="size-5" /> : <Inbox className="size-5" />}
+              </span>
+              <span className="text-[13px] text-adm-fg-muted">
+                No hay {filter === 'pending' ? 'tickets pendientes' : filter === 'attended' ? 'tickets atendidos' : 'historial'}
+              </span>
+            </li>
           )}
-        </div>
+        </ul>
       </div>
 
-      {/* Main Chat Interface */}
-      <div className={`flex-1 bg-slate-900/40 backdrop-blur-xl border border-white/5 rounded-[2.5rem] flex flex-col overflow-hidden shadow-2xl relative ${!selectedTicketId ? 'hidden lg:flex' : 'flex'}`}>
+      {/* Conversación: a pantalla completa en móvil */}
+      <div
+        className={cn(
+          'min-h-0 flex-col bg-adm-surface lg:static lg:z-auto lg:flex',
+          selectedTicketId ? 'fixed inset-0 z-40 flex pt-[env(safe-area-inset-top)] lg:pt-0' : 'hidden',
+        )}
+      >
         {selectedTicketId && activeTicket ? (
-          <div className="flex flex-col w-full h-full min-h-0 bg-slate-950/20">
-            {/* Header */}
-            <div className="p-5 border-b border-white/5 bg-slate-950/40 flex justify-between items-center shrink-0">
-                <div className="flex items-center gap-4 min-w-0">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-600/20 flex items-center justify-center border border-indigo-600/20 shrink-0 overflow-hidden">
-                        {activeTicket.user?.avatar_url && getAvatarSvg(activeTicket.user.avatar_url) ? (
-                          <div className="w-full h-full scale-[1.2]">
-                            {getAvatarSvg(activeTicket.user.avatar_url)}
-                          </div>
-                        ) : (
-                          <User className="w-6 h-6 text-indigo-400" />
-                        )}
-                    </div>
-                    <div className="min-w-0">
-                        <h3 className="font-black text-white uppercase tracking-tight italic truncate">
-                            {activeTicket.user?.full_name || 'Chat Principal'}
-                        </h3>
-                        <p className="text-[9px] font-black tracking-widest uppercase flex items-center gap-2">
-                            <span className={`w-1.5 h-1.5 rounded-full ${activeTicket.status === 'finalized' ? 'bg-slate-500' : 'bg-emerald-400 animate-pulse'}`} />
-                            <span className={activeTicket.status === 'finalized' ? 'text-slate-500' : 'text-emerald-400'}>
-                              Sesión #{activeTicket.id.slice(0, 8)} · {STATUS_LABELS[activeTicket.status]}
-                            </span>
-                        </p>
-                    </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                    {activeTicket.status !== 'finalized' && (
-                      <button 
-                          onClick={() => handleClose(selectedTicketId)}
-                          disabled={isClosing}
-                          className="hidden md:flex items-center gap-2 px-4 py-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-900/20 disabled:opacity-50"
-                      >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          FINALIZAR CHAT
-                      </button>
-                    )}
-                    {activeTicket.status === 'finalized' && (
-                      <div className="hidden md:flex items-center gap-2 px-4 py-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          FINALIZADO
-                      </div>
-                    )}
-                    <button 
-                        onClick={() => setSelectedTicketId(null)}
-                        className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 transition-all text-slate-400 hover:text-white"
-                        title="Cerrar vista"
-                    >
-                        <X className="w-5 h-5" />
-                    </button>
-                </div>
-            </div>
-            {closeError ? <p role="alert" className="border-b border-red-400/20 bg-red-500/10 px-5 py-2 text-xs font-semibold text-red-300">{closeError}</p> : null}
-            
-            {/* Chat Area */}
-             <div className="flex-1 min-h-0 relative">
-                <SupportChat 
-                    userId={activeTicket.user_id} 
-                    isAdmin={true} 
-                    embedded={true}
-                    ticketId={selectedTicketId}
-                    key={selectedTicketId}
-                />
-             </div>
-
-            
-            {/* Mobile Close Button */}
-            <div className="md:hidden p-4 border-t border-white/5 bg-slate-900/60 shrink-0">
-                {activeTicket.status !== 'finalized' ? (
-                  <button 
-                    onClick={() => handleClose(selectedTicketId)}
-                    disabled={isClosing}
-                    aria-label="Finalizar chat en móvil"
-                    className="w-full py-4 bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    FINALIZAR CHAT
-                  </button>
-                ) : (
-                  <div className="w-full py-4 bg-emerald-500/10 text-emerald-400 rounded-2xl text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2">
-                    <CheckCircle2 className="w-4 h-4" />
-                    CHAT FINALIZADO
-                  </div>
-                )}
-            </div>
-          </div>
-        ) : (
-          <div className="flex-1 p-8 lg:p-12 flex flex-col justify-center items-center text-center space-y-6">
-             <div className="w-24 h-24 rounded-[2.5rem] bg-indigo-500/5 flex items-center justify-center border border-indigo-500/10">
-                <MessageCircle className="w-10 h-10 text-indigo-600/30" />
-             </div>
-             <div className="max-w-xs space-y-2">
-                <h4 className="text-xl font-black text-white italic uppercase tracking-tighter">Centro de Comando</h4>
-                <p className="text-xs text-slate-500 font-medium leading-relaxed italic">
-                   Canal de comunicación directa con los jugadores.
+          <>
+            <div className="flex shrink-0 items-center gap-3 border-b border-adm-line px-2 py-2 lg:px-4 lg:py-3">
+              <button
+                type="button"
+                onClick={() => setSelectedTicketId(null)}
+                aria-label="Volver a la bandeja"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-[6px] text-adm-fg-muted hover:bg-adm-hover hover:text-adm-fg lg:hidden"
+              >
+                <ArrowLeft className="size-5" />
+              </button>
+              <TicketAvatar ticket={activeTicket} size="lg" />
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate text-[15px] font-semibold text-adm-fg">{activeTicket.user?.full_name || 'Chat Principal'}</h3>
+                <p className="flex items-center gap-1.5 text-[12px] text-adm-fg-muted">
+                  <StatusDot tone={activeTicket.status === 'finalized' ? 'neutral' : 'success'} />
+                  <span>Sesión #{activeTicket.id.slice(0, 8)} · {STATUS_LABELS[activeTicket.status]}</span>
                 </p>
-             </div>
-             <div className="grid grid-cols-3 gap-3 w-full max-w-sm">
-                <div className="p-4 rounded-2xl bg-white/5 border border-white/5">
-                    <p className="text-amber-400 font-black text-lg italic">{tickets.filter(t => t.status === 'pending').length}</p>
-                    <p className="text-[8px] font-black uppercase text-slate-500 mt-1 tracking-widest">Pendientes</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {activeTicket.status !== 'finalized' ? (
+                  <Button size="sm" variant="primary" onClick={() => handleClose(selectedTicketId)} disabled={isClosing} icon={<CheckCircle2 aria-hidden />}>
+                    <span className="hidden sm:inline">Finalizar chat</span>
+                    <span className="sm:hidden">Finalizar</span>
+                  </Button>
+                ) : (
+                  <Badge tone="success" dot>Finalizado</Badge>
+                )}
+                <Button size="icon" variant="ghost" onClick={() => setSelectedTicketId(null)} title="Cerrar vista" aria-label="Cerrar vista" className="hidden lg:inline-flex">
+                  <X aria-hidden />
+                </Button>
+              </div>
+            </div>
+            {closeError ? <p role="alert" className="border-b border-adm-danger/30 bg-adm-danger/10 px-4 py-2 text-[13px] text-adm-fg">{closeError}</p> : null}
+            <div className="relative min-h-0 flex-1">
+              <SupportChat
+                userId={activeTicket.user_id}
+                isAdmin={true}
+                embedded={true}
+                ticketId={selectedTicketId}
+                key={selectedTicketId}
+              />
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+            <span className="flex size-10 items-center justify-center rounded-full border border-adm-line-strong text-adm-fg-muted">
+              <MessageCircle className="size-5" />
+            </span>
+            <div className="max-w-xs space-y-1">
+              <h4 className="text-sm font-semibold text-adm-fg">Centro de Comando</h4>
+              <p className="text-[13px] text-adm-fg-muted">Elige una conversación para responder al jugador.</p>
+            </div>
+            <dl className="grid w-full max-w-sm grid-cols-3 divide-x divide-adm-line rounded-[6px] border border-adm-line">
+              {(['pending', 'attended', 'finalized'] as const).map((status) => (
+                <div key={status} className="px-3 py-2.5">
+                  <dd className="font-mono text-[18px] tabular-nums text-adm-fg">{countFor(status)}</dd>
+                  <dt className="text-[12px] text-adm-fg-muted">{status === 'pending' ? 'Pendientes' : status === 'attended' ? 'Atendidos' : 'Finalizados'}</dt>
                 </div>
-                <div className="p-4 rounded-2xl bg-white/5 border border-white/5">
-                    <p className="text-indigo-400 font-black text-lg italic">{tickets.filter(t => t.status === 'attended').length}</p>
-                    <p className="text-[8px] font-black uppercase text-slate-500 mt-1 tracking-widest">Atendidos</p>
-                </div>
-                <div className="p-4 rounded-2xl bg-white/5 border border-white/5">
-                    <p className="text-emerald-400 font-black text-lg italic">{tickets.filter(t => t.status === 'finalized').length}</p>
-                    <p className="text-[8px] font-black uppercase text-slate-500 mt-1 tracking-widest">Finalizados</p>
-                </div>
-             </div>
+              ))}
+            </dl>
           </div>
         )}
       </div>

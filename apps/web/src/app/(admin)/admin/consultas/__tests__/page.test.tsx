@@ -47,7 +47,7 @@ describe('ConsultasPage', () => {
   it('muestra guia de consulta cuando no hay query', async () => {
     render(await ConsultasPage({ searchParams: Promise.resolve({ q: '   ' }) }))
 
-    expect(screen.getByRole('heading', { name: 'Consultas e Incidencias' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Consultas e incidencias' })).toBeInTheDocument()
     expect(screen.getByText('Bandeja de reclamos')).toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: 'Buscar en consultas globales' })).toBeInTheDocument()
     const submit = screen.getByRole('button', { name: /buscar/i })
@@ -229,26 +229,15 @@ describe('ConsultasPage', () => {
     expect(screen.queryByText('investigando no debe verse')).not.toBeInTheDocument()
   })
 
-  it('muestra el chip "Archivo (N)" con el contador de archivadas (cabecera y pie)', async () => {
+  it('muestra el acceso "Archivo (N)" con el contador de archivadas', async () => {
     mockCountArchived.mockResolvedValue({ data: 3 })
 
     render(await ConsultasPage({ searchParams: Promise.resolve({}) }))
 
-    // Hay dos chips (cabecera sm+ y pie mobile), ambos con el mismo href
+    // Un único acceso al archivo junto al título de la bandeja, visible en todos los tamaños.
     const links = screen.getAllByRole('link', { name: /archivo \(3\)/i })
-    expect(links.length).toBe(2)
-    for (const link of links) {
-      expect(link).toHaveAttribute('href', '/admin/consultas/archive')
-      // Cada chip debe tener fondo teal/10 y borde teal/30 para tener presencia visual
-      expect(link.className).toMatch(/bg-teal-/)
-      expect(link.className).toMatch(/border-teal-/)
-    }
-    // El chip de cabecera se oculta en mobile y aparece en sm+
-    const headerChip = links.find((l) => l.className.includes('hidden') && l.className.includes('sm:inline-flex'))
-    expect(headerChip).toBeDefined()
-    // El chip de pie aparece en mobile y se oculta en sm+
-    const footerChip = links.find((l) => l.className.includes('sm:hidden'))
-    expect(footerChip).toBeDefined()
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', '/admin/consultas/archive')
   })
 
   it('oculta el link al archivo cuando no hay consultas archivadas', async () => {

@@ -1,32 +1,22 @@
 import { listDisputes } from '@/app/actions/admin-disputes'
+import { ChevronRight, Plus, Scale } from 'lucide-react'
 import Link from 'next/link'
+import { Badge, type Tone } from '@/components/admin/ui/badge'
+import { ButtonLink } from '@/components/admin/ui/button'
+import { Card } from '@/components/admin/ui/card'
+import { EmptyState } from '@/components/admin/ui/empty-state'
+import { Select } from '@/components/admin/ui/field'
+import { PageHeader } from '@/components/admin/ui/page-header'
+
+const STATUS_TONE: Record<string, Tone> = { open: 'warning', investigating: 'info', resolved: 'success', dismissed: 'neutral' }
+const PRIORITY_TONE: Record<string, Tone> = { critical: 'danger', high: 'warning', medium: 'neutral', low: 'neutral' }
 
 function StatusBadge({ status }: { status: string }) {
-  const colors: Record<string, string> = {
-    open: 'bg-yellow-500/20 text-yellow-300',
-    investigating: 'bg-blue-500/20 text-blue-300',
-    resolved: 'bg-emerald-500/20 text-emerald-300',
-    dismissed: 'bg-gray-500/20 text-gray-400',
-  }
-  return (
-    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${colors[status] || 'bg-gray-500/20 text-gray-300'}`}>
-      {status}
-    </span>
-  )
+  return <Badge tone={STATUS_TONE[status] ?? 'neutral'} dot>{status}</Badge>
 }
 
 function PriorityBadge({ priority }: { priority: string }) {
-  const colors: Record<string, string> = {
-    critical: 'bg-red-500/20 text-red-300 border border-red-500/30',
-    high: 'bg-orange-500/20 text-orange-300',
-    medium: 'bg-yellow-500/20 text-yellow-300',
-    low: 'bg-gray-500/20 text-gray-400',
-  }
-  return (
-    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${colors[priority] || 'bg-gray-500/20 text-gray-300'}`}>
-      {priority}
-    </span>
-  )
+  return <Badge tone={PRIORITY_TONE[priority] ?? 'neutral'}>{priority}</Badge>
 }
 
 export default async function DisputesListPage(props: {
@@ -46,13 +36,21 @@ export default async function DisputesListPage(props: {
   const filters = { status, priority, investigationType }
   const result = await listDisputes(Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined)))
 
+  const header = (
+    <PageHeader
+      title="Investigaciones internas"
+      description="Casos de integridad, colusión, fraude o conducta con su evidencia y compensación."
+      actions={<ButtonLink href="/admin/disputes/new" variant="primary" icon={<Plus aria-hidden />}>Nueva investigación</ButtonLink>}
+    />
+  )
+
   if (result.error) {
     return (
-      <div className="max-w-5xl mx-auto py-8">
-        <h1 className="mb-4 text-2xl font-bold">Investigaciones internas</h1>
-        <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-4 text-red-300">
+      <div>
+        {header}
+        <p role="alert" className="rounded-xl border border-adm-danger/30 bg-adm-danger/10 px-4 py-3 text-[13px] text-adm-fg">
           {result.error}
-        </div>
+        </p>
       </div>
     )
   }
@@ -60,78 +58,55 @@ export default async function DisputesListPage(props: {
   const disputes = result.data!
 
   return (
-    <div className="max-w-5xl mx-auto py-8">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold">Investigaciones internas</h1>
-        <div className="flex gap-2">
-          <Link
-            href="/admin/disputes/new"
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 transition-colors"
-          >
-            + Nueva investigación
-          </Link>
-        </div>
-      </div>
+    <div className="space-y-4">
+      {header}
 
-      <form className="mb-6 grid gap-3 rounded-xl border border-white/10 bg-surface p-4 sm:grid-cols-4">
-        <div>
-          <label htmlFor="investigation-status" className="mb-1 block text-xs font-medium text-text-secondary">Estado</label>
-          <select id="investigation-status" name="status" defaultValue={status || ''} className="w-full rounded-md border border-white/10 bg-background px-3 py-2 text-sm text-text-primary">
+      <form className="grid gap-2 rounded-xl border border-adm-line bg-adm-surface p-3 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto] sm:items-end">
+        <div className="space-y-1">
+          <label htmlFor="investigation-status" className="block text-[12px] font-medium text-adm-fg-muted">Estado</label>
+          <Select id="investigation-status" name="status" defaultValue={status || ''}>
             <option value="">Todos</option><option value="open">Abierta</option><option value="investigating">Investigando</option><option value="resolved">Resuelta</option><option value="dismissed">Descartada</option>
-          </select>
+          </Select>
         </div>
-        <div>
-          <label htmlFor="investigation-priority" className="mb-1 block text-xs font-medium text-text-secondary">Prioridad</label>
-          <select id="investigation-priority" name="priority" defaultValue={priority || ''} className="w-full rounded-md border border-white/10 bg-background px-3 py-2 text-sm text-text-primary">
+        <div className="space-y-1">
+          <label htmlFor="investigation-priority" className="block text-[12px] font-medium text-adm-fg-muted">Prioridad</label>
+          <Select id="investigation-priority" name="priority" defaultValue={priority || ''}>
             <option value="">Todas</option><option value="low">Baja</option><option value="medium">Media</option><option value="high">Alta</option><option value="critical">Crítica</option>
-          </select>
+          </Select>
         </div>
-        <div>
-          <label htmlFor="investigation-type" className="mb-1 block text-xs font-medium text-text-secondary">Tipo</label>
-          <select id="investigation-type" name="type" defaultValue={investigationType || ''} className="w-full rounded-md border border-white/10 bg-background px-3 py-2 text-sm text-text-primary">
+        <div className="space-y-1">
+          <label htmlFor="investigation-type" className="block text-[12px] font-medium text-adm-fg-muted">Tipo</label>
+          <Select id="investigation-type" name="type" defaultValue={investigationType || ''}>
             <option value="">Todos</option><option value="game_integrity">Integridad</option><option value="collusion">Colusión</option><option value="fraud">Fraude</option><option value="bonus_abuse">Abuso de bonos</option><option value="conduct">Conducta</option>
-          </select>
+          </Select>
         </div>
-        <button type="submit" className="self-end rounded-md bg-primary px-3 py-2 text-sm font-medium text-text-on-primary hover:bg-primary-light">Filtrar</button>
+        <button type="submit" className="h-10 rounded-[6px] border border-adm-line-strong bg-adm-surface px-4 text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover">Filtrar</button>
       </form>
 
       {disputes.length === 0 ? (
-        <div className="bg-gray-800/30 border border-white/5 rounded-lg p-8 text-center text-gray-400">
-          No hay investigaciones registradas.
-        </div>
+        <Card><EmptyState icon={<Scale />} title="No hay investigaciones registradas." /></Card>
       ) : (
-        <div className="space-y-2">
+        <Card className="divide-y divide-adm-line">
           {disputes.map((d) => (
-            <Link
-              key={d.id}
-              href={`/admin/disputes/${d.id}`}
-              className="block bg-gray-800/50 border border-white/10 rounded-lg p-4 hover:border-indigo-500/30 hover:bg-gray-800/80 transition-all"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
-                    <StatusBadge status={d.status} />
-                    <PriorityBadge priority={d.priority} />
-                    {d.investigation_type && (
-                      <span className="inline-block rounded-full bg-accent-red/15 px-2.5 py-0.5 text-xs font-medium text-accent-red">
-                        {d.investigation_type}
-                      </span>
-                    )}
-                    {d.support_ticket_id && (
-                      <span className="text-xs text-gray-500">🎫 vinculado</span>
-                    )}
-                  </div>
-                  <h3 className="text-white font-medium truncate">{d.title}</h3>
-                  <p className="text-sm text-gray-400 line-clamp-1">{d.description}</p>
+            <Link key={d.id} href={`/admin/disputes/${d.id}`} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-adm-hover/60">
+              <div className="min-w-0 flex-1">
+                <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                  <StatusBadge status={d.status} />
+                  <PriorityBadge priority={d.priority} />
+                  {d.investigation_type && <Badge className="font-mono">{d.investigation_type}</Badge>}
+                  {d.support_ticket_id && <span className="text-[12px] text-adm-fg-subtle">Ticket vinculado</span>}
                 </div>
-                <div className="text-right text-xs text-gray-500 shrink-0">
-                  <div>{new Date(d.created_at).toLocaleDateString('es-CO')}</div>
-                  {d.assigned_to && <div className="mt-1">Asignado</div>}
-                </div>
+                <h3 className="truncate text-[14px] font-medium text-adm-fg">{d.title}</h3>
+                <p className="truncate text-[13px] text-adm-fg-muted">{d.description}</p>
               </div>
+              <div className="shrink-0 text-right text-[12px] text-adm-fg-subtle">
+                <div>{new Date(d.created_at).toLocaleDateString('es-CO')}</div>
+                {d.assigned_to && <div className="mt-1">Asignado</div>}
+              </div>
+              <ChevronRight className="size-4 shrink-0 text-adm-fg-subtle" aria-hidden />
             </Link>
           ))}
-        </div>
+        </Card>
       )}
     </div>
   )

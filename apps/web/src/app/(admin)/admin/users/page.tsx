@@ -1,11 +1,17 @@
-import { Users, Smartphone, Clock, Ban } from "lucide-react";
+import { Ban, ShieldAlert, Smartphone, Users } from "lucide-react";
+import Link from "next/link";
 import { formatCurrency } from "@/utils/format";
 import { UserBanControl } from "@/components/admin/UserBanControl";
 import { UserBalanceControl } from "@/components/admin/UserBalanceControl";
 import { UserSearch } from "@/components/admin/UserSearch";
 import { getUsersList } from "@/app/actions/admin-users";
 import { ResponsiveDataView, type ColumnDef } from "@/components/admin/ResponsiveDataView";
-import Link from "next/link";
+import { Badge } from "@/components/admin/ui/badge";
+import { ButtonLink, buttonClasses } from "@/components/admin/ui/button";
+import { Card } from "@/components/admin/ui/card";
+import { EmptyState } from "@/components/admin/ui/empty-state";
+import { PageHeader } from "@/components/admin/ui/page-header";
+import { SegmentedTabs } from "@/components/admin/ui/segmented-tabs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -16,13 +22,95 @@ type PageProps = {
 
 type UserRow = Awaited<ReturnType<typeof getUsersList>>[number] & { sharesDevice: boolean };
 
+function Avatar({ user }: { user: UserRow }) {
+  return (
+    <span
+      aria-hidden
+      className="flex size-9 shrink-0 items-center justify-center rounded-full border border-adm-line-strong bg-adm-surface-2 text-[12px] font-semibold text-adm-fg-muted"
+    >
+      {user.display_name.substring(0, 2).toUpperCase()}
+    </span>
+  );
+}
+
+function Identity({ user }: { user: UserRow }) {
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <Avatar user={user} />
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-center gap-1.5 font-medium text-adm-fg">
+          <span className="truncate">{user.display_name}</span>
+          {user.role === "admin" && <Badge tone="accent">Admin</Badge>}
+        </p>
+        <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{user.phone || user.id.substring(0, 8)}</p>
+      </div>
+    </div>
+  );
+}
+
+function Status({ user }: { user: UserRow }) {
+  if (user.is_banned) {
+    return (
+      <div className="min-w-0 space-y-1">
+        <Badge tone="danger" dot>Sancionado</Badge>
+        {user.ban_reason ? <p className="break-words text-[12px] text-adm-fg-muted" title={user.ban_reason}>&quot;{user.ban_reason}&quot;</p> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge tone="success" dot>Activo</Badge>
+      {user.sharesDevice && (
+        <Badge tone="warning">
+          <span className="inline-flex items-center gap-1"><Smartphone className="size-3" aria-hidden /> Multi-cuenta sospechosa</span>
+        </Badge>
+      )}
+    </div>
+  );
+}
+
 export default async function AdminUsersPage(props: PageProps) {
   const searchParams = await props.searchParams;
   const q = typeof searchParams.q === 'string' ? searchParams.q.toLowerCase() : '';
+  const header = (
+    <PageHeader
+      title="Usuarios"
+      description="Jugadores, saldos, sanciones y señales de multi-cuenta."
+      actions={<UserSearch />}
+    >
+      <SegmentedTabs
+        label="Filtro de usuarios"
+        tabs={[
+          { href: "/admin/users", label: "Todos", active: q !== "fraud" },
+          { href: "/admin/users?q=fraud", label: "Dispositivo compartido", active: q === "fraud" },
+        ]}
+      />
+    </PageHeader>
+  );
 
-  let users = await getUsersList();
+  let users: Awaited<ReturnType<typeof getUsersList>>;
+  try {
+    users = await getUsersList();
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Error desconocido";
+    const needsMfa = /multifactor/i.test(message);
+    return (
+      <div>
+        {header}
+        <Card>
+          <EmptyState
+            tone={needsMfa ? "neutral" : "danger"}
+            icon={needsMfa ? <ShieldAlert /> : <Ban />}
+            title={needsMfa ? "Verifica tu 2FA para ver los usuarios" : "No se pudo cargar el directorio"}
+            description={needsMfa ? "El directorio muestra saldos y teléfonos: exige una sesión verificada con el código de tu app autenticadora." : message}
+            action={needsMfa ? <ButtonLink href="/login/admin/mfa" variant="primary">Verificar código</ButtonLink> : undefined}
+          />
+        </Card>
+      </div>
+    );
+  }
 
-  // Basic fraud detection: mark users sharing device footprints
+  // Detección básica de fraude: usuarios que comparten huella de dispositivo
   const deviceCounts = new Map<string, number>();
   users.forEach(u => {
      u.devices?.forEach(d => {
@@ -35,8 +123,8 @@ export default async function AdminUsersPage(props: PageProps) {
   if (q === 'fraud') {
     users = users.filter(u => u.devices?.some(d => (deviceCounts.get(d.fingerprint) || 0) > 1));
   } else if (q) {
-    users = users.filter(u => 
-      u.display_name.toLowerCase().includes(q) || 
+    users = users.filter(u =>
+      u.display_name.toLowerCase().includes(q) ||
       (u.phone && u.phone.toLowerCase().includes(q)) ||
       u.id.toLowerCase().includes(q)
     );
@@ -48,64 +136,21 @@ export default async function AdminUsersPage(props: PageProps) {
   }));
 
   const columns: ColumnDef<UserRow>[] = [
-    {
-      key: "user",
-      header: "Usuario",
-      render: (user) => (
-        <div className="flex items-center gap-3">
-          <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-white shadow-inner shrink-0 ${
-            user.role === 'admin' ? 'bg-indigo-600' : 'bg-slate-800'
-          }`}>
-            {user.display_name.substring(0,2).toUpperCase()}
-          </div>
-          <div className="min-w-0">
-            <p className="font-bold text-white flex items-center gap-2 flex-wrap">
-              {user.display_name}
-              {user.role === 'admin' && <span className="bg-indigo-500/20 text-indigo-400 text-[10px] px-2 py-0.5 rounded font-black">ADMIN</span>}
-            </p>
-            <p className="text-xs font-mono text-slate-500 mt-0.5 break-all">{user.id.substring(0,8)}...</p>
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "status",
-      header: "Status & Contacto",
-      render: (user) =>
-        user.is_banned ? (
-          <div className="flex flex-col gap-1">
-            <span className="text-xs font-bold text-red-500 flex items-center gap-1"><Ban className="w-3 h-3" /> BANEADO</span>
-            <span className="text-[10px] text-red-400/70 break-words" title={user.ban_reason || ""}>"{user.ban_reason}"</span>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-1">
-            <span className="text-sm font-semibold text-white/90">{user.username}</span>
-            <span className="text-xs font-mono text-slate-400">{user.phone}</span>
-            {user.sharesDevice && (
-              <span className="text-[10px] bg-amber-500/20 text-amber-500 px-2 py-0.5 rounded flex items-center gap-1 w-max">
-                <Smartphone className="w-3 h-3" /> Multi-cuenta sospechosa
-              </span>
-            )}
-          </div>
-        ),
-    },
+    { key: "user", header: "Usuario", render: (user) => <Identity user={user} /> },
+    { key: "status", header: "Estado", render: (user) => <Status user={user} /> },
     {
       key: "balance",
-      header: "Bóveda",
-      align: "center",
-      render: (user) => (
-        <span className="font-black text-emerald-400 whitespace-nowrap">{formatCurrency(user.balance_cents)}</span>
-      ),
+      header: "Saldo",
+      align: "right",
+      render: (user) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-fg">{formatCurrency(user.balance_cents)}</span>,
     },
     {
       key: "activity",
       header: "Actividad",
       render: (user) => (
-        <div className="flex flex-col gap-1">
-          <p className="text-xs text-slate-300">Jugadas: <span className="font-bold">{user.stats?.games_played || 0}</span></p>
-          <p className="text-[10px] text-slate-500 flex items-center gap-1">
-            <Clock className="w-3 h-3" /> Último login: {user.last_login ? new Date(user.last_login).toLocaleDateString() : 'N/A'}
-          </p>
+        <div className="text-[12px] text-adm-fg-muted">
+          <p><span className="font-mono text-adm-fg">{user.stats?.games_played || 0}</span> partidas</p>
+          <p>Alta {user.last_login ? new Date(user.last_login).toLocaleDateString('es-CO') : 'N/A'}</p>
         </div>
       ),
     },
@@ -113,16 +158,14 @@ export default async function AdminUsersPage(props: PageProps) {
       key: "moderation",
       header: "Moderación",
       align: "right",
-      cardFullWidth: true,
       render: (user) => (
-        <div className="flex justify-end gap-4 items-center">
-          <Link href={`/admin/ledger/${user.id}`} className="rounded-lg border border-indigo-400/30 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-indigo-300 hover:bg-indigo-400/10">
+        <div className="flex items-center justify-end gap-1">
+          <Link href={`/admin/ledger/${user.id}`} className={buttonClasses({ size: "sm", variant: "ghost" })}>
             Historial
           </Link>
           {user.role !== 'admin' && (
             <>
               <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} />
-              <div className="w-px h-4 bg-white/10" />
               <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} />
             </>
           )}
@@ -132,82 +175,31 @@ export default async function AdminUsersPage(props: PageProps) {
   ];
 
   return (
-    <div className="min-h-full space-y-8 animate-in fade-in duration-700">
-      <div className="pb-6 border-b border-white/5 flex flex-col md:flex-row justify-between items-start md:items-end gap-6">
-        <div className="min-w-0 flex-1">
-            <h1 className="text-3xl sm:text-4xl font-black italic tracking-tighter bg-gradient-to-br from-white to-slate-500 bg-clip-text text-transparent flex flex-wrap items-center gap-4 break-words">
-            <Users className="w-10 h-10 text-emerald-400 shrink-0" />
-            DIRECTORIO DE USUARIOS
-            </h1>
-            <p className="text-slate-500 font-medium mt-2">
-            Gestión de jugadores, historial y control de fraude.
-            </p>
-        </div>
-        <div className="relative w-full md:w-64">
-           <UserSearch />
-        </div>
-      </div>
-
+    <div>
+      {header}
       <ResponsiveDataView
+        caption="Directorio de usuarios"
         columns={columns}
         data={rows}
         keyExtractor={(user) => user.id}
-        emptyMessage="No hay usuarios registrados."
-        rowClassName={(user) => user.is_banned ? 'bg-red-950/10' : ''}
-        cardClassName={() => "mx-3 my-3 rounded-2xl border border-white/5 bg-slate-950/30 p-5 shadow-[0_8px_24px_rgba(0,0,0,0.2)] first:mt-3 last:mb-3"}
+        emptyMessage={q ? "Ningún usuario coincide" : "No hay usuarios registrados."}
+        emptyIcon={<Users />}
+        rowClassName={(user) => user.is_banned ? 'bg-adm-danger/5' : ''}
         renderCard={(user) => (
           <div className="space-y-3">
-            {/* Header: avatar + name */}
-            <div className="flex items-start gap-3 border-b border-white/5 pb-3">
-              <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-white shadow-inner shrink-0 ${
-                user.role === 'admin' ? 'bg-indigo-600' : 'bg-slate-800'
-              }`}>
-                {user.display_name.substring(0,2).toUpperCase()}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="font-bold text-white flex items-center gap-2 flex-wrap">
-                  {user.display_name}
-                  {user.role === 'admin' && <span className="bg-indigo-500/20 text-indigo-400 text-[10px] px-2 py-0.5 rounded font-black">ADMIN</span>}
-                </p>
-                <p className="text-xs font-mono text-slate-500 truncate">{user.id.substring(0,8)}...</p>
-              </div>
-              <span className="font-black text-emerald-400 text-lg whitespace-nowrap">{formatCurrency(user.balance_cents)}</span>
+            <div className="flex items-start justify-between gap-3">
+              <Identity user={user} />
+              <p className="shrink-0 font-mono text-[15px] tabular-nums text-adm-fg">{formatCurrency(user.balance_cents)}</p>
             </div>
-            {/* Status & contact */}
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-0.5">Status</p>
-                {user.is_banned ? (
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-bold text-red-500 flex items-center gap-1"><Ban className="w-3 h-3" /> BANEADO</span>
-                    <span className="text-[10px] text-red-400/70 break-words">"{user.ban_reason}"</span>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-sm font-semibold text-white/90">{user.username}</span>
-                    <span className="text-xs font-mono text-slate-400">{user.phone}</span>
-                    {user.sharesDevice && (
-                      <span className="text-[10px] bg-amber-500/20 text-amber-500 px-2 py-0.5 rounded flex items-center gap-1 w-max mt-1">
-                        <Smartphone className="w-3 h-3" /> Multi-cuenta
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-0.5">Actividad</p>
-                <p className="text-xs text-slate-300">Jugadas: <span className="font-bold">{user.stats?.games_played || 0}</span></p>
-                <p className="text-[10px] text-slate-500 flex items-center gap-1 mt-1">
-                  <Clock className="w-3 h-3" /> {user.last_login ? new Date(user.last_login).toLocaleDateString() : 'N/A'}
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-3">
+              <Status user={user} />
+              <p className="shrink-0 text-[12px] text-adm-fg-muted"><span className="font-mono text-adm-fg">{user.stats?.games_played || 0}</span> partidas</p>
             </div>
-            <Link href={`/admin/ledger/${user.id}`} className="block rounded-xl border border-indigo-400/30 p-3 text-center text-[10px] font-black uppercase tracking-widest text-indigo-300">
+            <Link href={`/admin/ledger/${user.id}`} className={buttonClasses({ className: "w-full" })}>
               Ver historial financiero
             </Link>
-            {/* Actions */}
             {user.role !== 'admin' && (
-              <div className="grid grid-cols-3 items-stretch gap-3 border-t border-white/5 pt-3">
+              <div className="grid grid-cols-3 gap-2">
                 <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} layout="mobile-split" />
                 <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} layout="mobile-split" />
               </div>

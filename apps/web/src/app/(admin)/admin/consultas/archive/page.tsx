@@ -1,5 +1,10 @@
 import Link from 'next/link'
+import { Archive, ChevronRight } from 'lucide-react'
 import { listAdminArchivedIssueTickets } from '@/app/actions/admin-issues'
+import { Badge, type Tone } from '@/components/admin/ui/badge'
+import { Card } from '@/components/admin/ui/card'
+import { EmptyState } from '@/components/admin/ui/empty-state'
+import { PageHeader } from '@/components/admin/ui/page-header'
 
 const STATUS_LABEL: Record<string, string> = {
   investigating: 'En investigación',
@@ -7,16 +12,19 @@ const STATUS_LABEL: Record<string, string> = {
   closed: 'Cerrada',
 }
 
+const STATUS_TONE: Record<string, Tone> = { investigating: 'info', resolved: 'success', closed: 'neutral' }
+
 export default async function ArchivePage() {
   const result = await listAdminArchivedIssueTickets()
+  const header = <PageHeader title="Archivo de consultas" description="Tickets resueltos, cerrados o en investigación. Solo lectura." />
 
   if (result.error) {
     return (
-      <div className="mx-auto max-w-3xl space-y-6 py-8">
-        <h1 className="text-2xl font-bold">Archivo de consultas</h1>
-        <div className="rounded-xl border border-red-400/20 bg-red-400/10 p-3 text-sm text-red-300">
+      <div>
+        {header}
+        <p role="alert" className="rounded-xl border border-adm-danger/30 bg-adm-danger/10 px-4 py-3 text-[13px] text-adm-fg">
           {result.error}
-        </div>
+        </p>
       </div>
     )
   }
@@ -24,43 +32,32 @@ export default async function ArchivePage() {
   const tickets = result.data ?? []
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 py-8">
-      <div>
-        <h1 className="text-2xl font-bold">Archivo de consultas</h1>
-        <p className="mt-1 text-sm text-gray-400">
-          Tickets resueltos, cerrados o en investigación. Solo lectura.
-        </p>
-      </div>
-
+    <div>
+      {header}
       {tickets.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-white/5 p-8 text-center text-sm text-gray-400">
-          No hay consultas archivadas.
-        </div>
+        <Card><EmptyState icon={<Archive />} title="No hay consultas archivadas." /></Card>
       ) : (
-        <ul className="space-y-2" data-testid="archive-list">
-          {tickets.map((ticket) => {
-            const label = STATUS_LABEL[ticket.status] ?? ticket.status
-            return (
+        <Card>
+          <ul className="divide-y divide-adm-line" data-testid="archive-list">
+            {tickets.map((ticket) => (
               <li key={ticket.id}>
-                <Link
-                  href={`/admin/consultas/${ticket.id}`}
-                  className="block rounded-xl border border-white/10 bg-surface p-4 transition-colors hover:border-teal-300/40"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-bold text-white">
-                      {ticket.category.replaceAll('_', ' ')}
-                    </span>
-                    <span className="text-xs text-teal-300">{label}</span>
+                <Link href={`/admin/consultas/${ticket.id}`} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-adm-hover/60">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[14px] font-medium capitalize text-adm-fg">{ticket.category.replaceAll('_', ' ')}</span>
+                      <Badge tone={STATUS_TONE[ticket.status] ?? 'neutral'}>{STATUS_LABEL[ticket.status] ?? ticket.status}</Badge>
+                    </div>
+                    <p className="mt-0.5 truncate text-[13px] text-adm-fg-muted">{ticket.description}</p>
+                    <p className="mt-1 truncate font-mono text-[12px] text-adm-fg-subtle">
+                      {ticket.transaction_reference || ticket.table_reference || ticket.id}
+                    </p>
                   </div>
-                  <p className="mt-1 truncate text-sm text-gray-300">{ticket.description}</p>
-                  <p className="mt-2 font-mono text-[10px] text-gray-500">
-                    {ticket.transaction_reference || ticket.table_reference || ticket.id}
-                  </p>
+                  <ChevronRight className="size-4 shrink-0 text-adm-fg-subtle" aria-hidden />
                 </Link>
               </li>
-            )
-          })}
-        </ul>
+            ))}
+          </ul>
+        </Card>
       )}
     </div>
   )

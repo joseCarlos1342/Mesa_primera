@@ -291,7 +291,7 @@ describe('SupportChat', () => {
     fireEvent.change(screen.getByPlaceholderText('Escribe tu consulta...'), {
       target: { value: 'Tengo un problema con la recarga' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
 
     await waitFor(() => {
       expect(createSupportTicket).toHaveBeenCalledWith('user-1', 'Tengo un problema con la recarga')
@@ -312,7 +312,7 @@ describe('SupportChat', () => {
     fireEvent.change(screen.getByPlaceholderText('Escribe tu consulta...'), {
       target: { value: 'Gracias por responder' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
 
     await waitFor(() => {
       expect(appendSupportMessage).toHaveBeenCalledWith('ticket-1', 'Gracias por responder')
@@ -420,7 +420,7 @@ describe('SupportChat', () => {
       socketHandlers.get('support:ticket-finalized')?.({ ticketId: 'ticket-1', closedByRole: 'admin' })
     })
 
-    expect(screen.getByText('Chat Finalizado')).toBeInTheDocument()
+    expect(screen.getByText('Chat finalizado')).toBeInTheDocument()
   })
 
   it('no registra listeners de eventos legacy de soporte', async () => {
@@ -584,7 +584,7 @@ describe('SupportChat', () => {
     expect(screen.getByText(/en qué te ayudamos/i)).toBeInTheDocument()
 
     rerender(<SupportChat userId="user-1" embedded ticketId="ticket-final" />)
-    expect(await screen.findByText('Chat Finalizado')).toBeInTheDocument()
+    expect(await screen.findByText('Chat finalizado')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /iniciar nueva consulta/i }))
     expect(screen.getByPlaceholderText('Escribe tu consulta...')).toBeEnabled()
   })
@@ -619,7 +619,7 @@ describe('SupportChat', () => {
     fireEvent.change(screen.getByPlaceholderText('Responder al usuario...'), {
       target: { value: 'Te ayudo ahora' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
 
     await waitFor(() => expect(appendSupportMessage).toHaveBeenCalledWith('ticket-1', 'Te ayudo ahora'))
     expect(socket.emit).toHaveBeenCalledWith('support:ticket-attended', { ticketId: 'ticket-1' })
@@ -634,7 +634,7 @@ describe('SupportChat', () => {
     fireEvent.change(screen.getByPlaceholderText('Escribe tu consulta...'), {
       target: { value: 'Tengo un problema' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
 
     await waitFor(() => expect(createSupportTicket).toHaveBeenCalledWith('user-1', 'Tengo un problema'))
     expect(consoleError).toHaveBeenCalledWith('Failed to create ticket:', 'DB caída')
@@ -651,7 +651,7 @@ describe('SupportChat', () => {
     fireEvent.change(screen.getByPlaceholderText('Escribe tu consulta...'), {
       target: { value: 'Segundo mensaje' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
 
     await waitFor(() => expect(appendSupportMessage).toHaveBeenCalledWith('ticket-1', 'Segundo mensaje'))
     expect(socket.emit).not.toHaveBeenCalledWith('support:message-created', expect.objectContaining({ message: 'Segundo mensaje' }))
@@ -732,7 +732,7 @@ describe('SupportChat', () => {
   it('no envia mensaje cuando input esta vacio o esta enviando', async () => {
     render(<SupportChat userId="user-1" embedded ticketId="ticket-1" />)
     await screen.findByText('Necesito ayuda con mi mesa')
-    const submitBtn = screen.getByRole('button', { name: '' })
+    const submitBtn = screen.getByRole('button', { name: 'Enviar' })
     expect(submitBtn).toBeDisabled()
   })
 

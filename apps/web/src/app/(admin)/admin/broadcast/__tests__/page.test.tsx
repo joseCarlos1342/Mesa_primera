@@ -44,10 +44,10 @@ describe('AdminBroadcastPage', () => {
   it('renderiza formulario, preview inicial y enlace al historial', () => {
     render(<AdminBroadcastPage />)
 
-    expect(screen.getByRole('heading', { name: /sistema de broadcast/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Broadcast' })).toBeInTheDocument()
     expect(screen.getByText('Tu título de impacto')).toBeInTheDocument()
     expect(screen.getByText(/Aquí se mostrará el cuerpo del mensaje/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /detalles/i })).toHaveAttribute('href', '/admin/broadcast/history')
+    expect(screen.getByRole('link', { name: /ver detalles de envíos/i })).toHaveAttribute('href', '/admin/broadcast/history')
     expect(screen.getByRole('button', { name: /ejecutar/i })).toBeDisabled()
   })
 
@@ -60,7 +60,7 @@ describe('AdminBroadcastPage', () => {
     fireEvent.change(screen.getByPlaceholderText(/Escribe los detalles aquí/), { target: { value: 'Duplicamos tu primera recarga.' } })
     fireEvent.click(screen.getByRole('button', { name: /ejecutar/i }))
 
-    expect(screen.getByText('Promoción / Bono')).toBeInTheDocument()
+    expect(screen.getAllByText('Promoción / Bono').length).toBeGreaterThan(0)
     expect(screen.getByText('Bono de bienvenida')).toBeInTheDocument()
     expect(screen.getAllByText('Duplicamos tu primera recarga.')).toHaveLength(2)
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Confirmas el envío masivo'))
@@ -81,14 +81,14 @@ describe('AdminBroadcastPage', () => {
       body: 'Pausaremos el lobby a medianoche.',
       type: 'maintenance',
     }))
-    expect(await screen.findByText('Broadcast Exitoso')).toBeInTheDocument()
+    expect(await screen.findByText(/Broadcast Exitoso/)).toBeInTheDocument()
     expect(screen.getByText('42')).toBeInTheDocument()
 
     act(() => {
       jest.advanceTimersByTime(5000)
     })
 
-    await waitFor(() => expect(screen.queryByText('Broadcast Exitoso')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/Broadcast Exitoso/)).not.toBeInTheDocument())
     expect(screen.getByPlaceholderText('Ej: Nuevo Gran Torneo el viernes...')).toHaveValue('')
     expect(screen.getByText('Tu título de impacto')).toBeInTheDocument()
   })
