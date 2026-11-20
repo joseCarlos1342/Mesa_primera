@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { buttonClasses } from '@/components/admin/ui/button'
+import { controlClasses } from '@/components/admin/ui/field'
 import { useRouter } from 'next/navigation'
 import { reconcileRecoveryRefund } from '@/app/actions/admin-recovery'
 
@@ -31,15 +33,15 @@ export function RefundReconciliation({ refundId }: { refundId: string }) {
   }
 
   return (
-    <details className="rounded-xl border border-warning/20 bg-warning/5 p-3">
-      <summary className="cursor-pointer text-[10px] font-black uppercase tracking-wider text-warning">Conciliar refund</summary>
+    <details className="rounded-xl border border-adm-warning/30 bg-adm-warning/10 p-3">
+      <summary className="cursor-pointer text-xs font-medium text-adm-warning">Conciliar refund</summary>
       <div className="mt-3 space-y-3">
-        <p className="text-xs text-text-secondary">La conciliación reutiliza la operación persistida y no permite modificar jugador ni monto.</p>
-        <label className="block text-[10px] font-black uppercase tracking-wider text-text-muted" htmlFor={`refund-reason-${refundId}`}>Motivo operativo</label>
-        <textarea id={`refund-reason-${refundId}`} value={reason} onChange={(event) => setReason(event.currentTarget.value)} maxLength={500} className="min-h-20 w-full rounded-lg border border-white/10 bg-background p-2 text-sm text-text-primary outline-none focus:border-primary/60" />
-        <label className="flex items-start gap-2 text-xs text-text-secondary"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.currentTarget.checked)} className="mt-0.5" />Confirmo que debo conciliar este refund pendiente.</label>
-        <button type="button" disabled={!canSubmit || isPending} onClick={submit} className="rounded-lg bg-primary px-3 py-2 text-[10px] font-black uppercase tracking-wider text-text-on-primary disabled:cursor-not-allowed disabled:opacity-50">{isPending ? 'Conciliando...' : 'Confirmar conciliación'}</button>
-        {message && <p role="status" className="text-xs text-text-secondary">{message}</p>}
+        <p className="text-xs text-adm-fg-muted">La conciliación reutiliza la operación persistida y no permite modificar jugador ni monto.</p>
+        <label className="block text-xs font-medium text-adm-fg-subtle" htmlFor={`refund-reason-${refundId}`}>Motivo operativo</label>
+        <textarea id={`refund-reason-${refundId}`} value={reason} onChange={(event) => setReason(event.currentTarget.value)} maxLength={500} className={`${controlClasses} min-h-20 px-3 py-2`} />
+        <label className="flex items-start gap-2 text-xs text-adm-fg-muted"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.currentTarget.checked)} className="mt-0.5" />Confirmo que debo conciliar este refund pendiente.</label>
+        <button type="button" disabled={!canSubmit || isPending} onClick={submit} className={buttonClasses({ variant: 'primary' })}>{isPending ? 'Conciliando...' : 'Confirmar conciliación'}</button>
+        {message && <p role="status" className="text-xs text-adm-fg-muted">{message}</p>}
       </div>
     </details>
   )

@@ -188,7 +188,7 @@ export default function SpectatePage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
-        <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+        <Loader2 className="size-6 animate-spin text-adm-fg-muted" />
       </div>
     );
   }
@@ -196,9 +196,9 @@ export default function SpectatePage() {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-        <AlertTriangle className="w-12 h-12 text-red-400" />
-        <p className="text-red-400 font-bold">{error}</p>
-        <Link href="/admin/alerts" className="text-indigo-400 hover:underline text-sm">
+        <AlertTriangle className="size-6 text-adm-danger" />
+        <p className="text-sm font-medium text-adm-danger">{error}</p>
+        <Link href="/admin/alerts" className="text-[13px] font-medium text-adm-accent hover:underline">
           Volver a Alertas
         </Link>
       </div>
@@ -208,63 +208,63 @@ export default function SpectatePage() {
   const { players, phase, pot, piquePot, dealerId, lastAction } = gameState;
 
   return (
-    <div className="min-h-full space-y-8 animate-in fade-in duration-700">
+    <div className="space-y-6 pb-24">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-6 border-b border-white/5">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-6 border-b border-adm-line">
         <div>
-          <Link href="/admin/alerts" className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-300 text-xs font-bold uppercase tracking-widest mb-3 transition-colors">
+          <Link href="/admin/alerts" className="mb-3 inline-flex items-center gap-1 text-[13px] font-medium text-adm-accent hover:underline">
             <ArrowLeft className="w-3 h-3" />
             Alertas de Mesa
           </Link>
           <div className="flex items-center gap-3">
-            <Eye className="w-6 h-6 text-indigo-400" />
-            <h1 className="text-3xl font-black italic tracking-tighter bg-gradient-to-br from-white to-slate-500 bg-clip-text text-transparent">
+            <Eye className="size-5 text-adm-fg-muted" />
+            <h1 className="text-2xl font-semibold tracking-tight text-adm-fg">
               MODO ESPECTADOR
             </h1>
           </div>
-          <p className="text-slate-500 font-medium mt-1">
-            Mesa: <span className="text-slate-300 font-mono text-xs break-all">{roomId}</span>
+          <p className="mt-1 text-sm text-adm-fg-muted">
+            Mesa: <span className="break-all font-mono text-xs tabular-nums text-adm-fg">{roomId}</span>
           </p>
         </div>
 
         {/* Game Status */}
-        <div className="flex gap-3">
-          <div className="px-5 py-3 rounded-2xl bg-slate-900/50 border border-white/5">
-            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Fase</p>
-            <p className="text-lg font-black text-white">{phase}</p>
+        <div className="flex flex-wrap gap-3">
+          <div className="min-w-0 rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
+            <p className="text-xs font-medium text-adm-fg-muted">Fase</p>
+            <p className="mt-1 font-mono text-[15px] tabular-nums text-adm-fg">{phase}</p>
           </div>
-          <div className="px-5 py-3 rounded-2xl bg-slate-900/50 border border-white/5">
-            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Pozo</p>
-            <p className="text-lg font-black text-emerald-400">${pot + piquePot}</p>
+          <div className="min-w-0 rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
+            <p className="text-xs font-medium text-adm-fg-muted">Pozo</p>
+            <p className="mt-1 font-mono text-[15px] tabular-nums text-adm-fg">${pot + piquePot}</p>
           </div>
-          <div className="px-5 py-3 rounded-2xl bg-slate-900/50 border border-white/5">
-            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Jugadores</p>
-            <p className="text-lg font-black text-white">{players.filter(p => p.connected).length}</p>
+          <div className="min-w-0 rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
+            <p className="text-xs font-medium text-adm-fg-muted">Jugadores</p>
+            <p className="mt-1 font-mono text-[15px] tabular-nums text-adm-fg">{players.filter(p => p.connected).length}</p>
           </div>
         </div>
       </div>
 
       {/* Admin Blindness Notice */}
-      <div className="bg-amber-500/5 border border-amber-500/20 rounded-2xl p-4 flex items-center gap-3">
-        <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0" />
-        <p className="text-amber-200/70 text-sm">
-          <strong className="text-amber-400">Admin Blindness activo:</strong> No puedes ver las cartas de ningún jugador durante la partida activa.
+      <div className="flex items-start gap-3 rounded-xl border border-adm-line bg-adm-surface-2 px-4 py-3">
+        <AlertTriangle className="size-5 shrink-0 text-adm-fg-muted" />
+        <p className="text-sm text-adm-fg-muted">
+          <strong className="font-medium text-adm-fg">Admin Blindness activo:</strong> No puedes ver las cartas de ningún jugador durante la partida activa.
         </p>
       </div>
 
       {/* Last Action */}
       {lastAction && (
-        <div className="bg-indigo-500/5 border border-indigo-500/20 rounded-2xl p-4">
-          <p className="text-[10px] font-black text-indigo-400/60 uppercase tracking-widest mb-1">Última Acción</p>
-          <p className="text-white font-bold">{lastAction}</p>
+        <div className="rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
+          <p className="mb-1 text-xs font-medium text-adm-fg-muted">Última Acción</p>
+          <p className="font-medium text-adm-fg">{lastAction}</p>
         </div>
       )}
 
       {/* Players Grid */}
       <div>
         <div className="flex items-center gap-2 mb-4">
-          <Users className="w-5 h-5 text-slate-400" />
-          <h2 className="text-lg font-black text-white uppercase tracking-widest">Jugadores en Mesa</h2>
+          <Users className="size-4 text-adm-fg-muted" />
+          <h2 className="text-base font-semibold text-adm-fg">Jugadores en Mesa</h2>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -273,36 +273,36 @@ export default function SpectatePage() {
             return (
               <div
                 key={p.id}
-                className={`backdrop-blur-lg border rounded-2xl p-5 transition-all ${
+                className={`rounded-xl border p-4 transition-colors ${
                   p.connected
                     ? p.isFolded
-                      ? 'bg-slate-900/30 border-white/5 opacity-50'
-                      : 'bg-slate-900/50 border-white/10'
-                    : 'bg-red-900/10 border-red-500/10 opacity-40'
+                      ? 'border-adm-line bg-adm-surface-2 opacity-50'
+                      : 'border-adm-line bg-adm-surface'
+                    : 'border-adm-danger/30 bg-adm-danger/10 opacity-40'
                 }`}
               >
                 <div className="flex items-start justify-between mb-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${p.connected ? 'bg-emerald-400' : 'bg-red-400'}`} />
-                      <span className="text-white font-bold">{p.nickname}</span>
+                      <span className={`w-2 h-2 rounded-full ${p.connected ? 'bg-adm-success' : 'bg-adm-danger'}`} />
+                      <span className="font-medium text-adm-fg">{p.nickname}</span>
                       {isDealer && (
                         <ManoIcon size="xs" />
                       )}
                     </div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-slate-500">
-                      <span>Fichas: <span className="text-emerald-400 font-bold">${p.chips}</span></span>
-                      <span>Cartas: <span className="text-slate-300 font-bold">{p.cardCount}</span></span>
-                      {p.isFolded && <span className="text-red-400 font-bold">BOTADO</span>}
+                    <div className="flex items-center gap-3 mt-1 text-xs text-adm-fg-muted">
+                      <span>Fichas: <span className="font-mono tabular-nums text-adm-fg">${p.chips}</span></span>
+                      <span>Cartas: <span className="font-mono tabular-nums text-adm-fg">{p.cardCount}</span></span>
+                      {p.isFolded && <span className="text-sm font-medium text-adm-danger">BOTADO</span>}
                     </div>
                   </div>
                 </div>
 
                 {/* Moderation Buttons */}
-                <div className="flex gap-2 mt-3 pt-3 border-t border-white/5">
+                <div className="flex gap-2 mt-3 pt-3 border-t border-adm-line">
                   <button
                     onClick={() => handleMute(p.id)}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600/10 hover:bg-amber-600/20 border border-amber-500/15 text-amber-400 text-xs font-bold uppercase tracking-wider transition-all active:scale-95"
+                    className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-adm-line-strong bg-adm-surface px-2 text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover"
                      title={mutedPlayerIds.has(p.id) ? 'Reactivar voz' : 'Silenciar voz'}
                   >
                     <VolumeX className="w-3.5 h-3.5" />
@@ -310,7 +310,7 @@ export default function SpectatePage() {
                   </button>
                   <button
                     onClick={() => handleKick(p.id)}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-600/10 hover:bg-red-600/20 border border-red-500/15 text-red-400 text-xs font-bold uppercase tracking-wider transition-all active:scale-95"
+                    className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-adm-line-strong bg-adm-surface px-2 text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover hover:text-adm-danger"
                     title="Retirar de la mesa"
                   >
                     <UserX className="w-3.5 h-3.5" />
@@ -318,7 +318,7 @@ export default function SpectatePage() {
                   </button>
                   <button
                     onClick={() => handleBan(p.id)}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-900/20 hover:bg-red-900/40 border border-red-700/20 text-red-300 text-xs font-bold uppercase tracking-wider transition-all active:scale-95"
+                    className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-adm-line-strong bg-adm-surface px-2 text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover hover:text-adm-danger"
                     title="Aplicar sanción"
                   >
                     <Shield className="w-3.5 h-3.5" />
@@ -333,28 +333,28 @@ export default function SpectatePage() {
 
       {/* Sanction Modal */}
       {sanctionModal.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-white/10 rounded-3xl p-8 w-full max-w-md shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-6">
+          <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-adm-line-strong bg-adm-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-xl sm:max-w-md sm:rounded-xl sm:pb-5">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-3">
-                <Shield className="w-6 h-6 text-red-400" />
-                <h3 className="text-xl font-black text-white uppercase tracking-tight">Aplicar Sanción</h3>
+                <Shield className="size-5 text-adm-danger" />
+                <h3 className="text-base font-semibold text-adm-fg">Aplicar Sanción</h3>
               </div>
               <button
                 onClick={() => setSanctionModal(prev => ({ ...prev, open: false }))}
-                className="p-2 rounded-xl hover:bg-white/5 text-slate-400 hover:text-white transition-all"
+                className="rounded-[6px] p-2 text-adm-fg-muted transition-colors hover:bg-adm-hover hover:text-adm-fg"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-slate-400 text-sm mb-6">
-              Jugador: <span className="text-white font-bold">{sanctionModal.playerName}</span>
+            <p className="text-adm-fg-muted text-sm mb-6">
+              Jugador: <span className="font-medium text-adm-fg">{sanctionModal.playerName}</span>
             </p>
 
             {/* Sanction Type */}
             <div className="space-y-3 mb-5">
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Tipo de Sanción</label>
+              <label className="text-xs font-medium text-adm-fg-muted">Tipo de Sanción</label>
               <div className="space-y-2">
                 {[
                   { value: 'game_suspension' as const, label: 'Suspensión de Juego', desc: 'No puede unirse a mesas' },
@@ -364,14 +364,14 @@ export default function SpectatePage() {
                   <button
                     key={opt.value}
                     onClick={() => setSanctionType(opt.value)}
-                    className={`w-full text-left px-4 py-3 rounded-xl border transition-all ${
+                    className={`w-full rounded-[6px] border px-3 py-2.5 text-left transition-colors ${
                       sanctionType === opt.value
-                        ? 'bg-red-600/10 border-red-500/30 text-white'
-                        : 'bg-slate-900/50 border-white/5 text-slate-400 hover:border-white/10'
+                        ? 'border-adm-accent bg-adm-accent/10 text-adm-fg'
+                        : 'border-adm-line-strong bg-adm-surface text-adm-fg-muted hover:bg-adm-hover'
                     }`}
                   >
-                    <p className="font-bold text-sm">{opt.label}</p>
-                    <p className="text-xs text-slate-500">{opt.desc}</p>
+                    <p className="text-[13px] font-medium">{opt.label}</p>
+                    <p className="text-xs text-adm-fg-muted">{opt.desc}</p>
                   </button>
                 ))}
               </div>
@@ -381,22 +381,22 @@ export default function SpectatePage() {
             {sanctionType !== 'permanent_ban' && (
               <div className="flex gap-3 mb-5">
                 <div className="flex-1">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">Duración</label>
+                  <label className="text-xs font-medium text-adm-fg-muted mb-2 block">Duración</label>
                   <input
                     type="number"
                     min="1"
                     max="365"
                     value={sanctionDuration}
                     onChange={(e) => setSanctionDuration(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl bg-black/30 border border-white/10 text-white font-bold focus:outline-none focus:border-indigo-500/50"
+                    className="w-full rounded-[6px] border border-adm-line-strong bg-adm-surface px-3 text-sm text-adm-fg focus-visible:border-adm-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-adm-accent/25 h-10"
                   />
                 </div>
                 <div className="flex-1">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">Unidad</label>
+                  <label className="text-xs font-medium text-adm-fg-muted mb-2 block">Unidad</label>
                   <select
                     value={sanctionDurationUnit}
                     onChange={(e) => setSanctionDurationUnit(e.target.value as 'days' | 'months')}
-                    className="w-full px-4 py-2.5 rounded-xl bg-black/30 border border-white/10 text-white font-bold focus:outline-none focus:border-indigo-500/50"
+                    className="w-full rounded-[6px] border border-adm-line-strong bg-adm-surface px-3 text-sm text-adm-fg focus-visible:border-adm-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-adm-accent/25 h-10"
                   >
                     <option value="days">Días</option>
                     <option value="months">Meses</option>
@@ -407,39 +407,39 @@ export default function SpectatePage() {
 
             {/* Reason */}
             <div className="mb-6">
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">Motivo</label>
+              <label className="text-xs font-medium text-adm-fg-muted mb-2 block">Motivo</label>
               <textarea
                 value={sanctionReason}
                 onChange={(e) => setSanctionReason(e.target.value)}
                 placeholder="Describe el motivo de la sanción..."
                 rows={3}
-                className="w-full px-4 py-3 rounded-xl bg-black/30 border border-white/10 text-white placeholder:text-slate-600 focus:outline-none focus:border-indigo-500/50 text-sm resize-none"
+                className="w-full rounded-[6px] border border-adm-line-strong bg-adm-surface px-3 text-sm text-adm-fg focus-visible:border-adm-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-adm-accent/25 resize-none py-2 placeholder:text-adm-fg-subtle"
               />
             </div>
 
             {/* Result message */}
             {sanctionResult && (
-              <div className={`mb-4 px-4 py-3 rounded-xl text-sm font-bold ${
+              <div className={`mb-4 rounded-[6px] px-3 py-2.5 text-sm font-medium ${
                 sanctionResult.type === 'success'
-                  ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
-                  : 'bg-red-500/10 border border-red-500/20 text-red-400'
+                  ? 'border border-adm-success/30 bg-adm-success/10 text-adm-success'
+                  : 'border border-adm-danger/30 bg-adm-danger/10 text-adm-danger'
               }`}>
                 {sanctionResult.msg}
               </div>
             )}
 
             {/* Actions */}
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <button
                 onClick={() => setSanctionModal(prev => ({ ...prev, open: false }))}
-                className="flex-1 px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/5 text-slate-300 font-bold text-sm uppercase tracking-widest transition-all"
+                className="h-10 flex-1 rounded-[6px] border border-adm-line-strong bg-adm-surface text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover"
               >
                 Cancelar
               </button>
               <button
                 onClick={handleSanctionSubmit}
                 disabled={sanctionSubmitting || !sanctionReason.trim()}
-                className="flex-1 px-4 py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm uppercase tracking-widest transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                className="h-10 flex-1 rounded-[6px] bg-adm-danger text-[13px] font-medium text-white transition-colors hover:bg-adm-danger/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {sanctionSubmitting ? 'Aplicando...' : 'Aplicar Sanción'}
               </button>
@@ -449,7 +449,7 @@ export default function SpectatePage() {
       )}
 
       {/* Admin Voice Chat - 2-way audio with the table */}
-      <div className="fixed bottom-6 right-6 z-50">
+      <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-4 z-40 lg:bottom-6 lg:right-6">
         <VoiceChat
           roomName={roomId}
           username="Soporte"

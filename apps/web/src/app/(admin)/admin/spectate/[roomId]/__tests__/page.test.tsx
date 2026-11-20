@@ -147,8 +147,8 @@ describe('SpectatePage', () => {
     emitState()
 
     // Beto is disconnected (connected: false, isFolded: true)
-    const betoCard = screen.getByText('Beto').closest('div[class*="backdrop-blur"]')
-    expect(betoCard).toHaveClass('bg-red-900/10')
+    const betoCard = screen.getByText('Beto').closest('.rounded-xl')
+    expect(betoCard).toHaveClass('bg-adm-danger/10', 'border-adm-danger/30')
     expect(betoCard).toHaveClass('opacity-40')
   })
 

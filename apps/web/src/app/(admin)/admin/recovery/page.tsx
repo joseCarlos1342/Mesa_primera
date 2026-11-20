@@ -46,10 +46,10 @@ export default async function AdminRecoveryPage(props: {
   } catch {
     return (
       <div className="flex min-h-full items-center justify-center">
-        <section className="max-w-lg rounded-2xl border border-danger/25 bg-danger/10 p-10 text-center">
-          <AlertTriangle className="mx-auto mb-3 size-10 text-danger" />
-          <h1 className="text-lg font-bold text-text-primary">No se pudo cargar el historial</h1>
-          <p className="mt-2 text-sm text-text-secondary">Vuelve a intentarlo en unos minutos.</p>
+        <section className="rounded-xl border border-adm-line bg-adm-surface px-6 py-12 text-center">
+          <AlertTriangle className="mx-auto mb-3 size-10 text-adm-danger" />
+          <h1 className="text-base font-semibold text-adm-fg">No se pudo cargar el historial</h1>
+          <p className="mt-1 text-[13px] text-adm-fg-muted">Vuelve a intentarlo en unos minutos.</p>
         </section>
       </div>
     )
