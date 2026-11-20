@@ -89,6 +89,14 @@ describe('TablePots', () => {
     expect(bottom.querySelector('img')).toHaveAttribute('src', '/cards/07-oros.webp?v=4')
   })
 
+  it('conserva la proporción de la carta del fondo en la repetición', () => {
+    render(<TablePots pot={0} piquePot={0} bottomCard="7-O" compact />)
+    const bottom = screen.getByTestId('bottom-card')
+    expect(bottom).toHaveClass('aspect-[416/638]', 'w-8')
+    expect(bottom.querySelector('img')).toHaveClass('object-contain')
+    expect(bottom.querySelector('img')).toHaveAttribute('alt', 'Carta del fondo: 7 de oros')
+  })
+
   it('usa el className por defecto y permite sobreescribirlo', () => {
     const { rerender } = render(<TablePots pot={0} piquePot={0} />)
     expect(screen.getByTestId('center-cluster')).toHaveClass('mb-12')

@@ -273,7 +273,8 @@ describe('player replay pages', () => {
 
     expect(await screen.findByRole('heading', { name: 'Resumen' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Manos finales' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Línea de tiempo' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Línea de tiempo' })).toBeInTheDocument()
+    expect(screen.getByText('No hay jugadas registradas para esta partida.')).toBeInTheDocument()
   })
 
   it('el visor traduce el descarte del timeline sin exponer cartas ajenas', async () => {

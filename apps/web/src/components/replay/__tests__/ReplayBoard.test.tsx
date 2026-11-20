@@ -83,6 +83,15 @@ describe('ReplayBoard', () => {
     expect(screen.getByText('Bob')).toBeInTheDocument();
   });
 
+  it('conserva el nombre completo accesible y como título aunque se abrevie visualmente', () => {
+    const frame = makeFrame();
+    frame.players[0].nickname = 'Un nombre de jugador muy largo';
+    render(<ReplayBoard frame={frame} />);
+    const seat = screen.getByTestId('replay-player-p1');
+    expect(seat).toHaveTextContent('Un nombre de jugador muy largo');
+    expect(seat.querySelector('[data-seat-zone="avatar"]')).toHaveAttribute('title', 'Un nombre de jugador muy largo');
+  });
+
   it('muestra el bote principal y el bote de pique formateados', () => {
     render(<ReplayBoard frame={makeFrame()} />);
     expect(screen.getByTestId('replay-pot-main')).toHaveTextContent('5.000');
@@ -400,6 +409,52 @@ describe('ReplayBoard', () => {
       return { ...base, players };
     }
 
+    it('adapta siete asientos sin imponer ancho mínimo ni escalar las manos', () => {
+      render(<ReplayBoard frame={build7PlayerFrame()} />);
+      expect(screen.getByTestId('replay-board')).not.toHaveClass('min-w-[1100px]');
+      expect(screen.getByTestId('replay-player-p1-cards')).not.toHaveClass('scale-60');
+      expect(screen.getByTestId('replay-player-p1-cards')).toHaveClass('flex-nowrap');
+      expect(screen.getByTestId('replay-player-p1-cards').querySelector('[data-card-hidden] > div')).toHaveClass('w-full!');
+    });
+
+    it.each([
+      [3, ['p1', 'p2'], ['p3']],
+      [4, ['p1', 'p2'], ['p4', 'p3']],
+      [5, ['p1', 'p2', 'p3'], ['p5', 'p4']],
+      [6, ['p1', 'p2', 'p3'], ['p6', 'p5', 'p4']],
+      [7, ['p1', 'p2', 'p3', 'p4'], ['p7', 'p6', 'p5']],
+    ])('distribuye %i jugadores en orden circular alrededor del centro', (count, top, bottom) => {
+      const base = build7PlayerFrame();
+      render(<ReplayBoard frame={{ ...base, players: base.players.slice(0, count) }} />);
+      const ids = (zone: string) => Array.from(screen.getByTestId(zone).children, el => el.id.replace('replay-seat-', ''));
+      expect(ids('replay-seats-top')).toEqual(top);
+      expect(ids('replay-seats-bottom')).toEqual(bottom);
+    });
+
+    it.each([3, 4, 5, 6, 7])('muestra cartas identificables para %i jugadores en showdown', (count) => {
+      const base = build7PlayerFrame();
+      const players = base.players.slice(0, count).map(player => ({ ...player, privateCards: ['1-O', '2-C', '3-E', '4-B'] }));
+      render(<ReplayBoard frame={{ ...base, phase: 'SHOWDOWN', players }} />);
+      expect(screen.getAllByText('1 O')).toHaveLength(count);
+      expect(screen.getAllByText('2 C')).toHaveLength(count);
+      expect(screen.getAllByText('3 E')).toHaveLength(count);
+      expect(screen.getAllByText('4 B')).toHaveLength(count);
+    });
+
+    it('mantiene las etiquetas históricas de dos dígitos dentro del ancho de cada carta', () => {
+      const base = build7PlayerFrame();
+      const players = base.players.map(player => ({ ...player, privateCards: ['12-O', '1-C', '7-E', '11-B'] }));
+      render(<ReplayBoard frame={{ ...base, phase: 'SHOWDOWN', players }} />);
+      expect(screen.getAllByText('12 O')[0]).toHaveClass('w-full', 'break-words');
+      expect(screen.getAllByText('11 B')[0]).toHaveClass('w-full', 'break-words');
+    });
+
+    it.each(['BARAJANDO', 'PIQUE', 'DESCARTE', 'APUESTA_4_CARTAS', 'SHOWDOWN', 'END'])('en %s no inventa valores para cartas ocultas', (phase) => {
+      render(<ReplayBoard frame={{ ...build7PlayerFrame(), phase }} />);
+      expect(screen.queryByText('1 O')).not.toBeInTheDocument();
+      expect(document.querySelectorAll('[data-card-hidden="true"]')).toHaveLength(28);
+    });
+
     it('cada asiento tiene un ancla de avatar y un ancla de cartas separadas', () => {
       render(<ReplayBoard frame={build7PlayerFrame()} />);
       for (let i = 1; i <= 7; i++) {
@@ -409,12 +464,41 @@ describe('ReplayBoard', () => {
       }
     });
 
-    it('el clúster central queda anclado hacia la zona inferior mediante margen inferior', () => {
+    it('ubica los pozos en la franja superior separados del mazo', () => {
       render(<ReplayBoard frame={build7PlayerFrame()} />);
-      const center = screen.getByTestId('replay-center-cluster');
-      // `ReplayBoard` pasa className con margen inferior para empujar el bloque
-      // hacia abajo y dejar sitio a los asientos superiores.
-      expect(center.className).toMatch(/\bmb-\[/);
+      const header = screen.getByTestId('replay-table-header');
+      expect(header).toContainElement(screen.getByTestId('replay-pot-main'));
+      expect(header).toContainElement(screen.getByTestId('replay-pot-pique'));
+      expect(header).not.toContainElement(screen.getByTestId('deck-card'));
+      expect(header.parentElement).not.toBe(screen.getByTestId('table-wood-base').parentElement);
+      expect(screen.getByTestId('bottom-card')).toBeInTheDocument();
+    });
+
+    it('mantiene la cabecera accesible al desplazar una mesa en pantalla completa', () => {
+      render(<ReplayBoard frame={build7PlayerFrame()} fullscreenHeaderControls={<button>Controles</button>} />);
+      expect(screen.getByTestId('replay-table-header')).toHaveClass('sticky', 'top-0');
+    });
+
+    it('reduce la tipografía del pozo compacto para importes largos', () => {
+      render(<ReplayBoard frame={{ ...build7PlayerFrame(), pot: 123456789000 }} />);
+      expect(screen.getByTestId('replay-pot-main')).toHaveTextContent('1.234.567.890');
+    });
+
+    it('mantiene los importes de los pozos sin partir en horizontal compacto', () => {
+      render(<ReplayBoard frame={build7PlayerFrame()} fullscreenHeaderControls={<button>Controles</button>} />);
+      expect(screen.getByTestId('replay-table-header')).toHaveClass('flex-wrap');
+      for (const id of ['replay-pot-main', 'replay-pot-pique']) {
+        expect(screen.getByTestId(id)).toHaveClass('shrink-0');
+        expect(screen.getByTestId(id).lastElementChild).toHaveClass('[@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:whitespace-nowrap');
+      }
+    });
+
+    it('no reserva ancho para Mano en el asiento compacto', () => {
+      render(<ReplayBoard frame={build7PlayerFrame()} />);
+      const avatar = screen.getByTestId('replay-player-p1').querySelector('[data-seat-zone="avatar"]');
+      expect(avatar).toHaveClass('[@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:[&_.group>div:nth-child(2)]:absolute');
+      expect(avatar).toHaveClass('[@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:[&_.group>div:nth-child(2)>div]:px-[2px]!');
+      expect(avatar?.className).not.toContain('max-w-[calc(100%_-_52px)]');
     });
   });
 });

@@ -192,92 +192,40 @@ describe('ReplayController', () => {
     expect(screen.getByText('Sin mesa para reproducir')).toBeInTheDocument();
   });
 
-  it('entra en modo inmersivo con controles flotantes cuando el teléfono está horizontal y bajo', () => {
-    const originalMm = window.matchMedia;
-    const listeners = new Set<() => void>();
-    // El teléfono horizontal y de poca altura coincide con la media query de
-    // modo inmersivo; los demás matchMedia (p. ej. max-width móvil) no.
-    (window as any).matchMedia = jest.fn().mockImplementation((q: string) => ({
-      matches: q.includes('max-height'),
-      media: q,
-      addEventListener: (_: string, cb: () => void) => listeners.add(cb),
-      removeEventListener: (_: string, cb: () => void) => listeners.delete(cb),
-      addListener: () => {},
-      removeListener: () => {},
-      onchange: null,
-      dispatchEvent: () => false,
-    }));
-
+  it('mantiene los controles normales en horizontal sin entrar en modo inmersivo', () => {
+    const original = window.matchMedia;
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn() });
     try {
-      render(<ReplayController frames={FRAMES} intervalMs={1000} />);
-      // Sin fullscreen, pero el modo horizontal corto ya activa la vista inmersiva.
-      expect(screen.getByTestId('replay-fullscreen-target')).toHaveAttribute('data-immersive', 'true');
-      expect(screen.getByTestId('replay-floating-controls')).toBeInTheDocument();
-      // La barra regular no se muestra en modo inmersivo.
-      expect(screen.queryByTestId('replay-progress')).not.toBeInTheDocument();
-    } finally {
-      (window as any).matchMedia = originalMm;
-    }
-  });
-
-  it('el botón de salir del modo inmersivo usa history.back cuando no hay fullscreen', () => {
-    const originalMm = window.matchMedia;
-    const backSpy = jest.spyOn(window.history, 'back').mockImplementation(() => {});
-    (window as any).matchMedia = jest.fn().mockImplementation((q: string) => ({
-      matches: q.includes('max-height'),
-      media: q,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      onchange: null,
-      dispatchEvent: () => false,
-    }));
-
-    try {
-      render(<ReplayController frames={FRAMES} intervalMs={1000} />);
-      const exit = screen.getByTestId('replay-floating-exit');
-      // Sin fullscreen activo, el botón etiqueta "Volver" y navega hacia atrás.
-      expect(exit).toHaveAccessibleName('Volver');
-      fireEvent.click(exit);
-      expect(backSpy).toHaveBeenCalled();
-    } finally {
-      backSpy.mockRestore();
-      (window as any).matchMedia = originalMm;
-    }
-  });
-
-  it('reacciona al cambio de la media query horizontal para entrar y salir del modo inmersivo', () => {
-    const originalMm = window.matchMedia;
-    let changeHandler: (() => void) | undefined;
-    let matches = false;
-    (window as any).matchMedia = jest.fn().mockImplementation((q: string) => ({
-      get matches() {
-        return q.includes('max-height') ? matches : false;
-      },
-      media: q,
-      addEventListener: (type: string, cb: () => void) => {
-        if (type === 'change' && q.includes('max-height')) changeHandler = cb;
-      },
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      onchange: null,
-      dispatchEvent: () => false,
-    }));
-
-    try {
-      render(<ReplayController frames={FRAMES} intervalMs={1000} />);
+      render(<ReplayController frames={FRAMES} />);
       expect(screen.getByTestId('replay-fullscreen-target')).toHaveAttribute('data-immersive', 'false');
+      expect(screen.getByTestId('replay-progress')).toBeInTheDocument();
+      expect(screen.queryByTestId('replay-floating-controls')).not.toBeInTheDocument();
+    } finally { window.matchMedia = original; }
+  });
 
-      act(() => {
-        matches = true;
-        changeHandler?.();
-      });
-      expect(screen.getByTestId('replay-fullscreen-target')).toHaveAttribute('data-immersive', 'true');
-    } finally {
-      (window as any).matchMedia = originalMm;
-    }
+  it('permite que los controles se ajusten en pantallas bajas y estrechas', () => {
+    render(<ReplayController frames={FRAMES} />);
+    const progress = screen.getByTestId('replay-progress');
+    expect(progress.parentElement).toHaveClass('[@media(max-height:500px)]:flex-wrap');
+    expect(screen.getByRole('group', { name: 'Velocidad' }).parentElement).toHaveClass('flex-wrap');
+    expect(screen.getByTestId('replay-play').parentElement).toHaveClass('flex-wrap');
+    expect(screen.getByTestId('replay-play')).toHaveClass('shrink-0');
+  });
+
+  it('no intercepta las teclas de controles interactivos', () => {
+    render(<ReplayController frames={FRAMES} />);
+    fireEvent.keyDown(screen.getByTestId('replay-progress'), { key: 'ArrowRight' });
+    expect(screen.getByTestId('replay-counter')).toHaveTextContent('1 / 4');
+  });
+
+  it('ofrece una mesa sin desplazamiento horizontal y conserva los controles', () => {
+    render(<ReplayController frames={FRAMES} />);
+    const viewport = screen.getByRole('region', { name: 'Mesa de la repetición' });
+    expect(viewport).toHaveAttribute('tabindex', '0');
+    expect(viewport).toHaveClass('overflow-x-hidden');
+    expect(screen.queryByText(/desliza la mesa horizontalmente/i)).not.toBeInTheDocument();
+    fireEvent.keyDown(viewport, { key: 'ArrowRight' });
+    expect(screen.getByTestId('replay-counter')).toHaveTextContent('1 / 4');
   });
 
   it('no filtra cartas privadas de frames futuros al frame inicial', () => {
@@ -314,54 +262,20 @@ describe('ReplayController', () => {
     expect(document.querySelectorAll('[data-card-hidden="false"]').length).toBe(0);
   });
 
-  it('en móvil, pulsar play solicita fullscreen y muestra controles flotantes', async () => {
-    const requestFullscreen = jest.fn().mockResolvedValue(undefined);
-    // El fullscreen NO debe pedirse sobre documentElement (toda la app),
-    // sino sobre el contenedor de la mesa. Mockeamos el prototipo de
-    // HTMLDivElement para capturar la llamada del target específico.
-    const originalProtoRfs = (HTMLElement.prototype as any).requestFullscreen;
-    (HTMLElement.prototype as any).requestFullscreen = requestFullscreen;
+  it('en móvil reproducir no solicita fullscreen; el botón explícito sí', async () => {
+    const original = HTMLElement.prototype.requestFullscreen;
     const originalMm = window.matchMedia;
-    (window as any).matchMedia = jest.fn().mockImplementation((q: string) => ({
-      matches: q.includes('max-width'),
-      media: q,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      onchange: null,
-      dispatchEvent: () => false,
-    }));
-
+    const request = jest.fn().mockResolvedValue(undefined);
+    HTMLElement.prototype.requestFullscreen = request;
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn() });
     try {
-      render(<ReplayController frames={FRAMES} intervalMs={1000} />);
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('replay-play'));
-      });
-      expect(requestFullscreen).toHaveBeenCalled();
-      // El primer argumento `this` (target) debe ser el wrapper, no el HTML root.
-      const callTarget = requestFullscreen.mock.instances[0] as HTMLElement;
-      expect(callTarget).not.toBe(document.documentElement);
-      expect(callTarget?.getAttribute('data-testid')).toBe('replay-fullscreen-target');
-
-      // Simula entrada en fullscreen para que aparezcan controles flotantes
-      Object.defineProperty(document, 'fullscreenElement', {
-        configurable: true,
-        get: () => callTarget,
-      });
-      await act(async () => {
-        document.dispatchEvent(new Event('fullscreenchange'));
-      });
-      expect(screen.getByTestId('replay-floating-controls')).toBeInTheDocument();
-      expect(screen.getByTestId('replay-floating-exit')).toBeInTheDocument();
-    } finally {
-      (HTMLElement.prototype as any).requestFullscreen = originalProtoRfs;
-      (window as any).matchMedia = originalMm;
-      Object.defineProperty(document, 'fullscreenElement', {
-        configurable: true,
-        get: () => null,
-      });
-    }
+      render(<ReplayController frames={FRAMES} />);
+      fireEvent.click(screen.getByTestId('replay-play'));
+      expect(request).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(screen.getByTestId('replay-fullscreen')); });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.instances[0]).toBe(screen.getByTestId('replay-fullscreen-target'));
+    } finally { HTMLElement.prototype.requestFullscreen = original; window.matchMedia = originalMm; }
   });
 
   it('controles flotantes navegan, pausan y salen de fullscreen', async () => {
@@ -386,7 +300,7 @@ describe('ReplayController', () => {
     try {
       render(<ReplayController frames={FRAMES} initialIndex={1} intervalMs={1000} />);
       await act(async () => {
-        fireEvent.click(screen.getByTestId('replay-play'));
+        fireEvent.click(screen.getByTestId('replay-fullscreen'));
       });
       const callTarget = requestFullscreen.mock.instances[0] as HTMLElement;
       Object.defineProperty(document, 'fullscreenElement', {
@@ -397,6 +311,19 @@ describe('ReplayController', () => {
         document.dispatchEvent(new Event('fullscreenchange'));
       });
 
+      expect(screen.getByRole('region', { name: 'Mesa de la repetición' })).toHaveClass('overflow-y-auto');
+      expect(screen.getByRole('region', { name: 'Mesa de la repetición' })).toHaveClass('overflow-x-auto');
+      expect(screen.getByTestId('replay-board')).toHaveClass('min-h-full!');
+      expect(screen.getByTestId('replay-board')).not.toHaveClass('h-full');
+      expect(screen.getByTestId('replay-table-header')).toContainElement(screen.getByTestId('replay-header-controls'));
+      expect(screen.getByTestId('replay-header-controls')).toHaveClass('hidden');
+      expect(screen.getByTestId('replay-floating-controls')).toHaveClass('flex');
+
+      fireEvent.click(screen.getByTestId('replay-header-next'));
+      expect(screen.getByTestId('replay-phase')).toHaveTextContent(/apuesta/i);
+      fireEvent.click(screen.getByTestId('replay-header-prev'));
+      expect(screen.getByTestId('replay-phase')).toHaveTextContent(/descarte/i);
+
       fireEvent.click(screen.getByTestId('replay-floating-next'));
       expect(screen.getByTestId('replay-phase')).toHaveTextContent(/apuesta/i);
 
@@ -404,7 +331,7 @@ describe('ReplayController', () => {
       expect(screen.getByTestId('replay-phase')).toHaveTextContent(/descarte/i);
 
       fireEvent.click(screen.getByTestId('replay-floating-play'));
-      expect(screen.getByTestId('replay-floating-play')).toHaveAccessibleName('Reproducir');
+      expect(screen.getByTestId('replay-floating-play')).toHaveAccessibleName('Pausar');
 
       await act(async () => {
         fireEvent.click(screen.getByTestId('replay-floating-exit'));

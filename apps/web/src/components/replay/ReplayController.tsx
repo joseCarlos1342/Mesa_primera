@@ -41,43 +41,10 @@ export function ReplayController({
   // nunca toda la app. El hook recibe este ref para apuntar a este nodo.
   const fullscreenTargetRef = useRef<HTMLDivElement | null>(null);
 
-  // Fullscreen móvil: al pulsar play en pantallas estrechas (≤1024px) intentamos
-  // entrar en fullscreen para ocultar las barras del navegador. Salir devuelve
-  // a la vista normal del replay sin navegar a otra ruta.
+  // La pantalla completa solo se activa por petición explícita.
   const { isFullscreen, toggle: toggleFullscreen } = useFullscreen(fullscreenTargetRef);
-
-  // Teléfono en horizontal (poca altura): la mesa ocupa toda la pantalla con
-  // controles flotantes, igual que en pantalla completa, para que se vea entera.
-  const [shortLandscape, setShortLandscape] = useState(false);
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const query = window.matchMedia('(max-height: 500px) and (orientation: landscape)');
-    const update = () => setShortLandscape(query.matches);
-    update();
-    query.addEventListener?.('change', update);
-    return () => query.removeEventListener?.('change', update);
-  }, []);
-  const immersive = isFullscreen || shortLandscape;
-  const isMobileViewport = useCallback(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.matchMedia('(max-width: 1024px)').matches;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  const handlePlayToggle = useCallback(() => {
-    setPlaying(p => {
-      const next = !p;
-      // Solo intentamos fullscreen al ENTRAR en play, en móvil, y si no estamos
-      // ya en fullscreen. Es best-effort: el navegador puede negarlo.
-      if (next && isMobileViewport() && !isFullscreen) {
-        void toggleFullscreen();
-      }
-      return next;
-    });
-  }, [isFullscreen, isMobileViewport, toggleFullscreen]);
+  const immersive = isFullscreen;
+  const handlePlayToggle = useCallback(() => setPlaying(p => !p), []);
 
   /**
    * Memoria progresiva: para cada índice de frame, calcula las últimas cartas
@@ -134,6 +101,7 @@ export function ReplayController({
   // Navegación por teclado
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && e.target.closest('input, button, select, textarea, a, [contenteditable="true"], [data-replay-viewport]')) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         goNext();
@@ -164,6 +132,22 @@ export function ReplayController({
   }
 
   const frame = frames[index];
+  const fullscreenControls = (location: 'header' | 'floating') => (
+    <>
+      <button type="button" data-testid={`replay-${location}-prev`} onClick={goPrev} disabled={index === 0} aria-label="Paso anterior" className={`${secondaryControl} [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:h-[44px] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:w-[44px]`}>
+        <SkipBack className="h-5 w-5" aria-hidden="true" />
+      </button>
+      <button type="button" data-testid={`replay-${location}-play`} onClick={handlePlayToggle} aria-label={playing ? 'Pausar' : 'Reproducir'} className={`${primaryControl} [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:h-[44px] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:w-[44px]`}>
+        {playing ? <Pause className="h-5 w-5" aria-hidden="true" /> : <Play className="h-5 w-5" aria-hidden="true" />}
+      </button>
+      <button type="button" data-testid={`replay-${location}-next`} onClick={goNext} disabled={index >= total - 1} aria-label="Paso siguiente" className={`${secondaryControl} [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:h-[44px] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:w-[44px]`}>
+        <SkipForward className="h-5 w-5" aria-hidden="true" />
+      </button>
+      <button type="button" data-testid={`replay-${location}-exit`} onClick={() => { void toggleFullscreen(); }} aria-label="Salir de pantalla completa" className={`${secondaryControl} [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:h-[44px] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:w-[44px]`}>
+        <Minimize2 className="h-5 w-5" aria-hidden="true" />
+      </button>
+    </>
+  );
 
   return (
     <div
@@ -187,12 +171,23 @@ export function ReplayController({
             : 'relative'
         }
       >
-        <div className={immersive ? 'flex-1 min-h-0' : ''}>
+        <div
+          role="region"
+          aria-label="Mesa de la repetición"
+          data-replay-viewport
+          tabIndex={0}
+          className={`overflow-y-auto rounded-xl focus-visible:outline-2 focus-visible:outline-brand-gold-light ${immersive ? 'flex-1 min-h-0 overflow-x-auto' : 'overflow-x-hidden [@media(max-height:500px)]:max-h-[max(200px,calc(100dvh_-_120px))]'}`}
+        >
           <ReplayBoard
             frame={frame}
             cardFallbackByPlayerId={progressiveFallback.byPlayerId[index]}
             cardFallbackByUserId={progressiveFallback.byUserId[index]}
-            className={immersive ? 'h-full! min-h-0! rounded-none! border-0!' : ''}
+            fullscreenHeaderControls={immersive ? (
+              <div data-testid="replay-header-controls" className="hidden items-center gap-1 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:flex">
+                {fullscreenControls('header')}
+              </div>
+            ) : undefined}
+            className={immersive ? 'min-h-full! rounded-none!' : ''}
           />
         </div>
 
@@ -202,53 +197,16 @@ export function ReplayController({
         {immersive && (
           <div
             data-testid="replay-floating-controls"
-            className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[1001] flex items-center gap-2 rounded-xl border border-[#8b6b2e] bg-[#120806]/95 px-3 py-2 shadow-[0_16px_36px_-12px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(240,170,105,0.28)]"
+            className="z-[1001] flex shrink-0 items-center justify-center gap-2 border-t border-[#8b6b2e] bg-[#120806] px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] [@media(max-height:400px)]:pt-0 [@media(max-height:400px)]:pb-[env(safe-area-inset-bottom)] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:hidden"
           >
-            <button
-              type="button"
-              data-testid="replay-floating-prev"
-              onClick={goPrev}
-              disabled={index === 0}
-              aria-label="Paso anterior"
-              className={secondaryControl}
-            >
-              <SkipBack className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              data-testid="replay-floating-play"
-              onClick={() => setPlaying(p => !p)}
-              aria-label={playing ? 'Pausar' : 'Reproducir'}
-              className={primaryControl}
-            >
-              {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
-            </button>
-            <button
-              type="button"
-              data-testid="replay-floating-next"
-              onClick={goNext}
-              disabled={index >= total - 1}
-              aria-label="Paso siguiente"
-              className={secondaryControl}
-            >
-              <SkipForward className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              data-testid="replay-floating-exit"
-              onClick={() => { if (isFullscreen) void toggleFullscreen(); else window.history.back(); }}
-              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Volver'}
-              className={secondaryControl}
-            >
-              <Minimize2 className="h-5 w-5" aria-hidden="true" />
-            </button>
+            {fullscreenControls('floating')}
           </div>
         )}
       </div>
 
       {/* Barra de progreso y controles regulares: solo fuera de fullscreen. */}
       {!immersive && (
-        <div className="rounded-xl border border-[#8b6b2e]/60 bg-[#120806] p-3 shadow-[inset_0_1px_0_rgba(240,170,105,0.2)] sm:p-4 [@media(max-height:500px)]:flex [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-3 [@media(max-height:500px)]:py-2">
+        <div className="rounded-xl border border-[#8b6b2e]/60 bg-[#120806] p-3 shadow-[inset_0_1px_0_rgba(240,170,105,0.2)] sm:p-4 [@media(max-height:500px)]:flex [@media(max-height:500px)]:flex-wrap [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-3 [@media(max-height:500px)]:py-2">
           <label htmlFor="replay-scrub" className="sr-only">
             Momento de la partida
           </label>
@@ -267,8 +225,8 @@ export function ReplayController({
             className="h-11 w-full cursor-pointer accent-[#e2b044]"
           />
 
-          <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between [@media(max-height:500px)]:mt-0 [@media(max-height:500px)]:shrink-0">
-            <div className="flex items-center justify-center gap-2 sm:justify-start">
+          <div className="mt-2 flex w-full min-w-0 flex-col flex-wrap gap-3 sm:flex-row sm:items-center sm:justify-between [@media(max-height:500px)]:mt-0">
+            <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
               <button
                 type="button"
                 data-testid="replay-prev"
@@ -336,6 +294,6 @@ export function ReplayController({
 }
 
 const primaryControl =
-  'inline-flex h-12 w-12 items-center justify-center rounded-lg bg-brand-gold text-[#0a0a0a] transition-colors hover:bg-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light';
+  'inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-brand-gold text-[#0a0a0a] transition-colors hover:bg-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light';
 const secondaryControl =
-  'inline-flex h-12 w-12 items-center justify-center rounded-lg border border-[#8b6b2e]/80 text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:pointer-events-none disabled:opacity-35';
+  'inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#8b6b2e]/80 text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:pointer-events-none disabled:opacity-35';

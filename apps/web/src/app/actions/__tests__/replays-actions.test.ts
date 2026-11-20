@@ -161,7 +161,7 @@ describe('replay actions', () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
-  it('hidrata frames del game-server saneando cartas privadas para el jugador', async () => {
+  it('hidrata las cartas de todos desde el game-server para un participante autorizado', async () => {
     const baseReplay = replayRow({ version: 1, frames: [{ source: 'supabase' }] })
     const rpc = jest.fn().mockResolvedValue({ data: [baseReplay], error: null })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
@@ -192,7 +192,7 @@ describe('replay actions', () => {
 
     expect(detail).toMatchObject({ id: 'row-1', version: 2 })
     expect(frame.players[0].privateCards).toEqual(['1O'])
-    expect(frame.players[1]).not.toHaveProperty('privateCards')
+    expect(frame.players[1].privateCards).toEqual(['7E'])
     expect(frame.players[1].revealedCards).toEqual(['3B'])
     expect(frame.hint).not.toHaveProperty('cards')
     expect(global.fetch).toHaveBeenCalledWith('https://game.example.test/api/replays/game-1', {
@@ -243,6 +243,7 @@ describe('replay actions', () => {
 
     await expect(getPlayerReplayDetail('game-1')).resolves.toBeNull()
     await expect(getPlayerReplayDetail('game-2')).resolves.toBeNull()
+    expect(createAdminClient).not.toHaveBeenCalled()
     expect(global.fetch).not.toHaveBeenCalled()
     expect(errorSpy).toHaveBeenCalledTimes(2)
     errorSpy.mockRestore()
@@ -270,7 +271,7 @@ describe('replay actions', () => {
   })
 
   describe('fetchStoredReplayFrames (game_replay_frames vía createAdminClient)', () => {
-    it('getPlayerReplayDetail usa los frames guardados y sanea las cartas privadas ajenas', async () => {
+    it('getPlayerReplayDetail muestra las manos registradas en los frames guardados', async () => {
       const baseReplay = replayRow({ version: 1, frames: [{ source: 'supabase' }] })
       ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
         rpc: jest.fn().mockResolvedValue({ data: [baseReplay], error: null }),
@@ -302,9 +303,9 @@ describe('replay actions', () => {
       expect(admin.select).toHaveBeenCalledWith('version, frames')
       expect(admin.eq).toHaveBeenCalledWith('game_id', 'game-1')
       expect(detail).toMatchObject({ id: 'row-1', version: 2 })
-      // Cartas propias conservadas; ajenas eliminadas; pistas de cartas saneadas.
+      // Cartas conservadas por frame; pistas de cartas saneadas.
       expect(frame.players[0].privateCards).toEqual(['1O'])
-      expect(frame.players[1]).not.toHaveProperty('privateCards')
+      expect(frame.players[1].privateCards).toEqual(['7E'])
       expect(frame.players[1].revealedCards).toEqual(['3B'])
       expect(frame.hint).not.toHaveProperty('cards')
       // No se llamó al game server porque ya había frames guardados.
@@ -357,9 +358,9 @@ describe('replay actions', () => {
         headers: { 'x-internal-secret': 'internal-secret' },
       })
       expect(detail).toMatchObject({ id: 'row-1', version: 2 })
-      // El fallback del game server también sanea cartas ajenas para el jugador.
+      // El fallback conserva también las cartas registradas de los demás.
       expect(frame.players[0].privateCards).toEqual(['1O'])
-      expect(frame.players[1]).not.toHaveProperty('privateCards')
+      expect(frame.players[1].privateCards).toEqual(['7E'])
     })
 
     it('ignora frames guardados vacíos o malformados y cae al game server', async () => {

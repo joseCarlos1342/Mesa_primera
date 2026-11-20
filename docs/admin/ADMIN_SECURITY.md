@@ -269,6 +269,11 @@ Los componentes de `TableControls` y la vista de supervisión no renderizan ning
 | En curso (`in_progress` o `waiting`) | Metadata: estado, jugadores, pote. No: cartas, acciones |
 | Finalizada (`finished`) | Replay completo disponible en `/admin/replays` |
 
+En el historial de jugadores, `get_player_replay_detail` entrega las manos finales
+de todos únicamente a participantes autenticados de partidas `finished`. Los
+fotogramas almacenados se consultan con `service_role` solo después de esa
+comprobación; no se amplía el acceso a partidas activas ni a terceros.
+
 ### Investigaciones internas y evidencia
 
 `/admin/disputes` conserva la URL legacy, pero gestiona investigaciones internas de fraude, colusión, abuso de bonos, conducta e integridad del juego; los reclamos de jugadores se atienden por separado en `/admin/consultas`.

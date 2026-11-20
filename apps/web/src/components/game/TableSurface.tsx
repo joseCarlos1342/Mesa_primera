@@ -11,6 +11,13 @@ export function getPotValueSizeClass(amount: number): string {
   return 'text-[16px] md:text-[22px]'
 }
 
+function compactPotValueSizeClass(amount: number): string {
+  const visibleCharacters = formatCurrency(amount).replace(/\s/g, '').length
+  if (visibleCharacters >= 11) return 'text-[10px]'
+  if (visibleCharacters >= 9) return 'text-[12px]'
+  return 'text-[16px]'
+}
+
 /** Base de nogal, viñeta, canto, paño y filete (capas absolutas, sin interacción). */
 export function TableSurface() {
   return (
@@ -96,33 +103,39 @@ interface TablePotsProps {
   readonly className?: string
   /** Prefijo de `data-testid` (la repetición usa `replay-`). */
   readonly testIdPrefix?: string
+  /** Reduce el ancho central cuando la mesa se usa como repetición. */
+  readonly compact?: boolean
 }
 
 /** Displays de Apuesta Principal y Apuesta Pique con el mazo y la carta del fondo en el centro. */
-export function TablePots({ pot, piquePot, bottomCard, className = 'mb-12 lg:mb-20', testIdPrefix = '' }: TablePotsProps) {
+export function TablePots({ pot, piquePot, bottomCard, className = 'mb-12 lg:mb-20', testIdPrefix = '', compact = false }: TablePotsProps) {
   const bottomSrc = bottomCardSrc(bottomCard)
+  const [bottomValue, bottomSuit] = bottomCard?.split('-') ?? []
+  const bottomLabel = bottomValue && bottomSuit
+    ? `Carta del fondo: ${Number(bottomValue)} de ${SUIT_FILE[bottomSuit] ?? bottomSuit.toLowerCase()}`
+    : ''
   return (
     <div data-testid={`${testIdPrefix}center-cluster`} className={`absolute inset-0 z-20 flex items-center justify-center pointer-events-none ${className}`}>
       <div className="relative flex items-center justify-center pointer-events-auto px-2 py-2 md:px-8 md:py-4">
         <div data-testid="pot-displays" className="relative z-10 flex items-center gap-1 md:gap-2">
           <div
             data-testid={`${testIdPrefix}pot-main`}
-            className="relative flex h-[58px] w-[112px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-[14px] border border-[#8b6b2e] bg-[#160b08]/95 px-1.5 text-center shadow-[0_10px_20px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(240,170,105,0.28),inset_0_-5px_12px_rgba(0,0,0,0.65)] backdrop-blur-md md:h-[76px] md:w-[154px] md:rounded-[18px] md:px-2"
+            className={`relative flex h-[58px] w-[112px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-[14px] border border-[#8b6b2e] bg-[#160b08]/95 px-1.5 text-center shadow-[0_10px_20px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(240,170,105,0.28),inset_0_-5px_12px_rgba(0,0,0,0.65)] backdrop-blur-md md:h-[76px] ${compact ? 'md:w-[112px]' : 'md:w-[154px]'} md:rounded-[18px] md:px-2`}
           >
             <div className="pointer-events-none absolute inset-[3px] rounded-[11px] border border-[#d4af37]/20 md:rounded-[15px]" />
             <span className="relative z-10 text-[11px] font-bold uppercase leading-tight tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs md:tracking-[0.1em]">Apuesta Principal</span>
-            <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${getPotValueSizeClass(pot)}`}>
+            <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${compact ? compactPotValueSizeClass(pot) : getPotValueSizeClass(pot)}`}>
               {formatCurrency(pot)}
             </span>
           </div>
-          <div data-testid="deck-pedestal" aria-hidden="true" className="relative h-[58px] w-16 shrink-0 pointer-events-none md:h-[94px] md:w-[168px]" />
+          <div data-testid="deck-pedestal" aria-hidden="true" className={`relative h-[58px] w-16 shrink-0 pointer-events-none md:h-[94px] ${compact ? 'md:w-16' : 'md:w-[168px]'}`} />
           <div
             data-testid={`${testIdPrefix}pot-pique`}
-            className={`relative flex h-[58px] w-[112px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-[14px] border border-[#8b6b2e] bg-[#160b08]/95 px-1.5 text-center shadow-[0_10px_20px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(240,170,105,0.28),inset_0_-5px_12px_rgba(0,0,0,0.65)] backdrop-blur-md transition-opacity md:h-[76px] md:w-[154px] md:rounded-[18px] md:px-2 ${piquePot > 0 ? 'opacity-100' : 'opacity-55'}`}
+            className={`relative flex h-[58px] w-[112px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-[14px] border border-[#8b6b2e] bg-[#160b08]/95 px-1.5 text-center shadow-[0_10px_20px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(240,170,105,0.28),inset_0_-5px_12px_rgba(0,0,0,0.65)] backdrop-blur-md transition-opacity md:h-[76px] ${compact ? 'md:w-[112px]' : 'md:w-[154px]'} md:rounded-[18px] md:px-2 ${piquePot > 0 ? 'opacity-100' : 'opacity-55'}`}
           >
             <div className="pointer-events-none absolute inset-[3px] rounded-[11px] border border-[#d4af37]/20 md:rounded-[15px]" />
             <span className="relative z-10 text-[11px] font-bold uppercase leading-tight tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs md:tracking-[0.1em]">Apuesta Pique</span>
-            <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${getPotValueSizeClass(piquePot)}`}>
+            <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${compact ? compactPotValueSizeClass(piquePot) : getPotValueSizeClass(piquePot)}`}>
               {formatCurrency(piquePot)}
             </span>
           </div>
@@ -137,8 +150,8 @@ export function TablePots({ pot, piquePot, bottomCard, className = 'mb-12 lg:mb-
             <div className="pointer-events-none absolute inset-0 rounded-md border border-white/10 md:rounded-lg" />
           </div>
           {bottomSrc && (
-            <div data-testid="bottom-card" className="absolute left-[58%] top-1/2 z-[5] h-9 w-6 -translate-y-1/2 rotate-[8deg] overflow-hidden rounded-md border border-[#d4af37]/30 shadow-[0_4px_16px_rgba(0,0,0,0.7)] md:left-[58%] md:h-24 md:w-16 md:rounded-lg">
-              <img src={bottomSrc} alt="" className="h-full w-full object-cover" />
+            <div data-testid="bottom-card" className={`absolute left-[58%] top-1/2 z-[5] -translate-y-1/2 rotate-[8deg] overflow-hidden rounded-md border border-[#d4af37]/30 shadow-[0_4px_16px_rgba(0,0,0,0.7)] md:left-[58%] md:rounded-lg ${compact ? 'aspect-[416/638] w-8 md:w-16' : 'h-9 w-6 md:h-24 md:w-16'}`}>
+              <img src={bottomSrc} alt={compact ? bottomLabel : ''} className={`h-full w-full ${compact ? 'object-contain' : 'object-cover'}`} />
               <div className="pointer-events-none absolute inset-0 rounded-lg shadow-[inset_0_0_10px_rgba(0,0,0,0.4)]" />
             </div>
           )}

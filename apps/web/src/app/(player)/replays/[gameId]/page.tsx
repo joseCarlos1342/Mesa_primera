@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { getPlayerReplayDetail, type PlayerReplayDetail } from '@/app/actions/replays';
 import { ReplayController } from '@/components/replay/ReplayController';
-import { LandscapeLockOverlay } from '@/components/replay/LandscapeLockOverlay';
 import { Film } from 'lucide-react';
 import { EmptyState, PageHeader, Section, Skeleton, playerButton } from '@/components/player/PlayerUI';
 import { PlayingCard } from '@/components/landing/PlayingCard';
@@ -131,8 +130,7 @@ export default function ReplayViewer({ params }: { params: Promise<{ gameId: str
   const playedAt = replay.created_at ? new Date(replay.created_at) : null;
 
   return (
-    <div className="max-w-6xl">
-      <LandscapeLockOverlay />
+    <div className="mx-auto w-full max-w-6xl">
       <PageHeader
         back={{ href: '/replays', label: 'Repeticiones' }}
         title="Repetición de la partida"
@@ -145,6 +143,11 @@ export default function ReplayViewer({ params }: { params: Promise<{ gameId: str
           </>
         }
       />
+
+      <nav aria-label="Secciones de la repetición" className="mb-5 flex flex-wrap gap-x-6 gap-y-1">
+        <a href="#replay-resumen" className="inline-flex min-h-11 items-center text-base text-brand-gold-light underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-brand-gold-light">Ir al resumen</a>
+        <a href="#replay-linea" className="inline-flex min-h-11 items-center text-base text-brand-gold-light underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-brand-gold-light">Ir a la línea de tiempo</a>
+      </nav>
 
       <ReplayController frames={frames} finalHands={hands} />
 
@@ -165,12 +168,12 @@ export default function ReplayViewer({ params }: { params: Promise<{ gameId: str
                 {handEntries.map(([userId, hand]) => {
                   const cards = (hand.cards ?? '').split(',').filter(Boolean).map(toDeckCard);
                   return (
-                    <li key={userId} className="flex items-center gap-4 py-4">
-                      <span className="flex shrink-0" aria-hidden={cards.every(Boolean) ? undefined : true}>
+                    <li key={userId} className="flex flex-wrap items-center gap-4 py-4">
+                      <span className="flex max-w-full flex-wrap gap-1" aria-hidden={cards.every(Boolean) ? undefined : true}>
                         {cards.map((card, i) =>
                           card ? (
-                            <span key={i} className="-ml-3 w-11 first:ml-0">
-                              <PlayingCard card={card} sizes="44px" />
+                            <span key={i} className="w-16 sm:w-20">
+                              <PlayingCard card={card} sizes="(min-width: 640px) 80px, 64px" />
                             </span>
                           ) : null,
                         )}
@@ -187,9 +190,8 @@ export default function ReplayViewer({ params }: { params: Promise<{ gameId: str
           )}
         </div>
 
-        {timeline.length > 0 && (
-          <Section id="replay-linea" title="Línea de tiempo" className="min-w-0">
-            <ol className="mt-1 divide-y divide-[#8b6b2e]/30">
+        <Section id="replay-linea" title="Línea de tiempo" className="min-w-0">
+            {timeline.length > 0 ? <ol className="mt-1 divide-y divide-[#8b6b2e]/30">
               {timeline.map((event: any, idx: number) => {
                 const playerId = event?.player || event?.winner || event?.userId;
                 const detail = eventDetail(event);
@@ -212,9 +214,8 @@ export default function ReplayViewer({ params }: { params: Promise<{ gameId: str
                   </li>
                 );
               })}
-            </ol>
+            </ol> : <p className="mt-4 text-base text-[#bdb7a6]">No hay jugadas registradas para esta partida.</p>}
           </Section>
-        )}
       </div>
     </div>
   );
@@ -247,7 +248,7 @@ function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="border-l border-[#8b6b2e]/50 pl-4">
       <dt className="text-base text-[#bdb7a6]">{label}</dt>
-      <dd className="mt-1 font-mono text-[1.75rem] font-medium leading-none tabular-nums text-text-premium">{value}</dd>
+      <dd className="mt-1 break-words font-mono text-[clamp(1.125rem,4vw,1.75rem)] font-medium leading-tight tabular-nums text-text-premium">{value}</dd>
     </div>
   );
 }

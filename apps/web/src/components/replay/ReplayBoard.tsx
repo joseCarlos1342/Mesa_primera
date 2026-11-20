@@ -1,79 +1,21 @@
 'use client';
 
-import { m } from 'framer-motion';
 import { PlayerBadge } from '@/components/game/PlayerBadge';
 import { Card } from '@/components/game/Card';
-import { getArcCardLayout } from '@/components/game/hand-layout';
 import { TablePots, TableSurface } from '@/components/game/TableSurface';
 import { formatCurrency } from '@/utils/format';
 import { parseCard } from '@/types/replay';
 import type { ReplayFrame, ReplayPlayerFrame } from '@/types/replay';
+import type { ReactNode } from 'react';
 
 interface ReplayBoardProps {
   frame: ReplayFrame;
   /** Cartas conocidas por playerId (de cualquier frame previo). */
   cardFallbackByPlayerId?: Map<string, string[]>;
-  /** Cartas conocidas por userId (incluye `final_hands` de la BD). */
+  /** Cartas conocidas por userId en frames anteriores. */
   cardFallbackByUserId?: Map<string, string[]>;
   className?: string;
-}
-
-/**
- * Reproducción visual idéntica a la mesa de juego real, pero alimentada por un
- * `ReplayFrame` en lugar del Room de Colyseus. Como es una vista de espectador,
- * todos los jugadores ocupan asientos del perímetro distribuidos en todo el
- * contorno (incluyendo la parte inferior) para aprovechar el espacio.
- *
- * Soporta de 3 a 7 jugadores. Cada layout reparte los asientos uniformemente
- * para que la mesa no quede comprimida arriba ni vacía abajo.
- */
-const SEAT_LAYOUTS: Record<number, readonly string[]> = {
-  3: [
-    'top-[5%] left-1/2 -translate-x-1/2',
-    'bottom-[6%] left-[14%]',
-    'bottom-[6%] right-[14%]',
-  ],
-  4: [
-    'top-[5%] left-[18%]',
-    'top-[5%] right-[18%]',
-    'bottom-[6%] left-[18%]',
-    'bottom-[6%] right-[18%]',
-  ],
-  5: [
-    'top-[28%] left-[2%] lg:top-[26%] lg:left-[4%]',
-    'top-[5%] left-[20%]',
-    'top-[5%] right-[20%]',
-    'top-[28%] right-[2%] lg:top-[26%] lg:right-[4%]',
-    'bottom-[6%] left-1/2 -translate-x-1/2',
-  ],
-  6: [
-    'top-[28%] left-[2%] lg:top-[26%] lg:left-[4%]',
-    'top-[4%] left-[20%] lg:top-[3%] lg:left-[22%]',
-    'top-[4%] right-[20%] lg:top-[3%] lg:right-[22%]',
-    'top-[28%] right-[2%] lg:top-[26%] lg:right-[4%]',
-    'bottom-[6%] right-[18%] lg:bottom-[6%] lg:right-[22%]',
-    'bottom-[6%] left-[18%] lg:bottom-[6%] lg:left-[22%]',
-  ],
-  7: [
-    'top-[28%] left-[1%] lg:top-[26%] lg:left-[3%]',
-    'top-[4%] left-[16%]',
-    'top-[3%] left-1/2 -translate-x-1/2',
-    'top-[4%] right-[16%]',
-    'top-[28%] right-[1%] lg:top-[26%] lg:right-[3%]',
-    'bottom-[6%] right-[16%]',
-    'bottom-[6%] left-[16%]',
-  ],
-};
-
-/** Devuelve la lista de clases tailwind para distribuir N asientos (3..7). */
-function seatPositionsFor(count: number): readonly string[] {
-  const clamped = Math.max(3, Math.min(7, count));
-  return SEAT_LAYOUTS[clamped];
-}
-
-/** Indica si un seatClass está en la franja inferior (necesita z-index alto). */
-function isBottomSeat(seatClass: string): boolean {
-  return seatClass.includes('bottom-');
+  fullscreenHeaderControls?: ReactNode;
 }
 
 const HIDE_MANO_PHASES = new Set(['LOBBY', 'STARTING', 'BARAJANDO', 'SORTEO_MANO']);
@@ -101,13 +43,11 @@ function phaseLabel(phase: string): string {
 
 function PlayerSeat({
   player,
-  seatClass,
   frame,
   cardFallbackByPlayerId,
   cardFallbackByUserId,
 }: {
   player: ReplayPlayerFrame;
-  seatClass: string;
   frame: ReplayFrame;
   cardFallbackByPlayerId?: Map<string, string[]>;
   cardFallbackByUserId?: Map<string, string[]>;
@@ -115,7 +55,6 @@ function PlayerSeat({
   const hideMano = HIDE_MANO_PHASES.has(frame.phase);
   const isActive = frame.turnPlayerId === player.id;
   const isDealer = !hideMano && frame.dealerId === player.id;
-  const bottom = isBottomSeat(seatClass);
 
   const privateCards = player.privateCards ?? [];
   const revealedCards = player.revealedCards ?? [];
@@ -132,10 +71,6 @@ function PlayerSeat({
         ? fallbackCards
         : revealedCards;
   const cardCount = player.cardCount ?? 0;
-  // Asientos inferiores: la mano debe ir POR ENCIMA del bloque central (z-20)
-  // y del badge para no quedar tapada.
-  const seatZ = bottom ? 'z-30' : 'z-20';
-
   // En showdown (o cuando hay cualquier revelación pública) las cartas de
   // jugadores foldeados deben verse nítidas: nada de opacidad reducida ni de
   // grayscale. Sólo aplicamos el tratamiento atenuado de "fold" en fases
@@ -154,10 +89,9 @@ function PlayerSeat({
       data-active={String(isActive)}
       data-folded={String(player.isFolded)}
       data-connected={String(player.isConnected)}
-      data-bottom={String(bottom)}
-      className={`absolute ${seatClass} flex flex-col items-center ${seatZ} transition-all duration-700`}
+      className="relative flex min-w-0 flex-col items-center"
     >
-      <div data-seat-zone="avatar" className="flex flex-col items-center">
+      <div data-seat-zone="avatar" title={player.nickname || 'VACÍO'} className={`flex w-full flex-col items-center [&_.group]:max-w-full [&_.group>div:first-child]:max-w-full [&_.group>div:first-child>div:last-child]:min-w-0 [&_.group>div:first-child>div:last-child>span]:max-w-full [&_.group>div:first-child>div:last-child>span:last-child]:whitespace-normal [&_.group>div:first-child>div:last-child>span:last-child]:break-all [&_[data-testid=player-avatar]]:h-5! [&_[data-testid=player-avatar]]:w-5! [@media(max-height:400px)]:[&_.group>div:first-child]:py-0! ${isDealer ? '[@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:[&_.group>div:nth-child(2)]:absolute [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:[&_.group>div:nth-child(2)]:left-0 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:[&_.group>div:nth-child(2)]:-top-[18px] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:[&_.group>div:nth-child(2)]:mt-0 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:[&_.group>div:nth-child(2)>div]:px-[2px]!' : ''}`}>
         <PlayerBadge
           player={player}
           isActive={isActive}
@@ -177,95 +111,28 @@ function PlayerSeat({
       <div
         data-testid={`replay-player-${player.id}-cards`}
         data-seat-zone="cards"
-        className={`flex relative justify-center mt-1 md:mt-2 ${bottom ? 'z-30' : 'z-0'} h-32 w-44 md:h-36 md:w-52 scale-60 lg:scale-70 origin-top`}
+        className="mt-1 flex w-full flex-nowrap justify-center gap-px [@media(max-height:400px)]:mt-0"
       >
-          {visibleCards.length > 0
-            ? visibleCards.map((cardStr, idx, arr) => {
-                const parsed = parseCard(cardStr);
-                const layout = getArcCardLayout({
-                  index: idx,
-                  count: arr.length,
-                  variant: 'opponent',
-                  density: 'compact',
-                });
-                return (
-                  <m.div
-                    key={`${player.id}-card-${idx}`}
-                    data-card-hidden="false"
-                    initial={false}
-                    animate={{ opacity: dimFolded ? 0.3 : 1, scale: dimFolded ? 0.88 : 1, x: layout.offsetX, y: layout.offsetY, rotate: layout.angle }}
-                    transition={{ duration: 0.45, ease: 'easeOut' }}
-                    style={{
-                      position: 'absolute',
-                      left: '50%',
-                      top: 0,
-                      transformOrigin: 'top center',
-                      zIndex: layout.zIndex,
-                    }}
-                    className={dimFolded ? 'pointer-events-none grayscale' : 'drop-shadow-[0_5px_10px_rgba(0,0,0,0.5)]'}
-                  >
-                    <div className="-translate-x-1/2">
-                      <Card
-                        suit={parsed?.suit as any}
-                        value={parsed?.value as any}
-                        isHidden={!parsed}
-                        priority
-                      />
-                    </div>
-                  </m.div>
-                );
-              })
-            : cardCount > 0
-              ? player.isFolded
-                ? (
-                  <m.div
-                    key={`${player.id}-folded-stack`}
-                    initial={{ opacity: 1 }}
-                    animate={{ opacity: 0.25, scale: 0.7, y: 10 }}
-                    transition={{ duration: 0.5 }}
-                    className="relative pointer-events-none"
-                  >
-                    <div className="absolute top-0 left-0 translate-x-[2px] translate-y-[2px]">
-                      <Card isHidden priority />
-                    </div>
-                    <Card isHidden priority />
-                  </m.div>
-                )
-                : Array.from({ length: cardCount }).map((_, idx) => {
-                    const layout = getArcCardLayout({
-                      index: idx,
-                      count: cardCount,
-                      variant: 'opponent',
-                      density: 'compact',
-                    });
-                    return (
-                      <m.div
-                        key={`${player.id}-back-${idx}`}
-                        data-card-hidden="true"
-                        initial={false}
-                        animate={{ opacity: 1, scale: 1, x: layout.offsetX, y: layout.offsetY, rotate: layout.angle }}
-                        transition={{ duration: 0.45, ease: 'easeOut' }}
-                        style={{
-                          position: 'absolute',
-                          left: '50%',
-                          top: 0,
-                          transformOrigin: 'top center',
-                          zIndex: layout.zIndex,
-                        }}
-                        className="drop-shadow-[0_5px_10px_rgba(0,0,0,0.5)]"
-                      >
-                        <div className="-translate-x-1/2">
-                          <Card isHidden priority />
-                        </div>
-                      </m.div>
-                    );
-                  })
-              : null}
+        {visibleCards.length > 0
+          ? visibleCards.map((cardStr, idx) => {
+              const parsed = parseCard(cardStr);
+              return (
+                <div key={`${player.id}-card-${idx}`} data-card-hidden="false" className={`flex min-w-0 flex-1 max-w-8 flex-col items-center [@media(max-height:400px)]:max-w-6 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:max-w-[18px] ${dimFolded ? 'opacity-30 grayscale' : ''}`}>
+                  {parsed && <span className="w-full break-words text-center text-[11px] font-bold leading-4 text-[#f3edd7]" aria-hidden="true">{parsed.value} {parsed.suit.charAt(0)}</span>}
+                  <Card suit={parsed?.suit} value={parsed?.value} isHidden={!parsed} priority className="w-full! h-auto! aspect-[2/3] [&_span]:text-[11px]! [&_span]:leading-none!" />
+                </div>
+              );
+            })
+          : Array.from({ length: cardCount }).map((_, idx) => (
+              <div key={`${player.id}-back-${idx}`} data-card-hidden="true" className={`min-w-0 flex-1 max-w-8 [@media(max-height:400px)]:max-w-6 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:max-w-[18px] ${player.isFolded ? 'opacity-30 grayscale' : ''}`}>
+                <Card isHidden priority className="w-full! h-auto! aspect-[2/3]" />
+              </div>
+            ))}
       </div>
       {player.roundBet > 0 && (
         <div
           data-testid={`replay-player-${player.id}-bet`}
-          className="mt-1 rounded-full border border-[#8b6b2e] bg-[#160b08]/95 px-2.5 py-0.5 font-mono text-[11px] font-black text-[#4ade80] shadow-[0_6px_12px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,170,105,0.28)] md:text-xs"
+          className="mt-1 max-w-full break-all rounded-full border border-[#8b6b2e] bg-[#160b08]/95 px-1 py-0.5 text-center font-mono text-[11px] font-bold leading-none text-[#4ade80] shadow-[0_6px_12px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,170,105,0.28)] md:text-xs [@media(max-height:400px)]:mt-0"
         >
           {formatCurrency(player.roundBet)}
         </div>
@@ -281,53 +148,74 @@ function normalizeBottomCard(card: string | null | undefined): string | null {
 }
 
 /**
- * Repetición con la misma mesa que la partida: base de nogal, canto, paño,
- * pozos y mazo salen de `TableSurface`/`TablePots`, compartidos con `Board`.
+ * Repetición con la superficie y el mazo compartidos con la partida. Los pozos
+ * se presentan por separado para dejar libre el centro de la mesa.
  */
-export function ReplayBoard({ frame, cardFallbackByPlayerId, cardFallbackByUserId, className = '' }: ReplayBoardProps) {
+export function ReplayBoard({ frame, cardFallbackByPlayerId, cardFallbackByUserId, fullscreenHeaderControls, className = '' }: ReplayBoardProps) {
   const seatedPlayers = frame.players.slice(0, 7);
-  const seatClasses = seatPositionsFor(seatedPlayers.length);
+  // Orden de celdas izquierda→derecha, de arriba hacia abajo; recorriendo el
+  // perímetro en sentido horario se conserva el orden original del frame.
+  const layouts: Record<number, [number[], number[]]> = {
+    0: [[], []],
+    1: [[0], []],
+    2: [[0, 1], []],
+    3: [[0, 1], [2]],
+    4: [[0, 1], [3, 2]],
+    5: [[0, 1, 2], [4, 3]],
+    6: [[0, 1, 2], [5, 4, 3]],
+    7: [[0, 1, 2, 3], [6, 5, 4]],
+  };
+  const [topIndices, bottomIndices] = layouts[seatedPlayers.length];
+  const topPlayers = topIndices.map(index => seatedPlayers[index]);
+  const bottomPlayers = bottomIndices.map(index => seatedPlayers[index]);
+  const renderSeats = (players: ReplayPlayerFrame[]) => players.map(player => (
+    <PlayerSeat key={player.id} player={player} frame={frame} cardFallbackByPlayerId={cardFallbackByPlayerId} cardFallbackByUserId={cardFallbackByUserId} />
+  ));
 
   return (
     <div
       data-testid="replay-board"
       data-phase={frame.phase}
-      className={`relative w-full h-[70vh] min-h-[520px] bg-surface-wood flex items-center justify-center overflow-hidden font-sans rounded-xl ${className}`}
+      className={`relative flex min-h-[420px] w-full min-w-0 flex-col bg-surface-wood font-sans rounded-xl ${className}`}
       style={{ backgroundColor: '#120806' }}
     >
-      <TableSurface />
-
       {/* Fase actual, con el mismo display de nogal y latón que los pozos. */}
-      <div className="absolute left-3 top-3 z-30 pointer-events-none md:left-5 md:top-5">
+      <div data-testid="replay-table-header" className={`${fullscreenHeaderControls ? 'sticky top-0 bg-[#120806]' : 'relative'} z-30 flex flex-wrap items-start justify-between gap-1 px-1 pt-1 [@media(max-height:400px)]:pt-0`}>
+        <div data-testid="replay-pot-main" className="shrink-0 min-w-0 rounded-lg border border-[#8b6b2e] bg-[#160b08] px-1 text-center text-xs text-[#fdf0a6]">
+          <div>Apuesta Principal</div><div className="font-mono break-all text-[#4ade80] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:whitespace-nowrap">{formatCurrency(frame.pot)}</div>
+        </div>
+        <div className="flex min-w-0 max-w-full items-center justify-center gap-1">
         <span
           data-testid="replay-phase"
-          className="inline-flex items-center rounded-full border border-[#8b6b2e] bg-[#160b08]/95 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.1em] text-[#fdf0a6] shadow-[0_8px_16px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,170,105,0.28)] md:text-sm"
+          className="inline-flex min-w-0 break-all items-center rounded-full border border-[#8b6b2e] bg-[#160b08]/95 px-3 py-1.5 text-xs [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:px-1 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:text-[11px] font-bold uppercase tracking-[0.1em] text-[#fdf0a6] shadow-[0_8px_16px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,170,105,0.28)] md:text-sm"
         >
           {phaseLabel(frame.phase)}
         </span>
+        {fullscreenHeaderControls}
+        </div>
+        <div data-testid="replay-pot-pique" className={`shrink-0 min-w-0 rounded-lg border border-[#8b6b2e] bg-[#160b08] px-1 text-center text-xs text-[#fdf0a6] ${frame.piquePot > 0 ? 'opacity-100' : 'opacity-55'}`}>
+          <div>Apuesta Pique</div><div className="font-mono break-all text-[#4ade80] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:whitespace-nowrap">{formatCurrency(frame.piquePot)}</div>
+        </div>
       </div>
 
-      {/* Asientos perimetrales (3..7) */}
-      <div className="absolute inset-0 z-10 pointer-events-none">
-        {seatedPlayers.map((player, slotIdx) => (
-          <PlayerSeat
-            key={player.id}
-            player={player}
-            seatClass={seatClasses[slotIdx] ?? seatClasses[seatClasses.length - 1]}
-            frame={frame}
-            cardFallbackByPlayerId={cardFallbackByPlayerId}
-            cardFallbackByUserId={cardFallbackByUserId}
-          />
-        ))}
+      <div className="relative flex flex-1 shrink-0 flex-col">
+      <TableSurface />
+      <div data-testid="replay-seats-top" className="relative z-10 grid grid-flow-col auto-cols-fr items-start gap-x-1 px-1 pt-1 [@media(max-height:400px)]:pt-0 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:pt-[18px]">
+        {renderSeats(topPlayers)}
       </div>
-
-      <TablePots
-        pot={frame.pot}
-        piquePot={frame.piquePot}
-        bottomCard={normalizeBottomCard(frame.bottomCard)}
-        className="mb-[4%] lg:mb-[6%]"
-        testIdPrefix="replay-"
-      />
+      <div className="relative min-h-14 flex-1 md:min-h-28 [@media(max-height:400px)]:min-h-14! [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:min-h-[40px]!">
+        <TablePots
+          pot={frame.pot}
+          piquePot={frame.piquePot}
+          bottomCard={normalizeBottomCard(frame.bottomCard)}
+          compact
+          className="mb-0 [&_[data-testid=pot-main]]:hidden [&_[data-testid=pot-pique]]:hidden [@media(max-height:400px)]:[&_#deck-center>div:not([data-testid=bottom-card])]:h-9! [@media(max-height:400px)]:[&_#deck-center>div:not([data-testid=bottom-card])]:w-6! [@media(max-height:400px)]:[&_[data-testid=bottom-card]]:w-8!"
+        />
+      </div>
+      <div data-testid="replay-seats-bottom" className="relative z-10 grid grid-flow-col auto-cols-fr items-start gap-x-1 px-1 pb-1 [@media(max-height:400px)]:pb-0 [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:pt-[18px]">
+        {renderSeats(bottomPlayers)}
+      </div>
+      </div>
     </div>
   );
 }

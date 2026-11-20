@@ -4,37 +4,39 @@
     <clipPath id="card"><rect width="416" height="638" rx="27" ry="27"/></clipPath>
 
     <!-- Borde exterior: damero -->
-    <pattern id="checker" width="18" height="18" patternUnits="userSpaceOnUse" x="2" y="2">
-      <rect width="18" height="18" fill="#ffffff"/>
-      <rect width="9" height="9" fill="#1d2747"/>
-      <rect x="9" y="9" width="9" height="9" fill="#1d2747"/>
+    <pattern id="checker" width="28" height="28" patternUnits="userSpaceOnUse" x="2" y="2">
+      <rect width="28" height="28" fill="#ffffff"/>
+      <rect width="14" height="14" fill="#1d2747"/>
+      <rect x="14" y="14" width="14" height="14" fill="#1d2747"/>
     </pattern>
 
     <!-- Cenefa: arcos entrelazados con flor de lis (horizontal) -->
-    <pattern id="frieze-h" width="24" height="30" patternUnits="userSpaceOnUse" x="4" y="0">
-      <rect width="24" height="30" fill="#1d2747"/>
-      <g fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round">
-        <path d="M0 21 Q6 9 12 21 Q18 9 24 21"/>
-        <circle cx="12" cy="23.5" r="2"/>
-        <circle cx="0" cy="23.5" r="2"/>
-        <circle cx="24" cy="23.5" r="2"/>
-      </g>
-      <g fill="#ffffff">
-        <path d="M6 5 C4.6 8 4.6 10.5 6 13 C7.4 10.5 7.4 8 6 5 Z"/>
-        <path d="M6 12 C4 10.5 2.6 11 2 13 C3.6 12.6 4.8 13 6 14 Z"/>
-        <path d="M6 12 C8 10.5 9.4 11 10 13 C8.4 12.6 7.2 13 6 14 Z"/>
-        <path d="M18 5 C16.6 8 16.6 10.5 18 13 C19.4 10.5 19.4 8 18 5 Z"/>
-        <path d="M18 12 C16 10.5 14.6 11 14 13 C15.6 12.6 16.8 13 18 14 Z"/>
-        <path d="M18 12 C20 10.5 21.4 11 22 13 C20.4 12.6 19.2 13 18 14 Z"/>
+    <pattern id="frieze-h" width="36" height="30" patternUnits="userSpaceOnUse" x="4" y="0">
+      <rect width="36" height="30" fill="#1d2747"/>
+      <g transform="scale(1.5 1)">
+        <g fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round">
+          <path d="M0 21 Q6 9 12 21 Q18 9 24 21"/>
+          <circle cx="12" cy="23.5" r="2"/>
+          <circle cx="0" cy="23.5" r="2"/>
+          <circle cx="24" cy="23.5" r="2"/>
+        </g>
+        <g fill="#ffffff">
+          <path d="M6 5 C4.6 8 4.6 10.5 6 13 C7.4 10.5 7.4 8 6 5 Z"/>
+          <path d="M6 12 C4 10.5 2.6 11 2 13 C3.6 12.6 4.8 13 6 14 Z"/>
+          <path d="M6 12 C8 10.5 9.4 11 10 13 C8.4 12.6 7.2 13 6 14 Z"/>
+          <path d="M18 5 C16.6 8 16.6 10.5 18 13 C19.4 10.5 19.4 8 18 5 Z"/>
+          <path d="M18 12 C16 10.5 14.6 11 14 13 C15.6 12.6 16.8 13 18 14 Z"/>
+          <path d="M18 12 C20 10.5 21.4 11 22 13 C20.4 12.6 19.2 13 18 14 Z"/>
+        </g>
       </g>
     </pattern>
     <pattern id="frieze-v" href="#frieze-h" patternTransform="rotate(90)"/>
 
     <!-- Celosía central: rombos azules separados por líneas blancas -->
-    <pattern id="lattice" width="11" height="11" patternUnits="userSpaceOnUse" patternTransform="rotate(45 208 319)">
-      <rect width="11" height="11" fill="#ffffff"/>
-      <rect x="1.6" y="1.6" width="7.8" height="7.8" fill="#1d2747"/>
-      <rect x="4.3" y="4.3" width="2.4" height="2.4" fill="#ffffff"/>
+    <pattern id="lattice" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45 208 319)">
+      <rect width="22" height="22" fill="#ffffff"/>
+      <rect x="3.2" y="3.2" width="15.6" height="15.6" fill="#1d2747"/>
+      <rect x="8.6" y="8.6" width="4.8" height="4.8" fill="#ffffff"/>
     </pattern>
 
     <!-- Hoja acantada que apunta hacia arriba (se rota 4 veces) -->
@@ -75,7 +77,7 @@
     <rect x="72.5" y="72.5" width="271" height="493" fill="url(#lattice)"/>
 
     <!-- Rombo central -->
-    <g transform="translate(208 319)">
+    <g transform="translate(208 319) scale(1.35)">
       <path d="M0 -82 L82 0 L0 82 L-82 0 Z" fill="#ffffff"/>
       <path d="M0 -78 L78 0 L0 78 L-78 0 Z" fill="none" stroke="#1d2747" stroke-width="2.4"/>
       <path d="M0 -71 L71 0 L0 71 L-71 0 Z" fill="none" stroke="#1d2747" stroke-width="1"/>

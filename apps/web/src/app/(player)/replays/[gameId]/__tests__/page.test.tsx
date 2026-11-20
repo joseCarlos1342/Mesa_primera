@@ -16,8 +16,8 @@ jest.mock('@/components/replay/LandscapeLockOverlay', () => ({
 
 // La reconstrucción de manos finales usa PlayingCard (next/image); lo simplificamos.
 jest.mock('@/components/landing/PlayingCard', () => ({
-  PlayingCard: ({ card }: { card: { rank: number; suit: string } }) => (
-    <img data-testid="playing-card" alt={`${card.rank}-${card.suit}`} />
+  PlayingCard: ({ card, sizes }: { card: { rank: number; suit: string }; sizes: string }) => (
+    <img data-testid="playing-card" alt={`${card.rank}-${card.suit}`} sizes={sizes} />
   ),
 }))
 
@@ -61,6 +61,9 @@ describe('ReplayViewer', () => {
     })
     expect(screen.getByRole('heading', { name: 'Repetición de la partida' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Resumen' })).toBeInTheDocument()
+    expect(screen.queryByTestId('landscape-overlay')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ir al resumen' })).toHaveAttribute('href', '#replay-resumen')
+    expect(screen.getByRole('link', { name: 'Ir a la línea de tiempo' })).toHaveAttribute('href', '#replay-linea')
     // handType PRIMERA → "Primera".
     expect(screen.getByText('Primera')).toBeInTheDocument()
     // No se filtra seed ni vista admin.
@@ -87,7 +90,7 @@ describe('ReplayViewer', () => {
     expect(await screen.findByTestId('replay-controller')).toHaveTextContent('Frames: 0')
     expect(screen.getByRole('heading', { name: 'Resumen' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Manos finales' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Línea de tiempo' })).not.toBeInTheDocument()
+    expect(screen.getByText('No hay jugadas registradas para esta partida.')).toBeInTheDocument()
   })
 
   it('traduce eventos, resuelve nombres de jugadores y conserva los detalles del timeline', async () => {
@@ -226,5 +229,20 @@ describe('ReplayViewer', () => {
     expect(screen.getAllByTestId('playing-card')).toHaveLength(2)
     expect(screen.getByText('Chivo')).toBeInTheDocument()
     expect(screen.getByText('Beto')).toBeInTheDocument()
+  })
+
+  it('muestra las cartas finales con tamaño suficiente y sin solaparlas', async () => {
+    mockGetPlayerReplayDetail.mockResolvedValue({
+      game_id: 'game-cards', created_at: '2026-05-28T10:30:00.000Z',
+      frames: [], players: [], pot_breakdown: {}, timeline: [],
+      final_hands: { 'user-1': { nickname: 'Ana', cards: '7-O,7-C' } },
+    } as never)
+
+    render(<ReplayViewer params={Promise.resolve({ gameId: 'game-cards' })} />)
+
+    const cards = await screen.findAllByTestId('playing-card')
+    expect(cards[0]).toHaveAttribute('sizes', '(min-width: 640px) 80px, 64px')
+    expect(cards[0].parentElement).toHaveClass('w-16', 'sm:w-20')
+    expect(cards[1].parentElement?.className).not.toMatch(/-ml-/)
   })
 })

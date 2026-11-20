@@ -180,11 +180,11 @@ export async function getPlayerReplayDetail(gameId: string): Promise<PlayerRepla
     return null;
   }
 
-  // La RPC ya confirmó que el jugador participó; los frames se leen con la
-  // service_role y se sanitizan para no exponer cartas privadas ajenas.
+  // La RPC confirma participación y partida finalizada antes de acceder con
+  // service_role. Solo en este contexto se muestran las manos registradas.
   const stored = await fetchStoredReplayFrames(gameId);
   if (stored) {
-    return { ...(detail as PlayerReplayDetail), version: stored.version, frames: sanitizeReplayFrames(stored.frames, user.id) };
+    return { ...(detail as PlayerReplayDetail), version: stored.version, frames: sanitizeReplayFrames(stored.frames, user.id, { completedReplay: true }) };
   }
 
   const fsDetail = await fetchReplayFromGameServer(gameId, user.id);
@@ -243,7 +243,7 @@ async function fetchReplayFromGameServer(gameId: string, userId?: string): Promi
       final_hands: d.final_hands,
       rng_seed: d.rng_seed,
       version: d.version,
-      frames: userId ? sanitizeReplayFrames(d.frames, userId) : d.frames,
+      frames: userId ? sanitizeReplayFrames(d.frames, userId, { completedReplay: true }) : d.frames,
     } as ReplayDetail;
   } catch (e) {
     console.error("[fetchReplayFromGameServer] Error:", e);
