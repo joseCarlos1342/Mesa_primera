@@ -1,5 +1,11 @@
 export const CRASH_RECOVERY_WINDOW_MS = 120_000;
 
+export interface RecoveryRoomContext {
+  ownerId: string;
+  fence: number;
+  checkpointVersion: number;
+}
+
 /** Fases sin animación ni callbacks diferidos que pueden reanudarse tras un crash. */
 export const RECOVERABLE_GAME_PHASES = [
   "PIQUE",

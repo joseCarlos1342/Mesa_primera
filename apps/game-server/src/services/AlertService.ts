@@ -5,9 +5,13 @@ const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
 let supabase: any = null;
 if (supabaseKey) {
-  supabase = createClient(supabaseUrl, supabaseKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  try {
+    supabase = createClient(supabaseUrl, supabaseKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+  } catch {
+    console.error('[AlertService] No se pudo inicializar el cliente de alertas.');
+  }
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';

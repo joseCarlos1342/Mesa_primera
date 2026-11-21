@@ -67,3 +67,22 @@ export async function getAvailableTestPort() {
     });
   });
 }
+
+// Los casos que montan PIQUE sin pasar por startGame necesitan una sesión ya creada.
+export function seedPiqueSession(room: {recoveryGameSessionReady: boolean; recoveryRosterUserIds: string[]; getPlayers(): {isWaiting:boolean; supabaseUserId:string}[]}) {
+  room.recoveryGameSessionReady = true;
+  room.recoveryRosterUserIds = room.getPlayers().filter(p => !p.isWaiting).map(p => p.supabaseUserId);
+}
+
+/**
+ * Simula un aporte de pique ya confirmado por el ledger en la ronda actual
+ * (lo que hace PlayerActionCommand tras `recordBet`). Sin aporte registrado,
+ * el motor no devuelve ni cobra banda: pasa a revisión financiera.
+ */
+export function seedPiqueBet(internalRoom: any, sessionId: string, amount: number) {
+  seedPiqueSession(internalRoom);
+  internalRoom.state.phase = 'PIQUE';
+  if (internalRoom.piqueRoundNo < 1) internalRoom.piqueRoundNo = 1;
+  internalRoom.piqueContributions.set(sessionId, amount);
+  internalRoom.state.piquePot = amount;
+}

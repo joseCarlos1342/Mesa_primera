@@ -52,7 +52,8 @@ function room(players: Map<string, Player>, deck: string[] = ['7-O']): TestRoom 
       }),
     },
     setPlayerCards: vi.fn((sessionId: string, cards: string) => {
-      players.get(sessionId)!.cards = cards;
+      const player = players.get(sessionId);
+      if (player) player.cards = cards;
     }),
     startPhaseRevealBottomCard: vi.fn(),
     intervalHandle,
@@ -66,6 +67,128 @@ function enter(r: TestRoom) {
 }
 
 describe('ReemplazoDescartePhase', () => {
+  it('ignora intervalo anterior si comienza una nueva generación en la misma fase', () => {
+    const player = makePlayer('p1', ['old-card'], '1-O');
+    const r = room(new Map([['p1', player]]), ['7-O']);
+    enter(r);
+    const oldTick = r.intervalTick!;
+    enter(r);
+    const newTick = r.intervalTick!;
+    oldTick();
+    expect(r.deck).toEqual(['7-O']);
+    expect(r.setPlayerCards).not.toHaveBeenCalled();
+    newTick();
+    expect(player.cards).toBe('1-O,7-O');
+  });
+  it.each(['financialReviewLocked', 'recoveryLocked', 'fase'])('no modifica ni avanza tras bloqueo o cambio de %s', (caso) => {
+    const player = makePlayer('p1', ['old-card'], '1-O');
+    const r = room(new Map([['p1', player]]), ['7-O']);
+    enter(r);
+    if (caso === 'fase') r.state.phase = 'LOBBY';
+    else Object.assign(r, { [caso]: true });
+    r.intervalTick!();
+    expect(r.deck).toEqual(['7-O']);
+    expect(player.pendingDiscardCards).toEqual(['old-card']);
+    expect(r.setPlayerCards).not.toHaveBeenCalled();
+    expect(r.startPhaseRevealBottomCard).not.toHaveBeenCalled();
+  });
+
+  it('detiene el intervalo ante bloqueo financiero sin finalizar la fase', () => {
+    const player = makePlayer('p1', ['old-card'], '1-O');
+    const r = room(new Map([['p1', player]]), ['7-O']);
+    enter(r);
+    Object.assign(r, { financialReviewLocked: true });
+    r.intervalTick!(); r.intervalTick!();
+    expect(r.intervalHandle.clear).toHaveBeenCalledTimes(1);
+    expect(r.deck).toEqual(['7-O']);
+    expect(r.startPhaseRevealBottomCard).not.toHaveBeenCalled();
+  });
+
+  it('espera al jugador desconectado en gracia y reparte tras reconectar', () => {
+    const player = makePlayer('p1', ['old-card'], '1-O');
+    player.supabaseUserId = 'u1';
+    player.connected = false;
+    const players = new Map([['p1', player]]);
+    const r = room(players, ['7-O']);
+    enter(r);
+    expect(r.intervalTick).toBeDefined();
+    r.intervalTick!();
+    expect(r.deck).toEqual(['7-O']);
+    expect(r.startPhaseRevealBottomCard).not.toHaveBeenCalled();
+    const replacement = makePlayer('p3', ['old-card'], '1-O');
+    replacement.supabaseUserId = 'u1';
+    players.delete('p1'); players.set('p3', replacement); r.seatOrder[0] = 'p3';
+    r.intervalTick!();
+    expect(replacement.cards).toBe('1-O,7-O');
+    expect(r.startPhaseRevealBottomCard).toHaveBeenCalledTimes(1);
+  });
+
+  it('al vencer la gracia bloquea sin consumir carta ni completar la fase', () => {
+    const player = makePlayer('p1', ['old-card'], '1-O');
+    player.supabaseUserId = 'u1'; player.connected = false;
+    const players = new Map([['p1', player]]);
+    const r = room(players, ['7-O']);
+    enter(r);
+    r.intervalTick!();
+    players.delete('p1'); r.seatOrder = [];
+    r.intervalTick!();
+    r.intervalTick!();
+    expect(r.deck).toEqual(['7-O']);
+    expect(r.intervalHandle.clear).toHaveBeenCalledTimes(1);
+    expect((r as unknown as { financialReviewLocked: boolean }).financialReviewLocked).toBe(true);
+    expect(r.startPhaseRevealBottomCard).not.toHaveBeenCalled();
+  });
+
+  it('no entrega cartas a una identidad anónima distinta con el mismo deviceId', () => {
+    const original = makePlayer('p1', ['old-card'], '1-O');
+    original.deviceId = 'device';
+    const players = new Map([['p1', original]]);
+    const r = room(players, ['7-O']);
+    enter(r);
+    players.delete('p1');
+    const attacker = makePlayer('p3', ['old-card'], '1-O');
+    attacker.deviceId = 'device';
+    players.set('p3', attacker); r.seatOrder[0] = 'p3';
+    r.intervalTick!();
+    expect(r.deck).toEqual(['7-O']);
+    expect(r.setPlayerCards).not.toHaveBeenCalled();
+    expect((r as unknown as { financialReviewLocked: boolean }).financialReviewLocked).toBe(true);
+  });
+
+  it('entrega el reemplazo a la sesión vigente tras reconexión entre ticks', () => {
+    const original = makePlayer('p1', ['a', 'b'], '1-O');
+    original.supabaseUserId = 'user-1';
+    const players = new Map([['p1', original]]);
+    const r = room(players, ['7-O', '6-O']);
+    enter(r);
+    r.intervalTick!();
+    const replacement = makePlayer('p3', [...original.pendingDiscardCards], original.cards);
+    replacement.supabaseUserId = 'user-1';
+    players.delete('p1');
+    players.set('p3', replacement);
+    r.seatOrder[0] = 'p3';
+    r.intervalTick!();
+    expect(replacement.cards).toBe('1-O,7-O,6-O');
+    expect(replacement.pendingDiscardCards).toEqual([]);
+    expect(r.deck).toEqual([]);
+  });
+
+  it('pausa para revisión sin extraer carta si el jugador fue retirado', () => {
+    const original = makePlayer('p1', ['a'], '1-O');
+    original.supabaseUserId = 'user-1';
+    const players = new Map([['p1', original]]);
+    const r = room(players, ['7-O']);
+    enter(r);
+    players.delete('p1');
+    r.seatOrder = [];
+    r.intervalTick!();
+    expect(r.deck).toEqual(['7-O']);
+    expect(r.setPlayerCards).not.toHaveBeenCalled();
+    expect(r.intervalHandle.clear).toHaveBeenCalled();
+    expect((r as unknown as { financialReviewLocked: boolean }).financialReviewLocked).toBe(true);
+    expect(r.startPhaseRevealBottomCard).not.toHaveBeenCalled();
+  });
+
   it('protege el intervalo si vuelve a ejecutarse después de completar el reparto', () => {
     const players = new Map([['p1', makePlayer('p1', ['old-card'], '1-O')]]);
     const r = room(players, ['7-O']);
@@ -76,8 +199,8 @@ describe('ReemplazoDescartePhase', () => {
 
     expect(r.setPlayerCards).toHaveBeenCalledWith('p1', '1-O,7-O');
     expect(players.get('p1')!.pendingDiscardCards).toEqual([]);
-    expect(r.intervalHandle.clear).toHaveBeenCalledTimes(2);
-    expect(r.startPhaseRevealBottomCard).toHaveBeenCalledTimes(2);
+    expect(r.intervalHandle.clear).toHaveBeenCalledTimes(1);
+    expect(r.startPhaseRevealBottomCard).toHaveBeenCalledTimes(1);
   });
 
   it('salta un jugador si ya no tiene cartas pendientes al ejecutarse su tick', () => {

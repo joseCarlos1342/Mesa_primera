@@ -56,6 +56,7 @@ export async function handleTransfer(
     return;
   }
 
+  r.transfersInFlight++;
   try {
     const result = await SupabaseService.transferBetweenPlayers(
       sender.supabaseUserId,
@@ -111,5 +112,7 @@ export async function handleTransfer(
       success: false,
       error: "Error interno al procesar la transferencia",
     });
+  } finally {
+    r.transfersInFlight--;
   }
 }

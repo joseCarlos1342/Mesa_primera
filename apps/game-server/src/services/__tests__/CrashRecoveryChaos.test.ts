@@ -5,7 +5,6 @@ import { CrashRecoveryService, type CrashRecoveryDependencies } from "../CrashRe
 import { stableJson } from "../RecoveryPolicy";
 import { MesaRoom, type RecoverySnapshotV1 } from "../../rooms/MesaRoom";
 import { getAvailableTestPort } from "../../rooms/__tests__/mesa-room-test-helpers";
-import { SupabaseService } from "../SupabaseService";
 
 vi.mock("../../services/redis", () => ({
   createRedisSubscriber: vi.fn(() => ({
@@ -14,6 +13,14 @@ vi.mock("../../services/redis", () => ({
     disconnect: vi.fn(),
     on: vi.fn(),
   })),
+}));
+
+vi.mock("../../services/LiveKitModerationService", () => ({
+  LiveKitModerationService: {
+    muteParticipant: vi.fn().mockResolvedValue(true),
+    unmuteParticipant: vi.fn().mockResolvedValue(true),
+    removeParticipant: vi.fn().mockResolvedValue(true),
+  },
 }));
 
 vi.mock("../../services/AlertService", () => ({
@@ -31,6 +38,8 @@ vi.mock("../../services/SupabaseService", () => ({
     ),
     checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
     resolveRecoveryIncident: vi.fn(),
+    upsertTableSeats: vi.fn().mockResolvedValue({ success: true }),
+    releaseTableSeats: vi.fn().mockResolvedValue({ success: true }),
   },
 }));
 
@@ -52,103 +61,89 @@ describe("CrashRecoveryService chaos recovery", () => {
     await colyseus?.cleanup();
   });
 
-  it("reconstruye desde un checkpoint, exige el roster y desbloquea tras el rejoin completo", async () => {
+  it("envía el checkpoint a revisión manual si falta evidencia financiera y no crea una sala", async () => {
     const checkpoint = await createCheckpointFromLiveRoom(colyseus, "chaos-roster");
-    let replacementRoomId = "";
-    let replacementTestRoom: Parameters<ColyseusTestServer["connectTo"]>[0];
+    const createReplacementRoom = vi.fn();
+    const claimRecoveryIncident = vi.fn();
+    const markRecoveryIncidentManualReview = vi.fn().mockResolvedValue({ success: true, status: "manual_review" });
+    const emitRecoveryManualReviewAlert = vi.fn().mockResolvedValue(undefined);
+    const schedule = vi.fn();
     const dependencies = createInMemoryDependencies(checkpoint, {
-      createReplacementRoom: async ({ recovery, recoveryContext }) => {
-        const replacement = await colyseus.createRoom<any>("mesa_primera", { recovery, recoveryContext });
-        replacementRoomId = replacement.roomId;
-        replacementTestRoom = replacement;
-        return { roomId: replacement.roomId };
-      },
+      createReplacementRoom,
+      claimRecoveryIncident,
+      markRecoveryIncidentManualReview,
+      emitRecoveryManualReviewAlert,
+      schedule,
     });
-    vi.mocked(SupabaseService.resolveRecoveryIncident).mockImplementation(async (input) => ({
-      success: true,
-      get updated() {
-        const mapping = dependencies.getPersistedMapping();
-        return input.gameId === mapping.gameId
-          && input.recoveredRoomId === mapping.recoveredRoomId
-          && input.ownerId === mapping.ownerId
-          && input.fence === mapping.fence;
-      },
-    }));
 
     const recoveredRooms = await new CrashRecoveryService(dependencies).recoverPendingCheckpoints();
-    expect(recoveredRooms).toEqual({ [checkpoint.roomId]: replacementRoomId });
-
-    const replacement = colyseus.getRoomById(replacementRoomId) as MesaRoom;
-    expect(replacement.recoveryLocked).toBe(true);
-    expect(replacement.autoDispose).toBe(false);
-    expect(replacement.state.players.size).toBe(3);
-
-    await expect(colyseus.connectTo(replacementTestRoom, {
-      userId: "outsider",
-      nickname: "Outsider",
-      avatarUrl: "outsider",
-      chips: 10_000_000,
-    })).rejects.toThrow("recuperación");
-
-    for (const userId of checkpoint.rosterUserIds) {
-      await colyseus.connectTo(replacementTestRoom, {
-        userId,
-        nickname: userId,
-        avatarUrl: "default",
-        chips: 10_000_000,
-        accessToken: `recovery-token-${userId}`,
-      });
-    }
-
-    expect(replacement.recoveryLocked).toBe(false);
-    expect(replacement.autoDispose).toBe(true);
-    expect(replacement.state.players.size).toBe(3);
-    expect(Array.from(replacement.state.players.values()).every((player) => player.connected)).toBe(true);
+    expect(recoveredRooms).toEqual({});
+    expect(markRecoveryIncidentManualReview).toHaveBeenCalledWith({
+      gameId: checkpoint.gameId,
+      reason: "No existe evidencia financiera durable vinculada al checkpoint y fence",
+    });
+    expect(emitRecoveryManualReviewAlert).toHaveBeenCalledWith({
+      gameId: checkpoint.gameId,
+      roomId: checkpoint.roomId,
+      reason: "No existe evidencia financiera durable vinculada al checkpoint y fence",
+    });
+    expect(claimRecoveryIncident).not.toHaveBeenCalled();
+    expect(createReplacementRoom).not.toHaveBeenCalled();
+    expect(schedule).not.toHaveBeenCalled();
   });
 
-  it("ante un segundo crash y deadline con roster incompleto no duplica replacement ni refunds", async () => {
+  it("ante un segundo crash sin evidencia no programa expiración ni refunds automáticos", async () => {
     const checkpoint = await createCheckpointFromLiveRoom(colyseus, "chaos-deadline");
-    const scheduled: Array<{ callback: () => Promise<void>; delayMs: number }> = [];
-    const createdRooms: string[] = [];
-    const claimedGames = new Set<string>();
-    const appliedRefundOperations = new Set<string>();
-    const persistedRefunds: Array<{ userId: string; operationId: string }> = [];
+    const schedule = vi.fn();
+    const createReplacementRoom = vi.fn();
+    const deriveRecoveryRefunds = vi.fn();
+    const expireRecoveryIncidentAndRefund = vi.fn();
+    const markRecoveryIncidentManualReview = vi.fn().mockResolvedValue({ success: true, status: "manual_review" });
     const dependencies = createInMemoryDependencies(checkpoint, {
-      claimRecoveryIncident: async ({ gameId }) => {
-        if (claimedGames.has(gameId)) return { claimed: false };
-        claimedGames.add(gameId);
-        return { claimed: true, fence: 1 };
-      },
-      createReplacementRoom: async ({ recovery }) => {
-        const replacement = await colyseus.createRoom<any>("mesa_primera", { recovery });
-        createdRooms.push(replacement.roomId);
-        return { roomId: replacement.roomId };
-      },
-      schedule: (callback, delayMs) => {
-        scheduled.push({ callback, delayMs });
-      },
-      expireRecoveryIncidentAndRefund: async ({ refunds }) => {
-        for (const refund of refunds) {
-          if (appliedRefundOperations.has(refund.operationId)) continue;
-          appliedRefundOperations.add(refund.operationId);
-          persistedRefunds.push(refund);
-        }
-        return { success: true };
-      },
+      schedule,
+      createReplacementRoom,
+      deriveRecoveryRefunds,
+      expireRecoveryIncidentAndRefund,
+      markRecoveryIncidentManualReview,
     });
 
-    await new CrashRecoveryService(dependencies).recoverPendingCheckpoints();
-    await new CrashRecoveryService(dependencies).recoverPendingCheckpoints();
+    expect(await new CrashRecoveryService(dependencies).recoverPendingCheckpoints()).toEqual({});
+    expect(await new CrashRecoveryService(dependencies).recoverPendingCheckpoints()).toEqual({});
 
-    expect(createdRooms).toHaveLength(1);
+    expect(markRecoveryIncidentManualReview).toHaveBeenCalledTimes(2);
+    expect(schedule).not.toHaveBeenCalled();
+    expect(createReplacementRoom).not.toHaveBeenCalled();
+    expect(deriveRecoveryRefunds).not.toHaveBeenCalled();
+    expect(expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+  });
 
-    await Promise.all(scheduled
-      .filter(({ delayMs }) => delayMs === deadline.getTime() - now.getTime())
-      .map(({ callback }) => callback()));
-
-    expect(persistedRefunds).toHaveLength(3);
-    expect(new Set(persistedRefunds.map((refund) => refund.operationId))).toHaveLength(3);
-    expect(new Set(persistedRefunds.map((refund) => refund.userId))).toEqual(new Set(checkpoint.rosterUserIds));
+  it('caracteriza ghost local por userId sin restaurar snapshot ni habilitar recovery', async () => {
+    const room = await colyseus.createRoom('mesa_primera', { tableId: 'ghost-local-sin-recovery' });
+    const first = await colyseus.connectTo(room, { userId: 'ghost-user', deviceId: 'device-a', nickname: 'Original', chips: 10_000_000 });
+    await colyseus.connectTo(room, { userId: 'other-user', deviceId: 'device-b', nickname: 'Otro', chips: 10_000_000 });
+    const server = colyseus.getRoomById(room.roomId) as MesaRoom;
+    const old = server.state.players.get(first.sessionId);
+    if (!old) throw new Error('jugador no creado');
+    server.state.phase = 'GUERRA';
+    server.state.dealerId = first.sessionId;
+    server.state.turnPlayerId = first.sessionId;
+    server.state.activeManoId = first.sessionId;
+    old.chips = 8_000_000;
+    old.cards = '01-O,03-C,05-E,07-B';
+    old.cardCount = 4;
+    old.hasActed = true;
+    // Estado desconectado simulado; no representa un crash ni una reserva nativa.
+    old.connected = false;
+    const rejoined = await colyseus.connectTo(room, { userId: 'ghost-user', deviceId: 'device-a', nickname: 'Rejoin', chips: 10_000_000 });
+    await vi.waitFor(() => expect(server.state.players.has(rejoined.sessionId)).toBe(true));
+    expect(server.state.players.has(first.sessionId)).toBe(false);
+    expect(server.state.players.size).toBe(2);
+    expect(server.state.players.get(rejoined.sessionId)).toMatchObject({ connected: true, chips: 8_000_000, cards: '01-O,03-C,05-E,07-B', cardCount: 4, hasActed: true });
+    expect(server.seatOrder).toContain(rejoined.sessionId);
+    expect(server.seatOrder).not.toContain(first.sessionId);
+    expect(server.state.dealerId).toBe(rejoined.sessionId);
+    expect(server.state.turnPlayerId).toBe(rejoined.sessionId);
+    expect(server.recoveryLocked).toBe(false);
   });
 });
 
@@ -195,6 +190,7 @@ function createInMemoryDependencies(
   let persistedMapping: { gameId: string; recoveredRoomId: string; ownerId: string; fence: number } | undefined;
   return {
     loadPendingRecoveryCheckpoints: async () => [checkpoint],
+    hasUnresolvedFinancialOperation: async () => ({ success: false, error: "No existe evidencia financiera suficiente para recuperar el checkpoint" }),
     createRecoveryIncident: async () => ({ success: true, recoveryDeadlineAt: deadline }),
     claimRecoveryIncident: async () => ({ claimed: true, fence: 1 }),
     saveRecoveredRoomMapping: async (input) => {

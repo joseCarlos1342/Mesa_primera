@@ -1,12 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Client } from 'colyseus';
+import { Room, type Client } from 'colyseus';
 import type { MesaRoom } from '../MesaRoom';
-import { handleConnectionLeave } from '../core/ConnectionManager';
+import { cancelPendingPlayerReconnection, handleConnectionJoin, handleConnectionLeave } from '../core/ConnectionManager';
+import { Player } from '../../schemas/GameState';
+import { syncPlayerWallet } from '../core/WalletSync';
+import { redis } from '../../services/redis';
+import { LiveKitModerationService } from '../../services/LiveKitModerationService';
+import { handleAdminKick, handleSanctionKick } from '../commands/AdminCommand';
+import { SupabaseService } from '../../services/SupabaseService';
+import { checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
 
-vi.mock('../core/WalletSync', () => ({ syncPlayerWallet: vi.fn() }));
-vi.mock('../../services/redis', () => ({ redis: {} }));
-vi.mock('../../services/SupabaseService', () => ({ SupabaseService: {} }));
-vi.mock('../../services/LiveKitModerationService', () => ({ LiveKitModerationService: { removeParticipant: vi.fn() } }));
+vi.mock('../../services/SupabaseService', () => ({ SupabaseService: { checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }), upsertTableSeats: vi.fn(), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn() } }));
+vi.mock('../core/WalletSync', { spy: true });
+vi.mock('../../services/redis', () => ({ redis: { get: vi.fn(), call: vi.fn() } }));
+vi.mock('../../services/LiveKitModerationService', () => ({ LiveKitModerationService: { muteParticipant: vi.fn(), unmuteParticipant: vi.fn(), removeParticipant: vi.fn() } }));
 
 function setup() {
   let resolve!: (client: Client) => void;
@@ -19,9 +26,9 @@ function setup() {
   const oldClient = { sessionId: 'p1', send: vi.fn(), leave: vi.fn() } as unknown as Client;
   const newClient = { sessionId: 'p1', send: vi.fn(), leave: vi.fn() } as unknown as Client;
   const data = {
-    roomId: 'room-1', spectators: new Map(), spectatorAdminIds: new Map(),
+    roomId: 'room-1', spectators: new Map(), spectatorAdminIds: new Map(), waitingRoom: createWaitingRoomState(),
     state: { players: new Map([['p1', player], ['p2', other]]), phase: 'PIQUE', dealerId: 'p1', activeManoId: 'p1' },
-    recoveryLocked: false, seatOrder: ['p1', 'p2'], clientMap: new Map(), metadata: {}, mutedPlayerIds: new Set(),
+    recoveryLocked: false, financialReviewLocked: false, seatOrder: ['p1', 'p2'], clientMap: new Map(), metadata: {}, mutedPlayerIds: new Set(),
     updateLobbyMetadata: vi.fn(), checkStartCountdown: vi.fn(), resetRoomState: vi.fn(),
     clearTurnTimer: vi.fn(), startTurnTimer: vi.fn(),
     noteRecoveryRosterChange: vi.fn(), unlockRecoveryWhenRosterReturns: vi.fn(),
@@ -31,6 +38,196 @@ function setup() {
 }
 
 describe('ConnectionManager reconexión', () => {
+  function waitingTable() {
+    const { data, room } = setup();
+    const timeouts: Array<() => void> = [];
+    Object.assign(room, {
+      clock: { setTimeout: (fn: () => void) => { timeouts.push(fn); return { clear: vi.fn() }; } },
+      waitingRoomTimeouts: () => ({ brokeChoice: 100, spectatorVote: 500, rechargeWaitVote: 500 }),
+      broadcast: vi.fn(), stopCountdown: vi.fn(),
+    });
+    Object.assign(room.state, { phase: 'LOBBY', minPique: 500, rechargeWaitUntil: 0 });
+    for (const id of ['p1', 'p2', 'p3']) room.state.players.set(id, Object.assign(new Player(), {
+      id, supabaseUserId: `user-${id}`, connected: true, chips: id === 'p1' ? 0 : 1000,
+    }));
+    markBrokePlayers(room);
+    const client = (sessionId: string) => ({ sessionId, send: vi.fn(), leave: vi.fn() }) as unknown as Client;
+    async function rejoin(id: string) {
+      const old = room.state.players.get(id)!;
+      old.connected = false;
+      const next = client(id + '-new');
+      await handleConnectionJoin(room, next, { userId: old.supabaseUserId, chips: 9999 });
+      return next;
+    }
+    return { data, room, client, rejoin, timeouts };
+  }
+
+  it('conserva el saldo en espera y el plazo original incluso tras dos cambios de sesión', async () => {
+    const { room, data, rejoin, timeouts } = waitingTable();
+    await rejoin('p1');
+    const next = await rejoin('p1-new');
+    expect(room.state.players.get(next.sessionId)).toMatchObject({ lobbyStatus: 'broke_choosing', isWaiting: true, chips: 0 });
+    timeouts[0]();
+    expect(data.removePlayer).toHaveBeenCalledExactlyOnceWith(next.sessionId);
+    expect(next.send).toHaveBeenCalledWith('broke-timeout', {});
+    expect(room.waitingRoom.brokeTimers.size).toBe(0);
+  });
+
+  it('conserva objetivo, voto y aprobación al cambiar de sesión durante ambas votaciones', async () => {
+    const { room, client, rejoin } = waitingTable();
+    await handleBrokeChoice(room, client('p1'), { choice: 'spectate' });
+    handleSpectatorVote(room, client('p2'), { approve: true });
+    const target = await rejoin('p1');
+    const voter = await rejoin('p2');
+    expect(room.state.spectatorVoteTargetId).toBe(target.sessionId);
+    handleSpectatorVote(room, voter, { approve: false });
+    handleSpectatorVote(room, client('p3'), { approve: true });
+    expect(room.state.players.get(target.sessionId)?.lobbyStatus).toBe('spectator');
+    vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValueOnce(true);
+    await handleBrokeChoice(room, target, { choice: 'recharge_submitted' });
+    handleRechargeWaitVote(room, voter, { choice: 'wait', minutes: 5 });
+    const latestTarget = await rejoin(target.sessionId);
+    const latestVoter = await rejoin(voter.sessionId);
+    handleRechargeWaitVote(room, latestVoter, { choice: 'no_wait' });
+    handleRechargeWaitVote(room, client('p3'), { choice: 'wait', minutes: 15 });
+    expect(room.state.rechargeWaitMinutes).toBe(5);
+    expect(room.state.rechargeWaitTargetIds).toBe(latestTarget.sessionId);
+    expect([...room.waitingRoom.spectatorApproved]).toEqual([latestTarget.sessionId]);
+  });
+
+  it.each(['confirmed', 'rejected'] as const)('resuelve un único cobro %s en el asiento reconectado', async status => {
+    const { room, rejoin } = waitingTable();
+    const collect = vi.mocked(SupabaseService.collectPiqueBandaDebts);
+    collect.mockClear();
+    let finish!: () => void;
+    collect.mockImplementation(() => new Promise(resolve => {
+      finish = () => resolve(status === 'confirmed'
+        ? { status, collected: [{ creditorUserId: 'user-p2', amountCents: 100 }], remainingCents: 0, idempotent: false }
+        : { status, error: 'rechazado' });
+    }));
+    room.state.players.get('p1')!.chips = 1000;
+    const first = onPlayerChipsChanged(room, 'p1');
+    const next = await rejoin('p1');
+    const second = collectBandaDebts(room, next.sessionId);
+    expect(collect).toHaveBeenCalledTimes(1);
+    finish();
+    await Promise.all([first, second]);
+    expect(room.state.players.get(next.sessionId)).toMatchObject(status === 'confirmed'
+      ? { chips: 900, isWaiting: false, lobbyStatus: '' }
+      : { chips: 1000, isWaiting: true, lobbyStatus: 'broke_choosing' });
+    expect(room.state.players.get('p2')?.chips).toBe(status === 'confirmed' ? 1100 : 1000);
+    expect([...room.waitingRoom.debtBlocked]).toEqual(status === 'confirmed' ? [] : [next.sessionId]);
+    expect([...room.waitingRoom.debtOperations.keys()]).toEqual(status === 'confirmed' ? [] : [next.sessionId]);
+    expect(room.waitingRoom.debtInFlight.size).toBe(0);
+  });
+
+  it('mantiene los timers de espera si el último transporte se desconecta durante la gracia', async () => {
+    const { room, data, client, rejoin, timeouts } = waitingTable();
+    for (const id of ['p2', 'p3']) room.state.players.get(id)!.connected = false;
+    const leaving = handleConnectionLeave(room, client('p1'), 1006);
+    const next = await rejoin('p1');
+    await leaving;
+    expect(data.resetRoomState).not.toHaveBeenCalled();
+    timeouts[0]();
+    expect(data.removePlayer).toHaveBeenCalledExactlyOnceWith(next.sessionId);
+  });
+
+  it('termina la verificación de solicitud y su revisión en el asiento que las inició', async () => {
+    const { room, client, rejoin } = waitingTable();
+    const pending = vi.mocked(SupabaseService.hasPendingDepositRequest);
+    let reply!: (value: boolean) => void;
+    pending.mockImplementation(() => new Promise(resolve => { reply = resolve; }));
+    const submitted = handleBrokeChoice(room, client('p1'), { choice: 'recharge_submitted' });
+    const next = await rejoin('p1');
+    reply(true);
+    await submitted;
+    expect(room.state.rechargeWaitTargetIds).toBe(next.sessionId);
+    const checking = checkPendingRecharges(room);
+    const latest = await rejoin(next.sessionId);
+    reply(false);
+    await checking;
+    expect(room.state.rechargeWaitTargetIds).toBe('');
+    expect(room.state.players.get(latest.sessionId)?.lobbyStatus).toBe('broke_choosing');
+    expect(latest.send).toHaveBeenCalledWith('recharge-rejected', {});
+  });
+
+  it('remapea el pique en el mismo objeto cuando ganador y pagador recuperan sus sesiones', async () => {
+    const { data, room } = setup();
+    const contributions = new Map([['p1', 500], ['p2', 250]]);
+    const payer = { sessionId: 'p2', userId: 'user-2', owedCents: 420, chargedCents: 120 };
+    const settlement = { operationId: 'op-p1', gameId: 'game-2', roundNo: 3, winnerSessionId: 'p1', winnerUserId: 'user-1', refundCents: 500, payers: [payer], aborting: true, attempts: 2 };
+    const original = structuredClone(settlement);
+    Object.assign(room, { recoveryLocked: true, recoveryRosterUserIds: ['user-1', 'user-2'], piqueContributions: contributions, pendingPiqueSettlement: settlement });
+    for (const [id, userId] of [['p1', 'user-1'], ['p2', 'user-2']]) {
+      data.state.players.set(id, Object.assign(new Player(), { id, supabaseUserId: userId, connected: false, chips: 700 }));
+      const joined = { sessionId: id + '-new', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+      await handleConnectionJoin(room, joined, { userId, chips: 999 });
+      expect(room.state.players.get(joined.sessionId)?.chips).toBe(700);
+    }
+    expect(room.piqueContributions).toBe(contributions);
+    expect([...contributions]).toEqual([['p1-new', 500], ['p2-new', 250]]);
+    expect(room.pendingPiqueSettlement).toBe(settlement);
+    expect(settlement.payers[0]).toBe(payer);
+    expect(settlement).toEqual({ ...original, winnerSessionId: 'p1-new', payers: [{ ...original.payers[0], sessionId: 'p2-new' }] });
+    expect(data.noteRecoveryRosterChange).toHaveBeenCalledTimes(2);
+    expect(syncPlayerWallet).not.toHaveBeenCalledWith(room, expect.anything());
+  });
+
+  it.each([4000, 1006])('mantiene la mano y los asientos durante recuperación al salir con código %i', async code => {
+    const { data, room, player, oldClient, reject } = setup();
+    data.recoveryLocked = true;
+    const leaving = handleConnectionLeave(room, oldClient, code);
+    if (code === 1006) {
+      expect(data.allowReconnection).toHaveBeenCalledWith(oldClient, 60);
+      reject(new Error('expirada'));
+    }
+    await leaving;
+    expect(player.connected).toBe(false);
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.transferMano).not.toHaveBeenCalled();
+    expect(data.state.dealerId).toBe('p1');
+    expect(data.checkStartCountdown).not.toHaveBeenCalled();
+    expect(data.noteRecoveryRosterChange).toHaveBeenCalledOnce();
+  });
+
+  it('revalida el roster tras marcar conectado el transporte nativo sin sincronizar saldo durante recuperación', async () => {
+    const { data, room, player, oldClient, newClient, resolve } = setup();
+    data.recoveryLocked = true;
+    const rosterEvents: boolean[] = [];
+    data.noteRecoveryRosterChange.mockImplementation(() => rosterEvents.push(player.connected));
+    const atUnlock = vi.fn();
+    data.unlockRecoveryWhenRosterReturns.mockImplementation(() => atUnlock(player.connected, data.clientMap.get('p1')));
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(atUnlock).toHaveBeenCalledWith(true, newClient);
+    expect(rosterEvents).toEqual([false, true]);
+    expect(syncPlayerWallet).not.toHaveBeenCalledWith(room, expect.anything());
+  });
+
+  it('el último ghost deja al desbloqueo reanudar el turno una sola vez', async () => {
+    const { data, room } = setup();
+    Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
+    data.state.players.set('p1', Object.assign(new Player(), { id: 'p1', connected: false, supabaseUserId: 'user-1' }));
+    Object.assign(data.state, { turnPlayerId: 'p1' });
+    data.unlockRecoveryWhenRosterReturns.mockImplementation(() => {
+      data.recoveryLocked = false;
+      data.startTurnTimer();
+    });
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await handleConnectionJoin(room, joined, { userId: 'user-1' });
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+  });
+
+  it('no crea un asiento nuevo si falta el ghost de un usuario del roster en recuperación', async () => {
+    const { data, room, newClient } = setup();
+    Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-3'] });
+    const joined = { ...newClient, sessionId: 'p3' } as Client;
+    await expect(handleConnectionJoin(room, joined, { userId: 'user-3', chips: 10_000_000 })).rejects.toThrow(/roster|recuperación/i);
+    expect([...data.state.players.keys()]).toEqual(['p1', 'p2']);
+    expect(data.clientMap.has('p3')).toBe(false);
+  });
+
   it('PIQUE conserva turno y reanuda timer tras reconexión nativa durante gracia', async () => {
     const { data, room, oldClient, newClient, resolve } = setup();
     Object.assign(data.state, { turnPlayerId: 'p1' });
@@ -44,6 +241,189 @@ describe('ConnectionManager reconexión', () => {
     expect(startTurnTimer).toHaveBeenCalledOnce();
   });
 
+  it('PIQUE retira sin banda al expirar gracia y continúa con el siguiente asiento', async () => {
+    const { data, room, oldClient, reject } = setup();
+    Object.assign(data.state, { turnPlayerId: 'p1' });
+    const passers = new Set<string>(); const advanceTurnPhase2 = vi.fn();
+    const pending = new Set(['p1']); const preBet = new Set(['p1']);
+    Object.assign(data, { clearTurnTimer: vi.fn(), piquePassPlayerIds: passers, piqueReopenPendingIds: pending, piquePreBetPasserIds: preBet, advanceTurnPhase2,
+      removePlayer: vi.fn((id: string) => { data.state.players.delete(id); data.seatOrder = data.seatOrder.filter(seat => seat !== id); }) });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    reject(new Error('expirada'));
+    await leaving;
+    expect(data.removePlayer).toHaveBeenCalledWith('p1');
+    expect(passers.has('p1')).toBe(false);
+    expect(pending.has('p1')).toBe(false);
+    expect(preBet.has('p1')).toBe(false);
+    expect(advanceTurnPhase2).toHaveBeenCalledWith('p2');
+  });
+  it('protege descarte ya realizado ante salida antes de crear cola de reemplazos', async () => {
+    const { data, room, oldClient, player } = setup();
+    data.state.phase = 'DESCARTE';
+    Object.assign(player, { isFolded: false, pendingDiscardCards: ['old-card'] });
+    await handleConnectionLeave(room, oldClient, 4000);
+    expect(data.financialReviewLocked).toBe(true);
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.state.players.get('p1')).toBe(player);
+  });
+  it('rechaza ghost anónimo basado únicamente en deviceId sin exponer cartas', async () => {
+    const { data, room } = setup();
+    const ghost = Object.assign(new Player(), { id: 'p1', connected: false, cards: '1O,2O', deviceId: 'device', supabaseUserId: '' });
+    data.state.players.set('p1', ghost);
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await expect(handleConnectionJoin(room, joined, { deviceId: 'device', chips: 10_000_000 })).rejects.toThrow();
+    expect(data.state.players.get('p1')).toBe(ghost);
+    expect(joined.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+  });
+
+  it('conserva las últimas cartas conocidas al remapear la sesión autenticada', async () => {
+    const { data, room } = setup();
+    const ghost = Object.assign(new Player(), { id: 'p1', nickname: 'Ana', connected: false, supabaseUserId: 'user-1' });
+    data.state.players.set('p1', ghost);
+    const cards = new Map([['p1', '1-O,2-O'], ['p2', '3-C']]);
+    Object.assign(data, { snapshotBuilder: { lastKnownCards: cards }, unlockRecoveryWhenRosterReturns: vi.fn() });
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 10_000_000 });
+    expect(cards.get('p3')).toBe('1-O,2-O');
+    expect(cards.has('p1')).toBe(false);
+    expect(cards.get('p2')).toBe('3-C');
+  });
+  it('salida voluntaria con reemplazos pendientes bloquea antes de resetear o retirar', async () => {
+    const { data, room, oldClient, player } = setup();
+    data.state.phase = 'COMPLETAR_DESCARTE';
+    Object.assign(player, { pendingDiscardCards: ['old-card'] });
+    data.state.players.get('p2')!.connected = false;
+    await handleConnectionLeave(room, oldClient, 4000);
+    expect(data.financialReviewLocked).toBe(true);
+    expect(data.resetRoomState).not.toHaveBeenCalled();
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.state.players.get('p1')).toBe(player);
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await expect(handleConnectionJoin(room, joined, { userId: 'user-1', chips: 10_000_000 })).rejects.toThrow('revisión financiera');
+    expect(data.state.players.has('p3')).toBe(false);
+  });
+
+  it('último jugador con reemplazos espera gracia y bloquea antes de retirar al vencer', async () => {
+    const { data, room, oldClient, player, reject } = setup();
+    data.state.phase = 'COMPLETAR_DESCARTE';
+    Object.assign(player, { pendingDiscardCards: ['old-card'] });
+    data.state.players.get('p2')!.connected = false;
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    expect(data.resetRoomState).not.toHaveBeenCalled();
+    expect(data.financialReviewLocked).toBe(false);
+    reject(new Error('expirada'));
+    await leaving;
+    expect(data.financialReviewLocked).toBe(true);
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.state.players.get('p1')).toBe(player);
+  });
+
+  it('la salida de quien ya completó sus reemplazos no activa el bloqueo de reparto', async () => {
+    const { data, room, oldClient, player } = setup();
+    data.state.phase = 'COMPLETAR_DESCARTE';
+    Object.assign(player, { pendingDiscardCards: [] });
+    await handleConnectionLeave(room, oldClient, 4000);
+    expect(data.financialReviewLocked).toBe(false);
+    expect(data.removePlayer).toHaveBeenCalledWith('p1');
+  });
+
+  it.each([4000, 1006])('conserva el roster ante desconexión %i durante revisión financiera', async (code) => {
+    const { data, room, oldClient, player } = setup();
+    data.financialReviewLocked = true;
+    data.state.players.get('p2')!.connected = false;
+    await handleConnectionLeave(room, oldClient, code);
+    expect(player.connected).toBe(false);
+    expect(data.state.players.has('p1')).toBe(true);
+    expect(data.transferMano).not.toHaveBeenCalled();
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.resetRoomState).not.toHaveBeenCalled();
+  });
+
+  it('conserva el roster cuando vence una reconexión iniciada antes de revisión financiera', async () => {
+    const { data, room, oldClient, reject } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    data.financialReviewLocked = true;
+    reject(new Error('expirada'));
+    await leaving;
+    expect(data.state.players.has('p1')).toBe(true);
+    expect(data.transferMano).not.toHaveBeenCalled();
+    expect(data.removePlayer).not.toHaveBeenCalled();
+  });
+
+  it('conserva el roster si se bloquea durante la revocación de voz de una salida consentida', async () => {
+    const { data, room, oldClient, player } = setup();
+    let finish!: (value: boolean) => void;
+    vi.mocked(LiveKitModerationService.removeParticipant).mockReturnValueOnce(new Promise<boolean>(resolve => { finish = resolve; }));
+    const leaving = handleConnectionLeave(room, oldClient, 4000);
+    expect(LiveKitModerationService.removeParticipant).toHaveBeenCalledWith('room-1', 'user-1');
+    data.financialReviewLocked = true;
+    finish(true);
+    await leaving;
+    expect(data.state.players.get('p1')).toBe(player);
+    expect(data.removePlayer).not.toHaveBeenCalled();
+  });
+
+  it('rechaza nuevos ingresos durante revisión financiera sin alterar el roster', async () => {
+    const { data, room, newClient } = setup();
+    data.financialReviewLocked = true;
+    await expect(handleConnectionJoin(room, newClient, { userId: 'user-1', chips: 10_000_000 })).rejects.toThrow('revisión financiera');
+    expect([...data.state.players.keys()]).toEqual(['p1', 'p2']);
+  });
+  it.each(['kick', 'sanción'])('cancela la reserva real al retirar por %s, sin restaurar ni enviar cartas', async (kind) => {
+    const { data, room, oldClient, pending, player } = setup();
+    // La retirada directa solo es segura en lobby; durante mano se rechaza.
+    data.state.phase = 'LOBBY';
+    const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
+    data.spectators.set('admin' as never, admin as never);
+    data.spectatorAdminIds.set('admin' as never, 'admin-id' as never);
+    Object.assign(data, { clients: [], removePlayer: vi.fn((id: string) => data.state.players.delete(id)) });
+    vi.mocked(LiveKitModerationService.removeParticipant).mockResolvedValue(true);
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    if (kind === 'kick') {
+      handleAdminKick(room, admin, { playerId: 'p1' });
+    } else {
+      vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-id', roomId: 'room-1', userId: 'user-1' }) as never);
+      await handleSanctionKick(room, admin, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });
+    }
+    await leaving;
+    expect(pending.reject).toHaveBeenCalledOnce();
+    expect(data.removePlayer).toHaveBeenCalledTimes(1);
+    expect(data.state.players.has('p1')).toBe(false);
+    expect(player.connected).toBe(false);
+    expect(oldClient.send).not.toHaveBeenCalled();
+    expect(LiveKitModerationService.removeParticipant).toHaveBeenCalledWith('room-1', 'user-1');
+  });
+
+  it.each(['kick', 'sanción'])('invalida el token reservado de Colyseus al retirar por %s', async (kind) => {
+    vi.useFakeTimers();
+    try {
+      const { data, room, oldClient } = setup();
+      data.state.phase = 'LOBBY';
+      const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
+      data.spectators.set('admin' as never, admin as never);
+      data.spectatorAdminIds.set('admin' as never, 'admin-id' as never);
+      Object.assign(data, { clients: [], removePlayer: vi.fn((id: string) => data.state.players.delete(id)) });
+      vi.mocked(LiveKitModerationService.removeParticipant).mockResolvedValue(true);
+      const sdkRoom = new Room();
+      sdkRoom.autoDispose = false;
+      Object.assign(oldClient, { reconnectionToken: 'token-p1' });
+      data.allowReconnection = sdkRoom.allowReconnection.bind(sdkRoom) as typeof data.allowReconnection;
+      const leaving = handleConnectionLeave(room, oldClient, 1006);
+      expect(sdkRoom.hasReservedSeat('p1', 'token-p1')).toBe(true);
+      if (kind === 'kick') handleAdminKick(room, admin, { playerId: 'p1' });
+      else {
+        vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-id', roomId: 'room-1', userId: 'user-1' }) as never);
+        await handleSanctionKick(room, admin, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });
+      }
+      await leaving;
+      await Promise.resolve();
+      expect(sdkRoom.hasReservedSeat('p1', 'token-p1')).toBe(false);
+      expect(sdkRoom.checkReconnectionToken('token-p1')).toBeUndefined();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
   it('no restaura ni envía cartas si el jugador fue retirado durante la reserva', async () => {
     const { data, room, oldClient, newClient, player, resolve } = setup();
     const leaving = handleConnectionLeave(room, oldClient, 1006);
@@ -68,7 +448,6 @@ describe('ConnectionManager reconexión', () => {
     expect(player.connected).toBe(true);
     expect(data.clientMap.get('p1')).toBe(newClient);
     expect(newClient.send).toHaveBeenCalledWith('private-cards', ['1O', '2O']);
-    expect(oldClient.send).not.toHaveBeenCalled();
   });
 
   it('no transfiere la mano ni elimina otro jugador cuando expira una reserva reemplazada', async () => {
@@ -80,5 +459,204 @@ describe('ConnectionManager reconexión', () => {
 
     expect(data.transferMano).not.toHaveBeenCalled();
     expect(data.removePlayer).not.toHaveBeenCalled();
+  });
+
+  it('permite cancelar la reserva pendiente sin ejecutar el cleanup de expiración', async () => {
+    const { data, room, oldClient, pending } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(true);
+    await leaving;
+
+    expect(pending.reject).toHaveBeenCalledOnce();
+    expect(data.transferMano).not.toHaveBeenCalled();
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(false);
+  });
+
+  it('cierra la conexión si la expulsión coincide con una reserva ya resuelta', async () => {
+    const { data, room, oldClient, newClient, player, resolve } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(true);
+    data.state.players.delete('p1');
+    await leaving;
+
+    expect(player.connected).toBe(false);
+    expect(newClient.leave).toHaveBeenCalledWith(4403, expect.any(String));
+    expect(newClient.send).not.toHaveBeenCalled();
+    expect(data.clientMap.has('p1')).toBe(false);
+  });
+
+  it('cancela la reserva real de Colyseus y rechaza el token anterior', async () => {
+    vi.useFakeTimers();
+    try {
+      const { data, room, oldClient } = setup();
+      const sdkRoom = new Room();
+      sdkRoom.autoDispose = false;
+      Object.assign(oldClient, { reconnectionToken: 'token-p1' });
+      data.allowReconnection = sdkRoom.allowReconnection.bind(sdkRoom) as typeof data.allowReconnection;
+
+      const leaving = handleConnectionLeave(room, oldClient, 1006);
+      expect(sdkRoom.hasReservedSeat('p1', 'token-p1')).toBe(true);
+      expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(true);
+      await leaving;
+      await Promise.resolve();
+      expect(sdkRoom.hasReservedSeat('p1', 'token-p1')).toBe(false);
+      expect(sdkRoom.checkReconnectionToken('token-p1')).toBeUndefined();
+      expect(data.removePlayer).not.toHaveBeenCalled();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('conserva la obligación del pasador al reconectar con otra sesión', async () => {
+    const { data, room, oldClient } = setup();
+    const ghost = Object.assign(new Player(), { id: 'p1', nickname: 'Ana', connected: true, cards: '1O,2O', supabaseUserId: 'user-1' });
+    data.state.players.set('p1', ghost);
+    const passers = new Set(['p1']);
+    const preBetPassers = new Set(['p1']);
+    const reopenPending = new Set(['p1']);
+    Object.assign(data, { seatOrder: ['p1'], piquePassPlayerIds: passers, piquePreBetPasserIds: preBetPassers, piqueReopenPendingIds: reopenPending, unlockRecoveryWhenRosterReturns: vi.fn() });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+
+    await handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 6_000_000 });
+    await leaving;
+    expect(passers.has('p3')).toBe(true);
+    expect(passers.has('p1')).toBe(false);
+    expect([...preBetPassers]).toEqual(['p3']);
+    expect([...reopenPending]).toEqual(['p3']);
+  });
+
+  it('remapea referencias activas sin reescribir historial al reconectar por identidad', async () => {
+    const { data, room, oldClient } = setup();
+    const ghost = Object.assign(new Player(), { id: 'p1', nickname: 'Ana', connected: true, cards: '1O,2O', supabaseUserId: 'user-1' });
+    const other = Object.assign(new Player(), { id: 'p2', supabaseUserId: 'user-2' });
+    data.state.players.set('p1', ghost);
+    data.state.players.set('p2', other);
+    const folds = new Map([['p1', 1], ['p2', 2]]);
+    const voters = new Map([['p1', true], ['p2', false]]);
+    const pending = { overallWinnerId: 'p1', potWinners: [{ winnerId: 'p1', payout: 100 }], activePlayers: [ghost, other], totalPayout: 100, totalRake: 0 };
+    const history = [{ player: 'p1', event: 'paso', sidePots: pending.potWinners }];
+    Object.assign(data.state, { turnPlayerId: 'p1', highestBetPlayerId: 'p1', proposedPiqueBy: 'p1' });
+    Object.assign(data, {
+      seatOrder: ['p1', 'p2'], unlockRecoveryWhenRosterReturns: vi.fn(),
+      piqueFoldCount: folds, piqueVoters: voters, piqueProposerId: 'p1',
+      juegoCallers: ['p2', 'p1'], pendingPiqueWinnerId: 'p1', pendingPiqueWinnerIds: ['p1', 'p2'],
+      pendingPiqueContestantIds: ['p1', 'p2'], pendingPiqueReopenCallers: [{ playerId: 'p1', amount: 50 }],
+      pendingLlevoJuegoPlayerId: 'p1', forcedShowdownRevealWinnerId: 'p1', pendingPasoJuegoPlayerId: 'p1',
+      apuesta4OriginalManoId: 'p1', pasoPendienteIds: new Set(['p1']), juegoValidationPendingIds: new Set(['p1']),
+      juegoValidationResponses: new Map([['p1', { action: 'voy' }]]), juegoValidationPlayersWithJuego: ['p1'],
+      juegoValidationCallerId: 'p1', pendingShowdownData: pending, currentTimeline: history,
+    });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 6_000_000 });
+    await leaving;
+
+    const active = data as unknown as MesaRoom;
+    expect([...folds]).toEqual([['p3', 1], ['p2', 2]]);
+    expect([...voters]).toEqual([['p3', true], ['p2', false]]);
+    expect(active.state.highestBetPlayerId).toBe('p3');
+    expect(active.state.proposedPiqueBy).toBe('p3');
+    expect(active.piqueProposerId).toBe('p3');
+    expect(active.juegoCallers).toEqual(['p2', 'p3']);
+    expect(active.pendingPiqueWinnerId).toBe('p3');
+    expect(active.pendingPiqueWinnerIds).toEqual(['p3', 'p2']);
+    expect(active.pendingPiqueContestantIds).toEqual(['p3', 'p2']);
+    expect(active.pendingPiqueReopenCallers).toEqual([{ playerId: 'p3', amount: 50 }]);
+    expect([active.pendingLlevoJuegoPlayerId, active.forcedShowdownRevealWinnerId, active.pendingPasoJuegoPlayerId, active.apuesta4OriginalManoId, active.juegoValidationCallerId]).toEqual(Array(5).fill('p3'));
+    expect([...active.pasoPendienteIds]).toEqual(['p3']);
+    expect([...active.juegoValidationPendingIds]).toEqual(['p3']);
+    expect([...active.juegoValidationResponses.keys()]).toEqual(['p3']);
+    expect(active.juegoValidationPlayersWithJuego).toEqual(['p3']);
+    expect(pending.overallWinnerId).toBe('p3');
+    expect(pending.potWinners[0].winnerId).toBe('p3');
+    expect(pending.activePlayers[0]).toBe(data.state.players.get('p3'));
+    expect(history).toEqual([{ player: 'p1', event: 'paso', sidePots: [{ winnerId: 'p1', payout: 100 }] }]);
+  });
+
+  it('al restaurar por identidad cancela la reserva nativa anterior', async () => {
+    const { data, room, oldClient, pending } = setup();
+    const ghost = Object.assign(new Player(), { id: 'p1', nickname: 'Ana', connected: true, cards: '1O,2O', supabaseUserId: 'user-1' });
+    data.state.players.set('p1', ghost);
+    Object.assign(data, { seatOrder: ['p1'], updateLobbyMetadata: vi.fn(), unlockRecoveryWhenRosterReturns: vi.fn() });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+
+    await handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 6_000_000 });
+    expect(pending.reject).toHaveBeenCalledOnce();
+    await leaving;
+    expect(data.state.players.has('p3')).toBe(true);
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(joined.send).toHaveBeenCalledWith('private-cards', ['1O', '2O']);
+  });
+
+  it('no envía cartas si expulsan al ghost mientras se verifica la moderación de voz', async () => {
+    const { data, room } = setup();
+    const ghost = Object.assign(new Player(), { id: 'p1', nickname: 'Ana', connected: false, cards: '1O,2O', supabaseUserId: 'user-1' });
+    data.state.players.set('p1', ghost);
+    Object.assign(data, { seatOrder: ['p1'], unlockRecoveryWhenRosterReturns: vi.fn() });
+    data.mutedPlayerIds.add('user-1');
+    let resume!: (value: string) => void;
+    vi.mocked(redis.get).mockReturnValueOnce(new Promise((resolve) => { resume = resolve; }) as ReturnType<typeof redis.get>);
+    const oldRedisUrl = process.env.REDIS_URL;
+    process.env.REDIS_URL = 'redis://test';
+    try {
+      const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+      const joining = handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 6_000_000 });
+      await vi.waitFor(() => expect(resume).toBeDefined());
+      data.state.players.delete('p3');
+      resume('1');
+      await joining;
+
+      expect(joined.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+      expect(joined.send).not.toHaveBeenCalledWith('room-config', expect.anything());
+      expect(joined.leave).toHaveBeenCalledWith(4403, expect.any(String));
+      expect(LiveKitModerationService.muteParticipant).not.toHaveBeenCalled();
+    } finally {
+      if (oldRedisUrl === undefined) delete process.env.REDIS_URL;
+      else process.env.REDIS_URL = oldRedisUrl;
+    }
+  });
+
+  it.each(['retirado', 'reemplazado'])('detiene la incorporación normal si el jugador es %s durante la moderación de voz', async (change) => {
+    const { data, room } = setup();
+    data.state.players.clear();
+    data.state.phase = 'LOBBY';
+    data.state.dealerId = '';
+    const seatOrder: string[] = [];
+    Object.assign(data, { seatOrder });
+    data.mutedPlayerIds.add('user-1');
+    let resume!: (value: string) => void;
+    vi.mocked(redis.get).mockReturnValueOnce(new Promise((resolve) => { resume = resolve; }) as ReturnType<typeof redis.get>);
+    const oldRedisUrl = process.env.REDIS_URL;
+    process.env.REDIS_URL = 'redis://test';
+    try {
+      const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+      const joining = handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 6_000_000 });
+      await vi.waitFor(() => expect(resume).toBeDefined());
+      data.state.players.delete('p3');
+      const replacement = { id: 'p3', nickname: 'Otra', connected: true, cards: '', supabaseUserId: 'user-2' };
+      const replacementClient = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+      if (change === 'reemplazado') {
+        data.state.players.set('p3', replacement);
+        data.clientMap.set('p3', replacementClient);
+      }
+      resume('1');
+      await joining;
+
+      expect(seatOrder).toEqual([]);
+      expect(data.state.dealerId).toBe('');
+      expect(data.clientMap.get('p3')).toBe(change === 'reemplazado' ? replacementClient : undefined);
+      expect(data.updateLobbyMetadata).not.toHaveBeenCalled();
+      expect(data.checkStartCountdown).not.toHaveBeenCalled();
+      expect(joined.send).not.toHaveBeenCalled();
+      expect(joined.leave).toHaveBeenCalledWith(4403, expect.any(String));
+    } finally {
+      if (oldRedisUrl === undefined) delete process.env.REDIS_URL;
+      else process.env.REDIS_URL = oldRedisUrl;
+    }
   });
 });

@@ -2,6 +2,7 @@ import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { evaluateHand } from "../combinations";
 import { SupabaseService } from "../../services/SupabaseService";
+import { piqueBetReference } from "../../services/pique-references";
 
 /**
  * PlayerActionCommand — handler unificado del mensaje "action" extraído de MesaRoom.
@@ -26,7 +27,14 @@ export function validateBetAmount(amount: unknown): amount is number {
 }
 
 export async function handlePlayerAction(room: MesaRoom, client: Client, message: any): Promise<void> {
-  const operation = room.actionQueue.then(() => handlePlayerActionUnlocked(room, client, message));
+  const operation = room.actionQueue.then(async () => {
+    if (room.recoveryLocked || room.financialReviewLocked) return;
+    const oldTurn = room.state.turnPlayerId;
+    const gameId = room.currentGameId;
+    const eventCount = room.currentTimeline.length;
+    await handlePlayerActionUnlocked(room, client, message);
+    await room.recordCompletedRecoveryTurn(gameId, oldTurn, eventCount);
+  });
   room.actionQueue = operation.then(() => undefined, () => undefined);
   await operation;
 }
@@ -164,7 +172,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       } else {
         // Persist bet to DB before modifying RAM state
         if (player.supabaseUserId) {
-          const result = await SupabaseService.recordBet(player.supabaseUserId, actualBet, r.currentGameId, undefined, { roomId: r.roomId, tableName: r.metadata?.tableName, phase: 'PIQUE', operationId: `bet-${r.currentGameId}-${player.id}-PIQUE-${r.currentTimeline.length}` });
+          const result = await SupabaseService.recordBet(player.supabaseUserId, actualBet, r.currentGameId, undefined, { roomId: r.roomId, tableName: r.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(r.currentGameId, r.piqueRoundNo) });
           if (result && !result.success && result.isBalanceError) {
             player.isFolded = true;
             r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
@@ -181,6 +189,8 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         }
         player.chips -= actualBet;
         r.state.piquePot += actualBet;
+        // Aporte confirmado por el ledger con referencia durable de la ronda.
+        r.piqueContributions.set(client.sessionId, (r.piqueContributions.get(client.sessionId) ?? 0) + actualBet);
         r.state.lastAction = `${player.nickname} va $${(actualBet / 100).toLocaleString()} para Pique`;
       }
     }

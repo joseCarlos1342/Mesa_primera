@@ -23,6 +23,11 @@ export class Player extends Schema {
   @type("uint8") cardCount: number = 0;
   /** Cartas visibles para todos (durante SORTEO_MANO y SHOWDOWN). */
   @type("string") revealedCards: string = "";
+  /**
+   * Estado del jugador sin saldo en la sala de espera:
+   * "" normal | broke_choosing | spectator_vote | broke_rejected | spectator | recharge_pending.
+   */
+  @type("string") lobbyStatus: string = "";
 
   // ── Server-only properties (NEVER synced to clients) ──
   /** Mano real del jugador. Solo el servidor lo conoce; se envía por mensaje privado al dueño. */
@@ -62,6 +67,23 @@ export class GameState extends Schema {
   @type("boolean") isFirstGame: boolean = true; // Define si es la primera partida de la sesión para el Sorteo
   /** Última carta del mazo revelada boca arriba al finalizar el reparto; visible el resto de la partida */
   @type("string") bottomCard: string = "";
+  // ── Sala de espera: votaciones por jugadores sin saldo ──
+  /** Sesión que pidió quedarse como espectador ("" si no hay votación). */
+  @type("string") spectatorVoteTargetId: string = "";
+  @type("number") spectatorVoteDeadline: number = 0;
+  @type("uint8") spectatorVotesFor: number = 0;
+  @type("uint8") spectatorVotersTotal: number = 0;
+  /** Votación activa sobre esperar a quien tiene una recarga en revisión. */
+  @type("boolean") rechargeWaitVoting: boolean = false;
+  @type("number") rechargeWaitVoteDeadline: number = 0;
+  /** Sesiones con recarga en revisión, separadas por coma. */
+  @type("string") rechargeWaitTargetIds: string = "";
+  @type("uint8") rechargeWaitVotesWait: number = 0;
+  @type("uint8") rechargeWaitVotesNoWait: number = 0;
+  @type("uint8") rechargeWaitVotersTotal: number = 0;
+  /** Minutos acordados y fin de la espera (epoch ms; 0 = sin espera activa). */
+  @type("uint8") rechargeWaitMinutes: number = 0;
+  @type("number") rechargeWaitUntil: number = 0;
   // ── Pique Mínimo y Votación ──
   @type("uint32") minPique: number = 500_000; // $5,000 por defecto (en centavos)
   @type("uint32") proposedPique: number = 0; // 0 = sin propuesta activa

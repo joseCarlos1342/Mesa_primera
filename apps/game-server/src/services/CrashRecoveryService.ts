@@ -1,7 +1,8 @@
 import { matchMaker } from "colyseus";
 import { createHash, randomUUID } from "node:crypto";
 import { AlertService } from "./AlertService";
-import { isRecoverableGamePhase, stableJson } from "./RecoveryPolicy";
+import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "./RecoveryPolicy";
+import { IncompleteRecoveryBatch, bindLeaseRenewal, bindRecoveryExpiration, bindReplacementLifecycle, continueIncident, coordinateDeadline, coordinateExpiration, coordinateGuardedExpiration, coordinateLeaseAttempt, createDeferredReviewCleanup, discardTrackedReplacement, runReplacementLifecycle, type ReplacementQuarantine } from "./RecoveryCoordination";
 import {
   markRecoveryDegraded,
   markRecoveryHealthy,
@@ -18,13 +19,16 @@ import {
 
 export interface CrashRecoveryDependencies {
   loadPendingRecoveryCheckpoints: () => Promise<PendingRecoveryCheckpoint[]>;
+  // Un resultado negativo solo es válido con evidencia durable del checkpoint
+  // y exclusión de operaciones concurrentes; una consulta aislada no basta.
+  hasUnresolvedFinancialOperation: (gameId: string) => Promise<{ success: boolean; unresolved?: boolean; error?: string }>;
   createRecoveryIncident: (input: RecoveryIncidentInput) => Promise<{ success: boolean; recoveryDeadlineAt?: Date; error?: string }>;
   claimRecoveryIncident: (input: RecoveryClaimInput) => Promise<{ claimed: boolean; fence?: number; error?: string }>;
   saveRecoveredRoomMapping: (input: RecoveredRoomMappingInput) => Promise<{ success: boolean; error?: string }>;
   renewRecoveredRoomMappingLease: (input: RecoveredRoomMappingInput) => Promise<{ renewed: boolean; error?: string }>;
   createReplacementRoom: (options: {
     recovery: Record<string, unknown>;
-    recoveryContext: { ownerId: string; fence: number };
+    recoveryContext: RecoveryRoomContext;
   }) => Promise<{ roomId: string }>;
   disposeReplacementRoom: (roomId: string) => Promise<void>;
   deriveRecoveryRefunds: (gameId: string) => Promise<{ success: boolean; refunds?: Array<{ userId: string; amountCents: number }>; error?: string }>;
@@ -33,6 +37,7 @@ export interface CrashRecoveryDependencies {
   emitRecoveryManualReviewAlert: (input: { gameId?: string; roomId?: string; reason: string }) => Promise<void>;
   emitRecoveryInfrastructureAlert: (input: { event: "checkpoint_load_failed" | "replacement_retry"; gameId?: string; roomId?: string; reason: string }) => Promise<void>;
   schedule: (callback: () => Promise<void>, delayMs: number) => unknown;
+  cancelSchedule?: (handle: unknown) => void;
   now: () => Date;
 }
 
@@ -71,10 +76,6 @@ function hasNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function isPositiveSafeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
 function hasRecoveryIdentifiers(checkpoint: PendingRecoveryCheckpoint): boolean {
   return hasNonEmptyString(checkpoint.gameId) && hasNonEmptyString(checkpoint.roomId);
 }
@@ -94,6 +95,9 @@ function checkpointPhase(checkpoint: PendingRecoveryCheckpoint): string | undefi
 
 const defaultDependencies: CrashRecoveryDependencies = {
   loadPendingRecoveryCheckpoints: () => SupabaseService.loadPendingRecoveryCheckpoints(),
+  // No existe todavía una prueba persistida y atómica que relacione el
+  // checkpoint con todas las operaciones financieras. Fallar cerrado.
+  hasUnresolvedFinancialOperation: async () => ({ success: false, error: "No existe evidencia financiera suficiente para recuperar el checkpoint" }),
   createRecoveryIncident: (input) => SupabaseService.createRecoveryIncident(input),
   claimRecoveryIncident: (input) => SupabaseService.claimRecoveryIncident(input),
   saveRecoveredRoomMapping: (input) => SupabaseService.saveRecoveredRoomMapping(input),
@@ -125,24 +129,34 @@ const defaultDependencies: CrashRecoveryDependencies = {
     });
   },
   schedule: (callback, delayMs) => setTimeout(() => { void callback(); }, delayMs),
+  cancelSchedule: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   now: () => new Date(),
 };
-
-function stableRecoveryRefundOperationId(gameId: string, userId: string): string {
-  const bytes = createHash("sha256").update(`recovery-refund:${gameId}:${userId}`).digest();
-  bytes[6] = (bytes[6] & 0x0f) | 0x50;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = bytes.subarray(0, 16).toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 
 /** Detecta checkpoints de juegos interrumpidos al iniciar el proceso. */
 export class CrashRecoveryService {
   private readonly recoveryOwnerId = randomUUID();
   private readonly replacementRoomIds = new Map<string, string>();
+  // Solo memoria: no constituye un registro durable ni prueba de ownership.
+  private readonly quarantinedReplacements = new Map<string, Array<ReplacementQuarantine & { gameId: string; originalRoomId: string; ownerId: string }>>();
+  private readonly deferredReviewCleanup = createDeferredReviewCleanup(async (gameId, roomId) => {
+    if (this.replacementRoomIds.get(gameId) !== roomId) {
+      // No se puede demostrar propiedad/fence de la sala antigua: conservar pendiente.
+      throw new Error('No se puede verificar la identidad vigente del replacement pendiente');
+    }
+    await this.disposeReplacementRoom(gameId);
+  });
   private checkpointLoadRetries = 0;
   private readonly replacementRetries = new Map<string, number>();
   private readonly leaseRenewalRetries = new Map<string, number>();
+  private readonly manualReviewRetries = new Map<string, { attempt: number; cancel?: () => void }>();
+  private readonly manualReviewInFlight = new Map<string, Promise<{ success: boolean; status?: string; error?: string }>>();
+  private readonly cleanupRetries = new Map<string, { attempt: number; cancel?: () => void }>();
+  private readonly cleanupInFlight = new Map<string, Promise<void>>();
+  private readonly incidentRetries = new Map<string, { attempt: number; cancel?: () => void }>();
+  private readonly incidentInFlight = new Map<string, Promise<{ success: boolean; recoveryDeadlineAt?: Date; error?: string }>>();
+  private readonly scheduledTasks = new Set<() => void>();
+  private stopped = false;
 
   constructor(
     private readonly dependencies: CrashRecoveryDependencies = defaultDependencies,
@@ -153,26 +167,68 @@ export class CrashRecoveryService {
     return this.recoverPendingCheckpoints();
   }
 
+  /** Cancela timers locales; no cancela ni espera operaciones externas en vuelo. */
+  public stop(): void {
+    this.stopped = true;
+    for (const cancel of this.scheduledTasks) cancel();
+    this.scheduledTasks.clear();
+    this.manualReviewRetries.clear();
+    this.cleanupRetries.clear();
+    this.incidentRetries.clear();
+    this.deferredReviewCleanup.clear();
+  }
+
+  private scheduleTask(callback: () => Promise<void>, delayMs: number): () => void {
+    if (this.stopped) return () => {};
+    let active = true;
+    let handle: unknown;
+    const cancel = () => {
+      if (!active) return;
+      active = false;
+      this.scheduledTasks.delete(cancel);
+      this.dependencies.cancelSchedule?.(handle);
+    };
+    this.scheduledTasks.add(cancel);
+    handle = this.dependencies.schedule(async () => {
+      if (!active || this.stopped) return;
+      active = false;
+      this.scheduledTasks.delete(cancel);
+      await callback();
+    }, delayMs);
+    return cancel;
+  }
+
   async recoverPendingCheckpoints(): Promise<Record<string, string>> {
     const recoveredRooms: Record<string, string> = {};
+    if (this.stopped) return recoveredRooms;
     let checkpoints: PendingRecoveryCheckpoint[];
     try {
       checkpoints = await this.dependencies.loadPendingRecoveryCheckpoints();
       this.checkpointLoadRetries = 0;
       markRecoveryHealthy();
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      if (this.stopped) return recoveredRooms;
+      const reason = "No se pudieron cargar los checkpoints de recuperación.";
       this.observer.record({ level: "error", event: "checkpoint_load_failed", errCode: "checkpoint_load_failed" });
       markRecoveryDegraded("checkpoint_load_failed");
-      await this.dependencies.emitRecoveryInfrastructureAlert({ event: "checkpoint_load_failed", reason });
-      this.dependencies.schedule(
+      this.scheduleTask(
         () => this.recoverPendingCheckpoints().then(() => undefined),
         this.retryDelay(this.checkpointLoadRetries++),
       );
+      void Promise.resolve().then(() => this.dependencies.emitRecoveryInfrastructureAlert({ event: "checkpoint_load_failed", reason })).catch(() => {
+        this.observer.record({ level: "error", event: "checkpoint_load_failed", errCode: "checkpoint_load_alert_failed" });
+      });
+      if (error instanceof IncompleteRecoveryBatch) {
+        for (const { gameId, roomId } of error.affected) {
+          void Promise.resolve().then(() => this.dependencies.emitRecoveryManualReviewAlert({ gameId, roomId, reason }))
+            .catch(() => this.observer.record({ level: "error", event: "manual_review", gameId, roomId, errCode: "checkpoint_load_alert_failed" }));
+        }
+      }
       return recoveredRooms;
     }
 
     for (const checkpoint of checkpoints) {
+      if (this.stopped) break;
       const context = {
         roomId: hasNonEmptyString(checkpoint.roomId) ? checkpoint.roomId : undefined,
         gameId: hasNonEmptyString(checkpoint.gameId) ? checkpoint.gameId : undefined,
@@ -181,21 +237,13 @@ export class CrashRecoveryService {
       this.observer.record({ level: "info", event: "recovery_detected", ...context });
 
       if (isUnsupportedPhaseCheckpoint(checkpoint)) {
-        const incident = await this.dependencies.createRecoveryIncident({
+        const incident = await this.createIncidentWithRetry(checkpoint, {
           gameId: checkpoint.gameId,
           roomId: checkpoint.roomId,
           detectedAt: this.dependencies.now(),
           causeCode: "unsupported_phase",
         });
-        if (incident.success) {
-          await this.scheduleOrExpireRecovery(checkpoint, incident.recoveryDeadlineAt);
-        } else {
-          await this.dependencies.emitRecoveryManualReviewAlert({
-            gameId: checkpoint.gameId,
-            roomId: checkpoint.roomId,
-            reason: incident.error ?? "No se pudo abrir el incidente para una fase no recuperable",
-          });
-        }
+        if (incident.success) await this.continueOpenedIncident(checkpoint, 'unsupported_phase', incident.recoveryDeadlineAt);
         continue;
       }
 
@@ -209,25 +257,19 @@ export class CrashRecoveryService {
           continue;
         }
 
-        const incident = await this.dependencies.createRecoveryIncident({
+        const incident = await this.createIncidentWithRetry(checkpoint, {
           gameId: checkpoint.gameId,
           roomId: checkpoint.roomId,
           detectedAt: this.dependencies.now(),
           causeCode: "invalid_checkpoint",
         });
         if (incident.success) {
-          await this.markManualReview(checkpoint, "Checkpoint inválido o no recuperable");
-        } else {
-          await this.dependencies.emitRecoveryManualReviewAlert({
-            gameId: checkpoint.gameId,
-            roomId: checkpoint.roomId,
-            reason: incident.error ?? "No se pudo abrir el incidente para un checkpoint inválido",
-          });
+          await this.continueOpenedIncident(checkpoint, 'invalid_checkpoint', incident.recoveryDeadlineAt);
         }
         continue;
       }
 
-      const incident = await this.dependencies.createRecoveryIncident({
+      const incident = await this.createIncidentWithRetry(checkpoint, {
         gameId: checkpoint.gameId,
         roomId: checkpoint.roomId,
         detectedAt: this.dependencies.now(),
@@ -235,118 +277,111 @@ export class CrashRecoveryService {
       });
       if (!incident.success) continue;
 
-      const recovery = await this.scheduleOrExpireRecovery(checkpoint, incident.recoveryDeadlineAt);
-      if (!recovery) continue;
-
-      const recoveredRoomId = await this.createReplacement(recovery);
+      const recoveredRoomId = await this.continueOpenedIncident(checkpoint, 'process_restart', incident.recoveryDeadlineAt);
       if (recoveredRoomId) recoveredRooms[checkpoint.roomId] = recoveredRoomId;
     }
 
     return recoveredRooms;
   }
 
+  private async continueOpenedIncident(checkpoint: PendingRecoveryCheckpoint, cause: 'invalid_checkpoint' | 'unsupported_phase' | 'process_restart', deadline?: Date): Promise<string | undefined> {
+    let recovery: (PendingRecoveryCheckpoint & { recoveryDeadlineAt: Date }) | undefined;
+    return continueIncident(cause, {
+      gate: async () => !this.stopped && await this.financialStateAllowsRecovery(checkpoint) && !this.stopped,
+      invalid: async () => { if (!this.stopped) await this.markManualReview(checkpoint, 'Checkpoint inválido o no recuperable'); },
+      deadline: async () => {
+        if (this.stopped) return false;
+        recovery = await this.scheduleOrExpireRecovery(checkpoint, deadline);
+        return !!recovery && !this.stopped;
+      },
+      replacement: async () => !this.stopped && recovery ? this.createReplacement(recovery) : undefined,
+    });
+  }
+
+  private async createIncidentWithRetry(checkpoint: PendingRecoveryCheckpoint, input: RecoveryIncidentInput): Promise<{ success: boolean; recoveryDeadlineAt?: Date; error?: string }> {
+    if (this.stopped) return { success: false, error: "Servicio detenido" };
+    const existing = this.incidentInFlight.get(checkpoint.gameId);
+    if (existing) return existing;
+    const operation = Promise.resolve().then(async () => {
+      try { return await this.dependencies.createRecoveryIncident(input); }
+      catch (error) { return { success: false, error: error instanceof Error ? error.message : String(error) }; }
+    });
+    this.incidentInFlight.set(checkpoint.gameId, operation);
+    let result: { success: boolean; recoveryDeadlineAt?: Date; error?: string };
+    try { result = await operation; } finally {
+      if (this.incidentInFlight.get(checkpoint.gameId) === operation) this.incidentInFlight.delete(checkpoint.gameId);
+    }
+    if (result.success) {
+      this.incidentRetries.get(checkpoint.gameId)?.cancel?.();
+      this.incidentRetries.delete(checkpoint.gameId);
+    } else if (!this.stopped) {
+      const retry = this.incidentRetries.get(checkpoint.gameId) ?? { attempt: 0 };
+      this.incidentRetries.set(checkpoint.gameId, retry);
+      if (!retry.cancel) {
+        retry.cancel = this.scheduleTask(async () => {
+          if (this.incidentRetries.get(checkpoint.gameId) !== retry) return;
+          retry.cancel = undefined;
+          const next = await this.createIncidentWithRetry(checkpoint, input);
+          if (next.success && !this.stopped) {
+            if (input.causeCode === 'invalid_checkpoint' || input.causeCode === 'unsupported_phase' || input.causeCode === 'process_restart') {
+              await this.continueOpenedIncident(checkpoint, input.causeCode, next.recoveryDeadlineAt);
+            }
+          }
+        }, this.retryDelay(retry.attempt++));
+        this.observer.record({ level: 'error', event: 'manual_review', roomId: checkpoint.roomId, gameId: checkpoint.gameId, errCode: 'incident_create_retry_scheduled' });
+      }
+      void Promise.resolve().then(() => this.dependencies.emitRecoveryManualReviewAlert({ gameId: checkpoint.gameId, roomId: checkpoint.roomId, reason: result.error ?? 'No se pudo abrir el incidente' })).catch(() => {
+        this.observer.record({ level: 'error', event: 'manual_review', roomId: checkpoint.roomId, gameId: checkpoint.gameId, errCode: 'manual_review_alert_failed' });
+      });
+    }
+    return result;
+  }
+
   private async createReplacement(
     checkpoint: PendingRecoveryCheckpoint & { recoveryDeadlineAt: Date },
   ): Promise<string | undefined> {
-    if (checkpoint.recoveryDeadlineAt.getTime() <= this.dependencies.now().getTime()) {
-      await this.expireRecovery(checkpoint);
-      return undefined;
-    }
-
     const context = {
       roomId: checkpoint.roomId,
       gameId: checkpoint.gameId,
       phase: checkpointPhase(checkpoint),
     };
-    const claim = await this.dependencies.claimRecoveryIncident({
-      gameId: checkpoint.gameId,
-      ownerId: this.recoveryOwnerId,
-    });
-    const fence = claim.fence;
-    if (!claim.claimed || !isPositiveSafeInteger(fence)) {
-      await this.scheduleReplacementRetry(checkpoint);
-      return undefined;
-    }
-
-    let replacement: { roomId: string } | undefined;
-    const disposeReplacement = async (): Promise<void> => {
-      if (!replacement) return;
-      const roomId = replacement.roomId;
-      replacement = undefined;
-      this.replacementRoomIds.delete(checkpoint.gameId);
-      await this.dependencies.disposeReplacementRoom(roomId);
-    };
-
-    try {
-      replacement = await this.dependencies.createReplacementRoom({
-        recovery: checkpoint.privateState as Record<string, unknown>,
-        recoveryContext: { ownerId: this.recoveryOwnerId, fence },
-      });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      this.observer.record({ level: "warn", event: "replacement_retry", ...context, errCode: "replacement_creation_failed" });
-      await this.dependencies.emitRecoveryInfrastructureAlert({
-        event: "replacement_retry",
-        gameId: checkpoint.gameId,
-        roomId: checkpoint.roomId,
-        reason,
-      });
-      await this.scheduleReplacementRetry(checkpoint);
-      return undefined;
-    }
-
-    this.replacementRoomIds.set(checkpoint.gameId, replacement.roomId);
-    this.observer.record({ level: "info", event: "replacement_created", ...context });
-    const mapping = await this.dependencies.saveRecoveredRoomMapping({
-      gameId: checkpoint.gameId,
-      originalRoomId: checkpoint.roomId,
-      recoveredRoomId: replacement.roomId,
-      ownerId: this.recoveryOwnerId,
-      fence,
-    });
-    if (!mapping.success) {
-      await disposeReplacement();
-      this.observer.record({ level: "warn", event: "replacement_retry", ...context, errCode: "mapping_fenced_failed" });
-      await this.dependencies.emitRecoveryInfrastructureAlert({
-        event: "replacement_retry",
-        gameId: checkpoint.gameId,
-        roomId: checkpoint.roomId,
-        reason: mapping.error ?? "No se pudo persistir el mapping fenced de la sala recuperada",
-      });
-      await this.scheduleReplacementRetry(checkpoint);
-      return undefined;
-    }
-
-    this.replacementRetries.delete(checkpoint.gameId);
-    this.renewRecoveredRoomMappingLease({
-      gameId: checkpoint.gameId,
-      originalRoomId: checkpoint.roomId,
-      recoveredRoomId: replacement.roomId,
-      ownerId: this.recoveryOwnerId,
-      fence,
-    }, checkpoint);
-    this.observer.record({ level: "info", event: "replacement_published", ...context });
-    return replacement.roomId;
+    return runReplacementLifecycle(checkpoint.recoveryDeadlineAt.getTime(), bindReplacementLifecycle({
+      gameId: checkpoint.gameId, roomId: checkpoint.roomId, ownerId: this.recoveryOwnerId,
+      checkpointVersion: checkpoint.checkpointVersion,
+      recovery: checkpoint.privateState as Record<string, unknown>,
+    }, {
+      now: () => this.dependencies.now().getTime(),
+      getAttempt: () => this.replacementRetries.get(checkpoint.gameId) ?? 0,
+      setAttempt: (attempt) => { this.replacementRetries.set(checkpoint.gameId, attempt); },
+      resetAttempt: () => { this.replacementRetries.delete(checkpoint.gameId); },
+      schedule: (callback, delay) => { this.scheduleTask(callback, delay); },
+      gate: () => this.financialStateAllowsRecovery(checkpoint),
+      expire: () => this.expireRecovery(checkpoint),
+      claim: (input) => this.dependencies.claimRecoveryIncident(input),
+      create: (input) => this.dependencies.createReplacementRoom(input),
+      mapping: (input) => this.dependencies.saveRecoveredRoomMapping(input),
+      dispose: (roomId) => this.dependencies.disposeReplacementRoom(roomId),
+      remember: (roomId) => { this.replacementRoomIds.set(checkpoint.gameId, roomId); },
+      forget: (roomId) => {
+        if (this.replacementRoomIds.get(checkpoint.gameId) === roomId) this.replacementRoomIds.delete(checkpoint.gameId);
+      },
+      event: (event, errCode) => this.observer.record({ level: event === 'replacement_retry' ? 'warn' : 'info', event, ...context, errCode }),
+      alert: (input) => this.dependencies.emitRecoveryInfrastructureAlert(input),
+      lease: (mapping) => this.renewRecoveredRoomMappingLease(mapping, checkpoint),
+      quarantine: async (item) => {
+        const records = this.quarantinedReplacements.get(checkpoint.gameId) ?? [];
+        const record = { ...item, gameId: checkpoint.gameId, originalRoomId: checkpoint.roomId, ownerId: this.recoveryOwnerId };
+        if (!records.some(existing => JSON.stringify(existing) === JSON.stringify(record))) records.push(record);
+        this.quarantinedReplacements.set(checkpoint.gameId, records);
+        await this.markManualReview(checkpoint, item.kind === 'claim_uncertain'
+          ? 'Resultado de claim incierto; requiere revisión manual'
+          : 'Resultado de mapping o cierre incierto; requiere revisión manual');
+      },
+    }));
   }
 
   private retryDelay(attempt: number): number {
     return Math.min(1_000 * 2 ** attempt, 30_000);
-  }
-
-  private async scheduleReplacementRetry(
-    checkpoint: PendingRecoveryCheckpoint & { recoveryDeadlineAt: Date },
-  ): Promise<void> {
-    const remainingMs = checkpoint.recoveryDeadlineAt.getTime() - this.dependencies.now().getTime();
-    if (remainingMs <= 0) {
-      await this.expireRecovery(checkpoint);
-      return;
-    }
-    const attempt = this.replacementRetries.get(checkpoint.gameId) ?? 0;
-    this.dependencies.schedule(
-      () => this.createReplacement(checkpoint).then(() => undefined),
-      Math.min(this.retryDelay(attempt), remainingMs),
-    );
-    this.replacementRetries.set(checkpoint.gameId, attempt + 1);
   }
 
   private renewRecoveredRoomMappingLease(
@@ -354,48 +389,23 @@ export class CrashRecoveryService {
     checkpoint: PendingRecoveryCheckpoint,
     delayMs = 10_000,
   ): void {
-    this.dependencies.schedule(async () => {
-      try {
-        const renewal = await this.dependencies.renewRecoveredRoomMappingLease(mapping);
-        if (renewal.renewed) {
+    this.scheduleTask(async () => {
+      await coordinateLeaseAttempt(this.leaseRenewalRetries.get(mapping.gameId) ?? 0, bindLeaseRenewal(mapping, {
+        renew: (input) => this.dependencies.renewRecoveredRoomMappingLease(input),
+        schedule: (nextDelay, nextAttempts) => {
+          if (nextAttempts === 0) this.leaseRenewalRetries.delete(mapping.gameId);
+          else this.leaseRenewalRetries.set(mapping.gameId, nextAttempts);
+          this.renewRecoveredRoomMappingLease(mapping, checkpoint, nextDelay);
+        },
+        register: (gameId, roomId) => {
           this.leaseRenewalRetries.delete(mapping.gameId);
-          this.renewRecoveredRoomMappingLease(mapping, checkpoint);
-          return;
-        }
-        await this.retryLeaseRenewal(mapping, checkpoint, renewal.error ?? "lease no renovado");
-      } catch (error) {
-        await this.retryLeaseRenewal(
-          mapping,
-          checkpoint,
-          error instanceof Error ? error.message : String(error),
-        );
-      }
+          this.deferredReviewCleanup.add(gameId, roomId);
+        },
+        review: ({ reason }) => this.markManualReview(checkpoint, reason),
+        // La limpieza queda asociada a la sala exacta y a la confirmación durable.
+        dispose: async () => {},
+      }));
     }, delayMs);
-  }
-
-  private async retryLeaseRenewal(
-    mapping: RecoveredRoomMappingInput,
-    checkpoint: PendingRecoveryCheckpoint,
-    reason: string,
-  ): Promise<void> {
-    const attempts = this.leaseRenewalRetries.get(mapping.gameId) ?? 0;
-    if (attempts >= 3) {
-      const manualReviewReason = `No se pudo renovar el lease de la sala recuperada: ${reason}`;
-      this.leaseRenewalRetries.delete(mapping.gameId);
-      const result = await this.markManualReview(checkpoint, manualReviewReason);
-      if (result.status === "manual_review" || result.success) {
-        await this.disposeReplacementRoom(mapping.gameId);
-      }
-      return;
-    }
-
-    this.leaseRenewalRetries.set(mapping.gameId, attempts + 1);
-    this.renewRecoveredRoomMappingLease(mapping, checkpoint, this.retryDelay(attempts));
-  }
-
-  private scheduleExpiration(checkpoint: PendingRecoveryCheckpoint & { recoveryDeadlineAt: Date }): void {
-    const delayMs = Math.max(0, checkpoint.recoveryDeadlineAt.getTime() - this.dependencies.now().getTime());
-    this.dependencies.schedule(() => this.expireRecovery(checkpoint), delayMs);
   }
 
   private async scheduleOrExpireRecovery(
@@ -403,84 +413,62 @@ export class CrashRecoveryService {
     incidentDeadlineAt?: Date,
   ): Promise<(PendingRecoveryCheckpoint & { recoveryDeadlineAt: Date }) | undefined> {
     const recoveryDeadlineAt = incidentDeadlineAt ?? checkpoint.recoveryDeadlineAt;
-    if (!(recoveryDeadlineAt instanceof Date) || Number.isNaN(recoveryDeadlineAt.getTime())) {
-      await this.markManualReview(checkpoint, "El incidente no tiene un deadline de recuperación persistido");
-      return undefined;
-    }
-
-    const recovery = { ...checkpoint, recoveryDeadlineAt };
-    if (recoveryDeadlineAt.getTime() <= this.dependencies.now().getTime()) {
-      await this.expireRecovery(recovery);
-      return undefined;
-    }
-    this.scheduleExpiration(recovery);
-    return recovery;
+    const scheduled = await coordinateDeadline(recoveryDeadlineAt, this.dependencies.now().getTime(), {
+      schedule: (callback, delay) => { this.scheduleTask(callback, delay); },
+      expire: () => this.expireRecovery({ ...checkpoint, recoveryDeadlineAt }),
+      review: async () => { await this.markManualReview(checkpoint, "El incidente no tiene un deadline de recuperación persistido"); },
+    });
+    return scheduled && recoveryDeadlineAt ? { ...checkpoint, recoveryDeadlineAt } : undefined;
   }
 
   private async expireRecovery(checkpoint: PendingRecoveryCheckpoint): Promise<void> {
-    this.observer.record({
-      level: "warn",
-      event: "deadline_expired",
-      roomId: checkpoint.roomId,
-      gameId: checkpoint.gameId,
-      phase: checkpointPhase(checkpoint),
+    await coordinateGuardedExpiration({
+      gate: () => this.financialStateAllowsRecovery(checkpoint),
+      onBlocked: () => this.disposeReplacementRoom(checkpoint.gameId),
+      onAllowed: async () => {
+        this.observer.record({
+          level: "warn",
+          event: "deadline_expired",
+          roomId: checkpoint.roomId,
+          gameId: checkpoint.gameId,
+          phase: checkpointPhase(checkpoint),
+        });
+        await coordinateExpiration(bindRecoveryExpiration(checkpoint.gameId, {
+          derive: (gameId) => this.dependencies.deriveRecoveryRefunds(gameId),
+          persist: (input) => this.dependencies.expireRecoveryIncidentAndRefund(input),
+          review: (reason) => this.markManualReview(checkpoint, reason),
+          dispose: () => this.disposeReplacementRoom(checkpoint.gameId),
+          // El reintento vuelve a pasar por expireRecovery y su gate financiero.
+          retry: (delay) => { this.scheduleTask(() => this.expireRecovery(checkpoint), delay); },
+        }));
+      },
     });
-    let derived: Awaited<ReturnType<CrashRecoveryDependencies["deriveRecoveryRefunds"]>>;
-    try {
-      derived = await this.dependencies.deriveRecoveryRefunds(checkpoint.gameId);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const result = await this.markManualReview(checkpoint, reason);
-      if (result.status === "manual_review") {
-        await this.disposeReplacementRoom(checkpoint.gameId);
-      }
-      return;
-    }
-    if (!derived.success || !derived.refunds) {
-      const result = await this.markManualReview(checkpoint, derived.error ?? "No se pudieron derivar refunds desde el ledger");
-      if (result.status === "manual_review") {
-        await this.disposeReplacementRoom(checkpoint.gameId);
-      }
-      return;
-    }
+  }
 
-    let result: Awaited<ReturnType<CrashRecoveryDependencies["expireRecoveryIncidentAndRefund"]>>;
-    try {
-      result = await this.dependencies.expireRecoveryIncidentAndRefund({
-        gameId: checkpoint.gameId,
-        refunds: derived.refunds.map((refund) => ({
-          ...refund,
-          operationId: stableRecoveryRefundOperationId(checkpoint.gameId, refund.userId),
-        })),
-      });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const manualReview = await this.markManualReview(checkpoint, reason);
-      if (manualReview.status === "manual_review") {
-        await this.disposeReplacementRoom(checkpoint.gameId);
-      }
-      return;
-    }
-    if (!result.success) {
-      const manualReview = await this.markManualReview(checkpoint, result.error ?? "La expiración del incidente falló");
-      if (manualReview.status === "manual_review") {
-        await this.disposeReplacementRoom(checkpoint.gameId);
-      }
-      return;
-    }
-
-    if (result.status === "recovery_pending") {
-      // The database clock may still be just before the persisted deadline.
-      this.dependencies.schedule(() => this.expireRecovery(checkpoint), 1_000);
-      return;
-    }
-
-    if (result.status === "cancelled_crash" || result.status === "manual_review") {
-      await this.disposeReplacementRoom(checkpoint.gameId);
-    }
+  private async financialStateAllowsRecovery(checkpoint: PendingRecoveryCheckpoint): Promise<boolean> {
+    // Ni una consulta negativa ni el hash del snapshot prueban que todas las
+    // escrituras y el checkpoint compartan transacción y fence. No reanudar ni
+    // derivar refunds hasta disponer de esa evidencia durable.
+    const reason = "No existe evidencia financiera durable vinculada al checkpoint y fence";
+    await this.markManualReview(checkpoint, reason);
+    return false;
   }
 
   private async markManualReview(
+    checkpoint: PendingRecoveryCheckpoint,
+    reason: string,
+  ): Promise<{ success: boolean; status?: string; error?: string }> {
+    if (this.stopped) return { success: false, error: "Servicio detenido" };
+    const existing = this.manualReviewInFlight.get(checkpoint.gameId);
+    if (existing) return existing;
+    const operation = Promise.resolve().then(() => this.performManualReview(checkpoint, reason));
+    this.manualReviewInFlight.set(checkpoint.gameId, operation);
+    try { return await operation; } finally {
+      if (this.manualReviewInFlight.get(checkpoint.gameId) === operation) this.manualReviewInFlight.delete(checkpoint.gameId);
+    }
+  }
+
+  private async performManualReview(
     checkpoint: PendingRecoveryCheckpoint,
     reason: string,
   ): Promise<{ success: boolean; status?: string; error?: string }> {
@@ -492,21 +480,86 @@ export class CrashRecoveryService {
       phase: checkpointPhase(checkpoint),
       errCode: "manual_review_required",
     });
-    const result = await this.dependencies.markRecoveryIncidentManualReview({ gameId: checkpoint.gameId, reason });
-    if (result.status === "manual_review") {
-      await this.dependencies.emitRecoveryManualReviewAlert({
+    let result: { success: boolean; status?: string; error?: string };
+    try {
+      result = await this.dependencies.markRecoveryIncidentManualReview({ gameId: checkpoint.gameId, reason });
+    } catch (error) {
+      result = { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    const confirmedTerminal = result.success && (result.status === "manual_review" || result.status === "resumed" || result.status === "cancelled_crash" || result.status === "closed");
+    if (result.success && result.status === 'manual_review') {
+      await this.retryDeferredCleanup(checkpoint);
+    } else if (confirmedTerminal) {
+      this.cleanupRetries.get(checkpoint.gameId)?.cancel?.();
+      this.cleanupRetries.delete(checkpoint.gameId);
+      await this.deferredReviewCleanup.confirm(checkpoint.gameId, result);
+    }
+    if (confirmedTerminal) {
+      this.manualReviewRetries.get(checkpoint.gameId)?.cancel?.();
+      this.manualReviewRetries.delete(checkpoint.gameId);
+      if (result.status !== "manual_review") {
+        this.observer.record({ level: "error", event: "manual_review", roomId: checkpoint.roomId, gameId: checkpoint.gameId, phase: checkpointPhase(checkpoint), errCode: "manual_review_terminal_conflict" });
+      }
+    } else if (!this.stopped) {
+      const retry = this.manualReviewRetries.get(checkpoint.gameId) ?? { attempt: 0 };
+      this.manualReviewRetries.set(checkpoint.gameId, retry);
+      if (!retry.cancel) {
+        const delay = this.retryDelay(retry.attempt++);
+        this.observer.record({ level: "error", event: "manual_review", roomId: checkpoint.roomId, gameId: checkpoint.gameId, phase: checkpointPhase(checkpoint), errCode: "manual_review_retry_scheduled" });
+        retry.cancel = this.scheduleTask(async () => {
+          if (this.manualReviewRetries.get(checkpoint.gameId) !== retry) return;
+          retry.cancel = undefined;
+          await this.markManualReview(checkpoint, reason);
+        }, delay);
+      }
+    }
+    void Promise.resolve().then(() => this.dependencies.emitRecoveryManualReviewAlert({
         gameId: checkpoint.gameId,
         roomId: checkpoint.roomId,
         reason,
-      });
-    }
+      })).catch(() => {
+      this.observer.record({ level: "error", event: "manual_review", roomId: checkpoint.roomId, gameId: checkpoint.gameId, phase: checkpointPhase(checkpoint), errCode: "manual_review_alert_failed" });
+    });
     return result;
   }
 
+  /** Reintento local: no sobrevive a un reinicio del proceso. */
+  private async retryDeferredCleanup(checkpoint: PendingRecoveryCheckpoint): Promise<void> {
+    if (this.stopped) return;
+    const gameId = checkpoint.gameId;
+    const existing = this.cleanupInFlight.get(gameId);
+    if (existing) return existing;
+    const operation = (async () => {
+      try {
+        await this.deferredReviewCleanup.confirm(gameId, { success: true, status: 'manual_review' });
+        this.cleanupRetries.get(gameId)?.cancel?.();
+        this.cleanupRetries.delete(gameId);
+      } catch {
+        if (this.stopped) return;
+        const retry = this.cleanupRetries.get(gameId) ?? { attempt: 0 };
+        this.cleanupRetries.set(gameId, retry);
+        if (!retry.cancel) {
+          const delay = this.retryDelay(retry.attempt++);
+          this.observer.record({ level: 'error', event: 'manual_review', gameId, roomId: checkpoint.roomId, phase: checkpointPhase(checkpoint), errCode: 'cleanup_retry_scheduled' });
+          retry.cancel = this.scheduleTask(async () => {
+            if (this.cleanupRetries.get(gameId) !== retry) return;
+            retry.cancel = undefined;
+            await this.retryDeferredCleanup(checkpoint);
+          }, delay);
+        }
+      }
+    })();
+    this.cleanupInFlight.set(gameId, operation);
+    try { await operation; } finally {
+      if (this.cleanupInFlight.get(gameId) === operation) this.cleanupInFlight.delete(gameId);
+    }
+  }
+
   private async disposeReplacementRoom(gameId: string): Promise<void> {
-    const roomId = this.replacementRoomIds.get(gameId);
-    if (!roomId) return;
-    this.replacementRoomIds.delete(gameId);
-    await this.dependencies.disposeReplacementRoom(roomId);
+    await discardTrackedReplacement({
+      current: () => this.replacementRoomIds.get(gameId),
+      forget: () => { this.replacementRoomIds.delete(gameId); },
+      dispose: (roomId) => this.dependencies.disposeReplacementRoom(roomId),
+    });
   }
 }

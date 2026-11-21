@@ -17,10 +17,38 @@ vi.mock("../ReplayFileService", () => ({
 vi.mock("../redis", () => ({ redis: {} }));
 
 import { SupabaseService } from "../SupabaseService";
+import { CrashRecoveryService, type CrashRecoveryDependencies } from '../CrashRecoveryService';
+import { getRecoveryHealth, resetRecoveryHealth } from '../RecoveryObservability';
 
 describe("SupabaseService recovery queries", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it.each([[{saved:true,checkpoint_version:9},true],[{saved:true,checkpoint_version:8},false],[{saved:false},false]])('turno posterior, versión siguiente: %j',async(data,ok)=>{
+    mockRpc.mockResolvedValue({data,error:null});
+    expect(await SupabaseService.recordRecoveryNextTurn({gameId:'g',roomId:'r',ownerId:'o',fence:1,baseVersion:8,baseStateHash:'a',stateHash:'b',privateState:{},rosterUserIds:['u']})).toBe(ok);
+    expect(mockRpc).toHaveBeenCalledWith('record_recovery_next_turn',expect.objectContaining({p_base_version:8,p_base_state_hash:'a',p_state_hash:'b'}));
+  });
+
+  it.each([[{saved:true, checkpoint_version:8},true],[{saved:true, checkpoint_version:7},false],[{saved:false},false],[null,false]])('recibo privado del roster: %j',async(data,expected)=>{
+    mockRpc.mockResolvedValue({data,error:null});
+    const input={gameId:'g',roomId:'r',ownerId:'o',fence:2,baseVersion:7,baseStateHash:'old',stateHash:'new',privateState:{version:1},rosterUserIds:['a','b']};
+    expect(await SupabaseService.recordRecoveryRosterCheckpoint(input)).toBe(expected);
+    expect(mockRpc).toHaveBeenCalledWith('record_recovery_roster_checkpoint',{p_game_id:'g',p_room_id:'r',p_owner_id:'o',p_fence:2,p_base_version:7,p_base_state_hash:'old',p_state_hash:'new',p_private_state:{version:1},p_roster_user_ids:['a','b']});
+  });
+
+  it.each([[null, false], [{success:true, saved:false}, false], [{success:true}, false], [{success:true, saved:true}, true]])('checkpoint durable: %j → %s', async (data, success) => {
+    mockRpc.mockResolvedValueOnce({data, error:null});
+    expect((await SupabaseService.saveRecoveryCheckpoint({gameId:'g', roomId:'r', checkpointVersion:1, stateHash:'h', privateState:{}, rosterUserIds:['p']})).success).toBe(success);
+  });
+
+  it('reenvía exactamente la misma captura si se pierde la respuesta', async () => {
+    mockRpc.mockRejectedValueOnce(new Error('socket closed')).mockResolvedValueOnce({data:{saved:true,checkpoint_version:8},error:null});
+    const input = { gameId:'g', roomId:'r', ownerId:'o', fence:2, baseVersion:7, baseStateHash:'old', stateHash:'new', privateState:{version:1}, rosterUserIds:['a','b'] };
+    await expect(SupabaseService.recordRecoveryRosterCheckpoint(input)).resolves.toBe(true);
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+    expect(mockRpc.mock.calls[1]).toEqual(mockRpc.mock.calls[0]);
   });
 
   it("carga checkpoints pendientes tipados mediante la RPC protegida", async () => {
@@ -55,6 +83,61 @@ describe("SupabaseService recovery queries", () => {
     mockRpc.mockResolvedValue({ data: null, error: new Error("database unavailable") });
 
     await expect(SupabaseService.loadPendingRecoveryCheckpoints()).rejects.toThrow("database unavailable");
+  });
+
+  it.each([null, {}, 'invalid', 42])('rechaza una respuesta de checkpoints que no es array: %j', async (data) => {
+    mockRpc.mockResolvedValue({ data, error: null });
+    await expect(SupabaseService.loadPendingRecoveryCheckpoints()).rejects.toThrow('respuesta inválida');
+  });
+
+  it('acepta una lista vacía real de checkpoints', async () => {
+    mockRpc.mockResolvedValue({ data: [], error: null });
+    await expect(SupabaseService.loadPendingRecoveryCheckpoints()).resolves.toEqual([]);
+  });
+
+  it.each([
+    [null], [{}], [{ game_id: 'game-1' }],
+    [{ game_id: 'game-1', room_id: 'room-1', checkpoint_version: 4, state_hash: 'hash', private_state: {}, roster_user_ids: ['player-1'] }, null],
+  ])('rechaza por completo checkpoints con filas inválidas: %j', async (...rows) => {
+    mockRpc.mockResolvedValue({ data: rows, error: null });
+    await expect(SupabaseService.loadPendingRecoveryCheckpoints()).rejects.toThrow('respuesta inválida');
+  });
+
+  it('una fila incompleta degrada health y programa reintento sin procesar filas válidas parciales', async () => {
+    resetRecoveryHealth();
+    mockRpc.mockResolvedValue({ data: [{ game_id: 'game-1', room_id: 'room-1', checkpoint_version: 4, state_hash: 'hash', private_state: {}, roster_user_ids: ['player-1'] }, {}], error: null });
+    const schedule = vi.fn();
+    const create = vi.fn();
+    const alert = vi.fn().mockResolvedValue(undefined);
+    const service = new CrashRecoveryService({
+      loadPendingRecoveryCheckpoints: () => SupabaseService.loadPendingRecoveryCheckpoints(),
+      createRecoveryIncident: create,
+      schedule,
+      emitRecoveryManualReviewAlert: alert,
+      emitRecoveryInfrastructureAlert: vi.fn().mockResolvedValue(undefined),
+    } as unknown as CrashRecoveryDependencies);
+    await expect(service.recoverPendingCheckpoints()).resolves.toEqual({});
+    expect(getRecoveryHealth()).toEqual({ status: 'degraded', reason: 'checkpoint_load_failed' });
+    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith({ gameId: 'game-1', roomId: 'room-1', reason: expect.any(String) });
+    service.stop();
+    resetRecoveryHealth();
+  });
+
+  it('rechaza la carga sin service_role en vez de devolver lista vacía', async () => {
+    const previous = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    try {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+      vi.resetModules();
+      const { SupabaseService: withoutKey } = await import('../SupabaseService');
+      await expect(withoutKey.loadPendingRecoveryCheckpoints()).rejects.toThrow('service_role');
+      expect(mockRpc).not.toHaveBeenCalled();
+    } finally {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = previous;
+      vi.resetModules();
+    }
   });
 
   it("guarda la sala recuperada en el incidente", async () => {
@@ -128,6 +211,17 @@ describe("SupabaseService recovery queries", () => {
       p_game_id: "game-1",
       p_reason: "ledger incompleto",
     });
+  });
+
+  it.each([null,{}, {success:false,updated:true},{success:true,updated:'true'}])('una resolución malformada %j es incierta', async data => {
+    mockRpc.mockResolvedValue({data,error:null});
+    expect(await SupabaseService.resolveRecoveryIncident({gameId:'g',recoveredRoomId:'r',ownerId:'o',fence:2})).toMatchObject({uncertain:true,updated:false});
+  });
+
+  it.each([[{confirmed:true},true],[{confirmed:false},false],[{confirmed:'true'},false],[{confirmed:true,error:'contradicción'},false],[null,false]])('confirma solo el recibo exacto: %j',async(data,expected)=>{
+    mockRpc.mockResolvedValue({data,error:null});
+    expect(await SupabaseService.confirmRecoveryResumed({gameId:'g',recoveredRoomId:'r',ownerId:'o',fence:2},8,'hash')).toBe(expected);
+    expect(mockRpc).toHaveBeenCalledWith('confirm_recovery_resumed',{p_game_id:'g',p_recovered_room_id:'r',p_owner_id:'o',p_claim_fence:2,p_checkpoint_version:8,p_state_hash:'hash'});
   });
 
   it("solo considera resuelta una recuperación si la RPC fenced actualiza el incidente pending", async () => {

@@ -1,6 +1,6 @@
 import { Room, Client } from "colyseus";
 import { GameState, Player } from "../schemas/GameState";
-import { SupabaseService } from "../services/SupabaseService";
+import { SupabaseService, type RecoveryFinancialEvidence, type RecoveryFinancialExpectation } from "../services/SupabaseService";
 import { AlertService } from "../services/AlertService";
 import { createRedisSubscriber } from "../services/redis";
 import type Redis from "ioredis";
@@ -8,7 +8,8 @@ import * as crypto from "crypto";
 import { evaluateHand, compareHands, resolveHandWinners, splitAmount } from "./combinations";
 import { createDeck as createDeckPure, shuffleDeck as shuffleDeckPure } from "./core/DeckManager";
 import { calculateSidePots as calculateSidePotsPure } from "./core/PotManager";
-import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleAdminBan, handleDeleteRoom } from "./commands/AdminCommand";
+import { activeDealContains, lockInterruptedDeal, startDealGeneration } from "./core/DealParticipants";
+import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleAdminBan, handleDeleteRoom, handleAdminResolvePlayer, handleSanctionKick } from "./commands/AdminCommand";
 import { handleProposePique, handleVotePique } from "./commands/PiqueVotingCommand";
 import { handleLookupPlayer } from "./commands/LookupCommand";
 import { handleTransfer } from "./commands/TransferCommand";
@@ -17,6 +18,10 @@ import { handleDismissShowdown, handleShowMuck, handleDeclararJuego, handleDismi
 import { handlePlayerAction } from "./commands/PlayerActionCommand";
 import { setupSessionKickListener, handleSessionKick } from "../services/SessionEnforcer";
 import { WALLET_CREDIT_CHANNEL, clearWalletCursor, syncAllSeatedWallets } from "./core/WalletSync";
+import {
+  checkPendingRecharges, clearWaitingRoomTimers, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote,
+  handleSpectatorVote, isWaitingForRecharge, markBrokePlayers, onPlayerChipsChanged, onWaitingRoomPlayerRemoved,
+} from "./core/WaitingRoom";
 import { releaseAllTableSeats, releaseTableSeat, startTableSeatHeartbeat } from "./core/TableSeats";
 import { handleConnectionJoin, handleConnectionLeave } from "./core/ConnectionManager";
 import {
@@ -36,7 +41,7 @@ import {
 } from "./phases";
 import { SnapshotBuilder, type AnimationHint, type StateLike } from "../services/ReplayV2";
 import { MIN_BALANCE_CENTS, COLYSEUS_CONSENTED_CLOSE_CODE, TURN_TIMEOUT_SECONDS, SHOWDOWN_TIMEOUT_SECONDS } from "./core/constants";
-import { isRecoverableGamePhase, stableJson } from "../services/RecoveryPolicy";
+import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "../services/RecoveryPolicy";
 import { resolveVoiceAuthorization, type VoiceAuthorizationResult } from "./voice-authorization";
 
 export interface MesaMetadata {
@@ -94,12 +99,23 @@ export interface RecoverySnapshotV1 {
     pendingPasoJuegoPlayerId: string;
     pendingPasoJuegoPhase: string;
     phaseBeforePiqueReveal: string;
+    /** Ausentes en checkpoints de versiones anteriores del motor. */
+    piqueRoundNo?: number;
+    piqueContributions?: Array<[string, number]>;
+    pendingPiqueSettlement?: PendingPiqueSettlement | null;
   };
 }
 
-interface RecoveryRoomContext {
-  ownerId: string;
-  fence: number;
+export interface PendingPiqueSettlement {
+  operationId: string;
+  gameId: string;
+  roundNo: number;
+  winnerSessionId: string;
+  winnerUserId: string;
+  refundCents: number;
+  payers: { sessionId: string; userId: string; owedCents: number; chargedCents: number }[];
+  aborting: boolean;
+  attempts: number;
 }
 
 export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }> {
@@ -114,12 +130,22 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /** Versión monotónica del último checkpoint durable de recuperación. */
   private recoveryCheckpointVersion = 0;
   private recoveryGameSessionReady = false;
+  private introBeforeGameCreation?: string;
+  public transfersInFlight = 0;
+  private recoveryGameCreation?: Promise<void>;
   private discardRecoveryReplacementWithoutRefund = false;
   private recoveryContext?: RecoveryRoomContext;
+  private recoveryBaseHash?: string;
+  private recoveredTurnBase?: { gameId: string; version: number; hash: string };
+  private restoredGameId?: string;
+  private recoveryRosterGeneration = 0;
+  private recoveryRosterInFlight?: Promise<void>;
   public recoveryRosterUserIds: string[] = [];
   /** Impide continuar la mano hasta que el roster del checkpoint vuelva a la mesa. */
   public recoveryLocked = false;
-  private recoveryCheckpointQueue: Promise<void> = Promise.resolve();
+  /** Bloqueo local, no durable: requiere revisión financiera manual. */
+  public financialReviewLocked = false;
+  private recoveryCheckpointQueue: Promise<boolean> = Promise.resolve(false);
   /** Snapshots normalizados por evento para reconstruir visualmente la partida (Replay v2). */
   public snapshotBuilder = new SnapshotBuilder();
   /** RNG state tracker: incremented per action for admin audit trail */
@@ -181,6 +207,26 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /** Contador de reinicios consecutivos del pique para evitar bucle infinito */
   public piqueRestartCount = 0;
   private static readonly MAX_PIQUE_RESTARTS = 10;
+  /** Plazos de la sala de espera para jugadores sin saldo (configurables en tests). */
+  public static WAITING_ROOM_TIMEOUTS_MS = {
+    brokeChoice: 60_000, spectatorVote: 30_000, rechargeWaitVote: 30_000, minuteMs: 60_000, rechargePoll: 15_000,
+    debtRetry: 1_000,
+  };
+  public waitingRoom = createWaitingRoomState();
+  public waitingRoomTimeouts() { return MesaRoom.WAITING_ROOM_TIMEOUTS_MS; }
+  public onPlayerChipsChanged(sessionId: string) { return onPlayerChipsChanged(this, sessionId); }
+  public collectBandaDebts(sessionId: string, operationId?: string) { return collectBandaDebts(this, sessionId, operationId); }
+  public checkPendingRecharges() { return checkPendingRecharges(this); }
+  public clearWaitingRoomTimers() { clearWaitingRoomTimers(this); }
+  /** Esperas entre reintentos de una liquidación de pique con resultado incierto. */
+  public static PIQUE_SETTLEMENT_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
+  /** Número de reparto de pique dentro de la partida (identidad durable de ronda). */
+  public piqueRoundNo = 0;
+  /** Aportes de pique confirmados por el ledger en la ronda actual, por sesión. */
+  public piqueContributions = new Map<string, number>();
+  /** Liquidación de reinicio de pique enviada y aún no confirmada. */
+  public pendingPiqueSettlement: PendingPiqueSettlement | null = null;
+  private piqueSettlementInFlight?: Promise<void>;
   /** Tabla de transiciones puras entre fases de apuesta (consumida por getNextPhaseCallback). */
   private static readonly NEXT_PHASE_TRANSITIONS: Record<string, string> = {
     GUERRA: "CANTICOS",
@@ -229,7 +275,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /** Redis subscriber for single-session kick events */
   public redisSub?: Redis;
 
-  onCreate(options: any) {
+  async onCreate(options: any) {
     this.setState(new GameState());
 
     // Configuración personalizada del admin
@@ -260,9 +306,20 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.createDeck();
 
     if (options.recovery) {
-      this.restoreFromRecoverySnapshot(options.recovery);
-      if (this.isRecoveryRoomContext(options.recoveryContext)) {
-        this.recoveryContext = options.recoveryContext;
+      // Solo se restaura un snapshot que el ledger durable confirma.
+      if (!this.isRecoverySnapshotV1(options.recovery)) throw new Error("Snapshot de recuperación inválido");
+      const context: unknown = options.recoveryContext;
+      if (context !== undefined && !this.isRecoveryRoomContext(context)) throw new Error("Contexto de recuperación inválido");
+      const evidence = await SupabaseService.verifyRecoveryFinancials(
+        options.recovery.currentGameId, MesaRoom.recoveryFinancialExpectation(options.recovery));
+      if (!evidence.verified) {
+        console.error(`[MesaRoom] Recovery sin coincidencia con el ledger (game=${options.recovery.currentGameId}): ${JSON.stringify(evidence.mismatches ?? evidence.errorCode)}`);
+      }
+      this.restoreFromRecoverySnapshot(options.recovery, evidence);
+      if (context !== undefined) {
+        this.recoveryContext = context;
+        this.recoveryBaseHash = crypto.createHash('sha256').update(stableJson(options.recovery)).digest('hex');
+        this.recoveryCheckpointVersion = context.checkpointVersion;
       }
     }
 
@@ -271,95 +328,116 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     startTableSeatHeartbeat(this);
 
     this.onMessage("delete-room", async (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleDeleteRoom(this, client, message);
     });
 
     this.onMessage("toggleReady", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleToggleReady(this, client, message);
     });
 
     // ── Pique Fijo: Propuesta y Votación Democrática ──
 
     this.onMessage("propose_pique", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleProposePique(this, client, message);
     });
 
     this.onMessage("vote_pique", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleVotePique(this, client, message);
+    });
+
+    // ── Sala de espera: jugador sin saldo ──
+    this.onMessage("broke-choice", (client, message) => {
+      if (this.recoveryLocked || this.financialReviewLocked) return;
+      void handleBrokeChoice(this, client, message);
+    });
+    this.onMessage("spectator-vote", (client, message) => {
+      if (this.recoveryLocked || this.financialReviewLocked) return;
+      handleSpectatorVote(this, client, message);
+    });
+    this.onMessage("recharge-wait-vote", (client, message) => {
+      if (this.recoveryLocked || this.financialReviewLocked) return;
+      handleRechargeWaitVote(this, client, message);
     });
 
     // Abandono explícito: el jugador decidió irse voluntariamente
     this.onMessage("abandon", (client) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleAbandon(this, client);
     });
 
     this.onMessage("action", async (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       await handlePlayerAction(this, client, message);
     });
 
     this.onMessage("dismiss-reveal", (client) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleDismissReveal(this, client);
     });
 
     // ── Llevo Juego: jugador que pasó con juego reclama el pique durante DESCARTE ──
     this.onMessage("llevo-juego", (client) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleLlevoJuego(this, client);
     });
 
     // ── Resolución inmediata de Llevo Juego / No Llevo en cualquier fase de apuestas ──
     this.onMessage("paso-juego-response", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handlePasoJuegoResponse(this, client, message);
     });
 
     // ── Respuesta a la re-pregunta de juego tras all-check con juego detectado ──
     this.onMessage("juego-validation-response", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleJuegoValidationResponse(this, client, message);
     });
 
     this.onMessage("dismiss-showdown", (client) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleDismissShowdown(this, client);
     });
 
     this.onMessage("declarar-juego", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleDeclararJuego(this, client, message);
     });
 
     this.onMessage("show-muck", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleShowMuck(this, client, message);
     });
 
     // ── Admin Moderation (spectator-only) ──
 
+    this.onMessage("admin:resolve-player", async (client, message) => {
+      await handleAdminResolvePlayer(this, client, message);
+    });
+    this.onMessage("admin:sanction-kick", async (client, message) => {
+      await handleSanctionKick(this, client, message);
+    });
+
     this.onMessage("admin:kick", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleAdminKick(this, client, message);
     });
 
     this.onMessage("admin:mute", async (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       await handleAdminMute(this, client, message);
     });
 
     this.onMessage("admin:unmute", async (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       await handleAdminUnmute(this, client, message);
     });
 
     this.onMessage("admin:ban", (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       handleAdminBan(this, client, message);
     });
 
@@ -377,14 +455,31 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Transferencia P2P entre jugadores ──
     this.onMessage("transfer", async (client, message) => {
-      if (this.recoveryLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked) return;
       await handleTransfer(this, client, message);
     });
   }
 
-  public restoreFromRecoverySnapshot(snapshot: unknown): void {
+  /** Lo que el ledger debe confirmar para aceptar un snapshot: fichas, aportes y pozos. */
+  public static recoveryFinancialExpectation(snapshot: RecoverySnapshotV1): RecoveryFinancialExpectation {
+    const pique = new Map(snapshot.runtime.piqueContributions ?? []);
+    return {
+      potCents: snapshot.gameState.pot + snapshot.gameState.piquePot,
+      players: snapshot.players.map((player) => ({
+        userId: player.serverState.supabaseUserId,
+        chips: player.publicState.chips,
+        contributedCents: player.serverState.totalMainBet + (pique.get(player.sessionId) ?? 0),
+      })),
+    };
+  }
+
+  public restoreFromRecoverySnapshot(snapshot: unknown, evidence?: RecoveryFinancialEvidence): void {
     if (!this.isRecoverySnapshotV1(snapshot)) {
       throw new Error("Snapshot de recuperación inválido");
+    }
+
+    if (!this.hasVerifiedFinancialRecoverySnapshot(snapshot, evidence)) {
+      throw new Error("Snapshot sin evidencia financiera durable: requiere revisión manual");
     }
 
     this.stopCountdown();
@@ -405,6 +500,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.deck = [...snapshot.deck];
     this.seatOrder = [...snapshot.seatOrder];
     this.currentGameId = snapshot.currentGameId;
+    this.restoredGameId = snapshot.currentGameId;
     this.recoveryRosterUserIds = [...snapshot.rosterUserIds];
     this.apuesta4OriginalManoId = snapshot.runtime.apuesta4OriginalManoId;
     this.pasoPendienteIds = new Set(snapshot.runtime.pasoPendienteIds);
@@ -430,36 +526,76 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.pendingPasoJuegoPlayerId = snapshot.runtime.pendingPasoJuegoPlayerId;
     this.pendingPasoJuegoPhase = snapshot.runtime.pendingPasoJuegoPhase;
     this.phaseBeforePiqueReveal = snapshot.runtime.phaseBeforePiqueReveal;
+    // Sin aportes registrados, un reinicio con dinero queda en revisión (no se infiere el importe).
+    this.piqueRoundNo = snapshot.runtime.piqueRoundNo ?? 0;
+    this.piqueContributions = new Map(snapshot.runtime.piqueContributions ?? []);
+    this.pendingPiqueSettlement = snapshot.runtime.pendingPiqueSettlement
+      ? { ...snapshot.runtime.pendingPiqueSettlement, payers: snapshot.runtime.pendingPiqueSettlement.payers.map((payer) => ({ ...payer })) }
+      : null;
     this.recoveryLocked = true;
     // A rejected outsider must not make Colyseus dispose the replacement before its roster returns.
     this.autoDispose = false;
     this.updateLobbyMetadata();
   }
 
+  /** Solo con confirmación del ledger para esta misma partida (verify_game_recovery_financials). */
+  private hasVerifiedFinancialRecoverySnapshot(snapshot: RecoverySnapshotV1, evidence?: RecoveryFinancialEvidence): boolean {
+    return evidence?.verified === true && evidence.gameId === snapshot.currentGameId && typeof evidence.digest === "string";
+  }
+
+  public noteRecoveryRosterChange(): void { this.recoveryRosterGeneration++; }
+
+  private hasExactRecoveryRoster(): boolean {
+    const players = this.getPlayers();
+    const connected = new Set(players.filter(p => p.connected).map(p => p.supabaseUserId));
+    return players.length === this.recoveryRosterUserIds.length && connected.size === players.length
+      && players.length > 0 && this.recoveryRosterUserIds.every(id => connected.has(id));
+  }
+
   public async unlockRecoveryWhenRosterReturns(): Promise<void> {
-    if (!this.recoveryLocked) return;
-    const connectedUserIds = new Set(
-      this.getPlayers().filter((player) => player.connected).map((player) => player.supabaseUserId),
-    );
-    if (this.recoveryRosterUserIds.every((userId) => connectedUserIds.has(userId))) {
-      if (!this.recoveryContext) {
-        this.discardFailedRecoveryReplacement();
-        return;
-      }
-      const resolution = await SupabaseService.resolveRecoveryIncident({
+    if (!this.recoveryLocked || this.discardRecoveryReplacementWithoutRefund || !this.hasExactRecoveryRoster()) return;
+    if (this.recoveryRosterInFlight) return this.recoveryRosterInFlight;
+    const context = this.recoveryContext;
+    const baseStateHash = this.recoveryBaseHash;
+    if (!context || !baseStateHash) { this.discardFailedRecoveryReplacement(); return; }
+    const generation = this.recoveryRosterGeneration;
+    const stillCurrent = () => generation === this.recoveryRosterGeneration && this.hasExactRecoveryRoster()
+      && !this.discardRecoveryReplacementWithoutRefund && this.recoveryLocked;
+    const work = async () => {
+      // Congelar los valores (incluidos eventos anidados) tal como JSON los transporta a PostgreSQL.
+      const snapshot = this.captureCheckpointPayload();
+      if (!this.isRecoverySnapshotV1(snapshot)) { this.discardFailedRecoveryReplacement(); return; }
+      const stateHash = crypto.createHash('sha256').update(stableJson(snapshot)).digest('hex');
+      const saved = await SupabaseService.recordRecoveryRosterCheckpoint({
+        gameId: this.currentGameId, roomId: this.roomId, ownerId: context.ownerId, fence: context.fence,
+        baseVersion: context.checkpointVersion, baseStateHash, rosterUserIds: snapshot.rosterUserIds,
+        privateState: snapshot as unknown as Record<string, unknown>,
+        stateHash,
+      });
+      if (!saved || !stillCurrent()) { this.discardFailedRecoveryReplacement(); return; }
+      const identity = {
         gameId: this.currentGameId,
         recoveredRoomId: this.roomId,
-        ownerId: this.recoveryContext.ownerId,
-        fence: this.recoveryContext.fence,
-      });
-      if (!resolution.success || !resolution.updated) {
+        ownerId: context.ownerId,
+        fence: context.fence,
+      };
+      const resolution = await SupabaseService.resolveRecoveryIncident(identity);
+      const confirmed = resolution.uncertain
+        ? await SupabaseService.confirmRecoveryResumed(identity, context.checkpointVersion + 1, stateHash)
+        : resolution.success && resolution.updated;
+      if (!confirmed || !stillCurrent()) {
+        // Puede constar resumed aunque no sea seguro rearmar timers en esta sala.
+        if (confirmed || resolution.uncertain) void AlertService.recoveryManualReview(identity.gameId, identity.recoveredRoomId).catch(() => undefined);
         this.discardFailedRecoveryReplacement();
         return;
       }
+      this.recoveredTurnBase = { gameId: this.currentGameId, version: context.checkpointVersion + 1, hash: stateHash };
       this.recoveryLocked = false;
       this.autoDispose = true;
       this.resumeRecoveryTimer();
-    }
+    };
+    this.recoveryRosterInFlight = work().catch(() => { this.discardFailedRecoveryReplacement(); });
+    try { await this.recoveryRosterInFlight; } finally { this.recoveryRosterInFlight = undefined; }
   }
 
   /** Descarta una sala recuperada que no pudo publicarse sin reembolsar sus apuestas. */
@@ -500,7 +636,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       && value.ownerId.trim().length > 0
       && typeof value.fence === "number"
       && Number.isSafeInteger(value.fence)
-      && value.fence > 0;
+      && value.fence > 0
+      && typeof value.checkpointVersion === "number"
+      && Number.isSafeInteger(value.checkpointVersion)
+      && value.checkpointVersion > 0 && value.checkpointVersion < Number.MAX_SAFE_INTEGER;
   }
 
   private hasRecoveryRuntime(runtime: unknown): runtime is RecoverySnapshotV1["runtime"] {
@@ -530,7 +669,28 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       && typeof value.forcedShowdownRevealWinnerId === "string"
       && typeof value.pendingPasoJuegoPlayerId === "string"
       && typeof value.pendingPasoJuegoPhase === "string"
-      && typeof value.phaseBeforePiqueReveal === "string";
+      && typeof value.phaseBeforePiqueReveal === "string"
+      && (value.piqueRoundNo === undefined || (Number.isSafeInteger(value.piqueRoundNo) && value.piqueRoundNo >= 0))
+      && (value.piqueContributions === undefined || this.isStringNumberEntries(value.piqueContributions))
+      && (value.pendingPiqueSettlement === undefined || value.pendingPiqueSettlement === null
+        || this.isPendingPiqueSettlement(value.pendingPiqueSettlement));
+  }
+
+  private isPendingPiqueSettlement(value: unknown): value is PendingPiqueSettlement {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const v = value as Partial<PendingPiqueSettlement>;
+    const positive = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0;
+    return typeof v.operationId === "string" && v.operationId.length > 0
+      && typeof v.gameId === "string" && v.gameId.length > 0
+      && positive(v.roundNo)
+      && typeof v.winnerSessionId === "string" && typeof v.winnerUserId === "string" && v.winnerUserId.length > 0
+      && positive(v.refundCents)
+      && typeof v.aborting === "boolean"
+      && Number.isSafeInteger(v.attempts)
+      && Array.isArray(v.payers)
+      && v.payers.every((payer) => typeof payer?.sessionId === "string" && typeof payer.userId === "string" && payer.userId.length > 0
+        && positive(payer.owedCents) && Number.isSafeInteger(payer.chargedCents)
+        && payer.chargedCents >= 0 && payer.chargedCents <= payer.owedCents);
   }
 
   private isStringArray(value: unknown): value is string[] {
@@ -595,6 +755,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public removePlayer(sessionId: string) {
+    const leavingPlayer = this.state.players.get(sessionId);
+    if (leavingPlayer && this.state.phase === 'STARTING') this.cancelUnwrittenIntro(leavingPlayer);
+    if (leavingPlayer && (activeDealContains(this, leavingPlayer) || ((this.state.phase === "DESCARTE" || this.state.phase === "COMPLETAR_DESCARTE") && !leavingPlayer.isFolded && leavingPlayer.pendingDiscardCards.length > 0))) {
+      lockInterruptedDeal(this);
+      return;
+    }
     const removedUserId = this.state.players.get(sessionId)?.supabaseUserId;
     this.state.players.delete(sessionId);
     this.clientMap.delete(sessionId);
@@ -606,6 +772,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const seatIdx = this.seatOrder.indexOf(sessionId);
     if (seatIdx !== -1) this.seatOrder.splice(seatIdx, 1);
     this.updateLobbyMetadata();
+    onWaitingRoomPlayerRemoved(this, sessionId);
 
     // ── Sanitizar IDs huérfanos tras remoción ──
     // dealerId
@@ -667,8 +834,15 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * Se usa cuando todos los jugadores se desconectan o cuando la sala se vacía.
    */
   public resetRoomState() {
+    if (this.financialReviewLocked) return;
+    if (this.restoredGameId === this.currentGameId && this.state.phase !== 'LOBBY') {
+      this.lockForFinancialReview('Mano recuperada pendiente de revisión antes del cierre.');
+      void AlertService.recoveryManualReview(this.currentGameId, this.roomId).catch(() => undefined);
+      return;
+    }
     console.log(`[MesaRoom] Reseteando estado completo de la sala.`);
     this.clearTurnTimer();
+    clearWaitingRoomTimers(this);
     this.clearShowdownAutoTimer();
 
     // Refundar apuestas pendientes si hay partida en curso
@@ -725,7 +899,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    */
   public promoteWaitingPlayers() {
     this.state.players.forEach((p: Player, sessionId: string) => {
-      if (p.isWaiting) {
+      // Quien está en el flujo sin saldo no vuelve a la mesa hasta tener fichas.
+      if (p.isWaiting && !p.lobbyStatus) {
         p.isWaiting = false;
         if (!this.seatOrder.includes(sessionId)) {
           this.seatOrder.push(sessionId);
@@ -753,10 +928,15 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         }
       }
     });
+    markBrokePlayers(this);
   }
 
   public checkStartCountdown() {
     if (this.state.phase !== "LOBBY") return;
+    if (isWaitingForRecharge(this)) {
+      this.stopCountdown();
+      return;
+    }
 
     const activePlayers = Array.from(this.state.players.values() as IterableIterator<Player>).filter(p => p.connected && !p.isWaiting);
     const readyPlayers = activePlayers.filter(p => p.isReady);
@@ -911,7 +1091,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * Genera el seed de encriptación aleatorio y reparte el mazo.
    */
   public startNewGame() {
-    if (this.recoveryLocked) return;
+    if (this.recoveryLocked || this.financialReviewLocked) return;
 
     this.stopCountdown();
     this.clearTurnTimer();
@@ -935,6 +1115,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.forcedShowdownRevealWinnerId = "";
     this.apuesta4OriginalManoId = "";
     this.currentGameId = crypto.randomUUID();
+    this.piqueRoundNo = 0;
+    this.piqueContributions.clear();
     this.recoveryGameSessionReady = false;
     this.recoveryCheckpointVersion = 0;
     this.recoveryRosterUserIds = this.getPlayers()
@@ -951,11 +1133,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.state.currentMaxBet = 0;
     this.state.bottomCard = "";
 
-    void SupabaseService.createGameSession(this.currentGameId, this.metadata?.tableName || "Mesa VIP")
-      .then((created) => {
-        this.recoveryGameSessionReady = created;
-        if (created) this.persistRecoveryCheckpoint();
-      });
+    this.recoveryGameCreation = undefined;
+    this.introBeforeGameCreation = this.state.isFirstGame ? this.currentGameId : undefined;
 
     // Resetear el estado de los jugadores para la nueva ronda
     // M1: Validación de saldo mínimo — jugadores sin saldo suficiente se sientan como espectadores
@@ -996,6 +1175,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.startPhase1Sorteo();
     } else {
       // Siguientes rondas: el dealer ya rotó en awardPot
+      this.beginGameCreation();
       this.startPhase2Pique();
     }
   }
@@ -1003,8 +1183,37 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /**
    * Fase 1: Sorteo de La Mano
    */
+  private beginGameCreation() {
+    const gameId = this.currentGameId;
+    this.introBeforeGameCreation = undefined;
+    this.recoveryGameCreation = SupabaseService.createGameSession(gameId, this.metadata?.tableName || "Mesa VIP")
+      .then((created) => {
+        if (this.currentGameId !== gameId) return;
+        this.recoveryGameSessionReady = created;
+        if (created && !this.pendingPiqueSettlement) void this.persistRecoveryCheckpoint();
+      }).catch(() => { /* Sin confirmación no hay sesión habilitada para pagos. */ });
+  }
+
+  public cancelUnwrittenIntro(player: Player): void {
+    if (this.state.phase !== 'STARTING' || !activeDealContains(this, player)
+      || this.introBeforeGameCreation !== this.currentGameId || this.recoveryLocked || this.financialReviewLocked
+      || this.recoveryGameCreation || this.pendingPiqueSettlement || this.transfersInFlight || this.waitingRoom.debtInFlight.size
+      || this.piqueContributions.size || this.state.pot || this.state.piquePot || this.state.currentMaxBet
+      || this.getPlayers().some(p => p.cards || p.revealedCards || p.cardCount || p.roundBet || p.totalMainBet || p.pendingDiscardCards.length)) return;
+    startDealGeneration(this);
+    this.introBeforeGameCreation = undefined;
+    this.state.phase = 'LOBBY';
+    this.state.isFirstGame = true;
+    this.state.lastAction = 'Sorteo cancelado antes del reparto.';
+    this.state.turnPlayerId = '';
+    for (const p of this.getPlayers()) { p.isReady = false; p.isFolded = false; }
+    this.stopCountdown();
+  }
+
   public startPhase1Sorteo() {
-    sorteoPhase.enter(this);
+    sorteoPhase.enter(this, { afterIntro: () => {
+      if (this.introBeforeGameCreation === this.currentGameId) this.beginGameCreation();
+    } });
   }
 
   /**
@@ -1020,7 +1229,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     // resolve immediately (restart or reopen).
     // IMPORTANT: Exclude isWaiting players — they are spectators and cannot act
     const activePlayers = Array.from(this.state.players.values() as IterableIterator<Player>)
-      .filter(p => !p.isFolded && p.connected && !p.isWaiting);
+      .filter(p => !p.isFolded && !p.isWaiting);
     const pendingToAct = activePlayers.some(p => !p.hasActed);
     if (activePlayers.length < 2 && !pendingToAct) {
       // ── REAPERTURA: solo si hay passers previos a la apuesta y no estamos ya en reapertura ──
@@ -1049,14 +1258,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       const idx = (startSeatIdx + i) % total;
       const id = this.seatOrder[idx];
       const p = this.state.players.get(id);
-      // M6: Si el jugador está desconectado y no ha actuado, auto-foldearlo
-      // y agregarlo a piquePassPlayerIds para cobrar banda.
+      // El jugador conserva su turno durante la gracia de reconexión.
       if (p && !p.connected && !p.isFolded && !p.hasActed && !p.isWaiting) {
-        p.isFolded = true;
-        p.hasActed = true;
-        this.piquePassPlayerIds.add(id);
-        console.log(`[MesaRoom] ${p.nickname} autofold (desconectado) en PIQUE — banda cobrada`);
-        continue;
+        this.state.turnPlayerId = id;
+        this.clearTurnTimer();
+        return;
       }
       if (p && p.connected && !p.isFolded && !p.hasActed) {
         this.state.turnPlayerId = id;
@@ -1066,7 +1272,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     }
     // Nadie más necesita actuar
     const activeInPique = Array.from(this.state.players.values() as IterableIterator<Player>)
-      .filter(p => !p.isFolded && p.connected && !p.isWaiting);
+      .filter(p => !p.isFolded && !p.isWaiting);
 
     if (activeInPique.length < 2) {
       // ── REAPERTURA: solo si hay passers previos a la apuesta y no estamos ya en reapertura ──
@@ -1106,7 +1312,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     for (const id of this.seatOrder) {
       if (!previousPassers.has(id)) continue;
       const p = this.state.players.get(id);
-      if (!p || !p.connected || p.isWaiting) continue;
+      if (!p || p.isWaiting) continue;
 
       p.isFolded = false;
       p.hasActed = false;
@@ -1127,7 +1333,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     for (const id of this.seatOrder) {
       if (this.piqueReopenPendingIds.has(id)) {
         this.state.turnPlayerId = id;
-        this.startTurnTimer();
+        if (this.state.players.get(id)?.connected) this.startTurnTimer();
+        else this.clearTurnTimer();
         break;
       }
     }
@@ -1147,49 +1354,191 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * - Recoge cartas, rebaraja y reparte 2 nuevas cartas
    * - NO vuelve a cobrar el ante (ya fue pagado)
    */
-  public restartPique() {
+  public restartPique(): Promise<void> | void {
+    if (this.financialReviewLocked) return;
+    if (this.pendingPiqueSettlement) return this.piqueSettlementInFlight;
+    const seatedConnected = this.getPlayers().filter(p => p.connected && !p.isWaiting);
+    const aborting = seatedConnected.length < 2 || this.piqueRestartCount + 1 > MesaRoom.MAX_PIQUE_RESTARTS;
+    // El único "voy" se resuelve a su favor aunque esté desconectado dentro de su gracia.
+    const voyEntry = this.getPlayerEntries().find(([, p]) => !p.isFolded && !p.isWaiting);
+    const [voySessionId, voyPlayer] = voyEntry ?? ["", undefined];
+    const bandaAmount = this.state.minPique >= 1_000_000 ? 500_000 : 200_000;
+
+    if (aborting && this.state.pot > 0) {
+      // Sin ante en PIQUE: un pozo principal aquí no tiene liquidación durable definida.
+      this.lockForFinancialReview("Mesa bloqueada: pozo sin liquidación verificable al abortar el pique.");
+      return;
+    }
+
+    const refundCents = voyPlayer ? (this.piqueContributions.get(voySessionId) ?? 0) : 0;
+    const payers = aborting || !voyPlayer ? [] : [...this.piquePassPlayerIds]
+      .filter(id => id !== voySessionId)
+      .map(id => ({ sessionId: id, player: this.state.players.get(id) }))
+      .filter((entry): entry is { sessionId: string; player: Player } => Boolean(entry.player))
+      .map(({ sessionId, player }) => ({
+        sessionId,
+        userId: player.supabaseUserId?.trim() ?? "",
+        owedCents: bandaAmount,
+        chargedCents: Math.max(0, Math.min(bandaAmount, player.chips)),
+      }));
+
+    if (this.state.piquePot > 0 || payers.length > 0) {
+      // Todo movimiento de dinero exige aporte verificable e identidades durables.
+      if (!voyPlayer || refundCents <= 0 || refundCents !== this.state.piquePot || this.piqueRoundNo < 1
+        || !voyPlayer.supabaseUserId?.trim() || payers.some(p => !p.userId)) {
+        this.lockForFinancialReview("Mesa bloqueada: se requiere revisión financiera manual.");
+        console.error(`[MesaRoom] Revisión financiera requerida: liquidación de pique no verificable (room=${this.roomId}, game=${this.currentGameId})`);
+        return;
+      }
+      this.pendingPiqueSettlement = {
+        operationId: crypto.randomUUID(),
+        gameId: this.currentGameId,
+        roundNo: this.piqueRoundNo,
+        winnerSessionId: voySessionId,
+        winnerUserId: voyPlayer.supabaseUserId.trim(),
+        refundCents,
+        payers: payers.map(p => ({ ...p })),
+        aborting,
+        attempts: 0,
+      };
+      // Congelar la mesa: ni fichas, ni pozo, ni Mano cambian hasta la confirmación.
+      this.clearTurnTimer();
+      this.state.turnPlayerId = "";
+      this.autoDispose = false;
+      this.state.lastAction = "Liquidando el pique...";
+      this.piqueSettlementInFlight = this.runPiqueSettlement();
+      return this.piqueSettlementInFlight;
+    }
+
+    this.finishPiqueRestart(aborting, "", []);
+  }
+
+  private lockForFinancialReview(message: string) {
+    this.financialReviewLocked = true;
+    this.autoDispose = false;
+    this.clearTurnTimer();
+    this.state.turnPlayerId = "";
+    this.state.lastAction = message;
+  }
+
+  /** Ejecuta (y reintenta ante resultado incierto) la liquidación pendiente con la misma clave. */
+  private async runPiqueSettlement(): Promise<void> {
+    const pending = this.pendingPiqueSettlement;
+    if (!pending) return;
+    if (!this.recoveryGameSessionReady && this.recoveryGameCreation) await this.recoveryGameCreation;
+    if (pending.gameId !== this.currentGameId || pending !== this.pendingPiqueSettlement || this.financialReviewLocked) return;
+    const saved = await this.persistRecoveryCheckpoint();
+    if (pending !== this.pendingPiqueSettlement || pending.gameId !== this.currentGameId || this.financialReviewLocked) return;
+    if (!saved) {
+      this.lockForFinancialReview("Mesa bloqueada: no se confirmó el registro previo al pago del pique.");
+      void AlertService.settlementFailed("pique", pending.winnerUserId, pending.gameId, `pique_checkpoint_unconfirmed op=${pending.operationId}`, this.roomId);
+      return;
+    }
+    for (;;) {
+      pending.attempts += 1;
+      const result = await SupabaseService.settlePiqueRestart({
+        operationId: pending.operationId,
+        gameId: pending.gameId,
+        roundNo: pending.roundNo,
+        winnerUserId: pending.winnerUserId,
+        refundCents: pending.refundCents,
+        payers: pending.payers.map(({ userId, owedCents, chargedCents }) => ({ userId, owedCents, chargedCents })),
+        roomId: this.roomId,
+        tableName: this.metadata?.tableName,
+      });
+      if (this.pendingPiqueSettlement !== pending) return;
+      if (result.status === "confirmed") {
+        const expectedBanda = pending.payers.reduce((sum, p) => sum + p.chargedCents, 0);
+        if (result.refundCents !== pending.refundCents || result.bandaTotalCents !== expectedBanda) {
+          // La base confirmó otra cosa: no aplicar fichas inventadas.
+          this.lockForFinancialReview("Mesa bloqueada: la liquidación confirmada no coincide con la mesa.");
+          void AlertService.settlementFailed("pique", pending.winnerUserId, pending.gameId, `pique_settlement_mismatch op=${pending.operationId}`, this.roomId);
+          return;
+        }
+        this.applyPiqueSettlement(pending);
+        return;
+      }
+      if (result.status === "rejected") {
+        // Rechazo confirmado sin escrituras: conservar evidencia y pasar a revisión.
+        this.lockForFinancialReview("Mesa bloqueada: el ledger rechazó la liquidación del pique.");
+        console.error(`[MesaRoom] Liquidación de pique rechazada (${result.errorCode}) op=${pending.operationId} game=${pending.gameId}`);
+        void AlertService.settlementFailed("pique", pending.winnerUserId, pending.gameId, `pique_settlement_rejected:${result.errorCode} op=${pending.operationId}`, this.roomId);
+        return;
+      }
+      const delay = MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS[pending.attempts - 1];
+      if (delay === undefined) {
+        // Resultado aún incierto: se conserva la operación pendiente para reconciliar con la misma clave.
+        this.lockForFinancialReview("Mesa bloqueada: resultado de la liquidación del pique incierto.");
+        console.error(`[MesaRoom] Liquidación de pique incierta tras ${pending.attempts} intentos op=${pending.operationId}`);
+        void AlertService.settlementFailed("pique", pending.winnerUserId, pending.gameId, `pique_settlement_uncertain op=${pending.operationId}`, this.roomId);
+        return;
+      }
+      await new Promise<void>(resolve => this.clock.setTimeout(resolve, delay));
+      if (this.pendingPiqueSettlement !== pending) return;
+    }
+  }
+
+  private applyPiqueSettlement(pending: PendingPiqueSettlement) {
+    const winner = this.state.players.get(pending.winnerSessionId);
+    const totalBanda = pending.payers.reduce((sum, p) => sum + p.chargedCents, 0);
+    const details: { playerId: string; nickname: string; amount: number; pending: number }[] = [];
+    for (const payer of pending.payers) {
+      const player = this.state.players.get(payer.sessionId);
+      if (player) player.chips -= payer.chargedCents;
+      details.push({ playerId: payer.sessionId, nickname: player?.nickname ?? "", amount: payer.chargedCents, pending: payer.owedCents - payer.chargedCents });
+      if (payer.owedCents > payer.chargedCents) {
+        this.clientMap.get(payer.sessionId)?.send("banda-pendiente", {
+          owedCents: payer.owedCents, chargedCents: payer.chargedCents,
+          pendingCents: payer.owedCents - payer.chargedCents,
+        });
+      }
+    }
+    if (winner) winner.chips += pending.refundCents + totalBanda;
+    this.state.piquePot = 0;
+    this.piqueContributions.clear();
+    this.pendingPiqueSettlement = null;
+    this.piqueSettlementInFlight = undefined;
+    if (winner) {
+      this.state.lastAction = `${winner.nickname} recupera su apuesta del Pique ($${(pending.refundCents / 100).toLocaleString()})`;
+    }
+    let cobradorBandaId = "";
+    if (winner && totalBanda > 0) {
+      cobradorBandaId = pending.winnerSessionId;
+      const bandaPerPlayer = pending.payers[0]?.owedCents ?? 0;
+      this.state.lastAction = `${winner.nickname} cobra Banda: $${(totalBanda / 100).toLocaleString()} de ${details.filter(d => d.amount > 0).length} jugador(es)`;
+      this.broadcast("banda", { winnerId: winner.id, winnerNickname: winner.nickname, bandaPerPlayer, totalBanda, details });
+      this.recordEvent({ event: "banda", winner: winner.id, bandaPerPlayer, totalBanda, details, operationId: pending.operationId, time: Date.now(), rng_state: this.getRngState() });
+    }
+    this.finishPiqueRestart(pending.aborting, cobradorBandaId, pending.payers.map(p => p.sessionId));
+  }
+
+  /** Avance de la sala tras un reinicio de pique cuya parte financiera ya está confirmada. */
+  private finishPiqueRestart(aborting: boolean, cobradorBandaId: string, payerIds: string[]) {
     this.piqueRestartCount++;
-    console.log(`[MesaRoom] Menos de 2 jugadores fueron voy en PIQUE. Reinicio #${this.piqueRestartCount}...`);
+    this.piquePassPlayerIds.clear();
+    this.piquePreBetPasserIds.clear();
+    this.piqueReopenActive = false;
+    this.piqueReopenPendingIds.clear();
 
-    // ── GUARD: Prevenir bucle infinito de reinicios ──
-    const seatedConnected = Array.from(this.state.players.values() as IterableIterator<Player>)
-      .filter(p => p.connected && !p.isWaiting);
-
-    if (seatedConnected.length < 2 || this.piqueRestartCount > MesaRoom.MAX_PIQUE_RESTARTS) {
-      console.log(`[MesaRoom] Abortando pique: ${seatedConnected.length} jugadores sentados, ${this.piqueRestartCount} reinicios. Volviendo a LOBBY.`);
-
-      // Devolver pot al único jugador que quede (si existe)
-      if (seatedConnected.length === 1 && this.state.pot > 0) {
-        const soloPlayer = seatedConnected[0];
-        soloPlayer.chips += this.state.pot;
-        if (soloPlayer.supabaseUserId) {
-          SupabaseService.awardPot(soloPlayer.supabaseUserId, this.state.pot, 0, this.currentGameId, undefined, {
-            operationId: `refund-pique-restart-pot-${this.currentGameId}-${soloPlayer.id}`,
-          }).catch(console.error);
-        }
-        this.state.lastAction = `${soloPlayer.nickname} recupera el pozo por falta de jugadores.`;
+    // Quien quedó sin fichas para el pique mínimo pasa a la sala de espera.
+    for (const id of payerIds) {
+      const p = this.state.players.get(id);
+      if (p && p.chips < this.state.minPique) {
+        p.isWaiting = true;
+        p.isReady = false;
+        p.isFolded = true;
       }
+    }
+    const remaining = this.getPlayers().filter(p => p.connected && !p.isWaiting);
 
-      // Devolver piquePot si hay
-      if (this.state.piquePot > 0) {
-        const voyP = seatedConnected.find(p => !p.isFolded);
-        if (voyP) {
-          voyP.chips += this.state.piquePot;
-          if (voyP.supabaseUserId) {
-            SupabaseService.awardPot(voyP.supabaseUserId, this.state.piquePot, 0, this.currentGameId, undefined, {
-              operationId: `refund-pique-restart-pique-${this.currentGameId}-${voyP.id}`,
-            }).catch(console.error);
-          }
-        }
-      }
-
+    if (aborting || remaining.length < 2) {
+      console.log(`[MesaRoom] Abortando pique: ${remaining.length} jugadores sentados, ${this.piqueRestartCount} reinicios. Volviendo a LOBBY.`);
       this.state.pot = 0;
       this.state.piquePot = 0;
       this.state.turnPlayerId = "";
       this.state.activeManoId = "";
       this.state.showdownTimer = 0;
       this.piqueRestartCount = 0;
-
       Array.from(this.state.players.values() as IterableIterator<Player>).forEach(p => {
         p.isReady = false;
         p.hasActed = false;
@@ -1200,108 +1549,30 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.state.players.forEach((p: Player, sessionId: string) => {
         this.setPlayerCards(sessionId, "");
       });
-
       this.promoteWaitingPlayers();
       this.state.phase = "LOBBY";
       this.notifyInsufficientBalance();
       return;
     }
+    this.notifyInsufficientBalance();
 
-    // Identificar al único jugador que fue "voy" (si lo hay)
-    const voyPlayer = Array.from(this.state.players.values() as IterableIterator<Player>)
-      .find(p => !p.isFolded && p.connected && !p.isWaiting);
-
-    // Devolver apuestas del pique al que fue "voy"
-    if (this.state.piquePot > 0 && voyPlayer) {
-      voyPlayer.chips += this.state.piquePot;
-      if (voyPlayer.supabaseUserId) {
-        SupabaseService.awardPot(voyPlayer.supabaseUserId, this.state.piquePot, 0, this.currentGameId, undefined, {
-          operationId: `refund-pique-${this.currentGameId}-${voyPlayer.id}`,
-        }).catch(console.error);
-      }
-      this.state.lastAction = `${voyPlayer.nickname} recupera su apuesta del Pique ($${(this.state.piquePot / 100).toLocaleString()})`;
-    }
-    this.state.piquePot = 0;
-
-    // ── COBRO DE BANDA ──
-    // Si un jugador fue "voy" y otros pasaron, los que pasaron pagan banda
-    // Se usa transfer_pique_banda RPC para garantizar atomicidad en el ledger
-    if (voyPlayer && this.piquePassPlayerIds.size > 0) {
-      const bandaAmount = this.state.minPique >= 1_000_000 ? 500_000 : 200_000;
-      const bandaDetails: { playerId: string; nickname: string; amount: number }[] = [];
-      const losers: { userId: string; amountCents: number }[] = [];
-
-      for (const passedId of this.piquePassPlayerIds) {
-        const passedPlayer = this.state.players.get(passedId);
-        if (!passedPlayer) continue;
-        // M6: Cobrar banda incluso a jugadores desconectados.
-        // Si están desconectados, se cobra de su saldo en memoria (se persistirá al reconnect o onDispose).
-        // Si no tienen suficiente saldo, se cobra lo que tengan (all-in parcial).
-        const actualBanda = Math.min(bandaAmount, passedPlayer.chips);
-        if (actualBanda <= 0) continue;
-
-        passedPlayer.chips -= actualBanda;
-        bandaDetails.push({ playerId: passedId, nickname: passedPlayer.nickname, amount: actualBanda });
-
-        if (passedPlayer.supabaseUserId) {
-          losers.push({ userId: passedPlayer.supabaseUserId, amountCents: actualBanda });
-        }
-      }
-
-      const totalBanda = bandaDetails.reduce((sum, d) => sum + d.amount, 0);
-
-      if (totalBanda > 0) {
-        voyPlayer.chips += totalBanda;
-
-        if (voyPlayer.supabaseUserId && losers.length > 0) {
-          SupabaseService.transferPiqueBanda(
-            voyPlayer.supabaseUserId,
-            losers,
-            this.currentGameId,
-            { roomId: this.roomId, tableName: (this as any).metadata?.tableName }
-          ).then(result => {
-            if (!result.success) {
-              console.warn(`[MesaRoom] Banda RPC failed (fallback applied): ${result.error}`);
-            }
-          }).catch(console.error);
-        } else if (voyPlayer.supabaseUserId) {
-          // No losers with supabaseUserId — just award the pot directly
-          SupabaseService.awardPot(voyPlayer.supabaseUserId, totalBanda, 0, this.currentGameId).catch(console.error);
-        }
-
-        this.state.lastAction = `${voyPlayer.nickname} cobra Banda: $${(totalBanda / 100).toLocaleString()} de ${bandaDetails.length} jugador(es)`;
-
-        this.broadcast("banda", {
-          winnerId: voyPlayer.id,
-          winnerNickname: voyPlayer.nickname,
-          bandaPerPlayer: bandaAmount,
-          totalBanda,
-          details: bandaDetails
-        });
-
-        this.recordEvent({
-          event: 'banda',
-          winner: voyPlayer.id,
-          bandaPerPlayer: bandaAmount,
-          totalBanda,
-          details: bandaDetails,
-          time: Date.now(),
-          rng_state: this.getRngState()
-        });
-      }
-    }
-
-    this.piquePassPlayerIds.clear();
-    this.piquePreBetPasserIds.clear();
-    this.piqueReopenActive = false;
-    this.piqueReopenPendingIds.clear();
-
-    // Rotar La Mano solo si no rotó ya durante esta partida
+    // Rotar La Mano solo si no rotó ya durante esta partida. La exclusión del
+    // cobrador de banda aplica únicamente a esta rotación.
     if (!this.dealerRotatedThisGame) {
       const dealerSeatIdx = this.seatOrder.indexOf(this.state.dealerId);
       if (dealerSeatIdx !== -1 && this.seatOrder.length > 1) {
-        const nextSeatIdx = (dealerSeatIdx + 1) % this.seatOrder.length;
+        let nextSeatIdx = (dealerSeatIdx + 1) % this.seatOrder.length;
+        if (this.seatOrder[nextSeatIdx] === cobradorBandaId) {
+          nextSeatIdx = (nextSeatIdx + 1) % this.seatOrder.length;
+        }
         this.state.dealerId = this.seatOrder[nextSeatIdx];
+      }
+    } else if (cobradorBandaId && this.state.dealerId === cobradorBandaId) {
+      // La Mano ya pudo rotar al pasar durante este pique. Si el asiento
+      // elegido entonces cobró banda, saltarlo para el chico que comienza.
+      const dealerSeatIdx = this.seatOrder.indexOf(this.state.dealerId);
+      if (dealerSeatIdx !== -1 && this.seatOrder.length > 1) {
+        this.state.dealerId = this.seatOrder[(dealerSeatIdx + 1) % this.seatOrder.length];
       }
     }
     this.dealerRotatedThisGame = true;
@@ -1309,10 +1580,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     const newMano = this.state.players.get(this.state.dealerId);
     this.state.lastAction = `Pocos jugadores fueron. La Mano pasa a ${newMano?.nickname}. Repartiendo...`;
-
     this.recordEvent({ event: 'pique_restart', reason: 'less_than_2_voy', newDealerId: this.state.dealerId, time: Date.now(), rng_state: this.getRngState() });
-
-    // Reiniciar pique sin cobrar ante de nuevo
     this.startPhase2Pique(true);
   }
 
@@ -1399,7 +1667,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
         // Revertir la apuesta en el ledger
         if (soloPlayer.supabaseUserId) {
-          SupabaseService.awardPot(soloPlayer.supabaseUserId, this.state.pot, 0, this.currentGameId).catch(console.error);
+          SupabaseService.awardPot(soloPlayer.supabaseUserId, this.state.pot, 0, this.currentGameId, undefined, {
+            operationId: `refund-solo-abandon-${this.currentGameId}-${soloPlayer.id}`,
+          }).catch(console.error);
         }
       }
       this.state.pot = 0;
@@ -1526,7 +1796,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       console.log(`[MesaRoom] Fin de mano prematuro — ${soloPlayer.nickname} gana el pot: $${potPayout} (Rake: $${potRake})`);
 
       if (soloPlayer.supabaseUserId) {
-        SupabaseService.awardPot(soloPlayer.supabaseUserId, potPayout, potRake, this.currentGameId).catch(console.error);
+        SupabaseService.awardPot(soloPlayer.supabaseUserId, potPayout, potRake, this.currentGameId, undefined, {
+          operationId: `early-end-pot-${this.currentGameId}-${soloPlayer.id}`,
+        }).catch(console.error);
       }
       this.recordEvent({ event: 'pot_won_early', winner: soloPlayer.id, pot: this.state.pot, payout: potPayout, rake: potRake, time: Date.now(), rng_state: this.getRngState() });
     }
@@ -1556,7 +1828,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.state.lastAction = `${winner.nickname} gana el Pique ($${(piquePayout / 100).toLocaleString()})`;
 
       if (winner.supabaseUserId) {
-        SupabaseService.awardPot(winner.supabaseUserId, piquePayout, piqueRake, this.currentGameId).catch(console.error);
+        SupabaseService.awardPot(winner.supabaseUserId, piquePayout, piqueRake, this.currentGameId, undefined, {
+          operationId: `early-end-pique-${this.currentGameId}-${winner.id}`,
+        }).catch(console.error);
       }
       this.recordEvent({ event: 'pique_won_early', winner: winner.id, piquePot: this.state.piquePot, payout: piquePayout, rake: piqueRake, time: Date.now(), rng_state: this.getRngState() });
     }
@@ -1657,7 +1931,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       console.log(`[MesaRoom] Devolviendo $${this.state.pot} a ${soloPlayer.nickname} tras resolver pique diferido`);
 
       if (soloPlayer.supabaseUserId) {
-        SupabaseService.awardPot(soloPlayer.supabaseUserId, this.state.pot, 0, this.currentGameId).catch(console.error);
+        SupabaseService.awardPot(soloPlayer.supabaseUserId, this.state.pot, 0, this.currentGameId, undefined, {
+            operationId: `refund-solo-pique-deferred-${this.currentGameId}-${soloPlayer.id}`,
+          }).catch(console.error);
       }
 
       this.state.pot = 0;
@@ -1726,12 +2002,31 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // Timeout: si no responden en 30s, auto-pass para todos
     this.juegoValidationTimer = this.clock.setTimeout(() => {
+      if (this.financialReviewLocked || this.recoveryLocked || this.state.phase !== 'JUEGO_VALIDACION') return;
       console.log(`[MesaRoom] JUEGO_VALIDACION timeout — auto-pass`);
+      // El ghost restore sustituye el objeto Player y su sesión mientras
+      // corre el timer. Resolver contra el roster actual, no objetos obsoletos.
+      const currentPlayers = this.getPlayers();
+      const currentActive = activePlayers.flatMap(original => {
+        const matches = currentPlayers.filter(player => player === original
+          || (original.supabaseUserId && !player.isWaiting && player.supabaseUserId === original.supabaseUserId));
+        return matches.length === 1 ? [matches[0]] : [];
+      });
+      if (currentActive.length !== activePlayers.length || new Set(currentActive).size !== currentActive.length) {
+        this.financialReviewLocked = true;
+        this.autoDispose = false;
+        this.state.turnPlayerId = '';
+        this.state.lastAction = 'Mesa bloqueada: validación requiere revisión manual.';
+        return;
+      }
+      const currentWithJuego = this.juegoValidationPlayersWithJuego
+        .map(id => this.state.players.get(id))
+        .filter((player): player is Player => Boolean(player));
       for (const id of this.juegoValidationPendingIds) {
         this.juegoValidationResponses.set(id, { action: 'pass' });
       }
       this.juegoValidationPendingIds.clear();
-      this.resolveJuegoValidation(activePlayers, playersWithJuego);
+      this.resolveJuegoValidation(currentActive, currentWithJuego);
     }, 30_000);
   }
 
@@ -1841,7 +2136,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         soloPlayer.chips += this.state.pot;
         console.log(`[MesaRoom] Devolviendo $${this.state.pot} a ${soloPlayer.nickname} — sin oponentes (sin rake)`);
         if (soloPlayer.supabaseUserId) {
-          SupabaseService.awardPot(soloPlayer.supabaseUserId, this.state.pot, 0, this.currentGameId).catch(console.error);
+          SupabaseService.awardPot(soloPlayer.supabaseUserId, this.state.pot, 0, this.currentGameId, undefined, {
+            operationId: `refund-solo-no-opponents-${this.currentGameId}-${soloPlayer.id}`,
+          }).catch(console.error);
         }
         this.state.lastAction = `${soloPlayer.nickname} recupera su apuesta ($${(this.state.pot / 100).toLocaleString()})`;
         this.state.pot = 0;
@@ -2938,8 +3235,13 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   onDispose() {
+    clearWaitingRoomTimers(this);
     // ── Settlement: refund unsettled bets if a game was in progress ──
-    if (!this.discardRecoveryReplacementWithoutRefund && this.state.phase !== "LOBBY") {
+    const activeRestoredHand = this.restoredGameId === this.currentGameId && this.state.phase !== 'LOBBY';
+    if (activeRestoredHand && !this.discardRecoveryReplacementWithoutRefund && !this.financialReviewLocked) {
+      void AlertService.recoveryManualReview(this.currentGameId, this.roomId).catch(() => undefined);
+    }
+    if (!activeRestoredHand && !this.financialReviewLocked && !this.discardRecoveryReplacementWithoutRefund && this.state.phase !== "LOBBY") {
       console.log(`[MesaRoom] Room disposing during active game (phase: ${this.state.phase}). Refunding unsettled bets...`);
       const tableName = (this as any).metadata?.tableName || 'Mesa VIP';
       for (const [sessionId, player] of this.state.players) {
@@ -3021,25 +3323,25 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * crash. El checkpoint queda bajo RLS de service_role y nunca se comparte
    * con el panel admin ni con clientes que no pertenezcan al roster original.
    */
-  public persistRecoveryCheckpoint(): void {
-    if (!isRecoverableGamePhase(this.state.phase)) return;
-    if (!this.recoveryGameSessionReady) return;
+  public async persistRecoveryCheckpoint(): Promise<boolean> {
+    if (!isRecoverableGamePhase(this.state.phase) || !this.recoveryGameSessionReady) return false;
     const rosterUserIds = this.recoveryRosterUserIds;
 
-    if (rosterUserIds.length === 0 || new Set(rosterUserIds).size !== rosterUserIds.length) return;
+    if (rosterUserIds.length === 0 || new Set(rosterUserIds).size !== rosterUserIds.length) return false;
 
-    const privateState = this.createRecoverySnapshot() as unknown as Record<string, unknown>;
+    const privateState = this.captureCheckpointPayload();
     const stateHash = crypto.createHash("sha256").update(stableJson(privateState)).digest("hex");
     const checkpointVersion = ++this.recoveryCheckpointVersion;
+    const gameId = this.currentGameId;
 
     const saveRecoveryCheckpoint = SupabaseService.saveRecoveryCheckpoint;
-    if (typeof saveRecoveryCheckpoint !== "function") return;
+    if (typeof saveRecoveryCheckpoint !== "function") return false;
 
     this.recoveryCheckpointQueue = this.recoveryCheckpointQueue
       .catch(() => undefined)
       .then(async () => {
         const result = await saveRecoveryCheckpoint({
-          gameId: this.currentGameId,
+          gameId,
           roomId: this.roomId,
           checkpointVersion,
           stateHash,
@@ -3053,11 +3355,37 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
             title: "No se pudo guardar checkpoint de recuperación",
             message: "La mano requiere revisión manual si la mesa se interrumpe.",
             room_id: this.roomId,
-            game_id: this.currentGameId,
+            game_id: gameId,
             metadata: { checkpointVersion, error: result.error },
           });
         }
-      });
+        return result.success;
+      }).catch(() => false);
+    return this.recoveryCheckpointQueue;
+  }
+
+  private captureCheckpointPayload(): Record<string, unknown> {
+    return JSON.parse(JSON.stringify(this.createRecoverySnapshot())) as Record<string, unknown>;
+  }
+
+  /** Llamado desde la cola de acciones, después de avanzar el turno, nunca desde recordEvent. */
+  public async recordCompletedRecoveryTurn(gameId: string, oldTurn: string, oldTimelineLength: number): Promise<void> {
+    const base = this.recoveredTurnBase;
+    const ctx = this.recoveryContext;
+    if (!base || !ctx || this.recoveryLocked || this.financialReviewLocked || base.gameId !== gameId || gameId !== this.currentGameId
+      || oldTimelineLength >= this.currentTimeline.length || !this.state.turnPlayerId || oldTurn === this.state.turnPlayerId
+      || !isRecoverableGamePhase(this.state.phase)) return;
+    const snapshot = this.captureCheckpointPayload();
+    const stateHash = crypto.createHash('sha256').update(stableJson(snapshot)).digest('hex');
+    const saved = await SupabaseService.recordRecoveryNextTurn({gameId, roomId:this.roomId, ownerId:ctx.ownerId, fence:ctx.fence,
+      baseVersion:base.version, baseStateHash:base.hash, stateHash, privateState:snapshot, rosterUserIds:[...this.recoveryRosterUserIds]});
+    if (this.recoveredTurnBase !== base || this.currentGameId !== gameId) return;
+    if (!saved) {
+      this.lockForFinancialReview('Mesa bloqueada: no se confirmó el turno posterior a la recuperación.');
+      void AlertService.recoveryManualReview(gameId,this.roomId).catch(() => undefined);
+      return;
+    }
+    this.recoveredTurnBase = { gameId, version:base.version+1, hash:stateHash };
   }
 
   private createRecoverySnapshot(): RecoverySnapshotV1 {
@@ -3144,6 +3472,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         pendingPasoJuegoPlayerId: this.pendingPasoJuegoPlayerId,
         pendingPasoJuegoPhase: this.pendingPasoJuegoPhase,
         phaseBeforePiqueReveal: this.phaseBeforePiqueReveal,
+        piqueRoundNo: this.piqueRoundNo,
+        piqueContributions: [...this.piqueContributions.entries()],
+        pendingPiqueSettlement: this.pendingPiqueSettlement
+          ? { ...this.pendingPiqueSettlement, payers: this.pendingPiqueSettlement.payers.map((payer) => ({ ...payer })) }
+          : null,
       },
     };
   }

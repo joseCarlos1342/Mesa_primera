@@ -1,5 +1,6 @@
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
+import { MIN_BALANCE_CENTS } from "../core/constants";
 
 /**
  * RoomLifecycleCommand — handlers cortos de ciclo de vida del jugador en sala.
@@ -11,6 +12,13 @@ type RoomCtx = MesaRoom;
 
 interface ToggleReadyPayload {
   isReady?: boolean;
+}
+
+interface MesaMetadataLike {
+  minEntry?: number;
+  minPique?: number;
+  disabledChips?: number[];
+  isCustom?: boolean;
 }
 
 export function handleToggleReady(room: MesaRoom, client: Client, message: ToggleReadyPayload): void {
@@ -51,11 +59,23 @@ export function handleRequestResync(room: MesaRoom, client: Client): void {
   const r: RoomCtx = room;
   if (r.spectators.has(client.sessionId)) return; // Admin blindness: no cards for spectators
   const player = r.state.players.get(client.sessionId);
-  if (!player || !player.cards) return;
+  if (!player) return;
   // Mantener clientMap actualizado: tras reconnect el transport cambia
   r.clientMap.set(client.sessionId, client);
-  console.log(`[MesaRoom] Resync cartas privadas → ${player.nickname}`);
-  // Enviar directamente por el client live (no depender de clientMap lookup)
-  const cards = player.cards.split(",").filter(Boolean);
-  client.send("private-cards", cards);
+  if (player.cards) {
+    console.log(`[MesaRoom] Resync cartas privadas → ${player.nickname}`);
+    // Enviar directamente por el client live (no depender de clientMap lookup)
+    const cards = player.cards.split(",").filter(Boolean);
+    client.send("private-cards", cards);
+  }
+
+  // Colyseus 0.18 ya no conserva mensajes enviados antes de registrar callbacks.
+  // Reenviar también la configuración una vez que el cliente confirma sus handlers.
+  const meta = r.metadata as MesaMetadataLike;
+  client.send("room-config", {
+    disabledChips: meta?.disabledChips || [],
+    minEntry: meta?.minEntry || MIN_BALANCE_CENTS,
+    minPique: r.state.minPique,
+    isCustom: meta?.isCustom || false,
+  });
 }

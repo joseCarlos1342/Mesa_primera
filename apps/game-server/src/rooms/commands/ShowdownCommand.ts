@@ -154,7 +154,9 @@ export function handleDismissReveal(room: MesaRoom, _client: Client): void {
         solo.chips += r.state.pot;
         console.log(`[MesaRoom] Devolviendo $${r.state.pot} a ${solo.nickname} — sin oponentes tras JUEGO_VALIDACION (sin rake)`);
         if (solo.supabaseUserId) {
-          SupabaseService.awardPot(solo.supabaseUserId, r.state.pot, 0, r.currentGameId).catch(console.error);
+          SupabaseService.awardPot(solo.supabaseUserId, r.state.pot, 0, r.currentGameId, undefined, {
+            operationId: `refund-caller-solo-${r.currentGameId}-${solo.id}`,
+          }).catch(console.error);
         }
         r.state.lastAction = `${solo.nickname} recupera su apuesta ($${(r.state.pot / 100).toLocaleString()})`;
         r.state.pot = 0;
@@ -198,7 +200,9 @@ export function handleDismissReveal(room: MesaRoom, _client: Client): void {
       r.state.lastAction = `¡${player.nickname} gana el Pique! (+$${(piquePayout / 100).toLocaleString()})`;
 
       if (player.supabaseUserId) {
-        SupabaseService.awardPot(player.supabaseUserId, piquePayout, piqueRake, r.currentGameId).catch(console.error);
+        SupabaseService.awardPot(player.supabaseUserId, piquePayout, piqueRake, r.currentGameId, undefined, {
+          operationId: `pique-showdown-${r.currentGameId}-${player.id}`,
+        }).catch(console.error);
       }
       r.recordEvent({ event: 'pique_won', winner: playerId, piquePot: r.state.piquePot, payout: piquePayout, rake: piqueRake, time: Date.now(), rng_state: r.getRngState() });
       r.state.piquePot = 0;

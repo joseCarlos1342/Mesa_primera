@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createClient } from '@supabase/supabase-js';
 
 // ── Hoisted: mock supabase and capture insert calls ──
 const { mockInsert, mockFrom } = vi.hoisted(() => {
@@ -39,6 +40,16 @@ describe('AlertService', () => {
   afterEach(() => {
     consoleWarnSpy.mockRestore();
     consoleErrorSpy.mockRestore();
+  });
+
+  it('no aborta al importar si falla la inicialización del cliente de alertas', async () => {
+    vi.resetModules();
+    vi.mocked(createClient).mockImplementationOnce(() => { throw new Error('secreto-url-invalida'); });
+    const imported = await import('../AlertService');
+    expect(() => imported.AlertService.emit({ severity: 'critical', category: 'recovery', title: 'Sin conexión' })).not.toThrow();
+    await expect(imported.AlertService.emitAsync({ severity: 'critical', category: 'recovery', title: 'Sin conexión' })).resolves.toBeUndefined();
+    expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('secreto-url-invalida');
+    vi.resetModules();
   });
 
   // ── emit() ──────────────────────────────────────────────

@@ -95,6 +95,8 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
   console.log(`[WalletSync] ${player.nickname}: ${before} → ${player.chips} (delta ${delta}, fase ${room.state.phase})`);
 
   room.clientMap.get(sessionId)?.send("wallet-updated", { deltaCents: delta, chips: player.chips });
+  // Una recarga acreditada puede sacar al jugador del flujo sin saldo.
+  room.onPlayerChipsChanged?.(sessionId);
   return player.chips - before;
 }
 

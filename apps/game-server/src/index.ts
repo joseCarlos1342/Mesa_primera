@@ -13,7 +13,7 @@ import { startNotificationDispatcher } from "./services/notification-dispatcher"
 import { pushWorker } from "./workers/push.worker";
 import { ReplayFileService } from "./services/ReplayFileService";
 
-// Polyfill WebSocket for Node 20 compatibility with Colyseus 0.17+
+// Fallback WebSocket para el runtime Node 24 con Colyseus 0.18.
 if (typeof WebSocket === "undefined") {
     const WS = require("ws");
     (globalThis as any).WebSocket = WS;
@@ -23,15 +23,18 @@ let socketHttpServer: HTTPServer | null = null;
 let socketIo: SocketIOServer | null = null;
 let shuttingDown = false;
 let stopNotificationDispatcher: (() => void) | null = null;
+const crashRecoveryService = new CrashRecoveryService();
 
 listen(app, 2567).then(async () => {
+    if (shuttingDown) return;
     console.log("⚔️  Listening on http://0.0.0.0:2567");
 
     try {
-        await new CrashRecoveryService().start();
+        await crashRecoveryService.start();
     } catch (error) {
         console.error("[recovery] No se pudieron recuperar partidas pendientes:", error);
     }
+    if (shuttingDown) return;
 
     // Iniciar tareas en segundo plano (CronJobs sin costo adicional)
     startIntegrityCron();
@@ -55,6 +58,7 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
     shuttingDown = true;
     console.log(`[shutdown] Recibido ${signal}, iniciando apagado limpio...`);
     setDraining(true);
+    crashRecoveryService.stop();
 
     const forceExitTimer = setTimeout(() => {
         console.error("[shutdown] Timeout de 30s alcanzado, forzando exit(1)");

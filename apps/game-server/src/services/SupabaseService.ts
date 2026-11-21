@@ -3,6 +3,7 @@ import { ReplayFileService, type ReplayData } from './ReplayFileService';
 import { redis } from './redis';
 import { EXTERNAL_WALLET_MOVEMENT_TYPES } from './wallet-movements';
 import { REPLAY_VERSION, type ReplayFrame } from './ReplayV2';
+import { IncompleteRecoveryBatch } from './RecoveryCoordination';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -25,6 +26,48 @@ if (!supabaseKey) {
 /** Cached table ID to avoid refetching on every saveReplay/createGameSession call */
 let cachedTableId: string | null = null;
 
+export interface PiqueRestartPayer {
+  userId: string;
+  /** Banda que corresponde pagar. */
+  owedCents: number;
+  /** Lo que realmente se cobra (fichas disponibles en la mesa). */
+  chargedCents: number;
+}
+
+export interface PiqueRestartSettlementInput {
+  operationId: string;
+  gameId: string;
+  roundNo: number;
+  winnerUserId: string;
+  refundCents: number;
+  payers: PiqueRestartPayer[];
+  roomId?: string;
+  tableName?: string;
+}
+
+export type PiqueRestartSettlementResult =
+  | { status: "confirmed"; idempotent: boolean; refundCents: number; bandaTotalCents: number; pendingTotalCents: number }
+  | { status: "rejected"; errorCode: string; error: string }
+  | { status: "uncertain"; error: string };
+
+export type BandaDebtCollectionResult =
+  | { status: "confirmed"; idempotent: boolean; remainingCents: number; collected: { debtId?: string; creditorUserId: string; amountCents: number }[] }
+  | { status: "rejected"; errorCode: string; error: string }
+  | { status: "uncertain"; error: string };
+
+export interface RecoveryFinancialExpectation {
+  potCents: number;
+  players: { userId: string; chips: number; contributedCents: number }[];
+}
+
+export interface RecoveryFinancialEvidence {
+  verified: boolean;
+  gameId: string;
+  digest?: string;
+  mismatches?: unknown[];
+  errorCode?: string;
+}
+
 export interface RecoveryCheckpointInput {
   gameId: string;
   roomId: string;
@@ -32,6 +75,13 @@ export interface RecoveryCheckpointInput {
   stateHash: string;
   privateState: Record<string, unknown>;
   rosterUserIds: string[];
+}
+
+export interface RecoveryRosterCheckpointInput extends Omit<RecoveryCheckpointInput, 'checkpointVersion'> {
+  ownerId: string;
+  fence: number;
+  baseVersion: number;
+  baseStateHash: string;
 }
 
 export interface PendingRecoveryCheckpoint {
@@ -106,6 +156,7 @@ export interface WalletMovement {
   amount_cents: number;
 }
 
+
 export interface SupportMessageEvent {
   messageId: string;
   ticketId: string;
@@ -139,6 +190,25 @@ async function getOrCreateTableId(tableName: string): Promise<string> {
 }
 
 export class SupabaseService {
+  /**
+   * Indica si el jugador tiene una recarga enviada que el admin aún no resolvió.
+   * Devuelve null si no se pudo consultar: la sala no debe tratarlo como "no hay".
+   */
+  static async hasPendingDepositRequest(userId: string): Promise<boolean | null> {
+    if (!supabaseKey) return null;
+    try {
+      const { count, error } = await supabase
+        .from('deposit_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('status', 'pending');
+      if (error || typeof count !== 'number') return null;
+      return count > 0;
+    } catch {
+      return null;
+    }
+  }
+
   static async getWalletBalance(userId: string): Promise<number | null> {
     if (!supabaseKey) return null;
     const { data, error } = await supabase
@@ -307,12 +377,34 @@ export class SupabaseService {
   }
 
   static async loadPendingRecoveryCheckpoints(): Promise<PendingRecoveryCheckpoint[]> {
-    if (!supabaseKey) return [];
+    if (!supabaseKey || !supabase) throw new Error('Supabase service_role no configurado o cliente no disponible para recovery');
 
     try {
       const { data, error } = await supabase.rpc("load_pending_game_recovery_checkpoints_v2");
       if (error) throw error;
-      if (!Array.isArray(data)) return [];
+      if (!Array.isArray(data)) throw new Error('Recovery: respuesta inválida de checkpoints; se esperaba un array');
+      const validString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+      const validRow = (value: unknown): boolean => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+        const row = value as Record<string, unknown>;
+        return validString(row.game_id) && validString(row.room_id)
+          && typeof row.checkpoint_version === 'number' && Number.isSafeInteger(row.checkpoint_version) && row.checkpoint_version > 0
+          && validString(row.state_hash)
+          && typeof row.private_state === 'object' && row.private_state !== null && !Array.isArray(row.private_state)
+          && Array.isArray(row.roster_user_ids) && row.roster_user_ids.length > 0
+          && row.roster_user_ids.every(validString) && new Set(row.roster_user_ids).size === row.roster_user_ids.length
+          && (row.recovery_deadline_at == null || (typeof row.recovery_deadline_at === 'string' && !Number.isNaN(Date.parse(row.recovery_deadline_at))))
+          && (row.recovered_room_id == null || validString(row.recovered_room_id));
+      };
+      if (!data.every(validRow)) {
+        const affected = new Map<string, { gameId: string; roomId: string }>();
+        for (const row of data) {
+          if (validString(row?.game_id) && validString(row?.room_id)) {
+            affected.set(row.game_id, { gameId: row.game_id, roomId: row.room_id });
+          }
+        }
+        throw new IncompleteRecoveryBatch([...affected.values()]);
+      }
 
       return data.map((checkpoint: {
         game_id: string;
@@ -354,12 +446,15 @@ export class SupabaseService {
         p_owner_id: input.ownerId,
         p_claim_fence: input.fence,
       });
-      if (error) throw error;
+      // Error de transporte o de PostgREST: resultado desconocido, el llamador lo trata como incierto.
+      if (error) throw new Error(`mapping incierto: ${error.message}`);
+      // data.error: la RPC rechazó sin escribir (rechazo confirmado).
       if (data?.error) return { success: false, error: String(data.error) };
+      if (data?.success !== true) throw new Error("mapping incierto: respuesta no reconocida");
       return { success: true };
     } catch (error) {
-      console.error("[SupabaseService] Error saving recovered room mapping:", error);
-      return { success: false, error: String(error) };
+      console.error("[SupabaseService] Mapping de recovery con resultado incierto:", (error as Error)?.message);
+      throw error;
     }
   }
 
@@ -373,15 +468,17 @@ export class SupabaseService {
         p_game_id: input.gameId,
         p_owner_id: input.ownerId,
       });
-      if (error) throw error;
+      // Error de transporte: no se sabe si el claim quedó registrado.
+      if (error) throw new Error(`claim incierto: ${error.message}`);
       if (data?.error) return { claimed: false, error: String(data.error) };
+      if (typeof data?.claimed !== "boolean") throw new Error("claim incierto: respuesta no reconocida");
       return {
-        claimed: data?.claimed === true,
+        claimed: data.claimed,
         fence: typeof data?.fence === "number" ? data.fence : undefined,
       };
     } catch (error) {
-      console.error("[SupabaseService] Error claiming recovery incident:", error);
-      return { claimed: false, error: String(error) };
+      console.error("[SupabaseService] Claim de recovery con resultado incierto:", (error as Error)?.message);
+      throw error;
     }
   }
 
@@ -497,7 +594,46 @@ export class SupabaseService {
     }
   }
 
-  static async resolveRecoveryIncident(input: RecoveryResolutionInput): Promise<{ success: boolean; updated: boolean; error?: string }> {
+  static async recordRecoveryRosterCheckpoint(input: RecoveryRosterCheckpointInput): Promise<boolean> {
+    return this.writeRecoveryEvidence('record_recovery_roster_checkpoint', input);
+  }
+
+  static async recordRecoveryNextTurn(input: RecoveryRosterCheckpointInput): Promise<boolean> {
+    return this.writeRecoveryEvidence('record_recovery_next_turn', input);
+  }
+
+  private static async writeRecoveryEvidence(rpc: 'record_recovery_roster_checkpoint' | 'record_recovery_next_turn', input: RecoveryRosterCheckpointInput): Promise<boolean> {
+    if (!supabaseKey) return false;
+    const args = {
+      p_game_id: input.gameId, p_room_id: input.roomId, p_owner_id: input.ownerId, p_fence: input.fence,
+      p_base_version: input.baseVersion, p_base_state_hash: input.baseStateHash, p_state_hash: input.stateHash,
+      p_private_state: input.privateState, p_roster_user_ids: input.rosterUserIds,
+    };
+    // RPC idempotente. Ante transporte incierto se reenvía la misma captura, nunca una nueva.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { data, error } = await supabase.rpc(rpc, args);
+        if (!error) return data?.saved === true && data.checkpoint_version === input.baseVersion + 1;
+        if (error.code) return false;
+      } catch { /* Puede haberse perdido la respuesta tras el commit. */ }
+    }
+    return false;
+  }
+
+  /** Consulta el resultado durable del comando sin volver a ejecutarlo ni tocar el ledger. */
+  static async confirmRecoveryResumed(input: RecoveryResolutionInput, checkpointVersion: number, stateHash: string): Promise<boolean> {
+    if (!supabaseKey) return false;
+    try {
+      const { data, error } = await supabase.rpc('confirm_recovery_resumed', {
+        p_game_id: input.gameId, p_recovered_room_id: input.recoveredRoomId,
+        p_owner_id: input.ownerId, p_claim_fence: input.fence,
+        p_checkpoint_version: checkpointVersion, p_state_hash: stateHash,
+      });
+      return !error && !data?.error && data?.confirmed === true;
+    } catch { return false; }
+  }
+
+  static async resolveRecoveryIncident(input: RecoveryResolutionInput): Promise<{ success: boolean; updated: boolean; uncertain?: boolean; error?: string }> {
     if (!supabaseKey) return { success: false, updated: false, error: "Supabase service_role no configurado" };
 
     try {
@@ -508,12 +644,10 @@ export class SupabaseService {
         p_claim_fence: input.fence,
       });
       if (error) throw error;
-      if (data?.error) return { success: false, updated: false, error: String(data.error) };
-      return { success: true, updated: data?.updated === true };
-    } catch (error) {
-      console.error("[SupabaseService] Error resolving recovery incident:", error);
-      return { success: false, updated: false, error: String(error) };
-    }
+      if (data?.error && data.success !== true && data.updated !== true) return { success: false, updated: false, error: String(data.error) };
+      if (!data?.error && data?.success === true && typeof data.updated === 'boolean') return { success: true, updated: data.updated };
+    } catch { /* Un error de transporte no demuestra rollback. */ }
+    return { success: false, updated: false, uncertain: true };
   }
 
   /**
@@ -521,7 +655,7 @@ export class SupabaseService {
    * del motor: RLS no permite que el panel administrativo lo consulte.
    */
   static async saveRecoveryCheckpoint(input: RecoveryCheckpointInput): Promise<{ success: boolean; error?: string }> {
-    if (!supabaseKey) return { success: true };
+    if (!supabaseKey) return { success: false, error: "service_role_unconfigured" };
     if (input.checkpointVersion < 1 || input.rosterUserIds.length === 0) {
       return { success: false, error: "Checkpoint de recuperación inválido" };
     }
@@ -537,6 +671,7 @@ export class SupabaseService {
       });
       if (error) throw error;
       if (data?.error) return { success: false, error: String(data.error) };
+      if (data?.success !== true || data.saved !== true) return { success: false, error: "checkpoint_not_confirmed" };
       return { success: true };
     } catch (error) {
       console.error("[SupabaseService] Error saving recovery checkpoint:", error);
@@ -675,6 +810,104 @@ export class SupabaseService {
       console.error('[SupabaseService] transfer_pique_banda failed; no non-atomic fallback will be attempted:', e);
       return { success: false, error: String(e) };
     }
+  }
+
+  /**
+   * Liquida el reinicio de pique en una sola transacción: devolución del aporte
+   * del único "voy" + banda sin comisión. Distingue tres resultados:
+   * - confirmed: la base confirmó (o ya había confirmado) la liquidación.
+   * - rejected: la base rechazó sin escribir nada.
+   * - uncertain: no hay respuesta fiable; reintentar con el mismo operationId.
+   */
+  static async settlePiqueRestart(input: PiqueRestartSettlementInput): Promise<PiqueRestartSettlementResult> {
+    if (!supabaseKey) {
+      const banda = input.payers.reduce((sum, p) => sum + p.chargedCents, 0);
+      const pending = input.payers.reduce((sum, p) => sum + p.owedCents - p.chargedCents, 0);
+      return { status: "confirmed", idempotent: false, refundCents: input.refundCents, bandaTotalCents: banda, pendingTotalCents: pending };
+    }
+    try {
+      const { data, error } = await supabase.rpc("settle_pique_restart", {
+        p_operation_id: input.operationId,
+        p_game_id: input.gameId,
+        p_round_no: input.roundNo,
+        p_winner_id: input.winnerUserId,
+        p_refund_cents: input.refundCents,
+        p_payers: input.payers.map((p) => ({ user_id: p.userId, owed_cents: p.owedCents, charged_cents: p.chargedCents })),
+        p_metadata: { room_id: input.roomId ?? null, table_name: input.tableName ?? null },
+      });
+      if (error) return { status: "uncertain", error: error.message };
+      if (!data || typeof data !== "object") return { status: "uncertain", error: "respuesta vacía" };
+      const result = data as Record<string, unknown>;
+      if (result.success === true) {
+        return {
+          status: "confirmed",
+          idempotent: result.idempotent === true,
+          refundCents: Number(result.refund_cents),
+          bandaTotalCents: Number(result.banda_total_cents),
+          pendingTotalCents: Number(result.pending_total_cents),
+        };
+      }
+      if (result.success === false && typeof result.error_code === "string") {
+        return { status: "rejected", errorCode: result.error_code, error: String(result.error ?? "") };
+      }
+      return { status: "uncertain", error: "respuesta no reconocida" };
+    } catch (e) {
+      return { status: "uncertain", error: String(e) };
+    }
+  }
+
+  /**
+   * Cobra la banda pendiente del jugador (deudas de pique_banda_debts) en una
+   * transacción, con el mismo operationId en cada reintento.
+   */
+  static async collectPiqueBandaDebts(userId: string, operationId: string): Promise<BandaDebtCollectionResult> {
+    if (!supabaseKey) return { status: "confirmed", idempotent: false, remainingCents: 0, collected: [] };
+    try {
+      const { data, error } = await supabase.rpc("collect_pique_banda_debts", { p_payer_id: userId, p_operation_id: operationId });
+      if (error) return { status: "uncertain", error: error.message };
+      const result = (data ?? null) as Record<string, unknown> | null;
+      if (result?.success === true && Array.isArray(result.collected)) {
+        return {
+          status: "confirmed",
+          idempotent: result.idempotent === true,
+          remainingCents: Number(result.remaining_cents),
+          collected: (result.collected as Array<Record<string, unknown>>).map((c) => ({
+            debtId: String(c.debt_id), creditorUserId: String(c.creditor_id), amountCents: Number(c.amount_cents),
+          })),
+        };
+      }
+      if (result?.success === false && typeof result.error_code === "string") {
+        return { status: "rejected", errorCode: result.error_code, error: String(result.error ?? "") };
+      }
+      return { status: "uncertain", error: "respuesta no reconocida" };
+    } catch (e) {
+      return { status: "uncertain", error: String(e) };
+    }
+  }
+
+  /**
+   * Verifica contra el ledger durable que el snapshot de una mano es coherente
+   * antes de restaurarla. Lanza si no hay respuesta fiable (el llamador reintenta).
+   */
+  static async verifyRecoveryFinancials(gameId: string, expected: RecoveryFinancialExpectation): Promise<RecoveryFinancialEvidence> {
+    if (!supabaseKey) return { verified: false, gameId, errorCode: "service_role_unconfigured" };
+    const { data, error } = await supabase.rpc("verify_game_recovery_financials", {
+      p_game_id: gameId,
+      p_expected: {
+        pot_cents: expected.potCents,
+        players: expected.players.map((p) => ({ user_id: p.userId, chips: p.chips, contributed_cents: p.contributedCents })),
+      },
+    });
+    if (error) throw new Error(`verificación de recovery incierta: ${error.message}`);
+    const result = (data ?? null) as Record<string, unknown> | null;
+    if (!result || typeof result.verified !== "boolean") throw new Error("verificación de recovery incierta: respuesta no reconocida");
+    return {
+      verified: result.verified,
+      gameId,
+      digest: typeof result.digest === "string" ? result.digest : undefined,
+      mismatches: Array.isArray(result.mismatches) ? result.mismatches : undefined,
+      errorCode: typeof result.error_code === "string" ? result.error_code : undefined,
+    };
   }
 
   /**

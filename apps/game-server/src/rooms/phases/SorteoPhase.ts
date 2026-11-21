@@ -1,5 +1,6 @@
 import type { IGamePhase, PhaseContext } from "./IGamePhase";
 import type { Player } from "../../schemas/GameState";
+import { registerDeal, resolveDealParticipant, finishDeal, startDealGeneration, isDealGeneration, updateDealPhase, type DealParticipant } from '../core/DealParticipants';
 
 import type { MesaRoom } from "../MesaRoom";
 type Ctx = MesaRoom;
@@ -11,57 +12,104 @@ type Ctx = MesaRoom;
  */
 export const sorteoPhase: IGamePhase = {
   id: "STARTING",
-  enter(ctx: PhaseContext) {
+  enter(ctx: PhaseContext, opts?: { afterIntro?: () => void }) {
     const r: Ctx = ctx;
+    if (r.financialReviewLocked || r.recoveryLocked) return;
+    const generation = startDealGeneration(r);
 
     r.clearTurnTimer();
     r.state.phase = "STARTING";
+    const playerIds = Array.from(r.state.players.keys()) as string[];
+    const hostIdx = playerIds.indexOf(r.state.dealerId) >= 0 ? playerIds.indexOf(r.state.dealerId) : 0;
+    const orderedPlayers: Player[] = [];
+    for (let i = 0; i < playerIds.length; i++) {
+      const player = r.state.players.get(playerIds[(hostIdx + i) % playerIds.length]);
+      if (player && !player.isFolded && !player.isWaiting) orderedPlayers.push(player);
+    }
+    const participants = registerDeal(r, 'STARTING', orderedPlayers);
     console.log(`[MesaRoom] Fase STARTING: mostrando intro animación...`);
 
     r.clock.setTimeout(() => {
+      if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'STARTING') return;
       r.state.phase = "BARAJANDO";
+      opts?.afterIntro?.();
+      updateDealPhase(r, participants, 'BARAJANDO');
       console.log(`[MesaRoom] Barajando para Sorteo Mano...`);
 
       r.createDeck();
       r.shuffleDeck();
 
       r.clock.setTimeout(() => {
+        if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
         r.state.phase = "SORTEO_MANO";
+        updateDealPhase(r, participants, 'SORTEO_MANO');
         console.log(`[MesaRoom] Fase 1: Sorteo de La Mano buscando un Oro...`);
 
-        let manoPlayerId = "";
-
-        const playerIds = Array.from(r.state.players.keys()) as string[];
-        const hostIdx = playerIds.indexOf(r.state.dealerId) >= 0 ? playerIds.indexOf(r.state.dealerId) : 0;
-
-        const orderedActivePlayers: { player: Player; sessionId: string }[] = [];
-        for (let i = 0; i < playerIds.length; i++) {
-          const idx = (hostIdx + i) % playerIds.length;
-          const sessionId = playerIds[idx];
-          const p = r.state.players.get(sessionId);
-          if (p && !p.isFolded && p.connected) {
-            orderedActivePlayers.push({ player: p, sessionId });
-          }
-        }
+        let manoParticipant: DealParticipant | undefined;
 
         let currentPlayerIndex = 0;
+        let finished = false;
 
         const dealInterval = r.clock.setInterval(() => {
-          if (manoPlayerId || r.deck.length === 0) {
+          if (finished) return;
+          if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'SORTEO_MANO') {
+            finished = true;
             dealInterval.clear();
-            if (manoPlayerId) {
-              r.state.dealerId = manoPlayerId;
-              r.state.lastAction = `¡${r.state.players.get(manoPlayerId)?.nickname} sacó ORO y es La Mano!`;
+            return;
+          }
+          if (manoParticipant || r.deck.length === 0) {
+            const winner = manoParticipant && resolveDealParticipant(r, manoParticipant);
+            if (manoParticipant && !winner) {
+              finished = true;
+              dealInterval.clear();
+              r.financialReviewLocked = true;
+              r.autoDispose = false;
+              r.state.turnPlayerId = '';
+              r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
+              return;
+            }
+            if (winner && !winner.connected) return;
+            finished = true;
+            dealInterval.clear();
+            if (winner) {
+              r.state.dealerId = winner.id;
+              r.state.lastAction = `¡${winner.nickname} sacó ORO y es La Mano!`;
               r.assignTurnOrders();
             }
 
-            r.clock.setTimeout(() => {
+            const continueWhenConnected = () => {
+              if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'SORTEO_MANO') return;
+              const roster = participants.map(participant => resolveDealParticipant(r, participant));
+              if (roster.some(player => !player)) {
+                r.financialReviewLocked = true;
+                r.autoDispose = false;
+                r.state.turnPlayerId = '';
+                r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
+                return;
+              }
+              if (roster.some(player => !player!.connected)) {
+                r.clock.setTimeout(continueWhenConnected, 1000);
+                return;
+              }
+              finishDeal(r, participants);
               piquePhase.enter(r);
-            }, 3000);
+            };
+            r.clock.setTimeout(continueWhenConnected, 3000);
             return;
           }
 
-          const { player, sessionId } = orderedActivePlayers[currentPlayerIndex];
+          const player = participants[currentPlayerIndex] && resolveDealParticipant(r, participants[currentPlayerIndex]);
+          if (!player) {
+            finished = true;
+            dealInterval.clear();
+            r.financialReviewLocked = true;
+            r.autoDispose = false;
+            r.state.turnPlayerId = '';
+            r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
+            return;
+          }
+          if (!player.connected) return;
+          const sessionId = player.id;
           const card = r.deck.pop();
 
           if (card) {
@@ -70,11 +118,11 @@ export const sorteoPhase: IGamePhase = {
 
             const suit = card.split('-')[1];
             if (suit === 'O') {
-              manoPlayerId = sessionId;
+              manoParticipant = participants[currentPlayerIndex];
             }
           }
 
-          currentPlayerIndex = (currentPlayerIndex + 1) % orderedActivePlayers.length;
+          currentPlayerIndex = (currentPlayerIndex + 1) % participants.length;
         }, 3000);
       }, 12000);
     }, 5000);
@@ -92,6 +140,11 @@ export const piquePhase: IGamePhase = {
   id: "PIQUE",
   async enter(ctx: PhaseContext, opts?: { skipAnte?: boolean }) {
     const r: Ctx = ctx;
+    if (r.financialReviewLocked || r.recoveryLocked) return;
+    // Cada reparto de pique es una ronda con identidad durable propia.
+    r.piqueRoundNo += 1;
+    r.piqueContributions.clear();
+    const generation = startDealGeneration(r);
     const skipAnte = opts?.skipAnte === true;
 
     r.state.phase = "BARAJANDO";
@@ -120,42 +173,75 @@ export const piquePhase: IGamePhase = {
     }
 
     for (const [, p] of r.state.players) {
-      (p as Player).isFolded = !(p as Player).connected || (p as Player).isWaiting;
+      (p as Player).isFolded = (p as Player).isWaiting;
     }
     if (!skipAnte) {
       r.state.lastAction = `Nueva mano iniciada.`;
     }
 
+    const dealerSeatIdx = r.seatOrder.indexOf(r.state.activeManoId);
+    const startIdx = dealerSeatIdx >= 0 ? dealerSeatIdx : 0;
+    const orderedPlayers: Player[] = [];
+    for (let i = 0; i < r.seatOrder.length; i++) {
+      const player = r.state.players.get(r.seatOrder[(startIdx + i) % r.seatOrder.length]);
+      if (player && !player.isFolded && !player.isWaiting) orderedPlayers.push(player);
+    }
+    const participants = registerDeal(r, 'BARAJANDO', orderedPlayers);
+
     r.clock.setTimeout(() => {
+      if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
       r.state.phase = "PIQUE_DEAL";
+      updateDealPhase(r, participants, 'PIQUE_DEAL');
       console.log(`[MesaRoom] Repartiendo 2 cartas de pique por jugador...`);
 
-      const dealerSeatIdx = r.seatOrder.indexOf(r.state.activeManoId);
-      const startIdx = dealerSeatIdx >= 0 ? dealerSeatIdx : 0;
-      const orderedActivePlayers: { player: Player; sessionId: string }[] = [];
-      for (let i = 0; i < r.seatOrder.length; i++) {
-        const idx = (startIdx + i) % r.seatOrder.length;
-        const sessionId = r.seatOrder[idx];
-        const p = r.state.players.get(sessionId);
-        if (p && !p.isFolded && p.connected) {
-          orderedActivePlayers.push({ player: p, sessionId });
-        }
-      }
-
       let currentPlayerIndex = 0;
+      let finished = false;
 
       const dealInterval = r.clock.setInterval(() => {
-        if (currentPlayerIndex >= orderedActivePlayers.length) {
+        if (finished) return;
+        if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'PIQUE_DEAL') {
+          finished = true;
           dealInterval.clear();
-          r.clock.setTimeout(() => {
+          return;
+        }
+        if (currentPlayerIndex >= participants.length) {
+          finished = true;
+          dealInterval.clear();
+          const continueWhenConnected = () => {
+            if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'PIQUE_DEAL') return;
+            const roster = participants.map(participant => resolveDealParticipant(r, participant));
+            if (roster.some(player => !player)) {
+              r.financialReviewLocked = true;
+              r.autoDispose = false;
+              r.state.turnPlayerId = '';
+              r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
+              return;
+            }
+            if (roster.some(player => !player!.connected)) {
+              r.clock.setTimeout(continueWhenConnected, 1000);
+              return;
+            }
+            finishDeal(r, participants);
             r.state.phase = "PIQUE";
             r.state.players.forEach((p: Player) => { p.hasActed = false; });
             r.advanceTurnPhase2(r.state.activeManoId);
-          }, 1000);
+          };
+          r.clock.setTimeout(continueWhenConnected, 1000);
           return;
         }
 
-        const { sessionId } = orderedActivePlayers[currentPlayerIndex];
+        const player = resolveDealParticipant(r, participants[currentPlayerIndex]);
+        if (!player) {
+          finished = true;
+          dealInterval.clear();
+          r.financialReviewLocked = true;
+          r.autoDispose = false;
+          r.state.turnPlayerId = '';
+          r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
+          return;
+        }
+        if (!player.connected) return;
+        const sessionId = player.id;
         const card1 = r.deck.pop();
         const card2 = r.deck.pop();
         let newCards = "";

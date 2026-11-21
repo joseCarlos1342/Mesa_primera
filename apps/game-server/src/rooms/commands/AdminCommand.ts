@@ -2,6 +2,8 @@ import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { LiveKitModerationService } from "../../services/LiveKitModerationService";
 import { redis } from "../../services/redis";
+import { randomUUID } from "node:crypto";
+import { cancelPendingPlayerReconnection } from "../core/ConnectionManager";
 
 /**
  * AdminCommand — handlers de moderación admin (Fase 2.1).
@@ -18,9 +20,89 @@ import { redis } from "../../services/redis";
 
 type RoomCtx = MesaRoom;
 
+// Código privado WebSocket compartido con la página de juego.
+const ADMIN_KICK_CLOSE_CODE = 4403;
+const confirmedSanctionKicks = new WeakMap<MesaRoom, Map<string, { userId: string; expiresAt: number }>>();
+
 interface AdminPayload {
   playerId?: string;
   reason?: string;
+}
+
+/** No retirar el roster de una mano que todavía no tiene cancelación financiera segura. */
+function rejectUnsafeActiveHandRemoval(room: MesaRoom, admin: Client): boolean {
+  if (room.state.phase === 'LOBBY') return false;
+  admin.send('admin:moderation-blocked', { reason: 'active_hand_requires_manual_review' });
+  return true;
+}
+
+export async function handleAdminResolvePlayer(room: MesaRoom, client: Client, message: { playerId?: unknown; requestId?: unknown }): Promise<void> {
+  if (!room.spectators.has(client.sessionId)) return;
+  const adminId = room.spectatorAdminIds.get(client.sessionId);
+  if (!adminId) return;
+  if (typeof message?.playerId !== 'string' || typeof message?.requestId !== 'string' || !message.playerId || !message.requestId || message.playerId.length > 128 || message.requestId.length > 128) return;
+  const player = room.state.players.get(message.playerId);
+  let receipt = '';
+  if (!room.recoveryLocked && player?.supabaseUserId) {
+    try {
+      const token = randomUUID();
+      await redis.setex(`sanction-receipt:${adminId}:${token}`, 30, JSON.stringify({ adminId, roomId: room.roomId, userId: player.supabaseUserId }));
+      receipt = token;
+    } catch { /* Fallar cerrado si Redis no está disponible. */ }
+  }
+  if (!room.spectators.has(client.sessionId) || room.spectatorAdminIds.get(client.sessionId) !== adminId) return;
+  if (room.recoveryLocked) receipt = '';
+  client.send('admin:player-identity', {
+    playerId: message.playerId,
+    requestId: message.requestId,
+    receipt,
+  });
+}
+
+export async function handleSanctionKick(room: MesaRoom, client: Client, message: { token?: unknown; requestId?: unknown }): Promise<void> {
+  const adminId = room.spectatorAdminIds.get(client.sessionId);
+  if (!adminId || !room.spectators.has(client.sessionId)) return;
+  if (typeof message?.requestId !== 'string' || !message.requestId || message.requestId.length > 128 || typeof message.token !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.token)) return;
+  if (room.recoveryLocked) {
+    client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
+    return;
+  }
+  let kicked = false;
+  let voiceRemoved = false;
+  try {
+    // El mandato tiene TTL corto y se puede reintentar sin volver a sancionar.
+    const raw = await redis.call('GET', `sanction-kick:${adminId}:${message.token}`);
+    const proof = typeof raw === 'string' ? JSON.parse(raw) : null;
+    if (!room.recoveryLocked && proof?.adminId === adminId && proof.roomId === room.roomId && typeof proof.userId === 'string' && room.spectators.has(client.sessionId) && room.spectatorAdminIds.get(client.sessionId) === adminId) {
+      let confirmations = confirmedSanctionKicks.get(room);
+      if (!confirmations) {
+        confirmations = new Map();
+        confirmedSanctionKicks.set(room, confirmations);
+      }
+      const now = Date.now();
+      for (const [key, value] of confirmations) if (value.expiresAt <= now) confirmations.delete(key);
+      const key = `${adminId}:${message.token}`;
+      const entry = Array.from(room.state.players.entries()).find(([, player]) => player.supabaseUserId === proof.userId);
+      const target = entry && room.clients.find((c) => c.sessionId === entry[0]);
+      if (entry) {
+        if (rejectUnsafeActiveHandRemoval(room, client)) {
+          client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
+          return;
+        }
+        cancelPendingPlayerReconnection(room, entry[0]);
+        target?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
+        room.removePlayer(entry[0]);
+        kicked = true;
+        confirmations.set(key, { userId: proof.userId, expiresAt: now + 30_000 });
+      } else {
+        kicked = confirmations.get(key)?.userId === proof.userId;
+      }
+      try {
+        voiceRemoved = await LiveKitModerationService.removeParticipant(room.roomId, proof.userId);
+      } catch { /* La expulsión de voz no pudo confirmarse. */ }
+    }
+  } catch { /* No confirmar una expulsión que no se pudo verificar. */ }
+  client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked, voiceRemoved });
 }
 
 interface DeleteRoomPayload {
@@ -34,13 +116,18 @@ export function handleAdminKick(room: MesaRoom, _client: Client, message: AdminP
   if (!targetId) return;
   const target = r.state.players.get(targetId);
   if (!target) return;
+  if (rejectUnsafeActiveHandRemoval(room, _client)) return;
 
   console.log(`[MesaRoom] Admin kick: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue retirado por el admin`;
 
   const targetClient = r.clients.find((c: Client) => c.sessionId === targetId);
-  if (targetClient) targetClient.leave(4001, "Kicked by admin");
+  cancelPendingPlayerReconnection(room, targetId);
+  if (targetClient) targetClient.leave(ADMIN_KICK_CLOSE_CODE, "Kicked by admin");
   r.removePlayer(targetId);
+  if (target.supabaseUserId) {
+    void LiveKitModerationService.removeParticipant(r.roomId, target.supabaseUserId).catch(() => {});
+  }
 }
 
 export async function handleAdminMute(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
@@ -131,6 +218,7 @@ export function handleAdminBan(room: MesaRoom, _client: Client, message: AdminPa
   if (!targetId) return;
   const target = r.state.players.get(targetId);
   if (!target) return;
+  if (rejectUnsafeActiveHandRemoval(room, _client)) return;
 
   console.log(`[MesaRoom] Admin ban: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue baneado de la mesa`;
