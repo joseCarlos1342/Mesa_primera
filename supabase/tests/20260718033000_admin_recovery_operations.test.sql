@@ -5,7 +5,7 @@ SET LOCAL ROLE postgres;
 GRANT USAGE ON SCHEMA extensions TO PUBLIC;
 SET LOCAL search_path = public, extensions;
 
-SELECT plan(14);
+SELECT plan(18);
 
 SELECT has_function('public', 'list_admin_recovery_refunds', ARRAY['uuid'], 'El detalle terminal de refunds existe');
 SELECT has_function('public', 'list_admin_recovery_incidents_export', ARRAY['text', 'text', 'text', 'date', 'date'], 'El contrato de exportación existe');
@@ -13,10 +13,6 @@ SELECT has_function('public', 'close_game_recovery_incident', ARRAY['uuid', 'tex
 SELECT ok(has_function_privilege('authenticated', 'public.list_admin_recovery_refunds(uuid)', 'EXECUTE'), 'Solo usuarios autenticados pueden pedir refunds terminales');
 SELECT ok(NOT has_function_privilege('anon', 'public.list_admin_recovery_refunds(uuid)', 'EXECUTE'), 'anon no puede pedir refunds');
 SELECT ok(NOT has_function_privilege('anon', 'public.close_game_recovery_incident(uuid,text)', 'EXECUTE'), 'anon no puede cerrar incidentes');
-SELECT ok(
-  pg_get_functiondef('public.close_game_recovery_incident(uuid,text)'::regprocedure) LIKE '%refund.ledger_id IS NULL%',
-  'El cierre requiere evidencia de ledger para cada refund completado'
-);
 SELECT ok(
   pg_get_functiondef('public.list_admin_recovery_incidents_export(text,text,text,date,date)'::regprocedure) ILIKE '%LIMIT 5001%',
   'La exportación limita el volumen y permite detectar exceso sin truncarlo'
@@ -51,6 +47,10 @@ INSERT INTO public.game_recovery_incidents (
   ('00000000-0000-4000-8000-000000000995', 'active-operations-room', now() - interval '5 minutes', now() + interval '2 minutes', 'process_restart', 'manual_review', 'requires_review', now())
 ON CONFLICT (game_id) DO UPDATE SET status = EXCLUDED.status, resolved_at = EXCLUDED.resolved_at;
 
+UPDATE public.game_recovery_incidents SET acknowledged_by='00000000-0000-4000-8000-000000000991', acknowledged_at=now()
+WHERE game_id='00000000-0000-4000-8000-000000000994'
+RETURNING id AS terminal_id \gset
+
 INSERT INTO public.game_recovery_refunds (incident_id, user_id, amount_cents, operation_id, status)
 SELECT incident.id, '00000000-0000-4000-8000-000000000992', 100000, operation.id, 'pending'
 FROM public.game_recovery_incidents AS incident
@@ -79,6 +79,20 @@ SELECT throws_ok(
 SET LOCAL ROLE postgres;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000991', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal1"}', true);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.list_admin_recovery_refunds('00000000-0000-4000-8000-000000000994')),
+  0,
+  'El admin AAL1 no puede consultar refunds terminales'
+);
+
+SELECT set_config('request.jwt.claims', '{"aal":"aal2"}', true);
+SELECT is(
+  (SELECT count(*)::int FROM public.list_admin_recovery_refunds('00000000-0000-4000-8000-000000000994')),
+  1,
+  'El admin AAL2 puede consultar refunds terminales'
+);
 
 SELECT is(
   (SELECT count(*)::int FROM public.list_admin_recovery_refunds('00000000-0000-4000-8000-000000000995')),
@@ -99,6 +113,15 @@ SELECT is(
 );
 
 SET LOCAL ROLE postgres;
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(format('SELECT public.close_game_recovery_incident(%L, %L)', :'terminal_id', 'Solicitud de cierre tras revisión'),
+  '23514', 'Cierre bloqueado: falta conciliación financiera verificable y auditada',
+  'Un admin AAL2 no cierra el incidente reconocido sin conciliación');
+SET LOCAL ROLE postgres;
+SELECT is((SELECT status FROM public.game_recovery_incidents WHERE id=:'terminal_id'), 'manual_review',
+  'El incidente permanece en revisión después del rechazo');
+SELECT is((SELECT count(*) FROM public.ledger WHERE game_id='00000000-0000-4000-8000-000000000994'), 0::bigint,
+  'El intento de cierre no produce movimientos financieros');
 SET LOCAL ROLE service_role;
 
 SELECT is(

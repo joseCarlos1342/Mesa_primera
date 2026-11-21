@@ -5,7 +5,7 @@ SET LOCAL ROLE postgres;
 GRANT USAGE ON SCHEMA extensions TO PUBLIC;
 SET LOCAL search_path = public, extensions;
 
-SELECT plan(11);
+SELECT plan(16);
 
 SELECT has_function(
   'public',
@@ -84,8 +84,19 @@ SELECT throws_ok(
 SET LOCAL ROLE postgres;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000981', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal1"}', true);
 
-CREATE TEMP TABLE reconciliation_results (step TEXT PRIMARY KEY, value JSONB);
+SELECT throws_ok(
+  $$SELECT public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000987', 'Motivo de revisión manual')$$,
+  '42501', 'Se requiere autenticación multifactor', 'Admin AAL1 no puede reconciliar'
+);
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT throws_ok(
+  $$SELECT public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000987', 'Motivo de revisión manual')$$,
+  '42501', 'Acceso denegado', 'Sin sesión no se puede reconciliar'
+);
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000981', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2"}', true);
 
 SELECT throws_ok(
   $$SELECT public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000983', 'corto')$$,
@@ -94,53 +105,75 @@ SELECT throws_ok(
   'La reconciliación exige un motivo operativo suficiente'
 );
 
-INSERT INTO reconciliation_results (step, value)
-SELECT 'first', public.reconcile_game_recovery_refund(
-  '00000000-0000-4000-8000-000000000987',
-  'Conciliación validada mediante prueba financiera idempotente'
-);
-
-SELECT ok(
-  (SELECT (value->>'success')::boolean AND NOT (value->>'already_reconciled')::boolean FROM reconciliation_results WHERE step = 'first'),
-  'El primer intento completa la reconciliación'
-);
-
-SELECT is(
-  (SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_id' = '00000000-0000-4000-8000-000000000988'),
-  1,
-  'La reconciliación crea exactamente un crédito idempotente'
+SELECT throws_ok(
+  $$SELECT public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000987', 'Conciliación validada mediante prueba financiera idempotente')$$,
+  '55000',
+  'Reconciliación bloqueada: falta evidencia financiera verificable',
+  'Se bloquea la conciliación sin evidencia'
 );
 
 SET LOCAL ROLE postgres;
 SELECT is(
+  (SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_id' = '00000000-0000-4000-8000-000000000988'),
+  0,
+  'La reconciliación no crea crédito'
+);
+
+SELECT is(
   (SELECT status FROM public.game_recovery_refunds WHERE id = '00000000-0000-4000-8000-000000000987'),
-  'completed',
-  'El refund queda completado dentro de la misma transacción'
+  'pending',
+  'El refund permanece pendiente'
 );
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000981', true);
 
-INSERT INTO reconciliation_results (step, value)
-SELECT 'second', public.reconcile_game_recovery_refund(
-  '00000000-0000-4000-8000-000000000987',
-  'Segundo intento de conciliación idempotente del mismo refund'
+SELECT throws_ok(
+  $$SELECT public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000987', 'Segundo intento de conciliación idempotente del mismo refund')$$,
+  '55000',
+  'Reconciliación bloqueada: falta evidencia financiera verificable',
+  'El segundo intento también se bloquea'
 );
 
-SELECT ok(
-  (SELECT (value->>'success')::boolean AND (value->>'already_reconciled')::boolean FROM reconciliation_results WHERE step = 'second'),
-  'El segundo intento informa que la operación ya estaba conciliada'
-);
-
+SET LOCAL ROLE postgres;
 SELECT is(
   (SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_id' = '00000000-0000-4000-8000-000000000988'),
-  1,
-  'El reintento no duplica el crédito'
+  0,
+  'El reintento no crea crédito'
 );
 
 SELECT is(
   (SELECT count(*)::int FROM public.admin_audit_log WHERE action = 'recovery_refund_reconciled' AND target_id = '00000000-0000-4000-8000-000000000987'),
-  1,
-  'El reintento tampoco duplica la auditoría'
+  0,
+  'Los intentos bloqueados no crean auditoría de éxito'
+);
+
+-- Fixture para el esquema real: no acredita mediante la RPC; representa un
+-- movimiento histórico ya completado. No demuestra la legitimidad del crédito.
+INSERT INTO public.ledger (id, user_id, game_id, type, direction, amount_cents, balance_before_cents, balance_after_cents, status, reference_id, metadata)
+SELECT '00000000-0000-4000-8000-000000000989', '00000000-0000-4000-8000-000000000984',
+  incident.game_id, 'refund', 'credit', 500000, 0, 500000, 'completed',
+  'recovery-refund-00000000-0000-4000-8000-000000000988',
+  jsonb_build_object('operation_id', '00000000-0000-4000-8000-000000000988', 'recovery_incident_id', incident.id)
+FROM public.game_recovery_incidents AS incident
+WHERE incident.game_id = '00000000-0000-4000-8000-000000000986';
+UPDATE public.game_recovery_refunds SET status = 'completed',
+  ledger_id = '00000000-0000-4000-8000-000000000989', completed_at = now()
+WHERE id = '00000000-0000-4000-8000-000000000987';
+SET LOCAL ROLE authenticated;
+SELECT is(
+  public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000987', 'Reintento del resultado histórico completado'),
+  jsonb_build_object('success', true, 'refund_id', '00000000-0000-4000-8000-000000000987'::uuid,
+    'ledger_id', '00000000-0000-4000-8000-000000000989'::uuid, 'already_reconciled', true),
+  'El reintento devuelve el resultado histórico coincidente'
+);
+SET LOCAL ROLE postgres;
+SELECT is(
+  (SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_id' = '00000000-0000-4000-8000-000000000988'),
+  1, 'El reintento no crea un nuevo crédito'
+);
+SELECT is(
+  (SELECT count(*)::int FROM public.admin_audit_log WHERE action = 'recovery_refund_reconciled' AND target_id = '00000000-0000-4000-8000-000000000987'),
+  0, 'El reintento no crea auditoría duplicada'
 );
 
 SELECT * FROM finish();
