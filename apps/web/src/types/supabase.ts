@@ -2298,6 +2298,19 @@ export type Database = {
         Args: { p_delta_cents: number; p_reason: string; p_user_id: string }
         Returns: Json
       }
+      admin_create_table: {
+        Args: {
+          p_name: string
+          p_max_players: number
+          p_game_type: string
+          p_category: string
+          p_min_entry_cents: number
+          p_min_pique_cents: number
+          p_disabled_chips: number[]
+          p_lobby_slot?: number
+        }
+        Returns: string
+      }
       append_issue_ticket_message: {
         Args: { p_from_admin?: boolean; p_message: string; p_ticket_id: string }
         Returns: Json

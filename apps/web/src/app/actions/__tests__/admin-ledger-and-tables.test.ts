@@ -198,13 +198,13 @@ describe('admin table actions', () => {
   })
 
   it('creates common and custom tables with validation and revalidation', async () => {
-    const insert = jest.fn().mockResolvedValue({ error: null })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()], tables: [{ insert }, { insert }] }))
+    const rpc = jest.fn().mockResolvedValue({ data: '00000000-0000-4000-8000-000000000113', error: null })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()] }, rpc))
 
     await expect(createTable({ name: 'Mesa 1', lobby_slot: 2 })).resolves.toEqual({ success: true })
     await expect(createCustomTable({ name: ' VIP ', max_players: 5, min_entry_cents: 1_000_000, min_pique_cents: 100_000, disabled_chips: [100000] })).resolves.toEqual({ success: true })
-    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ name: 'Mesa 1', table_category: 'common', lobby_slot: 2 }))
-    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ name: 'VIP', table_category: 'custom', max_players: 5 }))
+    expect(rpc).toHaveBeenCalledWith('admin_create_table', expect.objectContaining({ p_name: 'Mesa 1', p_category: 'common', p_lobby_slot: 2 }))
+    expect(rpc).toHaveBeenCalledWith('admin_create_table', expect.objectContaining({ p_name: 'VIP', p_category: 'custom', p_max_players: 5 }))
     expect(revalidatePath).toHaveBeenCalledWith('/admin/tables')
   })
 

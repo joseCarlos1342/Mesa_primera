@@ -93,6 +93,23 @@ function normalizeMaxPlayers(maxPlayers: number | undefined, defaultValue = 7) {
   return normalizedMaxPlayers;
 }
 
+function tableCreationError(errorCode: string | undefined, common: boolean, transport = false) {
+  const code = transport ? 'transport' : typeof errorCode === 'string' && /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/.test(errorCode)
+    ? errorCode
+    : 'unknown';
+  console.error('[admin_create_table] Error RPC', { category: common ? 'common' : 'custom', code });
+  if (!transport && common && errorCode === 'P7501') {
+    return new Error('La posición del lobby ya está ocupada.');
+  }
+  return new Error('No se pudo crear la mesa. Inténtalo de nuevo.');
+}
+
+function verifyCreatedTableId(id: unknown) {
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+    throw new Error('No se pudo confirmar la creación. Revisa la lista de mesas antes de repetir la operación.');
+  }
+}
+
 function validateCustomTableFinancials(minEntryCents: number, minPiqueCents: number) {
   const amounts = [minEntryCents, minPiqueCents];
 
@@ -254,32 +271,27 @@ export async function createTable(data: { name: string, max_players?: number, ga
   const maxPlayers = normalizeMaxPlayers(data.max_players);
 
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  await ensureAdmin(supabase);
 
-  const { error } = await supabase
-    .from("tables")
-    .insert({
-      name,
-      max_players: maxPlayers,
-      game_type: data.game_type || 'primera_28',
-      min_bet: 1,
-      created_by: adminId,
-      table_category: 'common',
-      min_entry_cents: 5000000,
-      min_pique_cents: 500000,
-      disabled_chips: [],
-      lobby_slot: data.lobby_slot || null,
+  let result;
+  try {
+    result = await supabase.rpc('admin_create_table', {
+      p_name: name,
+      p_max_players: maxPlayers,
+      p_game_type: data.game_type || 'primera_28',
+      p_category: 'common',
+      p_min_entry_cents: 5000000,
+      p_min_pique_cents: 500000,
+      p_disabled_chips: [],
+      ...(data.lobby_slot == null ? {} : { p_lobby_slot: data.lobby_slot }),
     });
+  } catch {
+    throw tableCreationError(undefined, true, true);
+  }
 
-  if (error) throw error;
+  if (result.error) throw tableCreationError(result.error.code, true);
+  verifyCreatedTableId(result.data);
 
-  await logAdminAction(adminId, 'table_created', 'table', name, {
-    name,
-    max_players: maxPlayers,
-    game_type: data.game_type || 'primera_28',
-    table_category: 'common',
-  }, { context: 'tables' });
-  
   revalidatePath('/admin/tables');
   return { success: true };
 }
@@ -293,7 +305,7 @@ export async function createCustomTable(data: {
   game_type?: string;
 }) {
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  await ensureAdmin(supabase);
 
   // Validation
   if (!data.name || !data.name.trim()) {
@@ -309,28 +321,23 @@ export async function createCustomTable(data: {
     throw new Error("Debe haber al menos 1 ficha habilitada.");
   }
 
-  const { error } = await supabase
-    .from("tables")
-    .insert({
-      name: data.name.trim(),
-      max_players: data.max_players,
-      game_type: data.game_type || 'primera_28',
-      min_bet: 1,
-      created_by: adminId,
-      table_category: 'custom',
-      min_entry_cents: data.min_entry_cents,
-      min_pique_cents: data.min_pique_cents,
-      disabled_chips: data.disabled_chips,
+  let result;
+  try {
+    result = await supabase.rpc('admin_create_table', {
+      p_name: data.name.trim(),
+      p_max_players: data.max_players,
+      p_game_type: data.game_type || 'primera_28',
+      p_category: 'custom',
+      p_min_entry_cents: data.min_entry_cents,
+      p_min_pique_cents: data.min_pique_cents,
+      p_disabled_chips: data.disabled_chips,
     });
+  } catch {
+    throw tableCreationError(undefined, false, true);
+  }
 
-  if (error) throw error;
-
-  await logAdminAction(adminId, 'table_created', 'table', data.name, {
-    name: data.name,
-    max_players: data.max_players,
-    table_category: 'custom',
-    min_entry_cents: data.min_entry_cents,
-  }, { context: 'tables' });
+  if (result.error) throw tableCreationError(result.error.code, false);
+  verifyCreatedTableId(result.data);
 
   revalidatePath('/admin/tables');
   return { success: true };

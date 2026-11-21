@@ -15,6 +15,8 @@ import {
   getLobbyTables,
 } from '@/app/actions/admin-tables';
 import { createClient } from '@/utils/supabase/server';
+import { logAdminAction } from '@/app/actions/admin-audit';
+import { revalidatePath } from 'next/cache';
 
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
@@ -23,6 +25,8 @@ jest.mock('@/utils/supabase/server', () => ({
 jest.mock('next/cache', () => ({
   revalidatePath: jest.fn(),
 }));
+
+jest.mock('@/app/actions/admin-audit', () => ({ logAdminAction: jest.fn() }));
 
 function buildMockSupabase(overrides: Record<string, unknown> = {}) {
   // All methods return `chainable` so chaining always works.
@@ -175,7 +179,7 @@ describe('Admin Tables Server Actions', () => {
   // ── createTable (common) ──────────────────────────────────
   describe('createTable (common)', () => {
     it('inserts a common table with fixed defaults', async () => {
-      chain.insert.mockResolvedValue({ error: null });
+      mockSupabase.rpc.mockResolvedValueOnce({ data: '00000000-0000-4000-8000-000000000111', error: null });
 
       const result = await createTable({
         name: 'Mesa #3',
@@ -183,27 +187,65 @@ describe('Admin Tables Server Actions', () => {
       });
 
       expect(result).toEqual({ success: true });
-      expect(mockSupabase.from).toHaveBeenCalledWith('tables');
-      expect(chain.insert).toHaveBeenCalledWith(expect.objectContaining({
-        name: 'Mesa #3',
-        table_category: 'common',
-        min_entry_cents: 5000000,
-        min_pique_cents: 500000,
-        disabled_chips: [],
+      expect(chain.insert).not.toHaveBeenCalled();
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('admin_create_table', expect.objectContaining({
+        p_name: 'Mesa #3', p_category: 'common', p_max_players: 7,
       }));
+      expect(logAdminAction).not.toHaveBeenCalled();
     });
 
-    it('throws insert errors before audit/revalidation', async () => {
-      chain.insert.mockResolvedValue({ error: { message: 'insert common failed' } });
+    it.each(['common', 'custom'])('no confirma la creación %s sin el id devuelto por la base', async category => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: null, error: null });
+      const result = category === 'common' ? createTable({ name: 'Mesa' }) : createCustomTable({ name: 'VIP', max_players: 5, min_entry_cents: 5000000, min_pique_cents: 500000, disabled_chips: [] });
+      await expect(result).rejects.toThrow('No se pudo confirmar la creación');
+      expect(revalidatePath).not.toHaveBeenCalled();
+      expect(mockSupabase.rpc).toHaveBeenCalledTimes(1);
+    });
 
-      await expect(createTable({ name: 'Mesa rota' })).rejects.toEqual({ message: 'insert common failed' });
+    it('oculta errores internos de RPC antes de revalidar', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockSupabase.rpc.mockResolvedValue({ error: { code: 'XX000', message: 'secreto interno', details: 'datos privados' } });
+
+      await expect(createTable({ name: 'Mesa rota' })).rejects.toThrow('No se pudo crear la mesa. Inténtalo de nuevo.');
+      expect(log).toHaveBeenCalledWith('[admin_create_table] Error RPC', { category: 'common', code: 'XX000' });
+      log.mockRestore();
+      expect(logAdminAction).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it('informa cuando la posición del lobby ya está ocupada', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockSupabase.rpc.mockResolvedValue({ error: { code: 'P7501', message: 'mensaje independiente del idioma', details: 'dato privado' } });
+
+      await expect(createTable({ name: 'Mesa', lobby_slot: 1 })).rejects.toThrow('La posición del lobby ya está ocupada.');
+      expect(log).toHaveBeenCalledWith('[admin_create_table] Error RPC', { category: 'common', code: 'P7501' });
+      log.mockRestore();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it('no confunde otros conflictos de unicidad con una posición ocupada', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockSupabase.rpc.mockResolvedValue({ error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_tables_common_lobby_slot"' } });
+
+      await expect(createTable({ name: 'Mesa', lobby_slot: 1 })).rejects.toThrow('No se pudo crear la mesa. Inténtalo de nuevo.');
+      log.mockRestore();
+    });
+
+    it('sanitiza rechazos de transporte en mesa común', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockSupabase.rpc.mockRejectedValue(new Error('token secreto de transporte'));
+
+      await expect(createTable({ name: 'Mesa' })).rejects.toThrow('No se pudo crear la mesa. Inténtalo de nuevo.');
+      expect(log).toHaveBeenCalledWith('[admin_create_table] Error RPC', { category: 'common', code: 'transport' });
+      expect(revalidatePath).not.toHaveBeenCalled();
+      log.mockRestore();
     });
   });
 
   // ── createCustomTable ─────────────────────────────────────
   describe('createCustomTable', () => {
     it('inserts a custom table with admin-specified config', async () => {
-      chain.insert.mockResolvedValue({ error: null });
+      mockSupabase.rpc.mockResolvedValueOnce({ data: '00000000-0000-4000-8000-000000000112', error: null });
 
       const result = await createCustomTable({
         name: 'VIP Diamante',
@@ -214,14 +256,13 @@ describe('Admin Tables Server Actions', () => {
       });
 
       expect(result).toEqual({ success: true });
-      expect(chain.insert).toHaveBeenCalledWith(expect.objectContaining({
-        name: 'VIP Diamante',
-        table_category: 'custom',
-        max_players: 5,
-        min_entry_cents: 20000000,
-        min_pique_cents: 2000000,
-        disabled_chips: [100000, 200000],
+      expect(chain.insert).not.toHaveBeenCalled();
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('admin_create_table', expect.objectContaining({
+        p_name: 'VIP Diamante', p_category: 'custom', p_max_players: 5,
+        p_min_entry_cents: 20000000, p_min_pique_cents: 2000000,
+        p_disabled_chips: [100000, 200000],
       }));
+      expect(logAdminAction).not.toHaveBeenCalled();
     });
 
     it('rejects when name is empty', async () => {
@@ -274,8 +315,9 @@ describe('Admin Tables Server Actions', () => {
       })).rejects.toThrow('Los montos deben ser múltiplos de $1.000 COP.');
     });
 
-    it('throws insert errors for custom tables after validation passes', async () => {
-      chain.insert.mockResolvedValue({ error: { message: 'insert custom failed' } });
+    it('oculta errores internos de RPC para mesas personalizadas', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockSupabase.rpc.mockResolvedValue({ error: { code: 'secreto interno', message: 'secreto interno', details: 'datos privados' } });
 
       await expect(createCustomTable({
         name: 'VIP Error',
@@ -283,7 +325,22 @@ describe('Admin Tables Server Actions', () => {
         min_entry_cents: 20000000,
         min_pique_cents: 2000000,
         disabled_chips: [100000],
-      })).rejects.toEqual({ message: 'insert custom failed' });
+      })).rejects.toThrow('No se pudo crear la mesa. Inténtalo de nuevo.');
+      expect(log).toHaveBeenCalledWith('[admin_create_table] Error RPC', { category: 'custom', code: 'unknown' });
+      log.mockRestore();
+      expect(logAdminAction).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it('sanitiza rechazos de transporte en mesa personalizada', async () => {
+      const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockSupabase.rpc.mockRejectedValue({ code: 'P7501', message: 'secreto' });
+
+      await expect(createCustomTable({ name: 'VIP', max_players: 5, min_entry_cents: 5000000, min_pique_cents: 500000, disabled_chips: [] }))
+        .rejects.toThrow('No se pudo crear la mesa. Inténtalo de nuevo.');
+      expect(log).toHaveBeenCalledWith('[admin_create_table] Error RPC', { category: 'custom', code: 'transport' });
+      expect(revalidatePath).not.toHaveBeenCalled();
+      log.mockRestore();
     });
   });
 
