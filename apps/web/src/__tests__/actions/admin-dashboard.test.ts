@@ -11,9 +11,16 @@ jest.mock('@/utils/supabase/server', () => ({
 
 describe('Admin Dashboard Server Actions', () => {
   let mockSupabase: any;
+  const originalFetch = global.fetch;
+
+  afterAll(() => {
+    global.fetch = originalFetch;
+  });
 
   beforeEach(() => {
     jest.resetAllMocks();
+    // Sin red en tests: el matchmaker se simula inaccesible salvo que el caso lo sobrescriba.
+    global.fetch = jest.fn().mockRejectedValue(new Error('network disabled in tests'));
 
     mockSupabase = {
       auth: {
@@ -96,6 +103,19 @@ describe('Admin Dashboard Server Actions', () => {
     const result = await getAdminDashboardStats();
 
     expect(result.warnings).toEqual([]);
+    expect(result.activeUsers).toBe(0);
+  });
+
+  it.each([
+    { data: null, error: { code: 'PGRST202' } },
+    { data: null, error: null },
+    { data: [{ id: 'unexpected-row' }], error: null },
+  ])('returns an unavailable count when the active users RPC returns %j', async (response) => {
+    setupDashboardClient({ rpcResults: { get_active_users_count: response } });
+
+    const result = await getAdminDashboardStats();
+
+    expect(result.activeUsers).toBeNull();
   });
 
   it('should add warning when get_total_users_balance RPC fails', async () => {

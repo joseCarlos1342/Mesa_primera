@@ -4,7 +4,7 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 
 export type AdminDashboardStats = {
-  activeUsers: number;
+  activeUsers: number | null;
   totalLedgerBalance: number;
   totalUsersBalance: number;
   totalRake: number;
@@ -60,8 +60,11 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     .eq("status", "pending");
 
   // Fetch active users (via RPC from auth.users)
-  const { data: activeUsersCount } = await supabase
+  const { data: activeUsersCount, error: activeUsersError } = await supabase
     .rpc("get_active_users_count");
+  const activeUsers = !activeUsersError && Number.isSafeInteger(activeUsersCount) && activeUsersCount >= 0
+    ? activeUsersCount
+    : null;
 
   // Fetch active rooms from Colyseus matchmaker API (real-time, not stale DB records)
   let activeGamesCount = 0;
@@ -205,7 +208,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   }
 
   return {
-    activeUsers: activeUsersCount || 0,
+    activeUsers,
     totalLedgerBalance,
     totalUsersBalance,
     totalRake,

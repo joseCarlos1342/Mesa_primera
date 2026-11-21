@@ -89,6 +89,19 @@ describe('AdminPage', () => {
     expect(revalidate).toBe(0)
   })
 
+  it.each([
+    [null, 'No disponible'],
+    [0, '0'],
+  ] as const)('distingue el contador de activos %s en su tarjeta', async (activeUsers, expected) => {
+    mockStats.mockResolvedValue({ ...baseStats, activeUsers })
+
+    render(await AdminPage({}))
+
+    const tile = within(screen.getByRole('link', { name: /activos 24 h/i }))
+    expect(tile.getByText(expected)).toBeInTheDocument()
+    if (activeUsers === null) expect(tile.queryByText('0')).not.toBeInTheDocument()
+  })
+
   it('muestra colas pendientes, salud del sistema, KPIs y tendencias', async () => {
     render(await AdminPage({ searchParams: Promise.resolve({}) }))
 

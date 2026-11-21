@@ -225,7 +225,12 @@ export default async function AdminPage(props: PageProps) {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           <KpiTile label="Jugadores en mesa" value={formatNumber(metrics?.playersAtTables ?? 0)} href="/admin/tables" />
           <KpiTile label="Mesas en curso" value={formatNumber(statsData.activeGames)} href="/admin/tables" />
-          <KpiTile label="Activos 24 h" value={formatNumber(statsData.activeUsers)} hint="con sesión iniciada" href="/admin/users" />
+          <KpiTile
+            label="Activos 24 h"
+            value={statsData.activeUsers === null ? "—" : formatNumber(statsData.activeUsers)}
+            hint={statsData.activeUsers === null ? "No disponible" : "con sesión iniciada"}
+            href="/admin/users"
+          />
           <KpiTile label="Fichas en plataforma" value={formatCompactCurrency(statsData.totalUsersBalance)} hint="saldo de jugadores" href="/admin/ledger" />
         </div>
       </section>
