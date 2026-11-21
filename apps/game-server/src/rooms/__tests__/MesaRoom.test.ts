@@ -10862,8 +10862,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[0].cards = '7-O,6-C,5-E,4-B';
       players[0].connected = true;
 
-      // Mock allowReconnection to resolve immediately
-      internalRoom.allowReconnection = vi.fn().mockResolvedValue(undefined);
+      internalRoom.allowReconnection = vi.fn().mockResolvedValue({ sessionId: ids[0], send: vi.fn(), leave: vi.fn() });
 
       // Simulate non-consented leave (code !== CloseCode.CONSENTED).
       // El SDK usa consented=true por defecto (close 4000); para emular un
@@ -12030,8 +12029,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       internalRoom.state.players.get(ids[1]).connected = true;
       internalRoom.state.players.get(ids[2]).connected = true;
 
-      // Mock allowReconnection to resolve immediately
-      internalRoom.allowReconnection = vi.fn().mockResolvedValue(undefined);
+      internalRoom.allowReconnection = vi.fn().mockResolvedValue({ sessionId: ids[0], send: vi.fn(), leave: vi.fn() });
 
       // Non-consented leave (forzamos consented=false para emular refresh).
       clients[0].leave(false);

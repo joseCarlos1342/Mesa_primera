@@ -338,12 +338,13 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
 
   console.log(`[MesaRoom] Cliente desconectado: ${player.nickname} (${client.sessionId}). Code: ${code}, Consented: ${consented}, Phase: ${r.state.phase}, dealerId: ${r.state.dealerId}, activeManoId: ${r.state.activeManoId}`);
   player.connected = false;
+  if (!consented && r.state.phase === 'PIQUE' && r.state.turnPlayerId === client.sessionId) r.clearTurnTimer();
   r.updateLobbyMetadata();
 
   // Si TODOS los jugadores están desconectados, resetear la sala a estado limpio
   const playerValues = Array.from(r.state.players.values()) as Player[];
   const anyoneConnected = playerValues.some((p: Player) => p.connected);
-  if (!r.recoveryLocked && !anyoneConnected && r.state.players.size > 0) {
+  if (!r.recoveryLocked && !anyoneConnected && r.state.players.size > 0 && (consented || r.state.phase !== 'PIQUE')) {
     console.log(`[MesaRoom] Todos los jugadores se desconectaron. Reseteando sala a estado limpio.`);
     r.resetRoomState();
   }
@@ -393,29 +394,40 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
 
   try {
     console.log(`[MesaRoom] Otorgando 60s de reconexión para ${player.nickname}...`);
-    await r.allowReconnection(client, 60);
-
+    const reconnectedClient = await r.allowReconnection(client, 60);
+    if (r.state.players.get(client.sessionId) !== player) {
+      reconnectedClient.leave(4403, "Player no longer in room");
+      return;
+    }
+    await reapplyVoiceMute(r, player, reconnectedClient);
+    if (r.state.players.get(client.sessionId) !== player) {
+      reconnectedClient.leave(4403, "Player no longer in room");
+      return;
+    }
     player.connected = true;
-    r.clientMap.set(client.sessionId, client);
-    await reapplyVoiceMute(r, player, client);
+    r.clientMap.set(client.sessionId, reconnectedClient);
     r.updateLobbyMetadata();
     if (player.supabaseUserId) void syncPlayerWallet(r, player.supabaseUserId);
     console.log(`[RECONNECT:NATIVE] ${player.nickname} (${client.sessionId}), phase=${r.state.phase}, hasCards=${!!player.cards}, dealerId=${r.state.dealerId}, activeManoId=${r.state.activeManoId}`);
 
     if (r.state.phase !== "LOBBY" && player.cards) {
       const cards = player.cards.split(',').filter(Boolean);
-      client.send("private-cards", cards);
+      reconnectedClient.send("private-cards", cards);
     }
 
     const meta = r.metadata as MesaMetadataLike;
-    client.send("room-config", {
+    reconnectedClient.send("room-config", {
       disabledChips: meta?.disabledChips || [],
       minEntry: meta?.minEntry || MIN_BALANCE_CENTS,
       minPique: meta?.minPique || 500_000,
       isCustom: meta?.isCustom || false,
     });
+    if (!r.recoveryLocked && r.state.phase === 'PIQUE' && r.state.turnPlayerId === client.sessionId && !player.hasActed && !player.isFolded) {
+      r.startTurnTimer();
+    }
 
   } catch (e) {
+    if (r.state.players.get(client.sessionId) !== player) return;
     console.log(`[RECONNECT:GRACE_EXPIRED] ${player.nickname} (${client.sessionId}) — grace period agotado, phase=${r.state.phase}`);
 
     // Guard: si el jugador logró reconectarse justo antes de la expiración
