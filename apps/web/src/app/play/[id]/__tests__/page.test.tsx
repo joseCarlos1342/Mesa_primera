@@ -45,7 +45,12 @@ jest.mock('@/components/game/ReconnectOverlay', () => ({
 }))
 
 jest.mock('@/components/game/DepositModal', () => ({
-  DepositModal: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) => isOpen ? <button onClick={onClose}>Deposito abierto</button> : null,
+  DepositModal: ({ isOpen, onClose, onSubmitted }: { isOpen: boolean; onClose: () => void; onSubmitted?: () => void }) => isOpen ? (
+    <>
+      <button onClick={onClose}>Deposito abierto</button>
+      <button onClick={() => { onSubmitted?.(); onClose() }}>Enviar recarga</button>
+    </>
+  ) : null,
 }))
 
 jest.mock('@/components/game/TransferModal', () => ({
@@ -379,6 +384,68 @@ describe('GameRoomPage', () => {
     expect(leave).toHaveBeenCalledWith(true)
     expect(push).toHaveBeenCalledWith('/lobby')
     expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+  })
+
+  it('avisa al servidor cuando la recarga se envía desde la mesa', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState()
+    act(() => { window.dispatchEvent(new Event('open-recharge-modal')) })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar recarga' }))
+    expect(send).toHaveBeenCalledWith('broke-choice', { choice: 'recharge_submitted' })
+    expect(screen.queryByText('Deposito abierto')).not.toBeInTheDocument()
+  })
+
+  it('pasa al lobby el estado de votaciones de la sala de espera', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({
+      rechargeWaitVoting: true, rechargeWaitTargetIds: 'player-2', rechargeWaitVotersTotal: 1,
+      players: new Map([
+        ['player-1', { id: 'player-1', nickname: 'Ana', connected: true, chips: 6_000_000, isReady: false, cardCount: 0, lobbyStatus: '' }],
+        ['player-2', { id: 'player-2', nickname: 'Beto', connected: true, chips: 0, isReady: false, cardCount: 0, lobbyStatus: 'recharge_pending' }],
+      ]),
+    })
+    expect(screen.getByRole('region', { name: '¿Esperamos la recarga de Beto?' })).toBeInTheDocument()
+    expect(screen.getByText('Recarga en revisión')).toBeInTheDocument()
+  })
+
+  it('permite volver a votar por la misma recarga cuando el servidor abre otro plazo', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    const vote = { rechargeWaitVoting: true, rechargeWaitTargetIds: 'player-2', rechargeWaitVotersTotal: 2 }
+    emitState({ ...vote, rechargeWaitVoteDeadline: 1000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Esperar 5 min' }))
+    emitState({ ...vote, rechargeWaitVoteDeadline: 1000 })
+    expect(screen.queryByRole('button', { name: 'No esperar' })).not.toBeInTheDocument()
+    emitState({ ...vote, rechargeWaitVoteDeadline: 5000 })
+    fireEvent.click(screen.getByRole('button', { name: 'No esperar' }))
+    expect(send).toHaveBeenCalledWith('recharge-wait-vote', { choice: 'no_wait' })
+  })
+
+  it('P3 no juega con una recarga pendiente y puede salir sin reconexión', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ players: new Map([
+      ['player-1', { id: 'player-1', nickname: 'P3', connected: true, chips: 0, lobbyStatus: 'recharge_pending' }],
+      ['player-2', { id: 'player-2', nickname: 'P2', connected: true, chips: 500000 }],
+      ['player-3', { id: 'player-3', nickname: 'P1', connected: true, chips: 500000 }],
+    ]) })
+    expect(screen.queryByRole('button', { name: /estoy listo/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Salir de la mesa' }))
+    expect(leave).toHaveBeenCalledWith(true)
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(push).toHaveBeenCalledWith('/lobby')
+  })
+
+  it('sale al vencer el minuto sin repetir el abandono que ya aplicó la mesa', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    act(() => { messageHandlers.get('broke-timeout')?.({}) })
+    expect(leave).toHaveBeenCalledWith(true)
+    expect(send).not.toHaveBeenCalledWith('abandon')
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(push).toHaveBeenCalledWith('/lobby')
   })
 
   it('maneja mensajes de pique, banda, error inline y saldo insuficiente', async () => {

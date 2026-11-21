@@ -260,6 +260,37 @@ describe('Sala de espera: jugador sin saldo', () => {
       expect(room.state.phase).toBe('LOBBY');
     });
 
+    it('tres clientes: P3 espera el cobro de $500 a favor de P2 antes de poder marcar listo', async () => {
+      const { room, internalRoom, players, clients } = await brokeTable('tres-recarga-banda', 3);
+      const [p1, p2, p3] = players;
+      const balances = [p1.chips, p2.chips];
+      const confirm = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.collectPiqueBandaDebts>>>();
+      const collect = vi.mocked(SupabaseService.collectPiqueBandaDebts);
+      collect.mockClear().mockReturnValueOnce(confirm.promise);
+      vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValueOnce(true);
+      clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+      await vi.waitFor(() => expect(room.state.rechargeWaitVoting).toBe(true));
+      clients[0].send('recharge-wait-vote', { choice: 'wait', minutes: 5 });
+      clients[1].send('recharge-wait-vote', { choice: 'no_wait' });
+      await vi.waitFor(() => expect(room.state.rechargeWaitVoting).toBe(false));
+      expect(room.state.rechargeWaitUntil).toBe(0);
+      await creditRecharge(internalRoom, p3.supabaseUserId, 1_000_000);
+      clients[2].send('toggleReady', { isReady: true });
+      // El siguiente mensaje por el mismo transporte sirve de barrera al anterior.
+      const resynced = new Promise<void>(resolve => clients[2].onMessage('room-config', () => resolve()));
+      clients[2].send('request-resync');
+      await resynced;
+      expect(p3).toMatchObject({ isWaiting: true, isReady: false, lobbyStatus: 'recharge_pending' });
+      expect(p2.chips).toBe(balances[1]);
+      confirm.resolve({ status: 'confirmed', idempotent: false, remainingCents: 0,
+        collected: [{ creditorUserId: p2.supabaseUserId, amountCents: 50_000 }] });
+      await vi.waitFor(() => expect(p3.isWaiting).toBe(false));
+      clients[2].send('toggleReady', { isReady: true });
+      await vi.waitFor(() => expect(p3.isReady).toBe(true));
+      expect(collect).toHaveBeenCalledTimes(1);
+      expect([p1.chips, p2.chips, p3.chips]).toEqual([balances[0], balances[1] + 50_000, 950_000]);
+    });
+
     it('si tras cobrar lo pendiente no llega al pique mínimo sigue sin saldo', async () => {
       const { internalRoom, players } = await brokeTable('deuda-cobro-insuficiente');
       vi.mocked(SupabaseService.collectPiqueBandaDebts).mockResolvedValueOnce({ status: 'confirmed', idempotent: false, remainingCents: 0,

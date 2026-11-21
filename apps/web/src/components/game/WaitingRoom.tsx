@@ -5,6 +5,12 @@ import { AlertCircle, Check, Loader2 } from 'lucide-react'
 import { formatAmount, formatCurrency } from '@/utils/format'
 import { PlayerAvatar } from '@/components/player/PlayerAvatar'
 import { TableSurface } from './TableSurface'
+import {
+  BrokeSelfPanel, EMPTY_LOBBY, LOBBY_STATUS_LABEL, RechargeWaitPanel, SpectatorVotePanel,
+  type LobbyStatus, type WaitingRoomLobby,
+} from './BrokeLobbyPanel'
+
+export type { LobbyStatus, WaitingRoomLobby } from './BrokeLobbyPanel'
 
 export interface WaitingPlayer {
   readonly id: string
@@ -12,6 +18,8 @@ export interface WaitingPlayer {
   readonly chips: number
   readonly isReady?: boolean
   readonly avatarUrl?: string | null
+  /** Flujo del jugador sin saldo ("" si juega normalmente). */
+  readonly lobbyStatus?: LobbyStatus | string
 }
 
 interface WaitingRoomProps {
@@ -32,6 +40,9 @@ interface WaitingRoomProps {
   readonly onTogglePiqueOptions: (open: boolean) => void
   readonly insufficientBalance: { message: string } | null
   readonly onRecharge: () => void
+  readonly onLeave?: () => void
+  /** Votaciones y espera por jugadores sin saldo. */
+  readonly lobby?: WaitingRoomLobby
 }
 
 const PIQUE_OPTIONS = [500_000, 1_000_000, 2_000_000, 5_000_000] as const
@@ -62,22 +73,28 @@ export function WaitingRoom({
   onTogglePiqueOptions,
   insufficientBalance,
   onRecharge,
+  onLeave,
+  lobby = EMPTY_LOBBY,
 }: WaitingRoomProps) {
   const me = players.find((p) => p.id === room?.sessionId)
-  const readyCount = players.filter((p) => p.isReady).length
-  const enoughPlayers = players.length >= requiredPlayers
+  const myLobbyStatus = (me?.lobbyStatus || '') as LobbyStatus
+  // Quien está sin saldo mira la mesa pero no cuenta para empezar.
+  const activePlayers = players.filter((p) => !p.lobbyStatus)
+  const readyCount = activePlayers.filter((p) => p.isReady).length
+  const enoughPlayers = activePlayers.length >= requiredPlayers
+  const nicknameOf = (id: string) => players.find((p) => p.id === id)?.nickname || 'Jugador'
   const counting = countdown > 0 && countdown <= 5
   const proposer = players.find((p) => p.id === proposedPiqueBy)?.nickname || 'Jugador'
   const banda = minPique >= 1_000_000 ? 500_000 : 200_000
 
   const statusLine = !enoughPlayers
-    ? requiredPlayers - players.length === 1
+    ? requiredPlayers - activePlayers.length === 1
       ? `Falta 1 jugador para empezar (mínimo ${requiredPlayers}).`
-      : `Faltan ${requiredPlayers - players.length} jugadores para empezar (mínimo ${requiredPlayers}).`
+      : `Faltan ${requiredPlayers - activePlayers.length} jugadores para empezar (mínimo ${requiredPlayers}).`
     : counting
       ? null
-      : readyCount < players.length
-        ? `Listos ${readyCount} de ${players.length}. La partida empieza cuando todos estén listos.`
+      : readyCount < activePlayers.length
+        ? `Listos ${readyCount} de ${activePlayers.length}. La partida empieza cuando todos estén listos.`
         : null
 
   return (
@@ -174,6 +191,12 @@ export function WaitingRoom({
 
           {room && (
             <div className="mt-auto space-y-2">
+              {myLobbyStatus ? (
+                <BrokeSelfPanel room={room} status={myLobbyStatus} message={insufficientBalance?.message} lobby={lobby} onRecharge={onRecharge} onLeave={onLeave} />
+              ) : (
+              <>
+              <SpectatorVotePanel key={`espectar:${lobby.spectatorVoteDeadline}`} room={room} lobby={lobby} nicknameOf={nicknameOf} />
+              <RechargeWaitPanel key={`esperar:${lobby.rechargeWaitVoteDeadline}`} room={room} lobby={lobby} nicknameOf={nicknameOf} />
               {insufficientBalance && (
                 <div role="alert" className="flex items-start gap-3 rounded-lg border border-[#e74c3c]/70 bg-[#2a0f0c] px-4 py-3">
                   <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#e74c3c]" aria-hidden="true" />
@@ -226,6 +249,8 @@ export function WaitingRoom({
                   </p>
                 ) : null}
               </div>
+              </>
+              )}
             </div>
           )}
         </div>
@@ -248,10 +273,12 @@ export function WaitingRoom({
                   </span>
                   <span
                     className={`shrink-0 rounded-full border px-2.5 py-0.5 text-sm font-semibold ${
-                      p.isReady ? 'border-[#2ecc71]/50 text-[#7fe0a6]' : 'border-[#8b6b2e]/60 text-[#bdb7a6]'
+                      p.lobbyStatus ? 'border-[#c5a059]/60 text-[#f0d78c]' : p.isReady ? 'border-[#2ecc71]/50 text-[#7fe0a6]' : 'border-[#8b6b2e]/60 text-[#bdb7a6]'
                     }`}
                   >
-                    {p.isReady ? 'Listo' : 'No listo'}
+                    {p.lobbyStatus
+                      ? LOBBY_STATUS_LABEL[p.lobbyStatus as Exclude<LobbyStatus, ''>] ?? 'Sin saldo'
+                      : p.isReady ? 'Listo' : 'No listo'}
                   </span>
                 </li>
               )

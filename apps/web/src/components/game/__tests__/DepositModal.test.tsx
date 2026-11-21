@@ -49,6 +49,16 @@ describe('DepositModal y RechargeButton', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('avisa del envío solo cuando el formulario termina con éxito', () => {
+    const onClose = jest.fn()
+    const onSubmitted = jest.fn()
+    render(<DepositModal isOpen onClose={onClose} onSubmitted={onSubmitted} />)
+    fireEvent.click(screen.getByRole('button', { name: /cerrar/i }))
+    expect(onSubmitted).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /completar deposito/i }))
+    expect(onSubmitted).toHaveBeenCalledTimes(1)
+  })
+
   it('RechargeButton abre y cierra el modal de recarga', () => {
     render(<RechargeButton />)
 

@@ -23,6 +23,7 @@ const VoiceChat = dynamic(
   { ssr: false }
 )
 import { DepositModal } from '@/components/game/DepositModal'
+import { EMPTY_LOBBY, type WaitingRoomLobby } from '@/components/game/BrokeLobbyPanel'
 import { TableHelpModal } from '@/components/game/TableHelpModal'
 import { GameTransferModal } from '@/components/game/TransferModal'
 import { PermissionsGate } from '@/components/game/PermissionsGate'
@@ -30,6 +31,12 @@ import { WaitingRoom } from '@/components/game/WaitingRoom'
 import { TableSurface } from '@/components/game/TableSurface'
 import { getPlayRoomShellClassName } from './play-room-shell'
 import { resolveRecoveredRoom, type RecoveredRoom } from '@/app/actions/recovery'
+
+function clearSeatSession(roomId: string) {
+  for (const key of ['reconnectionToken', 'nickname', 'avatarUrl', 'chips']) {
+    sessionStorage.removeItem(`${key}_${roomId}`)
+  }
+}
 
 export default function GameRoomPage() {
   const params = useParams()
@@ -61,7 +68,8 @@ export default function GameRoomPage() {
     piqueVotesFor: 0,
     piqueVotesAgainst: 0,
     piqueVotersTotal: 0,
-    currentMaxBet: 0
+    currentMaxBet: 0,
+    lobby: EMPTY_LOBBY as WaitingRoomLobby,
   })
 
   // Destructure early to avoid ReferenceError in hooks
@@ -432,7 +440,21 @@ export default function GameRoomPage() {
             piqueVotesFor: state.piqueVotesFor ?? 0,
             piqueVotesAgainst: state.piqueVotesAgainst ?? 0,
             piqueVotersTotal: state.piqueVotersTotal ?? 0,
-            currentMaxBet: state.currentMaxBet ?? 0
+            currentMaxBet: state.currentMaxBet ?? 0,
+            lobby: {
+              spectatorVoteTargetId: state.spectatorVoteTargetId ?? '',
+              spectatorVoteDeadline: state.spectatorVoteDeadline ?? 0,
+              spectatorVotesFor: state.spectatorVotesFor ?? 0,
+              spectatorVotersTotal: state.spectatorVotersTotal ?? 0,
+              rechargeWaitVoting: Boolean(state.rechargeWaitVoting),
+              rechargeWaitVoteDeadline: state.rechargeWaitVoteDeadline ?? 0,
+              rechargeWaitTargetIds: state.rechargeWaitTargetIds ? String(state.rechargeWaitTargetIds).split(',').filter(Boolean) : [],
+              rechargeWaitVotesWait: state.rechargeWaitVotesWait ?? 0,
+              rechargeWaitVotesNoWait: state.rechargeWaitVotesNoWait ?? 0,
+              rechargeWaitVotersTotal: state.rechargeWaitVotersTotal ?? 0,
+              rechargeWaitMinutes: state.rechargeWaitMinutes ?? 0,
+              rechargeWaitUntil: state.rechargeWaitUntil ?? 0,
+            },
           })
 
           // Limpiar alerta de saldo insuficiente cuando sale de LOBBY (nueva partida iniciada)
@@ -555,6 +577,14 @@ export default function GameRoomPage() {
         joinedRoom.onMessage("insufficient-balance", (data: any) => {
           setInsufficientBalance(data);
         })
+        joinedRoom.onMessage('recharge-credited', () => setInsufficientBalance(null))
+        joinedRoom.onMessage('broke-timeout', () => {
+          if (abandonedRef.current) return
+          abandonedRef.current = true
+          clearSeatSession(roomId)
+          joinedRoom.leave(true)
+          router.push('/lobby')
+        })
 
         // ── Single-session policy: force logout ──
         joinedRoom.onMessage("ForceLogout", (data: any) => {
@@ -632,6 +662,17 @@ export default function GameRoomPage() {
     )
   }
 
+  function leaveTable() {
+    if (abandonedRef.current) return;
+    abandonedRef.current = true;
+    clearSeatSession(roomId);
+    if (room) {
+      room.send('abandon');
+      room.leave(true);
+    }
+    router.push('/lobby');
+  }
+
   return (
     <PermissionsGate>
       <div className={getPlayRoomShellClassName(phase)}>
@@ -650,19 +691,7 @@ export default function GameRoomPage() {
       )}
 
       {/* HEADER */}
-      <GameHeader onMenuClick={() => {
-        // Abandonar partida: limpiar ANTES de navegar para evitar race condition
-        abandonedRef.current = true;
-        sessionStorage.removeItem(`reconnectionToken_${roomId}`);
-        sessionStorage.removeItem(`nickname_${roomId}`);
-        sessionStorage.removeItem(`avatarUrl_${roomId}`);
-        sessionStorage.removeItem(`chips_${roomId}`);
-        if (room) {
-          room.send('abandon');
-          room.leave(true);
-        }
-        router.push('/lobby');
-      }} />
+      <GameHeader onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
       <main className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
@@ -708,6 +737,8 @@ export default function GameRoomPage() {
             onTogglePiqueOptions={setShowPiqueOptions}
             insufficientBalance={insufficientBalance}
             onRecharge={() => setShowDeposit(true)}
+            lobby={gameState.lobby}
+            onLeave={leaveTable}
           />
         ) : (
           <Board
@@ -752,7 +783,12 @@ export default function GameRoomPage() {
             : `Recuperando tu mesa... La mesa se reanudó.${recoverySecondsRemaining !== null ? ` Tiempo restante: ${Math.floor(recoverySecondsRemaining / 60)}:${String(recoverySecondsRemaining % 60).padStart(2, '0')}.` : ''}`
           : 'Sincronizando tu mesa...'}
       />
-      <DepositModal isOpen={showDeposit} onClose={() => setShowDeposit(false)} />
+      <DepositModal
+        isOpen={showDeposit}
+        onClose={() => setShowDeposit(false)}
+        // El servidor verifica la solicitud en la base antes de cambiar el estado.
+        onSubmitted={() => room?.send('broke-choice', { choice: 'recharge_submitted' })}
+      />
       <GameTransferModal
         isOpen={showTransfer}
         onClose={() => setShowTransfer(false)}
