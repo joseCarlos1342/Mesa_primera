@@ -8,10 +8,15 @@ describe('sistema tipográfico de Mesa Primera', () => {
   it('carga Alegreya, Source Sans 3 y Geist Mono desde next/font', () => {
     const source = readSource('../app/layout.tsx')
 
-    expect(source).toMatch(/import\s*\{[^}]*Alegreya/)
-    expect(source).toMatch(/Source_Sans_3/)
-    expect(source).toMatch(/Geist_Mono/)
-    expect(source).toMatch(/style:\s*\[['"]normal['"],\s*['"]italic['"]\]/)
+    expect(source).toContain('next/font/local')
+    expect(source).not.toContain('next/font/google')
+    for (const [name, weight] of [['alegreya', '400 900'], ['source-sans-3', '200 900'], ['geist-mono', '100 900']]) {
+      for (const style of name === 'geist-mono' ? ['normal'] : ['normal', 'italic']) {
+        const font = `./fonts/${name}-${style}.woff2`
+        expect(source).toContain(`path: "${font}", weight: "${weight}", style: "${style}"`)
+        expect(fs.readFileSync(path.resolve(__dirname, '../app', font)).toString('ascii', 0, 4)).toBe('wOF2')
+      }
+    }
   })
 
   it('expone aliases semánticos para marca, UI y datos', () => {

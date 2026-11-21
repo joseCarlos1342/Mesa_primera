@@ -1,29 +1,33 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from 'next/headers'
-import { Alegreya, Geist_Mono, Source_Sans_3 } from "next/font/google";
+import localFont from "next/font/local";
 import { SpeedInsights } from '@vercel/speed-insights/next';
 import { ClientErrorSuppressor } from "@/components/ClientErrorSuppressor";
 import { PWAIconUpdateNotice } from "@/components/PWAIconUpdateNotice";
 import { ICON_VERSION } from "@/lib/pwa/icon-version";
 import "./globals.css";
 
-const alegreya = Alegreya({
+const alegreya = localFont({
+  src: [
+    { path: "./fonts/alegreya-normal.woff2", weight: "400 900", style: "normal" },
+    { path: "./fonts/alegreya-italic.woff2", weight: "400 900", style: "italic" },
+  ],
   variable: "--font-brand",
-  style: ["normal", "italic"],
-  subsets: ["latin"],
   display: "swap",
 });
 
-const sourceSans = Source_Sans_3({
+const sourceSans = localFont({
+  src: [
+    { path: "./fonts/source-sans-3-normal.woff2", weight: "200 900", style: "normal" },
+    { path: "./fonts/source-sans-3-italic.woff2", weight: "200 900", style: "italic" },
+  ],
   variable: "--font-ui",
-  style: ["normal", "italic"],
-  subsets: ["latin"],
   display: "swap",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: [{ path: "./fonts/geist-mono-normal.woff2", weight: "100 900", style: "normal" }],
   variable: "--font-data",
-  subsets: ["latin"],
   display: "swap",
 });
 
