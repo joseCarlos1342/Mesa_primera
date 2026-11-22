@@ -138,6 +138,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private recoveryBaseHash?: string;
   private recoveredTurnBase?: { gameId: string; version: number; hash: string };
   private restoredGameId?: string;
+  private roomDisposed = false;
+  private leaseTimer?: ReturnType<typeof setTimeout>;
+  private leaseRequest?: AbortController;
   private recoveryRosterGeneration = 0;
   private recoveryRosterInFlight?: Promise<void>;
   public recoveryRosterUserIds: string[] = [];
@@ -553,14 +556,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public async unlockRecoveryWhenRosterReturns(): Promise<void> {
-    if (!this.recoveryLocked || this.discardRecoveryReplacementWithoutRefund || !this.hasExactRecoveryRoster()) return;
+    if (this.roomDisposed || this.financialReviewLocked || !this.recoveryLocked || this.discardRecoveryReplacementWithoutRefund || !this.hasExactRecoveryRoster()) return;
     if (this.recoveryRosterInFlight) return this.recoveryRosterInFlight;
     const context = this.recoveryContext;
     const baseStateHash = this.recoveryBaseHash;
     if (!context || !baseStateHash) { this.discardFailedRecoveryReplacement(); return; }
     const generation = this.recoveryRosterGeneration;
     const stillCurrent = () => generation === this.recoveryRosterGeneration && this.hasExactRecoveryRoster()
-      && !this.discardRecoveryReplacementWithoutRefund && this.recoveryLocked;
+      && !this.roomDisposed && !this.financialReviewLocked && !this.discardRecoveryReplacementWithoutRefund && this.recoveryLocked;
     const work = async () => {
       // Congelar los valores (incluidos eventos anidados) tal como JSON los transporta a PostgreSQL.
       const snapshot = this.captureCheckpointPayload();
@@ -589,6 +592,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         this.discardFailedRecoveryReplacement();
         return;
       }
+      if (!await this.renewResumedLease(identity)) return;
+      if (!stillCurrent()) { this.discardFailedRecoveryReplacement(); return; }
       this.recoveredTurnBase = { gameId: this.currentGameId, version: context.checkpointVersion + 1, hash: stateHash };
       this.recoveryLocked = false;
       this.autoDispose = true;
@@ -600,8 +605,38 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
   /** Descarta una sala recuperada que no pudo publicarse sin reembolsar sus apuestas. */
   public discardFailedRecoveryReplacement(): void {
+    if (this.roomDisposed || (this.recoveredTurnBase && !this.recoveryLocked)) return;
     this.discardRecoveryReplacementWithoutRefund = true;
     this.disconnect();
+  }
+
+  private async renewResumedLease(identity: {gameId: string; recoveredRoomId: string; ownerId: string; fence: number}): Promise<boolean> {
+    const current = () => !this.roomDisposed && !this.discardRecoveryReplacementWithoutRefund
+      && !this.financialReviewLocked && identity.gameId === this.currentGameId && this.state.phase !== 'LOBBY';
+    if (!current()) return false;
+    const request = new AbortController();
+    this.leaseRequest = request;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<false>(resolve => {
+      request.signal.addEventListener('abort', () => resolve(false), { once: true });
+      timeout = setTimeout(() => request.abort(), 5_000);
+    });
+    let confirmed = false;
+    try {
+      confirmed = await Promise.race([SupabaseService.renewResumedGameLease(identity, request.signal), expired]);
+    } catch { /* Una respuesta perdida no autoriza continuar. */ }
+    finally {
+      clearTimeout(timeout);
+      if (this.leaseRequest === request) this.leaseRequest = undefined;
+    }
+    if (!current()) return false;
+    if (!confirmed) {
+      this.lockForFinancialReview('Mesa bloqueada: no se confirmó el permiso de la sala reanudada.');
+      void AlertService.recoveryManualReview(identity.gameId, identity.recoveredRoomId).catch(() => undefined);
+      return false;
+    }
+    this.leaseTimer = setTimeout(() => { void this.renewResumedLease(identity); }, 10_000);
+    return true;
   }
 
   private isRecoverySnapshotV1(snapshot: unknown): snapshot is RecoverySnapshotV1 {
@@ -3235,6 +3270,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   onDispose() {
+    this.roomDisposed = true;
+    clearTimeout(this.leaseTimer);
+    this.leaseRequest?.abort();
     clearWaitingRoomTimers(this);
     // ── Settlement: refund unsettled bets if a game was in progress ──
     const activeRestoredHand = this.restoredGameId === this.currentGameId && this.state.phase !== 'LOBBY';

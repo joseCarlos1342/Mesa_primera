@@ -54,6 +54,41 @@ function createDependencies(
 }
 
 describe("CrashRecoveryService", () => {
+  it.each(['resumed', 'desconocido', 'manual_review'])('deadline del controlador con estado %s: solo descarta tras revisión confirmada', async status => {
+    const deps = createDependencies({
+      markRecoveryIncidentManualReview: vi.fn().mockResolvedValue({success: status !== 'desconocido', status}),
+    });
+    const service = new CrashRecoveryService(deps);
+    const internal = service as unknown as {
+      replacementRoomIds: Map<string, string>;
+      expireRecovery(checkpoint: typeof validCheckpoint): Promise<void>;
+    };
+    internal.replacementRoomIds.set(validCheckpoint.gameId, 'reemplazo');
+    await internal.expireRecovery(validCheckpoint);
+    expect(deps.disposeReplacementRoom).toHaveBeenCalledTimes(status === 'manual_review' ? 1 : 0);
+    expect(deps.deriveRecoveryRefunds).not.toHaveBeenCalled();
+    expect(deps.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+    service.stop();
+  });
+  it('al arrancar y tras vencer el permiso inspecciona sin publicar salas ni ordenar pagos', async () => {
+    const scans = vi.fn().mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    const timers: Array<() => Promise<void>> = [];
+    const deps = { ...createDependencies({ loadPendingRecoveryCheckpoints: async () => [],
+      schedule: cb => { timers.push(cb); } }), reserveExpiredResumedReviews: scans };
+    const service = new CrashRecoveryService(deps);
+    try {
+      expect(await service.start()).toEqual({});
+      expect(scans).toHaveBeenCalledOnce();
+      await timers.shift()!();
+      expect(scans.mock.calls[1]).toEqual(scans.mock.calls[0]);
+      expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+      expect(deps.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+      service.stop();
+      await timers.shift()!();
+      expect(scans).toHaveBeenCalledTimes(2);
+    } finally { service.stop(); }
+  });
+
   it('registra identidad y fence en cuarentena local ante mapping incierto sin cerrar sala', async () => {
     // El adaptador lanza ante error de transporte: resultado incierto.
     const deps = createDependencies({ saveRecoveredRoomMapping: vi.fn().mockRejectedValue(new Error('timeout')) });

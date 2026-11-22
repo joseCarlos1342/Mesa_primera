@@ -105,6 +105,20 @@ Notas:
 
 ## Verificacion Post-Deploy
 
+**Segunda caída de una mesa reanudada.** Aplicar `20261121000000_resumed_lease.sql`
+antes de publicar el motor que la consume. Solo la sala reanudada renueva su
+permiso (30 s), presentando su identidad y generación; la base nunca amplía el
+plazo original. Sin confirmación, la sala bloquea el turno. Al arrancar y cada
+15 s el servidor comprueba si han vencido ambos permisos. Dos servidores pueden
+detectar la misma mesa, pero se persiste una sola revisión y una alerta
+`expired_recovery_lease` por partida y generación. La reserva no otorga derecho
+a repartir, pagar o reembolsar. No cambiar `resumed` a `recovery_pending` a mano.
+
+Prueba SQL: en el PostgreSQL desechable sin TCP, aplicar las migraciones y
+ejecutar, en la base `nextturn_test`, `20261119040000_record_recovery_next_turn.test.sql`
+y después `20261121000000_resumed_lease.test.sql`. No ejecutar las fixtures en
+una base compartida.
+
 1. Abrir la URL publica de Vercel.
 2. Verificar login de jugador, registro y recuperacion con Turnstile.
 3. Verificar login admin con password + MFA.

@@ -376,6 +376,13 @@ export class SupabaseService {
     };
   }
 
+  static async reserveExpiredResumedReviews(reviewerId: string): Promise<number> {
+    if (!supabaseKey || !supabase) throw new Error('No hay conexión autorizada para revisar permisos vencidos');
+    const { data, error } = await supabase.rpc('reserve_expired_resumed_reviews', { p_reviewer_id: reviewerId });
+    if (error || !Number.isSafeInteger(data) || data < 0 || data > 64) throw new Error('No se confirmó la revisión de permisos vencidos');
+    return data;
+  }
+
   static async loadPendingRecoveryCheckpoints(): Promise<PendingRecoveryCheckpoint[]> {
     if (!supabaseKey || !supabase) throw new Error('Supabase service_role no configurado o cliente no disponible para recovery');
 
@@ -480,6 +487,20 @@ export class SupabaseService {
       console.error("[SupabaseService] Claim de recovery con resultado incierto:", (error as Error)?.message);
       throw error;
     }
+  }
+
+  static async renewResumedGameLease(
+    identity: Pick<RecoveredRoomMappingInput, 'gameId' | 'recoveredRoomId' | 'ownerId' | 'fence'>,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    if (!supabaseKey || !supabase) return false;
+    try {
+      const { data, error } = await supabase.rpc('renew_resumed_game_lease', {
+        p_game_id: identity.gameId, p_recovered_room_id: identity.recoveredRoomId,
+        p_owner_id: identity.ownerId, p_claim_fence: identity.fence,
+      }).abortSignal(signal);
+      return !error && !data?.error && data?.renewed === true;
+    } catch { return false; }
   }
 
   static async renewRecoveredRoomMappingLease(

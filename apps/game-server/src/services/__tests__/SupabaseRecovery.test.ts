@@ -25,6 +25,38 @@ describe("SupabaseService recovery queries", () => {
     vi.clearAllMocks();
   });
 
+  it('la reserva de diagnóstico distingue un lote válido de un acuse ambiguo', async () => {
+    mockRpc.mockResolvedValueOnce({data:1,error:null}).mockResolvedValueOnce({data:null,error:null});
+    await expect(SupabaseService.reserveExpiredResumedReviews('owner')).resolves.toBe(1);
+    expect(mockRpc).toHaveBeenCalledWith('reserve_expired_resumed_reviews',{p_reviewer_id:'owner'});
+    await expect(SupabaseService.reserveExpiredResumedReviews('owner')).rejects.toThrow('No se confirmó');
+  });
+
+  it.each([
+    [{renewed:true}, null, true], [{renewed:false}, null, false], [null, null, false],
+    [{renewed:'true'}, null, false], [{renewed:true,error:'conflicto'}, null, false],
+    [{renewed:true}, {message:'offline'}, false],
+  ])('heartbeat: exige confirmación fenced inequívoca: %j / %j', async (data, error, expected) => {
+    const signal = new AbortController().signal;
+    const abortSignal = vi.fn().mockResolvedValue({data, error});
+    mockRpc.mockReturnValueOnce({abortSignal});
+    expect(await SupabaseService.renewResumedGameLease({gameId:'g', recoveredRoomId:'r', ownerId:'o', fence:2}, signal)).toBe(expected);
+    expect(mockRpc).toHaveBeenCalledExactlyOnceWith('renew_resumed_game_lease', {
+      p_game_id:'g', p_recovered_room_id:'r', p_owner_id:'o', p_claim_fence:2,
+    });
+    expect(abortSignal).toHaveBeenCalledWith(signal);
+  });
+
+  it('heartbeat: sin service_role no intenta renovar', async () => {
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
+    vi.resetModules();
+    try {
+      const { SupabaseService: offline } = await import('../SupabaseService');
+      expect(await offline.renewResumedGameLease({gameId:'g', recoveredRoomId:'r', ownerId:'o', fence:2}, new AbortController().signal)).toBe(false);
+      expect(mockRpc).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); vi.resetModules(); }
+  });
+
   it.each([[{saved:true,checkpoint_version:9},true],[{saved:true,checkpoint_version:8},false],[{saved:false},false]])('turno posterior, versión siguiente: %j',async(data,ok)=>{
     mockRpc.mockResolvedValue({data,error:null});
     expect(await SupabaseService.recordRecoveryNextTurn({gameId:'g',roomId:'r',ownerId:'o',fence:1,baseVersion:8,baseStateHash:'a',stateHash:'b',privateState:{},rosterUserIds:['u']})).toBe(ok);

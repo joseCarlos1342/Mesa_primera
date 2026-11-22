@@ -89,6 +89,7 @@ vi.mock('../../services/SupabaseService', () => {
        checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
        resolveRecoveryIncident: vi.fn().mockResolvedValue({ success: true, updated: true }),
        confirmRecoveryResumed: vi.fn().mockResolvedValue(false),
+       renewResumedGameLease: vi.fn().mockResolvedValue(true),
        recordRecoveryRosterCheckpoint: vi.fn().mockResolvedValue(true),
        recordRecoveryNextTurn: vi.fn().mockResolvedValue(true),
     }
@@ -16013,6 +16014,123 @@ describe('MesaRoom via Colyseus Testing', () => {
         },
       };
     }
+
+    async function heartbeatRoom() {
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', {
+        recovery: createStableRecoverySnapshot('PIQUE'),
+        recoveryContext: { ownerId: 'owner', fence: 3, checkpointVersion: 7 },
+      });
+      // Conectar transportes reales: marcar solo el Schema dejaría la sala
+      // vacía a ojos de Colyseus y autoDispose se adelantaría al heartbeat.
+      const pauseUnlock = vi.spyOn(room, 'unlockRecoveryWhenRosterReturns').mockResolvedValue(undefined);
+      try {
+        for (const userId of ['user-0', 'user-1']) {
+          const client = await colyseus.connectTo(room, { userId, chips: 5_000_000 });
+          const resynced = new Promise<void>(resolve => client.onMessage('room-config', () => resolve()));
+          client.send('request-resync');
+          await resynced;
+        }
+      } finally { pauseUnlock.mockRestore(); }
+      return room;
+    }
+
+    it('heartbeat: espera el roster confirmado y serializa renovaciones de la misma mano', async () => {
+      const room = await heartbeatRoom();
+      const confirmation = Promise.withResolvers<{success: boolean; updated: boolean}>();
+      vi.mocked(SupabaseService.resolveRecoveryIncident).mockReturnValueOnce(confirmation.promise);
+      const renew = vi.mocked(SupabaseService.renewResumedGameLease).mockClear();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const unlocking = room.unlockRecoveryWhenRosterReturns();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(renew).not.toHaveBeenCalled();
+        confirmation.resolve({ success: true, updated: true });
+        await unlocking;
+        expect(renew).toHaveBeenCalledExactlyOnceWith(
+          { gameId: 'recovery-PIQUE', recoveredRoomId: room.roomId, ownerId: 'owner', fence: 3 }, expect.any(AbortSignal));
+        const ack = Promise.withResolvers<boolean>();
+        renew.mockReturnValueOnce(ack.promise);
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(renew).toHaveBeenCalledTimes(2);
+        ack.resolve(true);
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(renew).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(renew).toHaveBeenCalledTimes(3);
+        room.onDispose();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(renew).toHaveBeenCalledTimes(3);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it.each(['rechazo', 'excepción', 'sin respuesta'])('heartbeat: %s bloquea revisión sin reembolso ni reintento', async caso => {
+      const room = await heartbeatRoom();
+      const renew = vi.mocked(SupabaseService.renewResumedGameLease).mockClear();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await room.unlockRecoveryWhenRosterReturns();
+        if (caso === 'rechazo') renew.mockResolvedValueOnce(false);
+        if (caso === 'excepción') renew.mockRejectedValueOnce(new Error('red'));
+        const late = Promise.withResolvers<boolean>();
+        if (caso === 'sin respuesta') renew.mockReturnValueOnce(late.promise);
+        await vi.advanceTimersByTimeAsync(20_000);
+        late.resolve(true);
+        expect(room.financialReviewLocked).toBe(true);
+        expect(room.turnTimer).toBeUndefined();
+        expect(AlertService.recoveryManualReview).toHaveBeenCalledWith('recovery-PIQUE', room.roomId);
+        vi.mocked(SupabaseService.refundPlayer).mockClear();
+        room.resetRoomState();
+        room.onDispose();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(renew).toHaveBeenCalledTimes(2);
+        expect(SupabaseService.refundPlayer).not.toHaveBeenCalled();
+      } finally { vi.useRealTimers(); }
+    });
+
+    it.each(['dispose', 'siguiente mano', 'lobby'])('heartbeat: ignora el resultado tardío tras %s', async caso => {
+      const room = await heartbeatRoom();
+      const renew = vi.mocked(SupabaseService.renewResumedGameLease).mockClear();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await room.unlockRecoveryWhenRosterReturns();
+        const pending = Promise.withResolvers<boolean>();
+        renew.mockReturnValueOnce(pending.promise);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(renew).toHaveBeenCalledTimes(2);
+        if (caso === 'dispose') room.onDispose();
+        else if (caso === 'lobby') room.state.phase = 'LOBBY';
+        else room.currentGameId = 'nueva-mano';
+        vi.mocked(AlertService.recoveryManualReview).mockClear();
+        pending.resolve(false);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(room.financialReviewLocked).toBe(false);
+        expect(AlertService.recoveryManualReview).not.toHaveBeenCalled();
+        expect(renew).toHaveBeenCalledTimes(2);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('heartbeat: un descarte atrasado del controlador no desconecta la sala reanudada', async () => {
+      const room = await heartbeatRoom();
+      await room.unlockRecoveryWhenRosterReturns();
+      const disconnect = vi.spyOn(room, 'disconnect');
+      room.discardFailedRecoveryReplacement();
+      expect(disconnect).not.toHaveBeenCalled();
+    });
+
+    it('heartbeat: un unlock confirmado después del dispose no rearma timers', async () => {
+      const room = await heartbeatRoom();
+      const confirmation = Promise.withResolvers<{success:boolean; updated:boolean}>();
+      vi.mocked(SupabaseService.resolveRecoveryIncident).mockImplementationOnce(() => {
+        room.onDispose();
+        return confirmation.promise;
+      });
+      const renew = vi.mocked(SupabaseService.renewResumedGameLease).mockClear();
+      const work = room.unlockRecoveryWhenRosterReturns();
+      confirmation.resolve({success:true, updated:true});
+      await work;
+      expect(room.turnTimer).toBeUndefined();
+      expect(renew).not.toHaveBeenCalled();
+    });
 
     it.each(stablePhases)('restaura %s sin reiniciar la mano y rearma su timer', async (phase) => {
       const room = await colyseus.createRoom<any>('mesa_primera', {

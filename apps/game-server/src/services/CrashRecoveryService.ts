@@ -18,6 +18,7 @@ import {
 } from "./SupabaseService";
 
 export interface CrashRecoveryDependencies {
+  reserveExpiredResumedReviews?: (reviewerId: string) => Promise<number>;
   loadPendingRecoveryCheckpoints: () => Promise<PendingRecoveryCheckpoint[]>;
   // Un resultado negativo solo es válido con evidencia durable del checkpoint
   // y exclusión de operaciones concurrentes; una consulta aislada no basta.
@@ -94,6 +95,7 @@ function checkpointPhase(checkpoint: PendingRecoveryCheckpoint): string | undefi
 }
 
 const defaultDependencies: CrashRecoveryDependencies = {
+  reserveExpiredResumedReviews: reviewerId => SupabaseService.reserveExpiredResumedReviews(reviewerId),
   loadPendingRecoveryCheckpoints: () => SupabaseService.loadPendingRecoveryCheckpoints(),
   // No existe todavía una prueba persistida y atómica que relacione el
   // checkpoint con todas las operaciones financieras. Fallar cerrado.
@@ -157,6 +159,7 @@ export class CrashRecoveryService {
   private readonly incidentInFlight = new Map<string, Promise<{ success: boolean; recoveryDeadlineAt?: Date; error?: string }>>();
   private readonly scheduledTasks = new Set<() => void>();
   private stopped = false;
+  private expiryScanStarted = false;
 
   constructor(
     private readonly dependencies: CrashRecoveryDependencies = defaultDependencies,
@@ -164,7 +167,22 @@ export class CrashRecoveryService {
   ) {}
 
   async start(): Promise<Record<string, string>> {
+    if (!this.expiryScanStarted && !this.stopped && this.dependencies.reserveExpiredResumedReviews) {
+      this.expiryScanStarted = true;
+      const [rooms] = await Promise.all([this.recoverPendingCheckpoints(), this.inspectExpiredResumedRooms()]);
+      return rooms;
+    }
     return this.recoverPendingCheckpoints();
+  }
+
+  private async inspectExpiredResumedRooms(): Promise<void> {
+    try {
+      await this.dependencies.reserveExpiredResumedReviews!(this.recoveryOwnerId);
+    } catch {
+      this.observer.record({ level: 'error', event: 'checkpoint_load_failed', errCode: 'resumed_lease_scan_failed' });
+    } finally {
+      this.scheduleTask(() => this.inspectExpiredResumedRooms(), 15_000);
+    }
   }
 
   /** Cancela timers locales; no cancela ni espera operaciones externas en vuelo. */
@@ -422,9 +440,12 @@ export class CrashRecoveryService {
   }
 
   private async expireRecovery(checkpoint: PendingRecoveryCheckpoint): Promise<void> {
+    const roomId = this.replacementRoomIds.get(checkpoint.gameId);
+    if (roomId) this.deferredReviewCleanup.add(checkpoint.gameId, roomId);
     await coordinateGuardedExpiration({
       gate: () => this.financialStateAllowsRecovery(checkpoint),
-      onBlocked: () => this.disposeReplacementRoom(checkpoint.gameId),
+      // markManualReview ejecuta la limpieza solo tras confirmación durable.
+      onBlocked: async () => {},
       onAllowed: async () => {
         this.observer.record({
           level: "warn",
