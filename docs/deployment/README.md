@@ -119,6 +119,15 @@ ejecutar, en la base `nextturn_test`, `20261119040000_record_recovery_next_turn.
 y después `20261121000000_resumed_lease.test.sql`. No ejecutar las fixtures en
 una base compartida.
 
+La migración `20261122000000_fence_game_ledger.sql` impide nuevas apuestas,
+premios, comisiones y devoluciones sin `game_id` o sobre una partida con
+incidente. La apertura del incidente espera a las escrituras previas y las
+posteriores se rechazan; una operación ya confirmada con la misma referencia
+y datos sigue siendo consultable. No marcar la recuperación como automática:
+el bloqueo también se aplica a la sala de reemplazo. Si una deuda pertenece
+a una partida con incidente, conservarla para conciliación, sin reincorporar
+al deudor por un cobro no confirmado. No retirar el trigger para desbloquear.
+
 1. Abrir la URL publica de Vercel.
 2. Verificar login de jugador, registro y recuperacion con Turnstile.
 3. Verificar login admin con password + MFA.

@@ -44,7 +44,7 @@ BEGIN
    RAISE EXCEPTION 'Reintento no idempotente: %', again; END IF;
 
  -- Pago parcial: P3 queda con 1.500 en otra partida y debe 2.000 → 500 pendientes.
- PERFORM public.process_ledger_entry(p3, 9650000, 'bet', 'debit', NULL, NULL, 'e2e gasto', 'e2e-gasto-'||p3, NULL, NULL, '{}'::jsonb);
+ PERFORM public.process_ledger_entry(p3, 9650000, 'bet', 'debit', g1, NULL, 'e2e gasto', 'e2e-gasto-'||p3, NULL, NULL, '{}'::jsonb);
  PERFORM public.process_ledger_entry(p2, 500000, 'bet', 'debit', g2, NULL, 'Apuesta en mesa (PIQUE)', 'pique:'||g2||':1:bet', NULL, NULL, '{}'::jsonb);
  res := public.settle_pique_restart(gen_random_uuid(), g2, 1, p2, 500000, jsonb_build_array(
    jsonb_build_object('user_id',p3,'owed_cents',200000,'charged_cents',150000)), '{}'::jsonb);
