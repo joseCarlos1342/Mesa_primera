@@ -128,6 +128,17 @@ el bloqueo también se aplica a la sala de reemplazo. Si una deuda pertenece
 a una partida con incidente, conservarla para conciliación, sin reincorporar
 al deudor por un cobro no confirmado. No retirar el trigger para desbloquear.
 
+**Elección del sucesor en cuarentena.** `20261122010000_claim_recovery_successor.sql`
+permite que un servidor prepare en privado la captura del último turno. Requiere
+partida activa, revisión registrada, ambos permisos anteriores vencidos,
+coincidencia entre captura, roster y generación y que **no** haya vencido el
+plazo original de recuperación. No acepta una liquidación de pique pendiente.
+Con la misma identidad y sala, un reintento devuelve el mismo recibo sin
+ampliar su plazo. Una reserva caducada no revive: solo otra identidad y otra
+sala pueden adquirir una generación superior. El cliente y el administrador
+no reciben la captura. La reserva no publica una mesa jugable ni habilita el
+ledger; no usarla como autorización de apuesta, premio o devolución.
+
 1. Abrir la URL publica de Vercel.
 2. Verificar login de jugador, registro y recuperacion con Turnstile.
 3. Verificar login admin con password + MFA.

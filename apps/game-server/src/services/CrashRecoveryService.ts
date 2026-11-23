@@ -1,6 +1,7 @@
 import { matchMaker } from "colyseus";
 import { createHash, randomUUID } from "node:crypto";
 import { AlertService } from "./AlertService";
+import type { PreparedRecoverySuccessor, RecoverySuccessorInput } from "./RecoverySuccessor";
 import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "./RecoveryPolicy";
 import { IncompleteRecoveryBatch, bindLeaseRenewal, bindRecoveryExpiration, bindReplacementLifecycle, continueIncident, coordinateDeadline, coordinateExpiration, coordinateGuardedExpiration, coordinateLeaseAttempt, createDeferredReviewCleanup, discardTrackedReplacement, runReplacementLifecycle, type ReplacementQuarantine } from "./RecoveryCoordination";
 import {
@@ -18,6 +19,7 @@ import {
 } from "./SupabaseService";
 
 export interface CrashRecoveryDependencies {
+  claimRecoverySuccessor?: (input: RecoverySuccessorInput) => Promise<PreparedRecoverySuccessor | null>;
   reserveExpiredResumedReviews?: (reviewerId: string) => Promise<number>;
   loadPendingRecoveryCheckpoints: () => Promise<PendingRecoveryCheckpoint[]>;
   // Un resultado negativo solo es válido con evidencia durable del checkpoint
@@ -95,6 +97,7 @@ function checkpointPhase(checkpoint: PendingRecoveryCheckpoint): string | undefi
 }
 
 const defaultDependencies: CrashRecoveryDependencies = {
+  claimRecoverySuccessor: input => SupabaseService.claimRecoverySuccessor(input),
   reserveExpiredResumedReviews: reviewerId => SupabaseService.reserveExpiredResumedReviews(reviewerId),
   loadPendingRecoveryCheckpoints: () => SupabaseService.loadPendingRecoveryCheckpoints(),
   // No existe todavía una prueba persistida y atómica que relacione el
@@ -165,6 +168,14 @@ export class CrashRecoveryService {
     private readonly dependencies: CrashRecoveryDependencies = defaultDependencies,
     private readonly observer: RecoveryObserver = recoveryObserver,
   ) {}
+
+  /** Petición interna explícita; no registra una sala ni activa el juego. */
+  async prepareRecoverySuccessor(input: Omit<RecoverySuccessorInput, 'ownerId'>): Promise<PreparedRecoverySuccessor | null> {
+    if (this.stopped || !this.dependencies.claimRecoverySuccessor) throw new Error('Preparación de sucesor no disponible');
+    const capture = await this.dependencies.claimRecoverySuccessor({ ...input, ownerId: this.recoveryOwnerId });
+    if (this.stopped) throw new Error('Preparación de sucesor no disponible');
+    return capture;
+  }
 
   async start(): Promise<Record<string, string>> {
     if (!this.expiryScanStarted && !this.stopped && this.dependencies.reserveExpiredResumedReviews) {

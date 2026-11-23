@@ -54,6 +54,23 @@ function createDependencies(
 }
 
 describe("CrashRecoveryService", () => {
+  it('la identidad del sucesor pertenece al proceso, no al llamador', async () => {
+    const claim = vi.fn().mockResolvedValue(null);
+    const request = {gameId: 'g', sourceFence: 2, checkpointVersion: 9, roomId: 'sala', ownerId: 'inyectado'};
+    const first = new CrashRecoveryService(createDependencies({claimRecoverySuccessor: claim}));
+    const second = new CrashRecoveryService(createDependencies({claimRecoverySuccessor: claim}));
+    await first.prepareRecoverySuccessor(request);
+    await first.prepareRecoverySuccessor(request);
+    await second.prepareRecoverySuccessor(request);
+    const owners = claim.mock.calls.map(([input]) => input.ownerId);
+    expect(owners[0]).toMatch(/^[a-f0-9-]{36}$/);
+    expect(owners[1]).toBe(owners[0]);
+    expect(owners[2]).not.toBe(owners[0]);
+    first.stop();
+    await expect(first.prepareRecoverySuccessor(request)).rejects.toThrow();
+    expect(claim).toHaveBeenCalledTimes(3);
+    second.stop();
+  });
   it.each(['resumed', 'desconocido', 'manual_review'])('deadline del controlador con estado %s: solo descarta tras revisión confirmada', async status => {
     const deps = createDependencies({
       markRecoveryIncidentManualReview: vi.fn().mockResolvedValue({success: status !== 'desconocido', status}),

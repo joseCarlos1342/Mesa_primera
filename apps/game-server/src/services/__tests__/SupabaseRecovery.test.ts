@@ -19,6 +19,104 @@ vi.mock("../redis", () => ({ redis: {} }));
 import { SupabaseService } from "../SupabaseService";
 import { CrashRecoveryService, type CrashRecoveryDependencies } from '../CrashRecoveryService';
 import { getRecoveryHealth, resetRecoveryHealth } from '../RecoveryObservability';
+import { createHash } from 'node:crypto';
+import { stableJson } from '../RecoveryPolicy';
+import type { RecoverySnapshotV1 } from '../../rooms/MesaRoom';
+
+describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
+  const input = {
+    gameId: '00000000-0000-0000-0000-000000000019', sourceFence: 2, checkpointVersion: 10,
+    ownerId: 'a66cbb59-c03c-4db5-83f4-6517e9018e8f', roomId: 'new-a',
+  };
+  const users = ['00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002'];
+  const prepare = () => SupabaseService.claimRecoverySuccessor(input);
+  const snapshot = (): RecoverySnapshotV1 => ({
+    version: 1, currentGameId: input.gameId, seatOrder: ['s1', 's2'], rosterUserIds: [...users], deck: ['03-C'],
+    gameState: {
+      phase: 'PIQUE', turnPlayerId: 's2', dealerId: 's1', activeManoId: 's1', pot: 0, piquePot: 0,
+      minPlayers: 2, maxPlayers: 7, countdown: -1, lastSeed: '', lastAction: '', showdownTimer: 0,
+      currentMaxBet: 0, highestBetPlayerId: '', isFirstGame: false, bottomCard: '', minPique: 0,
+      proposedPique: 0, proposedPiqueBy: '', piqueVotesFor: 0, piqueVotesAgainst: 0, piqueVotersTotal: 0,
+    },
+    players: ['s1', 's2'].map((id, i) => ({
+      sessionId: id, publicState: {
+        id, nickname: '', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false,
+        isAllIn: false, passedWithJuego: false, chips: 100, roundBet: 0, turnOrder: i + 1, cardCount: 1, revealedCards: '',
+      },
+      serverState: { cards: i ? '01-O' : '02-C', deviceId: '', pendingDiscardCards: [], supabaseUserId: users[i],
+        totalMainBet: 0, declaredJuego: false, declinedGuerraJuegoBet: false },
+    })),
+    runtime: {
+      apuesta4OriginalManoId: '', pasoPendienteIds: [], currentTimeline: [], rngCounter: 0, juegoCallers: [],
+      pendingPiqueWinnerId: '', pendingPiqueWinnerIds: [], pendingPiqueContestantIds: [], pendingPiqueContinuation: 'DESCARTE',
+      pendingPiqueReopenCallers: [], pendingLlevoJuegoPlayerId: '', piqueVoters: [], piqueProposerId: '',
+      piquePassPlayerIds: [], piquePreBetPasserIds: [], piqueReopenActive: false, piqueReopenPendingIds: [],
+      dealerRotatedThisGame: false, piqueRestartCount: 0, piqueFoldCount: [], forcedShowdownRevealWinnerId: '',
+      pendingPasoJuegoPlayerId: '', pendingPasoJuegoPhase: '', phaseBeforePiqueReveal: '', pendingPiqueSettlement: null,
+    },
+  });
+  const receipt = (state = snapshot()) => ({
+    claimed: true, game_id: input.gameId, owner_id: input.ownerId, room_id: input.roomId, fence: 5,
+    checkpoint_version: 10, state_hash: createHash('sha256').update(stableJson(state)).digest('hex'), private_state: state,
+  });
+  beforeEach(() => mockRpc.mockReset());
+
+  it('entrega el último turno solo al ganador y usa exclusivamente la RPC explícita', async () => {
+    const row = receipt();
+    mockRpc.mockResolvedValueOnce({ data: row, error: null });
+    await expect(prepare()).resolves.toEqual({ ...input, fence: 5, stateHash: row.state_hash, privateState: row.private_state });
+    expect(mockRpc).toHaveBeenCalledExactlyOnceWith('claim_recovery_successor', {
+      p_game_id: input.gameId, p_source_fence: 2, p_checkpoint_version: 10, p_owner_id: input.ownerId, p_room_id: input.roomId,
+    });
+  });
+  it('un rechazo explícito no contiene captura', async () => {
+    mockRpc.mockResolvedValueOnce({ data: { claimed: false }, error: null });
+    await expect(prepare()).resolves.toBeNull();
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    { game_id: input.ownerId }, { owner_id: input.gameId }, { room_id: 'old' }, { checkpoint_version: 9 },
+    { fence: 2 }, { fence: 1 }, { fence: '3' }, { fence: 3.5 }, { fence: 2 ** 53 },
+    { claimed: 'true' }, { claimed: false }, { state_hash: '0'.repeat(64) }, { error: '01-O' },
+  ])('rechaza acuses contradictorios o de otra identidad (%#)', async patch => {
+    mockRpc.mockResolvedValueOnce({ data: { ...receipt(), ...patch }, error: null });
+    await expect(prepare()).rejects.toThrow(/^Recibo de sucesor inválido$/);
+  });
+  it.each<[string, (state: RecoverySnapshotV1) => void]>([
+    ['otra partida', s => { s.currentGameId = input.ownerId; }],
+    ['actor ajeno', s => { s.gameState.turnPlayerId = 'other'; }],
+    ['versión de motor ajena', s => { Object.assign(s, { version: 2 }); }],
+    ['fase no recuperable', s => { s.gameState.phase = 'LOBBY'; }],
+    ['asiento duplicado', s => { s.seatOrder[1] = 's1'; }],
+    ['identidad pública ajena', s => { s.players[0].publicState.id = 's2'; }],
+    ['saldo negativo', s => { s.players[0].publicState.chips = -1; }],
+    ['aporte fraccionario', s => { s.players[0].serverState.totalMainBet = 0.25; }],
+    ['pozo no verificable', s => { Object.assign(s.gameState, { pot: null }); }],
+    ['mano privada ausente', s => { Reflect.deleteProperty(s.players[0].serverState, 'cards'); }],
+    ['número de cartas incoherente', s => { s.players[0].publicState.cardCount++; }],
+    ['usuario ajeno', s => { s.rosterUserIds[0] = input.ownerId; }],
+    ['usuario vacío', s => { s.rosterUserIds[0] = s.players[0].serverState.supabaseUserId = ' '; }],
+    ['runtime incompleto', s => { Reflect.deleteProperty(s.runtime, 'currentTimeline'); }],
+    ['intención de pago', s => { s.runtime.pendingPiqueSettlement = { operationId: 'private', gameId: input.gameId,
+      roundNo: 1, winnerSessionId: 's2', winnerUserId: users[1], refundCents: 100, payers: [], aborting: false, attempts: 0 }; }],
+  ])('rechaza %s incluso con hash correcto', async (_name, mutate) => {
+    const state = snapshot();
+    mutate(state);
+    mockRpc.mockResolvedValueOnce({ data: receipt(state), error: null });
+    await expect(prepare()).rejects.toThrow(/^Recibo de sucesor inválido$/);
+  });
+  it('no propaga datos privados de excepciones ni errores RPC, ni reintenta', async () => {
+    mockRpc.mockRejectedValueOnce(new Error('01-O')).mockResolvedValueOnce({ data: receipt(), error: { message: '02-C' } });
+    for (let i = 0; i < 2; i++) await expect(prepare()).rejects.toThrow(/^No se confirmó la reserva del sucesor$/);
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+  });
+  it.each([{ gameId: '' }, { ownerId: 'otro' }, { roomId: ' ' }, { roomId: 'x'.repeat(129) },
+    { sourceFence: 0 }, { sourceFence: Number.MAX_SAFE_INTEGER }, { checkpointVersion: 1.5 }])(
+    'no reclama con identidad o versión inválida (%#)', async patch => {
+      await expect(SupabaseService.claimRecoverySuccessor({ ...input, ...patch })).rejects.toThrow();
+      expect(mockRpc).not.toHaveBeenCalled();
+    });
+});
 
 describe("SupabaseService recovery queries", () => {
   beforeEach(() => {

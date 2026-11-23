@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto';
+import type { RecoverySnapshotV1 } from '../rooms/MesaRoom';
+import { isRecoverySnapshotV1 } from '../rooms/core/RecoverySnapshot';
+import { stableJson } from './RecoveryPolicy';
+
+export interface RecoverySuccessorInput {
+  gameId: string;
+  roomId: string;
+  ownerId: string;
+  sourceFence: number;
+  checkpointVersion: number;
+}
+
+/** Datos privados del proceso. La reserva no concede permiso para reanudar la mano. */
+export interface PreparedRecoverySuccessor extends RecoverySuccessorInput {
+  fence: number;
+  stateHash: string;
+  privateState: RecoverySnapshotV1;
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const isUuid = (value: unknown) => typeof value === 'string' && uuid.test(value);
+const isId = (value: unknown) => typeof value === 'string' && value !== '' && value === value.trim();
+const isPositiveInteger = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+export function assertSuccessorInput(input: RecoverySuccessorInput): void {
+  if (!isUuid(input.gameId) || !isUuid(input.ownerId) || !isId(input.roomId)
+    || [...input.roomId].length > 128 || !isPositiveInteger(input.sourceFence)
+    || input.sourceFence >= Number.MAX_SAFE_INTEGER || !isPositiveInteger(input.checkpointVersion)) {
+    throw new Error('Identidad o versión de sucesor inválida');
+  }
+}
+
+// Validación estructural para cuarentena, no conciliación con el ledger.
+function hasUsableSeatData(state: RecoverySnapshotV1): boolean {
+  const nonnegative = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const { pot, piquePot, currentMaxBet } = state.gameState;
+  return [pot, piquePot, currentMaxBet].every(nonnegative) &&
+    state.players.every(({sessionId, publicState, serverState}) => {
+      if (!isId(sessionId) || publicState?.id !== sessionId || typeof serverState.cards !== 'string') return false;
+      const cards = serverState.cards === '' ? [] : serverState.cards.split(',');
+      return cards.every(isId) && cards.length === publicState.cardCount &&
+        [publicState.chips, publicState.roundBet, serverState.totalMainBet].every(nonnegative);
+    });
+}
+
+export function readSuccessorReceipt(input: RecoverySuccessorInput, data: unknown): PreparedRecoverySuccessor | null {
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const row = data as Record<string, unknown>;
+    const fields = Object.keys(row).length;
+    if (row.claimed === false && fields === 1) return null;
+    const state = row.private_state;
+    if (row.claimed === true && fields === 8
+      && row.game_id === input.gameId && row.owner_id === input.ownerId && row.room_id === input.roomId
+      && row.checkpoint_version === input.checkpointVersion && isPositiveInteger(row.fence) && row.fence > input.sourceFence
+      && typeof row.state_hash === 'string' && isRecoverySnapshotV1(state) && state.currentGameId === input.gameId
+      && state.runtime.pendingPiqueSettlement == null && state.rosterUserIds.every(isUuid)
+      && hasUsableSeatData(state)
+      && state.seatOrder.includes(state.gameState.turnPlayerId)
+      && createHash('sha256').update(stableJson(state)).digest('hex') === row.state_hash) {
+      return { ...input, fence: row.fence, stateHash: row.state_hash, privateState: state };
+    }
+  }
+  throw new Error('Recibo de sucesor inválido');
+}

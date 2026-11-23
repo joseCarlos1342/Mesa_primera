@@ -4,6 +4,7 @@ import { redis } from './redis';
 import { EXTERNAL_WALLET_MOVEMENT_TYPES } from './wallet-movements';
 import { REPLAY_VERSION, type ReplayFrame } from './ReplayV2';
 import { IncompleteRecoveryBatch } from './RecoveryCoordination';
+import { assertSuccessorInput, readSuccessorReceipt, type PreparedRecoverySuccessor, type RecoverySuccessorInput } from './RecoverySuccessor';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -374,6 +375,24 @@ export class SupabaseService {
       from: expectedFromAdmin ? 'admin' : 'player',
       userId: identity.userId,
     };
+  }
+
+  static async claimRecoverySuccessor(request: RecoverySuccessorInput): Promise<PreparedRecoverySuccessor | null> {
+    const input = { ...request };
+    assertSuccessorInput(input);
+    let data: unknown;
+    try {
+      const reply = await supabase.rpc('claim_recovery_successor', {
+        p_game_id: input.gameId, p_source_fence: input.sourceFence, p_checkpoint_version: input.checkpointVersion,
+        p_owner_id: input.ownerId, p_room_id: input.roomId,
+      });
+      if (reply.error !== null) throw new Error();
+      data = reply.data;
+    } catch {
+      // Los detalles del transporte/servidor pueden incluir el estado privado.
+      throw new Error('No se confirmó la reserva del sucesor');
+    }
+    return readSuccessorReceipt(input, data);
   }
 
   static async reserveExpiredResumedReviews(reviewerId: string): Promise<number> {
