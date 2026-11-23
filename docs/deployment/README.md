@@ -139,6 +139,15 @@ sala pueden adquirir una generación superior. El cliente y el administrador
 no reciben la captura. La reserva no publica una mesa jugable ni habilita el
 ledger; no usarla como autorización de apuesta, premio o devolución.
 
+`20261123000000_successor_check.sql` registra un único «paso» interno por
+partida y versión, solo en `APUESTA_4_CARTAS` sin apuesta abierta. La base
+comprueba el proceso, la generación, la caducidad, la versión y el jugador
+del turno al confirmar la orden. Un reintento debe usar el mismo UUID. El
+recibo **consume la versión de origen**: ya no puede entregarse como turno
+jugable a otro sucesor. No es una captura de la fase siguiente. Si falta esa
+captura, conservar el recibo sin ejecutar el paso de nuevo. No hay ruta de
+cliente nueva ni permisos de pago.
+
 1. Abrir la URL publica de Vercel.
 2. Verificar login de jugador, registro y recuperacion con Turnstile.
 3. Verificar login admin con password + MFA.

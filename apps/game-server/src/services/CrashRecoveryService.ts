@@ -1,7 +1,7 @@
 import { matchMaker } from "colyseus";
 import { createHash, randomUUID } from "node:crypto";
 import { AlertService } from "./AlertService";
-import type { PreparedRecoverySuccessor, RecoverySuccessorInput } from "./RecoverySuccessor";
+import type { PreparedRecoverySuccessor, RecoverySuccessorInput, SuccessorCheck } from "./RecoverySuccessor";
 import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "./RecoveryPolicy";
 import { IncompleteRecoveryBatch, bindLeaseRenewal, bindRecoveryExpiration, bindReplacementLifecycle, continueIncident, coordinateDeadline, coordinateExpiration, coordinateGuardedExpiration, coordinateLeaseAttempt, createDeferredReviewCleanup, discardTrackedReplacement, runReplacementLifecycle, type ReplacementQuarantine } from "./RecoveryCoordination";
 import {
@@ -20,6 +20,7 @@ import {
 
 export interface CrashRecoveryDependencies {
   claimRecoverySuccessor?: (input: RecoverySuccessorInput) => Promise<PreparedRecoverySuccessor | null>;
+  acceptSuccessorCheck?: (input: SuccessorCheck) => Promise<boolean>;
   reserveExpiredResumedReviews?: (reviewerId: string) => Promise<number>;
   loadPendingRecoveryCheckpoints: () => Promise<PendingRecoveryCheckpoint[]>;
   // Un resultado negativo solo es válido con evidencia durable del checkpoint
@@ -98,6 +99,7 @@ function checkpointPhase(checkpoint: PendingRecoveryCheckpoint): string | undefi
 
 const defaultDependencies: CrashRecoveryDependencies = {
   claimRecoverySuccessor: input => SupabaseService.claimRecoverySuccessor(input),
+  acceptSuccessorCheck: input => SupabaseService.acceptSuccessorCheck(input),
   reserveExpiredResumedReviews: reviewerId => SupabaseService.reserveExpiredResumedReviews(reviewerId),
   loadPendingRecoveryCheckpoints: () => SupabaseService.loadPendingRecoveryCheckpoints(),
   // No existe todavía una prueba persistida y atómica que relacione el
@@ -184,6 +186,14 @@ export class CrashRecoveryService {
       return rooms;
     }
     return this.recoverPendingCheckpoints();
+  }
+
+  /** Entrada interna. actorId debe proceder de la sesión autenticada, no del payload del jugador. */
+  async acceptSuccessorCheck(capture: PreparedRecoverySuccessor, actorId: string, operationId: string): Promise<boolean> {
+    if (this.stopped || !this.dependencies.acceptSuccessorCheck) throw new Error('Sucesor no disponible');
+    const {gameId,roomId,fence,checkpointVersion,stateHash} = capture;
+    return this.dependencies.acceptSuccessorCheck({gameId,roomId,fence,checkpointVersion,stateHash,
+      ownerId:this.recoveryOwnerId,actorId,operationId});
   }
 
   private async inspectExpiredResumedRooms(): Promise<void> {

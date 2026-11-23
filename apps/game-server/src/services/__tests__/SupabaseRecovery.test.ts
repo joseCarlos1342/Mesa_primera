@@ -61,6 +61,29 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
   });
   beforeEach(() => mockRpc.mockReset());
 
+  it('confirma solo el paso del actor, sin enviar cartas, saldo ni propietario del llamador', async () => {
+    const service = new CrashRecoveryService();
+    const operationId = '00000000-0000-0000-0000-000000000031';
+    const row = receipt();
+    const capture = { ...input, fence: 5, stateHash: row.state_hash, privateState: row.private_state };
+    mockRpc.mockResolvedValueOnce({data:{accepted:true,operation_id:operationId,checkpoint_version:10},error:null});
+    expect(await service.acceptSuccessorCheck(capture, users[1], operationId)).toBe(true);
+    expect(mockRpc).toHaveBeenCalledExactlyOnceWith('accept_successor_check', {
+      p_game_id:input.gameId,p_room_id:input.roomId,p_owner_id:expect.stringMatching(/^[0-9a-f-]{36}$/),
+      p_fence:5,p_checkpoint_version:10,p_state_hash:row.state_hash,p_actor_id:users[1],p_operation_id:operationId,
+    });
+    expect(mockRpc.mock.calls[0][1].p_owner_id).not.toBe(input.ownerId);
+    for (const data of [null,{accepted:true},{accepted:true,operation_id:operationId,checkpoint_version:9}]) {
+      mockRpc.mockResolvedValueOnce({data,error:null});
+      await expect(service.acceptSuccessorCheck(capture, users[1], operationId)).rejects.toThrow('No se confirmó');
+    }
+    mockRpc.mockResolvedValueOnce({data:{accepted:false},error:null});
+    expect(await service.acceptSuccessorCheck(capture, users[0], operationId)).toBe(false);
+    service.stop();
+    await expect(service.acceptSuccessorCheck(capture, users[1], operationId)).rejects.toThrow();
+    expect(mockRpc).toHaveBeenCalledTimes(5);
+  });
+
   it('entrega el último turno solo al ganador y usa exclusivamente la RPC explícita', async () => {
     const row = receipt();
     mockRpc.mockResolvedValueOnce({ data: row, error: null });

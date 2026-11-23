@@ -18,6 +18,9 @@ export interface PreparedRecoverySuccessor extends RecoverySuccessorInput {
   privateState: RecoverySnapshotV1;
 }
 
+export type SuccessorCheck = Pick<PreparedRecoverySuccessor, 'gameId'|'roomId'|'ownerId'|'fence'|'checkpointVersion'|'stateHash'> &
+  { actorId: string; operationId: string };
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (value: unknown) => typeof value === 'string' && uuid.test(value);
 const isId = (value: unknown) => typeof value === 'string' && value !== '' && value === value.trim();

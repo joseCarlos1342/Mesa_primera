@@ -15673,6 +15673,29 @@ describe('MesaRoom via Colyseus Testing', () => {
       await expect(room.persistRecoveryCheckpoint()).resolves.toBe(false);
     });
 
+    it('el segundo check de cuatro cartas sin juego lleva a descarte con P1, no con P3 en espera', async () => {
+      const capture = snapshotFor('checks-y-descarte');
+      capture.players[0].serverState.cards = '01-O,04-O,05-B,07-E';
+      capture.players[1].serverState.cards = '01-C,04-C,05-E,07-B';
+      const third = structuredClone(capture.players[0]);
+      third.sessionId = 'old-c';
+      Object.assign(third.publicState, {id:'old-c',nickname:'P3',turnOrder:3,isFolded:true,isWaiting:true,cardCount:0,chips:0});
+      Object.assign(third.serverState, {supabaseUserId:'user-c',cards:'',totalMainBet:0});
+      capture.players.push(third); capture.seatOrder.push('old-c'); capture.rosterUserIds.push('user-c');
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera',{recovery:capture,recoveryContext:{ownerId:'owner',fence:2,checkpointVersion:7}});
+      for (const p of room.state.players.values()) p.connected=true;
+      await room.unlockRecoveryWhenRosterReturns();
+      const before = [...room.state.players.values()].map(p=>[p.chips,p.cards]);
+      for (const sessionId of ['old-a','old-b']) {
+        expect(room.state.turnPlayerId).toBe(sessionId);
+        await PlayerActionCommand.handlePlayerAction(room,{sessionId,send:vi.fn()} as never,{action:'paso'});
+      }
+      expect(room.state).toMatchObject({phase:'DESCARTE',turnPlayerId:'old-a',pot:3_000_000,piquePot:0});
+      expect(room.state.players.get('old-c')).toMatchObject({isWaiting:true,isFolded:true});
+      expect([...room.state.players.values()].map(p=>[p.chips,p.cards])).toEqual(before);
+      room.clearTurnTimer();
+    });
+
     it.each([undefined, 0, -1, 1.5, '7', Number.MAX_SAFE_INTEGER])('rechaza un contexto sin versión incrementable: %s', async checkpointVersion => {
       await expect(colyseus.createRoom<MesaRoom>('mesa_primera', {
         recovery: snapshotFor('game-version-invalida'), recoveryContext: { ownerId: 'owner-1', fence: 2, checkpointVersion },
