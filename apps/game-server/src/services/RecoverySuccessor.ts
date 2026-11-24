@@ -18,11 +18,19 @@ export interface PreparedRecoverySuccessor extends RecoverySuccessorInput {
   privateState: RecoverySnapshotV1;
 }
 
+/** checkpointVersion es la versión materializada; baseStateHash identifica su origen. */
+export interface LoadedSuccessorDiscard extends RecoverySuccessorInput {
+  fence: number;
+  baseStateHash: string;
+  operationId: string;
+  privateState: RecoverySnapshotV1;
+}
+
 export type SuccessorCheck = Pick<PreparedRecoverySuccessor, 'gameId'|'roomId'|'ownerId'|'fence'|'checkpointVersion'|'stateHash'> &
   { actorId: string; operationId: string };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const isUuid = (value: unknown) => typeof value === 'string' && uuid.test(value);
+const isUuid = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
 const isId = (value: unknown) => typeof value === 'string' && value !== '' && value === value.trim();
 const isPositiveInteger = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -48,6 +56,32 @@ function hasUsableSeatData(state: RecoverySnapshotV1): boolean {
     });
 }
 
+function isSuccessorSnapshot(state: unknown, gameId: string): state is RecoverySnapshotV1 {
+  return isRecoverySnapshotV1(state) && state.currentGameId === gameId
+    && state.runtime.pendingPiqueSettlement == null && state.rosterUserIds.every(isUuid)
+    && hasUsableSeatData(state) && state.seatOrder.includes(state.gameState.turnPlayerId);
+}
+
+export function readDiscardReceipt(input: RecoverySuccessorInput, data: unknown): LoadedSuccessorDiscard | null {
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const row = data as Record<string, unknown>;
+    const fields = Object.keys(row).length;
+    if (row.loaded === false && fields === 1) return null;
+    const state = row.private_state;
+    if (row.loaded === true && fields === 9
+      && row.game_id === input.gameId && row.owner_id === input.ownerId && row.room_id === input.roomId
+      && isPositiveInteger(row.fence) && row.fence > input.sourceFence
+      && isPositiveInteger(row.checkpoint_version) && row.checkpoint_version === input.checkpointVersion + 1
+      && typeof row.base_state_hash === 'string' && /^[0-9a-f]{64}$/.test(row.base_state_hash)
+      && isUuid(row.operation_id) && isSuccessorSnapshot(state, input.gameId)
+      && state.gameState.phase === 'DESCARTE' && state.gameState.turnPlayerId === state.gameState.activeManoId) {
+      return { ...input, checkpointVersion: row.checkpoint_version, fence: row.fence,
+        operationId: row.operation_id, baseStateHash: row.base_state_hash, privateState: state };
+    }
+  }
+  throw new Error('Recibo de descarte inválido');
+}
+
 export function readSuccessorReceipt(input: RecoverySuccessorInput, data: unknown): PreparedRecoverySuccessor | null {
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     const row = data as Record<string, unknown>;
@@ -57,10 +91,7 @@ export function readSuccessorReceipt(input: RecoverySuccessorInput, data: unknow
     if (row.claimed === true && fields === 8
       && row.game_id === input.gameId && row.owner_id === input.ownerId && row.room_id === input.roomId
       && row.checkpoint_version === input.checkpointVersion && isPositiveInteger(row.fence) && row.fence > input.sourceFence
-      && typeof row.state_hash === 'string' && isRecoverySnapshotV1(state) && state.currentGameId === input.gameId
-      && state.runtime.pendingPiqueSettlement == null && state.rosterUserIds.every(isUuid)
-      && hasUsableSeatData(state)
-      && state.seatOrder.includes(state.gameState.turnPlayerId)
+      && typeof row.state_hash === 'string' && isSuccessorSnapshot(state, input.gameId)
       && createHash('sha256').update(stableJson(state)).digest('hex') === row.state_hash) {
       return { ...input, fence: row.fence, stateHash: row.state_hash, privateState: state };
     }

@@ -90,12 +90,14 @@ describe("CrashRecoveryService", () => {
   it('al arrancar y tras vencer el permiso inspecciona sin publicar salas ni ordenar pagos', async () => {
     const scans = vi.fn().mockResolvedValueOnce(0).mockResolvedValueOnce(1);
     const timers: Array<() => Promise<void>> = [];
+    const materialize = vi.fn().mockRejectedValueOnce(new Error('detalle privado')).mockResolvedValue(1);
     const deps = { ...createDependencies({ loadPendingRecoveryCheckpoints: async () => [],
-      schedule: cb => { timers.push(cb); } }), reserveExpiredResumedReviews: scans };
+      schedule: cb => { timers.push(cb); } }), reserveExpiredResumedReviews: scans, materializeSuccessorDiscards: materialize };
     const service = new CrashRecoveryService(deps);
     try {
       expect(await service.start()).toEqual({});
       expect(scans).toHaveBeenCalledOnce();
+      expect(materialize).toHaveBeenCalledTimes(1);
       await timers.shift()!();
       expect(scans.mock.calls[1]).toEqual(scans.mock.calls[0]);
       expect(deps.createReplacementRoom).not.toHaveBeenCalled();
@@ -103,6 +105,7 @@ describe("CrashRecoveryService", () => {
       service.stop();
       await timers.shift()!();
       expect(scans).toHaveBeenCalledTimes(2);
+      expect(materialize).toHaveBeenCalledTimes(2);
     } finally { service.stop(); }
   });
 

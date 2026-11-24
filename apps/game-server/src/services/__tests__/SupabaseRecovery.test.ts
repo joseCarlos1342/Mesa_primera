@@ -61,6 +61,101 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
   });
   beforeEach(() => mockRpc.mockReset());
 
+  const operationId = '00000000-0000-0000-0000-000000000031';
+  it('el paso con testigo requiere todos los transportes del roster y el cliente del actor', async () => {
+    const row=receipt(), state=row.private_state, service=new CrashRecoveryService();
+    const capture={...input,fence:5,stateHash:row.state_hash,privateState:state};
+    const clients=users.map((_,i)=>({sessionId:`vivo-${i}`}));
+    const seats=users.map((supabaseUserId,i)=>({id:clients[i].sessionId,supabaseUserId,connected:true}));
+    const room={roomId:input.roomId,currentGameId:input.gameId,clients,
+      state:{players:new Map(seats.map(p=>[p.id,p]))}, clientMap:new Map(clients.map(c=>[c.sessionId,c]))};
+    const check=(client=clients[1])=>service.acceptConnectedSuccessorCheck(capture,room,client,operationId);
+    seats[0].connected=false;
+    expect(await check()).toBe(false);
+    seats[0].connected=true;
+    expect(await check({...clients[1]})).toBe(false);
+    expect(mockRpc).not.toHaveBeenCalled();
+    mockRpc.mockResolvedValueOnce({data:{accepted:true,operation_id:operationId,checkpoint_version:10},error:null});
+    expect(await check()).toBe(true);
+    expect(mockRpc).toHaveBeenCalledWith('accept_witnessed_successor_check',expect.objectContaining({
+      p_actor_id:users[1],p_connected:users,p_canonical_state:stableJson(state),
+    }));
+    service.stop();
+  });
+  function discardReceipt(ownerId = input.ownerId) {
+    const state = snapshot();
+    const baseHash = receipt(state).state_hash;
+    state.gameState.phase = 'DESCARTE';
+    state.gameState.turnPlayerId = state.gameState.activeManoId;
+    return { loaded: true, owner_id: ownerId, room_id: input.roomId, game_id: input.gameId,
+      fence: 5, checkpoint_version: 11, base_state_hash: baseHash, operation_id: operationId, private_state: state };
+  }
+
+  it('carga el descarte con la identidad del proceso y la versión origen', async () => {
+    const service = new CrashRecoveryService();
+    mockRpc.mockImplementationOnce(async (_rpc, args) => ({ data: discardReceipt(args.p_owner_id), error: null }));
+    const result = await service.loadSuccessorDiscard(input);
+    expect(mockRpc).toHaveBeenCalledExactlyOnceWith('load_successor_discard', {
+      p_game_id: input.gameId, p_room_id: input.roomId, p_checkpoint_version: 10, p_source_fence: 2,
+      p_owner_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+    });
+    const ownerId = mockRpc.mock.calls[0][1].p_owner_id;
+    expect(ownerId).not.toBe(input.ownerId);
+    expect(result).toEqual({ ...input, ownerId, checkpointVersion: 11, fence: 5, operationId,
+      baseStateHash: discardReceipt().base_state_hash, privateState: discardReceipt().private_state });
+    mockRpc.mockResolvedValueOnce({ data: { loaded: false }, error: null });
+    await expect(service.loadSuccessorDiscard(input)).resolves.toBeNull();
+    service.stop();
+    await expect(service.loadSuccessorDiscard(input)).rejects.toThrow();
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { loaded: false }, { owner_id: users[0] }, { game_id: users[0] }, { room_id: 'otra' },
+    { fence: 2 }, { fence: 2 ** 53 }, { checkpoint_version: 10 }, { checkpoint_version: 12 },
+    { operation_id: 'otro' }, { base_state_hash: 'g'.repeat(64) }, { private_state: null },
+    { private_state: snapshot() }, { extra: true },
+  ])('rechaza recibos de descarte contradictorios (%#)', async patch => {
+    mockRpc.mockResolvedValueOnce({ data: { ...discardReceipt(), ...patch }, error: null });
+    await expect(SupabaseService.loadSuccessorDiscard(input)).rejects.toThrow(/^Recibo de descarte inválido$/);
+  });
+
+  it.each<[string, (state: RecoverySnapshotV1) => void]>([
+    ['otra partida', s => { s.currentGameId = users[0]; }],
+    ['otra versión', s => { Object.assign(s, { version: 2 }); }],
+    ['otro actor', s => { s.gameState.turnPlayerId = 's2'; }],
+    ['mano sin asiento', s => { s.gameState.activeManoId = s.gameState.turnPlayerId = 'ausente'; }],
+  ])('rechaza un snapshot de descarte con %s', async (_label, mutate) => {
+    const data = discardReceipt();
+    mutate(data.private_state);
+    mockRpc.mockResolvedValueOnce({ data, error: null });
+    await expect(SupabaseService.loadSuccessorDiscard(input)).rejects.toThrow(/^Recibo de descarte inválido$/);
+  });
+
+  it('no solicita una versión sucesora irrepresentable', async () => {
+    await expect(SupabaseService.loadSuccessorDiscard({ ...input, checkpointVersion: Number.MAX_SAFE_INTEGER })).rejects.toThrow();
+    expect(mockRpc).not.toHaveBeenCalled();
+  });
+
+  it('solo acepta recuentos enteros entre cero y 64', async () => {
+    for (const count of [0, 1, 64]) {
+      mockRpc.mockResolvedValueOnce({ data: count, error: null });
+      await expect(SupabaseService.materializeSuccessorDiscards()).resolves.toBe(count);
+    }
+    expect(mockRpc.mock.calls).toEqual(Array(3).fill(['materialize_successor_discards']));
+    for (const data of [-1, 65, 1.5, null, '1']) {
+      mockRpc.mockResolvedValueOnce({ data, error: null });
+      await expect(SupabaseService.materializeSuccessorDiscards()).rejects.toThrow();
+    }
+  });
+
+  it('los fallos RPC de descarte no revelan detalles privados', async () => {
+    for (const call of [() => SupabaseService.loadSuccessorDiscard(input), () => SupabaseService.materializeSuccessorDiscards()]) {
+      mockRpc.mockResolvedValueOnce({ data: 0, error: { message: '01-O' } }).mockRejectedValueOnce(new Error('02-C'));
+      for (let i = 0; i < 2; i++) await expect(call()).rejects.toThrow(/^No se confirmó [^0-9]+$/);
+    }
+  });
+
   it('confirma solo el paso del actor, sin enviar cartas, saldo ni propietario del llamador', async () => {
     const service = new CrashRecoveryService();
     const operationId = '00000000-0000-0000-0000-000000000031';

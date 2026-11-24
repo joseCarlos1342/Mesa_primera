@@ -148,6 +148,20 @@ jugable a otro sucesor. No es una captura de la fase siguiente. Si falta esa
 captura, conservar el recibo sin ejecutar el paso de nuevo. No hay ruta de
 cliente nueva ni permisos de pago.
 
+`20261123010000_materialize_successor_discard.sql` completa el último check
+sin apuesta abierta cuando todos los demás activos ya pasaron y ninguno tiene
+juego. Exige que, al recibir el comando, la sala sucesora haya verificado los
+transportes de todo el roster, incluido el del actor. Esa evidencia se registra
+en la transacción del check, vinculada al contenido de la captura cuyo SHA-256
+se verificó. Un recibo anterior sin evidencia no se completa a posteriori.
+Se guarda una captura privada por recibo verificable: `DESCARTE` con la Mano al
+turno, el pique incorporado al pozo principal y las mismas fichas, cartas y
+mazo. El arranque y el ciclo de 15 s procesan los recibos pendientes, incluso
+si cayó quien confirmó el check. Si ya existe captura, no se vuelve a aplicar
+la acción. Solo el proceso con el permiso vigente puede leerla; no se amplía
+el plazo original ni se publica la sala. Un caso fuera de esas reglas queda
+en revisión sin captura jugable ni movimiento financiero.
+
 1. Abrir la URL publica de Vercel.
 2. Verificar login de jugador, registro y recuperacion con Turnstile.
 3. Verificar login admin con password + MFA.

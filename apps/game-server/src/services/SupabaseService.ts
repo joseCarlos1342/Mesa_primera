@@ -4,7 +4,7 @@ import { redis } from './redis';
 import { EXTERNAL_WALLET_MOVEMENT_TYPES } from './wallet-movements';
 import { REPLAY_VERSION, type ReplayFrame } from './ReplayV2';
 import { IncompleteRecoveryBatch } from './RecoveryCoordination';
-import { assertSuccessorInput, readSuccessorReceipt, type PreparedRecoverySuccessor, type RecoverySuccessorInput, type SuccessorCheck } from './RecoverySuccessor';
+import { assertSuccessorInput, readDiscardReceipt, readSuccessorReceipt, type LoadedSuccessorDiscard, type PreparedRecoverySuccessor, type RecoverySuccessorInput, type SuccessorCheck } from './RecoverySuccessor';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -396,12 +396,13 @@ export class SupabaseService {
   }
 
   /** Un error de transporte es incierto; el llamador debe conservar el mismo operationId. */
-  static async acceptSuccessorCheck(input: SuccessorCheck): Promise<boolean> {
+  static async acceptSuccessorCheck(input: SuccessorCheck, witness?: {connected: string[]; canonical: string}): Promise<boolean> {
     const {gameId, roomId, ownerId, fence, checkpointVersion, stateHash, actorId, operationId} = input;
     try {
-      const {data, error} = await supabase.rpc('accept_successor_check', {
+      const {data, error} = await supabase.rpc(witness ? 'accept_witnessed_successor_check' : 'accept_successor_check', {
         p_game_id:gameId, p_room_id:roomId, p_owner_id:ownerId, p_fence:fence,
         p_checkpoint_version:checkpointVersion, p_state_hash:stateHash, p_actor_id:actorId, p_operation_id:operationId,
+        ...(witness ? {p_connected:witness.connected,p_canonical_state:witness.canonical} : {}),
       });
       if (error === null && data && typeof data === 'object') {
         if (data.accepted === false && Object.keys(data).length === 1) return false;
@@ -417,6 +418,32 @@ export class SupabaseService {
     const { data, error } = await supabase.rpc('reserve_expired_resumed_reviews', { p_reviewer_id: reviewerId });
     if (error || !Number.isSafeInteger(data) || data < 0 || data > 64) throw new Error('No se confirmó la revisión de permisos vencidos');
     return data;
+  }
+
+  static async materializeSuccessorDiscards(): Promise<number> {
+    try {
+      const { data, error } = await supabase.rpc('materialize_successor_discards');
+      if (error === null && Number.isSafeInteger(data) && data >= 0 && data <= 64) return data;
+    } catch { /* El error RPC puede contener estado privado. */ }
+    throw new Error('No se confirmó la materialización de descartes');
+  }
+
+  static async loadSuccessorDiscard(request: RecoverySuccessorInput): Promise<LoadedSuccessorDiscard | null> {
+    const input = { ...request };
+    assertSuccessorInput(input);
+    if (input.checkpointVersion === Number.MAX_SAFE_INTEGER) throw new Error('Versión de descarte inválida');
+    let data: unknown;
+    try {
+      const reply = await supabase.rpc('load_successor_discard', {
+        p_game_id: input.gameId, p_source_fence: input.sourceFence, p_checkpoint_version: input.checkpointVersion,
+        p_owner_id: input.ownerId, p_room_id: input.roomId,
+      });
+      if (reply.error !== null) throw new Error();
+      data = reply.data;
+    } catch {
+      throw new Error('No se confirmó la carga del descarte');
+    }
+    return readDiscardReceipt(input, data);
   }
 
   static async loadPendingRecoveryCheckpoints(): Promise<PendingRecoveryCheckpoint[]> {

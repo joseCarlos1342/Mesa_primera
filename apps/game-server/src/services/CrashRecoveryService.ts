@@ -1,7 +1,7 @@
 import { matchMaker } from "colyseus";
 import { createHash, randomUUID } from "node:crypto";
 import { AlertService } from "./AlertService";
-import type { PreparedRecoverySuccessor, RecoverySuccessorInput, SuccessorCheck } from "./RecoverySuccessor";
+import type { LoadedSuccessorDiscard, PreparedRecoverySuccessor, RecoverySuccessorInput, SuccessorCheck } from "./RecoverySuccessor";
 import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "./RecoveryPolicy";
 import { IncompleteRecoveryBatch, bindLeaseRenewal, bindRecoveryExpiration, bindReplacementLifecycle, continueIncident, coordinateDeadline, coordinateExpiration, coordinateGuardedExpiration, coordinateLeaseAttempt, createDeferredReviewCleanup, discardTrackedReplacement, runReplacementLifecycle, type ReplacementQuarantine } from "./RecoveryCoordination";
 import {
@@ -19,8 +19,10 @@ import {
 } from "./SupabaseService";
 
 export interface CrashRecoveryDependencies {
+  materializeSuccessorDiscards?: () => Promise<number>;
+  loadSuccessorDiscard?: (input: RecoverySuccessorInput) => Promise<LoadedSuccessorDiscard | null>;
   claimRecoverySuccessor?: (input: RecoverySuccessorInput) => Promise<PreparedRecoverySuccessor | null>;
-  acceptSuccessorCheck?: (input: SuccessorCheck) => Promise<boolean>;
+  acceptSuccessorCheck?: (input: SuccessorCheck, witness?: {connected: string[]; canonical: string}) => Promise<boolean>;
   reserveExpiredResumedReviews?: (reviewerId: string) => Promise<number>;
   loadPendingRecoveryCheckpoints: () => Promise<PendingRecoveryCheckpoint[]>;
   // Un resultado negativo solo es válido con evidencia durable del checkpoint
@@ -98,8 +100,10 @@ function checkpointPhase(checkpoint: PendingRecoveryCheckpoint): string | undefi
 }
 
 const defaultDependencies: CrashRecoveryDependencies = {
+  materializeSuccessorDiscards: () => SupabaseService.materializeSuccessorDiscards(),
+  loadSuccessorDiscard: input => SupabaseService.loadSuccessorDiscard(input),
   claimRecoverySuccessor: input => SupabaseService.claimRecoverySuccessor(input),
-  acceptSuccessorCheck: input => SupabaseService.acceptSuccessorCheck(input),
+  acceptSuccessorCheck: (input,witness) => SupabaseService.acceptSuccessorCheck(input,witness),
   reserveExpiredResumedReviews: reviewerId => SupabaseService.reserveExpiredResumedReviews(reviewerId),
   loadPendingRecoveryCheckpoints: () => SupabaseService.loadPendingRecoveryCheckpoints(),
   // No existe todavía una prueba persistida y atómica que relacione el
@@ -179,8 +183,15 @@ export class CrashRecoveryService {
     return capture;
   }
 
+  async loadSuccessorDiscard(request: Omit<RecoverySuccessorInput, 'ownerId'>): Promise<LoadedSuccessorDiscard | null> {
+    if (this.stopped || !this.dependencies.loadSuccessorDiscard) throw new Error('Carga del descarte no disponible');
+    const discard = await this.dependencies.loadSuccessorDiscard({ ...request, ownerId: this.recoveryOwnerId });
+    if (this.stopped) throw new Error('Carga del descarte no disponible');
+    return discard;
+  }
+
   async start(): Promise<Record<string, string>> {
-    if (!this.expiryScanStarted && !this.stopped && this.dependencies.reserveExpiredResumedReviews) {
+    if (!this.expiryScanStarted && !this.stopped && (this.dependencies.reserveExpiredResumedReviews || this.dependencies.materializeSuccessorDiscards)) {
       this.expiryScanStarted = true;
       const [rooms] = await Promise.all([this.recoverPendingCheckpoints(), this.inspectExpiredResumedRooms()]);
       return rooms;
@@ -188,7 +199,29 @@ export class CrashRecoveryService {
     return this.recoverPendingCheckpoints();
   }
 
-  /** Entrada interna. actorId debe proceder de la sesión autenticada, no del payload del jugador. */
+  /** Presencia en el instante del comando: solo se admiten transportes del servidor, nunca IDs del mensaje. */
+  async acceptConnectedSuccessorCheck<C extends {sessionId:string}>(capture: PreparedRecoverySuccessor, room: {
+    roomId:string; currentGameId:string; clients: {includes(client:C):boolean}; clientMap:{get(id:string):C|undefined};
+    state:{players:Iterable<[string,{connected:boolean;supabaseUserId:string}]> & {get(id:string):{supabaseUserId:string}|undefined}};
+  }, client: C, operationId: string): Promise<boolean> {
+    if (this.stopped || !this.dependencies.acceptSuccessorCheck) throw new Error('Sucesor no disponible');
+    const { gameId,roomId,fence,checkpointVersion,stateHash,privateState }=capture;
+    if (roomId!==room.roomId || gameId!==room.currentGameId || room.clientMap.get(client.sessionId)!==client) return false;
+    const connected: string[]=[];
+    for (const [id,player] of room.state.players) {
+      const live=room.clientMap.get(id);
+      if (!player.connected || !live || live.sessionId!==id || !room.clients.includes(live)) return false;
+      connected.push(player.supabaseUserId);
+    }
+    const roster=new Set(privateState.rosterUserIds);
+    if (connected.length!==roster.size || new Set(connected).size!==roster.size || connected.some(id=>!roster.has(id))) return false;
+    const actorId=room.state.players.get(client.sessionId)?.supabaseUserId;
+    if (!actorId || privateState.players.find(p=>p.sessionId===privateState.gameState.turnPlayerId)?.serverState.supabaseUserId!==actorId) return false;
+    return this.dependencies.acceptSuccessorCheck({gameId,roomId,fence,checkpointVersion,stateHash,ownerId:this.recoveryOwnerId,actorId,operationId},
+      {connected,canonical:stableJson(privateState)});
+  }
+
+  /** Compatibilidad: un check sin presencia contemporánea no permite proyectar la fase. */
   async acceptSuccessorCheck(capture: PreparedRecoverySuccessor, actorId: string, operationId: string): Promise<boolean> {
     if (this.stopped || !this.dependencies.acceptSuccessorCheck) throw new Error('Sucesor no disponible');
     const {gameId,roomId,fence,checkpointVersion,stateHash} = capture;
@@ -198,9 +231,14 @@ export class CrashRecoveryService {
 
   private async inspectExpiredResumedRooms(): Promise<void> {
     try {
-      await this.dependencies.reserveExpiredResumedReviews!(this.recoveryOwnerId);
+      await this.dependencies.reserveExpiredResumedReviews?.(this.recoveryOwnerId);
     } catch {
       this.observer.record({ level: 'error', event: 'checkpoint_load_failed', errCode: 'resumed_lease_scan_failed' });
+    }
+    try {
+      if (!this.stopped) await this.dependencies.materializeSuccessorDiscards?.();
+    } catch {
+      this.observer.record({ level: 'error', event: 'checkpoint_load_failed', errCode: 'successor_discard_materialization_failed' });
     } finally {
       this.scheduleTask(() => this.inspectExpiredResumedRooms(), 15_000);
     }
