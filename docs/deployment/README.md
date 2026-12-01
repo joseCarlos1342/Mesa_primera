@@ -162,6 +162,19 @@ la acción. Solo el proceso con el permiso vigente puede leerla; no se amplía
 el plazo original ni se publica la sala. Un caso fuera de esas reglas queda
 en revisión sin captura jugable ni movimiento financiero.
 
+`20261124000000_apply_recovered_discard.sql` permite solo el primer descarte
+de la Mano en esa captura privada. El proceso aporta el roster de transportes
+autenticados al recibir la orden; PostgreSQL valida el linaje, el permiso,
+el actor y las cartas. Mano, mazo, turno y recibo se guardan juntos.
+Si se pierde el acuse, volver por identidad y repetir **el mismo UUID y las
+mismas cartas en el mismo orden**. Sin commit se lee la versión anterior;
+tras el commit se lee la mano reducida y el turno siguiente. Reconocer ese
+recibo no requiere que los demás sigan conectados; escribirlo por primera
+vez sí requiere sus WebSockets abiertos. Un nuevo proceso
+necesita su propia reserva vigente. No se reparten reemplazos, no se mueve
+dinero y la fábrica de sala no se registra en el servidor público. Para
+suspender el flujo, no instanciar la fábrica; conservar las capturas y recibos.
+
 1. Abrir la URL publica de Vercel.
 2. Verificar login de jugador, registro y recuperacion con Turnstile.
 3. Verificar login admin con password + MFA.

@@ -258,6 +258,11 @@ aplica la misma separación mediante el primer segmento de `storage.objects.name
 
 El Game Server expone el estado de las salas a través del protocolo Colyseus. El estado completo (incluyendo las cartas de los jugadores) **nunca se envía a clientes con rol admin**. El sistema genera un token de supervisión diferenciado (`generateSupervisionToken`) que restringe el estado visible del admin al conjunto de metadata pública (estado de la sala, jugadores presentes, montos del pote) sin exponer el estado privado de cada jugador.
 
+La sala privada de descarte recuperado no admite supervisión ni cuentas admin.
+`game_recovery_discard_actions` no concede lectura directa ni a `service_role`:
+solo el proceso con permiso vigente carga la captura por RPC. Por WebSocket cada
+participante recibe exclusivamente su mano, también después de reconectar.
+
 #### Nivel 3 — UI del panel de control
 
 Los componentes de `TableControls` y la vista de supervisión no renderizan ningún elemento visual de cartas para partidas en curso. Desde el punto de vista del admin, los jugadores tienen "cartas ocultas" hasta que la partida finaliza y el replay queda disponible.

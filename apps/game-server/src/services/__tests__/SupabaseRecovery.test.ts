@@ -22,6 +22,7 @@ import { getRecoveryHealth, resetRecoveryHealth } from '../RecoveryObservability
 import { createHash } from 'node:crypto';
 import { stableJson } from '../RecoveryPolicy';
 import type { RecoverySnapshotV1 } from '../../rooms/MesaRoom';
+import {boot} from '@colyseus/testing';
 
 describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
   const input = {
@@ -59,9 +60,48 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
     claimed: true, game_id: input.gameId, owner_id: input.ownerId, room_id: input.roomId, fence: 5,
     checkpoint_version: 10, state_hash: createHash('sha256').update(stableJson(state)).digest('hex'), private_state: state,
   });
-  beforeEach(() => mockRpc.mockReset());
+  beforeEach(() => { mockRpc.mockReset(); });
 
   const operationId = '00000000-0000-0000-0000-000000000031';
+  it('envía el primer descarte con el propietario del proceso y distingue denegación de acuse incierto', async () => {
+    const service = new CrashRecoveryService();
+    const cmd = {...input, baseVersion:10, actorId:users[0], cards:['02-C'], operationId, connected:users};
+    mockRpc.mockResolvedValueOnce({data:{accepted:true,operation_id:operationId},error:null});
+    expect(await service.applyRecoveredDiscard(cmd)).toBe(true);
+    expect(mockRpc).toHaveBeenCalledExactlyOnceWith('apply_recovered_discard', {
+      p_game_id:input.gameId,p_room_id:input.roomId,p_owner_id:expect.not.stringMatching(input.ownerId),
+      p_base_version:10,p_source_fence:2,p_actor_id:users[0],p_cards:cmd.cards,p_operation_id:operationId,p_connected:users,
+    });
+    mockRpc.mockResolvedValueOnce({data:{accepted:false},error:null});
+    expect(await service.applyRecoveredDiscard(cmd)).toBe(false);
+    for (const reply of [{data:{accepted:true,operation_id:users[0]},error:null},{data:null,error:{message:'02-C'}}]) {
+      mockRpc.mockResolvedValueOnce(reply);
+      await expect(service.applyRecoveredDiscard(cmd)).rejects.toThrow(/^No se confirmó el descarte$/);
+    }
+    service.stop();
+    await expect(service.applyRecoveredDiscard(cmd)).rejects.toThrow();
+    expect(mockRpc).toHaveBeenCalledTimes(4);
+  });
+
+  it('lee la versión posterior solo con recibo, Mano que ya actuó y turno siguiente elegible', async () => {
+    const row = {...discardReceipt(), checkpoint_version:12, discard_operation_id:users[0]};
+    const state = row.private_state;
+    state.gameState.turnPlayerId = 's2';
+    const mano = state.players[0];
+    mano.publicState.hasActed = true;
+    mano.serverState.pendingDiscardCards = ['07-C','05-C','03-B'];
+    state.deck.push(...mano.serverState.pendingDiscardCards);
+    const load = () => {
+      mockRpc.mockResolvedValueOnce({data:row,error:null});
+      return SupabaseService.loadSuccessorDiscard(input);
+    };
+    expect(await load()).toMatchObject({discardOperationId:users[0],operationId,checkpointVersion:12,privateState:state});
+    state.players[1].publicState.isFolded = true;
+    await expect(load()).rejects.toThrow('Recibo de descarte inválido');
+    state.players[1].publicState.isFolded = false;
+    mano.publicState.hasActed = false;
+    await expect(load()).rejects.toThrow('Recibo de descarte inválido');
+  });
   it('el paso con testigo requiere todos los transportes del roster y el cliente del actor', async () => {
     const row=receipt(), state=row.private_state, service=new CrashRecoveryService();
     const capture={...input,fence:5,stateHash:row.state_hash,privateState:state};
@@ -90,6 +130,101 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
     return { loaded: true, owner_id: ownerId, room_id: input.roomId, game_id: input.gameId,
       fence: 5, checkpoint_version: 11, base_state_hash: baseHash, operation_id: operationId, private_state: state };
   }
+
+  it('tres transportes: descarta solo la Mano y vuelve por identidad tras perder el acuse', async () => {
+    const {createRecoveredDiscardRoom} = await import('../../rooms/RecoveredDiscardRoom');
+    const ids = [...users, '00000000-0000-0000-0000-000000000003'];
+    const origin = discardReceipt();
+    const state = origin.private_state;
+    const third = structuredClone(state.players[1]);
+    third.sessionId = third.publicState.id = 's3';
+    third.serverState.supabaseUserId = ids[2];
+    third.serverState.cards = '';
+    Object.assign(third.publicState,{cardCount:0,isFolded:true,isWaiting:true});
+    state.players.push(third); state.rosterUserIds.push(ids[2]); state.seatOrder.push('s3');
+    state.players[0].serverState.cards = '02-C,04-C,05-E,06-O'; state.players[0].publicState.cardCount = 4;
+    const auth = vi.spyOn(SupabaseService,'getSocketIdentity').mockImplementation(async token =>
+      ids.includes(String(token)) ? {userId:String(token),role:'player'} : null);
+    const access = vi.spyOn(SupabaseService,'checkTableAccess').mockResolvedValue({blocked:false});
+    const service = new CrashRecoveryService();
+    let committed = false, writes = 0, live = true;
+    const lost = Promise.withResolvers<void>();
+    const readStarted = Promise.withResolvers<void>(), deliver = Promise.withResolvers<void>();
+    let delayRead = false;
+    mockRpc.mockImplementation(async (name, args) => {
+      if (name === 'load_successor_discard') {
+        const data = live ? {...origin,owner_id:args.p_owner_id,room_id:args.p_room_id,
+          ...(committed ? {discard_operation_id:operationId,checkpoint_version:12} : {})} : {loaded:false};
+        if (delayRead) { delayRead=false; readStarted.resolve(); await deliver.promise; }
+        return {error:null,data};
+      }
+      expect(name).toBe('apply_recovered_discard');
+      if (!committed && args.p_connected.length !== ids.length) return {data:{accepted:false},error:null};
+      if (args.p_actor_id !== ids[0]) return {data:{accepted:false},error:null};
+      expect(args.p_cards).toEqual(['02-C']); expect(args.p_operation_id).toBe(operationId);
+      if (!committed) {
+        committed = true; writes++;
+        state.players[0].serverState.cards = '04-C,05-E,06-O'; state.players[0].serverState.pendingDiscardCards = ['02-C'];
+        Object.assign(state.players[0].publicState,{cardCount:3,hasActed:true}); state.deck.push('02-C'); state.gameState.turnPlayerId = 's2';
+        await lost.promise;
+      }
+      return {data:{accepted:true,operation_id:operationId},error:null};
+    });
+    const RoomClass = createRecoveredDiscardRoom(service,input);
+    const server = await boot({initializeGameServer:s => {s.define('descarte',RoomClass);}},25687);
+    try {
+      const room = await server.createRoom('descarte');
+      const join = (i:number) => server.connectTo(room,{userId:ids[i],accessToken:ids[i]});
+      await expect(server.connectTo(room,{userId:ids[1],accessToken:ids[0]})).rejects.toThrow();
+      const a = await join(0), b = await join(1);
+      const inbox = (client:typeof a) => {
+        const messages:{type:string;data:unknown}[]=[];
+        client.onMessage('*',(type,data)=>messages.push({type:String(type),data}));
+        return messages;
+      };
+      const first=inbox(a), second=inbox(b);
+      const cmd={cards:['02-C'],operationId};
+      a.send('discard',{...cmd,connected:ids});
+      await vi.waitFor(()=>expect(first).toContainEqual({type:'discard-result',data:{accepted:false}}));
+      expect(writes).toBe(0);
+      const c=await join(2), thirdInbox=inbox(c);
+      b.send('request-resync'); c.send('request-resync');
+      await vi.waitFor(()=>expect(second).toContainEqual({type:'private-cards',data:['01-O']}));
+      await vi.waitFor(()=>expect(thirdInbox).toContainEqual({type:'private-cards',data:[]}));
+      b.send('discard',{...cmd,actorId:ids[0]});
+      await vi.waitFor(()=>expect(second).toContainEqual({type:'discard-result',data:{accepted:false}}));
+      const closing=room.clients.find(x=>x.sessionId===c.sessionId)!;
+      const socket=vi.spyOn(closing.ref,'readyState','get').mockReturnValue(2);
+      first.length=0;
+      a.send('discard',cmd);
+      await vi.waitFor(()=>expect(first).toContainEqual({type:'discard-result',data:{accepted:false}}));
+      expect(committed).toBe(false);
+      socket.mockRestore();
+      a.send('discard',cmd);
+      await vi.waitFor(()=>expect(committed).toBe(true));
+      await a.leave(); lost.resolve();
+      const again=await join(0), retry=inbox(again);
+      expect(again.sessionId).not.toBe(a.sessionId);
+      again.send('request-resync');
+      await vi.waitFor(()=>expect(retry).toContainEqual({type:'private-cards',data:['04-C','05-E','06-O']}));
+      await c.leave();
+      again.send('discard',cmd);
+      await vi.waitFor(()=>expect(retry).toContainEqual({type:'discard-result',data:{accepted:true,operationId}}));
+      expect(writes).toBe(1);
+      for (const m of [...second,...thirdInbox]) expect(JSON.stringify(m)).not.toMatch(/04-C|05-E|06-O|02-C/);
+      // Esperar también la sincronización automática posterior al acuse.
+      await vi.waitFor(()=>expect(retry.filter(m=>m.type==='private-cards').length).toBeGreaterThanOrEqual(2));
+      delayRead=true; again.send('request-resync'); await readStarted.promise;
+      live=false; retry.length=0; again.send('request-resync');
+      await vi.waitFor(()=>expect(retry).toContainEqual({type:'recovery-unavailable',data:{}}));
+      deliver.resolve();
+      again.send('request-resync');
+      await vi.waitFor(()=>expect(retry.filter(m=>m.type==='recovery-unavailable')).toHaveLength(2));
+      expect(retry.some(m=>m.type==='private-cards')).toBe(false);
+    } finally {
+      deliver.resolve(); lost.resolve(); service.stop(); await server.cleanup(); await server.shutdown(); auth.mockRestore(); access.mockRestore();
+    }
+  });
 
   it('carga el descarte con la identidad del proceso y la versión origen', async () => {
     const service = new CrashRecoveryService();

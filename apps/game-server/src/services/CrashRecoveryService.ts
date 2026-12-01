@@ -1,7 +1,7 @@
 import { matchMaker } from "colyseus";
 import { createHash, randomUUID } from "node:crypto";
 import { AlertService } from "./AlertService";
-import type { LoadedSuccessorDiscard, PreparedRecoverySuccessor, RecoverySuccessorInput, SuccessorCheck } from "./RecoverySuccessor";
+import type { LoadedSuccessorDiscard, PreparedRecoverySuccessor, RecoveredDiscardCommand, RecoverySuccessorInput, SuccessorCheck } from "./RecoverySuccessor";
 import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "./RecoveryPolicy";
 import { IncompleteRecoveryBatch, bindLeaseRenewal, bindRecoveryExpiration, bindReplacementLifecycle, continueIncident, coordinateDeadline, coordinateExpiration, coordinateGuardedExpiration, coordinateLeaseAttempt, createDeferredReviewCleanup, discardTrackedReplacement, runReplacementLifecycle, type ReplacementQuarantine } from "./RecoveryCoordination";
 import {
@@ -19,6 +19,7 @@ import {
 } from "./SupabaseService";
 
 export interface CrashRecoveryDependencies {
+  applyRecoveredDiscard?: (cmd: RecoveredDiscardCommand) => Promise<boolean>;
   materializeSuccessorDiscards?: () => Promise<number>;
   loadSuccessorDiscard?: (input: RecoverySuccessorInput) => Promise<LoadedSuccessorDiscard | null>;
   claimRecoverySuccessor?: (input: RecoverySuccessorInput) => Promise<PreparedRecoverySuccessor | null>;
@@ -100,6 +101,7 @@ function checkpointPhase(checkpoint: PendingRecoveryCheckpoint): string | undefi
 }
 
 const defaultDependencies: CrashRecoveryDependencies = {
+  applyRecoveredDiscard: cmd => SupabaseService.applyRecoveredDiscard(cmd),
   materializeSuccessorDiscards: () => SupabaseService.materializeSuccessorDiscards(),
   loadSuccessorDiscard: input => SupabaseService.loadSuccessorDiscard(input),
   claimRecoverySuccessor: input => SupabaseService.claimRecoverySuccessor(input),
@@ -188,6 +190,13 @@ export class CrashRecoveryService {
     const discard = await this.dependencies.loadSuccessorDiscard({ ...request, ownerId: this.recoveryOwnerId });
     if (this.stopped) throw new Error('Carga del descarte no disponible');
     return discard;
+  }
+
+  async applyRecoveredDiscard(cmd: Omit<RecoveredDiscardCommand,'ownerId'>): Promise<boolean> {
+    if (this.stopped || !this.dependencies.applyRecoveredDiscard) throw new Error('Descarte no disponible');
+    const accepted = await this.dependencies.applyRecoveredDiscard({...cmd, ownerId:this.recoveryOwnerId});
+    if (this.stopped) throw new Error('No se confirmó el descarte');
+    return accepted;
   }
 
   async start(): Promise<Record<string, string>> {

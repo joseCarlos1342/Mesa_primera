@@ -23,7 +23,16 @@ export interface LoadedSuccessorDiscard extends RecoverySuccessorInput {
   fence: number;
   baseStateHash: string;
   operationId: string;
+  discardOperationId?: string;
   privateState: RecoverySnapshotV1;
+}
+
+export interface RecoveredDiscardCommand extends Omit<RecoverySuccessorInput, 'checkpointVersion'> {
+  baseVersion: number;
+  actorId: string;
+  operationId: string;
+  cards: string[];
+  connected: string[];
 }
 
 export type SuccessorCheck = Pick<PreparedRecoverySuccessor, 'gameId'|'roomId'|'ownerId'|'fence'|'checkpointVersion'|'stateHash'> &
@@ -62,21 +71,43 @@ function isSuccessorSnapshot(state: unknown, gameId: string): state is RecoveryS
     && hasUsableSeatData(state) && state.seatOrder.includes(state.gameState.turnPlayerId);
 }
 
+function hasCompletedFirstDiscard(state: RecoverySnapshotV1): boolean {
+  const {seatOrder, players, deck, gameState} = state;
+  const start = seatOrder.indexOf(gameState.activeManoId);
+  const mano = players.find(p => p.sessionId === gameState.activeManoId);
+  if (!mano || mano.publicState.hasActed !== true || mano.publicState.isFolded !== false || mano.publicState.isWaiting !== false) return false;
+  const pending = mano.serverState.pendingDiscardCards;
+  if (pending.length + mano.publicState.cardCount !== 4 || new Set(pending).size !== pending.length ||
+      !pending.every((card,i) => isId(card) && deck[deck.length-pending.length+i] === card &&
+        !mano.serverState.cards.split(',').includes(card))) return false;
+  const next = [...seatOrder.slice(start+1), ...seatOrder.slice(0,start)].find(id => {
+    const seat = players.find(p => p.sessionId === id)?.publicState;
+    return seat?.isFolded === false && seat.isWaiting === false && seat.hasActed === false;
+  });
+  return next === gameState.turnPlayerId;
+}
+
 export function readDiscardReceipt(input: RecoverySuccessorInput, data: unknown): LoadedSuccessorDiscard | null {
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     const row = data as Record<string, unknown>;
     const fields = Object.keys(row).length;
     if (row.loaded === false && fields === 1) return null;
     const state = row.private_state;
-    if (row.loaded === true && fields === 9
+    if (row.loaded === true
       && row.game_id === input.gameId && row.owner_id === input.ownerId && row.room_id === input.roomId
       && isPositiveInteger(row.fence) && row.fence > input.sourceFence
-      && isPositiveInteger(row.checkpoint_version) && row.checkpoint_version === input.checkpointVersion + 1
+      && isPositiveInteger(row.checkpoint_version)
       && typeof row.base_state_hash === 'string' && /^[0-9a-f]{64}$/.test(row.base_state_hash)
       && isUuid(row.operation_id) && isSuccessorSnapshot(state, input.gameId)
-      && state.gameState.phase === 'DESCARTE' && state.gameState.turnPlayerId === state.gameState.activeManoId) {
-      return { ...input, checkpointVersion: row.checkpoint_version, fence: row.fence,
+      && state.gameState.phase === 'DESCARTE') {
+      const receipt = { ...input, checkpointVersion: row.checkpoint_version, fence: row.fence,
         operationId: row.operation_id, baseStateHash: row.base_state_hash, privateState: state };
+      if (fields === 9 && row.checkpoint_version === input.checkpointVersion + 1 &&
+          state.gameState.turnPlayerId === state.gameState.activeManoId) return receipt;
+      if (fields === 10 && row.checkpoint_version === input.checkpointVersion + 2 &&
+          isUuid(row.discard_operation_id) && hasCompletedFirstDiscard(state)) {
+        return {...receipt, discardOperationId:row.discard_operation_id};
+      }
     }
   }
   throw new Error('Recibo de descarte inválido');
