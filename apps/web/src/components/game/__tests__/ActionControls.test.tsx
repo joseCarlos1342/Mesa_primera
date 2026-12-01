@@ -449,5 +449,25 @@ describe('ActionControls', () => {
 
       expect(mockRoom.send).toHaveBeenCalledWith('juego-validation-response', { action: 'claim-juego' });
     });
+
+    it('pasar no envía importe e igualar envía el pique mínimo; ambos cierran el aviso', () => {
+      const onResolved = jest.fn();
+      render(
+        <ActionControls
+          room={mockRoom}
+          phase="JUEGO_VALIDACION"
+          isMyTurn={true}
+          juegoValidation={{ hasJuego: false, handType: '', minPique: 500000 }}
+          onJuegoValidationResolved={onResolved}
+        />
+      );
+      expect(screen.getByText(/No tienes combinación/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /llevo juego/i })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /pasar/i }));
+      expect(mockRoom.send).toHaveBeenCalledWith('juego-validation-response', { action: 'pass' });
+      fireEvent.click(screen.getByRole('button', { name: /igualar/i }));
+      expect(mockRoom.send).toHaveBeenCalledWith('juego-validation-response', { action: 'call', amount: 500000 });
+      expect(onResolved).toHaveBeenCalledTimes(2);
+    });
   });
 });
