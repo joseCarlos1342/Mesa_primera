@@ -5,7 +5,7 @@
 | Area | Herramienta | Uso |
 |---|---|---|
 | Web | Jest 30 + Testing Library | componentes, hooks y server actions de `apps/web` |
-| Game Server | Vitest 4 | `MesaRoom`, servicios, comandos y fases |
+| Game Server | Vitest 5 | `MesaRoom`, servicios, comandos y fases |
 | E2E | Playwright | flujos integrados sobre servicios levantados |
 | DB / SQL | Supabase CLI | migraciones, RLS y pruebas locales de base de datos |
 

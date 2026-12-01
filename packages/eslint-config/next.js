@@ -24,6 +24,11 @@ export const nextJsConfig = [
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "public/maplibre/**",
+    "public/sw.js",
+    "public/workbox-*.js",
+    "public/worker-*.js",
+    "tutorial-videos/**",
   ]),
   {
     ...pluginReact.configs.flat.recommended,
@@ -49,7 +54,8 @@ export const nextJsConfig = [
     },
     settings: { react: { version: "detect" } },
     rules: {
-      ...pluginReactHooks.configs.recommended.rules,
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
       // React scope no longer necessary with new JSX transform.
       "react/react-in-jsx-scope": "off",
     },

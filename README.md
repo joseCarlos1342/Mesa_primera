@@ -91,7 +91,7 @@ The platform serves two distinct user groups through a **Dual-UI** architecture:
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
 | Frontend | Next.js 16, React 19, Tailwind V4 | SSR, PWA, Dual-UI |
-| Game Engine | Colyseus 0.17 | Authoritative multiplayer rooms |
+| Game Engine | Colyseus 0.18 | Authoritative multiplayer rooms |
 | Database | Supabase (PostgreSQL) | RLS, Auth (OTP + WebAuthn), Ledger |
 | Cache | Redis 7 | Session persistence, reconnection snapshots |
 | Voice | LiveKit | Real-time WebRTC audio |
@@ -210,7 +210,7 @@ pnpm --filter web test
 # Coverage — Web
 pnpm --filter web test:coverage
 
-# Unit tests — Game Server (Vitest 4)
+# Unit tests — Game Server (Vitest 5)
 pnpm --filter game-server test
 
 # Coverage — Game Server

@@ -57,7 +57,7 @@ export default defineServer({
 
             res.status(draining ? 503 : 200).json({
                 status: draining ? "draining" : "ok",
-                version: "0.17.8",
+                version: "0.18.9",
                 timestamp: new Date().toISOString(),
                 draining,
                 activeRooms,
