@@ -279,6 +279,11 @@ de todos únicamente a participantes autenticados de partidas `finished`. Los
 fotogramas almacenados se consultan con `service_role` solo después de esa
 comprobación; no se amplía el acceso a partidas activas ni a terceros.
 
+La RPC `list_admin_recovery_refunds` exige además una sesión de administrador
+con AAL2 dentro de la base de datos, incluso en llamadas directas. Solo devuelve
+refunds de partidas `finished` con incidente terminal; no expone `operation_id`,
+checkpoints ni metadata privada. Los accesos sin autorización devuelven cero filas.
+
 ### Investigaciones internas y evidencia
 
 `/admin/disputes` conserva la URL legacy, pero gestiona investigaciones internas de fraude, colusión, abuso de bonos, conducta e integridad del juego; los reclamos de jugadores se atienden por separado en `/admin/consultas`.
