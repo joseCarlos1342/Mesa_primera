@@ -44,6 +44,50 @@ el resultado. Los dumps contienen datos personales: guardarlos fuera del
 repositorio con permisos `600` y nunca commitearlos. El ensayo no reemplaza
 restaurar un backup real con Vault y roles gestionados.
 
+## E2E de recuperación tras una caída
+
+Prueba local, sin red, de la recuperación de una mano con dinero real con
+PostgreSQL real, el motor Colyseus real y tres clientes WebSocket:
+
+```bash
+python3 supabase/rehearsal/recovery_e2e.py --schema /ruta/schema.sql [--after 20261107180947]
+```
+
+Usa el mismo dump de esquema que `rehearse.py` (fuera del repositorio) y aplica
+encima las migraciones posteriores a `--after`. Hace falta el dump porque el
+historial de migraciones no se reproduce desde una base vacía: por ejemplo,
+`20260330000001_replay_mesa_grouping.sql` falla con `subquery uses ungrouped
+column`, otras usan columnas que solo existen en el remoto
+(`wallets.balance_cents`) y `20260410033335_fix_ledger_ordering_and_reconcile.sql`
+falla con un ledger vacío (`setval` a 0).
+
+El script arranca PostgreSQL por socket privado y ejecuta
+`apps/game-server/src/rooms/__tests__/recovery-e2e.pg.test.ts` con
+`RECOVERY_E2E=1`. Sin esa variable la prueba se omite, así que
+`vitest run` y la cobertura normales no necesitan PostgreSQL.
+
+Escenario: depósitos, apuestas y liquidación de pique en el ledger mediante sus
+RPC reales; checkpoint 7; caída del proceso original; incidente y claim con las
+RPC reales; reingreso de los tres jugadores a la `MesaRoom` recuperada con token
+verificado y `userId` del roster (se rechazan un token ajeno y un admin); paso
+durable (turno 9); caída de esa sala; elección de sucesor; arranque que
+materializa la captura 10; primer descarte en `RecoveredDiscardRoom` con el
+acuse perdido tras el COMMIT, caída del proceso y reintento con la misma
+operación. Las capturas 10 y 11 se comparan con lo que produce `MesaRoom`
+(oráculo). Al final, ledger, wallets y deudas de pique son idénticos a los de
+antes de la caída, un admin autenticado no ve el estado privado y el arranque de
+producción sobre una copia de la base abre el incidente y lo deja en
+`manual_review`, porque `financialStateAllowsRecovery()` sigue deshabilitado.
+
+Sustituido: el `fetch` de supabase-js (cada RPC y ruta REST se traduce a psql
+sobre la misma base; una ruta no prevista hace fallar la prueba), Supabase Auth
+(tokens opacos emitidos por la prueba) y Redis. No cubre: una mano jugada en vivo
+hasta el checkpoint (el estado de partida es sintético, las apuestas sí van al
+ledger), un `SIGKILL` real (la caída es el cierre del servidor Colyseus dentro
+del mismo proceso Node), el paso del gate financiero (la sala recuperada se crea
+con las mismas RPC que el ciclo de reemplazo, sin ese gate) ni PostgREST o
+GoTrue reales.
+
 ## Ubicacion de Tests
 
 - Web: junto al codigo o en `src/__tests__/` segun el modulo.
