@@ -164,6 +164,16 @@ describe('SpectatePage', () => {
     expect(send).toHaveBeenCalledWith('admin:mute', { playerId: 'player-1', reason: 'Moderación de voz' })
 
     fireEvent.click(screen.getAllByRole('button', { name: /kick/i })[0])
+    expect(window.confirm).toHaveBeenCalledWith('¿Retirar a este jugador? La mano en curso se cancelará y se devolverán los aportes.')
+    expect(send).toHaveBeenCalledWith('admin:kick', { playerId: 'player-1' })
+  })
+
+  it('en el lobby pide confirmar el retiro sin mencionar la mano', async () => {
+    render(<SpectatePage />)
+    await waitFor(() => expect(stateHandler).toBeDefined())
+    emitState({ phase: 'LOBBY' })
+
+    fireEvent.click(screen.getAllByRole('button', { name: /kick/i })[0])
     expect(window.confirm).toHaveBeenCalledWith('¿Retirar a este jugador de la mesa?')
     expect(send).toHaveBeenCalledWith('admin:kick', { playerId: 'player-1' })
   })
@@ -227,6 +237,7 @@ describe('SpectatePage', () => {
     act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'active_hand_requires_manual_review' }) })
 
     expect(await screen.findByText(/El jugador no fue retirado/)).toBeInTheDocument()
+    expect(screen.getByText(/bloqueada para revisión manual/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /cerrar aviso/i }))
     expect(screen.queryByText(/no fue retirado/)).not.toBeInTheDocument()
   })

@@ -36,6 +36,7 @@ SUITE = [
     ('20261124000000_apply_recovered_discard.test.sql', 'nextturn_test'),
     ('20261122000000_fence_game_ledger.test.sql', 'ledger_fence_test'),
     ('20261201000000_restore_admin_aggregate_rpcs.test.sql', 'admin_rpcs_test'),
+    ('20261201010000_cancel_active_hand.test.sql', 'hand_cancel_test'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;

@@ -111,7 +111,11 @@ export default function SpectatePage() {
 
   function handleKick(playerId: string) {
     if (!room) return;
-    if (confirm('¿Retirar a este jugador de la mesa?')) {
+    const activeHand = gameState.phase !== 'LOBBY';
+    const question = activeHand
+      ? '¿Retirar a este jugador? La mano en curso se cancelará y se devolverán los aportes.'
+      : '¿Retirar a este jugador de la mesa?';
+    if (confirm(question)) {
       room.send('admin:kick', { playerId });
     }
   }
@@ -200,7 +204,7 @@ export default function SpectatePage() {
         <div role="alert" className="flex items-start gap-3 rounded-xl border border-adm-warning/30 bg-adm-warning/10 px-4 py-3">
           <AlertTriangle className="size-5 shrink-0 text-adm-warning" />
           <p className="flex-1 text-sm text-adm-fg">
-            <strong className="font-medium">El jugador no fue retirado.</strong> La mano continúa activa: el servidor no retira jugadores hasta que la mesa vuelva al lobby.
+            <strong className="font-medium">El jugador no fue retirado.</strong> No se confirmó la cancelación de la mano y la mesa quedó bloqueada para revisión manual.
           </p>
           <button
             type="button"
@@ -214,7 +218,7 @@ export default function SpectatePage() {
       )}
 
       <p id="sanction-disabled-note" className="text-sm text-adm-fg-muted">
-        Las sanciones desde esta sala están deshabilitadas mientras no exista una cancelación segura de la mano. Aplícalas desde <Link href="/admin/users" className="font-medium text-adm-accent hover:underline">Usuarios</Link>.
+        Las sanciones desde esta sala están deshabilitadas. Aplícalas desde <Link href="/admin/users" className="font-medium text-adm-accent hover:underline">Usuarios</Link>.
       </p>
 
       {/* Players Grid */}

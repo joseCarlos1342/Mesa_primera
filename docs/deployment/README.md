@@ -105,7 +105,7 @@ Notas:
 - [ ] **E2E con tres clientes:** completar una mano con desconexión y reconexión en staging, conservando trazas y conciliación.
 - [ ] **Recovery:** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada). Falta el reparto de reemplazos en la vía recuperada y un E2E continuo desde la caída hasta nuevos pagos.
 - [ ] **Transferencias P2P:** siguen deshabilitadas.
-- [ ] **E-010:** la expulsión en mano activa no cancela la mano (ver `docs/game/GAME_SCENARIOS.md`).
+- [ ] **E-010:** la cancelación de mano por expulsión (`20261201010000`) solo devuelve aportes si no se pagó ningún pozo; si no, remite a revisión manual. Probar con servicios reales.
 
 ## Build y Deploy
 

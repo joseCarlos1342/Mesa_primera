@@ -1178,6 +1178,52 @@ export class SupabaseService {
    * Refunds a player's unsettled bets when a room closes mid-game.
    * Records a 'refund' credit in the immutable ledger.
    */
+  /**
+   * E-010: cancela la mano y devuelve los aportes netos desde el ledger, en una
+   * transacción. Cualquier respuesta no reconocida o perdida es `uncertain`:
+   * el llamador debe reintentar con la misma operación, nunca asumir rechazo.
+   */
+  static async cancelActiveHand(input: { gameId: string; operationId: string; offenderUserId: string | null; reason: string }): Promise<
+    | { status: 'cancelled'; refunds: Array<{ userId: string; amountCents: number }>; balances: Array<{ userId: string; balanceCents: number; sequence: number }> }
+    | { status: 'manual_review' | 'rejected'; reason: string }
+    | { status: 'uncertain' }
+  > {
+    const safe = (n: unknown, min: number) => Number.isSafeInteger(n) && (n as number) >= min;
+    try {
+      const { data, error } = await supabase.rpc('cancel_active_hand', {
+        p_game_id: input.gameId,
+        p_operation_id: input.operationId,
+        p_offender_id: input.offenderUserId,
+        p_reason: input.reason,
+      });
+      if (error === null && data && typeof data === 'object') {
+        if ((data.status === 'manual_review' || data.status === 'rejected') && typeof data.reason === 'string') {
+          return { status: data.status, reason: data.reason };
+        }
+        // Un reintento idempotente devuelve la operación original.
+        if (data.status === 'cancelled' && (data.operation_id === input.operationId || data.idempotent === true)
+            && Array.isArray(data.refunds) && Array.isArray(data.balances)) {
+          const refunds = data.refunds.map((r: { user_id?: unknown; amount_cents?: unknown }) => ({ userId: r?.user_id, amountCents: r?.amount_cents }));
+          const balances = data.balances.map((b: { user_id?: unknown; balance_cents?: unknown; sequence?: unknown }) =>
+            ({ userId: b?.user_id, balanceCents: b?.balance_cents, sequence: b?.sequence }));
+          if (refunds.every((r: { userId: unknown; amountCents: unknown }) => typeof r.userId === 'string' && safe(r.amountCents, 1))
+              && balances.every((b: { userId: unknown; balanceCents: unknown; sequence: unknown }) =>
+                typeof b.userId === 'string' && safe(b.balanceCents, 0) && safe(b.sequence, 1))) {
+            return {
+              status: 'cancelled',
+              refunds: refunds as Array<{ userId: string; amountCents: number }>,
+              balances: balances as Array<{ userId: string; balanceCents: number; sequence: number }>,
+            };
+          }
+        }
+      }
+      console.error('[SupabaseService] Cancelación de mano sin confirmación reconocible');
+    } catch (e) {
+      console.error('[SupabaseService] Error cancelando la mano:', e);
+    }
+    return { status: 'uncertain' };
+  }
+
   static async refundPlayer(
     userId: string,
     amount: number,

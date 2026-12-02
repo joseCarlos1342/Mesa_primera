@@ -17,7 +17,7 @@ import { handleToggleReady, handleAbandon, handleRequestResync } from "./command
 import { handleDismissShowdown, handleShowMuck, handleDeclararJuego, handleDismissReveal, handleLlevoJuego, handlePasoJuegoResponse, handleJuegoValidationResponse } from "./commands/ShowdownCommand";
 import { handlePlayerAction } from "./commands/PlayerActionCommand";
 import { setupSessionKickListener, handleSessionKick } from "../services/SessionEnforcer";
-import { WALLET_CREDIT_CHANNEL, clearWalletCursor, syncAllSeatedWallets } from "./core/WalletSync";
+import { WALLET_CREDIT_CHANNEL, clearWalletCursor, setWalletCursor, syncAllSeatedWallets } from "./core/WalletSync";
 import {
   checkPendingRecharges, clearWaitingRoomTimers, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote,
   handleSpectatorVote, isWaitingForRecharge, markBrokePlayers, onPlayerChipsChanged, onWaitingRoomPlayerRemoved,
@@ -148,7 +148,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /** Impide continuar la mano hasta que el roster del checkpoint vuelva a la mesa. */
   public recoveryLocked = false;
   /** Bloqueo local, no durable: requiere revisión financiera manual. */
-  public financialReviewLocked = false;
+  private financialLockState = false;
+  /** Cuenta cada bloqueo financiero, venga de donde venga, para no levantar uno ajeno. */
+  private financialLockEpoch = 0;
+  public get financialReviewLocked(): boolean { return this.financialLockState; }
+  public set financialReviewLocked(value: boolean) {
+    if (value) this.financialLockEpoch += 1;
+    this.financialLockState = value;
+  }
   private recoveryCheckpointQueue: Promise<boolean> = Promise.resolve(false);
   /** Snapshots normalizados por evento para reconstruir visualmente la partida (Replay v2). */
   public snapshotBuilder = new SnapshotBuilder();
@@ -166,6 +173,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public clientMap = new Map<string, Client>();
   /** Cola única de acciones async para evitar carreras dentro de una sala. */
   public actionQueue: Promise<void> = Promise.resolve();
+  /** Escrituras de apuesta fuera de la cola de acciones (validación de juego). */
+  public ledgerWritesInFlight = 0;
+  /** E-010: operación de cancelación pendiente; se reutiliza al reintentar. */
+  private pendingHandCancellation: { gameId: string; operationId: string } | null = null;
+  private handCancellationInFlight: Promise<boolean> | null = null;
   /** Espectadores admin (no reciben cartas, solo observan estado público). */
   public spectators = new Map<string, Client>();
   /** Identidad Supabase de cada espectador admin activo, indexada por sesión. */
@@ -425,9 +437,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       await handleSanctionKick(this, client, message);
     });
 
-    this.onMessage("admin:kick", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
-      handleAdminKick(this, client, message);
+    this.onMessage("admin:kick", async (client, message) => {
+      // Con una cancelación incierta pendiente se permite reintentarla.
+      if (this.recoveryLocked || (this.financialReviewLocked && !this.hasPendingHandCancellation())) return;
+      await handleAdminKick(this, client, message);
     });
 
     this.onMessage("admin:mute", async (client, message) => {
@@ -440,9 +453,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       await handleAdminUnmute(this, client, message);
     });
 
-    this.onMessage("admin:ban", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
-      handleAdminBan(this, client, message);
+    this.onMessage("admin:ban", async (client, message) => {
+      // Con una cancelación incierta pendiente se permite reintentarla.
+      if (this.recoveryLocked || (this.financialReviewLocked && !this.hasPendingHandCancellation())) return;
+      await handleAdminBan(this, client, message);
     });
 
     // Durante recoveryLocked, solo se permiten estas lecturas: no mutan la mano
@@ -781,7 +795,94 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * Resetea el estado completo de la sala: fase, pot, isFirstGame, etc.
    * Se usa cuando todos los jugadores se desconectan o cuando la sala se vacía.
    */
-  public resetRoomState() {
+  /**
+   * E-010: cancela la mano en curso para retirar a un jugador por moderación.
+   * La base devuelve los aportes netos de cada contribuyente y cierra la
+   * partida en una transacción. Devuelve true si ya se puede retirar al
+   * jugador (lobby o cancelación confirmada). Ante cualquier otra respuesta la
+   * mesa queda bloqueada para revisión y no se toca ninguna ficha.
+   */
+  public hasPendingHandCancellation(): boolean {
+    return this.pendingHandCancellation?.gameId === this.currentGameId && Boolean(this.currentGameId);
+  }
+
+  public cancelActiveHand(offenderSessionId: string, reason: string): Promise<boolean> {
+    // Dos órdenes simultáneas comparten la misma cancelación.
+    if (this.handCancellationInFlight) return this.handCancellationInFlight;
+    const run = this.runHandCancellation(offenderSessionId, reason);
+    this.handCancellationInFlight = run;
+    void run.finally(() => { if (this.handCancellationInFlight === run) this.handCancellationInFlight = null; }).catch(() => undefined);
+    return run;
+  }
+
+  private async runHandCancellation(offenderSessionId: string, reason: string): Promise<boolean> {
+    if (this.state.phase === 'LOBBY') return true;
+    const gameId = this.currentGameId;
+    const offender = this.state.players.get(offenderSessionId);
+    if (!offender || !gameId || this.roomDisposed || this.recoveryLocked || this.restoredGameId === gameId) return false;
+    const retry = this.pendingHandCancellation?.gameId === gameId ? this.pendingHandCancellation : null;
+    if (this.financialReviewLocked && !retry) return false;
+    const pending = retry ?? { gameId, operationId: crypto.randomUUID() };
+    this.pendingHandCancellation = pending;
+    this.lockForFinancialReview('Mano en pausa: moderación en curso.');
+    this.clearShowdownAutoTimer();
+    if (this.juegoValidationTimer) { this.juegoValidationTimer.clear?.(); this.juegoValidationTimer = undefined; }
+    const ownLock = this.financialLockEpoch;
+    const blocked = (message: string) => {
+      this.lockForFinancialReview(message);
+      void AlertService.recoveryManualReview(gameId, this.roomId).catch(() => undefined);
+      return false;
+    };
+
+    // Las apuestas de jugadores pasan por la cola; las de validación, por el
+    // contador; la liquidación del pique, por su propia promesa.
+    await this.actionQueue;
+    if (this.piqueSettlementInFlight) await this.piqueSettlementInFlight;
+    const deadline = Date.now() + 30_000;
+    while (this.ledgerWritesInFlight > 0) {
+      if (Date.now() > deadline) return blocked('Mesa bloqueada: una apuesta no terminó antes de cancelar la mano.');
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    if (this.currentGameId !== gameId || this.roomDisposed) return false;
+    // Otro proceso bloqueó la mesa durante la espera: su revisión manda.
+    if (this.financialLockEpoch !== ownLock) {
+      this.pendingHandCancellation = retry ? pending : null;
+      return false;
+    }
+    if (this.state.phase === 'LOBBY' && !retry) {
+      // La mano terminó mientras esperaba: no hay nada que cancelar.
+      this.pendingHandCancellation = null;
+      this.financialLockState = false;
+      return true;
+    }
+
+    const result = await SupabaseService.cancelActiveHand({
+      gameId, operationId: pending.operationId, offenderUserId: offender.supabaseUserId || null, reason,
+    });
+    if (this.currentGameId !== gameId || this.roomDisposed) return false;
+    if (result.status !== 'cancelled') {
+      return blocked(result.status === 'uncertain'
+        ? 'Mesa bloqueada: no se confirmó la cancelación de la mano.'
+        : 'Mesa bloqueada: la cancelación de la mano requiere revisión manual.');
+    }
+    // Fichas = saldo vigente del ledger. Descarta premios en memoria que la base rechazó.
+    for (const balance of result.balances) {
+      for (const player of this.state.players.values()) {
+        if (player.supabaseUserId === balance.userId) player.chips = balance.balanceCents;
+      }
+      setWalletCursor(this, balance.userId, balance.sequence);
+    }
+    this.pendingHandCancellation = null;
+    if (this.financialLockEpoch !== ownLock) {
+      return blocked('Mesa bloqueada: mano cancelada en la base, pero otro proceso bloqueó la mesa.');
+    }
+    this.financialLockState = false;
+    this.resetRoomState({ refundedByLedger: true });
+    this.state.lastAction = 'Mano cancelada por moderación. Se devolvieron los aportes.';
+    return true;
+  }
+
+  public resetRoomState(options: { refundedByLedger?: boolean } = {}) {
     if (this.financialReviewLocked) return;
     if (this.restoredGameId === this.currentGameId && this.state.phase !== 'LOBBY') {
       this.lockForFinancialReview('Mano recuperada pendiente de revisión antes del cierre.');
@@ -794,7 +895,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.clearShowdownAutoTimer();
 
     // Refundar apuestas pendientes si hay partida en curso
-    if (!this.discardRecoveryReplacementWithoutRefund && this.state.phase !== "LOBBY") {
+    if (!options.refundedByLedger && !this.discardRecoveryReplacementWithoutRefund && this.state.phase !== "LOBBY") {
       const tableName = (this as any).metadata?.tableName || 'Mesa VIP';
       for (const [, player] of this.state.players) {
         const p = player as Player;
@@ -2201,18 +2302,24 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (actualBet <= 0) continue;
 
       if (player.supabaseUserId) {
-        const result = await SupabaseService.recordBet(
-          player.supabaseUserId,
-          actualBet,
-          this.currentGameId,
-          undefined,
-          {
-            roomId: this.roomId,
-            tableName: this.metadata?.tableName,
-            phase: 'JUEGO_VALIDACION',
-            operationId: `validation-call-${this.currentGameId}-${player.id}`,
-          },
-        );
+        this.ledgerWritesInFlight += 1;
+        let result: Awaited<ReturnType<typeof SupabaseService.recordBet>>;
+        try {
+          result = await SupabaseService.recordBet(
+            player.supabaseUserId,
+            actualBet,
+            this.currentGameId,
+            undefined,
+            {
+              roomId: this.roomId,
+              tableName: this.metadata?.tableName,
+              phase: 'JUEGO_VALIDACION',
+              operationId: `validation-call-${this.currentGameId}-${player.id}`,
+            },
+          );
+        } finally {
+          this.ledgerWritesInFlight -= 1;
+        }
         if (!result.success) {
           this.clientMap.get(player.id)?.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
           continue;

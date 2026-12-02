@@ -29,6 +29,7 @@ interface TestRoom {
   clientMap: Map<string, TestClient>;
   mutedPlayerIds: Set<string>;
   removePlayer: ReturnType<typeof vi.fn>;
+  cancelActiveHand: ReturnType<typeof vi.fn>;
   targetClient: TestClient;
 }
 
@@ -63,21 +64,23 @@ function room(overrides: Partial<TestRoom> = {}): TestRoom {
     clientMap: new Map<string, ReturnType<typeof client>>([['p1', targetClient]]),
     mutedPlayerIds: new Set<string>(),
     removePlayer: vi.fn(),
+    // Por defecto la cancelación no se confirma (fail-closed).
+    cancelActiveHand: vi.fn().mockResolvedValue(false),
     targetClient,
     ...overrides,
   };
 }
 
-function kick(r: TestRoom, c: TestClient, message: AdminPayload) {
-  handleAdminKick(r as unknown as AdminRoom, c as unknown as Client, message);
+async function kick(r: TestRoom, c: TestClient, message: AdminPayload) {
+  await handleAdminKick(r as unknown as AdminRoom, c as unknown as Client, message);
 }
 
 async function mute(r: TestRoom, c: TestClient, message: AdminPayload) {
   await handleAdminMute(r as unknown as AdminRoom, c as unknown as Client, message);
 }
 
-function ban(r: TestRoom, c: TestClient, message: AdminPayload) {
-  handleAdminBan(r as unknown as AdminRoom, c as unknown as Client, message);
+async function ban(r: TestRoom, c: TestClient, message: AdminPayload) {
+  await handleAdminBan(r as unknown as AdminRoom, c as unknown as Client, message);
 }
 
 describe('AdminCommand moderation guards', () => {
@@ -87,12 +90,12 @@ describe('AdminCommand moderation guards', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
-  it.each(['kick', 'ban', 'sanción'])('rechaza %s durante una mano sin eliminar aportes ni confirmar expulsión', async (kind) => {
+  it.each(['kick', 'ban', 'sanción'])('rechaza %s durante una mano si la cancelación no se confirma', async (kind) => {
     const r = room();
     r.state.phase = 'APUESTA_4_CARTAS';
     const admin = client('admin-session');
-    if (kind === 'kick') kick(r, admin, { playerId: 'p1' });
-    else if (kind === 'ban') ban(r, admin, { playerId: 'p1' });
+    if (kind === 'kick') await kick(r, admin, { playerId: 'p1' });
+    else if (kind === 'ban') await ban(r, admin, { playerId: 'p1' });
     else {
       vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-1', roomId: 'room-1', userId: 'user-p1' }) as never);
       await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });
@@ -100,7 +103,58 @@ describe('AdminCommand moderation guards', () => {
     }
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).not.toHaveBeenCalled();
+    expect(r.cancelActiveHand).toHaveBeenCalledWith('p1', expect.any(String));
     expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', expect.objectContaining({ reason: 'active_hand_requires_manual_review' }));
+  });
+
+  it.each(['kick', 'ban', 'sanción'])('%s en mano activa cancela la mano y después retira al jugador', async (kind) => {
+    const r = room();
+    r.state.phase = 'APUESTA_4_CARTAS';
+    const order: string[] = [];
+    r.cancelActiveHand.mockImplementation(async () => { order.push('cancel'); return true; });
+    r.removePlayer.mockImplementation(() => { order.push('remove'); });
+    const admin = client('admin-session');
+    if (kind === 'kick') await kick(r, admin, { playerId: 'p1' });
+    else if (kind === 'ban') await ban(r, admin, { playerId: 'p1' });
+    else {
+      vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-1', roomId: 'room-1', userId: 'user-p1' }) as never);
+      await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });
+      expect(admin.send).toHaveBeenCalledWith('admin:sanction-kick-result', expect.objectContaining({ requestId: 'req', kicked: true }));
+    }
+    expect(order).toEqual(['cancel', 'remove']);
+    expect(r.targetClient.leave).toHaveBeenCalledWith(kind === 'ban' ? 4002 : 4403, expect.any(String));
+    expect(admin.send).not.toHaveBeenCalledWith('admin:moderation-blocked', expect.anything());
+  });
+
+  it('no retira si el jugador ya no está tras cancelar la mano', async () => {
+    const r = room();
+    r.state.phase = 'PIQUE';
+    r.cancelActiveHand.mockImplementation(async () => { r.state.players.delete('p1'); return true; });
+    await kick(r, client('admin-session'), { playerId: 'p1' });
+    expect(r.removePlayer).not.toHaveBeenCalled();
+  });
+
+  it('si el infractor se reconecta durante la cancelación, retira la sesión nueva', async () => {
+    const r = room();
+    r.state.phase = 'PIQUE';
+    const fresh = client('p1-new');
+    r.cancelActiveHand.mockImplementation(async () => {
+      const old = r.state.players.get('p1')!;
+      r.state.players.delete('p1');
+      r.state.players.set('p1-new', { ...old, id: 'p1-new' });
+      r.clients = [fresh];
+      return true;
+    });
+    await kick(r, client('admin-session'), { playerId: 'p1' });
+    expect(r.removePlayer).toHaveBeenCalledWith('p1-new');
+    expect(fresh.leave).toHaveBeenCalledWith(4403, expect.any(String));
+  });
+
+  it('en LOBBY no cancela ninguna mano', async () => {
+    const r = room();
+    await kick(r, client('admin-session'), { playerId: 'p1' });
+    expect(r.cancelActiveHand).not.toHaveBeenCalled();
+    expect(r.removePlayer).toHaveBeenCalledWith('p1');
   });
 
   it('emite comprobante opaco solo para espectador autorizado', async () => {
@@ -248,41 +302,41 @@ describe('AdminCommand moderation guards', () => {
     expect(admin.send).not.toHaveBeenCalled();
   });
 
-  it('ignora kick si el cliente no es admin', () => {
+  it('ignora kick si el cliente no es admin', async () => {
     const r = room();
 
-    kick(r, client('player-session'), { playerId: 'p1' });
+    await kick(r, client('player-session'), { playerId: 'p1' });
 
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).not.toHaveBeenCalled();
     expect(r.state.lastAction).toBe('');
   });
 
-  it('kick cierra con el código privado 4403 y elimina al jugador', () => {
+  it('kick cierra con el código privado 4403 y elimina al jugador', async () => {
     const r = room();
 
-    kick(r, client('admin-session'), { playerId: 'p1' });
+    await kick(r, client('admin-session'), { playerId: 'p1' });
 
     expect(r.targetClient.leave).toHaveBeenCalledWith(4403, 'Kicked by admin');
     expect(r.removePlayer).toHaveBeenCalledWith('p1');
   });
 
-  it('ignora kick si falta playerId o el jugador objetivo no existe', () => {
+  it('ignora kick si falta playerId o el jugador objetivo no existe', async () => {
     const r = room();
     const admin = client('admin-session');
 
-    kick(r, admin, {});
-    kick(r, admin, { playerId: 'missing-player' });
+    await kick(r, admin, {});
+    await kick(r, admin, { playerId: 'missing-player' });
 
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).not.toHaveBeenCalled();
     expect(r.state.lastAction).toBe('');
   });
 
-  it('kick elimina al jugador aunque no exista cliente conectado', () => {
+  it('kick elimina al jugador aunque no exista cliente conectado', async () => {
     const r = room({ clients: [] });
 
-    kick(r, client('admin-session'), { playerId: 'p1' });
+    await kick(r, client('admin-session'), { playerId: 'p1' });
 
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).toHaveBeenCalledWith('p1');
@@ -319,22 +373,22 @@ describe('AdminCommand moderation guards', () => {
     expect(r.targetClient.send).not.toHaveBeenCalled();
   });
 
-  it('ignora ban si falta playerId o el jugador objetivo no existe', () => {
+  it('ignora ban si falta playerId o el jugador objetivo no existe', async () => {
     const r = room();
     const admin = client('admin-session');
 
-    ban(r, admin, {});
-    ban(r, admin, { playerId: 'missing-player' });
+    await ban(r, admin, {});
+    await ban(r, admin, { playerId: 'missing-player' });
 
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).not.toHaveBeenCalled();
     expect(r.state.lastAction).toBe('');
   });
 
-  it('ban elimina al jugador aunque no exista cliente conectado', () => {
+  it('ban elimina al jugador aunque no exista cliente conectado', async () => {
     const r = room({ clients: [] });
 
-    ban(r, client('admin-session'), { playerId: 'p1' });
+    await ban(r, client('admin-session'), { playerId: 'p1' });
 
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).toHaveBeenCalledWith('p1');

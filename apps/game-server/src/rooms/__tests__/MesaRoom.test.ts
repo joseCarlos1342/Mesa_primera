@@ -92,6 +92,7 @@ vi.mock('../../services/SupabaseService', () => {
        renewResumedGameLease: vi.fn().mockResolvedValue(true),
        recordRecoveryRosterCheckpoint: vi.fn().mockResolvedValue(true),
        recordRecoveryNextTurn: vi.fn().mockResolvedValue(true),
+       cancelActiveHand: vi.fn().mockResolvedValue({ status: 'uncertain' }),
     }
   };
 });
@@ -16284,6 +16285,209 @@ describe('MesaRoom via Colyseus Testing', () => {
       await expect(colyseus.createRoom<any>('mesa_primera', {
         tableId: 'recovery-animated-phase', recovery: createStableRecoverySnapshot('COMPLETAR'),
       })).rejects.toThrow('Snapshot de recuperación inválido');
+    });
+  });
+
+  describe('E-010 — cancelación de la mano por moderación', () => {
+    const gameId = '44444444-4444-4444-8444-444444444444';
+    async function activeHand(tableId: string) {
+      const ctx = await createMesaTestContext(colyseus, { tableId, playerCount: 3 });
+      ctx.room.state.phase = 'APUESTA_4_CARTAS';
+      ctx.room.state.pot = 300_000;
+      ctx.internalRoom.currentGameId = gameId;
+      ctx.players.forEach((p: any) => { p.totalMainBet = 100_000; });
+      vi.mocked(SupabaseService.cancelActiveHand).mockReset();
+      return ctx;
+    }
+
+    it('devuelve los aportes confirmados, vuelve al lobby y desbloquea la mesa', async () => {
+      const { room, internalRoom, ids, players } = await activeHand('cancel-ok');
+      const chips = players.map((p: any) => p.chips);
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled',
+        refunds: [{ userId: players[0].supabaseUserId, amountCents: 100_000 }, { userId: players[2].supabaseUserId, amountCents: 50_000 }],
+        balances: [{ userId: players[0].supabaseUserId, balanceCents: 7_000_000, sequence: 10 },
+          { userId: players[2].supabaseUserId, balanceCents: 6_000_000, sequence: 11 }] });
+      vi.mocked(SupabaseService.refundPlayer).mockClear();
+
+      await expect(internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa')).resolves.toBe(true);
+
+      expect(SupabaseService.cancelActiveHand).toHaveBeenCalledWith(expect.objectContaining({
+        gameId, offenderUserId: players[1].supabaseUserId, reason: 'Expulsión administrativa',
+        operationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      }));
+      // Las fichas toman el saldo del ledger, no la suma en memoria.
+      expect(players.map((p: any) => p.chips)).toEqual([7_000_000, chips[1], 6_000_000]);
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.pot).toBe(0);
+      expect(internalRoom.financialReviewLocked).toBe(false);
+      expect(room.state.lastAction).toMatch(/Mano cancelada/);
+      // La devolución ya la hizo la base: el reset no reembolsa otra vez.
+      expect(SupabaseService.refundPlayer).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['revisión manual', { status: 'manual_review', reason: 'pot_already_paid' }],
+      ['rechazo', { status: 'rejected', reason: 'game_not_in_progress' }],
+      ['resultado incierto', { status: 'uncertain' }],
+    ])('%s: bloquea la mesa sin tocar fichas ni fase', async (_caso, result) => {
+      const { room, internalRoom, ids, players } = await activeHand(`cancel-${_caso.replace(/ /g, '-')}`);
+      const chips = players.map((p: any) => p.chips);
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce(result as never);
+
+      await expect(internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa')).resolves.toBe(false);
+
+      expect(internalRoom.financialReviewLocked).toBe(true);
+      expect(room.state.phase).toBe('APUESTA_4_CARTAS');
+      expect(room.state.pot).toBe(300_000);
+      expect(players.map((p: any) => p.chips)).toEqual(chips);
+      expect(room.state.turnPlayerId).toBe('');
+    });
+
+    it('reintenta con la misma operación tras un resultado incierto', async () => {
+      const { room, internalRoom, ids } = await activeHand('cancel-retry');
+      const cancel = vi.mocked(SupabaseService.cancelActiveHand);
+      cancel.mockResolvedValueOnce({ status: 'uncertain' }).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
+
+      await expect(internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa')).resolves.toBe(false);
+      expect(internalRoom.hasPendingHandCancellation()).toBe(true);
+      await expect(internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa')).resolves.toBe(true);
+      expect(internalRoom.hasPendingHandCancellation()).toBe(false);
+
+      expect(cancel).toHaveBeenCalledTimes(2);
+      expect(cancel.mock.calls[1][0].operationId).toBe(cancel.mock.calls[0][0].operationId);
+      expect(room.state.phase).toBe('LOBBY');
+    });
+
+    it('espera a que termine la acción en curso antes de pedir la cancelación', async () => {
+      const { internalRoom, ids } = await activeHand('cancel-queue');
+      const inFlight = Promise.withResolvers<void>();
+      internalRoom.actionQueue = inFlight.promise;
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
+
+      const pending = internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(internalRoom.financialReviewLocked).toBe(true);
+      inFlight.resolve();
+      await expect(pending).resolves.toBe(true);
+    });
+
+    it('espera las apuestas de validación pendientes', async () => {
+      const { internalRoom, ids } = await activeHand('cancel-validation');
+      internalRoom.ledgerWritesInFlight = 1;
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
+      const pending = internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      await new Promise(resolve => setTimeout(resolve, 60));
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      internalRoom.ledgerWritesInFlight = 0;
+      await expect(pending).resolves.toBe(true);
+    });
+
+    it('si la mano terminó mientras esperaba, no cancela nada y permite retirar', async () => {
+      const { room, internalRoom, ids } = await activeHand('cancel-ended');
+      const inFlight = Promise.withResolvers<void>();
+      internalRoom.actionQueue = inFlight.promise;
+      const pending = internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      room.state.phase = 'LOBBY';
+      inFlight.resolve();
+      await expect(pending).resolves.toBe(true);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(internalRoom.financialReviewLocked).toBe(false);
+    });
+
+    it.each([
+      ['en LOBBY', (r: any) => { r.state.phase = 'LOBBY'; }, true],
+      ['con recovery bloqueado', (r: any) => { r.recoveryLocked = true; }, false],
+      ['en una mano restaurada', (r: any) => { r.restoredGameId = gameId; }, false],
+      ['con otra revisión financiera', (r: any) => { r.financialReviewLocked = true; }, false],
+      ['sin partida', (r: any) => { r.currentGameId = ''; }, false],
+    ])('%s no llama a la base', async (_caso, setup, expected) => {
+      const { internalRoom, ids } = await activeHand(`cancel-guard-${_caso.replace(/ /g, '-')}`);
+      setup(internalRoom);
+      await expect(internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa')).resolves.toBe(expected);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+    });
+
+    it('dos órdenes simultáneas comparten una sola cancelación', async () => {
+      const { internalRoom, ids, players } = await activeHand('cancel-concurrent');
+      const reply = Promise.withResolvers<any>();
+      vi.mocked(SupabaseService.cancelActiveHand).mockReturnValueOnce(reply.promise);
+      const first = internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      const second = internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      expect(second).toBe(first);
+      reply.resolve({ status: 'cancelled', refunds: [], balances: [{ userId: players[0].supabaseUserId, balanceCents: 1234, sequence: 3 }] });
+      await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+      expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1);
+      expect(players[0].chips).toBe(1234);
+    });
+
+    it('si otro proceso bloquea la mesa durante la espera, no cancela ni desbloquea', async () => {
+      const { room, internalRoom, ids } = await activeHand('cancel-foreign-lock');
+      const inFlight = Promise.withResolvers<void>();
+      internalRoom.actionQueue = inFlight.promise;
+      const pending = internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      internalRoom.financialReviewLocked = true; // p. ej. liquidación del pique incierta
+      inFlight.resolve();
+      await expect(pending).resolves.toBe(false);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(internalRoom.financialReviewLocked).toBe(true);
+      expect(room.state.phase).toBe('APUESTA_4_CARTAS');
+    });
+
+    it('si otro proceso bloquea la mesa durante la RPC, sincroniza fichas pero no reabre la mesa', async () => {
+      const { room, internalRoom, ids, players } = await activeHand('cancel-lock-during-rpc');
+      vi.mocked(SupabaseService.cancelActiveHand).mockImplementationOnce(async () => {
+        internalRoom.financialReviewLocked = true;
+        return { status: 'cancelled', refunds: [], balances: [{ userId: players[0].supabaseUserId, balanceCents: 999, sequence: 4 }] };
+      });
+      await expect(internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa')).resolves.toBe(false);
+      expect(players[0].chips).toBe(999);
+      expect(internalRoom.financialReviewLocked).toBe(true);
+      expect(room.state.phase).toBe('APUESTA_4_CARTAS');
+    });
+
+    it('espera la liquidación del pique en curso', async () => {
+      const { internalRoom, ids } = await activeHand('cancel-pique-inflight');
+      const settle = Promise.withResolvers<void>();
+      internalRoom.piqueSettlementInFlight = settle.promise;
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
+      const pending = internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      internalRoom.piqueSettlementInFlight = undefined;
+      settle.resolve();
+      await expect(pending).resolves.toBe(true);
+    });
+
+    it('detiene el temporizador del showdown al pausar la mano', async () => {
+      const { internalRoom, ids } = await activeHand('cancel-timers');
+      const clearShowdown = vi.spyOn(internalRoom, 'clearShowdownAutoTimer');
+      const validationTimer = { clear: vi.fn() };
+      internalRoom.juegoValidationTimer = validationTimer;
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'manual_review', reason: 'pot_already_paid' });
+      await internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa');
+      expect(clearShowdown).toHaveBeenCalled();
+      expect(validationTimer.clear).toHaveBeenCalled();
+      expect(internalRoom.juegoValidationTimer).toBeUndefined();
+    });
+
+    it('bloquea si una apuesta de validación no termina a tiempo', async () => {
+      const { internalRoom, ids } = await activeHand('cancel-validation-timeout');
+      internalRoom.ledgerWritesInFlight = 1;
+      const realNow = Date.now;
+      let now = realNow();
+      const spy = vi.spyOn(Date, 'now').mockImplementation(() => (now += 10_000));
+      try {
+        await expect(internalRoom.cancelActiveHand(ids[1], 'Expulsión administrativa')).resolves.toBe(false);
+      } finally { spy.mockRestore(); internalRoom.ledgerWritesInFlight = 0; }
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(internalRoom.financialReviewLocked).toBe(true);
+    });
+
+    it('sin el jugador objetivo no cancela', async () => {
+      const { internalRoom } = await activeHand('cancel-missing');
+      await expect(internalRoom.cancelActiveHand('no-existe', 'Expulsión administrativa')).resolves.toBe(false);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
     });
   });
 

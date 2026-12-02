@@ -29,11 +29,21 @@ interface AdminPayload {
   reason?: string;
 }
 
-/** No retirar el roster de una mano que todavía no tiene cancelación financiera segura. */
-function rejectUnsafeActiveHandRemoval(room: MesaRoom, admin: Client): boolean {
-  if (room.state.phase === 'LOBBY') return false;
+/**
+ * E-010: fuera de LOBBY, retirar a un jugador exige cancelar antes la mano y
+ * devolver los aportes. Si la cancelación no se confirma, no se retira a nadie.
+ */
+/** Sesión vigente del mismo jugador: pudo reconectarse durante la cancelación. */
+function currentSessionOf(room: MesaRoom, sessionId: string, userId: string | undefined): string | undefined {
+  if (!userId) return room.state.players.has(sessionId) ? sessionId : undefined;
+  return Array.from(room.state.players.entries()).find(([, p]) => p.supabaseUserId === userId)?.[0];
+}
+
+async function ensureRemovableDuringHand(room: MesaRoom, admin: Client, targetSessionId: string): Promise<boolean> {
+  if (room.state.phase === 'LOBBY') return true;
+  if (await room.cancelActiveHand(targetSessionId, 'Retiro administrativo del jugador')) return true;
   admin.send('admin:moderation-blocked', { reason: 'active_hand_requires_manual_review' });
-  return true;
+  return false;
 }
 
 export async function handleAdminResolvePlayer(room: MesaRoom, client: Client, message: { playerId?: unknown; requestId?: unknown }): Promise<void> {
@@ -83,15 +93,19 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
       for (const [key, value] of confirmations) if (value.expiresAt <= now) confirmations.delete(key);
       const key = `${adminId}:${message.token}`;
       const entry = Array.from(room.state.players.entries()).find(([, player]) => player.supabaseUserId === proof.userId);
-      const target = entry && room.clients.find((c) => c.sessionId === entry[0]);
       if (entry) {
-        if (rejectUnsafeActiveHandRemoval(room, client)) {
+        if (!await ensureRemovableDuringHand(room, client, entry[0])) {
           client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
           return;
         }
-        cancelPendingPlayerReconnection(room, entry[0]);
-        target?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
-        room.removePlayer(entry[0]);
+        const sessionId = currentSessionOf(room, entry[0], proof.userId);
+        if (!sessionId) {
+          client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
+          return;
+        }
+        cancelPendingPlayerReconnection(room, sessionId);
+        room.clients.find((c) => c.sessionId === sessionId)?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
+        room.removePlayer(sessionId);
         kicked = true;
         confirmations.set(key, { userId: proof.userId, expiresAt: now + 30_000 });
       } else {
@@ -109,14 +123,16 @@ interface DeleteRoomPayload {
   adminToken?: string;
 }
 
-export function handleAdminKick(room: MesaRoom, _client: Client, message: AdminPayload): void {
+export async function handleAdminKick(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
   const r: RoomCtx = room;
   if (!r.spectators.has(_client.sessionId)) return;
-  const targetId = message.playerId;
-  if (!targetId) return;
-  const target = r.state.players.get(targetId);
+  const requestedId = message.playerId;
+  if (!requestedId) return;
+  const target = r.state.players.get(requestedId);
   if (!target) return;
-  if (rejectUnsafeActiveHandRemoval(room, _client)) return;
+  if (!await ensureRemovableDuringHand(room, _client, requestedId)) return;
+  const targetId = currentSessionOf(room, requestedId, target.supabaseUserId);
+  if (!targetId) return;
 
   console.log(`[MesaRoom] Admin kick: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue retirado por el admin`;
@@ -211,14 +227,16 @@ export async function handleAdminUnmute(room: MesaRoom, _client: Client, message
   broadcastModerationState(r);
 }
 
-export function handleAdminBan(room: MesaRoom, _client: Client, message: AdminPayload): void {
+export async function handleAdminBan(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
   const r: RoomCtx = room;
   if (!r.spectators.has(_client.sessionId)) return;
-  const targetId = message.playerId;
-  if (!targetId) return;
-  const target = r.state.players.get(targetId);
+  const requestedId = message.playerId;
+  if (!requestedId) return;
+  const target = r.state.players.get(requestedId);
   if (!target) return;
-  if (rejectUnsafeActiveHandRemoval(room, _client)) return;
+  if (!await ensureRemovableDuringHand(room, _client, requestedId)) return;
+  const targetId = currentSessionOf(room, requestedId, target.supabaseUserId);
+  if (!targetId) return;
 
   console.log(`[MesaRoom] Admin ban: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue baneado de la mesa`;

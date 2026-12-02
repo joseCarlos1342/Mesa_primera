@@ -789,3 +789,49 @@ describe('SupabaseService — Extended Coverage', () => {
     });
   });
 });
+
+describe('SupabaseService.cancelActiveHand (E-010)', () => {
+  const gameId = '11111111-1111-4111-8111-111111111111';
+  const operationId = '22222222-2222-4222-8222-222222222222';
+  const userId = '33333333-3333-4333-8333-333333333333';
+  const input = { gameId, operationId, offenderUserId: userId, reason: 'Expulsión administrativa' };
+
+  beforeEach(() => { mockRpc.mockReset(); vi.spyOn(console, 'error').mockImplementation(() => {}); });
+
+  it('envía la operación y devuelve las devoluciones confirmadas', async () => {
+    mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: operationId,
+      refunds: [{ user_id: userId, amount_cents: 70000 }], balances: [{ user_id: userId, balance_cents: 1020000, sequence: 42 }] }, error: null });
+    await expect(SupabaseService.cancelActiveHand(input)).resolves.toEqual({
+      status: 'cancelled', refunds: [{ userId, amountCents: 70000 }], balances: [{ userId, balanceCents: 1020000, sequence: 42 }],
+    });
+    expect(mockRpc).toHaveBeenCalledWith('cancel_active_hand', {
+      p_game_id: gameId, p_operation_id: operationId, p_offender_id: userId, p_reason: 'Expulsión administrativa',
+    });
+  });
+
+  it('acepta el recibo idempotente de un reintento', async () => {
+    mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: gameId, idempotent: true, refunds: [], balances: [] }, error: null });
+    await expect(SupabaseService.cancelActiveHand(input)).resolves.toEqual({ status: 'cancelled', refunds: [], balances: [] });
+  });
+
+  it.each([
+    ['revisión manual', { status: 'manual_review', reason: 'pot_already_paid' }, 'manual_review'],
+    ['rechazo', { status: 'rejected', reason: 'game_not_in_progress' }, 'rejected'],
+  ])('distingue %s', async (_caso, data, status) => {
+    mockRpc.mockResolvedValue({ data, error: null });
+    await expect(SupabaseService.cancelActiveHand(input)).resolves.toEqual({ status, reason: data.reason });
+  });
+
+  it.each([
+    ['error de red', () => mockRpc.mockRejectedValue(new Error('timeout'))],
+    ['error de la RPC', () => mockRpc.mockResolvedValue({ data: null, error: { message: 'boom' } })],
+    ['operación distinta', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: gameId, refunds: [], balances: [] }, error: null })],
+    ['importe inválido', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: operationId, refunds: [{ user_id: userId, amount_cents: -1 }], balances: [] }, error: null })],
+    ['saldo inválido', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: operationId, refunds: [], balances: [{ user_id: userId, balance_cents: 5, sequence: 0 }] }, error: null })],
+    ['sin saldos', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: operationId, refunds: [] }, error: null })],
+    ['estado desconocido', () => mockRpc.mockResolvedValue({ data: { status: 'ok' }, error: null })],
+  ])('trata como incierto: %s', async (_caso, setup) => {
+    setup();
+    await expect(SupabaseService.cancelActiveHand(input)).resolves.toEqual({ status: 'uncertain' });
+  });
+});

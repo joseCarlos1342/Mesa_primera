@@ -17,7 +17,7 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-007 | APUESTA_4_CARTAS | Animación de recogida de cartas al naipe | ✅ Correcto | 0.7.1 |
 | E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Sin publicar |
 | E-009 | SHOWDOWN | Empate residual → división independiente de cada pozo | ✅ Correcto | 4.0.0 |
-| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | ⚠️ Mitigación parcial; cancelación pendiente | Sin publicar |
+| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución; pozo ya pagado → revisión manual | Sin publicar |
 | E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
 | E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Sin publicar |
 | E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Sin publicar |
@@ -66,15 +66,15 @@ La protección de las cartas descartadas comienza en DESCARTE, antes de formar l
 
 **Regla aprobada**: cancelar la mano, retirar al infractor y devolver los aportes pendientes a sus contribuyentes. Los premios ya pagados son definitivos; la banda no se devuelve. Si un pozo está parcialmente pagado, repartir su remanente bruto proporcionalmente, con centavos sobrantes asignados de forma determinista. Si no es posible reconstruirlo con certeza, bloquear y remitir a revisión manual.
 
-**Estado actual: no implementado**. Como mitigación, `admin:kick`, `admin:ban` y la retirada por mandato de sanción rechazan la eliminación del jugador mientras la fase no sea `LOBBY` y envían `admin:moderation-blocked`. La pantalla de espectador lo muestra («El jugador no fue retirado. La mano continúa activa»). Esto **no bloquea la sala**, no cancela la mano ni devuelve fondos. En `LOBBY` la retirada sigue habilitada.
+**Estado actual: implementado con cierre por revisión manual.** `admin:kick`, `admin:ban` y la retirada por mandato de sanción, fuera de `LOBBY`, llaman a `MesaRoom.cancelActiveHand`. La mesa se congela, espera a que termine la acción en curso y pide a `cancel_active_hand` (`20261201010000`) que, en una transacción: devuelva a cada jugador sus apuestas de la partida menos las devoluciones previas, sin incluir la banda; registre la cancelación en `game_hand_cancellations` (solo inserción, sin lectura para clientes ni admin); cierre la partida; y haga que el guard del ledger rechace cualquier movimiento tardío de esa partida, salvo el cobro posterior de deudas de banda. Las fichas de la mesa toman el saldo vigente del ledger, no una suma en memoria. Solo después se retira al jugador (su sesión vigente, aunque se haya reconectado) y la mesa vuelve al lobby. Un reintento devuelve el mismo recibo sin mover dinero; dos órdenes simultáneas comparten la misma cancelación. Si otro proceso bloquea la mesa mientras tanto, su bloqueo se respeta.
 
-La pantalla de espectador mantiene deshabilitada la sanción y remite a `/admin/users`. La acción genérica `createSanction` sigue disponible allí: **no hay un bloqueo global**. Una sanción aplicada durante una mano no retira al jugador de esa mano.
+**Límite:** si la partida ya tiene algún premio o comisión pagados, la base no puede reconstruir el remanente de cada pozo: no mueve dinero, responde `manual_review` y la mesa queda bloqueada con el jugador dentro. Lo mismo ocurre ante un incidente de recovery, un rechazo o una respuesta incierta; en este último caso el admin puede reintentar con la misma operación. El reparto proporcional de pozos parcialmente pagados sigue pendiente.
+
+La pantalla de espectador mantiene deshabilitada la sanción y remite a `/admin/users`. La acción genérica `createSanction` sigue disponible allí: **no hay un bloqueo global**. Una sanción aplicada desde Usuarios durante una mano no retira al jugador por sí sola.
 
 Cuando el servidor cierra la conexión del jugador con el código 4403 (asiento ya no reconocido: retirada en lobby o reingreso rechazado), la mesa libera la sesión local, no reintenta y muestra «Ya no ocupas un asiento en esta mesa». No atribuye la salida a un administrador, porque el mismo código se usa en otros casos.
 
-No existe cálculo de reparto proporcional de pozos parcialmente pagados en el código integrado.
-
-**Pruebas**: `AdminCommand.test.ts` cubre el rechazo en mano activa; `ConnectionManagerReconnection.test.ts` conserva la cobertura de retirada en lobby; `spectate/[roomId]/__tests__/page.test.tsx` cubre el control deshabilitado y el aviso; `play/[id]/__tests__/page.test.tsx` cubre el cierre 4403. No demuestran la cancelación ni su seguridad financiera.
+**Pruebas**: `20261201010000_cancel_active_hand.test.sql` (devoluciones netas sin banda, saldos del recibo, idempotencia, guard tardío, deuda de banda cobrable después, pozo pagado y neto negativo → revisión sin escrituras; cinco mutaciones detectadas); `MesaRoom.test.ts` (cancelación confirmada, revisión, incierto con reintento, órdenes simultáneas, bloqueo ajeno, espera de la cola, del pique y de apuestas de validación con tope); `AdminCommand.test.ts` cubre cancelar antes de retirar y no retirar si no se confirma; `ConnectionManagerReconnection.test.ts` conserva la cobertura de retirada en lobby; `spectate/[roomId]/__tests__/page.test.tsx` cubre el control deshabilitado y el aviso; `play/[id]/__tests__/page.test.tsx` cubre el cierre 4403. Las pruebas SQL son de una sola sesión: falta probar la cancelación con servicios reales y con apuestas concurrentes desde otra conexión. Un premio de pique ya pagado lleva siempre a revisión manual.
 
 ---
 
