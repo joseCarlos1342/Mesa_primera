@@ -1803,9 +1803,18 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // Revertir la porción no igualada en el ledger
     if (highBetter.supabaseUserId) {
+      const userId = highBetter.supabaseUserId;
+      const gameId = this.currentGameId;
+      // Una referencia por devolución: puede haber varias en la misma partida.
+      const operationId = `uncalled-${gameId}-${userId}-${this.state.phase}-${this.currentTimeline.length}`;
+      const failed = (error: string) => {
+        if (this.currentGameId === gameId) this.lockForFinancialReview('Mesa bloqueada: no se confirmó la devolución de una apuesta no igualada.');
+        void AlertService.refundFailed(userId, uncalled, gameId, error, this.roomId).catch(() => undefined);
+      };
       void Promise.resolve(
-        SupabaseService.refundPlayer(highBetter.supabaseUserId, uncalled, this.currentGameId, { reason: 'Apuesta no igualada' }),
-      ).catch(console.error);
+        SupabaseService.refundPlayer(userId, uncalled, gameId, { roomId: this.roomId, reason: 'Apuesta no igualada', operationId }),
+      ).then(result => { if (result && result.success === false) failed(String(result.error ?? 'rechazo')); })
+        .catch(error => failed(String(error)));
     }
 
     return uncalled;

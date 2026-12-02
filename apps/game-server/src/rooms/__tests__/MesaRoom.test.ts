@@ -3526,6 +3526,39 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(players[0].roundBet).toBe(500_000);
       expect(room.state.pot).toBe(1_000_000);
     });
+
+    async function uncalledContext(tableId: string) {
+      const ctx = await createMesaTestContext(colyseus, { tableId, playerCount: 2 });
+      ctx.players[0].supabaseUserId = 'supa-uncalled';
+      ctx.players[1].isFolded = true;
+      ctx.internalRoom.currentGameId = 'game-uncalled';
+      const bet = (amount: number) => {
+        ctx.players[0].roundBet = amount; ctx.players[0].totalMainBet = amount; ctx.players[0].isFolded = false;
+        ctx.players[1].roundBet = 0; ctx.room.state.pot = amount;
+      };
+      return { ...ctx, bet };
+    }
+
+    it('dos devoluciones de la misma partida usan referencias distintas', async () => {
+      const { internalRoom, bet } = await uncalledContext('uncalled-two-refs');
+      const refund = vi.mocked(SupabaseService.refundPlayer);
+      bet(300_000); internalRoom.refundUncalledBet();
+      internalRoom.currentTimeline.push({ event: 'action' });
+      bet(200_000); internalRoom.refundUncalledBet();
+      const refs = refund.mock.calls.map(call => call[3]?.operationId);
+      expect(refs).toHaveLength(2);
+      expect(refs.every(ref => typeof ref === 'string' && ref.startsWith('uncalled-game-uncalled-'))).toBe(true);
+      expect(new Set(refs).size).toBe(2);
+    });
+
+    it('si el ledger rechaza la devolución, bloquea la mesa y avisa', async () => {
+      const { internalRoom, bet } = await uncalledContext('uncalled-rejected');
+      vi.mocked(SupabaseService.refundPlayer).mockResolvedValueOnce({ success: false, error: 'rechazo' } as never);
+      const alert = vi.spyOn(AlertService, 'refundFailed').mockResolvedValue(undefined as never);
+      bet(300_000); internalRoom.refundUncalledBet();
+      await vi.waitFor(() => expect(internalRoom.financialReviewLocked).toBe(true));
+      expect(alert).toHaveBeenCalledWith('supa-uncalled', 300_000, 'game-uncalled', expect.any(String), expect.any(String));
+    });
   });
 
   // ───────────────────────────────────────────────────────────
