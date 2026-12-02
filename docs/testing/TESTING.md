@@ -21,8 +21,8 @@ pnpm --filter game-server test:coverage
 pnpm exec playwright test
 
 pnpm --filter web lint
-pnpm exec tsc --noEmit -p apps/web/tsconfig.json
-pnpm exec tsc --noEmit -p apps/game-server/tsconfig.json
+pnpm --filter web exec tsc --noEmit -p tsconfig.json
+pnpm --filter game-server exec tsc --noEmit -p tsconfig.json
 ```
 
 ## Ensayo de migraciones

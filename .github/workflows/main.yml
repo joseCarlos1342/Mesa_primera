@@ -38,9 +38,9 @@ jobs:
       - name: Lint web
         run: pnpm --filter web lint
       - name: Typecheck web
-        run: pnpm exec tsc --noEmit -p apps/web/tsconfig.json
+        run: pnpm --filter web exec tsc --noEmit -p tsconfig.json
       - name: Typecheck game-server
-        run: pnpm exec tsc --noEmit -p apps/game-server/tsconfig.json
+        run: pnpm --filter game-server exec tsc --noEmit -p tsconfig.json
       - name: Validate Playwright discovery
         run: pnpm test:e2e --list
       - name: Web coverage gate
