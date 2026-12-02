@@ -15,8 +15,66 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-005 | APUESTA_4_CARTAS | Cruzado — Mano reingresa tras apuesta de otro | ✅ Correcto | 0.7.0 |
 | E-006 | APUESTA_4_CARTAS | Excepción 7 jugadores — cartas de Mano barajadas | ✅ Correcto | 0.7.0 |
 | E-007 | APUESTA_4_CARTAS | Animación de recogida de cartas al naipe | ✅ Correcto | 0.7.1 |
-| E-008 | Recovery | Crash recovery con roster bloqueado, deadline y refund idempotente | ✅ Correcto | 0.7.2 |
+| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Sin publicar |
 | E-009 | SHOWDOWN | Empate residual → división independiente de cada pozo | ✅ Correcto | 4.0.0 |
+| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | ⚠️ Mitigación parcial; cancelación pendiente | Sin publicar |
+| E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
+| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Sin publicar |
+| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Sin publicar |
+
+---
+
+## E-013: Gracia de reconexión durante PIQUE
+
+Un jugador desconectado conserva su lugar y no es convertido en pasador por esa desconexión durante la gracia de 60 segundos. Si es su turno, el temporizador se detiene y se reactiva al reconectar. Si vence la gracia, se retira sin agregarlo como pasador ni cobrarle banda por la desconexión; se continúa desde el siguiente asiento. La reapertura también espera al jugador desconectado que deba decidir.
+
+Tras repartir PIQUE o seleccionar Mano, la transición espera a que vuelvan los participantes desconectados y conserva la protección del roster. Las pruebas focalizadas cubren turno, reconexión, vencimiento, reapertura y transiciones. El bloqueo y la identidad de reparto siguen siendo efímeros. La banda se liquida de forma durable con `settle_pique_restart` (ver E-011).
+
+**Único voy desconectado**: si los demás pasan durante su gracia, se resuelve a su favor sin esperar (`MesaRoom.test.ts`: «resuelve a favor del voy desconectado dentro de su gracia»). Si vence la gracia con pique pendiente y la devolución no puede verificarse, la mesa se bloquea para revisión sin vaciar el pique ni pagar banda («al vencer gracia del único voy con pique pendiente bloquea si no puede verificar refund»). Los aportes y la operación se identifican por ronda (`piqueRoundNo`, `piqueContributions`), así que dos reinicios de la misma partida no comparten clave.
+
+---
+
+## E-012: Reemplazos durante desconexión
+
+Un jugador desconectado que conserva su asiento durante la gracia de reconexión espera su turno sin consumir cartas; si vuelve, recibe sus reemplazos. Si fue retirado, el reparto se detiene para revisión sin extraer su carta. Un callback obsoleto, bloqueado o fuera de fase no reparte ni completa la fase dos veces. El `deviceId` no identifica por sí solo al destinatario anónimo.
+
+**Pruebas**: `ReemplazoDescartePhase.test.ts` cubre espera, reconexión, vencimiento, bloqueos, cambio de fase, finalización única y privacidad. El bloqueo actual vive en memoria; no acredita recuperación durable tras crash. Los demás repartos y la liquidación financiera siguen pendientes.
+
+**Avance adicional local**: COMPLETAR, sorteo de Mano y reparto de PIQUE usan una referencia opaca de participante por reparto, transferida en ghost restore; una nueva incorporación con el mismo `userId` no la hereda. Durante el reparto se preserva el roster ante una retirada que requiere revisión. Estas referencias y el bloqueo no son durables. En la vía de recuperación tras caída no se reparten reemplazos: el primer descarte recuperado solo registra las cartas (E-008).
+
+La protección comienza en STARTING o BARAJANDO y se mantiene hasta la transición posterior al reparto. Los callbacks usan una generación efímera para rechazar timers anteriores incluso si la fase tiene de nuevo el mismo nombre. El ghost restore anónimo por `deviceId` se rechaza; la reconexión nativa con la reserva de Colyseus no usa ese criterio. El timeout de validación bloquea si no puede identificar inequívocamente al roster original. Estas medidas son locales y no resuelven la recuperación durable ni las apuestas en vuelo.
+
+Ante salida voluntaria o vencimiento de gracia de un jugador con reemplazos pendientes, la sala bloquea antes de retirar su estado; no se resetea si el último jugador entra en gracia con reemplazos pendientes. `MesaRoom.test.ts` y `ConnectionManagerReconnection.test.ts` cubren esta preservación y el rechazo del reingreso durante revisión. El intervalo se detiene al observar el bloqueo. La salida de un jugador sin reemplazos pendientes no activa esta guarda.
+
+La protección de las cartas descartadas comienza en DESCARTE, antes de formar la cola de reemplazos. Si un jugador ya recibió todos sus reemplazos, puede salir mientras se reparten los de otro; una vez terminado todo el reparto, la salida vuelve al comportamiento ordinario.
+
+---
+
+## E-011: Banda y rotación del próximo chico
+
+**Regla**: En el próximo chico después de cobrar banda, si el cobrador es el candidato en la rotación ordinaria de Mano, se elige al siguiente asiento. Si no es el candidato, no se conserva ninguna exclusión. La transferencia de Mano activa no está afectada.
+
+**Ejemplo**: con P1 de Mano y P2 cobrador, la rotación elige P3; en rotaciones posteriores P2 vuelve a ser elegible.
+
+**Candidato local:** antes de ordenar la liquidación, la mesa espera la escritura confirmada del checkpoint con la clave de la operación. Si no se confirma, no ordena el pago. Tras el commit, repetir la misma operación devuelve el recibo anterior sin nuevos movimientos. Guardar la intención no demuestra que una sala nueva tenga derecho a continuar la mano: E-008 sigue en revisión manual.
+
+**Pruebas**: `MesaRoom.test.ts` (rotación, checkpoint pendiente o rechazado, reintento incierto); `ConnectionManagerReconnection.test.ts` (remapeo del pasador); prueba SQL de carreras de `settle_pique_restart` (respuesta perdida después del commit).
+
+---
+
+## E-010: Expulsión Administrativa Durante Una Mano
+
+**Regla aprobada**: cancelar la mano, retirar al infractor y devolver los aportes pendientes a sus contribuyentes. Los premios ya pagados son definitivos; la banda no se devuelve. Si un pozo está parcialmente pagado, repartir su remanente bruto proporcionalmente, con centavos sobrantes asignados de forma determinista. Si no es posible reconstruirlo con certeza, bloquear y remitir a revisión manual.
+
+**Estado actual: no implementado**. Como mitigación, `admin:kick`, `admin:ban` y la retirada por mandato de sanción rechazan la eliminación del jugador mientras la fase no sea `LOBBY` y envían `admin:moderation-blocked`. La pantalla de espectador lo muestra («El jugador no fue retirado. La mano continúa activa»). Esto **no bloquea la sala**, no cancela la mano ni devuelve fondos. En `LOBBY` la retirada sigue habilitada.
+
+La pantalla de espectador mantiene deshabilitada la sanción y remite a `/admin/users`. La acción genérica `createSanction` sigue disponible allí: **no hay un bloqueo global**. Una sanción aplicada durante una mano no retira al jugador de esa mano.
+
+Cuando el servidor cierra la conexión del jugador con el código 4403 (asiento ya no reconocido: retirada en lobby o reingreso rechazado), la mesa libera la sesión local, no reintenta y muestra «Ya no ocupas un asiento en esta mesa». No atribuye la salida a un administrador, porque el mismo código se usa en otros casos.
+
+No existe cálculo de reparto proporcional de pozos parcialmente pagados en el código integrado.
+
+**Pruebas**: `AdminCommand.test.ts` cubre el rechazo en mano activa; `ConnectionManagerReconnection.test.ts` conserva la cobertura de retirada en lobby; `spectate/[roomId]/__tests__/page.test.tsx` cubre el control deshabilitado y el aviso; `play/[id]/__tests__/page.test.tsx` cubre el cierre 4403. No demuestran la cancelación ni su seguridad financiera.
 
 ---
 
@@ -252,6 +310,14 @@ En mesa de 3 jugadores:
 ---
 
 ## E-008: Crash Recovery con Roster Bloqueado
+
+**Relevo probado en PostgreSQL (sin Colyseus):** después de confirmar el pago a P2 y perder la respuesta, dos sesiones compiten por el mismo incidente. Si A pierde la concesión y B publica su sala, A no puede renovar ni marcar la mano como reanudada; B sí, sin nuevos asientos de ledger. La migración `20261119000000_recovery_resolution_boolean.sql` hace explícito el rechazo (`updated: false`, no `null`).
+
+**Escrituras tardías:** `20261119010000_fence_legacy_pique_checkpoint.sql` serializa la apertura del incidente con el guardado del checkpoint y con una nueva liquidación de pique. Si el incidente se confirma, las dos rutas antiguas quedan cerradas para esa partida, incluso después de `resumed`; si se revierte, el pago puede seguir. Un recibo ya confirmado sigue siendo consultable por reintento idempotente. `20261122000000_fence_game_ledger.sql` bloquea además los movimientos de ledger de una partida con incidente abierto. Ningún reemplazo está autorizado a mover dinero: `financialStateAllowsRecovery()` sigue cerrada y falta la prueba desde el servicio real.
+
+**Estado actual:** la ruta pública de `CrashRecoveryService` envía el incidente a revisión. El contrato de reanudación descrito a continuación no está habilitado. Para la banda, `MesaRoom` exige que la BD confirme el checkpoint de la operación **antes** de solicitar el pago. `MesaRoom.test.ts` cubre confirmación y rechazo; `20261118000001_pique_restart_settlement_races_standalone.test.sql` comprueba que descartar la respuesta tras un commit visible y reintentar desde la clave persistida no duplica movimientos. No es una prueba de autorización para crear una sala de reemplazo.
+
+**Primer descarte recuperado (privado):** tras la reserva exclusiva del sucesor (`20261122010000`), la confirmación única del paso (`20261123000000`) y la materialización de DESCARTE (`20261123010000`), `apply_recovered_discard` (`20261124000000`) registra el descarte de la Mano en la captura privada: retira las cartas, las agrega al final del mazo en el orden recibido y pasa el turno. No reparte reemplazos ni escribe en el ledger. La primera escritura exige el roster completo con WebSocket abierto; un reintento exacto del mismo actor reconoce el recibo sin mutar. La sala `RecoveredDiscardRoom` no está registrada en el matchmaking, no admite admins y entrega a cada jugador solo su mano. Se probó con PostgreSQL y tres clientes contra `MesaRoom` como oráculo (0, 2 y 4 cartas), con pérdida del acuse y cambio de proceso. No certifica el resto de la mano.
 
 **Fase**: Recovery desde una fase estable (`APUESTA_4_CARTAS`, `PIQUE`, `DESCARTE`, `CANTICOS`, `DECLARAR_JUEGO`, `GUERRA`, `GUERRA_JUEGO` o `PIQUE_REVEAL`)
 **Regla**: Tras un crash, el servidor reconstruye una replacement desde el checkpoint íntegro y solo el roster original puede volver. La mano permanece bloqueada hasta que todos regresen. Si el deadline expira con miembros ausentes, los refunds derivados del ledger se aplican con un `operationId` estable; un segundo crash no puede crear otra replacement ni duplicar créditos.
