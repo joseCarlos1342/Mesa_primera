@@ -9,7 +9,6 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { ManoIcon } from '@/components/game/ManoIcon';
 import { generateSupervisionToken } from '@/app/actions/admin-supervision';
-import { createSanction, type SanctionInput } from '@/app/actions/admin-sanctions';
 
 const VoiceChat = dynamic(
   () => import('@/components/VoiceChat').then(mod => mod.VoiceChat),
@@ -35,19 +34,9 @@ export default function SpectatePage() {
     countdown: -1,
   });
 
-  // Sanction modal state
-  const [sanctionModal, setSanctionModal] = useState<{
-    open: boolean;
-    playerId: string;
-    playerName: string;
-    playerUserId: string;
-  }>({ open: false, playerId: '', playerName: '', playerUserId: '' });
-  const [sanctionType, setSanctionType] = useState<'full_suspension' | 'game_suspension' | 'permanent_ban'>('game_suspension');
-  const [sanctionReason, setSanctionReason] = useState('');
-  const [sanctionDuration, setSanctionDuration] = useState('7');
-  const [sanctionDurationUnit, setSanctionDurationUnit] = useState<'days' | 'months'>('days');
-  const [sanctionSubmitting, setSanctionSubmitting] = useState(false);
-  const [sanctionResult, setSanctionResult] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  // El servidor rechaza retirar jugadores fuera de LOBBY: la mano no tiene
+  // cancelación financiera segura (E-010). La UI no debe sugerir lo contrario.
+  const [moderationBlocked, setModerationBlocked] = useState(false);
 
   const hasJoined = useRef(false);
 
@@ -92,6 +81,9 @@ export default function SpectatePage() {
         joinedRoom.onMessage('admin:moderation-state', (data: { mutedPlayerIds?: string[] }) => {
           setMutedPlayerIds(new Set(data.mutedPlayerIds || []));
         });
+        joinedRoom.onMessage('admin:moderation-blocked', (data: { reason?: string }) => {
+          if (data?.reason === 'active_hand_requires_manual_review') setModerationBlocked(true);
+        });
         joinedRoom.onMessage('admin:unmuted', (data: { playerId: string }) => {
           setMutedPlayerIds((current) => {
             const next = new Set(current);
@@ -127,62 +119,6 @@ export default function SpectatePage() {
   function handleMute(playerId: string) {
     if (!room) return;
     room.send(mutedPlayerIds.has(playerId) ? 'admin:unmute' : 'admin:mute', { playerId, reason: 'Moderación de voz' });
-  }
-
-  function handleBan(playerId: string) {
-    if (!room) return;
-    // Find the player to populate the modal
-    const player = gameState.players.find(p => p.id === playerId);
-    setSanctionModal({
-      open: true,
-      playerId,
-      playerName: player?.nickname || 'Jugador',
-      playerUserId: player?.supabaseUserId || '',
-    });
-    setSanctionResult(null);
-    setSanctionReason('');
-    setSanctionType('game_suspension');
-    setSanctionDuration('7');
-    setSanctionDurationUnit('days');
-  }
-
-  async function handleSanctionSubmit() {
-    setSanctionSubmitting(true);
-    setSanctionResult(null);
-
-    try {
-      // Calculate expiration
-      let expiresAt: string | undefined;
-      if (sanctionType !== 'permanent_ban') {
-        const durationNum = parseInt(sanctionDuration, 10) || 7;
-        const ms = sanctionDurationUnit === 'months'
-          ? durationNum * 30 * 24 * 60 * 60 * 1000
-          : durationNum * 24 * 60 * 60 * 1000;
-        expiresAt = new Date(Date.now() + ms).toISOString();
-      }
-
-      const input: SanctionInput = {
-        userId: sanctionModal.playerUserId,
-        sanctionType,
-        reason: sanctionReason || 'Sin motivo especificado',
-        expiresAt,
-        sourceRoomId: roomId,
-      };
-
-      await createSanction(input);
-
-      // Also kick from the room immediately
-      if (room) {
-        room.send('admin:kick', { playerId: sanctionModal.playerId });
-      }
-
-      setSanctionResult({ type: 'success', msg: 'Sanción aplicada exitosamente' });
-      setTimeout(() => setSanctionModal(prev => ({ ...prev, open: false })), 1500);
-    } catch (e: any) {
-      setSanctionResult({ type: 'error', msg: e.message || 'Error al aplicar sanción' });
-    } finally {
-      setSanctionSubmitting(false);
-    }
   }
 
   if (loading) {
@@ -260,6 +196,27 @@ export default function SpectatePage() {
         </div>
       )}
 
+      {moderationBlocked && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-adm-warning/30 bg-adm-warning/10 px-4 py-3">
+          <AlertTriangle className="size-5 shrink-0 text-adm-warning" />
+          <p className="flex-1 text-sm text-adm-fg">
+            <strong className="font-medium">El jugador no fue retirado.</strong> La mano continúa activa: el servidor no retira jugadores hasta que la mesa vuelva al lobby.
+          </p>
+          <button
+            type="button"
+            onClick={() => setModerationBlocked(false)}
+            aria-label="Cerrar aviso"
+            className="rounded-[6px] p-1 text-adm-fg-muted transition-colors hover:bg-adm-hover hover:text-adm-fg"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+
+      <p id="sanction-disabled-note" className="text-sm text-adm-fg-muted">
+        Las sanciones desde esta sala están deshabilitadas mientras no exista una cancelación segura de la mano. Aplícalas desde <Link href="/admin/users" className="font-medium text-adm-accent hover:underline">Usuarios</Link>.
+      </p>
+
       {/* Players Grid */}
       <div>
         <div className="flex items-center gap-2 mb-4">
@@ -317,9 +274,11 @@ export default function SpectatePage() {
                     Kick
                   </button>
                   <button
-                    onClick={() => handleBan(p.id)}
-                    className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-adm-line-strong bg-adm-surface px-2 text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover hover:text-adm-danger"
-                    title="Aplicar sanción"
+                    type="button"
+                    disabled
+                    aria-describedby="sanction-disabled-note"
+                    className="inline-flex min-h-10 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-[6px] border border-adm-line-strong bg-adm-surface px-2 text-[13px] font-medium text-adm-fg opacity-50"
+                    title="Sanción no disponible desde la sala"
                   >
                     <Shield className="w-3.5 h-3.5" />
                     Sancionar
@@ -330,123 +289,6 @@ export default function SpectatePage() {
           })}
         </div>
       </div>
-
-      {/* Sanction Modal */}
-      {sanctionModal.open && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-6">
-          <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-adm-line-strong bg-adm-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-xl sm:max-w-md sm:rounded-xl sm:pb-5">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-3">
-                <Shield className="size-5 text-adm-danger" />
-                <h3 className="text-base font-semibold text-adm-fg">Aplicar Sanción</h3>
-              </div>
-              <button
-                onClick={() => setSanctionModal(prev => ({ ...prev, open: false }))}
-                className="rounded-[6px] p-2 text-adm-fg-muted transition-colors hover:bg-adm-hover hover:text-adm-fg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-adm-fg-muted text-sm mb-6">
-              Jugador: <span className="font-medium text-adm-fg">{sanctionModal.playerName}</span>
-            </p>
-
-            {/* Sanction Type */}
-            <div className="space-y-3 mb-5">
-              <label className="text-xs font-medium text-adm-fg-muted">Tipo de Sanción</label>
-              <div className="space-y-2">
-                {[
-                  { value: 'game_suspension' as const, label: 'Suspensión de Juego', desc: 'No puede unirse a mesas' },
-                  { value: 'full_suspension' as const, label: 'Suspensión Total', desc: 'No puede iniciar sesión' },
-                  { value: 'permanent_ban' as const, label: 'Veto Permanente', desc: 'Acceso bloqueado indefinidamente' },
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    onClick={() => setSanctionType(opt.value)}
-                    className={`w-full rounded-[6px] border px-3 py-2.5 text-left transition-colors ${
-                      sanctionType === opt.value
-                        ? 'border-adm-accent bg-adm-accent/10 text-adm-fg'
-                        : 'border-adm-line-strong bg-adm-surface text-adm-fg-muted hover:bg-adm-hover'
-                    }`}
-                  >
-                    <p className="text-[13px] font-medium">{opt.label}</p>
-                    <p className="text-xs text-adm-fg-muted">{opt.desc}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Duration (for non-permanent) */}
-            {sanctionType !== 'permanent_ban' && (
-              <div className="flex gap-3 mb-5">
-                <div className="flex-1">
-                  <label className="text-xs font-medium text-adm-fg-muted mb-2 block">Duración</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="365"
-                    value={sanctionDuration}
-                    onChange={(e) => setSanctionDuration(e.target.value)}
-                    className="w-full rounded-[6px] border border-adm-line-strong bg-adm-surface px-3 text-sm text-adm-fg focus-visible:border-adm-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-adm-accent/25 h-10"
-                  />
-                </div>
-                <div className="flex-1">
-                  <label className="text-xs font-medium text-adm-fg-muted mb-2 block">Unidad</label>
-                  <select
-                    value={sanctionDurationUnit}
-                    onChange={(e) => setSanctionDurationUnit(e.target.value as 'days' | 'months')}
-                    className="w-full rounded-[6px] border border-adm-line-strong bg-adm-surface px-3 text-sm text-adm-fg focus-visible:border-adm-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-adm-accent/25 h-10"
-                  >
-                    <option value="days">Días</option>
-                    <option value="months">Meses</option>
-                  </select>
-                </div>
-              </div>
-            )}
-
-            {/* Reason */}
-            <div className="mb-6">
-              <label className="text-xs font-medium text-adm-fg-muted mb-2 block">Motivo</label>
-              <textarea
-                value={sanctionReason}
-                onChange={(e) => setSanctionReason(e.target.value)}
-                placeholder="Describe el motivo de la sanción..."
-                rows={3}
-                className="w-full rounded-[6px] border border-adm-line-strong bg-adm-surface px-3 text-sm text-adm-fg focus-visible:border-adm-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-adm-accent/25 resize-none py-2 placeholder:text-adm-fg-subtle"
-              />
-            </div>
-
-            {/* Result message */}
-            {sanctionResult && (
-              <div className={`mb-4 rounded-[6px] px-3 py-2.5 text-sm font-medium ${
-                sanctionResult.type === 'success'
-                  ? 'border border-adm-success/30 bg-adm-success/10 text-adm-success'
-                  : 'border border-adm-danger/30 bg-adm-danger/10 text-adm-danger'
-              }`}>
-                {sanctionResult.msg}
-              </div>
-            )}
-
-            {/* Actions */}
-            <div className="flex flex-wrap gap-3">
-              <button
-                onClick={() => setSanctionModal(prev => ({ ...prev, open: false }))}
-                className="h-10 flex-1 rounded-[6px] border border-adm-line-strong bg-adm-surface text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleSanctionSubmit}
-                disabled={sanctionSubmitting || !sanctionReason.trim()}
-                className="h-10 flex-1 rounded-[6px] bg-adm-danger text-[13px] font-medium text-white transition-colors hover:bg-adm-danger/90 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {sanctionSubmitting ? 'Aplicando...' : 'Aplicar Sanción'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Admin Voice Chat - 2-way audio with the table */}
       <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-4 z-40 lg:bottom-6 lg:right-6">

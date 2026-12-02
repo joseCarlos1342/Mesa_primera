@@ -32,6 +32,10 @@ import { TableSurface } from '@/components/game/TableSurface'
 import { getPlayRoomShellClassName } from './play-room-shell'
 import { resolveRecoveredRoom, type RecoveredRoom } from '@/app/actions/recovery'
 
+// Cierre WebSocket con el que el servidor libera un asiento que ya no reconoce
+// (ConnectionManager y AdminCommand). No implica por sí solo una expulsión.
+const SEAT_RELEASED_CLOSE_CODE = 4403
+
 function clearSeatSession(roomId: string) {
   for (const key of ['reconnectionToken', 'nickname', 'avatarUrl', 'chips']) {
     sessionStorage.removeItem(`${key}_${roomId}`)
@@ -403,6 +407,15 @@ export default function GameRoomPage() {
         setRoom(joinedRoom)
 
         joinedRoom.onLeave((code) => {
+          // 4403: el servidor ya no reconoce este asiento (expulsión o salida
+          // registrada). Reconectar con el token solo repetiría el rechazo.
+          if (code === SEAT_RELEASED_CLOSE_CODE && !abandonedRef.current) {
+            abandonedRef.current = true;
+            clearSeatSession(roomId);
+            setIsReconnecting(false);
+            setError('Ya no ocupas un asiento en esta mesa. Vuelve a las mesas para elegir otra.');
+            return;
+          }
           // No intentar reconectar si el jugador abandonó intencionalmente
           if (code !== 1000 && !abandonedRef.current) {
             setIsReconnecting(true);

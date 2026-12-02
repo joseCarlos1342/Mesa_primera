@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import SpectatePage from '../page'
 import { client } from '@/lib/colyseus'
 import { generateSupervisionToken } from '@/app/actions/admin-supervision'
-import { createSanction } from '@/app/actions/admin-sanctions'
 
 jest.mock('next/navigation', () => ({
   useParams: jest.fn(() => ({ roomId: 'room-123' })),
@@ -42,11 +41,12 @@ jest.mock('@/app/actions/admin-sanctions', () => ({
 
 const mockJoinById = client.joinById as jest.MockedFunction<typeof client.joinById>
 const mockGenerateSupervisionToken = generateSupervisionToken as jest.MockedFunction<typeof generateSupervisionToken>
-const mockCreateSanction = createSanction as jest.MockedFunction<typeof createSanction>
+const { createSanction: mockCreateSanction } = jest.requireMock('@/app/actions/admin-sanctions') as { createSanction: jest.Mock }
 
 let stateHandler: ((state: any) => void) | undefined
 let errorHandler: ((code: number, message?: string) => void) | undefined
 let leaveHandler: (() => void) | undefined
+const messageHandlers = new Map<string, (data: unknown) => void>()
 const send = jest.fn()
 const leave = jest.fn()
 
@@ -63,7 +63,9 @@ function makeRoom() {
     onLeave: jest.fn((handler) => {
       leaveHandler = handler
     }),
-    onMessage: jest.fn(),
+    onMessage: jest.fn((type: string, handler: (data: unknown) => void) => {
+      messageHandlers.set(type, handler)
+    }),
   }
 }
 
@@ -108,6 +110,7 @@ describe('SpectatePage', () => {
     stateHandler = undefined
     errorHandler = undefined
     leaveHandler = undefined
+    messageHandlers.clear()
     jest.spyOn(window, 'confirm').mockReturnValue(true)
     mockGenerateSupervisionToken.mockResolvedValue({ token: 'supervision-token' })
     mockJoinById.mockResolvedValue(makeRoom() as never)
@@ -196,93 +199,36 @@ describe('SpectatePage', () => {
     expect(screen.queryByText('MANO')).not.toBeInTheDocument()
   })
 
-  it('aplica sancion temporal, expulsa al jugador y cierra el modal', async () => {
-    jest.useFakeTimers()
-    jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-25T12:00:00.000Z').getTime())
+  it('mantiene deshabilitada la sanción desde la sala y explica dónde aplicarla', async () => {
     render(<SpectatePage />)
     await waitFor(() => expect(stateHandler).toBeDefined())
     emitState()
 
-    fireEvent.click(screen.getAllByRole('button', { name: /sancionar/i })[0])
-    expect(screen.getByRole('heading', { name: /aplicar sanción/i })).toBeInTheDocument()
-    fireEvent.change(screen.getByPlaceholderText('Describe el motivo de la sanción...'), { target: { value: 'Colusion en mesa' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar Sanción' }))
-
-    await waitFor(() => expect(mockCreateSanction).toHaveBeenCalledWith(expect.objectContaining({
-      userId: 'user-1',
-      sanctionType: 'game_suspension',
-      reason: 'Colusion en mesa',
-      sourceRoomId: 'room-123',
-      expiresAt: expect.any(String),
-    })))
-    expect(send).toHaveBeenCalledWith('admin:kick', { playerId: 'player-1' })
-    expect(await screen.findByText('Sanción aplicada exitosamente')).toBeInTheDocument()
-
-    act(() => {
-      jest.advanceTimersByTime(1500)
-    })
-    await waitFor(() => expect(screen.queryByRole('heading', { name: /aplicar sanción/i })).not.toBeInTheDocument())
-    jest.useRealTimers()
-  })
-
-  it('aplica sancion con duracion en meses', async () => {
-    jest.useFakeTimers()
-    jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-25T12:00:00.000Z').getTime())
-    render(<SpectatePage />)
-    await waitFor(() => expect(stateHandler).toBeDefined())
-    emitState()
-
-    fireEvent.click(screen.getAllByRole('button', { name: /sancionar/i })[0])
-    fireEvent.click(screen.getByRole('button', { name: /suspensión total/i }))
-    fireEvent.change(screen.getByPlaceholderText('Describe el motivo de la sanción...'), { target: { value: 'Comportamiento abusivo' } })
-    
-    // Change duration to 2 months
-    const durationInput = screen.getByDisplayValue('7')
-    fireEvent.change(durationInput, { target: { value: '2' } })
-    
-    // Change unit to months
-    const unitSelect = screen.getByRole('combobox')
-    fireEvent.change(unitSelect, { target: { value: 'months' } })
-    
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar Sanción' }))
-
-    await waitFor(() => expect(mockCreateSanction).toHaveBeenCalledWith(expect.objectContaining({
-      userId: 'user-1',
-      sanctionType: 'full_suspension',
-      reason: 'Comportamiento abusivo',
-      sourceRoomId: 'room-123',
-      expiresAt: expect.any(String),
-    })))
-    
-    // Verify the expiration date is 60 days from now (2 months * 30 days)
-    const call = mockCreateSanction.mock.calls[0][0]
-    expect(call.expiresAt).toBeDefined()
-    const expiresAt = new Date(call.expiresAt!)
-    const expectedDate = new Date('2026-07-24T12:00:00.000Z') // 60 days from May 25
-    expect(expiresAt.getTime()).toBeCloseTo(expectedDate.getTime(), -3) // within 1 second
-    
-    jest.useRealTimers()
-  })
-
-  it('muestra error de sancion permanente y permite cerrar el modal', async () => {
-    mockCreateSanction.mockRejectedValue(new Error('sin permisos'))
-    render(<SpectatePage />)
-    await waitFor(() => expect(stateHandler).toBeDefined())
-    emitState()
-
-    fireEvent.click(screen.getAllByRole('button', { name: /sancionar/i })[0])
-    fireEvent.click(screen.getByRole('button', { name: /veto permanente/i }))
-    expect(screen.queryByLabelText('Duración')).not.toBeInTheDocument()
-    fireEvent.change(screen.getByPlaceholderText('Describe el motivo de la sanción...'), { target: { value: 'Fraude grave' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Aplicar Sanción' }))
-
-    await waitFor(() => expect(mockCreateSanction).toHaveBeenCalledWith(expect.objectContaining({
-      sanctionType: 'permanent_ban',
-      expiresAt: undefined,
-    })))
-    expect(await screen.findByText('sin permisos')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /cancelar/i }))
+    const buttons = screen.getAllByRole('button', { name: /sancionar/i })
+    expect(buttons).toHaveLength(2)
+    buttons.forEach(button => expect(button).toBeDisabled())
+    fireEvent.click(buttons[0])
     expect(screen.queryByRole('heading', { name: /aplicar sanción/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/Las sanciones desde esta sala están deshabilitadas/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Usuarios' })).toHaveAttribute('href', '/admin/users')
+    expect(mockCreateSanction).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalledWith('admin:kick', expect.anything())
+  })
+
+  it('avisa que el jugador sigue en la mesa si el servidor bloquea la retirada en mano activa', async () => {
+    render(<SpectatePage />)
+    await waitFor(() => expect(stateHandler).toBeDefined())
+    emitState()
+    expect(screen.queryByText(/no fue retirado/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: /kick/i })[0])
+    act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'otro_motivo' }) })
+    expect(screen.queryByText(/no fue retirado/)).not.toBeInTheDocument()
+    act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'active_hand_requires_manual_review' }) })
+
+    expect(await screen.findByText(/El jugador no fue retirado/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /cerrar aviso/i }))
+    expect(screen.queryByText(/no fue retirado/)).not.toBeInTheDocument()
   })
 
   it('muestra errores de conexion y desconexion', async () => {

@@ -914,6 +914,23 @@ describe('GameRoomPage', () => {
     jest.clearAllTimers()
   })
 
+  it('ante cierre 4403 libera el asiento sin recargar ni atribuir la salida a un admin', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    await waitFor(() => expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token'))
+    jest.clearAllTimers()
+
+    act(() => {
+      _leaveHandler?.(4403)
+    })
+
+    expect(await screen.findByText(/Ya no ocupas un asiento en esta mesa/)).toBeInTheDocument()
+    expect(screen.queryByText(/administrador/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('Sincronizando tu mesa...')).not.toBeInTheDocument()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
   it('usa Jugador como fallback cuando una propuesta apunta a un jugador ausente', async () => {
     render(<GameRoomPage />)
     await flushJoinDelay()
