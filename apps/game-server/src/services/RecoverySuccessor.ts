@@ -24,6 +24,8 @@ export interface LoadedSuccessorDiscard extends RecoverySuccessorInput {
   baseStateHash: string;
   operationId: string;
   discardOperationId?: string;
+  /** Último descarte posterior al de la Mano o reparto de reemplazos. */
+  stepOperationId?: string;
   privateState: RecoverySnapshotV1;
 }
 
@@ -34,6 +36,8 @@ export interface RecoveredDiscardCommand extends Omit<RecoverySuccessorInput, 'c
   cards: string[];
   connected: string[];
 }
+
+export type RecoveredReplacementsCommand = Omit<RecoveredDiscardCommand, 'actorId' | 'cards'>;
 
 export type SuccessorCheck = Pick<PreparedRecoverySuccessor, 'gameId'|'roomId'|'ownerId'|'fence'|'checkpointVersion'|'stateHash'> &
   { actorId: string; operationId: string };
@@ -71,6 +75,18 @@ function isSuccessorSnapshot(state: unknown, gameId: string): state is RecoveryS
     && hasUsableSeatData(state) && state.seatOrder.includes(state.gameState.turnPlayerId);
 }
 
+// COMPLETAR_DESCARTE no es una fase de checkpoint recuperable (RecoveryPolicy):
+// solo existe en la captura privada de la mano recuperada. Su estructura se
+// valida como la de DESCARTE; hasRecoveredHandProgress comprueba la fase real.
+function isRecoveredHandSnapshot(state: unknown, gameId: string): state is RecoverySnapshotV1 {
+  if (!state || typeof state !== 'object') return false;
+  const gameState = (state as {gameState?: unknown}).gameState;
+  if (!gameState || typeof gameState !== 'object') return false;
+  const phase = (gameState as {phase?: unknown}).phase;
+  if (phase === 'DESCARTE') return isSuccessorSnapshot(state, gameId);
+  return phase === 'COMPLETAR_DESCARTE' && isSuccessorSnapshot({...state, gameState:{...gameState, phase:'DESCARTE'}}, gameId);
+}
+
 function hasCompletedFirstDiscard(state: RecoverySnapshotV1): boolean {
   const {seatOrder, players, deck, gameState} = state;
   const start = seatOrder.indexOf(gameState.activeManoId);
@@ -87,6 +103,30 @@ function hasCompletedFirstDiscard(state: RecoverySnapshotV1): boolean {
   return next === gameState.turnPlayerId;
 }
 
+// Pasos posteriores al primer descarte: el resto descarta en orden de asiento
+// desde la Mano; en COMPLETAR_DESCARTE quedan reemplazos pendientes o repartidos.
+function hasRecoveredHandProgress(state: RecoverySnapshotV1): boolean {
+  const {seatOrder, players, deck, gameState} = state;
+  const start = seatOrder.indexOf(gameState.activeManoId);
+  if (start < 0) return false;
+  const active = [...seatOrder.slice(start), ...seatOrder.slice(0, start)]
+    .map(id => players.find(p => p.sessionId === id))
+    .filter((p): p is RecoverySnapshotV1['players'][number] => p !== undefined && p.publicState.isFolded !== true);
+  if (active[0]?.sessionId !== gameState.activeManoId || active.some(p => p.publicState.isFolded !== false || p.publicState.isWaiting !== false)) return false;
+  const waiting = active.findIndex(p => p.publicState.hasActed !== true);
+  const done = waiting < 0 ? active.length : waiting;
+  for (const [i, p] of active.entries()) {
+    const pending = p.serverState.pendingDiscardCards;
+    const hand = p.serverState.cards.split(',').filter(Boolean);
+    if ((i >= done && (p.publicState.hasActed !== false || pending.length > 0)) || pending.length + hand.length !== 4 ||
+        new Set(pending).size !== pending.length || pending.some(card => !isId(card) || hand.includes(card))) return false;
+  }
+  const tail = active.slice(0, done).flatMap(p => p.serverState.pendingDiscardCards);
+  const tailInDeck = tail.every((card, i) => deck[deck.length - tail.length + i] === card);
+  if (gameState.phase === 'DESCARTE') return done >= 2 && done < active.length && tailInDeck && gameState.turnPlayerId === active[done].sessionId;
+  return gameState.phase === 'COMPLETAR_DESCARTE' && done === active.length && tailInDeck && gameState.turnPlayerId === active[done - 1].sessionId;
+}
+
 export function readDiscardReceipt(input: RecoverySuccessorInput, data: unknown): LoadedSuccessorDiscard | null {
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     const row = data as Record<string, unknown>;
@@ -98,15 +138,20 @@ export function readDiscardReceipt(input: RecoverySuccessorInput, data: unknown)
       && isPositiveInteger(row.fence) && row.fence > input.sourceFence
       && isPositiveInteger(row.checkpoint_version)
       && typeof row.base_state_hash === 'string' && /^[0-9a-f]{64}$/.test(row.base_state_hash)
-      && isUuid(row.operation_id) && isSuccessorSnapshot(state, input.gameId)
-      && state.gameState.phase === 'DESCARTE') {
+      && isUuid(row.operation_id) && isRecoveredHandSnapshot(state, input.gameId)) {
       const receipt = { ...input, checkpointVersion: row.checkpoint_version, fence: row.fence,
         operationId: row.operation_id, baseStateHash: row.base_state_hash, privateState: state };
-      if (fields === 9 && row.checkpoint_version === input.checkpointVersion + 1 &&
+      const descarte = state.gameState.phase === 'DESCARTE';
+      if (fields === 9 && descarte && row.checkpoint_version === input.checkpointVersion + 1 &&
           state.gameState.turnPlayerId === state.gameState.activeManoId) return receipt;
-      if (fields === 10 && row.checkpoint_version === input.checkpointVersion + 2 &&
+      if (fields === 10 && descarte && row.checkpoint_version === input.checkpointVersion + 2 &&
           isUuid(row.discard_operation_id) && hasCompletedFirstDiscard(state)) {
         return {...receipt, discardOperationId:row.discard_operation_id};
+      }
+      // Paso k >= 2 en la versión origen + 1 + k (máximo 16 pasos en la base).
+      if (fields === 11 && row.checkpoint_version > input.checkpointVersion + 2 && row.checkpoint_version <= input.checkpointVersion + 17 &&
+          isUuid(row.discard_operation_id) && isUuid(row.step_operation_id) && hasRecoveredHandProgress(state)) {
+        return {...receipt, discardOperationId:row.discard_operation_id, stepOperationId:row.step_operation_id};
       }
     }
   }

@@ -1,0 +1,35 @@
+{
+  "comment": "Caso compartido: MesaRoom.test.ts lo ejecuta en el motor y 20261203000000_recovered_replacements_oracle.test.sql en PostgreSQL. Mano en el tercer asiento, un asiento retirado, un jugador que conserva su mano y otro que bota las cuatro.",
+  "seatOrder": ["s1", "s2", "s3", "s4"],
+  "activeManoId": "s3",
+  "lastSeed": "oraculo-reemplazos",
+  "rngCounter": 7,
+  "players": [
+    {"sessionId": "s1", "userId": "00000000-0000-0000-0000-0000000000a1", "nickname": "Ana", "isFolded": false, "cards": "01-O,02-C,03-E,04-B"},
+    {"sessionId": "s2", "userId": "00000000-0000-0000-0000-0000000000a2", "nickname": "Beto", "isFolded": true, "cards": ""},
+    {"sessionId": "s3", "userId": "00000000-0000-0000-0000-0000000000a3", "nickname": "Carla", "isFolded": false, "cards": "05-O,06-C,07-E,01-B"},
+    {"sessionId": "s4", "userId": "00000000-0000-0000-0000-0000000000a4", "nickname": "Dani", "isFolded": false, "cards": "02-O,03-C,04-E,05-B"}
+  ],
+  "deck": ["06-O", "07-C", "01-E", "02-B", "03-O", "04-O", "05-C", "06-E", "07-B", "01-C"],
+  "discards": [
+    {"sessionId": "s3", "cards": ["01-B", "06-C"]},
+    {"sessionId": "s4", "cards": []},
+    {"sessionId": "s1", "cards": ["04-B", "01-O", "03-E", "02-C"]}
+  ],
+  "afterDiscards": {
+    "phase": "COMPLETAR_DESCARTE",
+    "turnPlayerId": "s1",
+    "lastAction": "Ana bota 4 cartas",
+    "rngCounter": 10,
+    "deck": ["06-O", "07-C", "01-E", "02-B", "03-O", "04-O", "05-C", "06-E", "07-B", "01-C", "01-B", "06-C", "04-B", "01-O", "03-E", "02-C"],
+    "hands": {"s1": "", "s2": "", "s3": "05-O,07-E", "s4": "02-O,03-C,04-E,05-B"},
+    "pending": {"s1": ["04-B", "01-O", "03-E", "02-C"], "s2": [], "s3": ["01-B", "06-C"], "s4": []},
+    "lastActions": ["Carla bota 2 cartas", "Dani mantiene su mano", "Ana bota 4 cartas"]
+  },
+  "afterReplacements": {
+    "phase": "COMPLETAR_DESCARTE",
+    "deck": ["05-C", "06-E", "07-B", "01-C", "01-B", "06-C", "04-B", "01-O", "03-E", "02-C"],
+    "hands": {"s1": "01-E,02-B,03-O,04-O", "s2": "", "s3": "05-O,07-E,06-O,07-C", "s4": "02-O,03-C,04-E,05-B"},
+    "cardCounts": {"s1": 4, "s2": 0, "s3": 4, "s4": 4}
+  }
+}

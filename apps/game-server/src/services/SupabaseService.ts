@@ -4,7 +4,7 @@ import { redis } from './redis';
 import { EXTERNAL_WALLET_MOVEMENT_TYPES } from './wallet-movements';
 import { REPLAY_VERSION, type ReplayFrame } from './ReplayV2';
 import { IncompleteRecoveryBatch } from './RecoveryCoordination';
-import { assertSuccessorInput, readDiscardReceipt, readSuccessorReceipt, type LoadedSuccessorDiscard, type PreparedRecoverySuccessor, type RecoveredDiscardCommand, type RecoverySuccessorInput, type SuccessorCheck } from './RecoverySuccessor';
+import { assertSuccessorInput, readDiscardReceipt, readSuccessorReceipt, type LoadedSuccessorDiscard, type PreparedRecoverySuccessor, type RecoveredDiscardCommand, type RecoveredReplacementsCommand, type RecoverySuccessorInput, type SuccessorCheck } from './RecoverySuccessor';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -429,18 +429,38 @@ export class SupabaseService {
   }
 
   static async applyRecoveredDiscard(cmd: RecoveredDiscardCommand): Promise<boolean> {
+    return SupabaseService.recoveredDiscard('apply_recovered_discard', cmd);
+  }
+
+  static async applyNextRecoveredDiscard(cmd: RecoveredDiscardCommand): Promise<boolean> {
+    return SupabaseService.recoveredDiscard('apply_next_recovered_discard', cmd);
+  }
+
+  private static async recoveredDiscard(rpc: string, cmd: RecoveredDiscardCommand): Promise<boolean> {
     const {gameId,roomId,sourceFence,baseVersion,ownerId,actorId,operationId,cards,connected} = cmd;
+    return SupabaseService.recoveredHandAck(rpc, {
+      p_game_id:gameId,p_room_id:roomId,p_source_fence:sourceFence,p_base_version:baseVersion,
+      p_owner_id:ownerId,p_actor_id:actorId,p_operation_id:operationId,p_cards:cards,p_connected:connected,
+    }, operationId, 'No se confirmó el descarte');
+  }
+
+  static async dealRecoveredReplacements(cmd: RecoveredReplacementsCommand): Promise<boolean> {
+    const {gameId,roomId,sourceFence,baseVersion,ownerId,operationId,connected} = cmd;
+    return SupabaseService.recoveredHandAck('deal_recovered_replacements', {
+      p_game_id:gameId,p_room_id:roomId,p_source_fence:sourceFence,p_base_version:baseVersion,
+      p_owner_id:ownerId,p_operation_id:operationId,p_connected:connected,
+    }, operationId, 'No se confirmó el reparto');
+  }
+
+  private static async recoveredHandAck(rpc: string, args: Record<string, unknown>, operationId: string, uncertain: string): Promise<boolean> {
     try {
-      const {data,error} = await supabase.rpc('apply_recovered_discard', {
-        p_game_id:gameId,p_room_id:roomId,p_source_fence:sourceFence,p_base_version:baseVersion,
-        p_owner_id:ownerId,p_actor_id:actorId,p_operation_id:operationId,p_cards:cards,p_connected:connected,
-      });
+      const {data,error} = await supabase.rpc(rpc, args);
       if (error === null && data && typeof data === 'object') {
         if (data.accepted === false && Object.keys(data).length === 1) return false;
         if (data.accepted === true && Object.keys(data).length === 2 && data.operation_id === operationId) return true;
       }
     } catch { /* Una respuesta perdida no equivale a rechazo. No filtrar detalles privados. */ }
-    throw new Error('No se confirmó el descarte');
+    throw new Error(uncertain);
   }
 
   static async loadSuccessorDiscard(request: RecoverySuccessorInput): Promise<LoadedSuccessorDiscard | null> {

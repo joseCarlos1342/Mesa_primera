@@ -34,6 +34,8 @@ SUITE = [
     ('20261123000000_successor_check.test.sql', 'nextturn_test'),
     ('20261123010000_materialize_successor_discard.test.sql', 'nextturn_test'),
     ('20261124000000_apply_recovered_discard.test.sql', 'nextturn_test'),
+    ('20261203000000_apply_recovered_replacements.test.sql', 'nextturn_test'),
+    ('20261203000000_recovered_replacements_oracle.test.sql', 'replacements_oracle'),
     ('20261122000000_fence_game_ledger.test.sql', 'ledger_fence_test'),
     ('20261201000000_restore_admin_aggregate_rpcs.test.sql', 'admin_rpcs_test'),
     ('20261201010000_cancel_active_hand.test.sql', 'hand_cancel_test'),

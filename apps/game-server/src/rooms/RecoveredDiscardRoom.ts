@@ -1,10 +1,12 @@
 import {Room, type Client} from 'colyseus';
+import {randomUUID} from 'node:crypto';
 import type {CrashRecoveryService} from '../services/CrashRecoveryService';
 import type {RecoverySuccessorInput} from '../services/RecoverySuccessor';
 import {SupabaseService} from '../services/SupabaseService';
 
 type Origin = Pick<RecoverySuccessorInput,'gameId'|'sourceFence'|'checkpointVersion'>;
-type Service = Pick<CrashRecoveryService,'loadSuccessorDiscard'|'applyRecoveredDiscard'>;
+type Service = Pick<CrashRecoveryService,'loadSuccessorDiscard'|'applyRecoveredDiscard'|'applyNextRecoveredDiscard'|'dealRecoveredReplacements'>;
+type HandState = NonNullable<Awaited<ReturnType<Service['loadSuccessorDiscard']>>>['privateState'];
 interface Seat {client:Client; version:number; read:number}
 interface Discard {operationId:string; cards:string[]}
 
@@ -16,11 +18,18 @@ function isDiscard(message:unknown): message is Discard {
     && cards.every(card => typeof card === 'string' && /^0?[1-7]-[OCEB]$/.test(card));
 }
 
-/** Fábrica interna; no registrar en el matchmaking público. No inicia timers de juego ni reparte. */
+/**
+ * Fábrica interna; no registrar en el matchmaking público. No inicia timers de juego.
+ * Descartes en orden de asiento y reparto de reemplazos; PostgreSQL decide cada paso.
+ */
 export function createRecoveredDiscardRoom(service:Service, {gameId,sourceFence,checkpointVersion}:Origin) {
   return class RecoveredDiscardRoom extends Room {
     private seats = new Map<string,Seat>();
     private roster = new Set<string>();
+    private manoUserId = '';
+    // Un UUID por sala: tras un acuse incierto se repite el mismo hasta conocer el resultado.
+    private dealOperationId = randomUUID();
+    private dealing = false;
 
     private origin() { return {gameId,sourceFence,checkpointVersion,roomId:this.roomId}; }
 
@@ -33,6 +42,8 @@ export function createRecoveredDiscardRoom(service:Service, {gameId,sourceFence,
       this.autoDispose = false;
       this.clock.setTimeout(() => { void this.disconnect(); },60_000);
       this.roster = new Set(capture.privateState.rosterUserIds);
+      const {players, gameState} = capture.privateState;
+      this.manoUserId = players.find(p => p.sessionId === gameState.activeManoId)?.serverState.supabaseUserId ?? '';
       this.maxClients = this.roster.size;
       this.onMessage('request-resync', client => this.sync(client));
       this.onMessage('discard', (client, message:unknown) => this.discard(client,message));
@@ -73,6 +84,7 @@ export function createRecoveredDiscardRoom(service:Service, {gameId,sourceFence,
           seat.version = capture.checkpointVersion;
           client.send('private-cards', player.serverState.cards.split(',').filter(Boolean));
         }
+        this.dealIfPending(capture.privateState);
         return true;
       } catch {
         if (this.live(client) && read === seat.read) client.send('recovery-unavailable',{});
@@ -80,18 +92,38 @@ export function createRecoveredDiscardRoom(service:Service, {gameId,sourceFence,
       }
     }
 
+    // Roster de transportes abiertos, nunca del mensaje ni de un snapshot.
+    private connected() {
+      return [...this.seats].filter(([,s]) => s.version > 0 && this.live(s.client)).map(([id]) => id);
+    }
+
+    private dealIfPending(state:HandState) {
+      if (this.dealing || state.gameState.phase !== 'COMPLETAR_DESCARTE' ||
+          !state.players.some(p => !p.publicState.isFolded && p.serverState.pendingDiscardCards.length > 0)) return;
+      const connected = this.connected();
+      this.dealing = true;
+      void service.dealRecoveredReplacements({gameId,roomId:this.roomId,sourceFence,baseVersion:checkpointVersion,
+        operationId:this.dealOperationId,connected}).then(async accepted => {
+        this.dealing = false;
+        // Cada asiento lee y recibe solo su mano; una salida no detiene la entrega a los demás.
+        if (accepted) await Promise.all([...this.seats.values()].map(seat => this.sync(seat.client)));
+      }, () => { this.dealing = false; });
+    }
+
     private async discard(client:Client, message:unknown) {
       if (!this.live(client)) return;
-      // Capturar el roster de transportes antes del primer await, nunca del mensaje ni de un snapshot.
-      const connected = [...this.seats].filter(([,s]) => s.version > 0 && this.live(s.client)).map(([id]) => id);
+      // Capturar el roster antes del primer await.
+      const connected = this.connected();
       if (!isDiscard(message) || !connected.includes(client.auth)) {
         client.send('discard-result',{accepted:false});
         return;
       }
       const {operationId,cards} = message;
       try {
-        const accepted = await service.applyRecoveredDiscard({gameId,roomId:this.roomId,sourceFence,baseVersion:checkpointVersion,
-          actorId:client.auth,operationId,cards,connected});
+        const cmd = {gameId,roomId:this.roomId,sourceFence,baseVersion:checkpointVersion,actorId:client.auth,operationId,cards,connected};
+        // La Mano descarta primero (20261124000000); el resto, en orden de asiento.
+        const accepted = client.auth === this.manoUserId
+          ? await service.applyRecoveredDiscard(cmd) : await service.applyNextRecoveredDiscard(cmd);
         if (!this.live(client)) return;
         client.send('discard-result',accepted ? {accepted:true,operationId} : {accepted:false});
         if (accepted) await this.sync(client);

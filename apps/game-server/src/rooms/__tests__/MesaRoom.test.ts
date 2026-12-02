@@ -3852,6 +3852,59 @@ describe('MesaRoom via Colyseus Testing', () => {
   describe('COMPLETAR_DESCARTE — replacement cards', () => {
     beforeEach(() => { vi.clearAllMocks(); });
 
+    // Oráculo de la vía recuperada: el mismo caso lo ejecuta PostgreSQL en
+    // 20261203000000_recovered_replacements_oracle.test.sql.
+    it('oráculo de reemplazos recuperados: descartes en orden de asiento y reparto por bloque', async () => {
+      const { readFileSync } = await import('node:fs');
+      const fx = JSON.parse(readFileSync(new URL('../../../../../supabase/tests/fixtures/recovered_replacements_oracle.json', import.meta.url), 'utf8'));
+      const { room, internalRoom, clients, ids } = await createMesaTestContext(colyseus, { tableId: 'oraculo-reemplazos', playerCount: 4 });
+      const seat = new Map<string, string>(fx.seatOrder.map((s: string, i: number) => [s, ids[i]]));
+      const fixtureSeat = new Map<string, string>(fx.seatOrder.map((s: string, i: number) => [ids[i], s]));
+      fx.players.forEach((p: { sessionId: string; userId: string; nickname: string; isFolded: boolean; cards: string }) => {
+        const player = room.state.players.get(seat.get(p.sessionId)!)!;
+        Object.assign(player, { supabaseUserId: p.userId, nickname: p.nickname, isFolded: p.isFolded, hasActed: false, isWaiting: false });
+        player.pendingDiscardCards = [];
+        internalRoom.setPlayerCards(seat.get(p.sessionId)!, p.cards);
+      });
+      internalRoom.seatOrder = [...ids];
+      internalRoom.deck = [...fx.deck];
+      internalRoom.rngCounter = fx.rngCounter;
+      room.state.lastSeed = fx.lastSeed;
+      room.state.phase = 'DESCARTE';
+      room.state.activeManoId = room.state.turnPlayerId = seat.get(fx.activeManoId)!;
+      const ticks: Array<() => void> = [];
+      vi.spyOn(internalRoom.clock, 'setInterval').mockImplementation(((tick: () => void) => { ticks.push(tick); return { clear: vi.fn() }; }) as never);
+      const reveal = vi.spyOn(internalRoom, 'startPhaseRevealBottomCard').mockImplementation(() => undefined);
+      const timelineStart = internalRoom.currentTimeline.length;
+      const lastActions: string[] = [];
+      for (const action of fx.discards) {
+        const id = seat.get(action.sessionId)!;
+        expect(room.state.turnPlayerId).toBe(id);
+        clients[ids.indexOf(id)].send('action', { action: 'discard', droppedCards: action.cards });
+        await vi.waitFor(() => expect(room.state.players.get(id)!.hasActed).toBe(true));
+        lastActions.push(room.state.lastAction);
+      }
+      const hands = () => Object.fromEntries(ids.map(id => [fixtureSeat.get(id), room.state.players.get(id)!.cards]));
+      expect(lastActions).toEqual(fx.afterDiscards.lastActions);
+      expect(room.state.phase).toBe(fx.afterDiscards.phase);
+      expect(fixtureSeat.get(room.state.turnPlayerId)).toBe(fx.afterDiscards.turnPlayerId);
+      expect(internalRoom.rngCounter).toBe(fx.afterDiscards.rngCounter);
+      expect(internalRoom.deck).toEqual(fx.afterDiscards.deck);
+      expect(hands()).toEqual(fx.afterDiscards.hands);
+      expect(Object.fromEntries(ids.map(id => [fixtureSeat.get(id), [...room.state.players.get(id)!.pendingDiscardCards]]))).toEqual(fx.afterDiscards.pending);
+      expect(internalRoom.currentTimeline.slice(timelineStart).map((e: { player: string; droppedCards: string[]; rng_state: string }) =>
+        [fixtureSeat.get(e.player), e.droppedCards, e.rng_state])).toEqual(fx.discards.map((d: { sessionId: string; cards: string[] }, i: number) =>
+        [d.sessionId, d.cards, createHash('sha256').update(`${fx.lastSeed}:${fx.rngCounter + i + 1}`).digest('hex').substring(0, 16)]));
+      expect(ticks).toHaveLength(1);
+      for (let i = 0; i < 20 && reveal.mock.calls.length === 0; i++) ticks[0]();
+      expect(reveal).toHaveBeenCalledTimes(1);
+      expect(room.state.phase).toBe(fx.afterReplacements.phase);
+      expect(internalRoom.deck).toEqual(fx.afterReplacements.deck);
+      expect(hands()).toEqual(fx.afterReplacements.hands);
+      expect(Object.fromEntries(ids.map(id => [fixtureSeat.get(id), room.state.players.get(id)!.cardCount]))).toEqual(fx.afterReplacements.cardCounts);
+      expect(internalRoom.rngCounter).toBe(fx.afterDiscards.rngCounter);
+    });
+
     it('deals replacement cards from the bottom of the deck in block order', async () => {
       const { room, internalRoom, ids, players } = await createMesaTestContext(colyseus, {
         tableId: 'test-reemplazo',

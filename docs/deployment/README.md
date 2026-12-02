@@ -103,7 +103,7 @@ Notas:
 - [ ] **Backup y vuelta atrás:** restaurar un backup real en un destino aislado, con Vault y roles, y conciliar saldos con el ledger.
 - [ ] **Motor actualizado:** probar Colyseus 0.18, ioredis 6 y bullmq 6 con Redis y LiveKit reales.
 - [ ] **E2E con tres clientes:** completar una mano con desconexión y reconexión en staging, conservando trazas y conciliación.
-- [ ] **Recovery:** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada). Falta el reparto de reemplazos en la vía recuperada y un E2E continuo desde la caída hasta nuevos pagos.
+- [ ] **Recovery:** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada). La vía recuperada llega hasta el reparto de reemplazos (`20261203000000`); faltan botarse en DESCARTE, `REVELAR_CARTA` y las fases siguientes, y un E2E continuo desde la caída hasta nuevos pagos.
 - [ ] **Transferencias P2P:** siguen deshabilitadas.
 - [ ] **E-010:** la cancelación de mano por expulsión (`20261201010000` y `20261202000000`) devuelve aportes si no se pagó el pozo principal (el pique pagado se respeta); si se pagó, remite a revisión manual. Probar con servicios reales.
 
@@ -195,6 +195,22 @@ vez sí requiere sus WebSockets abiertos. Un nuevo proceso
 necesita su propia reserva vigente. No se reparten reemplazos, no se mueve
 dinero y la fábrica de sala no se registra en el servidor público. Para
 suspender el flujo, no instanciar la fábrica; conservar las capturas y recibos.
+
+`20261203000000_recovered_replacements.sql` continúa esa captura con los
+descartes del resto de jugadores en orden de asiento y el reparto de
+reemplazos, con el mismo contrato: misma versión origen, un recibo por
+`operation_id`, roster completo con WebSocket abierto en la primera escritura
+y reintento exacto sin mutación. El paso *k* se lee como versión origen + 1 + *k*.
+La Mano sigue usando `apply_recovered_discard`; los demás,
+`apply_next_recovered_discard`. Tras el último descarte la sala llama a
+`deal_recovered_replacements` con un UUID propio y lo repite tras un acuse
+incierto. Si el mazo no alcanza, no se extrae ninguna carta: se guarda un paso
+sin captura (`load_successor_discard` devuelve `loaded:false`) y una alerta
+crítica `recovered_replacements_review`. No mueve dinero, no ejecuta
+`REVELAR_CARTA` y la fábrica sigue sin registrarse en `app.config.ts`. Prueba
+SQL: `20261203000000_apply_recovered_replacements.test.sql` en `nextturn_test`
+tras la del primer descarte, y `20261203000000_recovered_replacements_oracle.test.sql`
+en un clon aparte (`supabase/rehearsal/rehearse.py` ejecuta ambas).
 
 1. Abrir la URL publica de Vercel.
 2. Verificar login de jugador, registro y recuperacion con Turnstile.

@@ -158,6 +158,8 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
         if (delayRead) { delayRead=false; readStarted.resolve(); await deliver.promise; }
         return {error:null,data};
       }
+      // Quien no es la Mano va a la vía de los descartes restantes; aquí la base lo rechaza.
+      if (name === 'apply_next_recovered_discard') return {data:{accepted:false},error:null};
       expect(name).toBe('apply_recovered_discard');
       if (!committed && args.p_connected.length !== ids.length) return {data:{accepted:false},error:null};
       if (args.p_actor_id !== ids[0]) return {data:{accepted:false},error:null};
@@ -223,6 +225,188 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       expect(retry.some(m=>m.type==='private-cards')).toBe(false);
     } finally {
       deliver.resolve(); lost.resolve(); service.stop(); await server.cleanup(); await server.shutdown(); auth.mockRestore(); access.mockRestore();
+    }
+  });
+
+  it('envía los descartes restantes y el reparto con el propietario del proceso y distingue denegación de acuse incierto', async () => {
+    const service = new CrashRecoveryService();
+    const next = {...input, baseVersion:10, actorId:users[1], cards:['01-O'], operationId, connected:users};
+    const deal = {...input, baseVersion:10, operationId, connected:users};
+    const calls = [
+      ['apply_next_recovered_discard', () => service.applyNextRecoveredDiscard(next), /^No se confirmó el descarte$/],
+      ['deal_recovered_replacements', () => service.dealRecoveredReplacements(deal), /^No se confirmó el reparto$/],
+    ] as const;
+    for (const [rpc, call, uncertain] of calls) {
+      mockRpc.mockReset();
+      mockRpc.mockResolvedValueOnce({data:{accepted:true,operation_id:operationId},error:null});
+      expect(await call()).toBe(true);
+      mockRpc.mockResolvedValueOnce({data:{accepted:false},error:null});
+      expect(await call()).toBe(false);
+      for (const reply of [{data:{accepted:true,operation_id:users[0]},error:null},{data:{accepted:false,extra:1},error:null},{data:null,error:{message:'01-O'}}]) {
+        mockRpc.mockResolvedValueOnce(reply);
+        await expect(call()).rejects.toThrow(uncertain);
+      }
+      mockRpc.mockRejectedValueOnce(new Error('01-O'));
+      await expect(call()).rejects.toThrow(uncertain);
+      expect(mockRpc).toHaveBeenCalledTimes(6);
+      expect(mockRpc.mock.calls.every(([name]) => name === rpc)).toBe(true);
+    }
+    expect(mockRpc).toHaveBeenCalledWith('deal_recovered_replacements', {
+      p_game_id:input.gameId,p_room_id:input.roomId,p_source_fence:2,p_base_version:10,
+      p_owner_id:expect.not.stringMatching(input.ownerId),p_operation_id:operationId,p_connected:users,
+    });
+    service.stop();
+    await expect(service.applyNextRecoveredDiscard(next)).rejects.toThrow();
+    await expect(service.dealRecoveredReplacements(deal)).rejects.toThrow();
+    expect(mockRpc).toHaveBeenCalledTimes(6);
+  });
+
+  it('lee los pasos posteriores solo con descartes en orden de asiento y reemplazos completos', async () => {
+    const row = {...discardReceipt(), checkpoint_version:13, discard_operation_id:users[0], step_operation_id:users[1]};
+    const state = row.private_state;
+    Object.assign(state.gameState,{phase:'COMPLETAR_DESCARTE',turnPlayerId:'s2'});
+    const [mano, other] = state.players;
+    Object.assign(mano.publicState,{hasActed:true,cardCount:3}); Object.assign(other.publicState,{hasActed:true,cardCount:2});
+    mano.serverState.cards = '02-C,04-C,05-E'; mano.serverState.pendingDiscardCards = ['06-O'];
+    other.serverState.cards = '01-O,03-B'; other.serverState.pendingDiscardCards = ['07-C','05-C'];
+    state.deck = ['03-C','06-O','07-C','05-C'];
+    const load = (data:unknown = row) => {
+      mockRpc.mockResolvedValueOnce({data,error:null});
+      return SupabaseService.loadSuccessorDiscard(input);
+    };
+    expect(await load()).toMatchObject({stepOperationId:users[1],discardOperationId:users[0],checkpointVersion:13,privateState:state});
+    const invalid: Array<() => unknown> = [
+      () => ({...row, checkpoint_version:12}),
+      () => ({...row, step_operation_id:'otro'}),
+      () => { const r = structuredClone(row); r.private_state.deck = ['03-C','07-C','06-O','05-C']; return r; },
+      () => { const r = structuredClone(row); r.private_state.gameState.turnPlayerId = 's1'; return r; },
+      () => { const r = structuredClone(row); r.private_state.players[1].publicState.hasActed = false; return r; },
+      () => { const r = structuredClone(row); r.private_state.players[1].publicState.cardCount = 3; return r; },
+      () => { const r = structuredClone(row); r.private_state.gameState.phase = 'GUERRA'; return r; },
+    ];
+    for (const make of invalid) await expect(load(make())).rejects.toThrow(/^Recibo de descarte inválido$/);
+    // Reparto completo: sin pendientes y con cuatro cartas cada activo.
+    const dealt = structuredClone(row);
+    dealt.private_state.players[0].serverState = {...mano.serverState, cards:'02-C,04-C,05-E,03-C', pendingDiscardCards:[]};
+    dealt.private_state.players[1].serverState = {...other.serverState, cards:'01-O,03-B,06-O,07-C', pendingDiscardCards:[]};
+    dealt.private_state.players.forEach(p => { p.publicState.cardCount = 4; });
+    dealt.private_state.deck = ['05-C'];
+    expect(await load(dealt)).toMatchObject({stepOperationId:users[1],privateState:dealt.private_state});
+    dealt.private_state.players[1].publicState.cardCount = 3;
+    await expect(load(dealt)).rejects.toThrow(/^Recibo de descarte inválido$/);
+  });
+
+  it('tres transportes: descartes restantes en orden de asiento y reparto sin admins, ledger ni filtraciones', async () => {
+    const {createRecoveredDiscardRoom} = await import('../../rooms/RecoveredDiscardRoom');
+    const ids = [...users, '00000000-0000-0000-0000-000000000003'];
+    const firstOp = '00000000-0000-0000-0000-000000000041';
+    const origin = discardReceipt();
+    let state = origin.private_state;
+    const third = structuredClone(state.players[1]);
+    third.sessionId = third.publicState.id = 's3'; third.serverState.supabaseUserId = ids[2];
+    state.players.push(third); state.rosterUserIds.push(ids[2]); state.seatOrder.push('s3');
+    const hands = ['04-C,05-E,06-O','01-O,03-B,07-E,02-E','03-O,05-B,06-E,01-C'];
+    state.players.forEach((p,i) => { p.serverState.cards = hands[i]; p.publicState.cardCount = hands[i].split(',').length; });
+    Object.assign(state.players[0].publicState,{hasActed:true}); state.players[0].serverState.pendingDiscardCards = ['02-C'];
+    state.deck = ['03-C','07-B','04-O','01-B','02-C'];
+    state.gameState.turnPlayerId = 's2';
+    let version = 12, stepOp: string | undefined, writes = 0, dealCalls: string[] = [];
+    const steps = new Map<string,string>();
+    const dealHeld = Promise.withResolvers<void>(), dealCommitted = Promise.withResolvers<void>();
+    const full = (connected:string[]) => [...connected].sort().join() === [...ids].sort().join();
+    mockRpc.mockImplementation(async (name, args) => {
+      if (name === 'load_successor_discard') return {error:null,data:{...origin,owner_id:args.p_owner_id,room_id:args.p_room_id,
+        checkpoint_version:version,discard_operation_id:firstOp,private_state:structuredClone(state),...(stepOp ? {step_operation_id:stepOp} : {})}};
+      expect(args).toMatchObject({p_game_id:input.gameId,p_source_fence:2,p_base_version:10});
+      const key = name === 'deal_recovered_replacements' ? 'deal' : `${args.p_actor_id}:${args.p_cards}`;
+      if (name === 'apply_recovered_discard') return {error:null,data:args.p_operation_id === firstOp && key === `${ids[0]}:02-C` ? {accepted:true,operation_id:firstOp} : {accepted:false}};
+      if (steps.has(args.p_operation_id)) return {error:null,data:steps.get(args.p_operation_id) === key ? {accepted:true,operation_id:args.p_operation_id} : {accepted:false}};
+      if (!full(args.p_connected)) return {error:null,data:{accepted:false}};
+      const next = structuredClone(state);
+      const seat = (id:string) => next.players.find(p => p.sessionId === id)!;
+      if (name === 'apply_next_recovered_discard') {
+        const actor = seat(next.gameState.turnPlayerId);
+        if (actor.serverState.supabaseUserId !== args.p_actor_id) return {error:null,data:{accepted:false}};
+        actor.serverState.cards = actor.serverState.cards.split(',').filter(c => !args.p_cards.includes(c)).join(',');
+        actor.serverState.pendingDiscardCards = [...args.p_cards];
+        Object.assign(actor.publicState,{hasActed:true,cardCount:actor.serverState.cards.split(',').filter(Boolean).length});
+        next.deck.push(...args.p_cards);
+        const after = next.seatOrder.find(id => !seat(id).publicState.hasActed);
+        if (after) next.gameState.turnPlayerId = after; else next.gameState.phase = 'COMPLETAR_DESCARTE';
+      } else {
+        expect(name).toBe('deal_recovered_replacements');
+        dealCalls.push(args.p_operation_id);
+        if (dealCalls.length === 1) throw new Error('03-C');
+        if (next.gameState.phase !== 'COMPLETAR_DESCARTE') return {error:null,data:{accepted:false}};
+        for (const id of next.seatOrder) {
+          const p = seat(id);
+          for (const _ of p.serverState.pendingDiscardCards) p.serverState.cards += `,${next.deck.shift()}`;
+          p.serverState.pendingDiscardCards = []; p.publicState.cardCount = 4;
+        }
+      }
+      state = next; version++; stepOp = args.p_operation_id; steps.set(args.p_operation_id,key); writes++;
+      if (name === 'deal_recovered_replacements') { dealCommitted.resolve(); await dealHeld.promise; }
+      return {error:null,data:{accepted:true,operation_id:args.p_operation_id}};
+    });
+    const auth = vi.spyOn(SupabaseService,'getSocketIdentity').mockImplementation(async token =>
+      token === 'admin' ? {userId:ids[0],role:'admin'} : ids.includes(String(token)) ? {userId:String(token),role:'player'} : null);
+    const access = vi.spyOn(SupabaseService,'checkTableAccess').mockResolvedValue({blocked:false});
+    const service = new CrashRecoveryService();
+    const server = await boot({initializeGameServer:s => {s.define('reemplazos',createRecoveredDiscardRoom(service,input));}},25688);
+    try {
+      const room = await server.createRoom('reemplazos');
+      await expect(server.connectTo(room,{userId:ids[0],accessToken:'admin'})).rejects.toThrow();
+      const join = (i:number) => server.connectTo(room,{userId:ids[i],accessToken:ids[i]});
+      const inbox = (client:Awaited<ReturnType<typeof join>>) => {
+        const messages:{type:string;data:unknown}[] = [];
+        client.onMessage('*',(type,data) => messages.push({type:String(type),data}));
+        return messages;
+      };
+      const [a,b,c] = [await join(0), await join(1), await join(2)];
+      const [ia,ib,ic] = [inbox(a),inbox(b),inbox(c)];
+      for (const client of [a,b,c]) client.send('request-resync');
+      await vi.waitFor(() => expect(ic).toContainEqual({type:'private-cards',data:hands[2].split(',')}));
+      // Fuera de turno lo rechaza la base; la Mano reconoce su recibo por la vía del primer descarte.
+      c.send('discard',{operationId:'00000000-0000-0000-0000-000000000051',cards:['05-B']});
+      await vi.waitFor(() => expect(ic).toContainEqual({type:'discard-result',data:{accepted:false}}));
+      a.send('discard',{operationId:firstOp,cards:['02-C']});
+      await vi.waitFor(() => expect(ia).toContainEqual({type:'discard-result',data:{accepted:true,operationId:firstOp}}));
+      const op2 = '00000000-0000-0000-0000-000000000052', op3 = '00000000-0000-0000-0000-000000000053';
+      b.send('discard',{operationId:op2,cards:['03-B']});
+      await vi.waitFor(() => expect(ib).toContainEqual({type:'private-cards',data:['01-O','07-E','02-E']}));
+      expect(mockRpc).toHaveBeenCalledWith('apply_next_recovered_discard',expect.objectContaining({p_actor_id:ids[1],p_operation_id:op2,p_connected:ids}));
+      // Sin el transporte abierto de B no se escribe el último descarte.
+      const closing = room.clients.find(x => x.sessionId === b.sessionId)!;
+      const socket = vi.spyOn(closing.ref,'readyState','get').mockReturnValue(2);
+      c.send('discard',{operationId:op3,cards:['05-B','06-E']});
+      await vi.waitFor(() => expect(ic.filter(m => m.type === 'discard-result')).toHaveLength(2));
+      expect(writes).toBe(1);
+      socket.mockRestore();
+      c.send('discard',{operationId:op3,cards:['05-B','06-E']});
+      await vi.waitFor(() => expect(ic).toContainEqual({type:'discard-result',data:{accepted:true,operationId:op3}}));
+      // El primer intento de reparto no tiene acuse; el siguiente sync repite el mismo UUID.
+      await vi.waitFor(() => expect(dealCalls).toHaveLength(1));
+      expect(writes).toBe(2);
+      b.send('request-resync');
+      await dealCommitted.promise;
+      expect(dealCalls).toEqual([dealCalls[0],dealCalls[0]]);
+      expect(mockRpc).toHaveBeenLastCalledWith('deal_recovered_replacements',expect.objectContaining({p_connected:expect.arrayContaining(ids)}));
+      // A ya tiene sus reemplazos confirmados; su salida no interrumpe la entrega a B y C.
+      await a.leave();
+      dealHeld.resolve();
+      const finals = ['04-C,05-E,06-O,03-C','01-O,07-E,02-E,07-B','03-O,01-C,04-O,01-B'].map(h => h.split(','));
+      await vi.waitFor(() => expect(ib).toContainEqual({type:'private-cards',data:finals[1]}));
+      await vi.waitFor(() => expect(ic).toContainEqual({type:'private-cards',data:finals[2]}));
+      const again = await join(0), ia2 = inbox(again);
+      again.send('request-resync');
+      await vi.waitFor(() => expect(ia2).toContainEqual({type:'private-cards',data:finals[0]}));
+      expect(writes).toBe(3); expect(dealCalls).toHaveLength(2);
+      expect(mockRpc.mock.calls.some(([rpc]) => /ledger|bet|award|refund|wallet/i.test(String(rpc)))).toBe(false);
+      const leak = (messages:typeof ia, own:number) => finals.flatMap((h,i) => i === own ? [] : h.filter(card => !finals[own].includes(card)))
+        .filter(card => messages.some(m => JSON.stringify(m).includes(card)));
+      expect([leak([...ia,...ia2],0),leak(ib,1),leak(ic,2)]).toEqual([[],[],[]]);
+    } finally {
+      dealHeld.resolve(); service.stop(); await server.cleanup(); await server.shutdown(); auth.mockRestore(); access.mockRestore();
     }
   });
 
