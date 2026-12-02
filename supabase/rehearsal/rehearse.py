@@ -38,6 +38,7 @@ SUITE = [
     ('20261201000000_restore_admin_aggregate_rpcs.test.sql', 'admin_rpcs_test'),
     ('20261201010000_cancel_active_hand.test.sql', 'hand_cancel_test'),
     ('20261201010001_cancel_active_hand_races.test.sql', 'hand_cancel_races'),
+    ('20261202000000_cancel_hand_after_pique.test.sql', 'hand_cancel_pique'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
