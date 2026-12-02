@@ -25,6 +25,25 @@ pnpm exec tsc --noEmit -p apps/web/tsconfig.json
 pnpm exec tsc --noEmit -p apps/game-server/tsconfig.json
 ```
 
+## Ensayo de migraciones
+
+Antes de `supabase db push`, ensayar las migraciones pendientes sobre el esquema
+remoto en un PostgreSQL local y desechable (socket privado, sin TCP):
+
+```bash
+pnpm exec supabase db dump --linked -f /ruta/fuera/del/repo/schema.sql
+pnpm exec supabase db dump --linked --data-only --use-copy -f /ruta/fuera/del/repo/data.sql
+python3 supabase/rehearsal/rehearse.py --schema /ruta/schema.sql --restore-drill
+python3 supabase/rehearsal/rehearse.py --schema /ruta/schema.sql --data /ruta/data.sql --restore-drill
+```
+
+Sin `--data` ejecuta además la suite SQL de recovery, ledger y RPC admin. Con
+`--data` carga solo `public` y los `id` de `auth.users`, comprueba que las
+migraciones no alteran filas existentes y que un `pg_dump`/`pg_restore` reproduce
+el resultado. Los dumps contienen datos personales: guardarlos fuera del
+repositorio con permisos `600` y nunca commitearlos. El ensayo no reemplaza
+restaurar un backup real con Vault y roles gestionados.
+
 ## Ubicacion de Tests
 
 - Web: junto al codigo o en `src/__tests__/` segun el modulo.

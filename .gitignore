@@ -125,3 +125,7 @@ CHANGELOG.md
 
 # Capturas y sesiones locales del QA visual del admin
 qa-artifacts/
+
+# ── Dumps de Supabase para ensayos (datos personales) ──
+supabase/rehearsal/*.sql
+!supabase/rehearsal/storage-stub.sql
