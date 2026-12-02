@@ -92,16 +92,15 @@ Notas:
 
 **Un push a `main` despliega.** Vercel publica Production en cada push a `main` y CI publica la imagen `mesa-game-server` en GHCR. Por eso el orden es: backup, `pnpm exec supabase db push`, y solo después push a `main`. Para revisar cambios sin publicar, usar una rama aparte (Preview).
 
-### Evidencia (2026-11-30)
+### Evidencia (2026-12-01)
 
-- **Migraciones:** `db push --dry-run` enumera 25 pendientes (`20261107190000` a `20261124000000`). El esquema remoto es idéntico al dump con el que se ensayaron las 25 sobre PostgreSQL aislado, sin Vault, incluidos restauración `pg_dump -Fc`/`pg_restore` y rollback lógico de las cuatro `20261118`.
-- **Deriva conocida:** `get_active_users_count`, `get_table_financials` y `v_table_financials` constan como aplicadas pero no existen en el remoto. La web muestra «dato no disponible» y finanzas por mesa vacías. La definición original de `get_active_users_count` no exige admin; no recrearla tal cual.
+- **Migraciones:** `db push --dry-run` enumera 25 pendientes (`20261107190000` a `20261124000000`), más `20261201000000`. El esquema remoto es idéntico al dump ensayado. `supabase/rehearsal/rehearse.py` aplicó las 26 sobre ese esquema con la suite SQL, y sobre una copia de los datos de `public` (44 tablas, 1.891 filas) sin alterar filas existentes; en ambos casos `pg_dump -Fc`/`pg_restore` reproduce el resultado. Sin Vault ni datos de auth.
+- **Deriva corregida:** `get_active_users_count`, `get_table_financials` y `v_table_financials` constaban como aplicadas pero no existían en el remoto. `20261201000000_restore_admin_aggregate_rpcs.sql` recrea las dos RPC exigiendo admin con AAL2; la vista no se recrea porque concedía `SELECT` a cualquier sesión autenticada.
 - **Pruebas:** web 2.550 y motor 1.337, con los umbrales de cobertura, con Colyseus 0.18, Vitest 5, TypeScript 6 y Next 16.4. `next build` sin red. No hay E2E con servicios reales.
 
 ### Checklist para reconsiderar la promoción
 
 - [ ] **Backup y vuelta atrás:** restaurar un backup real en un destino aislado, con Vault y roles, y conciliar saldos con el ledger.
-- [ ] **Migraciones en staging:** aplicar las 25 sobre una copia con datos y decidir la deriva antes de producción.
 - [ ] **Motor actualizado:** probar Colyseus 0.18, ioredis 6 y bullmq 6 con Redis y LiveKit reales.
 - [ ] **E2E con tres clientes:** completar una mano con desconexión y reconexión en staging, conservando trazas y conciliación.
 - [ ] **Recovery:** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada). Falta el reparto de reemplazos en la vía recuperada y un E2E continuo desde la caída hasta nuevos pagos.
