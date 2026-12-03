@@ -7,14 +7,14 @@
 
 **Motor multijugador en tiempo real para la Primera tradicional con baraja española**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/joseCarlos1342/Mesa_primera/main.yml?branch=main&style=flat-square&label=CI)](https://github.com/joseCarlos1342/Mesa_primera/actions/workflows/main.yml)
-![Node](https://img.shields.io/badge/Node.js-24_LTS-3c873a?style=flat-square&logo=node.js&logoColor=white)
-![pnpm](https://img.shields.io/badge/pnpm-11-f69220?style=flat-square&logo=pnpm&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-6-3178c6?style=flat-square&logo=typescript&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-16.4-black?style=flat-square&logo=next.js&logoColor=white)
-![Colyseus](https://img.shields.io/badge/Colyseus-0.18-6c5ce7?style=flat-square)
-![Supabase](https://img.shields.io/badge/Supabase-Postgres_+_RLS-3FCF8E?style=flat-square&logo=supabase&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-3.931-success?style=flat-square)
+[![CI](https://img.shields.io/github/actions/workflow/status/joseCarlos1342/Mesa_primera/main.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/joseCarlos1342/Mesa_primera/actions/workflows/main.yml)
+![Node](https://img.shields.io/badge/Node.js-24_LTS-3c873a?style=for-the-badge&logo=node.js&logoColor=white)
+![pnpm](https://img.shields.io/badge/pnpm-11-f69220?style=for-the-badge&logo=pnpm&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-6-3178c6?style=for-the-badge&logo=typescript&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16.4-black?style=for-the-badge&logo=next.js&logoColor=white)
+![Colyseus](https://img.shields.io/badge/Colyseus-0.18-6c5ce7?style=for-the-badge)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres_+_RLS-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-3.931-success?style=for-the-badge)
 
 [Visión general](#visión-general) ·
 [Arquitectura](#arquitectura) ·
@@ -30,12 +30,50 @@
 
 ## Visión general
 
-Mesa de Primera lleva a la web el juego de cartas colombiano **Primera** para el club *Primera Riverada los 4 Ases* (Neiva). Es una plataforma completa:
+Mesa de Primera lleva a la web el juego de cartas colombiano **Primera** para el club *Primera Riverada los 4 Ases* (Neiva): mesas en tiempo real, dinero real con trazabilidad completa y un panel de administración que no puede ver las manos en juego.
 
-- **Motor autoritativo.** Toda la lógica de la partida se ejecuta en el servidor. El cliente solo dibuja y envía intenciones; nunca decide cartas, turnos ni pagos.
-- **Dinero real con ledger inmutable.** Cada apuesta, premio, comisión y devolución es un asiento de solo inserción. El saldo se deriva del ledger y cada operación es atómica e idempotente.
-- **Dos interfaces.** Una PWA para jugadores, pensada para personas mayores (botones grandes, alto contraste, pocos niveles de navegación), y un panel de administración con MFA obligatoria.
-- **Privacidad de las manos.** El administrador no puede ver las cartas de una partida en curso, ni desde la interfaz ni con una consulta directa a la base (*Admin Blindness*).
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**Motor autoritativo**<br/>
+Toda la partida vive en el servidor. El cliente solo dibuja y envía intenciones; nunca decide cartas, turnos ni pagos.
+
+</td>
+<td width="33%" valign="top">
+
+**Ledger inmutable**<br/>
+Cada apuesta, premio, comisión y devolución es un asiento de solo inserción, atómico e idempotente.
+
+</td>
+<td width="33%" valign="top">
+
+**Admin Blindness**<br/>
+El administrador no ve las cartas de una partida en curso, ni desde la interfaz ni consultando la base.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Reconexión de 60 s**<br/>
+El asiento se recupera por identidad, sin jugadores fantasma ni cobros por la desconexión.
+
+</td>
+<td valign="top">
+
+**Recuperación tras caída**<br/>
+Checkpoints versionados, un único sucesor con *fencing* y repartos idempotentes.
+
+</td>
+<td valign="top">
+
+**Pensado para mayores**<br/>
+PWA con botones grandes, alto contraste y pocos niveles de navegación.
+
+</td>
+</tr>
+</table>
 
 <div align="center">
 <img src="apps/web/public/tutorials/register-tutorial-poster.png" alt="Registro de jugador en la PWA" width="720" />
@@ -213,6 +251,14 @@ CI (GitHub Actions) ejecuta lint, typechecks, las dos suites con sus umbrales de
 - [Pruebas](docs/testing/TESTING.md)
 - [Despliegue](docs/deployment/README.md)
 
+## Seguridad
+
+Si encuentras una vulnerabilidad, no abras un issue público. Repórtala en privado desde la pestaña **Security → Report a vulnerability** de este repositorio.
+
+## Licencia
+
+Código propietario. Todos los derechos reservados.
+
 ---
 
-<div align="center"><sub>© 2026 Mesa de Primera · Primera Riverada los 4 Ases</sub></div>
+<div align="center"><sub>© 2026 Mesa de Primera · Primera Riverada los 4 Ases · Neiva, Huila</sub></div>
