@@ -1,279 +1,218 @@
 <!-- prettier-ignore -->
 <div align="center">
 
-<img src="apps/web/public/icon-192x192.png" alt="" align="center" height="96" />
+<img src="apps/web/public/og-image.png" alt="Primera Riverada los 4 Ases" width="720" />
 
 # Mesa de Primera
 
-*Multiplayer real-time card game engine for the traditional Spanish "Primera"*
+**Motor multijugador en tiempo real para la Primera tradicional con baraja española**
 
-[![Build Status](https://img.shields.io/github/actions/workflow/status/joseCarlos1342/Mesa_primera/main.yml?style=flat-square&label=Build)](https://github.com/joseCarlos1342/Mesa_primera/actions)
-![Node version](https://img.shields.io/badge/Node.js-24%20LTS-3c873a?style=flat-square)
-[![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org)
-[![Colyseus](https://img.shields.io/badge/Colyseus-0.17-blue?style=flat-square)](https://colyseus.io)
-[![Supabase](https://img.shields.io/badge/Supabase-Postgres-3FCF8E?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-V4-38B2AC?style=flat-square&logo=tailwind-css&logoColor=white)](https://tailwindcss.com)
-[![PWA](https://img.shields.io/badge/PWA-Enabled-5A0FC8?style=flat-square&logo=pwa&logoColor=white)](#features)
+[![CI](https://img.shields.io/github/actions/workflow/status/joseCarlos1342/Mesa_primera/main.yml?branch=main&style=flat-square&label=CI)](https://github.com/joseCarlos1342/Mesa_primera/actions/workflows/main.yml)
+![Node](https://img.shields.io/badge/Node.js-24_LTS-3c873a?style=flat-square&logo=node.js&logoColor=white)
+![pnpm](https://img.shields.io/badge/pnpm-11-f69220?style=flat-square&logo=pnpm&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-6-3178c6?style=flat-square&logo=typescript&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16.4-black?style=flat-square&logo=next.js&logoColor=white)
+![Colyseus](https://img.shields.io/badge/Colyseus-0.18-6c5ce7?style=flat-square)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres_+_RLS-3FCF8E?style=flat-square&logo=supabase&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-3.931-success?style=flat-square)
 
-[Overview](#overview) · [Player Guide](docs/product/player/README.md) · [Admin Guide](docs/admin/README.md) · [Features](#features) · [Architecture](#architecture) · [Getting started](#getting-started) · [Project structure](#project-structure) · [Testing](#testing) · [Deployment](#deployment)
+[Visión general](#visión-general) ·
+[Arquitectura](#arquitectura) ·
+[Cómo funciona una mano](#cómo-funciona-una-mano) ·
+[Dinero y seguridad](#dinero-y-seguridad) ·
+[Puesta en marcha](#puesta-en-marcha) ·
+[Calidad](#calidad) ·
+[Estado](#estado-del-proyecto)
 
 </div>
 
-## Overview
+---
 
-Mesa de Primera digitizes the traditional Colombian card game "Primera" (Spanish deck) into a full-stack, real-time multiplayer platform. The game engine runs entirely server-side — clients are visual-only — ensuring fair play through cryptographic RNG and state isolation.
+## Visión general
 
-The platform serves two distinct user groups through a **Dual-UI** architecture:
+Mesa de Primera lleva a la web el juego de cartas colombiano **Primera** para el club *Primera Riverada los 4 Ases* (Neiva). Es una plataforma completa:
 
-- **Player App (PWA)** — Touch-first mobile interface with large tap targets, high contrast, and simplified flows. Designed for **older adults** following WCAG AAA guidelines.
-- **Admin Dashboard** — Full management console for users, wallets, tables, and audit trails.
+- **Motor autoritativo.** Toda la lógica de la partida se ejecuta en el servidor. El cliente solo dibuja y envía intenciones; nunca decide cartas, turnos ni pagos.
+- **Dinero real con ledger inmutable.** Cada apuesta, premio, comisión y devolución es un asiento de solo inserción. El saldo se deriva del ledger y cada operación es atómica e idempotente.
+- **Dos interfaces.** Una PWA para jugadores, pensada para personas mayores (botones grandes, alto contraste, pocos niveles de navegación), y un panel de administración con MFA obligatoria.
+- **Privacidad de las manos.** El administrador no puede ver las cartas de una partida en curso, ni desde la interfaz ni con una consulta directa a la base (*Admin Blindness*).
 
-> [!TIP]
-> Looking for the end-user walkthrough? Start with the [Guía del Jugador](docs/product/player/README.md), which covers the full player journey from registration to the game table.
+<div align="center">
+<img src="apps/web/public/tutorials/register-tutorial-poster.png" alt="Registro de jugador en la PWA" width="720" />
+<br/><sub>Registro de jugador en la PWA</sub>
+</div>
 
-> [!TIP]
-> Looking for the backoffice and supervision flow? Use the [Guía Operativa del Admin](docs/admin/README.md) for the full admin journey from login to live operations.
+## Arquitectura
 
-> [!NOTE]
-> Every visual choice — oversized buttons, bold typography, minimal navigation depth — is a deliberate accessibility decision for users with reduced visual acuity or fine motor difficulties.
+```mermaid
+flowchart LR
+  subgraph Clientes
+    P["PWA del jugador<br/>Next.js 16 · React 19"]
+    A["Panel admin<br/>Next.js 16 · MFA"]
+  end
 
-## Features
+  subgraph Vercel
+    W["apps/web<br/>SSR · Server Actions"]
+  end
 
-**Authoritative Game Engine**
-- Server-side logic via Colyseus rooms — the client never dictates game state
-- Fisher-Yates shuffle with `crypto.randomBytes` RNG
-- Automatic hand hierarchy enforcement (Segunda > Chivo > Primera > Puntos)
-- 60-second reconnection grace period with Redis state snapshots
+  subgraph Motor["Servidor de juego"]
+    G["apps/game-server<br/>Colyseus 0.18"]
+    R[("Redis 7<br/>presencia y sesiones")]
+    Q["BullMQ · cron<br/>replays y anticolusión"]
+  end
 
-**Financial Integrity**
-- Immutable ledger (`INSERT-ONLY`) — balance = `SUM(credits) - SUM(debits)`
-- Atomic bet/payout/commission operations with Supabase RPCs
-- Reconciliation tooling to detect drift
+  subgraph Supabase
+    DB[("PostgreSQL<br/>RLS · ledger · RPC")]
+    AU["Auth<br/>OTP · PIN · passkeys"]
+  end
 
-**Zero-Knowledge Security**
-- Row Level Security (RLS) enforces **Admin Blindness**: admins cannot view active hands
-- WebAuthn/passkey authentication alongside PIN + OTP
-- Anti-collusion detection algorithms via scheduled cron analysis
+  LK["LiveKit<br/>voz WebRTC"]
 
-**Real-Time Communication**
-- LiveKit WebRTC voice chat with sub-100ms latency
-- Socket.IO support channel and push notifications
-- Game replay recording and playback
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         Clients                                 │
-│  ┌──────────────────┐          ┌──────────────────────────┐     │
-│  │  Player PWA      │          │  Admin Dashboard         │     │
-│  │  (Next.js 16)    │          │  (Next.js 16)            │     │
-│  └────────┬─────────┘          └────────────┬─────────────┘     │
-└───────────┼─────────────────────────────────┼───────────────────┘
-            │ WebSocket + HTTPS               │ HTTPS
-┌───────────▼─────────────────────────────────▼───────────────────┐
-│                      Infrastructure                              │
-│                                                                  │
-│  ┌──────────────────┐  ┌──────────────┐  ┌──────────────────┐   │
-│  │  Game Server      │  │  Redis 7     │  │  Supabase        │   │
-│  │  (Colyseus)       │◄─┤  (Sessions)  │  │  (Postgres+RLS)  │   │
-│  │  Port 2567        │  │  Port 6380   │  │  Auth + Storage  │   │
-│  └──────────────────┘  └──────────────┘  └──────────────────┘   │
-│                                                                  │
-│  ┌──────────────────┐  ┌──────────────────────────────────────┐ │
-│  │  LiveKit Cloud    │  │  BullMQ Workers (Cron, Replays)     │ │
-│  │  (Voice WebRTC)   │  │  web-push (Notifications)           │ │
-│  └──────────────────┘  └──────────────────────────────────────┘ │
-└──────────────────────────────────────────────────────────────────┘
+  P -- HTTPS --> W
+  A -- HTTPS --> W
+  P -- WebSocket --> G
+  A -. "supervisión sin cartas" .-> G
+  W --> DB
+  W --> AU
+  G --> DB
+  G <--> R
+  G --> Q
+  P <--> LK
 ```
 
-| Layer | Technology | Purpose |
+| Capa | Tecnología | Responsabilidad |
 | :--- | :--- | :--- |
-| Frontend | Next.js 16, React 19, Tailwind V4 | SSR, PWA, Dual-UI |
-| Game Engine | Colyseus 0.18 | Authoritative multiplayer rooms |
-| Database | Supabase (PostgreSQL) | RLS, Auth (OTP + WebAuthn), Ledger |
-| Cache | Redis 7 | Session persistence, reconnection snapshots |
-| Voice | LiveKit | Real-time WebRTC audio |
-| Jobs | BullMQ, node-cron | Replay cleanup, anti-collusion scans |
-| Monorepo | Turborepo | Build orchestration, caching |
+| Web | Next.js 16, React 19, Tailwind 4 | PWA del jugador, panel admin y acciones de servidor |
+| Juego | Colyseus 0.18 | Salas autoritativas, turnos, reconexión de 60 s |
+| Datos | Supabase (PostgreSQL) | RLS *deny by default*, ledger, RPC financieras |
+| Tiempo real | Redis 7, Socket.IO | Presencia, sesiones, soporte y notificaciones |
+| Voz | LiveKit | Audio en la mesa con moderación |
+| Monorepo | Turborepo, pnpm | Orquestación de builds y tests |
 
-## Getting started
+## Cómo funciona una mano
 
-### Prerequisites
+El servidor recorre las fases en este orden (versión simplificada):
 
-- [Node.js](https://nodejs.org) 24 LTS
-- [pnpm](https://pnpm.io) 11
-- [Docker](https://www.docker.com) (for Redis)
-- A linked [Supabase](https://supabase.com) Cloud project
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> LOBBY
+  LOBBY --> STARTING: todos listos
+  STARTING --> PIQUE: sorteo de la Mano
+  PIQUE --> COMPLETAR: alguien va
+  PIQUE --> PIQUE: todos pasan (reinicio y banda)
+  COMPLETAR --> APUESTA_4_CARTAS
+  APUESTA_4_CARTAS --> DESCARTE
+  DESCARTE --> COMPLETAR_DESCARTE: reemplazos
+  COMPLETAR_DESCARTE --> GUERRA
+  GUERRA --> CANTICOS
+  CANTICOS --> DECLARAR_JUEGO
+  DECLARAR_JUEGO --> GUERRA_JUEGO
+  GUERRA_JUEGO --> SHOWDOWN
+  SHOWDOWN --> LOBBY: pago y nueva mano
+```
 
-### Setup
+- **Jerarquía de manos:** Segunda > Chivo > Primera > Puntos. La Mano activa suma +1 y un empate residual divide el pozo.
+- **Barajado:** Fisher-Yates con `crypto.randomBytes`. El estado del RNG queda en el replay de cada mano.
+- **Reconexión:** el asiento se conserva 60 s y se recupera por identidad, nunca solo por dispositivo. Mientras tanto el jugador no se convierte en pasador ni se le cobra banda.
+- **Sala de espera:** quien se queda sin saldo tiene 60 s para recargar (mínimo $10.000, en múltiplos de $1.000) o mirar la mesa, si los demás lo aprueban por unanimidad.
+
+## Dinero y seguridad
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant J as Jugador
+  participant M as Motor (Colyseus)
+  participant DB as PostgreSQL
+
+  J->>M: apuesta (intención)
+  M->>DB: process_ledger_entry(referencia única)
+  DB-->>M: recibo + saldo
+  Note over M,DB: Sin recibo no cambian las fichas en la mesa.<br/>Un reintento con la misma referencia devuelve el mismo recibo.
+  M-->>J: estado actualizado
+  M->>DB: award_pot(operación)
+  DB-->>M: premio bruto y comisión, en una transacción
+```
+
+- **Ledger inmutable:** `ledger` y los registros de liquidación son de solo inserción, protegidos con triggers. Las operaciones se identifican por referencia y un reintento nunca duplica un movimiento.
+- **Fail-closed:** si la base no confirma una operación, la mesa se bloquea para revisión manual y no toca las fichas.
+- **Cancelación de mano (E-010):** al expulsar a un jugador en plena mano, una sola transacción devuelve los aportes pendientes. La banda no se devuelve y un pique ya pagado se respeta. Si un pozo se pagó a medias, se remite a revisión manual.
+- **Recuperación tras caída:** checkpoints versionados, un único sucesor con *fencing* y descarte y reparto de reemplazos idempotentes en una sala privada. La reanudación con dinero sigue desactivada hasta completar su validación de extremo a extremo.
+- **Administración:** MFA (AAL2) exigida también dentro de la base en las RPC sensibles, creación auditada de mesas y conciliación antes de cualquier cierre o reembolso.
+
+## Estructura del repositorio
+
+```
+apps/
+  web/            PWA del jugador y panel admin (Next.js)
+  game-server/    Motor Colyseus: salas, fases, servicios y workers
+packages/         Configuración compartida de ESLint, TypeScript y UI
+supabase/
+  migrations/     Esquema, RLS y RPC financieras
+  tests/          Pruebas SQL (permisos, carreras e idempotencia)
+  rehearsal/      Ensayo local de migraciones y E2E de recuperación
+e2e/              Suites Playwright
+docs/             Guías de jugador, administración, juego y despliegue
+infra/            Unidades de despliegue del servidor de juego
+```
+
+## Puesta en marcha
+
+**Requisitos:** Node.js 24 LTS, pnpm 11, Docker (para Redis) y un proyecto de Supabase.
 
 ```bash
-# Clone and install
 git clone https://github.com/joseCarlos1342/Mesa_primera.git
 cd Mesa_primera
 pnpm install
 
-# Start Redis
-docker-compose up -d
+docker compose up -d                # Redis en el puerto 6380
+cp .env.example apps/web/.env.local # completar con tus credenciales
+cp .env.example apps/game-server/.env       # el motor lee .env
 
-# Configure environment
-cp apps/web/.env.example apps/web/.env.local
-cp apps/game-server/.env.example apps/game-server/.env.local
-# Edit both .env.local files with your Supabase, Redis, and LiveKit credentials
-
-# Run linked Supabase Cloud migrations and regenerate types
-pnpm exec supabase db push
-pnpm exec supabase gen types typescript --linked > apps/web/src/types/supabase.ts
-
-# Start development (web + game server in parallel)
-pnpm run dev
-
-# Start local web + local Colyseus + local Redis,
-# preserving the Supabase credentials already configured in each app
-./dev.sh
-
-# Optional: expose the local web temporarily through Cloudflare Quick Tunnel
-CLOUDFLARE_TUNNEL=1 ./dev.sh
+pnpm exec supabase db push          # aplica las migraciones al proyecto enlazado
+pnpm run dev                        # web :3000 y motor :2567 con Turborepo
 ```
 
-> [!TIP]
-> The `pnpm run dev` command uses Turborepo to start both the Next.js app and the Colyseus game server concurrently.
+Las variables necesarias están documentadas en [`.env.example`](.env.example). No se versiona ningún archivo `.env` con valores reales.
 
-> [!TIP]
-> Use `./dev.sh` when you want to keep Supabase pointed at your existing cloud project but force the game engine and Socket.IO runtime to stay on `127.0.0.1` instead of any VPS URLs present in `.env.local`. If Docker is unavailable, the script falls back to a local `redis-server` process on port `6380` when that binary exists.
+## Calidad
 
-> [!NOTE]
-> `CLOUDFLARE_TUNNEL=1 ./dev.sh` creates a temporary `trycloudflare.com` URL for the web on port `3000`. The URL is public and stops working when the script exits. Colyseus (`2567`) and Socket.IO (`2568`) remain local; this mode is intended for previewing the web, not for remote multiplayer sessions.
-
-### Required environment variables
-
-| Variable | Description |
-| :--- | :--- |
-| `REDIS_URL` | Redis connection string (default port `6380`) |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key |
-| `APP_URL` | Canonical web origin used in signed admin recovery/email links |
-| `NEXT_PUBLIC_GAME_SERVER_URL` | Colyseus server URL |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Cloudflare Turnstile public site key |
-| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret key (server-side verification) |
-| `TWILIO_*` | Twilio credentials for SMS/OTP |
-| `LIVEKIT_*` | LiveKit credentials for voice chat |
-
-> [!NOTE]
-> Admin password recovery and email-change emails use `APP_URL` as the canonical origin for signed links. Set it to your public web domain and make sure the same origin is allowlisted in Supabase Auth redirect URLs.
-
-## Project structure
-
-```
-Mesa_primera/
-├── apps/
-│   ├── web/                    # Next.js 16 frontend
-│   │   └── src/
-│   │       ├── app/
-│   │       │   ├── (admin)/    # Admin dashboard routes
-│   │       │   ├── (auth)/     # Login, register, MFA, WebAuthn
-│   │       │   ├── (player)/   # Player-facing pages
-│   │       │   ├── (legal)/    # Terms, privacy
-│   │       │   ├── play/[id]/  # Live game table
-│   │       │   └── actions/    # Server actions
-│   │       ├── components/     # React components
-│   │       ├── hooks/          # Custom hooks
-│   │       └── lib/            # Utilities
-│   └── game-server/            # Colyseus game engine
-│       └── src/
-│           ├── rooms/          # MesaRoom (game logic)
-│           ├── schemas/        # State sync schemas
-│           ├── services/       # Supabase, Replay services
-│           ├── workers/        # Background jobs
-│           └── cron/           # Anti-collusion scheduler
-├── packages/
-│   ├── eslint-config/          # Shared lint rules
-│   ├── typescript-config/      # Shared TS configs
-│   └── ui/                     # Shared component library
-├── supabase/
-│   └── migrations/             # 40+ SQL migrations (RLS, RPCs, Ledger)
-├── e2e/                        # Playwright E2E tests
-└── replays/                    # Game replay archive
-```
-
-## Testing
-
-The project uses three testing layers:
+| Suite | Herramienta | Resultado actual |
+| :--- | :--- | :--- |
+| Web | Jest 30 | 2.551 pruebas · 99,5 % líneas · 93 % ramas |
+| Motor | Vitest 5 | 1.380 pruebas · 93 % líneas · 84 % ramas |
+| Base de datos | PostgreSQL 18 + dblink | Permisos, carreras entre conexiones e idempotencia |
+| E2E | Playwright | 62 escenarios de interfaz |
 
 ```bash
-# Unit tests — Web (Jest 30)
-pnpm --filter web test
-
-# Coverage — Web
 pnpm --filter web test:coverage
-
-# Unit tests — Game Server (Vitest 5)
-pnpm --filter game-server test
-
-# Coverage — Game Server
 pnpm --filter game-server test:coverage
-
-# End-to-end (Playwright)
-pnpm exec playwright test
+pnpm --filter web lint
+pnpm --filter web exec tsc --noEmit -p tsconfig.json
+pnpm --filter game-server exec tsc --noEmit -p tsconfig.json
+pnpm test:e2e
 ```
 
-E2E suites cover:
+CI (GitHub Actions) ejecuta lint, typechecks, las dos suites con sus umbrales de cobertura y el build en cada push a `main`. Si todo pasa, publica una imagen inmutable del motor en GHCR. Los hooks de Husky ejecutan las suites y validan el mensaje con commitlint antes de cada commit.
 
-| Suite | What it verifies |
+## Estado del proyecto
+
+| Área | Estado |
 | :--- | :--- |
-| `admin-blindness` | RLS prevents admin from seeing active player hands |
-| `gameplay` | Table join, lobby state, disconnection recovery |
-| `security` | Rate limiting (50 rapid clicks), device fingerprinting |
-| `social` | Leaderboard rendering, friends system, auth gates |
+| Landing y registro | Publicados |
+| Motor de juego, ledger y panel admin | Implementados y probados; aún no abiertos a jugadores reales |
+| Recuperación tras caída | En revisión manual; reanudación con dinero desactivada |
+| Transferencias entre jugadores | Desactivadas |
 
-> [!IMPORTANT]
-> Los gates ejecutables son: web `99%` statements/lines, `91%` branches y `98%` functions; game-server `89%` statements/functions, `80%` branches y `90%` lines. La cobertura no sustituye pruebas de integración para RLS, atomicidad financiera o reconexión real.
+## Documentación
 
-## Deployment
-
-| Component | Platform |
-| :--- | :--- |
-| Frontend (Next.js) | **Vercel** |
-| Game Server (Colyseus) | **VPS** (Docker + systemd) |
-| Database | **Supabase Cloud** |
-| Redis | **VPS** (Docker, port 6380) |
-| Voice | **LiveKit Cloud** |
-
-```bash
-# Deploy database migrations to production
-pnpm exec supabase db push
-
-# Build for production
-pnpm --filter web build
-```
-
-> [!CAUTION]
-> Always run `pnpm exec supabase db push` before deploying frontend changes that depend on new migrations.
-
-### Cambiar el icono de la app (PWA)
-
-```bash
-pnpm --filter web icons:generate   # regenera iconos y actualiza la versión (?v=<hash>)
-pnpm --filter web icons:version    # solo recalcula la versión si editaste los PNG a mano
-```
-
-Commitea `public/icons/*`, `public/manifest.json` y `src/lib/pwa/icon-version.ts`. La versión es un hash del contenido de los iconos: solo cambia cuando cambia el icono, y `build` falla si quedó desactualizada.
-
-Qué ve quien ya tiene la app instalada:
-
-- **Android (Chrome ≥144):** al abrir la app, Chrome detecta la nueva URL del icono, pero no la aplica sola: el usuario debe aceptarla (diálogo o ⋮ → "Revisar actualización de la app"), y Chrome solo reinstala el WebAPK con la app cerrada, el teléfono cargando y con WiFi. Iniciar sesión no influye: la landing ya enlaza el manifest.
-- **Escritorio (Chrome/Edge):** opción "Revisar actualización de la app" en el menú ⋮.
-- **iPhone/iPad:** iOS nunca actualiza el icono instalado.
-
-Por eso `PWAIconUpdateNotice` (montado en el layout raíz, oculto en `/admin`) muestra en la app instalada de iOS y Android los pasos para aceptar el icono o reinstalar. Aparece cuando la versión confirmada en el dispositivo no es la actual o no existe (instalaciones anteriores al aviso); "Entendido" la registra y "Recordar luego" lo pospone 7 días.
-
-> [!IMPORTANT]
-> No cambies `id` ni `start_url` del `manifest.json`: Chrome trataría la app como otra distinta y no actualizaría las instalaciones existentes.
-
-Un cron job ejecuta esta verificación cada hora. Cualquier discrepancia bloquea automáticamente las transacciones del sistema y alerta al administrador.
+- [Guía del jugador](docs/product/player/README.md)
+- [Guía del administrador](docs/admin/README.md)
+- [Escenarios del juego](docs/game/GAME_SCENARIOS.md)
+- [Pruebas](docs/testing/TESTING.md)
+- [Despliegue](docs/deployment/README.md)
 
 ---
-*© 2026 Mesa de Primera. Desarrollado con excelencia técnica para la Hackatón CubePath 2026.*
+
+<div align="center"><sub>© 2026 Mesa de Primera · Primera Riverada los 4 Ases</sub></div>

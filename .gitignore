@@ -43,10 +43,6 @@ _agent/
 .github/agents/
 .github/instructions/
 
-# Project guidance and skill inventory are source-controlled; external skill
-# bodies under .agents/ remain machine-local runtime assets.
-!.github/instructions/
-!.github/instructions/*.instructions.md
 
 # ── Turbo / Vercel ──
 .turbo
@@ -129,3 +125,41 @@ qa-artifacts/
 # ── Dumps de Supabase para ensayos (datos personales) ──
 supabase/rehearsal/*.sql
 !supabase/rehearsal/storage-stub.sql
+
+# ── Flujo interno de trabajo (no se publica) ──
+AGENTS.md
+**/AGENTS.md
+CHANGELOG.md
+dev.sh
+skills-lock.json
+.kiro/
+.codex/
+.kombai/
+.impeccable/
+.github/copilot-instructions.md
+.github/rules/
+scripts/
+
+# ── Informes de seguridad y artefactos locales ──
+strix_runs/
+playwright-report/
+
+# ── Experimentos locales (contrato financiero V1) ──
+supabase/experimental/
+supabase/tests/20261108000000_banda_standalone.test.sql
+supabase/tests/20261108000001_banda_concurrency_standalone.test.sql
+supabase/tests/20261108001000_financial_fence_standalone.test.sql
+supabase/tests/20261108001001_financial_fence_concurrency_standalone.test.sql
+supabase/tests/20261109000000_pique_legacy_fence_red_standalone.test.sql
+supabase/tests/20261109000100_pique_fence_legacy_race_red_standalone.test.sql
+supabase/tests/20261110000001_financial_contract_concurrency_standalone.test.sql
+supabase/tests/20261110020001_financial_v1_concurrency_standalone.test.sql
+supabase/tests/20261110040001_award_pot_v1_races_standalone.test.sql
+supabase/tests/20261111010001_banda_v1_races_standalone.test.sql
+supabase/tests/20261111011000_banda_isolation_standalone.test.sql
+supabase/tests/20261111020001_process_ledger_v1_races_standalone.test.sql
+supabase/tests/20261111020002_process_wrappers_compat_standalone.test.sql
+supabase/tests/20261111030001_direct_ledger_v1_races_standalone.test.sql
+supabase/tests/20261111030003_direct_unique_race_standalone.test.sql
+supabase/tests/20261112000000_financial_review_legacy_blockers_red_standalone.test.sql
+supabase/tests/20261117010001_ledger_authorization_races_standalone.test.sql

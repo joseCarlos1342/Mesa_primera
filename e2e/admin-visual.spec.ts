@@ -5,7 +5,7 @@ import { ensureAdminState, REPO_ROOT } from './helpers/admin-session'
 
 /**
  * Recorrido visual del panel admin (QA del rediseño).
- * Requiere `./dev.sh` en marcha y `ADMIN_MFA_DEV_BYPASS=1` en apps/web/.env.local.
+ * Requiere los servicios locales en marcha (`pnpm run dev` y Redis) y `ADMIN_MFA_DEV_BYPASS=1` en apps/web/.env.local.
  * Capturas en qa-artifacts/admin-visual/<tag>/<tema>/<viewport>/.
  *
  *   ADMIN_VISUAL_TAG=final pnpm exec playwright test e2e/admin-visual.spec.ts
