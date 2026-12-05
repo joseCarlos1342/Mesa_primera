@@ -124,7 +124,7 @@ function createDemoPlayers(phase: DemoPhase): DemoPlayer[] {
   return PLAYER_NAMES.map((nickname, index) => ({
     id: index === 0 ? DEMO_PLAYER_ID : `demo-player-${index + 1}`,
     nickname,
-    avatarUrl: AVATARS[index].id,
+    avatarUrl: AVATARS[index % AVATARS.length].id,
     connected: true,
     isFolded: phase === 'SHOWDOWN' && index === 5,
     hasActed: phase !== 'PIQUE',
