@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 
 import { AvatarSelector } from '../avatar-selector'
 
@@ -10,7 +10,7 @@ describe('AvatarSelector', () => {
     expect(screen.getByText('Requerido')).toBeInTheDocument()
     expect(screen.getByRole('group', { name: /identidad en la mesa/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /as de oros/i })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /as de oros/i })).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: /as de oros/i })).getByAltText('')).toHaveAttribute('src', '/avatars/as-oros.webp')
     expect(screen.getByRole('button', { name: /rey de espadas/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /copa real/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /ficha elite/i })).toBeInTheDocument()

@@ -8,10 +8,6 @@ jest.mock('framer-motion', () => ({
   },
 }))
 
-jest.mock('@/utils/avatars', () => ({
-  getAvatarSvg: jest.fn((id: string) => (id === 'as-oros' ? <div data-testid="avatar-svg">svg</div> : null)),
-}))
-
 jest.mock('../ManoIcon', () => ({
   ManoIcon: ({ size }: { size: string }) => <div data-testid="mano-icon">{size}</div>,
 }))
@@ -24,12 +20,12 @@ describe('PlayerBadge', () => {
     connected: true,
   }
 
-  it('renderiza nickname, chips y avatar SVG cuando existe', () => {
+  it('muestra el apodo, las fichas y la misma ilustración que en registro', () => {
     render(<PlayerBadge player={player} isActive={false} isMe={true} />)
 
     expect(screen.getByText('Chepe')).toBeInTheDocument()
     expect(screen.getByText((content) => content.includes('5.000'))).toBeInTheDocument()
-    expect(screen.getByTestId('avatar-svg')).toBeInTheDocument()
+    expect(within(screen.getByTestId('player-avatar')).getByAltText('')).toHaveAttribute('src', '/avatars/as-oros.webp')
   })
 
   it('muestra badge Mano y resto para el jugador local', () => {
@@ -62,7 +58,7 @@ describe('PlayerBadge', () => {
     expect(document.querySelector('.bg-red-600')).toBeInTheDocument()
   })
 
-  it('renderiza una imagen cuando avatarUrl es URL externa y no un id SVG', () => {
+  it('conserva la foto personal cuando avatarUrl es una URL externa', () => {
     render(
       <PlayerBadge
         player={{ nickname: 'URL Player', chips: 1000, avatarUrl: 'https://cdn.test/avatar.png', connected: true }}
@@ -73,7 +69,6 @@ describe('PlayerBadge', () => {
 
     const image = screen.getByRole('img', { name: 'URL Player' })
     expect(image).toHaveAttribute('src', 'https://cdn.test/avatar.png')
-    expect(screen.queryByTestId('avatar-svg')).not.toBeInTheDocument()
   })
 
   it('usa alt="Avatar" cuando hay URL externa pero no nickname', () => {

@@ -4,6 +4,7 @@ import type { Room } from '@colyseus/sdk'
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { Board } from '@/components/game/Board'
+import { AVATARS } from '@/utils/avatars'
 
 type DemoPhase = 'PIQUE' | 'DESCARTE' | 'GUERRA' | 'SHOWDOWN'
 type ScenarioId = DemoPhase | 'STRESS'
@@ -109,7 +110,6 @@ const SCENARIOS: readonly DemoScenario[] = [
 ]
 
 const PLAYER_NAMES = ['Tú', 'Ana', 'Carlos', 'Diana', 'Mateo', 'Sofía', 'Julián'] as const
-const AVATARS = ['as-oros', 'as-copas', 'as-espadas', 'as-bastos', 'rey-oros', 'rey-copas', 'rey-espadas'] as const
 const HANDS = [
   '01-O,03-C,05-E,07-B',
   '02-O,04-C,06-E,01-B',
@@ -124,7 +124,7 @@ function createDemoPlayers(phase: DemoPhase): DemoPlayer[] {
   return PLAYER_NAMES.map((nickname, index) => ({
     id: index === 0 ? DEMO_PLAYER_ID : `demo-player-${index + 1}`,
     nickname,
-    avatarUrl: AVATARS[index],
+    avatarUrl: AVATARS[index].id,
     connected: true,
     isFolded: phase === 'SHOWDOWN' && index === 5,
     hasActed: phase !== 'PIQUE',

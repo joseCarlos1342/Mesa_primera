@@ -40,7 +40,7 @@ export function AvatarSelector({ onSelect, selectedId }: AvatarSelectorProps) {
               }`}
             >
               <div className="mb-2 h-20 w-20 transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none sm:h-[4.5rem] sm:w-[4.5rem]">
-                {avatar.svg}
+                {avatar.artwork}
               </div>
               <span
                 className={`text-center text-sm leading-tight ${

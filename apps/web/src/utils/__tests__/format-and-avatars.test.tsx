@@ -1,5 +1,7 @@
-import { render, screen } from '@testing-library/react'
-import { AVATARS, getAvatarSvg } from '../avatars'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { render } from '@testing-library/react'
+import { getAvatarSvg } from '../avatars'
 import { formatAmount, formatCurrency } from '../format'
 
 describe('format helpers', () => {
@@ -17,15 +19,14 @@ describe('format helpers', () => {
 })
 
 describe('avatar helpers', () => {
-  it('devuelve el SVG del avatar seleccionado por id', () => {
-    const avatar = getAvatarSvg('as-oros')
-
-    expect(avatar).not.toBeNull()
-
-    render(<div data-testid="avatar-frame">{avatar}</div>)
-
-    expect(screen.getByTestId('avatar-frame').querySelector('svg')).toBeInTheDocument()
-    expect(AVATARS.map(({ id }) => id)).toContain('as-oros')
+  it.each([
+    'as-oros', 'rey-espadas', 'copas-luxury', 'ficha-maestra',
+    'reina-diamantes', 'dados-dorados', 'mascara-elite', 'poker-real',
+  ])('conserva la identidad %s con su ilustración WebP local', (id) => {
+    const { container } = render(getAvatarSvg(id))
+    const src = `/avatars/${id}.webp`
+    expect(container.querySelector('img')).toHaveAttribute('src', src)
+    expect(readFileSync(join(process.cwd(), 'public', src)).toString('ascii', 8, 12)).toBe('WEBP')
   })
 
   it('no inventa avatar cuando el id falta o es desconocido', () => {

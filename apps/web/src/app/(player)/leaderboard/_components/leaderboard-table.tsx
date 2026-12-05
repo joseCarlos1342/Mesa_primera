@@ -73,11 +73,7 @@ export function LeaderboardTable({ data, category }: { data: LeaderboardUser[], 
                       index === 2 ? "border-orange-600" :
                       "border-slate-700"
                     }`}>
-                      {user.avatar_url && getAvatarSvg(user.avatar_url) ? (
-                        <div className="w-full h-full scale-[1.2]">
-                          {getAvatarSvg(user.avatar_url)}
-                        </div>
-                      ) : (
+                      {getAvatarSvg(user.avatar_url) ?? (
                         <User className="w-6 h-6 text-slate-600" />
                       )}
                     </div>
