@@ -121,13 +121,13 @@ describe('PWAInstallPrompt', () => {
     expect(screen.queryByText(/instalar 4 ases/i)).not.toBeInTheDocument()
   })
 
-  it('muestra guía manual en iOS y permite cerrarla', async () => {
+  it('abre la guía iOS fuera del layout de navegación y permite cerrarla con Entendido', async () => {
     Object.defineProperty(window.navigator, 'userAgent', {
       configurable: true,
       value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',
     })
 
-    render(<PWAInstallPrompt />)
+    const { container } = render(<PWAInstallPrompt />)
 
     act(() => {
       jest.advanceTimersByTime(3000)
@@ -136,8 +136,10 @@ describe('PWAInstallPrompt', () => {
     expect(await screen.findByText(/instalar 4 ases/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /ver instrucciones/i }))
 
-    expect(await screen.findByText(/instalar en iphone o ipad/i)).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: /instalar en iphone o ipad/i })
+    expect(container).not.toContainElement(dialog)
     fireEvent.click(screen.getByRole('button', { name: /entendido/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(localStorage.getItem('pwa-install-dismissed')).toBeTruthy()
   })
 
@@ -157,7 +159,7 @@ describe('PWAInstallPrompt', () => {
     fireEvent.click(guide.closest('[role="dialog"]') as HTMLElement)
     expect(screen.getByText(/instalar en iphone o ipad/i)).toBeInTheDocument()
 
-    fireEvent.click(guide.closest('.fixed') as HTMLElement)
+    fireEvent.click(screen.getByTestId('sheet-backdrop'))
     expect(localStorage.getItem('pwa-install-dismissed')).toBeTruthy()
   })
 })

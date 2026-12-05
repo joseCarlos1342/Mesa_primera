@@ -9,9 +9,9 @@ export const TUTORIALS = {
       { rec: 'install', from: 2.6, to: 5.3, device: 'Android · Chrome', cap: 'Abre Mesa Primera en el navegador de tu celular' },
       { rec: 'install', from: 5.3, to: 7.9, cap: 'Aparece el aviso «Instalar 4 Ases»' },
       { rec: 'install', from: 7.9, to: 9.6, cap: 'Toca «Instalar app» y acepta la ventana del navegador' },
-      { rec: 'install-ios', from: 4.2, to: 6.4, device: 'iPhone · Safari', cap: 'En iPhone, el aviso muestra «Ver instrucciones»' },
-      { rec: 'install-ios', from: 6.4, to: 12.2, cap: 'Toca Compartir, luego «Añadir a pantalla de inicio» y «Agregar»' },
-      { rec: 'install-ios', from: 12.2, to: 13.6, cap: 'Listo: abre la app desde su ícono' },
+      { rec: 'install-ios', from: 4.92, to: 7.12, device: 'iPhone · Safari', cap: 'En iPhone, el aviso muestra «Ver instrucciones»' },
+      { rec: 'install-ios', from: 7.12, to: 12.92, cap: 'Toca Compartir, luego «Añadir a pantalla de inicio» y «Agregar»' },
+      { rec: 'install-ios', from: 12.92, to: 14.32, cap: 'Listo: abre la app desde su ícono' },
     ],
   },
   register: {

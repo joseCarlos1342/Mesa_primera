@@ -68,10 +68,30 @@ const tutorials = {
     ios.mark('guide-tap')
     await ios.human.tap(iosBanner.getByRole('button', { name: 'Ver instrucciones' }), { hold: 300 })
     await ios.page.getByRole('dialog', { name: 'Instalar en iPhone o iPad' }).waitFor()
+    const entendido = ios.page.getByRole('button', { name: 'Entendido' })
+    // Un clic en el centro también funciona con el borde inferior tapado por la nav.
+    await entendido.evaluate((button) => {
+      const { left, top, right, bottom, width, height } = button.getBoundingClientRect()
+      const cx = left + width / 2
+      const cy = top + height / 2
+      for (const [x, y] of [[left + 2, cy], [right - 2, cy], [cx, top + 2], [cx, bottom - 2]]) {
+        if (!button.contains(document.elementFromPoint(x, y))) {
+          throw new Error(`Guía iOS: «Entendido» queda tapado en (${x}, ${y})`)
+        }
+      }
+      const nav = document.querySelector('nav[aria-label="Secciones"]')
+      if (!nav) throw new Error('Guía iOS: no se encontró la navegación del jugador')
+      for (const link of nav.querySelectorAll('a')) {
+        const rect = link.getBoundingClientRect()
+        if (rect.width && rect.height && nav.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) {
+          throw new Error('Guía iOS: la navegación recibe toques por encima de la guía')
+        }
+      }
+    })
     ios.mark('guide')
     await ios.page.waitForTimeout(5200)
     ios.mark('guide-ok')
-    await ios.human.tap(ios.page.getByRole('button', { name: 'Entendido' }), { hold: 1200 })
+    await ios.human.tap(entendido, { hold: 1200 })
     await ios.stop()
   },
 
