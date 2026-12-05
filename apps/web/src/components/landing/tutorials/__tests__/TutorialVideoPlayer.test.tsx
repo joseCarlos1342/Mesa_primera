@@ -55,20 +55,21 @@ describe('TutorialVideoPlayer', () => {
     expect(phone).toHaveAttribute('data-orientation', 'portrait')
     expect(screen.getByTestId('tutorial-screen').className).toContain('aspect-[390/844]')
     const video = container.querySelector('video') as HTMLVideoElement
-    expect(video.className).toContain('object-contain')
+    expect(video.className).toContain('object-cover')
     expect(video.muted).toBe(true)
     expect(video.querySelector('source')).toHaveAttribute('src', '/tutorials/login-1.mp4')
     expect(video.querySelector('track')).not.toHaveAttribute('default')
     expect(screen.queryByRole('group', { name: /partes del tutorial/i })).not.toBeInTheDocument()
 
-    expect(await screen.findByText('Escribe tu número de celular')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Escribe tu número de celular/ })).toBeInTheDocument()
+    expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Escribe tu número de celular')
     expect(screen.getByText('Paso 1 de 5')).toBeInTheDocument()
     expect(screen.getByTestId('tutorial-caption-text').className).toContain('line-clamp-2')
   })
 
   it('sigue el video con el subtítulo y numera los pasos entre tramos', async () => {
     const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('first-game')} onClose={jest.fn()} />)
-    await screen.findByText('En Inicio toca «Jugar ahora»')
+    await screen.findByRole('button', { name: /En Inicio toca/ })
 
     let video = container.querySelector('video') as HTMLVideoElement
     setTime(video, 6)
@@ -84,7 +85,7 @@ describe('TutorialVideoPlayer', () => {
     video = container.querySelector('video') as HTMLVideoElement
     expect(video.querySelector('source')).toHaveAttribute('src', '/tutorials/first-game-2.mp4')
     expect(video).not.toHaveAttribute('poster')
-    expect(screen.getByText('Sala de espera')).toBeInTheDocument()
+    expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Sala de espera')
     expect(screen.getByText('Paso 3 de 19')).toBeInTheDocument()
 
     // El último tramo no avanza más.
@@ -118,5 +119,34 @@ describe('TutorialVideoPlayer', () => {
     render(<TutorialVideoPlayer tutorial={getTutorialDefinition('install')} onClose={onClose} />)
     fireEvent.click(screen.getByRole('button', { name: /volver a tutoriales/i }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('en escritorio lista todos los pasos y salta al tocar uno, también de otro tramo', async () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('first-game')} onClose={jest.fn()} />)
+    const list = screen.getByRole('list', { name: /pasos del tutorial/i })
+    await screen.findByRole('button', { name: /sala de espera/i })
+    expect(list.querySelectorAll('li')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: /jugar ahora/i })).toHaveAttribute('aria-current', 'step')
+
+    // Mismo tramo: mueve el video al inicio del paso.
+    const video = container.querySelector('video') as HTMLVideoElement
+    fireEvent.click(screen.getByRole('button', { name: /un texto largo/i }))
+    expect(video.currentTime).toBe(4)
+    expect(screen.getByText('Paso 2 de 19')).toBeInTheDocument()
+
+    // Otro tramo: cambia de video y busca al cargar los metadatos.
+    fireEvent.click(screen.getByRole('button', { name: /sala de espera/i }))
+    expect(screen.getByTestId('tutorial-phone')).toHaveAttribute('data-orientation', 'landscape')
+    const next = container.querySelector('video') as HTMLVideoElement
+    fireEvent.loadedMetadata(next)
+    expect(next.currentTime).toBe(0)
+    expect(screen.getByText('Paso 3 de 19')).toBeInTheDocument()
+    fireEvent.loadedMetadata(next)
+  })
+
+  it('el video llena la pantalla del teléfono', () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('login')} onClose={jest.fn()} />)
+    const video = container.querySelector('video') as HTMLVideoElement
+    for (const cls of ['absolute', 'inset-0', 'h-full', 'w-full', 'object-cover']) expect(video.className).toContain(cls)
   })
 })
