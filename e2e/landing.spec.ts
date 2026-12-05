@@ -47,6 +47,8 @@ test('el tablero enseña cada mano al hacer scroll en escritorio', async ({ page
 test('menú móvil y tutorial accesibles con teclado', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/', { waitUntil: 'networkidle' })
+  // En `next dev` el indicador de Next.js (nextjs-portal) tapa el botón del menú; no existe en producción.
+  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' })
 
   const toggle = page.getByRole('button', { name: /abrir menú/i })
   await toggle.click()

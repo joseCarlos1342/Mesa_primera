@@ -1,3 +1,15 @@
+# Credenciales y sesiones de grabación (nunca al repo)
+/.env.recording
+/.auth/
+# Grabaciones crudas de Playwright; solo se versiona el clip recortado de cada tutorial
+/recordings/
+# Derivados regenerables con scripts/build.mjs (clips H.264, proyectos por tutorial, GSAP copiado)
+/media/
+/projects/
+/vendor/
+/assets/fonts/
+/captions/
+
 # HyperFrames verification output
 /snapshots/
 /.thumbnails/

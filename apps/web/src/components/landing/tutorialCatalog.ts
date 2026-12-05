@@ -1,103 +1,120 @@
-import type { TutorialStep, TutorialVideoAsset } from './tutorials/TutorialWalkthrough'
+export type TutorialOrientation = 'portrait' | 'landscape' | 'mixed'
 
-export type TutorialPreviewTone = 'system' | 'auth' | 'wallet' | 'game' | 'social'
+export interface TutorialVideo {
+  /** MP4 H.264 1920×1080 renderizado con HyperFrames a partir de una grabación real de la app. */
+  readonly src: string
+  readonly poster: string
+  /** Subtítulos WebVTT en español (los videos no tienen voz). */
+  readonly captions: string
+  /** Duración en segundos, para mostrarla en la tarjeta. */
+  readonly duration: number
+}
 
 export interface TutorialDefinition {
   readonly key: string
   readonly title: string
   readonly description: string
   readonly stepCount: number
-  readonly preview: {
-    readonly eyebrow: string
-    readonly action: string
-    readonly tone: TutorialPreviewTone
-  }
-  readonly video?: TutorialVideoAsset
-  readonly loader: () => Promise<TutorialStep[]>
+  /** Orientación de la pantalla grabada: la mesa de juego se usa en horizontal. */
+  readonly orientation: TutorialOrientation
+  /** Oculto en la landing mientras la función no esté disponible para los jugadores. */
+  readonly hidden?: boolean
+  readonly video: TutorialVideo
 }
 
+function video(key: string, duration: number): TutorialVideo {
+  return {
+    src: `/tutorials/${key}-tutorial.mp4`,
+    poster: `/tutorials/${key}-tutorial-poster.jpg`,
+    captions: `/tutorials/${key}-tutorial.vtt`,
+    duration,
+  }
+}
+
+// Los videos se regeneran con apps/web/tutorial-videos (Playwright + HyperFrames);
+// stepCount y duration deben coincidir con captions/<key>.json de esa carpeta.
 export const TUTORIAL_CATALOG = [
   {
     key: 'install',
     title: 'Cómo instalar la app',
-    description: 'Agrega Mesa Primera a tu celular como app.',
-    stepCount: 5,
-    preview: { eyebrow: 'Instalación', action: 'Instalar app', tone: 'system' },
-    loader: () => import('./tutorials/InstallAppTutorial').then((module) => module.installAppSteps),
+    description: 'Agrega Mesa Primera a tu celular, en Android o iPhone.',
+    stepCount: 6,
+    orientation: 'portrait',
+    video: video('install', 16.4),
   },
   {
     key: 'register',
     title: 'Cómo registrarte',
-    description: 'Crea tu cuenta en menos de 2 minutos.',
-    stepCount: 4,
-    preview: { eyebrow: 'Nueva cuenta', action: 'Reclamar mi lugar', tone: 'auth' },
-    video: {
-      src: '/tutorials/register-tutorial.mp4',
-      poster: '/tutorials/register-tutorial-poster.png',
-      title: 'Guía animada para registrarte en Mesa Primera',
-      captions: '/tutorials/register-tutorial.vtt',
-    },
-    loader: () => import('./tutorials/RegisterTutorial').then((module) => module.registerSteps),
+    description: 'Crea tu cuenta con tu nombre, apodo y celular.',
+    stepCount: 6,
+    orientation: 'portrait',
+    video: video('register', 16.8),
   },
   {
     key: 'login',
     title: 'Cómo iniciar sesión',
-    description: 'Entra con tu teléfono, PIN o huella.',
-    stepCount: 4,
-    preview: { eyebrow: 'Acceso seguro', action: 'Entrar a jugar', tone: 'auth' },
-    loader: () => import('./tutorials/LoginTutorial').then((module) => module.loginSteps),
+    description: 'Entra con tu celular y tu clave de 6 dígitos.',
+    stepCount: 5,
+    orientation: 'portrait',
+    video: video('login', 17.6),
   },
   {
     key: 'wallet',
     title: 'Cómo cargar saldo',
-    description: 'Deposita fondos vía Nequi y juega.',
-    stepCount: 4,
-    preview: { eyebrow: 'Billetera', action: 'Cargar saldo', tone: 'wallet' },
-    loader: () => import('./tutorials/WalletTutorial').then((module) => module.walletSteps),
+    description: 'Envía por Nequi y sube el comprobante.',
+    stepCount: 5,
+    orientation: 'portrait',
+    video: video('wallet', 14),
   },
   {
     key: 'withdraw',
     title: 'Cómo retirar saldo',
-    description: 'Retira tus ganancias a tu cuenta bancaria.',
-    stepCount: 2,
-    preview: { eyebrow: 'Billetera', action: 'Confirmar retiro', tone: 'wallet' },
-    loader: () => import('./tutorials/WithdrawTutorial').then((module) => module.withdrawSteps),
+    description: 'Pide el retiro a una cuenta a tu nombre.',
+    stepCount: 5,
+    orientation: 'portrait',
+    video: video('withdraw', 12.8),
   },
   {
     key: 'transfer',
     title: 'Cómo transferir saldo',
-    description: 'Envía fichas a otros jugadores.',
+    description: 'Envía saldo a otro jugador por su celular.',
     stepCount: 5,
-    preview: { eyebrow: 'Transferencia', action: 'Buscar destinatario', tone: 'wallet' },
-    loader: () => import('./tutorials/TransferTutorial').then((module) => module.transferSteps),
+    orientation: 'portrait',
+    // Las transferencias están desactivadas (supabase/migrations/20261108010000_disable_unsafe_transfers.sql).
+    hidden: true,
+    video: video('transfer', 15.8),
   },
   {
     key: 'first-game',
     title: 'Cómo jugar tu primera partida',
-    description: 'Únete a una mesa y empieza a jugar.',
-    stepCount: 4,
-    preview: { eyebrow: 'Mesa en vivo', action: 'Entrar a mesa', tone: 'game' },
-    loader: () => import('./tutorials/FirstGameTutorial').then((module) => module.firstGameSteps),
+    description: 'Una mano real, del lobby al reparto del pozo.',
+    stepCount: 19,
+    orientation: 'mixed',
+    video: video('first-game', 102.3),
   },
   {
     key: 'game-menu',
     title: 'Funciones del menú de mesa',
-    description: 'Audio, reglas, admin, transferir y salir.',
-    stepCount: 4,
-    preview: { eyebrow: 'Opciones de mesa', action: 'Abrir menú', tone: 'game' },
-    loader: () => import('./tutorials/GameMenuTutorial').then((module) => module.gameMenuSteps),
+    description: 'Reglas, ayuda del admin, audio y salir.',
+    stepCount: 5,
+    orientation: 'landscape',
+    video: video('game-menu', 23.8),
   },
   {
     key: 'friends',
     title: 'Amigos',
-    description: 'Agrega, elimina, invita y chatea con amigos.',
-    stepCount: 5,
-    preview: { eyebrow: 'Social club', action: 'Agregar amigo', tone: 'social' },
-    loader: () => import('./tutorials/FriendsTutorial').then((module) => module.friendsSteps),
+    description: 'Agrega, escribe, invita y elimina amigos.',
+    stepCount: 7,
+    orientation: 'portrait',
+    video: video('friends', 25.1),
   },
 ] as const satisfies readonly TutorialDefinition[]
 
 export type TutorialKey = (typeof TUTORIAL_CATALOG)[number]['key']
+
+export const VISIBLE_TUTORIALS: readonly TutorialDefinition[] = TUTORIAL_CATALOG.filter(
+  (tutorial: TutorialDefinition) => !tutorial.hidden,
+)
 
 export function getTutorialDefinition(key: TutorialKey): TutorialDefinition {
   const tutorial = TUTORIAL_CATALOG.find((item) => item.key === key)
@@ -107,4 +124,10 @@ export function getTutorialDefinition(key: TutorialKey): TutorialDefinition {
   }
 
   return tutorial
+}
+
+/** 102.3 → "1:42" */
+export function formatTutorialDuration(seconds: number): string {
+  const total = Math.round(seconds)
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }

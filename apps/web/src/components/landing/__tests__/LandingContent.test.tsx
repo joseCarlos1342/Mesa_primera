@@ -30,40 +30,12 @@ jest.mock('next/link', () => ({
 
 jest.mock('next/dynamic', () => ({
   __esModule: true,
-  default: jest.fn((loader: unknown) => {
-    const source = String(loader)
-    if (source.includes('LocationMapInner')) {
-      return function MockDynamicLocationMap() {
-        return <div data-testid="location-map-dynamic">Mapa dinámico</div>
-      }
-    }
-    return function MockDynamicTutorialWalkthrough(props: {
-      onClose?: () => void
-      video?: { src: string; poster: string; captions: string }
-    }) {
-      return (
-        <div data-testid="tutorial-walkthrough-dynamic">
-          <button type="button" onClick={props.onClose}>Cerrar tutorial</button>
-          {props.video && (
-            <span data-testid="tutorial-video-prop">
-              {props.video.src}|{props.video.poster}|{props.video.captions}
-            </span>
-          )}
-        </div>
-      )
-    }
-  }),
+  default: jest.fn(() =>
+    function MockDynamicLocationMap() {
+      return <div data-testid="location-map-dynamic">Mapa dinámico</div>
+    },
+  ),
 }))
-
-jest.mock('../tutorials/InstallAppTutorial', () => ({ installAppSteps: [{ label: 'Paso 1', screen: <div>Instalar app</div> }] }))
-jest.mock('../tutorials/RegisterTutorial', () => ({ registerSteps: [{ label: 'Paso 1', screen: <div>Registro</div> }] }))
-jest.mock('../tutorials/LoginTutorial', () => ({ loginSteps: [{ label: 'Paso 1', screen: <div>Login</div> }] }))
-jest.mock('../tutorials/WalletTutorial', () => ({ walletSteps: [{ label: 'Paso 1', screen: <div>Wallet</div> }] }))
-jest.mock('../tutorials/WithdrawTutorial', () => ({ withdrawSteps: [{ label: 'Paso 1', screen: <div>Retiro</div> }] }))
-jest.mock('../tutorials/TransferTutorial', () => ({ transferSteps: [{ label: 'Paso 1', screen: <div>Transferencia</div> }] }))
-jest.mock('../tutorials/FirstGameTutorial', () => ({ firstGameSteps: [{ label: 'Paso 1', screen: <div>Primera partida</div> }] }))
-jest.mock('../tutorials/GameMenuTutorial', () => ({ gameMenuSteps: [{ label: 'Paso 1', screen: <div>Menu mesa</div> }] }))
-jest.mock('../tutorials/FriendsTutorial', () => ({ friendsSteps: [{ label: 'Paso 1', screen: <div>Amigos</div> }] }))
 
 type ObserverEntry = { isIntersecting: boolean; target?: Element }
 interface MockObserver {
@@ -322,10 +294,10 @@ describe('LandingContent', () => {
     render(<LandingContent />)
 
     const section = tutorialsSection()
-    expect(within(section).getAllByTestId('tutorial-card')).toHaveLength(9)
-    expect(within(section).getAllByText('5 pasos')).toHaveLength(3)
-    expect(within(section).getAllByText('4 pasos')).toHaveLength(5)
-    expect(within(section).getByText('2 pasos')).toBeInTheDocument()
+    expect(within(section).getAllByTestId('tutorial-card')).toHaveLength(8)
+    expect(within(section).getByText('0:18 · 5 pasos')).toBeInTheDocument()
+    expect(within(section).getAllByText('Celular vertical')).toHaveLength(6)
+    expect(within(section).getByText('Mesa horizontal')).toBeInTheDocument()
     expect(document.getElementById('instalar-app')).toHaveAttribute('aria-label', 'Abrir tutorial: Cómo instalar la app')
 
     fireEvent.click(within(section).getByRole('button', { name: /tutoriales siguientes/i }))
@@ -334,36 +306,35 @@ describe('LandingContent', () => {
     expect(scrollByMock).toHaveBeenCalledTimes(2)
   })
 
-  it('abre un tutorial, bloquea el scroll y lo cierra devolviendo el foco', async () => {
+  it('abre un tutorial en video, bloquea el scroll y lo cierra devolviendo el foco', async () => {
     render(<LandingContent />)
 
     const card = screen.getByRole('button', { name: /abrir tutorial: cómo instalar la app/i })
     card.focus()
     fireEvent.click(card)
 
-    expect(screen.getByRole('status')).toHaveTextContent(/cargando tutorial/i)
-    expect(await screen.findByTestId('tutorial-walkthrough-dynamic')).toBeInTheDocument()
-    expect(screen.getByRole('dialog', { name: /cómo instalar la app/i })).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: /cómo instalar la app/i })
+    expect(dialog.querySelector('video source')).toHaveAttribute('src', '/tutorials/install-tutorial.mp4')
     expect(document.body.style.overflow).toBe('hidden')
 
-    fireEvent.click(screen.getByTestId('tutorial-walkthrough-dynamic'))
-    expect(screen.getByTestId('tutorial-walkthrough-dynamic')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('heading', { name: /cómo instalar la app/i }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /cerrar tutorial/i }))
+      fireEvent.click(screen.getByRole('button', { name: /volver a tutoriales/i }))
     })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(document.body.style.overflow).toBe('')
     expect(card).toHaveFocus()
   })
 
-  it('pasa video y subtítulos al tutorial de registro y cierra con Escape', async () => {
+  it('muestra video, póster y subtítulos del registro y cierra con Escape', () => {
     render(<LandingContent />)
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
-    expect(await screen.findByTestId('tutorial-video-prop')).toHaveTextContent(
-      '/tutorials/register-tutorial.mp4|/tutorials/register-tutorial-poster.png|/tutorials/register-tutorial.vtt',
-    )
+    const video = screen.getByRole('dialog').querySelector('video')
+    expect(video).toHaveAttribute('poster', '/tutorials/register-tutorial-poster.jpg')
+    expect(video?.querySelector('track')).toHaveAttribute('src', '/tutorials/register-tutorial.vtt')
 
     fireEvent.keyDown(document, { key: 'a' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -371,84 +342,55 @@ describe('LandingContent', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('cierra el tutorial al tocar el fondo', async () => {
+  it('cierra el tutorial al tocar el fondo', () => {
     render(<LandingContent />)
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: amigos/i }))
-    await screen.findByTestId('tutorial-walkthrough-dynamic')
     fireEvent.click(screen.getByRole('dialog'))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('mantiene el foco dentro del tutorial con Tab', async () => {
+  it('mantiene el foco dentro del tutorial con Tab', () => {
     render(<LandingContent />)
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo iniciar sesión/i }))
-    await screen.findByTestId('tutorial-walkthrough-dynamic')
     const dialog = screen.getByRole('dialog')
-    const only = screen.getByRole('button', { name: /cerrar tutorial/i })
+    const video = dialog.querySelector('video') as HTMLVideoElement
+    const back = screen.getByRole('button', { name: /volver a tutoriales/i })
 
     fireEvent.keyDown(dialog, { key: 'ArrowDown' })
-    only.focus()
+    back.focus()
     fireEvent.keyDown(dialog, { key: 'Tab' })
-    expect(only).toHaveFocus()
+    expect(video).toHaveFocus()
     fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
-    expect(only).toHaveFocus()
+    expect(back).toHaveFocus()
 
     dialog.focus()
     fireEvent.keyDown(dialog, { key: 'Tab' })
     expect(dialog).toHaveFocus()
   })
 
-  it('ignora Tab cuando el tutorial no tiene elementos enfocables', () => {
+  it('muestra 8 tarjetas con póster real y oculta la transferencia desactivada', () => {
+    render(<LandingContent />)
+    const section = tutorialsSection()
+
+    const cards = within(section).getAllByTestId('tutorial-card')
+    expect(cards).toHaveLength(8)
+    expect(within(section).queryByRole('button', { name: /abrir tutorial: cómo transferir saldo/i })).not.toBeInTheDocument()
+    const firstGame = within(section).getByRole('button', { name: /abrir tutorial: cómo jugar tu primera partida/i })
+    expect(firstGame.querySelector('img')).toHaveAttribute('src', '/tutorials/first-game-tutorial-poster.jpg')
+    expect(firstGame).toHaveTextContent('1:42 · 19 pasos')
+    expect(firstGame).toHaveTextContent('Vertical y mesa horizontal')
+  })
+
+  it('ignora Tab cuando el diálogo no tiene elementos enfocables', () => {
     render(<LandingContent />)
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo cargar saldo/i }))
     const dialog = screen.getByRole('dialog')
+    dialog.querySelectorAll('button, video').forEach((el) => el.remove())
     expect(() => fireEvent.keyDown(dialog, { key: 'Tab' })).not.toThrow()
-  })
-
-  it('muestra un error recuperable si el tutorial no carga', async () => {
-    const catalog = jest.requireActual('../tutorialCatalog') as typeof import('../tutorialCatalog')
-    const definition = catalog.getTutorialDefinition('withdraw')
-    const spy = jest.spyOn(definition, 'loader').mockRejectedValueOnce(new Error('offline'))
-    render(<LandingContent />)
-
-    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo retirar saldo/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo cargar/i)
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /volver a tutoriales/i }))
-    })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    spy.mockRestore()
-  })
-
-  it('descarta la carga de un tutorial cerrado antes de terminar', async () => {
-    const catalog = jest.requireActual('../tutorialCatalog') as typeof import('../tutorialCatalog')
-    const definition = catalog.getTutorialDefinition('transfer')
-    let resolveSteps: (steps: never[]) => void = () => undefined
-    let rejectSteps: (error: Error) => void = () => undefined
-    const spy = jest
-      .spyOn(definition, 'loader')
-      .mockReturnValueOnce(new Promise((resolve) => { resolveSteps = resolve }))
-      .mockReturnValueOnce(new Promise((_, reject) => { rejectSteps = reject }))
-    render(<LandingContent />)
-    const card = screen.getByRole('button', { name: /abrir tutorial: cómo transferir saldo/i })
-
-    fireEvent.click(card)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    fireEvent.click(card)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await act(async () => {
-      resolveSteps([])
-      rejectSteps(new Error('tarde'))
-    })
-
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    spy.mockRestore()
   })
 
   it('renderiza las preguntas frecuentes como acordeón con el texto en el DOM', () => {
