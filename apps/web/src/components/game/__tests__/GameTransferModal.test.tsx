@@ -8,6 +8,8 @@ jest.mock('@/utils/avatars', () => ({
 
 type MessageData = {
   success: boolean
+  operationId?: string
+  retryable?: boolean
   userId?: string
   name?: string
   recipientName?: string
@@ -114,6 +116,7 @@ describe('GameTransferModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
 
     expect(room.send).toHaveBeenCalledWith('transfer', {
+      operationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       recipientUserId: 'user-2',
       amountCents: 100000,
     })
@@ -309,5 +312,61 @@ describe('GameTransferModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
 
     expect(screen.getByText(/Paso 1 de 4/)).toBeInTheDocument()
+  })
+
+  async function reachReviewAndSend(room: MockRoom) {
+    await goToAmountStep(room)
+    fireEvent.change(screen.getByLabelText('Monto a enviar'), { target: { value: '1000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    const call = (room.send as jest.Mock).mock.calls.find(([type]) => type === 'transfer')
+    return call[1].operationId as string
+  }
+
+  it('reintenta con el mismo operationId e ignora respuestas de otra operación', async () => {
+    const room = makeRoom()
+    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    const op = await reachReviewAndSend(room)
+
+    room.emitMessage('transfer-result', { success: true, operationId: 'otra', amountCents: 1 })
+    expect(screen.queryByText('Transferencia exitosa')).not.toBeInTheDocument()
+
+    room.emitMessage('transfer-result', { success: false, operationId: op, error: 'Error interno', retryable: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    const sends = (room.send as jest.Mock).mock.calls.filter(([type]) => type === 'transfer')
+    expect(sends).toHaveLength(2)
+    expect(sends[1][1].operationId).toBe(op)
+
+    room.emitMessage('transfer-result', { success: true, operationId: op, recipientName: 'Ana', amountCents: 100000, newBalance: 150000 })
+    expect(screen.getByText('Transferencia exitosa')).toBeInTheDocument()
+  })
+
+  it('ofrece reintentar si la mesa no responde a tiempo', async () => {
+    jest.useFakeTimers()
+    try {
+      const room = makeRoom()
+      render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+      await reachReviewAndSend(room)
+      act(() => { jest.advanceTimersByTime(15_000) })
+      expect(screen.getByText(/No recibimos respuesta de la mesa/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Reintentar' })).toBeEnabled()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('un error de negocio no ofrece reintentar y cancelar crea una operación nueva', async () => {
+    const room = makeRoom()
+    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    const op = await reachReviewAndSend(room)
+    room.emitMessage('transfer-result', { success: false, operationId: op, error: 'Podrás transferir cuando termine la mano' })
+    expect(screen.getByText('Podrás transferir cuando termine la mano')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirmar' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    const sends = (room.send as jest.Mock).mock.calls.filter(([type]) => type === 'transfer')
+    expect(sends[1][1].operationId).not.toBe(op)
   })
 })

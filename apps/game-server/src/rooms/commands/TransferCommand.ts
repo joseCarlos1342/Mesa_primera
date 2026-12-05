@@ -1,118 +1,157 @@
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
+import type { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
+import { redis } from "../../services/redis";
+import { WALLET_CREDIT_CHANNEL, syncPlayerWallet } from "../core/WalletSync";
 
 /**
- * TransferCommand — handler `transfer` (P2P entre jugadores) — Fase 2.3.
+ * TransferCommand — transferencia desde la mesa (docs/finance/transferencias-protocolo.md).
  *
- * Comportamiento idéntico al original embebido en `MesaRoom.onCreate()`.
- * Mantenemos el cast `any` para acceso a privates durante la fase de extracción.
+ * - Solo fuera de una mano activa del emisor: sala de espera sin cuenta atrás,
+ *   o jugador en espera de la próxima partida.
+ * - La base es la autoridad (`transfer_from_table`, idempotente por operationId).
+ *   La mesa nunca resta ni suma fichas a mano: WalletSync las relee del ledger,
+ *   así un aviso repetido o una caída del motor no descuadran nada.
+ * - Una transferencia en vuelo por usuario; mientras haya alguna, la cuenta
+ *   atrás no arranca la partida (ver MesaRoom).
  */
 
-type RoomCtx = MesaRoom;
-
 interface TransferPayload {
-  recipientUserId?: string;
-  amountCents?: number;
+  operationId?: unknown;
+  recipientUserId?: unknown;
+  amountCents?: unknown;
 }
 
-export async function handleTransfer(
-  room: MesaRoom,
-  client: Client,
-  message: TransferPayload,
-): Promise<void> {
-  const r: RoomCtx = room;
-  // Solo jugadores reales pueden transferir (no spectators)
-  if (r.spectators.has(client.sessionId)) return;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const MIN_TRANSFER_CENTS = 100_000;
+export const MAX_TRANSFER_CENTS = 50_000_000;
 
-  const sender = r.state.players.get(client.sessionId);
+type TransferReply = { success: false; error: string; operationId?: string; retryable?: boolean };
+
+function canTransferNow(room: MesaRoom, sender: Player): boolean {
+  if (sender.isWaiting) return true;
+  return room.state.phase === "LOBBY" && room.state.countdown === -1;
+}
+
+function findSessionByUserId(room: MesaRoom, userId: string): string | null {
+  for (const [sessionId, player] of room.state.players.entries() as IterableIterator<[string, Player]>) {
+    if (player.supabaseUserId === userId) return sessionId;
+  }
+  return null;
+}
+
+export async function handleTransfer(room: MesaRoom, client: Client, message: TransferPayload): Promise<void> {
+  if (room.spectators.has(client.sessionId)) return;
+  const reply = (payload: TransferReply | Record<string, unknown>) => client.send("transfer-result", payload);
+
+  const sender = room.state.players.get(client.sessionId) as Player | undefined;
   if (!sender || !sender.supabaseUserId) {
-    client.send("transfer-result", { success: false, error: "Jugador no válido" });
+    reply({ success: false, error: "Jugador no válido" });
     return;
   }
 
-  const { recipientUserId, amountCents } = message;
-
-  if (!recipientUserId || typeof amountCents !== "number") {
-    client.send("transfer-result", { success: false, error: "Datos inválidos" });
+  const { operationId, recipientUserId, amountCents } = message ?? {};
+  if (typeof operationId !== "string" || !UUID_PATTERN.test(operationId)
+      || typeof recipientUserId !== "string" || !UUID_PATTERN.test(recipientUserId)
+      || typeof amountCents !== "number" || !Number.isSafeInteger(amountCents)) {
+    reply({ success: false, error: "Datos inválidos" });
     return;
   }
-
-  // Validar monto mínimo
-  if (amountCents < 10000) {
-    client.send("transfer-result", { success: false, error: "El monto mínimo es $100" });
+  if (amountCents < MIN_TRANSFER_CENTS || amountCents % MIN_TRANSFER_CENTS !== 0) {
+    reply({ success: false, error: "El monto mínimo es $1.000, en múltiplos de $1.000", operationId });
     return;
   }
-
-  // Validar que el sender tiene suficientes chips
-  if (amountCents > sender.chips) {
-    client.send("transfer-result", { success: false, error: "Saldo insuficiente en la mesa" });
+  if (amountCents > MAX_TRANSFER_CENTS) {
+    reply({ success: false, error: "El máximo por transferencia es $500.000", operationId });
     return;
   }
-
-  // No auto-transferencia
   if (sender.supabaseUserId === recipientUserId) {
-    client.send("transfer-result", { success: false, error: "No puedes transferirte a ti mismo" });
+    reply({ success: false, error: "No puedes transferirte a ti mismo", operationId });
+    return;
+  }
+  if (!canTransferNow(room, sender)) {
+    reply({ success: false, error: "Podrás transferir cuando termine la mano", operationId });
+    return;
+  }
+  if (amountCents > sender.chips) {
+    reply({ success: false, error: "Saldo insuficiente en la mesa", operationId });
+    return;
+  }
+  if (room.transferringUserIds.has(sender.supabaseUserId)) {
+    reply({ success: false, error: "Ya hay una transferencia en curso", operationId, retryable: true });
     return;
   }
 
-  r.transfersInFlight++;
+  const senderUserId = sender.supabaseUserId;
+  room.transferringUserIds.add(senderUserId);
+  room.transfersInFlight++;
   try {
-    const result = await SupabaseService.transferBetweenPlayers(
-      sender.supabaseUserId,
-      recipientUserId,
+    const result = await SupabaseService.transferFromTable({
+      operationId,
+      senderId: senderUserId,
+      roomId: room.roomId,
+      recipientId: recipientUserId,
       amountCents,
-      { roomId: r.roomId },
-    );
+    });
 
     if (!result.success) {
-      client.send("transfer-result", {
+      reply({
         success: false,
         error: result.error || "Error en la transferencia",
+        operationId,
+        retryable: result.retryable === true,
       });
       return;
     }
 
-    // Actualizar chips del sender inmediatamente
-    sender.chips -= amountCents;
+    // Las fichas se toman del ledger. Un segundo intento cubre una lectura fallida;
+    // si aun así falla, el respaldo al volver a LOBBY y al reconectar lo corrige.
+    if (await syncPlayerWallet(room, senderUserId) === 0 && !result.idempotent) {
+      await syncPlayerWallet(room, senderUserId);
+    }
 
-    // Buscar si el recipient está en esta room y actualizar sus chips
-    let recipientSessionId: string | null = null;
-    r.state.players.forEach((player: any, sessionId: string) => {
-      if (player.supabaseUserId === recipientUserId) {
-        player.chips += amountCents;
-        recipientSessionId = sessionId;
-      }
-    });
+    const recipientSessionId = findSessionByUserId(room, recipientUserId);
+    if (recipientSessionId) await syncPlayerWallet(room, recipientUserId);
+    // Aviso para cualquier otra mesa donde esté sentado el receptor (solo el userId).
+    void Promise.resolve()
+      .then(() => redis.publish(WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: recipientUserId })))
+      .catch((err: Error) => console.warn("[TransferCommand] No se pudo publicar wallet_credit:", err?.message));
 
-    // Notificar al sender
-    client.send("transfer-result", {
+    reply({
       success: true,
+      operationId,
       recipientName: result.recipientName,
       amountCents,
       newBalance: sender.chips,
     });
 
-    // Notificar al recipient si está en la room
-    if (recipientSessionId) {
-      const recipientClient = r.clientMap.get(recipientSessionId);
-      if (recipientClient) {
-        recipientClient.send("transfer-received", {
-          senderName: sender.nickname,
-          amountCents,
-          newBalance: r.state.players.get(recipientSessionId)?.chips || 0,
-        });
-      }
+    if (recipientSessionId && !result.idempotent) {
+      room.clientMap.get(recipientSessionId)?.send("transfer-received", {
+        senderName: sender.nickname,
+        amountCents,
+        newBalance: room.state.players.get(recipientSessionId)?.chips ?? 0,
+      });
     }
 
-    console.log(`[MesaRoom] Transfer: ${sender.nickname} → ${result.recipientName}, $${amountCents / 100}`);
+    console.log(JSON.stringify({
+      event: "table_transfer",
+      roomId: room.roomId,
+      phase: room.state.phase,
+      operationId,
+      amountCents,
+      idempotent: result.idempotent === true,
+    }));
   } catch (e) {
-    console.error("[MesaRoom] Transfer error:", e);
-    client.send("transfer-result", {
+    console.error("[TransferCommand] Error inesperado:", (e as Error)?.message);
+    reply({
       success: false,
       error: "Error interno al procesar la transferencia",
+      operationId,
+      retryable: true,
     });
   } finally {
-    r.transfersInFlight--;
+    room.transferringUserIds.delete(senderUserId);
+    room.transfersInFlight--;
   }
 }

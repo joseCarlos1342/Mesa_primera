@@ -7,6 +7,11 @@ import { createClient } from '@/utils/supabase/server'
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
 }))
+jest.mock('@/utils/redis', () => ({ redis: { publish: jest.fn() } }))
+jest.mock('@/app/actions/anti-fraud', () => ({ enforceRateLimiting: jest.fn() }))
+
+import { redis } from '@/utils/redis'
+import { enforceRateLimiting } from '@/app/actions/anti-fraud'
 
 describe('Transfer Server Actions', () => {
   let mockSupabase: any
@@ -22,6 +27,8 @@ describe('Transfer Server Actions', () => {
     }
 
     ;(createClient as jest.Mock).mockResolvedValue(mockSupabase)
+    ;(redis.publish as jest.Mock).mockResolvedValue(1)
+    ;(enforceRateLimiting as jest.Mock).mockResolvedValue({ success: true })
   })
 
   describe('lookupUserByPhone', () => {
@@ -106,70 +113,78 @@ describe('Transfer Server Actions', () => {
   })
 
   describe('transferToPlayer', () => {
+    const OP = 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33'
+    const RECIPIENT = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22'
+
     it('returns error when not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
-      const result = await transferToPlayer('recipient-id', 100000)
+      const result = await transferToPlayer(OP, RECIPIENT, 100000)
       expect(result).toEqual({ error: 'No autenticado' })
     })
 
-    it('returns error for invalid recipient UUID', async () => {
-      const result = await transferToPlayer('not-a-uuid', 100000)
-      expect(result.error).toBeTruthy()
+    it.each([
+      ['no-uuid', RECIPIENT, 100000, 'Operación inválida'],
+      [OP, 'not-a-uuid', 100000, 'ID de destinatario inválido'],
+      [OP, RECIPIENT, 5000, 'El monto mínimo es $1.000'],
+      [OP, RECIPIENT, 150000, 'El monto debe ser múltiplo de $1.000 COP'],
+      [OP, RECIPIENT, 50100000, 'El máximo por transferencia es $500.000'],
+    ])('valida %s / %s / %s', async (op, recipient, amount, error) => {
+      const result = await transferToPlayer(op, recipient, amount)
+      expect(result).toEqual({ error })
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
     })
 
-    it('returns error for amount below minimum', async () => {
-      const result = await transferToPlayer('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 5000)
-      expect(result).toEqual({ error: 'El monto mínimo es $1.000' })
+    it('respeta el límite de intentos', async () => {
+      ;(enforceRateLimiting as jest.Mock).mockResolvedValue({ error: 'Demasiados intentos.' })
+      const result = await transferToPlayer(OP, RECIPIENT, 100000)
+      expect(result).toEqual({ error: 'Demasiados intentos.' })
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
     })
 
-    it('sends p_sender_id to RPC and maps success payload correctly', async () => {
+    it('llama a transfer_from_wallet con el operationId y avisa a la mesa del receptor', async () => {
       mockSupabase.rpc.mockResolvedValue({
-        data: {
-          reference_id: 'ref-123',
-          sender_balance_after: 450000,
-          recipient_name: 'PlayerTwo',
-          amount_cents: 100000,
-        },
+        data: { success: true, operation_id: OP, sender_balance_after: 450000, recipient_name: 'PlayerTwo', amount_cents: 100000 },
         error: null,
       })
 
-      const recipientId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22'
-      const result = await transferToPlayer(recipientId, 100000)
+      const result = await transferToPlayer(OP, RECIPIENT, 100000)
 
-      // Must include p_sender_id so the RPC resolves the sender even when
-      // auth.uid() is NULL inside SECURITY DEFINER context
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('transfer_between_players', {
-        p_recipient_id: recipientId,
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('transfer_from_wallet', {
+        p_operation_id: OP,
+        p_recipient_id: RECIPIENT,
         p_amount_cents: 100000,
-        p_sender_id: 'user-1',
       })
+      expect(redis.publish).toHaveBeenCalledWith('wallet_credit', JSON.stringify({ userId: RECIPIENT }))
       expect(result).toEqual({
         success: true,
-        referenceId: 'ref-123',
+        operationId: OP,
         senderBalanceAfter: 450000,
         recipientName: 'PlayerTwo',
         amountCents: 100000,
       })
     })
 
-    it('returns error from RPC rejection', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { error: 'Saldo insuficiente' },
-        error: null,
-      })
-
-      const result = await transferToPlayer('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22', 100000)
-      expect(result).toEqual({ error: 'Saldo insuficiente' })
+    it('confirma aunque Redis no esté disponible', async () => {
+      mockSupabase.rpc.mockResolvedValue({ data: { success: true, operation_id: OP, amount_cents: 100000 }, error: null })
+      ;(redis.publish as jest.Mock).mockRejectedValue(new Error('sin redis'))
+      const result = await transferToPlayer(OP, RECIPIENT, 100000)
+      expect(result).toMatchObject({ success: true, operationId: OP })
     })
 
-    it('returns error on RPC failure', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: null,
-        error: { message: 'connection refused' },
-      })
+    it('devuelve el error de negocio sin marcarlo como reintentable', async () => {
+      mockSupabase.rpc.mockResolvedValue({ data: { error: 'Saldo insuficiente' }, error: null })
+      const result = await transferToPlayer(OP, RECIPIENT, 100000)
+      expect(result).toEqual({ error: 'Saldo insuficiente' })
+      expect(redis.publish).not.toHaveBeenCalled()
+    })
 
-      const result = await transferToPlayer('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22', 100000)
-      expect(result).toEqual({ error: 'Error al procesar la transferencia' })
+    it.each([
+      [{ data: null, error: { message: 'connection refused' } }],
+      [{ data: { success: false }, error: null }],
+    ])('marca como reintentable un fallo transitorio (%o)', async (response) => {
+      mockSupabase.rpc.mockResolvedValue(response)
+      const result = await transferToPlayer(OP, RECIPIENT, 100000)
+      expect(result).toEqual({ error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true })
     })
   })
 })

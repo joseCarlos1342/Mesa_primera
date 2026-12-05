@@ -190,6 +190,16 @@ async function getOrCreateTableId(tableName: string): Promise<string> {
   return newTable.id;
 }
 
+export interface TransferFromTableResult {
+  success: boolean;
+  error?: string;
+  /** true si es un fallo transitorio: se puede reintentar con el mismo operationId. */
+  retryable?: boolean;
+  idempotent?: boolean;
+  recipientName?: string;
+  senderBalanceAfter?: number;
+}
+
 export class SupabaseService {
   /**
    * Indica si el jugador tiene una recarga enviada que el admin aún no resolvió.
@@ -1284,40 +1294,43 @@ export class SupabaseService {
   }
 
   /**
-   * Transfers balance between two players atomically via the transfer_between_players RPC.
-   * Creates two immutable ledger entries (debit sender + credit recipient) in one transaction.
+   * Transferencia desde la mesa vía `transfer_from_table` (idempotente por
+   * operationId). Distingue error de negocio (no reintentar) de fallo de red o
+   * de base (`retryable`: el cliente reintenta con el mismo operationId).
    */
-  static async transferBetweenPlayers(
-    senderId: string,
-    recipientId: string,
-    amountCents: number,
-    meta?: { roomId?: string; tableName?: string }
-  ): Promise<{ success: boolean; error?: string; senderBalanceAfter?: number; recipientBalanceAfter?: number; recipientName?: string }> {
-    if (!supabaseKey) return { success: false, error: 'Supabase no configurado' };
+  static async transferFromTable(input: {
+    operationId: string;
+    senderId: string;
+    roomId: string;
+    recipientId: string;
+    amountCents: number;
+  }): Promise<TransferFromTableResult> {
+    if (!supabaseKey) return { success: false, error: 'Supabase no configurado', retryable: false };
     try {
-      const { data, error } = await supabase.rpc('transfer_between_players', {
-        p_recipient_id: recipientId,
-        p_amount_cents: amountCents,
-        p_description: meta?.roomId ? `Transferencia en mesa (sala: ${meta.roomId})` : null,
-        p_sender_id: senderId,
+      const { data, error } = await supabase.rpc('transfer_from_table', {
+        p_operation_id: input.operationId,
+        p_sender_id: input.senderId,
+        p_room_id: input.roomId,
+        p_recipient_id: input.recipientId,
+        p_amount_cents: input.amountCents,
       });
-
-      if (error) throw error;
-      if (data?.error) {
-        console.warn(`[SupabaseService] Transfer rejected: ${data.error}`);
-        return { success: false, error: data.error };
+      if (error) {
+        console.error('[SupabaseService] transfer_from_table falló:', error.message);
+        return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
-
-      console.log(`[SupabaseService] Transfer completed: ${senderId} → ${recipientId}, amount=${amountCents}, sender_after=${data?.sender_balance_after}, recipient_after=${data?.recipient_balance_after}`);
+      if (typeof data?.error === 'string') return { success: false, error: data.error, retryable: false };
+      if (data?.success !== true) {
+        return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
+      }
       return {
         success: true,
-        senderBalanceAfter: data?.sender_balance_after,
-        recipientBalanceAfter: data?.recipient_balance_after,
-        recipientName: data?.recipient_name,
+        idempotent: data.idempotent === true,
+        recipientName: typeof data.recipient_name === 'string' ? data.recipient_name : undefined,
+        senderBalanceAfter: typeof data.sender_balance_after === 'number' ? data.sender_balance_after : undefined,
       };
     } catch (e) {
-      console.error('[SupabaseService] Error transferring between players:', e);
-      return { success: false, error: String(e) };
+      console.error('[SupabaseService] transfer_from_table falló:', (e as Error)?.message);
+      return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
     }
   }
 

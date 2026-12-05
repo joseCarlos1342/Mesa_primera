@@ -68,7 +68,7 @@ describe('SupabaseService — saldo en tiempo real y asientos', () => {
 
     await expect(SupabaseService.getExternalWalletMovements('u1', 4)).resolves.toEqual([rows[0]]);
     expect(ledger.calls).toContainEqual(['gt', ['sequence', 4]]);
-    expect(ledger.calls).toContainEqual(['in', ['type', ['deposit', 'adjustment']]]);
+    expect(ledger.calls).toContainEqual(['in', ['type', ['deposit', 'adjustment', 'transfer']]]);
     expect(ledger.calls).toContainEqual(['eq', ['status', 'completed']]);
 
     mockFrom.mockReturnValueOnce(builder({ data: null, error: { message: 'x' } }).proxy);

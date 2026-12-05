@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { X, Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
 import { formatAmount } from '@/utils/format'
 import type { Room } from '@colyseus/sdk'
@@ -33,6 +33,10 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<{ success: boolean; recipientName?: string; amountCents?: number; newBalance?: number; error?: string } | null>(null)
+  // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
+  const operationIdRef = useRef<string | null>(null)
+  const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [retryable, setRetryable] = useState(false)
 
   const amountCents = Math.round(parseFloat(amountInput || '0') * 100)
 
@@ -44,6 +48,28 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     setLoading(false)
     setError('')
     setResult(null)
+    setRetryable(false)
+    operationIdRef.current = null
+    clearReplyTimer()
+  }
+
+  function clearReplyTimer() {
+    if (replyTimerRef.current) clearTimeout(replyTimerRef.current)
+    replyTimerRef.current = null
+  }
+
+  function goToReview() {
+    operationIdRef.current = crypto.randomUUID()
+    setRetryable(false)
+    setError('')
+    setStep('confirm-transfer')
+  }
+
+  function backToAmount() {
+    operationIdRef.current = null
+    setRetryable(false)
+    setError('')
+    setStep('amount')
   }
 
   function handleClose() {
@@ -55,13 +81,17 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   useEffect(() => {
     if (!room || !isOpen) return
 
-    const handleResult = (data: { success: boolean; recipientName?: string; amountCents?: number; newBalance?: number; error?: string }) => {
+    const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; newBalance?: number; error?: string; retryable?: boolean }) => {
+      // Una respuesta de otra operación (p. ej. de un intento ya abandonado) no aplica aquí.
+      if (data.operationId && data.operationId !== operationIdRef.current) return
+      clearReplyTimer()
       setLoading(false)
       if (data.success) {
         setResult(data)
         setStep('result')
       } else {
         setError(data.error || 'Error en la transferencia')
+        setRetryable(data.retryable === true)
       }
     }
 
@@ -84,6 +114,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     room.onMessage('lookup-result', handleLookup)
 
     return () => {
+      clearReplyTimer()
       // Only remove our specific listeners by replacing with no-ops
       room.onMessage('transfer-result', () => {})
       room.onMessage('lookup-result', () => {})
@@ -101,15 +132,19 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   }
 
   function handleTransfer() {
-    if (!room || !recipient || amountCents < MIN_TRANSFER_CENTS) return
+    const operationId = operationIdRef.current
+    if (loading || !room || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS) return
     setLoading(true)
     setError('')
 
-    // Enviar mensaje de transferencia al servidor Colyseus
-    room.send('transfer', {
-      recipientUserId: recipient.id,
-      amountCents,
-    })
+    // Mismo operationId en cada reintento: la base nunca cobra dos veces.
+    room.send('transfer', { operationId, recipientUserId: recipient.id, amountCents })
+    clearReplyTimer()
+    replyTimerRef.current = setTimeout(() => {
+      setLoading(false)
+      setRetryable(true)
+      setError('No recibimos respuesta de la mesa. Toca «Reintentar»: no se cobra dos veces.')
+    }, REPLY_TIMEOUT_MS)
     // El resultado llega por room.onMessage('transfer-result')
   }
 
@@ -129,7 +164,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   const goBack = () => {
     if (step === 'confirm-recipient') setStep('search')
     else if (step === 'amount') setStep('confirm-recipient')
-    else if (step === 'confirm-transfer') setStep('amount')
+    else if (step === 'confirm-transfer') backToAmount()
   }
 
   const footer =
@@ -147,16 +182,16 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
         </AuthButton>
       </div>
     ) : step === 'amount' ? (
-      <AuthButton onClick={() => setStep('confirm-transfer')} disabled={!amountValid}>
+      <AuthButton onClick={goToReview} disabled={!amountValid}>
         Continuar
       </AuthButton>
     ) : step === 'confirm-transfer' ? (
       <div className="grid grid-cols-2 gap-3">
-        <AuthButton variant="secondary" onClick={() => setStep('amount')} disabled={loading}>
+        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading}>
           Cancelar
         </AuthButton>
-        <AuthButton onClick={handleTransfer} pending={loading} icon={!loading ? <ArrowRightLeft className="h-5 w-5" aria-hidden="true" /> : undefined}>
-          {loading ? 'Enviando…' : 'Confirmar'}
+        <AuthButton onClick={handleTransfer} pending={loading} disabled={loading} icon={!loading ? <ArrowRightLeft className="h-5 w-5" aria-hidden="true" /> : undefined}>
+          {loading ? 'Enviando…' : retryable ? 'Reintentar' : 'Confirmar'}
         </AuthButton>
       </div>
     ) : (
@@ -232,7 +267,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
               value={amountInput}
               data-autofocus
               onChange={(e) => { setAmountInput(e.target.value.replace(/\D/g, '')); setError(''); }}
-              onKeyDown={(e) => e.key === 'Enter' && amountValid && setStep('confirm-transfer')}
+              onKeyDown={(e) => e.key === 'Enter' && amountValid && goToReview()}
               placeholder="0"
               error={amountTooLow ? 'Monto mínimo: $1.000' : amountTooHigh ? 'Excede tus fichas disponibles' : null}
               hint="Mínimo $1.000, en pesos y sin puntos."
@@ -293,6 +328,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
 }
 
 const MIN_TRANSFER_CENTS = 100000
+const REPLY_TIMEOUT_MS = 15_000
 
 const STEP_TEXT: Record<Step, string> = {
   search: 'Buscar jugador',

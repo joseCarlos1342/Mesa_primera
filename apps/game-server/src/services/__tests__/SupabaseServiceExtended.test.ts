@@ -680,38 +680,40 @@ describe('SupabaseService — Extended Coverage', () => {
       });
     });
 
-    it('transferBetweenPlayers returns balances and recipient name on success', async () => {
+    it('transferFromTable llama a transfer_from_table y devuelve el recibo', async () => {
       mockRpc.mockResolvedValue({
-        data: {
-          sender_balance_after: 90000,
-          recipient_balance_after: 110000,
-          recipient_name: 'Ana',
-        },
+        data: { success: true, idempotent: false, recipient_name: 'Ana', sender_balance_after: 90000 },
         error: null,
       });
+      const input = { operationId: 'op-1', senderId: 'sender-1', roomId: 'room-1', recipientId: 'recipient-1', amountCents: 100000 };
 
-      await expect(SupabaseService.transferBetweenPlayers('sender-1', 'recipient-1', 10000, {
-        roomId: 'room-1',
-      })).resolves.toEqual({
-        success: true,
-        senderBalanceAfter: 90000,
-        recipientBalanceAfter: 110000,
-        recipientName: 'Ana',
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({
+        success: true, idempotent: false, recipientName: 'Ana', senderBalanceAfter: 90000,
       });
-      expect(mockRpc).toHaveBeenCalledWith('transfer_between_players', {
-        p_recipient_id: 'recipient-1',
-        p_amount_cents: 10000,
-        p_description: 'Transferencia en mesa (sala: room-1)',
-        p_sender_id: 'sender-1',
+      expect(mockRpc).toHaveBeenCalledWith('transfer_from_table', {
+        p_operation_id: 'op-1', p_sender_id: 'sender-1', p_room_id: 'room-1', p_recipient_id: 'recipient-1', p_amount_cents: 100000,
       });
     });
 
-    it('transferBetweenPlayers surfaces RPC rejection', async () => {
-      mockRpc.mockResolvedValue({ data: { error: 'saldo insuficiente' }, error: null });
+    it('transferFromTable separa errores de negocio de fallos transitorios', async () => {
+      const input = { operationId: 'op-1', senderId: 's', roomId: 'r', recipientId: 'b', amountCents: 100000 };
+      const retry = { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
 
-      await expect(SupabaseService.transferBetweenPlayers('sender-1', 'recipient-1', 10000)).resolves.toEqual({
-        success: false,
-        error: 'saldo insuficiente',
+      mockRpc.mockResolvedValueOnce({ data: { error: 'Saldo insuficiente' }, error: null });
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({ success: false, error: 'Saldo insuficiente', retryable: false });
+
+      mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'timeout' } });
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
+
+      mockRpc.mockResolvedValueOnce({ data: { success: false }, error: null });
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
+
+      mockRpc.mockRejectedValueOnce(new Error('red'));
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
+
+      mockRpc.mockResolvedValueOnce({ data: { success: true, recipient_name: 7, sender_balance_after: '1' }, error: null });
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({
+        success: true, idempotent: false, recipientName: undefined, senderBalanceAfter: undefined,
       });
     });
 

@@ -133,6 +133,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private recoveryGameSessionReady = false;
   private introBeforeGameCreation?: string;
   public transfersInFlight = 0;
+  /** Usuarios con una transferencia de mesa en vuelo (una por usuario). */
+  public transferringUserIds = new Set<string>();
   private recoveryGameCreation?: Promise<void>;
   private discardRecoveryReplacementWithoutRefund = false;
   private recoveryContext?: RecoveryRoomContext;
@@ -1007,6 +1009,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
           this.state.countdown -= 1;
 
           if (this.state.countdown <= 0) {
+            // Una transferencia en vuelo cambia fichas: se espera a que la base confirme.
+            if (this.transfersInFlight > 0) {
+              this.state.countdown = 1;
+              return;
+            }
             this.stopCountdown();
             console.log(`[MesaRoom] Countdown reached 0. Auto-starting game.`);
             this.startNewGame();

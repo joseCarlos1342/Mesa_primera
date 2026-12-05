@@ -87,6 +87,28 @@ describe('WalletSync', () => {
     expect(movements).toHaveBeenLastCalledWith(USER_A, 11);
   });
 
+  it('aplica débitos y créditos de transferencias una sola vez, aunque el aviso se repita', async () => {
+    const { room } = makeRoom({
+      s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 500_000 },
+      s2: { nickname: 'Beto', supabaseUserId: USER_B, chips: 100_000 },
+    });
+    setWalletCursor(room, USER_A, 10);
+    setWalletCursor(room, USER_B, 20);
+    movements.mockImplementation(async (userId: string, after: number) => (userId === USER_A
+      ? [{ sequence: 11, type: 'transfer', direction: 'debit' as const, amount_cents: 200_000 }]
+      : [{ sequence: 21, type: 'transfer', direction: 'credit' as const, amount_cents: 200_000 }])
+      .filter((row) => row.sequence > after));
+
+    await Promise.all([syncPlayerWallet(room, USER_A), syncPlayerWallet(room, USER_A)]);
+    handleWalletCreditMessage(room, JSON.stringify({ userId: USER_B }));
+    handleWalletCreditMessage(room, JSON.stringify({ userId: USER_B }));
+    await syncPlayerWallet(room, USER_B);
+
+    expect(room.state.players.get('s1').chips).toBe(300_000);
+    expect(room.state.players.get('s2').chips).toBe(300_000);
+    movements.mockReset();
+  });
+
   it('aplica ajustes negativos sin dejar fichas por debajo de cero', async () => {
     const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 300 } });
     setWalletCursor(room, USER_A, 1);

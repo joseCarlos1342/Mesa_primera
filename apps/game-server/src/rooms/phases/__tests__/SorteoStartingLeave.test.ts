@@ -12,7 +12,7 @@ vi.mock('../../../services/SupabaseService', () => ({
   SupabaseService: {
     createGameSession: vi.fn().mockResolvedValue(true),
     releaseTableSeats: vi.fn().mockResolvedValue(undefined),
-    transferBetweenPlayers: vi.fn(),
+    transferFromTable: vi.fn(),
   },
 }));
 
@@ -69,21 +69,18 @@ describe('Abandono durante la introducción del sorteo', () => {
     expect(room.financialReviewLocked).toBe(true);
   });
 
-  it('preserva el aportante de una transferencia en vuelo aunque la cola de juego esté libre', async () => {
+  it('rechaza transferencias de un jugador del reparto en curso', async () => {
     const { room, client } = startFirstGame();
     const sender = room.state.players.get(client.sessionId)!;
-    const recipient = room.state.players.get('b')!;
-    let confirm!: (result: { success: true }) => void;
-    vi.mocked(SupabaseService.transferBetweenPlayers).mockReturnValueOnce(new Promise(resolve => { confirm = resolve; }));
-    const transfer = handleTransfer(room, client, { recipientUserId: 'b', amountCents: 10_000 });
-    await room.actionQueue;
-    expect(SupabaseService.transferBetweenPlayers).toHaveBeenCalled();
+    await handleTransfer(room, client, {
+      operationId: '11111111-1111-4111-8111-111111111111',
+      recipientUserId: '00000000-0000-4000-8000-0000000000b2',
+      amountCents: 100_000,
+    });
+    expect(SupabaseService.transferFromTable).not.toHaveBeenCalled();
+    expect(client.send).toHaveBeenCalledWith('transfer-result', expect.objectContaining({
+      success: false, error: 'Podrás transferir cuando termine la mano',
+    }));
     expect(sender.chips).toBe(1_000_000);
-    handleAbandon(room, client);
-    expect(room.financialReviewLocked).toBe(true);
-    expect(room.state.players.get(client.sessionId)).toBe(sender);
-    confirm({ success: true });
-    await transfer;
-    expect([sender.chips, recipient.chips]).toEqual([990_000, 1_010_000]);
   });
 });

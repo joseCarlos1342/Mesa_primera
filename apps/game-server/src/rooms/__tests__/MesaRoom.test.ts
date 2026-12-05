@@ -18,6 +18,7 @@ import * as TransferCommand from '../commands/TransferCommand';
 import * as AdminCommand from '../commands/AdminCommand';
 import { handleConnectionJoin, handleConnectionLeave } from '../core/ConnectionManager';
 import { transferDealParticipant } from '../core/DealParticipants';
+import { setWalletCursor } from '../core/WalletSync';
 
 // Mock Redis subscriber to avoid real Redis connections during tests
 vi.mock('../../services/redis', () => {
@@ -80,7 +81,8 @@ vi.mock('../../services/SupabaseService', () => {
       settlePiqueRestart: vi.fn(defaultSettle),
       // Por defecto el ledger confirma el snapshot de recovery.
       verifyRecoveryFinancials: vi.fn(async (gameId: string) => ({ verified: true, gameId, digest: 'test-digest', mismatches: [] })),
-      transferBetweenPlayers: vi.fn().mockResolvedValue({ success: true, recipientName: 'Test' }),
+      transferFromTable: vi.fn().mockResolvedValue({ success: true, recipientName: 'Test' }),
+      getExternalWalletMovements: vi.fn().mockResolvedValue([]),
       lookupUserByPhone: vi.fn().mockResolvedValue({ success: true, userId: 'u-found', name: 'Found User' }),
       saveReplay: vi.fn().mockResolvedValue(undefined),
       createGameSession: vi.fn().mockResolvedValue(undefined),
@@ -6209,180 +6211,101 @@ describe('MesaRoom via Colyseus Testing', () => {
   // ───────────────────────────────────────────────────────────
 
   describe('transfer handler', () => {
-    it('transfers chips between players in the same room', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-1' });
+    const OP = '11111111-1111-4111-8111-111111111111';
+    const UID_SENDER = '00000000-0000-4000-8000-0000000000c1';
+    const UID_RECIPIENT = '00000000-0000-4000-8000-0000000000c2';
 
-      const p1 = await colyseus.connectTo(room, { nickname: 'Sender', deviceId: 'dev-tx1', userId: 'supa-tx1', chips: 10_000_000 });
-      const p2 = await colyseus.connectTo(room, { nickname: 'Receiver', deviceId: 'dev-tx2', userId: 'supa-tx2', chips: 5_000_000 });
-
+    async function twoPlayers(tableId: string) {
+      const room = await colyseus.createRoom<any>('mesa_primera', { tableId });
+      const p1 = await colyseus.connectTo(room, { nickname: 'Sender', deviceId: `${tableId}-1`, userId: UID_SENDER, chips: 10_000_000 });
+      const p2 = await colyseus.connectTo(room, { nickname: 'Receiver', deviceId: `${tableId}-2`, userId: UID_RECIPIENT, chips: 5_000_000 });
       await new Promise(r => setTimeout(r, 100));
+      const sender = room.state.players.get(p1.sessionId);
+      const receiver = room.state.players.get(p2.sessionId);
+      sender.supabaseUserId = UID_SENDER;
+      receiver.supabaseUserId = UID_RECIPIENT;
+      const results: any[] = [];
+      const received: any[] = [];
+      p1.onMessage('transfer-result', (msg: any) => results.push(msg));
+      p2.onMessage('transfer-received', (msg: any) => received.push(msg));
+      return { room, p1, p2, sender, receiver, results, received };
+    }
 
-      const senderPlayer = room.state.players.get(p1.sessionId);
-      const receiverPlayer = room.state.players.get(p2.sessionId);
+    it('confirma en la base y refleja las fichas desde el ledger en ambos jugadores', async () => {
+      const { room, p1, sender, receiver, results, received } = await twoPlayers('test-tx-1');
+      setWalletCursor(room, UID_SENDER, 10);
+      setWalletCursor(room, UID_RECIPIENT, 20);
+      vi.mocked(SupabaseService.transferFromTable).mockResolvedValueOnce({ success: true, recipientName: 'Receiver' });
+      vi.mocked(SupabaseService.getExternalWalletMovements).mockImplementation(async (userId: string) => userId === UID_SENDER
+        ? [{ sequence: 11, type: 'transfer', direction: 'debit', amount_cents: 500_000 }]
+        : [{ sequence: 21, type: 'transfer', direction: 'credit', amount_cents: 500_000 }]);
 
-      // Set supabaseUserId so transfer can find recipient
-      senderPlayer.supabaseUserId = 'supa-tx1';
-      receiverPlayer.supabaseUserId = 'supa-tx2';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
-      let txReceived: any = null;
-      p2.onMessage('transfer-received', (msg: any) => { txReceived = msg; });
-
-      p1.send('transfer', { recipientUserId: 'supa-tx2', amountCents: 500_000 });
+      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 500_000 });
       await new Promise(r => setTimeout(r, 300));
 
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(true);
-      expect(txResult.amountCents).toBe(500_000);
-      expect(senderPlayer.chips).toBe(9_500_000);
-      expect(receiverPlayer.chips).toBe(5_500_000);
+      expect(SupabaseService.transferFromTable).toHaveBeenCalledWith(expect.objectContaining({
+        operationId: OP, senderId: UID_SENDER, recipientId: UID_RECIPIENT, amountCents: 500_000,
+      }));
+      expect(results.at(-1)).toMatchObject({ success: true, amountCents: 500_000, newBalance: 9_500_000 });
+      expect([sender.chips, receiver.chips]).toEqual([9_500_000, 5_500_000]);
+      expect(received.at(-1)).toMatchObject({ senderName: 'Sender', amountCents: 500_000 });
+      vi.mocked(SupabaseService.getExternalWalletMovements).mockResolvedValue([]);
     });
 
-    it('rejects transfer below minimum amount', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-2' });
+    it('rechaza montos fuera de las reglas y datos inválidos sin llamar a la base', async () => {
+      const { p1, results } = await twoPlayers('test-tx-2');
+      vi.mocked(SupabaseService.transferFromTable).mockClear();
 
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-txm1', userId: 'supa-txm1', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      room.state.players.get(p1.sessionId).supabaseUserId = 'supa-txm1';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
-      p1.send('transfer', { recipientUserId: 'supa-other', amountCents: 5000 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(false);
-      expect(txResult.error).toContain('mínimo');
-    });
-
-    it('rejects transfer exceeding sender balance', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-3' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-txb1', userId: 'supa-txb1', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      room.state.players.get(p1.sessionId).supabaseUserId = 'supa-txb1';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
-      p1.send('transfer', { recipientUserId: 'supa-other', amountCents: 99_000_000 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(false);
-      expect(txResult.error).toContain('insuficiente');
-    });
-
-    it('rejects self-transfer', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-4' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-txs1', userId: 'supa-txs1', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      room.state.players.get(p1.sessionId).supabaseUserId = 'supa-txs1';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
-      p1.send('transfer', { recipientUserId: 'supa-txs1', amountCents: 100_000 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(false);
-      expect(txResult.error).toContain('ti mismo');
-    });
-
-    it('rejects transfer with invalid data', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-5' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-txi1', userId: 'supa-txi1', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      room.state.players.get(p1.sessionId).supabaseUserId = 'supa-txi1';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
+      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 5000 });
+      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 99_000_000 });
+      p1.send('transfer', { operationId: OP, recipientUserId: UID_SENDER, amountCents: 100_000 });
       p1.send('transfer', { recipientUserId: null, amountCents: 'not-a-number' });
-      await new Promise(r => setTimeout(r, 200));
+      await new Promise(r => setTimeout(r, 300));
 
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(false);
-      expect(txResult.error).toContain('inválidos');
+      expect(results.map(r => r.error)).toEqual([
+        'El monto mínimo es $1.000, en múltiplos de $1.000',
+        'El máximo por transferencia es $500.000',
+        'No puedes transferirte a ti mismo',
+        'Datos inválidos',
+      ]);
+      expect(SupabaseService.transferFromTable).not.toHaveBeenCalled();
     });
 
-    it('rejects transfer from player without supabaseUserId', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-6' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-txn1', userId: '', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      // Ensure supabaseUserId is empty
+    it('rechaza a un jugador sin cuenta', async () => {
+      const { room, p1, results } = await twoPlayers('test-tx-6');
       room.state.players.get(p1.sessionId).supabaseUserId = '';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
-      p1.send('transfer', { recipientUserId: 'supa-other', amountCents: 100_000 });
+      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 100_000 });
       await new Promise(r => setTimeout(r, 200));
-
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(false);
-      expect(txResult.error).toContain('no válido');
+      expect(results.at(-1)).toMatchObject({ success: false, error: 'Jugador no válido' });
     });
 
-    it('handles service failure gracefully', async () => {
-      vi.mocked(SupabaseService.transferBetweenPlayers).mockRejectedValueOnce(new Error('DB error'));
-
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-7' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-txe1', userId: 'supa-txe1', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      room.state.players.get(p1.sessionId).supabaseUserId = 'supa-txe1';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
-      p1.send('transfer', { recipientUserId: 'supa-other', amountCents: 100_000 });
+    it('devuelve error reintentable si la base falla y no mueve fichas', async () => {
+      const { p1, sender, results } = await twoPlayers('test-tx-7');
+      vi.mocked(SupabaseService.transferFromTable).mockRejectedValueOnce(new Error('DB error'));
+      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 100_000 });
       await new Promise(r => setTimeout(r, 300));
-
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(false);
-      expect(txResult.error).toContain('Error interno');
+      expect(results.at(-1)).toMatchObject({ success: false, error: 'Error interno al procesar la transferencia', retryable: true });
+      expect(sender.chips).toBe(10_000_000);
     });
 
-    it('handles service returning failure result', async () => {
-      vi.mocked(SupabaseService.transferBetweenPlayers).mockResolvedValueOnce({ success: false, error: 'Fondos insuficientes en billetera' } as any);
-
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-8' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-txf1', userId: 'supa-txf1', chips: 10_000_000 });
-
+    it('la cuenta atrás no arranca la partida mientras una transferencia está en vuelo', async () => {
+      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-tx-countdown' });
+      const internal = room;
+      const start = vi.spyOn(internal, 'startNewGame').mockImplementation(() => {});
+      const clients = [];
+      for (let i = 0; i < 3; i++) {
+        clients.push(await colyseus.connectTo(room, { nickname: `P${i}`, deviceId: `dev-txc${i}`, userId: `supa-txc${i}`, chips: 10_000_000 }));
+      }
       await new Promise(r => setTimeout(r, 100));
-
-      room.state.players.get(p1.sessionId).supabaseUserId = 'supa-txf1';
-
-      let txResult: any = null;
-      p1.onMessage('transfer-result', (msg: any) => { txResult = msg; });
-
-      p1.send('transfer', { recipientUserId: 'supa-other', amountCents: 100_000 });
-      await new Promise(r => setTimeout(r, 300));
-
-      expect(txResult).not.toBeNull();
-      expect(txResult.success).toBe(false);
-    });
+      internal.transfersInFlight = 1;
+      for (const c of clients) c.send('toggleReady', { isReady: true });
+      await new Promise(r => setTimeout(r, 6_500));
+      expect(start).not.toHaveBeenCalled();
+      expect(internal.state.countdown).toBe(1);
+      internal.transfersInFlight = 0;
+      await new Promise(r => setTimeout(r, 1_200));
+      expect(start).toHaveBeenCalledTimes(1);
+    }, 15_000);
   });
 
   // ───────────────────────────────────────────────────────────
@@ -7799,7 +7722,7 @@ describe('MesaRoom via Colyseus Testing', () => {
         isCustom: true,
       });
 
-      const internal = colyseus.getRoomById(room.roomId) as any;
+      const internal = room;
       expect(room.state.minPique).toBe(2_000_000);
       expect(internal.metadata.minEntry).toBe(10_000_000);
       expect(internal.metadata.disabledChips).toEqual([100, 200]);
@@ -7812,7 +7735,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       });
 
       expect(room.state.minPique).toBe(500_000);
-      const internal = colyseus.getRoomById(room.roomId) as any;
+      const internal = room;
       expect(internal.metadata.disabledChips).toEqual([]);
       expect(internal.metadata.isCustom).toBe(false);
     });
@@ -7822,7 +7745,7 @@ describe('MesaRoom via Colyseus Testing', () => {
         tableId: 'test-table-name',
       });
 
-      const internal = colyseus.getRoomById(room.roomId) as any;
+      const internal = room;
       expect(internal.metadata.tableName).toBe('Mesa VIP');
     });
   });
@@ -9992,7 +9915,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       await new Promise(r => setTimeout(r, 100));
 
       // Simulate mid-game
-      const internal = colyseus.getRoomById(room.roomId) as any;
+      const internal = room;
       room.state.phase = 'APUESTA_4_CARTAS';
 
       const c4 = await colyseus.connectTo(room, { userId: 'u4', username: 'P4', chips: 10_000_000 });
@@ -11561,93 +11484,29 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
   });
 
-  describe('transfer — message handler branches', () => {
-    it('rejects transfer with invalid data', async () => {
-      const { internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'transfer-invalid-b4', playerCount: 2
+  describe('transfer — regla de mano activa', () => {
+    it('rechaza transferir en plena mano y acepta a un jugador en espera', async () => {
+      const { internalRoom, clients, players } = await createMesaTestContext(colyseus, {
+        tableId: 'transfer-hand-b4', playerCount: 2
       });
-      players[0].supabaseUserId = 'uid-t0';
-      let result: any = null;
-      clients[0].onMessage('transfer-result', (d: any) => { result = d; });
-
-      clients[0].send('transfer', { recipientUserId: null, amountCents: 'bad' });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(result).toBeTruthy();
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('Datos inválidos');
-    });
-
-    it('rejects transfer below minimum', async () => {
-      const { internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'transfer-min-b4', playerCount: 2
-      });
-      players[0].supabaseUserId = 'uid-tm0';
-      let result: any = null;
-      clients[0].onMessage('transfer-result', (d: any) => { result = d; });
-
-      clients[0].send('transfer', { recipientUserId: 'uid-other', amountCents: 100 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(result).toBeTruthy();
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('$100');
-    });
-
-    it('rejects transfer exceeding balance', async () => {
-      const { internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'transfer-excess-b4', playerCount: 2
-      });
-      players[0].supabaseUserId = 'uid-te0';
-      players[0].chips = 500_000;
-      let result: any = null;
-      clients[0].onMessage('transfer-result', (d: any) => { result = d; });
-
-      clients[0].send('transfer', { recipientUserId: 'uid-other', amountCents: 1_000_000 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(result).toBeTruthy();
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('insuficiente');
-    });
-
-    it('rejects self-transfer', async () => {
-      const { internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'transfer-self-b4', playerCount: 2
-      });
-      players[0].supabaseUserId = 'uid-ts0';
-      let result: any = null;
-      clients[0].onMessage('transfer-result', (d: any) => { result = d; });
-
-      clients[0].send('transfer', { recipientUserId: 'uid-ts0', amountCents: 50_000 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(result).toBeTruthy();
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('ti mismo');
-    });
-
-    it('completes valid transfer and updates chips', async () => {
-      const { internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'transfer-ok-b4', playerCount: 2
-      });
-      players[0].supabaseUserId = 'uid-tok0';
+      players[0].supabaseUserId = '00000000-0000-4000-8000-0000000000d1';
       players[0].chips = 5_000_000;
-      players[1].supabaseUserId = 'uid-tok1';
-      players[1].chips = 5_000_000;
+      const results: any[] = [];
+      clients[0].onMessage('transfer-result', (d: any) => results.push(d));
+      vi.mocked(SupabaseService.transferFromTable).mockClear();
+      internalRoom.state.phase = 'GUERRA';
+      const msg = { operationId: '33333333-3333-4333-8333-333333333333', recipientUserId: '00000000-0000-4000-8000-0000000000d2', amountCents: 200_000 };
 
-      let result: any = null;
-      clients[0].onMessage('transfer-result', (d: any) => { result = d; });
-      let received: any = null;
-      clients[1].onMessage('transfer-received', (d: any) => { received = d; });
+      clients[0].send('transfer', msg);
+      await new Promise(r => setTimeout(r, 200));
+      expect(results.at(-1)).toMatchObject({ success: false, error: 'Podrás transferir cuando termine la mano' });
+      expect(SupabaseService.transferFromTable).not.toHaveBeenCalled();
 
-      clients[0].send('transfer', { recipientUserId: 'uid-tok1', amountCents: 200_000 });
-      await new Promise(r => setTimeout(r, 300));
-
-      expect(result).toBeTruthy();
-      expect(result.success).toBe(true);
-      expect(players[0].chips).toBe(4_800_000);
-      expect(players[1].chips).toBe(5_200_000);
+      players[0].isWaiting = true;
+      clients[0].send('transfer', msg);
+      await new Promise(r => setTimeout(r, 200));
+      expect(SupabaseService.transferFromTable).toHaveBeenCalledTimes(1);
+      expect(results.at(-1)).toMatchObject({ success: true, operationId: msg.operationId });
     });
   });
 

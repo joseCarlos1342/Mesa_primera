@@ -9,6 +9,10 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
+## v4.2.0 (candidato, sin publicar) — Transferencias seguras desde la mesa
+
+E-014: la mesa transfiere solo fuera de una mano activa, con `transfer_from_table` idempotente por `operationId`, y las fichas se actualizan desde el ledger con `WalletSync`. Queda inactivo hasta encender `transfers_enabled`.
+
 ## v4.1.0 (candidato, sin publicar) — Pago de banda tras checkpoint confirmado
 
 E-011: `MesaRoom` espera la confirmación de la escritura del checkpoint antes de solicitar el refund y la banda de P2. No cambian los importes ni el rake. Esto conserva la identidad para reconciliar el pago; no habilita la reanudación automática de E-008.

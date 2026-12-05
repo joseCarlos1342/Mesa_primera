@@ -1,6 +1,6 @@
 # Protocolo de transferencias entre jugadores
 
-Estado: **diseño aprobado, sin implementar**. No hay código, migración ni cambio en Supabase asociado todavía.
+Estado: **implementado y ensayado en local, con el interruptor apagado**. La migración `20261205000000_safe_player_transfers.sql` no está aplicada en Supabase remoto.
 Fecha: 2026-12-05.
 
 ## Decisiones del dueño del producto
@@ -49,7 +49,7 @@ Tabla nueva `public.player_transfers`, de solo inserción:
 
 RLS activado y deny-by-default. Emisor y receptor leen sus propias filas con una política `SELECT`. No contiene cartas ni estado de juego, así que no afecta a Admin Blindness. Un trigger impide `UPDATE`, `DELETE` y `TRUNCATE`, como en `ledger`.
 
-Interruptor `transfers_enabled` en base de datos, apagado por defecto, para encender o apagar la función en producción sin desplegar.
+Interruptor en `public.feature_flags` (`key = 'transfers_enabled'`), apagado por defecto. `allowed_user_ids` permite encenderlo solo para cuentas de prueba. Tabla sin acceso para clientes.
 
 ### 2. Núcleo SQL compartido: `_transfer_core(...)`
 
@@ -72,8 +72,8 @@ Función interna, sin `EXECUTE` para ningún rol cliente. Una sola transacción,
 
 - `EXECUTE` solo para `service_role` (motor). Exige que el emisor tenga asiento en `p_room_id` (`table_seats`). Un cliente no puede invocarla.
 - El motor (`TransferCommand`) es la autoridad:
-  1. Acepta la transferencia solo si el emisor **no está en una mano activa**: sala de espera, ya pasó o es espectador en espera. Así nadie vacía su saldo a mitad de mano para favorecer a un compañero. Con el emisor en mano, la respuesta es «Podrás transferir cuando termine la mano».
-  2. Marca un bloqueo financiero por jugador mientras la RPC está en vuelo. Las acciones de apuesta de ese jugador esperan o se rechazan, y la sala no cierra ni hace checkpoint (ya existe `transfersInFlight`).
+  1. Acepta la transferencia solo si el emisor **no está en una mano activa**: sala de espera sin cuenta atrás, o jugador en espera de la próxima partida. Así nadie vacía su saldo a mitad de mano para favorecer a un compañero. Con el emisor en mano, la respuesta es «Podrás transferir cuando termine la mano» (escenario E-014).
+  2. Permite una sola transferencia en vuelo por jugador (`transferringUserIds`). Mientras haya alguna (`transfersInFlight`), la cuenta atrás no arranca la partida.
   3. `operation_id` viene del cliente (`crypto.randomUUID()` al confirmar). El motor lo valida como uuid y lo reenvía sin cambios, así que un reintento devuelve el mismo recibo.
   4. Tras el éxito **no resta fichas a mano**: llama a `syncPlayerWallet` para el emisor y publica `wallet_credit` para el receptor. Si el receptor está en la misma sala, el aviso le llega por el mismo canal.
 - `EXTERNAL_WALLET_MOVEMENT_TYPES` pasa a incluir `transfer`. Así las transferencias se reflejan en fichas en ambos sentidos.
@@ -110,14 +110,16 @@ Motor (Vitest):
 - `WalletSync` aplica débito y crédito de `transfer` una sola vez, incluso con avisos duplicados o reconexión.
 - Escenario de caída: RPC confirmada y sala destruida antes de sincronizar. Al reconectar, las fichas coinciden con el ledger.
 
-Web (Jest) para los dos modales y E2E con dos cuentas de prueba, una sentada en una mesa y otra en la Billetera, contra Supabase local.
+Web (Jest) para la server action y los dos modales. Pendiente: E2E con dos cuentas de prueba, una sentada en una mesa y otra en la Billetera, contra Supabase local con la migración aplicada.
+
+Resultado del ensayo local: `python3 supabase/rehearsal/rehearse.py --schema <dump> --after 20261203000000` termina en `ENSAYO COMPLETO`, con las dos pruebas nuevas en verde.
 
 ## Despliegue
 
 1. Migración nueva con el interruptor apagado, ensayada con `python3 supabase/rehearsal/rehearse.py`.
 2. Dump de respaldo y `supabase db push --dry-run`. Después, `db push` con autorización explícita.
 3. Desplegar web y motor (los dos toleran el interruptor apagado).
-4. Encender `transfers_enabled` para las cuentas de prueba, verificar y luego encenderlo para todos.
+4. Encender para cuentas de prueba (`UPDATE public.feature_flags SET allowed_user_ids = ARRAY['<uuid>']::uuid[] WHERE key = 'transfers_enabled'`), verificar y luego para todos (`SET enabled = true`).
 5. Mostrar la tarjeta del tutorial: quitar `hidden: true` de `transfer` en `apps/web/src/components/landing/tutorialCatalog.ts`. El video ya está grabado.
 
 Para revertir, basta con apagar el interruptor. No se borra ningún dato.

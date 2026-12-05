@@ -41,7 +41,7 @@ vi.mock('../../services/SupabaseService', () => ({
     recordBet: vi.fn().mockResolvedValue({ success: true }),
     refundPlayer: vi.fn().mockResolvedValue({ success: true }),
     transferPiqueBanda: vi.fn().mockResolvedValue({ success: true }),
-    transferBetweenPlayers: vi.fn().mockResolvedValue({ success: true, recipientName: 'Test' }),
+    transferFromTable: vi.fn().mockResolvedValue({ success: true, recipientName: 'Test' }),
     lookupUserByPhone: vi.fn().mockResolvedValue({ success: true, userId: 'u-found', name: 'Found User' }),
     saveReplay: vi.fn().mockResolvedValue(undefined),
     createGameSession: vi.fn().mockResolvedValue(undefined),

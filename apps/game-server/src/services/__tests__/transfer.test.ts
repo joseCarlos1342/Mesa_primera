@@ -20,7 +20,7 @@ vi.mock('@supabase/supabase-js', () => ({
   })),
 }))
 
-describe('SupabaseService.transferBetweenPlayers', () => {
+describe('SupabaseService.transferFromTable sin configuración', () => {
   beforeEach(() => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = ''
     process.env.SUPABASE_ANON_KEY = ''
@@ -34,22 +34,12 @@ describe('SupabaseService.transferBetweenPlayers', () => {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = originalPublicAnonKey ?? ''
   })
 
-  it('returns early when no Supabase key is configured', async () => {
+  it('no llama a la base cuando no hay clave de Supabase', async () => {
     const { SupabaseService } = await import('../../services/SupabaseService')
-    const result = await SupabaseService.transferBetweenPlayers('sender-1', 'recipient-1', 50000)
-    expect(result.success).toBe(false)
-    expect(result.error).toBe('Supabase no configurado')
-  })
-
-  it('validates minimum amount requirement', async () => {
-    const { SupabaseService } = await import('../../services/SupabaseService')
-    const result = await SupabaseService.transferBetweenPlayers('sender-1', 'recipient-1', 5000)
-    expect(result.success).toBe(false)
-  })
-
-  it('prevents self-transfer at service level', async () => {
-    const { SupabaseService } = await import('../../services/SupabaseService')
-    const result = await SupabaseService.transferBetweenPlayers('user-1', 'user-1', 50000)
-    expect(result.success).toBe(false)
+    const result = await SupabaseService.transferFromTable({
+      operationId: 'op', senderId: 'a', roomId: 'r', recipientId: 'b', amountCents: 100000,
+    })
+    expect(result).toEqual({ success: false, error: 'Supabase no configurado', retryable: false })
+    expect(rpcMock).not.toHaveBeenCalled()
   })
 })

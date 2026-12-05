@@ -42,6 +42,8 @@ SUITE = [
     ('20261201010001_cancel_active_hand_races.test.sql', 'hand_cancel_races'),
     ('20261202000000_cancel_hand_after_pique.test.sql', 'hand_cancel_pique'),
     ('20261204000000_ledger_append_only_trigger.test.sql', 'ledger_append_only'),
+    ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
+    ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;

@@ -43,7 +43,10 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   const [amountInput, setAmountInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ success: boolean; referenceId?: string; newBalance?: number } | null>(null)
+  const [result, setResult] = useState<{ success: boolean; operationId?: string; newBalance?: number } | null>(null)
+  // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
+  const [operationId, setOperationId] = useState<string | null>(null)
+  const [retryable, setRetryable] = useState(false)
 
   const amountCents = Math.round(parseFloat(amountInput || '0') * 100)
   const amountTooLow = amountCents > 0 && amountCents < MIN_TRANSFER_CENTS
@@ -58,6 +61,22 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
     setLoading(false)
     setError('')
     setResult(null)
+    setOperationId(null)
+    setRetryable(false)
+  }
+
+  function goToReview() {
+    setOperationId(crypto.randomUUID())
+    setRetryable(false)
+    setError('')
+    setStep('confirm-transfer')
+  }
+
+  function backToAmount() {
+    setOperationId(null)
+    setRetryable(false)
+    setError('')
+    setStep('amount')
   }
 
   function handleClose() {
@@ -68,7 +87,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   function goBack() {
     if (step === 'confirm-recipient') setStep('search')
     else if (step === 'amount') setStep('confirm-recipient')
-    else if (step === 'confirm-transfer') setStep('amount')
+    else if (step === 'confirm-transfer') backToAmount()
   }
 
   async function handleSearch() {
@@ -92,19 +111,25 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   }
 
   async function handleTransfer() {
-    if (!recipient || amountCents < MIN_TRANSFER_CENTS) return
+    if (loading || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS) return
     setLoading(true)
     setError('')
 
-    const res = await transferToPlayer(recipient.id, amountCents)
+    let res: Awaited<ReturnType<typeof transferToPlayer>>
+    try {
+      res = await transferToPlayer(operationId, recipient.id, amountCents)
+    } catch {
+      res = { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
+    }
 
     if (res.error) {
       setError(res.error)
+      setRetryable('retryable' in res && res.retryable === true)
       setLoading(false)
       return
     }
 
-    setResult({ success: true, referenceId: res.referenceId, newBalance: res.senderBalanceAfter })
+    setResult({ success: true, operationId: res.operationId, newBalance: res.senderBalanceAfter })
     setStep('result')
     setLoading(false)
   }
@@ -140,16 +165,16 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
         </AuthButton>
       </div>
     ) : step === 'amount' ? (
-      <AuthButton onClick={() => setStep('confirm-transfer')} disabled={!amountValid}>
+      <AuthButton onClick={goToReview} disabled={!amountValid}>
         Continuar
       </AuthButton>
     ) : step === 'confirm-transfer' ? (
       <div className="grid grid-cols-2 gap-3">
-        <AuthButton variant="secondary" onClick={() => setStep('amount')} disabled={loading}>
+        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading}>
           Cancelar
         </AuthButton>
-        <AuthButton onClick={handleTransfer} pending={loading} icon={<ArrowRightLeft className="h-5 w-5" aria-hidden="true" />}>
-          {loading ? 'Enviando…' : 'Confirmar'}
+        <AuthButton onClick={handleTransfer} pending={loading} disabled={loading} icon={<ArrowRightLeft className="h-5 w-5" aria-hidden="true" />}>
+          {loading ? 'Enviando…' : retryable ? 'Reintentar' : 'Confirmar'}
         </AuthButton>
       </div>
     ) : (
@@ -232,7 +257,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
                 setAmountInput(e.target.value.replace(/\D/g, ''))
                 setError('')
               }}
-              onKeyDown={(e) => e.key === 'Enter' && amountValid && setStep('confirm-transfer')}
+              onKeyDown={(e) => e.key === 'Enter' && amountValid && goToReview()}
               placeholder="0"
               error={amountTooLow ? 'Monto mínimo: $1.000' : amountTooHigh ? 'Excede tu saldo disponible' : null}
               hint="Mínimo $1.000, en pesos y sin puntos."

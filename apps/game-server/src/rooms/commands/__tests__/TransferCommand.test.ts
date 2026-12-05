@@ -1,135 +1,200 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from 'colyseus';
 import { SupabaseService } from '../../../services/SupabaseService';
+import { redis } from '../../../services/redis';
+import { setWalletCursor } from '../../core/WalletSync';
 import { handleTransfer } from '../TransferCommand';
 
 vi.mock('../../../services/SupabaseService', () => ({
   SupabaseService: {
-    transferBetweenPlayers: vi.fn(),
+    transferFromTable: vi.fn(),
+    getExternalWalletMovements: vi.fn(),
   },
 }));
+vi.mock('../../../services/redis', () => ({ redis: { publish: vi.fn().mockResolvedValue(1) } }));
 
-type TransferRoom = Parameters<typeof handleTransfer>[0];
-type TransferPayload = Parameters<typeof handleTransfer>[2];
+const SENDER = '00000000-0000-4000-8000-0000000000a1';
+const RECIPIENT = '00000000-0000-4000-8000-0000000000b2';
+const OP = '11111111-1111-4111-8111-111111111111';
 
-interface TestClient {
-  sessionId: string;
-  send: ReturnType<typeof vi.fn>;
-}
-
-interface TestPlayer {
-  nickname: string;
-  chips: number;
-  supabaseUserId: string;
-}
-
-interface TestRoom {
-  roomId: string;
-  spectators: Set<string>;
-  state: {
-    players: Map<string, TestPlayer>;
-  };
-  clientMap: Map<string, TestClient>;
-}
+type TestPlayer = { nickname: string; chips: number; supabaseUserId: string; isWaiting: boolean };
+type TestClient = { sessionId: string; send: ReturnType<typeof vi.fn> };
 
 function player(overrides: Partial<TestPlayer> = {}): TestPlayer {
-  return {
-    nickname: 'Sender',
-    chips: 500_000,
-    supabaseUserId: 'sender-user',
-    ...overrides,
-  };
+  return { nickname: 'Emisor', chips: 500_000, supabaseUserId: SENDER, isWaiting: false, ...overrides };
 }
 
-function client(sessionId = 'sender-session'): TestClient {
-  return { sessionId, send: vi.fn() };
-}
-
-function room(overrides: Partial<TestRoom> = {}): TestRoom {
-  const sender = player();
-  const players = new Map<string, TestPlayer>([['sender-session', sender]]);
-
-  return {
-    roomId: 'room-1',
+function setup(opts: { phase?: string; countdown?: number; recipientInRoom?: boolean; sender?: Partial<TestPlayer> } = {}) {
+  const senderClient: TestClient = { sessionId: 's1', send: vi.fn() };
+  const recipientClient: TestClient = { sessionId: 's2', send: vi.fn() };
+  const players = new Map<string, TestPlayer>([['s1', player(opts.sender)]]);
+  if (opts.recipientInRoom) players.set('s2', player({ nickname: 'Receptor', chips: 100_000, supabaseUserId: RECIPIENT }));
+  const room = {
+    roomId: 'sala-1',
     spectators: new Set<string>(),
-    state: { players },
-    clientMap: new Map<string, TestClient>(),
-    ...overrides,
+    state: { phase: opts.phase ?? 'LOBBY', countdown: opts.countdown ?? -1, players },
+    clientMap: new Map([['s1', senderClient], ['s2', recipientClient]]),
+    transfersInFlight: 0,
+    transferringUserIds: new Set<string>(),
   };
+  setWalletCursor(room as never, SENDER, 10);
+  setWalletCursor(room as never, RECIPIENT, 20);
+  const run = (message: Record<string, unknown>, c: TestClient = senderClient) =>
+    handleTransfer(room as never, c as unknown as Client, message);
+  return { room, players, senderClient, recipientClient, run };
 }
 
-async function transfer(r: TestRoom, c: TestClient, message: TransferPayload) {
-  await handleTransfer(r as unknown as TransferRoom, c as unknown as Client, message);
+const valid = { operationId: OP, recipientUserId: RECIPIENT, amountCents: 200_000 };
+const lastReply = (c: TestClient) => c.send.mock.calls.at(-1)?.[1];
+
+function ledgerAfterTransfer(amount: number) {
+  vi.mocked(SupabaseService.getExternalWalletMovements).mockImplementation(async (userId: string) =>
+    userId === SENDER
+      ? [{ sequence: 11, type: 'transfer', direction: 'debit', amount_cents: amount }]
+      : [{ sequence: 21, type: 'transfer', direction: 'credit', amount_cents: amount }]);
 }
 
-describe('TransferCommand branch behavior', () => {
+describe('TransferCommand', () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
-    vi.mocked(SupabaseService.transferBetweenPlayers).mockReset();
+    vi.mocked(SupabaseService.transferFromTable).mockReset();
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockReset();
+    vi.mocked(redis.publish).mockClear();
     vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it('ignora transferencias enviadas por spectators', async () => {
-    const r = room({ spectators: new Set(['admin-session']) });
-    const c = client('admin-session');
+  it('aplica débito y crédito leyendo el ledger, sin tocar fichas a mano', async () => {
+    const { players, senderClient, recipientClient, run } = setup({ recipientInRoom: true });
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true, recipientName: 'Receptor' });
+    ledgerAfterTransfer(200_000);
 
-    await transfer(r, c, { recipientUserId: 'recipient-user', amountCents: 100_000 });
+    await run(valid);
 
-    expect(SupabaseService.transferBetweenPlayers).not.toHaveBeenCalled();
-    expect(c.send).not.toHaveBeenCalled();
+    expect(SupabaseService.transferFromTable).toHaveBeenCalledWith({
+      operationId: OP, senderId: SENDER, roomId: 'sala-1', recipientId: RECIPIENT, amountCents: 200_000,
+    });
+    expect(players.get('s1')!.chips).toBe(300_000);
+    expect(players.get('s2')!.chips).toBe(300_000);
+    expect(lastReply(senderClient)).toEqual({
+      success: true, operationId: OP, recipientName: 'Receptor', amountCents: 200_000, newBalance: 300_000,
+    });
+    expect(recipientClient.send).toHaveBeenCalledWith('transfer-received', { senderName: 'Emisor', amountCents: 200_000, newBalance: 300_000 });
+    expect(redis.publish).toHaveBeenCalledWith('wallet_credit', JSON.stringify({ userId: RECIPIENT }));
   });
 
-  it('usa error genérico cuando el RPC falla sin mensaje explícito', async () => {
-    const r = room();
-    const c = client();
-    vi.mocked(SupabaseService.transferBetweenPlayers).mockResolvedValue({ success: false });
+  it('un reintento con el mismo operationId no vuelve a mover fichas ni avisa al receptor', async () => {
+    const { players, recipientClient, run } = setup({ recipientInRoom: true });
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true, recipientName: 'Receptor' });
+    ledgerAfterTransfer(200_000);
+    await run(valid);
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true, idempotent: true, recipientName: 'Receptor' });
+    recipientClient.send.mockClear();
 
-    await transfer(r, c, { recipientUserId: 'recipient-user', amountCents: 100_000 });
+    await run(valid);
 
-    expect(c.send).toHaveBeenCalledWith('transfer-result', {
-      success: false,
-      error: 'Error en la transferencia',
-    });
-    expect(r.state.players.get('sender-session')!.chips).toBe(500_000);
+    expect(players.get('s1')!.chips).toBe(300_000);
+    expect(players.get('s2')!.chips).toBe(300_000);
+    expect(recipientClient.send).not.toHaveBeenCalledWith('transfer-received', expect.anything());
   });
 
-  it('confirma transferencia aunque el receptor no esté en la sala', async () => {
-    const r = room();
-    const c = client();
-    vi.mocked(SupabaseService.transferBetweenPlayers).mockResolvedValue({
-      success: true,
-      recipientName: 'Recipient',
-    });
+  it('reintenta la lectura del ledger una vez si la primera no trae el débito', async () => {
+    const { players, run } = setup();
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true });
+    vi.mocked(SupabaseService.getExternalWalletMovements)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce([{ sequence: 11, type: 'transfer', direction: 'debit', amount_cents: 200_000 }]);
 
-    await transfer(r, c, { recipientUserId: 'recipient-user', amountCents: 100_000 });
+    await run(valid);
 
-    expect(r.state.players.get('sender-session')!.chips).toBe(400_000);
-    expect(c.send).toHaveBeenCalledWith('transfer-result', {
-      success: true,
-      recipientName: 'Recipient',
-      amountCents: 100_000,
-      newBalance: 400_000,
-    });
+    expect(SupabaseService.getExternalWalletMovements).toHaveBeenCalledTimes(2);
+    expect(players.get('s1')!.chips).toBe(300_000);
   });
 
-  it('actualiza chips del receptor en sala aunque no tenga cliente conectado', async () => {
-    const recipient = player({ nickname: 'Recipient', chips: 20_000, supabaseUserId: 'recipient-user' });
-    const players = new Map<string, TestPlayer>([
-      ['sender-session', player()],
-      ['recipient-session', recipient],
-    ]);
-    const r = room({ state: { players }, clientMap: new Map() });
-    const c = client();
-    vi.mocked(SupabaseService.transferBetweenPlayers).mockResolvedValue({
-      success: true,
-      recipientName: 'Recipient',
-    });
+  it.each([
+    [{ phase: 'APUESTA_4_CARTAS' }],
+    [{ phase: 'LOBBY', countdown: 3 }],
+  ])('rechaza durante la mano o la cuenta atrás (%o)', async (state) => {
+    const { senderClient, run } = setup(state);
+    await run(valid);
+    expect(SupabaseService.transferFromTable).not.toHaveBeenCalled();
+    expect(lastReply(senderClient)).toMatchObject({ success: false, error: 'Podrás transferir cuando termine la mano' });
+  });
 
-    await transfer(r, c, { recipientUserId: 'recipient-user', amountCents: 100_000 });
+  it('permite transferir a un jugador en espera aunque haya una mano en curso', async () => {
+    const { run } = setup({ phase: 'GUERRA', sender: { isWaiting: true } });
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true });
+    ledgerAfterTransfer(200_000);
+    await run(valid);
+    expect(SupabaseService.transferFromTable).toHaveBeenCalled();
+  });
 
-    expect(players.get('sender-session')!.chips).toBe(400_000);
-    expect(players.get('recipient-session')!.chips).toBe(120_000);
-    expect(c.send).toHaveBeenCalledWith('transfer-result', expect.objectContaining({ success: true }));
+  it.each([
+    [{ ...valid, operationId: 'no-uuid' }, 'Datos inválidos'],
+    [{ ...valid, recipientUserId: 'otro' }, 'Datos inválidos'],
+    [{ ...valid, amountCents: '1000' }, 'Datos inválidos'],
+    [{ ...valid, amountCents: 50_000 }, 'El monto mínimo es $1.000, en múltiplos de $1.000'],
+    [{ ...valid, amountCents: 150_000 }, 'El monto mínimo es $1.000, en múltiplos de $1.000'],
+    [{ ...valid, amountCents: 50_100_000 }, 'El máximo por transferencia es $500.000'],
+    [{ ...valid, recipientUserId: SENDER }, 'No puedes transferirte a ti mismo'],
+    [{ ...valid, amountCents: 600_000 }, 'Saldo insuficiente en la mesa'],
+  ])('valida el mensaje %o', async (message, error) => {
+    const { senderClient, run } = setup();
+    await run(message);
+    expect(SupabaseService.transferFromTable).not.toHaveBeenCalled();
+    expect(lastReply(senderClient)).toMatchObject({ success: false, error });
+  });
+
+  it('ignora espectadores y rechaza jugadores sin cuenta', async () => {
+    const { room, senderClient, run } = setup({ sender: { supabaseUserId: '' } });
+    await run(valid);
+    expect(lastReply(senderClient)).toEqual({ success: false, error: 'Jugador no válido' });
+    room.spectators.add('s1');
+    senderClient.send.mockClear();
+    await run(valid);
+    expect(senderClient.send).not.toHaveBeenCalled();
+  });
+
+  it('una sola transferencia en vuelo por usuario y libera el bloqueo al terminar', async () => {
+    const { room, senderClient, run } = setup();
+    let confirm!: (value: { success: boolean }) => void;
+    vi.mocked(SupabaseService.transferFromTable).mockReturnValueOnce(new Promise((resolve) => { confirm = resolve; }));
+    ledgerAfterTransfer(200_000);
+    const first = run(valid);
+    expect(room.transfersInFlight).toBe(1);
+
+    await run({ ...valid, operationId: '22222222-2222-4222-8222-222222222222' });
+    expect(lastReply(senderClient)).toMatchObject({ error: 'Ya hay una transferencia en curso', retryable: true });
+
+    confirm({ success: true });
+    await first;
+    expect(room.transfersInFlight).toBe(0);
+    expect(room.transferringUserIds.size).toBe(0);
+  });
+
+  it('propaga errores de negocio y marca como reintentables los transitorios, sin mover fichas', async () => {
+    const { players, senderClient, run } = setup();
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValueOnce({ success: false, error: 'Saldo insuficiente', retryable: false });
+    await run(valid);
+    expect(lastReply(senderClient)).toEqual({ success: false, error: 'Saldo insuficiente', operationId: OP, retryable: false });
+
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValueOnce({ success: false, retryable: true });
+    await run(valid);
+    expect(lastReply(senderClient)).toEqual({ success: false, error: 'Error en la transferencia', operationId: OP, retryable: true });
+
+    vi.mocked(SupabaseService.transferFromTable).mockRejectedValueOnce(new Error('caída'));
+    await run(valid);
+    expect(lastReply(senderClient)).toMatchObject({ error: 'Error interno al procesar la transferencia', retryable: true });
+    expect(players.get('s1')!.chips).toBe(500_000);
+  });
+
+  it('confirma aunque Redis no publique el aviso', async () => {
+    const { senderClient, run } = setup();
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true });
+    vi.mocked(redis.publish).mockRejectedValueOnce(new Error('sin redis'));
+    ledgerAfterTransfer(200_000);
+    await run(valid);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(lastReply(senderClient)).toMatchObject({ success: true, newBalance: 300_000 });
   });
 });
