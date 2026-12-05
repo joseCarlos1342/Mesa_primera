@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm dlx hyperframes@0.8.41 preview",
     "check": "pnpm dlx hyperframes@0.8.41 check",
+    "test:assets": "node --test scripts/checks/encuadre.mjs",
     "render": "node scripts/render.mjs",
     "publish": "pnpm dlx hyperframes@0.8.41 publish"
   },

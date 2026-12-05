@@ -80,7 +80,9 @@ export async function startRecording(browser, key, { orientation = 'portrait', s
     timezoneId: 'America/Bogota',
     userAgent: ios ? IPHONE_UA : ANDROID_UA,
     storageState,
-    recordVideo: { dir, size: { width: viewport.width * SCALE, height: viewport.height * SCALE } },
+    // El video de Chromium se dibuja a tamaño CSS aunque el contexto use DPR 2:
+    // pedir viewport × SCALE dejaba la app en la esquina y rellenaba el resto de gris.
+    recordVideo: { dir, size: viewport },
   })
   if (permissions) {
     const origin = new URL(process.env.REC_BASE_URL ?? 'http://127.0.0.1:3000').origin

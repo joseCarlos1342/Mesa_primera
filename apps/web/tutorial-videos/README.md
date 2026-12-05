@@ -1,6 +1,6 @@
 # Tutoriales de la landing
 
-Los videos de `apps/web/public/tutorials/` se graban sobre la app real con Playwright y se montan con HyperFrames (0.8.41). Cada video es solo la pantalla grabada, en su proporción real (780×1688 vertical o 1688×780 en la mesa), sin voz, sin marco y sin texto en la imagen. La landing (`TutorialVideoPlayer`) dibuja el marco del celular y muestra los subtítulos del `.vtt` debajo, en dos líneas. Un tutorial que cambia de orientación (primera partida) tiene un video por tramo: `<key>-1.mp4`, `<key>-2.mp4`.
+Los videos de `apps/web/public/tutorials/` se graban sobre la app real con Playwright y se montan con HyperFrames (0.8.41). Cada video es solo la pantalla grabada, en su proporción real (390×844 vertical o 844×390 en la mesa), sin voz, sin marco y sin texto en la imagen. La landing (`TutorialVideoPlayer`) dibuja el marco del celular y muestra los subtítulos del `.vtt` debajo. Un tutorial que cambia de orientación (primera partida) tiene un video por tramo: `<key>-1.mp4`, `<key>-2.mp4`.
 
 ## Regenerar
 

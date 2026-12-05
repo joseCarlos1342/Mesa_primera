@@ -21,7 +21,8 @@ for (const dir of ['media', 'captions', 'projects']) mkdirSync(rel(dir), { recur
 
 function recordingInfo(rec) {
   const meta = JSON.parse(readFileSync(rel('recordings', rec, 'marks.json'), 'utf8'))
-  return { orientation: meta.orientation, width: meta.viewport.width * meta.scale, height: meta.viewport.height * meta.scale }
+  // Las grabaciones salen en píxeles CSS (390×844 o 844×390), sin relleno.
+  return { orientation: meta.orientation, width: meta.viewport.width, height: meta.viewport.height }
 }
 
 /** Transcodifica la grabación a H.264 con un fotograma clave cada 0,5 s para búsquedas exactas. */
