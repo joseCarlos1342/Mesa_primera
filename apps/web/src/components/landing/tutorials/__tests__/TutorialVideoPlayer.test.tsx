@@ -1,9 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { getTutorialDefinition } from '../../tutorialCatalog'
-import { TutorialVideoPlayer } from '../TutorialVideoPlayer'
+import { parseVtt, TutorialVideoPlayer } from '../TutorialVideoPlayer'
 
 const originalPlay = HTMLMediaElement.prototype.play
 const originalMatchMedia = window.matchMedia
+const originalFetch = global.fetch
+
+const VTT: Record<string, string> = {
+  '/tutorials/first-game-1.vtt': 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:04.000\nEn Inicio toca «Jugar ahora»\n\n2\n00:00:04.000 --> 00:00:12.600\nUn texto largo que ocupa\ndos líneas del bloque\n',
+  '/tutorials/first-game-2.vtt': 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:05.000\nSala de espera\n',
+  '/tutorials/login-1.vtt': 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:03.000\nEscribe tu número de celular\n',
+}
 
 function mockReducedMotion(reduce: boolean) {
   Object.defineProperty(window, 'matchMedia', {
@@ -13,59 +20,100 @@ function mockReducedMotion(reduce: boolean) {
   })
 }
 
+function setTime(video: HTMLVideoElement, time: number) {
+  Object.defineProperty(video, 'currentTime', { configurable: true, value: time })
+  fireEvent.timeUpdate(video)
+}
+
+describe('parseVtt', () => {
+  it('lee tiempos y une el texto de varias líneas', () => {
+    expect(parseVtt('WEBVTT\r\n\r\n1\r\n00:01.500 --> 00:00:03.000 align:start\r\nHola\r\nmundo\r\n\r\nNOTE sin tiempo\r\n\r\n00:00:04.000 --> 00:00:05.000\r\n')).toEqual([
+      { start: 1.5, end: 3, text: 'Hola mundo' },
+    ])
+  })
+})
+
 describe('TutorialVideoPlayer', () => {
+  beforeEach(() => {
+    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
+    mockReducedMotion(false)
+    global.fetch = jest.fn((url: string) =>
+      Promise.resolve({ ok: url in VTT, text: () => Promise.resolve(VTT[url] ?? '') }),
+    ) as unknown as typeof fetch
+  })
+
   afterEach(() => {
     HTMLMediaElement.prototype.play = originalPlay
     Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: originalMatchMedia })
+    global.fetch = originalFetch
   })
 
-  it('muestra el video silenciado con su póster y subtítulos en español', () => {
-    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
-    mockReducedMotion(false)
-    const tutorial = getTutorialDefinition('first-game')
-    const { container } = render(<TutorialVideoPlayer tutorial={tutorial} onClose={jest.fn()} />)
+  it('muestra la pantalla dentro de un marco vertical, sin subtítulos encima del video', async () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('login')} onClose={jest.fn()} />)
 
+    const phone = screen.getByTestId('tutorial-phone')
+    expect(phone).toHaveAttribute('data-orientation', 'portrait')
+    expect(screen.getByTestId('tutorial-screen').className).toContain('aspect-[390/844]')
     const video = container.querySelector('video') as HTMLVideoElement
-    expect(video).toHaveAttribute('poster', '/tutorials/first-game-tutorial-poster.jpg')
+    expect(video.className).toContain('object-contain')
     expect(video.muted).toBe(true)
-    expect(video).toHaveAttribute('aria-label', 'Video: Cómo jugar tu primera partida')
-    expect(video.querySelector('source')).toHaveAttribute('src', '/tutorials/first-game-tutorial.mp4')
-    const track = video.querySelector('track')
-    expect(track).toHaveAttribute('src', '/tutorials/first-game-tutorial.vtt')
-    expect(track).toHaveAttribute('srclang', 'es')
-    expect(screen.getByText(/19 pasos, con subtítulos en español/i)).toBeInTheDocument()
-    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled()
+    expect(video.querySelector('source')).toHaveAttribute('src', '/tutorials/login-1.mp4')
+    expect(video.querySelector('track')).not.toHaveAttribute('default')
+    expect(screen.queryByRole('group', { name: /partes del tutorial/i })).not.toBeInTheDocument()
+
+    expect(await screen.findByText('Escribe tu número de celular')).toBeInTheDocument()
+    expect(screen.getByText('Paso 1 de 5')).toBeInTheDocument()
+    expect(screen.getByTestId('tutorial-caption-text').className).toContain('line-clamp-2')
   })
 
-  it('no reproduce solo con movimiento reducido y tolera el bloqueo de autoplay', () => {
-    HTMLMediaElement.prototype.play = jest.fn().mockRejectedValue(new Error('NotAllowedError'))
+  it('sigue el video con el subtítulo y numera los pasos entre tramos', async () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('first-game')} onClose={jest.fn()} />)
+    await screen.findByText('En Inicio toca «Jugar ahora»')
+
+    let video = container.querySelector('video') as HTMLVideoElement
+    setTime(video, 6)
+    expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Un texto largo que ocupa dos líneas del bloque')
+    expect(screen.getByText('Paso 2 de 19')).toBeInTheDocument()
+    setTime(video, 20)
+    expect(screen.getByText('Paso 2 de 19')).toBeInTheDocument()
+
+    act(() => { fireEvent.ended(video) })
+    const phone = screen.getByTestId('tutorial-phone')
+    expect(phone).toHaveAttribute('data-orientation', 'landscape')
+    expect(screen.getByTestId('tutorial-screen').className).toContain('aspect-[844/390]')
+    video = container.querySelector('video') as HTMLVideoElement
+    expect(video.querySelector('source')).toHaveAttribute('src', '/tutorials/first-game-2.mp4')
+    expect(video).not.toHaveAttribute('poster')
+    expect(screen.getByText('Sala de espera')).toBeInTheDocument()
+    expect(screen.getByText('Paso 3 de 19')).toBeInTheDocument()
+
+    // El último tramo no avanza más.
+    act(() => { fireEvent.ended(video) })
+    expect(screen.getByTestId('tutorial-phone')).toHaveAttribute('data-orientation', 'landscape')
+
+    fireEvent.click(screen.getByRole('button', { name: /parte 1/i }))
+    expect(screen.getByTestId('tutorial-phone')).toHaveAttribute('data-orientation', 'portrait')
+    expect(screen.getByRole('button', { name: /parte 1/i })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('tolera subtítulos que no cargan y no reproduce solo con movimiento reducido', async () => {
     mockReducedMotion(true)
-    render(<TutorialVideoPlayer tutorial={getTutorialDefinition('login')} onClose={jest.fn()} />)
+    global.fetch = jest.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch
+    render(<TutorialVideoPlayer tutorial={getTutorialDefinition('wallet')} onClose={jest.fn()} />)
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled())
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
-
-    mockReducedMotion(false)
-    expect(() => render(<TutorialVideoPlayer tutorial={getTutorialDefinition('wallet')} onClose={jest.fn()} />)).not.toThrow()
-    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('5 pasos')).toBeInTheDocument()
   })
 
-  it('activa la pista de subtítulos aunque el navegador ignore default', () => {
-    HTMLMediaElement.prototype.play = jest.fn().mockReturnValue(undefined)
-    mockReducedMotion(false)
-    const track = { mode: 'disabled' }
-    const descriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'textTracks')
-    Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', { configurable: true, get: () => [track] })
-    try {
-      render(<TutorialVideoPlayer tutorial={getTutorialDefinition('friends')} onClose={jest.fn()} />)
-      expect(track.mode).toBe('showing')
-    } finally {
-      if (descriptor) Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', descriptor)
-      else delete (HTMLMediaElement.prototype as unknown as { textTracks?: unknown }).textTracks
-    }
+  it('tolera el bloqueo de autoplay y una respuesta sin éxito', async () => {
+    HTMLMediaElement.prototype.play = jest.fn().mockRejectedValue(new Error('NotAllowedError'))
+    render(<TutorialVideoPlayer tutorial={getTutorialDefinition('friends')} onClose={jest.fn()} />)
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/tutorials/friends-1.vtt'))
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled()
+    expect(screen.getByText('7 pasos')).toBeInTheDocument()
   })
 
   it('vuelve a la lista de tutoriales', () => {
-    HTMLMediaElement.prototype.play = jest.fn().mockResolvedValue(undefined)
-    mockReducedMotion(false)
     const onClose = jest.fn()
     render(<TutorialVideoPlayer tutorial={getTutorialDefinition('install')} onClose={onClose} />)
     fireEvent.click(screen.getByRole('button', { name: /volver a tutoriales/i }))

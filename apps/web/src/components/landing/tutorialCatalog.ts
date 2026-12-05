@@ -1,13 +1,25 @@
 export type TutorialOrientation = 'portrait' | 'landscape' | 'mixed'
+export type SegmentOrientation = Exclude<TutorialOrientation, 'mixed'>
+
+/**
+ * Un tramo del tutorial con una sola orientación: solo la pantalla grabada, sin
+ * marco ni subtítulos en la imagen. El marco del teléfono y los subtítulos los
+ * dibuja TutorialVideoPlayer.
+ */
+export interface TutorialSegment {
+  /** MP4 H.264 (780×1688 vertical o 1688×780 horizontal) renderizado con HyperFrames. */
+  readonly src: string
+  /** Subtítulos WebVTT en español, uno por paso, con tiempos relativos al tramo. */
+  readonly captions: string
+  readonly orientation: SegmentOrientation
+  readonly duration: number
+}
 
 export interface TutorialVideo {
-  /** MP4 H.264 1920×1080 renderizado con HyperFrames a partir de una grabación real de la app. */
-  readonly src: string
   readonly poster: string
-  /** Subtítulos WebVTT en español (los videos no tienen voz). */
-  readonly captions: string
-  /** Duración en segundos, para mostrarla en la tarjeta. */
+  /** Duración total en segundos, para mostrarla en la tarjeta. */
   readonly duration: number
+  readonly segments: readonly TutorialSegment[]
 }
 
 export interface TutorialDefinition {
@@ -22,17 +34,21 @@ export interface TutorialDefinition {
   readonly video: TutorialVideo
 }
 
-function video(key: string, duration: number): TutorialVideo {
+function video(key: string, segments: ReadonlyArray<readonly [SegmentOrientation, number]>): TutorialVideo {
   return {
-    src: `/tutorials/${key}-tutorial.mp4`,
-    poster: `/tutorials/${key}-tutorial-poster.jpg`,
-    captions: `/tutorials/${key}-tutorial.vtt`,
-    duration,
+    poster: `/tutorials/${key}-poster.jpg`,
+    duration: Math.round(segments.reduce((sum, [, d]) => sum + d, 0) * 10) / 10,
+    segments: segments.map(([orientation, duration], i) => ({
+      src: `/tutorials/${key}-${i + 1}.mp4`,
+      captions: `/tutorials/${key}-${i + 1}.vtt`,
+      orientation,
+      duration,
+    })),
   }
 }
 
 // Los videos se regeneran con apps/web/tutorial-videos (Playwright + HyperFrames);
-// stepCount y duration deben coincidir con captions/<key>.json de esa carpeta.
+// stepCount y las duraciones deben coincidir con captions/<key>.json de esa carpeta.
 export const TUTORIAL_CATALOG = [
   {
     key: 'install',
@@ -40,7 +56,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Agrega Mesa Primera a tu celular, en Android o iPhone.',
     stepCount: 6,
     orientation: 'portrait',
-    video: video('install', 16.4),
+    video: video('install', [['portrait', 16.4]]),
   },
   {
     key: 'register',
@@ -48,7 +64,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Crea tu cuenta con tu nombre, apodo y celular.',
     stepCount: 6,
     orientation: 'portrait',
-    video: video('register', 16.8),
+    video: video('register', [['portrait', 16.8]]),
   },
   {
     key: 'login',
@@ -56,7 +72,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Entra con tu celular y tu clave de 6 dígitos.',
     stepCount: 5,
     orientation: 'portrait',
-    video: video('login', 17.6),
+    video: video('login', [['portrait', 17.6]]),
   },
   {
     key: 'wallet',
@@ -64,7 +80,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Envía por Nequi y sube el comprobante.',
     stepCount: 5,
     orientation: 'portrait',
-    video: video('wallet', 14),
+    video: video('wallet', [['portrait', 14]]),
   },
   {
     key: 'withdraw',
@@ -72,7 +88,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Pide el retiro a una cuenta a tu nombre.',
     stepCount: 5,
     orientation: 'portrait',
-    video: video('withdraw', 12.8),
+    video: video('withdraw', [['portrait', 12.8]]),
   },
   {
     key: 'transfer',
@@ -82,7 +98,7 @@ export const TUTORIAL_CATALOG = [
     orientation: 'portrait',
     // Las transferencias están desactivadas (supabase/migrations/20261108010000_disable_unsafe_transfers.sql).
     hidden: true,
-    video: video('transfer', 15.8),
+    video: video('transfer', [['portrait', 15.8]]),
   },
   {
     key: 'first-game',
@@ -90,7 +106,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Una mano real, del lobby al reparto del pozo.',
     stepCount: 19,
     orientation: 'mixed',
-    video: video('first-game', 102.3),
+    video: video('first-game', [['portrait', 12.6], ['landscape', 89.658]]),
   },
   {
     key: 'game-menu',
@@ -98,7 +114,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Reglas, ayuda del admin, audio y salir.',
     stepCount: 5,
     orientation: 'landscape',
-    video: video('game-menu', 23.8),
+    video: video('game-menu', [['landscape', 23.8]]),
   },
   {
     key: 'friends',
@@ -106,7 +122,7 @@ export const TUTORIAL_CATALOG = [
     description: 'Agrega, escribe, invita y elimina amigos.',
     stepCount: 7,
     orientation: 'portrait',
-    video: video('friends', 25.1),
+    video: video('friends', [['portrait', 25.1]]),
   },
 ] as const satisfies readonly TutorialDefinition[]
 

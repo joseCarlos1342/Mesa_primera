@@ -76,6 +76,7 @@ function tutorialsSection(): HTMLElement {
 
 describe('LandingContent', () => {
   beforeEach(() => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve('WEBVTT\n') }) as unknown as typeof fetch
     observers = []
     Object.defineProperty(window, 'IntersectionObserver', {
       writable: true,
@@ -314,7 +315,7 @@ describe('LandingContent', () => {
     fireEvent.click(card)
 
     const dialog = screen.getByRole('dialog', { name: /cómo instalar la app/i })
-    expect(dialog.querySelector('video source')).toHaveAttribute('src', '/tutorials/install-tutorial.mp4')
+    expect(dialog.querySelector('video source')).toHaveAttribute('src', '/tutorials/install-1.mp4')
     expect(document.body.style.overflow).toBe('hidden')
 
     fireEvent.click(within(dialog).getByRole('heading', { name: /cómo instalar la app/i }))
@@ -333,8 +334,8 @@ describe('LandingContent', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const video = screen.getByRole('dialog').querySelector('video')
-    expect(video).toHaveAttribute('poster', '/tutorials/register-tutorial-poster.jpg')
-    expect(video?.querySelector('track')).toHaveAttribute('src', '/tutorials/register-tutorial.vtt')
+    expect(video).toHaveAttribute('poster', '/tutorials/register-poster.jpg')
+    expect(video?.querySelector('track')).toHaveAttribute('src', '/tutorials/register-1.vtt')
 
     fireEvent.keyDown(document, { key: 'a' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -379,7 +380,7 @@ describe('LandingContent', () => {
     expect(cards).toHaveLength(8)
     expect(within(section).queryByRole('button', { name: /abrir tutorial: cómo transferir saldo/i })).not.toBeInTheDocument()
     const firstGame = within(section).getByRole('button', { name: /abrir tutorial: cómo jugar tu primera partida/i })
-    expect(firstGame.querySelector('img')).toHaveAttribute('src', '/tutorials/first-game-tutorial-poster.jpg')
+    expect(firstGame.querySelector('img')).toHaveAttribute('src', '/tutorials/first-game-poster.jpg')
     expect(firstGame).toHaveTextContent('1:42 · 19 pasos')
     expect(firstGame).toHaveTextContent('Vertical y mesa horizontal')
   })

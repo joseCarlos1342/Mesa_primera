@@ -23,21 +23,34 @@ describe('tutorialCatalog', () => {
     expect(TUTORIAL_CATALOG).toHaveLength(9)
   })
 
-  it('cada tutorial tiene su video, póster y subtítulos publicados', () => {
+  it('cada tutorial tiene póster y, por tramo, video y subtítulos publicados', () => {
     for (const tutorial of TUTORIAL_CATALOG) {
-      for (const asset of [tutorial.video.src, tutorial.video.poster, tutorial.video.captions]) {
-        expect(asset.startsWith('/tutorials/')).toBe(true)
-        expect(existsSync(path.join(publicDir, asset))).toBe(true)
+      expect(existsSync(path.join(publicDir, tutorial.video.poster))).toBe(true)
+      expect(tutorial.video.segments.length).toBeGreaterThan(0)
+      for (const segment of tutorial.video.segments) {
+        expect(existsSync(path.join(publicDir, segment.src))).toBe(true)
+        expect(existsSync(path.join(publicDir, segment.captions))).toBe(true)
       }
-      expect(tutorial.video.duration).toBeGreaterThan(0)
+      const total = tutorial.video.segments.reduce((sum, segment) => sum + segment.duration, 0)
+      expect(Math.abs(total - tutorial.video.duration)).toBeLessThan(0.1)
     }
   })
 
-  it('el conteo de pasos coincide con los subtítulos del video', () => {
+  it('el conteo de pasos coincide con los subtítulos de todos los tramos', () => {
     for (const tutorial of TUTORIAL_CATALOG) {
-      const vtt = readFileSync(path.join(publicDir, tutorial.video.captions), 'utf8')
-      expect(vtt.startsWith('WEBVTT')).toBe(true)
-      expect(cues(tutorial.video.captions)).toHaveLength(tutorial.stepCount)
+      const total = tutorial.video.segments.reduce((sum, segment) => {
+        const vtt = readFileSync(path.join(publicDir, segment.captions), 'utf8')
+        expect(vtt.startsWith('WEBVTT')).toBe(true)
+        return sum + cues(segment.captions).length
+      }, 0)
+      expect(total).toBe(tutorial.stepCount)
+    }
+  })
+
+  it('la orientación del tutorial coincide con la de sus tramos', () => {
+    for (const tutorial of TUTORIAL_CATALOG) {
+      const kinds = new Set(tutorial.video.segments.map((segment) => segment.orientation))
+      expect(kinds.size > 1 ? 'mixed' : [...kinds][0]).toBe(tutorial.orientation)
     }
   })
 

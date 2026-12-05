@@ -1,6 +1,6 @@
 # Tutoriales de la landing
 
-Los 9 videos de `apps/web/public/tutorials/` se graban sobre la app real con Playwright y se montan con HyperFrames (0.8.41). No llevan voz: los subtítulos en español van dentro del video y también en un `.vtt`.
+Los videos de `apps/web/public/tutorials/` se graban sobre la app real con Playwright y se montan con HyperFrames (0.8.41). Cada video es solo la pantalla grabada, en su proporción real (780×1688 vertical o 1688×780 en la mesa), sin voz, sin marco y sin texto en la imagen. La landing (`TutorialVideoPlayer`) dibuja el marco del celular y muestra los subtítulos del `.vtt` debajo, en dos líneas. Un tutorial que cambia de orientación (primera partida) tiene un video por tramo: `<key>-1.mp4`, `<key>-2.mp4`.
 
 ## Regenerar
 
@@ -17,14 +17,13 @@ La primera cuenta es la del anfitrión. La partida necesita otras 2 con al menos
 
 ```bash
 node scripts/record.mjs                  # graba en recordings/<flujo>/raw.webm + marks.json
-node scripts/build.mjs                   # clips H.264, projects/<key>/index.html y captions/<key>.vtt
-(cd projects/login && pnpm dlx hyperframes@0.8.41 check)
-(cd projects/login && node ../../scripts/render.mjs --quality delivery --output ../../renders/login-tutorial.mp4)
-# first-game dura ~100 s: añadir --low-memory-mode si falta disco
-node scripts/verify-render.mjs login renders/login-tutorial.mp4   # duración + OCR de cada subtítulo
+node scripts/build.mjs                   # projects/<key>-<n>/index.html, captions/<key>-<n>.vtt y captions/<key>.json
+(cd projects/login-1 && pnpm dlx hyperframes@0.8.41 check)
+(cd projects/login-1 && node ../../scripts/render.mjs --quality delivery --output ../../renders/login-1.mp4)
+# first-game-2 dura ~90 s: añadir --low-memory-mode si falta disco
 ```
 
-Para publicar, copia el MP4 (recomprimido con CRF 23 y `+faststart`), un póster JPEG de 1280 px y el `.vtt` a `public/tutorials/`, y actualiza `stepCount` y `duration` en `src/components/landing/tutorialCatalog.ts`. El test del catálogo comprueba que el número de pasos coincide con los subtítulos.
+Para publicar, copia cada MP4 (recomprimido con CRF 23 y `+faststart`) y su `.vtt` a `public/tutorials/`, más un póster `<key>-poster.jpg`, y actualiza `stepCount` y los tramos en `src/components/landing/tutorialCatalog.ts`. El test del catálogo comprueba que los pasos coinciden con los subtítulos y que existen los archivos.
 
 ## Qué es real y qué no
 

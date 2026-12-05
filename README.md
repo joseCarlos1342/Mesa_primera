@@ -76,7 +76,7 @@ PWA con botones grandes, alto contraste y pocos niveles de navegación.
 </table>
 
 <div align="center">
-<img src="apps/web/public/tutorials/first-game-tutorial-poster.jpg" alt="Mano real en la mesa de la PWA, del tutorial de primera partida" width="720" />
+<img src="apps/web/public/tutorials/first-game-poster.jpg" alt="Mano real en la mesa de la PWA, del tutorial de primera partida" width="720" />
 <br/><sub>Fotograma del tutorial «Cómo jugar tu primera partida», grabado sobre la app real</sub>
 </div>
 

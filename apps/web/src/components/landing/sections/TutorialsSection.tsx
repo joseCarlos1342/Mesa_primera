@@ -154,7 +154,7 @@ export function TutorialsSection() {
                   decoding="async"
                   width={1280}
                   height={720}
-                  className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                  className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-[1.03]"
                 />
                 <span className="absolute bottom-3 right-3 flex h-11 w-11 items-center justify-center rounded-full bg-brand-gold text-[#0a0a0a] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.7)] transition-transform duration-300 group-hover:scale-105" aria-hidden="true">
                   <Play className="ml-0.5 h-5 w-5" />
