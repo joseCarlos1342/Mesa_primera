@@ -15,7 +15,7 @@ const config = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
-  testPathIgnorePatterns: ['/node_modules/', '/e2e/'],
+  testPathIgnorePatterns: ['/node_modules/', '/e2e/', '/\.agents/'],
   collectCoverageFrom: [
     'src/proxy.ts',
     'src/app/**/*.{ts,tsx}',

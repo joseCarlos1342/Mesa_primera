@@ -113,10 +113,11 @@ dev.sh
 skills-lock.json
 skills*.json
 !skills-lock.json
-*plan.md
+/*plan.md
 
 # ── Internal documentation (business logic, sprints, deployment) ──
-plan_primera.md
+/plan_primera.md
+docs/game/plan_primera.md
 CHANGELOG.md
 
 # Capturas y sesiones locales del QA visual del admin
@@ -138,7 +139,8 @@ skills-lock.json
 .impeccable/
 .github/copilot-instructions.md
 .github/rules/
-scripts/
+# Solo la carpeta raíz de scripts sueltos; apps/*/scripts sí se versionan
+/scripts/
 
 # ── Informes de seguridad y artefactos locales ──
 strix_runs/
