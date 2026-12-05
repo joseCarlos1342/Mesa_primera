@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { SegmentOrientation, TutorialDefinition } from '../tutorialCatalog'
+import styles from '../landing.module.css'
 
 interface TutorialVideoPlayerProps {
   readonly tutorial: TutorialDefinition
@@ -46,20 +47,18 @@ function cueAt(cues: readonly CaptionCue[], time: number): number {
 // y se dimensiona por el ancho: el video la llena entero, sin franjas ni desborde.
 const FRAME: Record<SegmentOrientation, { screen: string; label: string }> = {
   portrait: {
-    screen: 'aspect-[390/844] w-[min(62vw,250px,27.7dvh)] rounded-[1.75rem] lg:w-[min(30dvh,290px)]',
+    screen: 'aspect-[390/844] rounded-[1.5rem]',
     label: 'Celular vertical',
   },
   landscape: {
-    screen: 'aspect-[844/390] w-[min(92vw,640px,130dvh)] rounded-[1.25rem] lg:w-[min(52vw,620px)]',
+    screen: 'aspect-[844/390] rounded-[1.25rem]',
     label: 'Mesa horizontal',
   },
 }
 
 /**
  * Tutorial en video dentro de un marco de celular.
- * - Móvil: teléfono centrado y, debajo, el subtítulo en un bloque fijo de dos líneas.
- * - Escritorio (lg): dos columnas; a la izquierda título, subtítulo y lista de pasos
- *   (se puede saltar a cualquiera), a la derecha el teléfono.
+ * Un único video para ambos layouts. En escritorio, la barra permite saltar de paso.
  * Los subtítulos nunca se dibujan sobre el video: se leen del VTT.
  */
 export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerProps) {
@@ -70,6 +69,7 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
   const [segmentIndex, setSegmentIndex] = useState(0)
   const [cues, setCues] = useState<readonly CaptionCue[][]>(() => segments.map(() => []))
   const [cueIndex, setCueIndex] = useState(0)
+  const [currentTime, setCurrentTime] = useState(0)
   const segment = segments[segmentIndex]
   const frame = FRAME[segment.orientation]
 
@@ -101,7 +101,10 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
 
   const syncCaption = useCallback(() => {
     const element = videoRef.current
-    if (element) setCueIndex(cueAt(cues[segmentIndex] ?? [], element.currentTime))
+    if (element) {
+      setCurrentTime(element.currentTime)
+      setCueIndex(cueAt(cues[segmentIndex] ?? [], element.currentTime))
+    }
   }, [cues, segmentIndex])
 
   const applyPendingSeek = useCallback(() => {
@@ -138,116 +141,121 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
   const previousSteps = cues.slice(0, segmentIndex).reduce((sum, list) => sum + list.length, 0)
   const caption = (cues[segmentIndex] ?? [])[cueIndex]
   const stepNumber = caption ? previousSteps + cueIndex + 1 : null
+  const platform = stepNumber && tutorial.platforms?.find(({ throughStep }) => stepNumber <= throughStep)?.label
   const steps = cues.flatMap((list, index) => list.map((cue, cueNo) => ({ index, cue, cueNo })))
 
   return (
-    <div
-      data-testid="tutorial-player"
-      className="flex w-full flex-col items-center gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:grid-rows-[auto_auto_auto_minmax(0,1fr)_auto] lg:items-start lg:gap-x-12 lg:gap-y-5"
-    >
-      {/* Escritorio: título y descripción en la columna de texto. */}
-      <div aria-hidden="true" className="hidden lg:col-start-1 lg:row-start-1 lg:block">
-        <p className="font-display text-4xl font-bold leading-tight text-text-premium">{tutorial.title}</p>
-        <p className="mt-2 text-lg leading-relaxed text-[#d9d3bf]">{tutorial.description}</p>
-      </div>
-
-      {segments.length > 1 && (
-        <div role="group" aria-label="Partes del tutorial" className="flex flex-wrap justify-center gap-2 lg:col-start-1 lg:row-start-2 lg:justify-start">
-          {segments.map((item, index) => (
-            <button
-              key={item.src}
-              type="button"
-              onClick={() => showSegment(index)}
-              aria-pressed={index === segmentIndex}
-              className={`min-h-11 rounded-full border px-4 text-base font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${
-                index === segmentIndex
-                  ? 'border-brand-gold bg-brand-gold text-[#0a0a0a]'
-                  : 'border-[#8b6b2e]/70 text-text-premium hover:border-brand-gold'
-              }`}
-            >
-              {`Parte ${index + 1} · ${FRAME[item.orientation].label}`}
-            </button>
-          ))}
+    <>
+      <div data-testid="tutorial-player" className={styles.tutorialPanel}>
+        <div className="hidden md:col-start-1 md:row-start-1 md:block">
+          <p className="text-sm font-bold tracking-wide text-brand-gold">Primera Riverada los 4 Ases · Tutorial</p>
+          <p aria-hidden="true" className="mt-1 font-display text-4xl font-bold leading-tight text-text-premium">{tutorial.title}</p>
         </div>
-      )}
 
-      <div
-        data-testid="tutorial-phone"
-        data-orientation={segment.orientation}
-        className="relative inline-flex shrink-0 rounded-[2.25rem] border border-[#8b6b2e] bg-[#120806] p-2.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(240,170,105,0.28)] lg:col-start-2 lg:row-span-5 lg:row-start-1 lg:self-center"
-      >
-        <div data-testid="tutorial-screen" className={`relative block overflow-hidden bg-[#0a0a0a] ${frame.screen}`}>
-          <video
-            key={segment.src}
-            ref={videoRef}
-            controls
-            muted
-            playsInline
-            preload="metadata"
-            tabIndex={0}
-            poster={segmentIndex === 0 ? poster : undefined}
-            aria-label={`Video: ${tutorial.title}`}
-            aria-describedby="tutorial-caption"
-            onLoadedMetadata={applyPendingSeek}
-            onTimeUpdate={syncCaption}
-            onSeeked={syncCaption}
-            onEnded={handleEnded}
-            className="absolute inset-0 block h-full w-full max-w-none bg-[#0a0a0a] object-cover"
-          >
-            <source src={segment.src} type="video/mp4" />
-            {/* Sin `default`: el texto va fuera del teléfono; la pista queda para pantalla completa. */}
-            <track kind="captions" src={segment.captions} srcLang="es" label="Español" />
-          </video>
-        </div>
-      </div>
-
-      <div
-        id="tutorial-caption"
-        role="status"
-        aria-live="polite"
-        className="w-full max-w-xl px-2 text-center lg:col-start-1 lg:row-start-3 lg:max-w-none lg:rounded-xl lg:border lg:border-[#8b6b2e]/45 lg:bg-[#120806] lg:px-5 lg:py-4 lg:text-left"
-      >
-        <p className="text-sm font-semibold text-brand-gold-light">
-          {stepNumber ? `Paso ${stepNumber} de ${tutorial.stepCount}` : `${tutorial.stepCount} pasos`}
-        </p>
-        <p
-          data-testid="tutorial-caption-text"
-          className="mt-1 line-clamp-2 min-h-14 font-display text-xl font-bold leading-7 text-text-premium lg:text-2xl lg:leading-8 lg:min-h-16"
-        >
-          {caption?.text ?? ''}
-        </p>
-      </div>
-
-      {/* Escritorio: lista de pasos sincronizada; tocar un paso salta a ese momento. */}
-      <ol aria-label="Pasos del tutorial" className="hidden max-h-[40dvh] space-y-1 overflow-y-auto pr-1 lg:col-start-1 lg:row-start-4 lg:block">
-        {steps.map(({ index, cue, cueNo }, n) => {
-          const active = index === segmentIndex && cueNo === cueIndex
-          return (
-            <li key={`${index}-${cueNo}`}>
+        {segments.length > 1 && (
+          <div role="group" aria-label="Partes del tutorial" className="order-last flex flex-wrap justify-center gap-2 md:col-start-1 md:row-start-2 md:justify-start">
+            {segments.map((item, index) => (
               <button
+                key={item.src}
                 type="button"
-                onClick={() => jumpTo(index, cue, cueNo)}
-                aria-current={active ? 'step' : undefined}
-                className={`flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${
-                  active ? 'bg-[#0a2c20] text-text-premium' : 'text-[#bdb7a6] hover:bg-[#120806] hover:text-text-premium'
+                onClick={() => showSegment(index)}
+                aria-pressed={index === segmentIndex}
+                className={`min-h-11 rounded-full border px-4 text-base font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${
+                  index === segmentIndex
+                    ? 'border-brand-gold bg-brand-gold text-[#0a0a0a]'
+                    : 'border-[#8b6b2e]/70 text-text-premium hover:border-brand-gold'
                 }`}
               >
-                <span className={`mt-0.5 font-mono text-sm tabular-nums ${active ? 'text-brand-gold-light' : 'text-[#8b6b2e]'}`}>{n + 1}</span>
-                <span>{cue.text}</span>
+                {`Parte ${index + 1} · ${FRAME[item.orientation].label}`}
               </button>
-            </li>
-          )
-        })}
-      </ol>
+            ))}
+          </div>
+        )}
+
+        <div
+          data-testid="tutorial-phone"
+          data-orientation={segment.orientation}
+          className={`${styles.tutorialPhone} rounded-[2rem] border border-brand-gold-dark bg-[#120806] p-2 shadow-xl md:col-start-2 md:row-span-4 md:row-start-1 md:place-self-center`}
+        >
+          <div data-testid="tutorial-screen" className={`relative block overflow-hidden bg-[#0a0a0a] ${frame.screen}`}>
+            <video
+              key={segment.src}
+              ref={videoRef}
+              controls
+              muted
+              playsInline
+              preload="metadata"
+              tabIndex={0}
+              poster={segmentIndex === 0 ? poster : undefined}
+              aria-label={`Video: ${tutorial.title}`}
+              aria-describedby="tutorial-caption"
+              onLoadedMetadata={applyPendingSeek}
+              onTimeUpdate={syncCaption}
+              onSeeked={syncCaption}
+              onEnded={handleEnded}
+              className="absolute inset-0 block h-full w-full max-w-none bg-[#0a0a0a] object-cover"
+            >
+              <source src={segment.src} type="video/mp4" />
+              {/* Sin `default`: el texto va fuera del teléfono; la pista queda para pantalla completa. */}
+              <track kind="captions" src={segment.captions} srcLang="es" label="Español" />
+            </video>
+          </div>
+        </div>
+
+        <div
+          id="tutorial-caption"
+          role="status"
+          aria-live="polite"
+          className="w-full max-w-xl px-2 text-center md:col-start-1 md:row-start-3 md:self-center md:px-0 md:text-left"
+        >
+          <p className="text-sm font-semibold text-brand-gold-light">
+            {stepNumber ? `Paso ${stepNumber} de ${tutorial.stepCount}${platform ? ` · ${platform}` : ''}` : `${tutorial.stepCount} pasos`}
+          </p>
+          <p
+            data-testid="tutorial-caption-text"
+            className="mt-1 min-h-14 font-display text-xl font-bold leading-7 text-text-premium md:text-3xl md:leading-tight"
+          >
+            {caption?.text ?? ''}
+          </p>
+        </div>
+
+        <ol aria-label="Pasos del tutorial" className="hidden md:col-start-1 md:row-start-4 md:flex">
+          {steps.map(({ index, cue, cueNo }, n) => {
+            const active = index === segmentIndex && cueNo === cueIndex
+            const fraction = active
+              ? Math.min(1, Math.max(0, (currentTime - cue.start) / (cue.end - cue.start)))
+              : Number(n + 1 < (stepNumber ?? 0))
+            return (
+              <li key={`${index}-${cueNo}`} className="min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => jumpTo(index, cue, cueNo)}
+                  aria-current={active ? 'step' : undefined}
+                  aria-label={`Paso ${n + 1}: ${cue.text}`}
+                  title={cue.text}
+                  className="group flex min-h-11 w-full items-center rounded px-px focus-visible:outline-2 focus-visible:outline-brand-gold-light"
+                >
+                  <span aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-text-premium/25 group-hover:bg-text-premium/50">
+                    <span
+                      className="block size-full origin-left bg-brand-gold motion-safe:transition-transform motion-safe:duration-200"
+                      style={{ transform: `scaleX(${fraction})` }}
+                    />
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      </div>
 
       <button
         type="button"
         onClick={onClose}
-        className="inline-flex min-h-12 items-center gap-2 rounded-lg border border-[#8b6b2e]/70 px-6 text-base font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light lg:col-start-1 lg:row-start-5 lg:justify-self-start"
+        className="mt-4 inline-flex min-h-12 items-center gap-2 rounded-lg border border-brand-gold-dark bg-black px-6 text-base font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
       >
         <X className="h-5 w-5" aria-hidden="true" />
         Volver a tutoriales
       </button>
-    </div>
+    </>
   )
 }

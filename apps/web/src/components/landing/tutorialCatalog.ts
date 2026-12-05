@@ -7,7 +7,7 @@ export type SegmentOrientation = Exclude<TutorialOrientation, 'mixed'>
  * dibuja TutorialVideoPlayer.
  */
 export interface TutorialSegment {
-  /** MP4 H.264 (780×1688 vertical o 1688×780 horizontal) renderizado con HyperFrames. */
+  /** MP4 H.264 en la proporción de la pantalla capturada, sin marco. */
   readonly src: string
   /** Subtítulos WebVTT en español, uno por paso, con tiempos relativos al tramo. */
   readonly captions: string
@@ -27,6 +27,8 @@ export interface TutorialDefinition {
   readonly title: string
   readonly description: string
   readonly stepCount: number
+  /** Tramos del guion que enseñan instrucciones específicas de una plataforma. */
+  readonly platforms?: readonly { readonly throughStep: number; readonly label: string }[]
   /** Orientación de la pantalla grabada: la mesa de juego se usa en horizontal. */
   readonly orientation: TutorialOrientation
   /** Oculto en la landing mientras la función no esté disponible para los jugadores. */
@@ -55,6 +57,10 @@ export const TUTORIAL_CATALOG = [
     title: 'Cómo instalar la app',
     description: 'Agrega Mesa Primera a tu celular, en Android o iPhone.',
     stepCount: 6,
+    platforms: [
+      { throughStep: 3, label: 'Android · Chrome' },
+      { throughStep: 6, label: 'iPhone · Safari' },
+    ],
     orientation: 'portrait',
     video: video('install', [['portrait', 16.4]]),
   },

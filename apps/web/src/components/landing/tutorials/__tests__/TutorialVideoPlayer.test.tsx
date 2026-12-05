@@ -7,6 +7,9 @@ const originalMatchMedia = window.matchMedia
 const originalFetch = global.fetch
 
 const VTT: Record<string, string> = {
+  '/tutorials/install-1.vtt': Array.from({ length: 6 }, (_, n) =>
+    `00:0${n}.000 --> 00:0${n + 1}.000\nInstrucción ${n + 1}`,
+  ).join('\n\n'),
   '/tutorials/first-game-1.vtt': 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:04.000\nEn Inicio toca «Jugar ahora»\n\n2\n00:00:04.000 --> 00:00:12.600\nUn texto largo que ocupa\ndos líneas del bloque\n',
   '/tutorials/first-game-2.vtt': 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:05.000\nSala de espera\n',
   '/tutorials/login-1.vtt': 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:03.000\nEscribe tu número de celular\n',
@@ -64,7 +67,17 @@ describe('TutorialVideoPlayer', () => {
     expect(await screen.findByRole('button', { name: /Escribe tu número de celular/ })).toBeInTheDocument()
     expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Escribe tu número de celular')
     expect(screen.getByText('Paso 1 de 5')).toBeInTheDocument()
-    expect(screen.getByTestId('tutorial-caption-text').className).toContain('line-clamp-2')
+    expect(screen.getByTestId('tutorial-caption-text').className).not.toContain('line-clamp')
+  })
+
+  it('muestra la plataforma del paso grabado y conserva el salto desde la barra', async () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('install')} onClose={jest.fn()} />)
+    expect(await screen.findByText('Paso 1 de 6 · Android · Chrome')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Paso 5: Instrucción 5' }))
+    expect(container.querySelector('video')?.currentTime).toBe(4)
+    expect(screen.getByRole('status')).toHaveTextContent('Paso 5 de 6 · iPhone · Safari')
+    expect(screen.getByRole('button', { name: 'Paso 5: Instrucción 5' })).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByText(/grabado en la app real/i)).not.toBeInTheDocument()
   })
 
   it('sigue el video con el subtítulo y numera los pasos entre tramos', async () => {

@@ -45,7 +45,7 @@ function TutorialDialog({ tutorial, onClose }: { tutorial: TutorialKey; onClose:
       aria-modal="true"
       aria-labelledby="tutorial-dialog-title"
       tabIndex={-1}
-      className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/85 p-4 py-8 md:items-center"
+      className="fixed inset-0 z-[60] flex flex-col items-center overflow-y-auto overscroll-contain bg-black/95 px-4 py-5"
       onKeyDown={(event) => {
         if (event.key !== 'Tab') return
         const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE))
@@ -64,8 +64,8 @@ function TutorialDialog({ tutorial, onClose }: { tutorial: TutorialKey; onClose:
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="relative flex w-full max-w-6xl flex-col items-center md:my-auto">
-        <h2 id="tutorial-dialog-title" className="mb-4 text-center font-display text-3xl font-bold text-text-premium lg:sr-only">
+      <div className="relative my-auto flex w-full max-w-5xl shrink-0 flex-col items-center">
+        <h2 id="tutorial-dialog-title" className="mb-4 text-center font-display text-3xl font-bold text-text-premium md:sr-only">
           {definition.title}
         </h2>
         <TutorialVideoPlayer key={tutorial} tutorial={definition} onClose={onClose} />
