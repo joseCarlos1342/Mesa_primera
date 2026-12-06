@@ -12,6 +12,7 @@ export interface ShowdownPlayer {
   turnOrder?: number
   connected?: boolean
   isWaiting?: boolean
+  isAllIn?: boolean
 }
 
 /** Importes en centavos, suministrados por el resultado confirmado del servidor. */
@@ -63,26 +64,25 @@ function hasCompletePublicHand(cards: string[]): boolean {
  * Solo compara manos públicas completas y no decide premios ni pozos.
  */
 function resolveFallbackWinners(players: ShowdownPlayer[], dealerId: string): string[] {
-  const participants = players.filter(player =>
-    !(player.isFolded && !player.passedWithJuego) &&
-    player.connected !== false &&
-    !player.isWaiting
-  )
-  if (participants.length === 0) return []
+  const hands = players.flatMap(player => {
+    const canCompete =
+      !(player.isFolded && !player.passedWithJuego) &&
+      !player.isWaiting &&
+      (player.connected !== false || player.isAllIn)
+    if (!canCompete) return []
 
-  const evaluated = participants.map(player => {
     const cards = player.revealedCards.split(',').map(card => card.trim()).filter(Boolean)
-    if (!hasCompletePublicHand(cards)) return null
+    if (!hasCompletePublicHand(cards)) return []
+
     const hand = evaluateHand(cards.join(','))
-    return {
+    return [{
       id: player.id,
       rank: HAND_RANK[hand.type] ?? 0,
       points: hand.points + (player.id === dealerId ? 1 : 0),
-    }
+    }]
   })
 
-  if (evaluated.some(entry => entry === null)) return []
-  const hands = evaluated as NonNullable<(typeof evaluated)[number]>[]
+  if (hands.length === 0) return []
   const best = hands.reduce((current, candidate) =>
     candidate.rank > current.rank ||
     (candidate.rank === current.rank && candidate.points > current.points)

@@ -34,13 +34,30 @@ describe('ShowdownCinematic', () => {
     expect(within(screen.getByText('Rosa').closest('li')!).getByText('Ganador · Primera · 66 pts')).toBeInTheDocument()
   })
 
-  it('no calcula ganador si un jugador activo no tiene una mano pública completa', () => {
+  it('ignora manos incompletas al respaldar y no bloquea a los jugadores con cartas', () => {
     render(<ShowdownCinematic {...base} players={[
       { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
       { id: 'b', nickname: 'Luis', revealedCards: '', isFolded: false },
     ]} />)
-    expect(screen.getByText('Resultado no disponible')).toBeInTheDocument()
-    expect(screen.queryByText(/Ganador/)).not.toBeInTheDocument()
+    expect(screen.getByText('Ganador · Primera · 65 pts')).toBeInTheDocument()
+    expect(screen.queryByText('Resultado no disponible')).not.toBeInTheDocument()
+  })
+
+  it('no se bloquea por un retirado que pasó con juego y ya no tiene cartas', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
+      { id: 'r', nickname: 'Rosa', revealedCards: '', isFolded: true, passedWithJuego: true },
+    ]} />)
+    expect(screen.getByText('Ganador · Primera · 65 pts')).toBeInTheDocument()
+    expect(screen.queryByText('Resultado no disponible')).not.toBeInTheDocument()
+  })
+
+  it('incluye al all-in desconectado que el servidor mantiene en juego', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-C,02-C,03-C,04-C', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '07-O,06-O,05-O,04-O', isFolded: false, connected: false, isAllIn: true },
+    ]} />)
+    expect(screen.getByText('Ganador · Segunda · 68 pts')).toBeInTheDocument()
   })
 
   it('respeta results incluso cuando contradice la comparación local', () => {
@@ -64,10 +81,9 @@ describe('ShowdownCinematic', () => {
     const luis = screen.getByText('Luis').closest('li')!
     expect(within(ana).getByText('Primera · 65 puntos')).toBeInTheDocument()
     expect(within(ana).getByText('Bono Mano +1 · 66 puntos para desempate')).toBeInTheDocument()
-    expect(within(luis).getByText('Chivo · 55 puntos')).toBeInTheDocument()
+    expect(within(luis).getByText('Ganador · Chivo · 55 pts')).toBeInTheDocument()
     expect(within(screen.getByText('Rosa').closest('li')!).queryByText(/Segunda/)).not.toBeInTheDocument()
     expect(within(screen.getByText('Eva').closest('li')!).getByText('Evaluación no disponible')).toBeInTheDocument()
-    expect(screen.queryByText('Ganador')).not.toBeInTheDocument()
   })
 
   it('describe la mano pública del ganador confirmado sin atribuirle una causa', () => {
