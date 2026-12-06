@@ -1,143 +1,190 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { ShowdownCinematic } from '../ShowdownCinematic'
-import gsap from 'gsap'
+import { formatCurrency } from '@/utils/format'
 
-let useGSAPCallback: (() => void) | null = null
-
-jest.mock('@gsap/react', () => ({
-  useGSAP: (callback: () => void) => {
-    useGSAPCallback = callback
-  },
-}))
-
-type TimelineMock = { fromTo: jest.Mock<TimelineMock> }
-const timelineApi = {} as TimelineMock
-timelineApi.fromTo = jest.fn(() => timelineApi)
-
-jest.mock('gsap', () => ({
-  __esModule: true,
-  default: {
-    matchMedia: jest.fn(() => ({ add: jest.fn((_, callback) => callback()) })),
-    timeline: jest.fn(() => timelineApi),
-    set: jest.fn(),
-  },
-}))
-
-jest.mock('../ManoIcon', () => ({
-  ManoIcon: () => <span data-testid="mano-icon">MANO</span>,
-}))
-
-jest.mock('@/utils/handEvaluation', () => ({
-  evaluateHand: jest.fn((cards: string) => {
-    if (cards.includes('7-Oros')) return { type: 'PRIMERA', points: 7 }
-    if (cards.includes('12-Espadas')) return { type: 'CHIVO', points: 2 }
-    if (cards.includes('1-Copas')) return { type: 'NINGUNA', points: 29 }
-    return { type: 'NINGUNA', points: 1 }
-  }),
-}))
+const players = [
+  { id: 'a', nickname: 'Ana', revealedCards: '7-Oros,6-Oros', isFolded: false, turnOrder: 1 },
+  { id: 'b', nickname: 'Luis', revealedCards: '1-Copas,2-Copas', isFolded: false, turnOrder: 2 },
+  { id: 'c', nickname: 'Rosa', revealedCards: '3-Bastos', isFolded: true, passedWithJuego: true, turnOrder: 3 },
+]
+const base = { players, pot: 100000, piquePot: 50000, dealerId: 'a' }
 
 describe('ShowdownCinematic', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
-    useGSAPCallback = null
+  it('sin results elige por jerarquía y excluye retirados, sin atribuir reparto', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '01-C,06-C,07-C,02-B', isFolded: false },
+      { id: 'c', nickname: 'Rosa', revealedCards: '01-E,02-E,03-E,04-E', isFolded: true },
+    ]} />)
+    expect(within(screen.getByText('Luis').closest('li')!).getByText('Ganador · Chivo · 55 pts')).toBeInTheDocument()
+    expect(within(screen.getByText('Ana').closest('li')!).queryByText(/Ganador/)).not.toBeInTheDocument()
+    expect(within(screen.getByText('Rosa').closest('li')!).queryByText(/Ganador/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Resultado no disponible')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Reparto de pozos')).not.toBeInTheDocument()
   })
 
-  it('no renderiza si no hay jugadores activos con cartas reveladas', () => {
-    const { container } = render(
-      <ShowdownCinematic
-        players={[{ id: 'p1', nickname: 'Ana', revealedCards: '', isFolded: false }]}
-        pot={1000}
-        piquePot={0}
-        dealerId="p1"
-      />
-    )
-
-    expect(container).toBeEmptyDOMElement()
-    expect(gsap.timeline).not.toHaveBeenCalled()
+  it('aplica bono Mano y muestra todos los empatados tras el desempate', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '07-O,05-C,04-E,01-B', isFolded: false },
+      { id: 'c', nickname: 'Rosa', revealedCards: '07-C,05-B,04-O,01-E', isFolded: false },
+    ]} />)
+    expect(within(screen.getByText('Ana').closest('li')!).getByText('Ganador · Primera · 65 pts')).toBeInTheDocument()
+    expect(within(screen.getByText('Luis').closest('li')!).getByText('Ganador · Primera · 66 pts')).toBeInTheDocument()
+    expect(within(screen.getByText('Rosa').closest('li')!).getByText('Ganador · Primera · 66 pts')).toBeInTheDocument()
   })
 
-  it('ordena jugadores, muestra ganador por ranking de mano y permite cerrar', () => {
-    const onDismiss = jest.fn()
-    render(
-      <ShowdownCinematic
-        players={[
-          { id: 'p2', nickname: 'Luis', revealedCards: '1-Copas,2-Copas', isFolded: false, turnOrder: 2 },
-          { id: 'p1', nickname: 'Ana', revealedCards: '7-Oros,6-Oros', isFolded: false, turnOrder: 1 },
-          { id: 'folded', nickname: 'Fuera', revealedCards: '12-Espadas', isFolded: true, turnOrder: 3 },
-        ]}
-        pot={100000}
-        piquePot={50000}
-        dealerId="p2"
-        onDismiss={onDismiss}
-      />
-    )
+  it('no calcula ganador si un jugador activo no tiene una mano pública completa', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '', isFolded: false },
+    ]} />)
+    expect(screen.getByText('Resultado no disponible')).toBeInTheDocument()
+    expect(screen.queryByText(/Ganador/)).not.toBeInTheDocument()
+  })
 
-    expect(screen.getByText('Mostrando Cartas')).toBeInTheDocument()
-    expect(screen.getAllByText('Ana').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Luis').length).toBeGreaterThan(0)
-    expect(screen.queryByText('Fuera')).not.toBeInTheDocument()
-    expect(screen.getByAltText('7 de Oros')).toHaveAttribute('src', '/cards/07-oros.webp?v=4')
-    expect(screen.getByAltText('1 de Copas')).toHaveAttribute('src', '/cards/01-copas.webp?v=4')
-    expect(screen.getByText(/PRIMERA · 7 pts/)).toBeInTheDocument()
-    expect(screen.getByText(/GANADOR/)).toBeInTheDocument()
+  it('respeta results incluso cuando contradice la comparación local', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '01-C,06-C,07-C,02-B', isFolded: false },
+    ]} results={{ kind: 'main', winnerIds: ['a'], awards: [] }} />)
+    expect(within(screen.getByText('Ana').closest('li')!).getByText('Ganador · Primera · 65 pts')).toBeInTheDocument()
+    expect(within(screen.getByText('Luis').closest('li')!).queryByText(/Ganador/)).not.toBeInTheDocument()
+  })
+
+  it('evalúa únicamente manos públicas completas y distingue el bono Mano', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '01-O,06-O,07-O,02-B', isFolded: false },
+      { id: 'c', nickname: 'Rosa', revealedCards: '01-O,02-O,03-O,04-O', isFolded: true },
+      { id: 'd', nickname: 'Dani', revealedCards: '', isFolded: false },
+      { id: 'e', nickname: 'Eva', revealedCards: '01-O,02-O', isFolded: false },
+    ]} />)
+    const ana = screen.getByText('Ana').closest('li')!
+    const luis = screen.getByText('Luis').closest('li')!
+    expect(within(ana).getByText('Primera · 65 puntos')).toBeInTheDocument()
+    expect(within(ana).getByText('Bono Mano +1 · 66 puntos para desempate')).toBeInTheDocument()
+    expect(within(luis).getByText('Chivo · 55 puntos')).toBeInTheDocument()
+    expect(within(screen.getByText('Rosa').closest('li')!).queryByText(/Segunda/)).not.toBeInTheDocument()
+    expect(within(screen.getByText('Eva').closest('li')!).getByText('Evaluación no disponible')).toBeInTheDocument()
+    expect(screen.queryByText('Ganador')).not.toBeInTheDocument()
+  })
+
+  it('describe la mano pública del ganador confirmado sin atribuirle una causa', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-O,03-C,05-E,07-B', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '', isFolded: false },
+    ]} results={{ kind: 'main', winnerIds: ['a', 'b'], awards: [] }} />)
+    const ana = within(screen.getByText('Ana').closest('li')!)
+    const luis = within(screen.getByText('Luis').closest('li')!)
+    expect(ana.getByText('Ganador · Primera · 65 pts')).toBeInTheDocument()
+    expect(ana.getByText('Bono Mano +1 · 66 puntos para desempate')).toBeInTheDocument()
+    expect(ana.queryByText('Primera · 65 puntos')).not.toBeInTheDocument()
+    expect(luis.getByText('Ganador')).toBeInTheDocument()
+    expect(screen.queryByText(/Motivo/)).not.toBeInTheDocument()
+  })
+
+  it('respalda el ganador con las manos públicas cuando el servidor aún no envía el resultado', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '07-O,06-O,05-O,04-O', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '01-C,02-C,03-C,04-C', isFolded: false },
+    ]} />)
+    expect(screen.getByText('Ganador · Segunda · 68 pts')).toBeInTheDocument()
+    expect(screen.queryByText('Resultado no disponible')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Motivo/)).not.toBeInTheDocument()
+    expect(screen.getByText('Pozo')).toBeInTheDocument()
     expect(screen.getByText('Pique')).toBeInTheDocument()
+  })
 
-    fireEvent.click(screen.getByText('Cerrar'))
+  it('ignora en el respaldo a quien espera o está desconectado sin cartas', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '07-O,06-O,05-O,04-O', isFolded: false },
+      { id: 'w', nickname: 'Espera', revealedCards: '', isFolded: false, isWaiting: true },
+      { id: 'x', nickname: 'Sin señal', revealedCards: '', isFolded: false, connected: false },
+    ]} />)
+    expect(screen.getByText('Ganador · Segunda · 68 pts')).toBeInTheDocument()
+  })
 
+  it('nombra la combinación Ninguna cuando no hay juego', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '01-C,02-C,03-E,04-B', isFolded: false },
+    ]} dealerId="otro" />)
+    expect(screen.getByText('Ganador · Ninguna · 28 pts')).toBeInTheDocument()
+  })
+
+  it('reparte el respaldo entre todos los empatados sin inventar premios', () => {
+    render(<ShowdownCinematic {...base} players={[
+      { id: 'a', nickname: 'Ana', revealedCards: '07-O,06-O,05-O,04-O', isFolded: false },
+      { id: 'b', nickname: 'Luis', revealedCards: '07-C,06-C,05-C,04-C', isFolded: false },
+    ]} dealerId="otro" />)
+    expect(screen.getAllByText(/Ganador · Segunda · 68 pts/)).toHaveLength(2)
+    expect(screen.queryByText('Pozo principal')).not.toBeInTheDocument()
+  })
+
+  it('muestra las cartas publicadas de quien pasó con juego y disputa el pique', () => {
+    render(<ShowdownCinematic {...base} results={{ kind: 'pique', winnerIds: ['c'], awards: [] }} />)
+    const rosa = screen.getByText('Rosa').closest('li')!
+    expect(within(rosa).getByText('Pasó con juego')).toBeInTheDocument()
+    expect(within(rosa).getByText('Ganador')).toBeInTheDocument()
+    expect(within(rosa).getByAltText('3 de Bastos')).toBeInTheDocument()
+    expect(screen.getByAltText('7 de Oros')).toHaveAttribute('src', '/cards/07-oros.webp?v=4')
+    expect(screen.getByText('Mano')).toBeInTheDocument()
+  })
+
+  it('no revela cartas de quien se retiró sin juego', () => {
+    render(<ShowdownCinematic {...base} players={[{ ...players[2], passedWithJuego: false }]} />)
+    expect(screen.getByText('Retirado')).toBeInTheDocument()
+    expect(screen.queryByAltText('3 de Bastos')).not.toBeInTheDocument()
+  })
+
+  it('no inventa cartas cuando quien pasó con juego todavía no las tiene reveladas', () => {
+    render(<ShowdownCinematic {...base} players={[{ ...players[2], revealedCards: '' }]} />)
+    expect(screen.getByText('Pasó con juego')).toBeInTheDocument()
+    expect(screen.getByText('Cartas no disponibles')).toBeInTheDocument()
+  })
+
+  it('prioriza todos los ganadores y muestra pozos y repartos autorizados', () => {
+    const results = { kind: 'main' as const, winnerIds: ['b', 'a'], awards: [
+      { winnerId: 'b', potIndex: 0, potAmount: 100000, payout: 60000, rake: 0 },
+      { winnerId: 'a', potIndex: 0, potAmount: 100000, payout: 40000, rake: 0 },
+      { winnerId: 'b', potIndex: 1, potAmount: 20000, payout: 20000, rake: 0 },
+    ] }
+    render(<ShowdownCinematic {...base} {...{ results }} />)
+    const list = screen.getByRole('list', { name: 'Jugadores' })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('Ana')
+    expect(rows[1]).toHaveTextContent('Luis')
+    expect(within(list).getAllByText('Ganador')).toHaveLength(2)
+    expect(screen.getByText('Pozo secundario 1')).toBeInTheDocument()
+    expect(screen.getByText(formatCurrency(60000).replace(/\s/g, ' '))).toBeInTheDocument()
+    expect(screen.getByText(formatCurrency(40000).replace(/\s/g, ' '))).toBeInTheDocument()
+    expect(screen.getAllByText(formatCurrency(20000).replace(/\s/g, ' '))).toHaveLength(2)
+    expect(screen.queryByText('Resultado no disponible')).not.toBeInTheDocument()
+  })
+
+  it('muestra primero al ganador aunque su turno sea posterior y admite siete jugadores', () => {
+    const seven = Array.from({ length: 7 }, (_, index) => ({
+      id: `${index}`, nickname: `Jugador ${index}`, revealedCards: '1-Copas', isFolded: false, turnOrder: index,
+    }))
+    render(<ShowdownCinematic {...base} players={seven} results={{ kind: 'main', winnerIds: ['6'], awards: [
+      { winnerId: '6', potIndex: 0, potAmount: 100, payout: 100, rake: 0 },
+    ] }} />)
+    const rows = within(screen.getByRole('list', { name: 'Jugadores' })).getAllByRole('listitem')
+    expect(rows).toHaveLength(7)
+    expect(rows[0]).toHaveTextContent('Jugador 6')
+  })
+
+  it('no inventa ganador en una revelación individual sin adjudicaciones', () => {
+    render(<ShowdownCinematic {...base} results={{ kind: 'single-reveal', winnerIds: [], awards: [] }} />)
+    expect(screen.queryByText('Resultado no disponible')).not.toBeInTheDocument()
+    expect(screen.queryByText('Ganador')).not.toBeInTheDocument()
+  })
+
+  it('permite cerrar y conserva una vista visible sin cartas', () => {
+    const onDismiss = jest.fn()
+    render(<ShowdownCinematic {...base} players={[{ ...players[0], revealedCards: '' }]} onDismiss={onDismiss} />)
+    expect(screen.getByText('Cartas no disponibles')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
     expect(onDismiss).toHaveBeenCalledTimes(1)
-  })
-
-  it('usa bono de la mano para desempatar por puntos y oculta pique si no existe', () => {
-    render(
-      <ShowdownCinematic
-        players={[
-          { id: 'p1', nickname: 'Ana', revealedCards: '1-Copas,2-Copas', isFolded: false, turnOrder: 1 },
-          { id: 'p2', nickname: 'Luis', revealedCards: '3-Bastos,4-Bastos', isFolded: false, turnOrder: 2 },
-        ]}
-        pot={250000}
-        piquePot={0}
-        dealerId="p1"
-      />
-    )
-
-    expect(screen.getAllByTestId('mano-icon')).toHaveLength(2)
-    expect(screen.getByText(/NINGUNA · 30 pts/)).toBeInTheDocument()
-    expect(screen.queryByText('Pique')).not.toBeInTheDocument()
-    expect(screen.queryByText('Cerrar')).not.toBeInTheDocument()
-  })
-
-  it('elige como ganador al jugador posterior con mejor ranking de mano', () => {
-    render(
-      <ShowdownCinematic
-        players={[
-          { id: 'p1', nickname: 'Ana', revealedCards: '1-Copas,2-Copas', isFolded: false, turnOrder: 1 },
-          { id: 'p2', nickname: 'Luis', revealedCards: '12-Espadas,3-Bastos', isFolded: false, turnOrder: 2 },
-        ]}
-        pot={300000}
-        piquePot={0}
-        dealerId="p1"
-      />
-    )
-
-    expect(screen.getByText(/CHIVO · 2 pts/)).toBeInTheDocument()
-    expect(screen.getByText(/GANADOR/).closest('.showdown-label')).toHaveTextContent('Luis')
-  })
-
-  it('configura animaciones normal y reduced-motion cuando el contenedor existe', () => {
-    render(
-      <ShowdownCinematic
-        players={[{ id: 'p1', nickname: 'Ana', revealedCards: '7-Oros,6-Oros', isFolded: false }]}
-        pot={100000}
-        piquePot={0}
-        dealerId="p1"
-      />
-    )
-
-    useGSAPCallback?.()
-
-    expect(gsap.matchMedia).toHaveBeenCalled()
-    expect(gsap.timeline).toHaveBeenCalledWith({ defaults: { ease: 'power2.out' } })
-    expect(timelineApi.fromTo).toHaveBeenCalled()
-    expect(gsap.set).toHaveBeenCalled()
   })
 })

@@ -1,221 +1,182 @@
 "use client"
 
-import { useRef } from 'react'
-import gsap from 'gsap'
-import { useGSAP } from '@gsap/react'
-import { evaluateHand } from '@/utils/handEvaluation'
 import { formatCurrency } from '@/utils/format'
-import { ManoIcon } from './ManoIcon'
+import { evaluateHand } from '@/utils/handEvaluation'
 
-interface ShowdownPlayer {
-  id: string;
-  nickname: string;
-  revealedCards: string;
-  isFolded: boolean;
-  passedWithJuego?: boolean;
-  turnOrder?: number;
+export interface ShowdownPlayer {
+  id: string
+  nickname: string
+  revealedCards: string
+  isFolded: boolean
+  passedWithJuego?: boolean
+  turnOrder?: number
+  connected?: boolean
+  isWaiting?: boolean
+}
+
+/** Importes en centavos, suministrados por el resultado confirmado del servidor. */
+export interface ShowdownResults {
+  kind: 'main' | 'pique' | 'single-reveal'
+  winnerIds: string[]
+  winnerReasons?: Record<string, string>
+  awards: Array<{
+    winnerId: string
+    potIndex: number
+    potAmount: number
+    payout: number
+    rake: number
+  }>
 }
 
 interface ShowdownCinematicProps {
-  players: ShowdownPlayer[];
-  pot: number;
-  piquePot: number;
-  dealerId: string;
-  onDismiss?: () => void;
+  players: ShowdownPlayer[]
+  pot: number
+  piquePot: number
+  dealerId: string
+  onDismiss?: () => void
+  results?: ShowdownResults
 }
-
-const HAND_RANK: Record<string, number> = { 'SEGUNDA': 3, 'CHIVO': 2, 'PRIMERA': 1, 'NINGUNA': 0 };
 
 function parseCard(cardStr: string) {
-  const parts = cardStr.split('-');
-  const value = parseInt(parts[0]);
-  const suit = parts[1];
-  const suitMap: Record<string, string> = {
-    'Oros': 'oros', 'Copas': 'copas', 'Espadas': 'espadas', 'Bastos': 'bastos',
-    'O': 'oros', 'C': 'copas', 'E': 'espadas', 'B': 'bastos'
-  };
-  const mappedSuit = suitMap[suit] || suit?.toLowerCase();
-  const paddedValue = value.toString().padStart(2, '0');
-  return { value, suit, src: `/cards/${paddedValue}-${mappedSuit}.webp?v=4` };
+  const [value, suit] = cardStr.trim().split('-')
+  const suits: Record<string, string> = {
+    O: 'oros', C: 'copas', E: 'espadas', B: 'bastos',
+    Oros: 'oros', Copas: 'copas', Espadas: 'espadas', Bastos: 'bastos',
+  }
+  const mappedSuit = suits[suit] || suit?.toLowerCase()
+  return { value: String(Number(value)), suit: mappedSuit ? mappedSuit[0].toUpperCase() + mappedSuit.slice(1) : suit, src: `/cards/${value.padStart(2, '0')}-${mappedSuit}.webp?v=4` }
 }
 
-export function ShowdownCinematic({ players, pot, piquePot, dealerId, onDismiss }: ShowdownCinematicProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+const HAND_RANK: Record<string, number> = { SEGUNDA: 4, CHIVO: 3, PRIMERA: 2, NINGUNA: 1 }
+const CARD_PATTERN = /^(0?[1-7])-(O|C|E|B|Oros|Copas|Espadas|Bastos)$/
 
-  const activePlayers = players
-    .filter(p => p.revealedCards && (!p.isFolded || p.passedWithJuego))
-    .sort((a, b) => (a.turnOrder || 99) - (b.turnOrder || 99)); // Mano (1) first, then 2, 3, etc.
+function hasCompletePublicHand(cards: string[]): boolean {
+  if (cards.length !== 4 || !cards.every(card => CARD_PATTERN.test(card))) return false
+  return new Set(cards.map(card => {
+    const parsed = parseCard(card)
+    return `${parsed.value}-${parsed.suit}`
+  })).size === 4
+}
 
-  // Compute winner client-side (same logic as server: hand rank > points, La Mano +1)
-  const winnerId = (() => {
-    if (activePlayers.length === 0) return '';
-    let best = activePlayers[0];
-    let bestHand = evaluateHand(best.revealedCards);
-    let bestPoints = bestHand.points + (best.id === dealerId ? 1 : 0);
-    let bestRank = HAND_RANK[bestHand.type] ?? 0;
+/**
+ * Respaldo visual mientras el servidor no envíe el resultado autoritativo.
+ * Solo compara manos públicas completas y no decide premios ni pozos.
+ */
+function resolveFallbackWinners(players: ShowdownPlayer[], dealerId: string): string[] {
+  const participants = players.filter(player =>
+    !(player.isFolded && !player.passedWithJuego) &&
+    player.connected !== false &&
+    !player.isWaiting
+  )
+  if (participants.length === 0) return []
 
-    for (let i = 1; i < activePlayers.length; i++) {
-      const p = activePlayers[i];
-      const h = evaluateHand(p.revealedCards);
-      const pts = h.points + (p.id === dealerId ? 1 : 0);
-      const rank = HAND_RANK[h.type] ?? 0;
-      if (rank > bestRank || (rank === bestRank && pts > bestPoints)) {
-        best = p; bestHand = h; bestPoints = pts; bestRank = rank;
-      }
+  const evaluated = participants.map(player => {
+    const cards = player.revealedCards.split(',').map(card => card.trim()).filter(Boolean)
+    if (!hasCompletePublicHand(cards)) return null
+    const hand = evaluateHand(cards.join(','))
+    return {
+      id: player.id,
+      rank: HAND_RANK[hand.type] ?? 0,
+      points: hand.points + (player.id === dealerId ? 1 : 0),
     }
-    return best.id;
-  })();
+  })
 
-  useGSAP(() => {
-    if (!containerRef.current) return;
+  if (evaluated.some(entry => entry === null)) return []
+  const hands = evaluated as NonNullable<(typeof evaluated)[number]>[]
+  const best = hands.reduce((current, candidate) =>
+    candidate.rank > current.rank ||
+    (candidate.rank === current.rank && candidate.points > current.points)
+      ? candidate
+      : current
+  )
 
-    const mm = gsap.matchMedia();
+  return hands
+    .filter(entry => entry.rank === best.rank && entry.points === best.points)
+    .map(entry => entry.id)
+}
 
-    mm.add('(prefers-reduced-motion: no-preference)', () => {
-      const header = containerRef.current!.querySelector('.showdown-header');
-      const tl = gsap.timeline({ defaults: { ease: 'power2.out' } });
-
-      // Fade in the backdrop
-      tl.fromTo(containerRef.current!, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.4 });
-
-      // Header entrance
-      if (header) {
-        tl.fromTo(header, { y: -30, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.5, ease: 'back.out(1.7)' }, '-=0.2');
-      }
-
-      // Stagger card flips per player group
-      activePlayers.forEach((_, pIdx) => {
-        const playerCards = containerRef.current!.querySelectorAll(`.player-${pIdx}-card`);
-        const playerLabel = containerRef.current!.querySelector(`.player-${pIdx}-label`);
-
-        tl.fromTo(playerCards,
-          { rotateY: 180, scale: 0.6, autoAlpha: 0 },
-          { rotateY: 0, scale: 1, autoAlpha: 1, duration: 0.6, stagger: 0.15, ease: 'back.out(1.4)' },
-          pIdx === 0 ? '-=0.1' : '-=0.3'
-        );
-
-        if (playerLabel) {
-          tl.fromTo(playerLabel,
-            { y: 15, autoAlpha: 0 },
-            { y: 0, autoAlpha: 1, duration: 0.4 },
-            '-=0.2'
-          );
-        }
-      });
-    });
-
-    // Reduced motion: show everything immediately
-    mm.add('(prefers-reduced-motion: reduce)', () => {
-      gsap.set(containerRef.current!, { autoAlpha: 1 });
-    });
-  }, { scope: containerRef });
-
-  if (activePlayers.length === 0) return null;
+export function ShowdownCinematic({ players, pot, piquePot, dealerId, onDismiss, results }: ShowdownCinematicProps) {
+  const fallbackWinnerIds = results ? [] : resolveFallbackWinners(players, dealerId)
+  const winnerIds = new Set(results?.winnerIds ?? fallbackWinnerIds)
+  const potIndexes = [...new Set(results?.awards.map(award => award.potIndex) ?? [])].sort((a, b) => a - b)
+  const orderedPlayers = [...players].sort((a, b) =>
+    Number(winnerIds.has(b.id)) - Number(winnerIds.has(a.id)) ||
+    (a.turnOrder ?? 99) - (b.turnOrder ?? 99)
+  )
+  const hasResults = Boolean(results) || fallbackWinnerIds.length > 0
 
   return (
-    <div 
-      ref={containerRef}
-      className="absolute inset-0 z-60 flex flex-col items-center bg-black/85 backdrop-blur-sm pointer-events-auto overflow-y-auto"
-      style={{ visibility: 'hidden', opacity: 0 }}
-    >
-      {/* Scrollable content wrapper */}
-      <div className="flex flex-col items-center w-full py-6 md:py-8 landscape:py-3 min-h-full justify-start md:justify-center">
-      {/* Header: Title */}
-      <div className="showdown-header flex flex-col items-center mb-6 md:mb-8 landscape:mb-2">
-        <div className="text-[#d4af37] text-[11px] md:text-xs uppercase tracking-[0.12em] font-bold mb-2">
-          Mostrando Cartas
-        </div>
-      </div>
+    <section aria-label="Resultado de la mano" className="absolute inset-0 z-60 flex min-h-0 flex-col overflow-hidden bg-surface-felt text-text-primary pointer-events-auto">
+      <header className="shrink-0 border-b border-border-brass bg-surface-wood px-4 py-3 text-center sm:py-4">
+        <h2 className="font-display text-2xl font-bold sm:text-3xl">Mostrando cartas</h2>
+        {!hasResults && <p className="text-sm text-text-body-warm">Resultado no disponible</p>}
+      </header>
 
-      {/* Players — vertical stack on mobile, horizontal wrap on desktop & landscape */}
-      <div className="flex flex-col landscape:flex-row landscape:flex-wrap landscape:justify-center md:flex-row md:flex-wrap md:justify-center gap-6 md:gap-10 landscape:gap-4 px-4 max-w-5xl w-full items-center">
-        {activePlayers.map((player, pIdx) => {
-          const cards = player.revealedCards.split(',').filter(Boolean);
-          const hand = evaluateHand(player.revealedCards);
-          const isMano = player.id === dealerId;
-          const displayPoints = isMano ? hand.points + 1 : hand.points;
-          const isWinner = player.id === winnerId;
-
-          return (
-            <div 
-              key={player.id}
-              className={`flex flex-col items-center ${isWinner ? 'md:order-first' : ''}`}
-            >
-              {/* Player name above cards on mobile */}
-              <div className={`md:hidden mb-1.5 text-sm font-black tracking-wide flex items-center gap-1 ${isWinner ? 'text-[#d4af37]' : 'text-white/90'}`}>
-                {player.nickname}
-                {isMano && <ManoIcon size="xs" />}
-              </div>
-
-              {/* Cards */}
-              <div className="flex gap-1.5 md:gap-2 mb-2 md:mb-3" style={{ perspective: 800 }}>
-                {cards.map((cardStr, cIdx) => {
-                  const card = parseCard(cardStr);
-                  return (
-                    <div
-                      key={`${player.id}-${cardStr}-${cIdx}`}
-                      className={`showdown-card player-${pIdx}-card relative w-[72px] h-[108px] landscape:w-[54px] landscape:h-[80px] md:w-20 md:h-32 lg:w-24 lg:h-38 rounded-lg shadow-2xl overflow-hidden bg-white
-                        ${isWinner ? 'ring-2 ring-[#d4af37] shadow-[0_0_20px_rgba(212,175,55,0.4)]' : ''}`}
-                      style={{ transformStyle: 'preserve-3d' }}
-                    >
-                      <img 
-                        src={card.src}
-                        alt={`${card.value} de ${card.suit}`}
-                        className="w-full h-full object-fill"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Player Label */}
-              <div className={`showdown-label player-${pIdx}-label flex flex-col items-center`}>
-                <div className={`hidden md:flex items-center gap-1 text-base font-black tracking-wide ${isWinner ? 'text-[#d4af37]' : 'text-white/90'}`}>
-                  {player.nickname}
-                  {isMano && <ManoIcon size="xs" />}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-4 pb-8 sm:px-6 sm:pt-6 sm:pb-10" tabIndex={0} aria-label="Detalle de la mano">
+        <ul aria-label="Jugadores" className="mx-auto flex max-w-6xl flex-col items-center justify-center gap-4 sm:flex-row sm:flex-wrap sm:items-stretch sm:gap-5">
+          {orderedPlayers.map(player => {
+            const foldedWithoutJuego = player.isFolded && !player.passedWithJuego
+            const cards = foldedWithoutJuego ? [] : player.revealedCards.split(',').map(card => card.trim()).filter(Boolean)
+            const winner = winnerIds.has(player.id)
+            const canEvaluate = !foldedWithoutJuego && !(player.isFolded && results?.kind === 'main')
+            const hand = canEvaluate && hasCompletePublicHand(cards) ? evaluateHand(cards.join(',')) : null
+            const handLabel = hand?.type === 'NINGUNA' ? 'Ninguna' : hand?.type === 'PRIMERA' ? 'Primera' : hand?.type === 'CHIVO' ? 'Chivo' : 'Segunda'
+            return (
+              <li key={player.id} className={`w-full min-w-0 max-w-sm rounded-xl border px-3 py-3 text-center sm:w-[min(100%,19rem)] ${winner ? 'border-primary bg-surface-leather' : 'border-border-brass bg-surface-wood'}`}>
+                <div className="mb-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+                  <h3 className="min-w-0 break-all text-lg font-bold">{player.nickname}</h3>
+                  {player.id === dealerId && <span className="rounded-full border border-primary-muted px-2 text-sm text-primary-light">Mano</span>}
+                  {winner && !hand && <span className="text-sm font-bold text-primary-light">Ganador</span>}
                 </div>
-                <div className={`text-xs md:text-sm font-mono ${isWinner ? 'text-[#4ade80]' : 'text-white/60'}`}>
-                  {hand.type} &middot; {displayPoints} pts
-                </div>
-                {isWinner && (
-                  <div className="mt-1 text-[#4ade80] text-xs md:text-sm font-black animate-pulse">
-                    &#9733; GANADOR &middot; {formatCurrency(pot + piquePot)} &#9733;
+                {player.passedWithJuego && <p className="mb-2 text-sm text-text-body-warm">Pasó con juego</p>}
+                {foldedWithoutJuego ? (
+                  <p className="py-4 text-text-body-warm">Retirado</p>
+                ) : cards.length ? (
+                  <div className="mx-auto flex max-w-[19rem] justify-center gap-1.5">
+                    {cards.map((cardStr, index) => {
+                      const card = parseCard(cardStr)
+                      return <img key={`${cardStr}-${index}`} src={card.src} alt={`${card.value} de ${card.suit}`} className="min-w-0 w-1/4 max-w-18 rounded-md object-contain" />
+                    })}
                   </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Pot Summary */}
-      <div className="mt-5 md:mt-8 landscape:mt-2 flex gap-4 shrink-0">
-        <div className="bg-[#0a180e]/90 px-4 py-2 rounded-xl border border-[#d4af37]/20">
-          <span className="text-[#fdf0a6] text-[11px] uppercase tracking-[0.1em] opacity-80">Pozo</span>
-          <div className="text-[#4ade80] font-mono font-black text-sm md:text-lg">{formatCurrency(pot)}</div>
-        </div>
-        {piquePot > 0 && (
-          <div className="bg-[#0a180e]/90 px-4 py-2 rounded-xl border border-[#d4af37]/20">
-            <span className="text-[#fdf0a6] text-[11px] uppercase tracking-[0.1em] opacity-80">Pique</span>
-            <div className="text-[#4ade80] font-mono font-black text-sm md:text-lg">{formatCurrency(piquePot)}</div>
+                ) : <p className="py-4 text-text-body-warm">Cartas no disponibles</p>}
+                {hand ? (
+                  <div className="mt-2">
+                    <p className={`font-semibold ${winner ? 'text-primary-light' : 'text-text-primary'}`}>{winner ? `Ganador · ${handLabel} · ${hand.points} pts` : `${handLabel} · ${hand.points} puntos`}</p>
+                    {player.id === dealerId && <p className="text-sm text-primary-light">Bono Mano +1 · {hand.points + 1} puntos para desempate</p>}
+                  </div>
+                ) : canEvaluate && cards.length > 0 && <p className="mt-2 text-sm text-text-body-warm">Evaluación no disponible</p>}
+              </li>
+            )
+          })}
+        </ul>
+        {results && potIndexes.length > 0 && (
+          <div className="mx-auto mt-6 max-w-2xl space-y-3" aria-label="Reparto de pozos">
+            {potIndexes.map(potIndex => {
+              const awards = results.awards.filter(award => award.potIndex === potIndex)
+              const label = potIndex === 0 ? (results.kind === 'pique' ? 'Pozo pique' : 'Pozo principal') : `Pozo secundario ${potIndex}`
+              return (
+              <section key={potIndex} className="border-t border-border-brass pt-3">
+                <h3 className="flex flex-wrap justify-between gap-x-3 text-lg font-bold"><span>{label}</span><span className="font-mono tabular-nums">{formatCurrency(awards[0].potAmount)}</span></h3>
+                {awards.map((award, winnerIndex) => (
+                  <p key={`${award.winnerId}-${winnerIndex}`} className="flex flex-wrap justify-between gap-x-3 text-text-body-warm">
+                    <span className="break-all">{players.find(player => player.id === award.winnerId)?.nickname ?? award.winnerId}</span>
+                    <span className="font-mono tabular-nums">{formatCurrency(award.payout)}</span>
+                  </p>
+                ))}
+              </section>
+              )
+            })}
           </div>
         )}
       </div>
 
-      {/* Dismiss button */}
-      {onDismiss && (
-        <button
-          onClick={onDismiss}
-          className="mt-5 md:mt-8 landscape:mt-2 mb-4 h-10 md:h-12 landscape:h-9 px-6 md:px-8 shrink-0
-            bg-gradient-to-b from-[#fdf0a6] via-[#d4af37] to-[#8a6d1c] text-[#2a1b04]
-            rounded-xl font-black text-xs md:text-sm
-            shadow-lg border-b-[3px] border-b-[#5c4613]
-            hover:-translate-y-0.5 active:scale-95 transition-all uppercase tracking-wider"
-        >
-          Cerrar
-        </button>
-      )}
-      </div>
-    </div>
-  );
+      <footer className="flex shrink-0 flex-wrap items-center justify-center gap-x-6 gap-y-2 border-t border-border-brass bg-surface-wood px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm">
+          <p>Pozo <strong className="ml-1 font-mono text-base tabular-nums">{formatCurrency(pot)}</strong></p>
+          {piquePot > 0 && <p>Pique <strong className="ml-1 font-mono text-base tabular-nums">{formatCurrency(piquePot)}</strong></p>}
+        </div>
+        {onDismiss && <button type="button" onClick={onDismiss} className="min-h-12 rounded-lg bg-primary px-8 font-bold text-text-on-primary hover:bg-primary-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-light">Cerrar</button>}
+      </footer>
+    </section>
+  )
 }
