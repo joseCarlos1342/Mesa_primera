@@ -21,6 +21,41 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
 | E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Sin publicar |
 | E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Sin publicar |
+| E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Sin publicar |
+| E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Sin publicar |
+| E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Sin publicar |
+
+---
+
+## E-017: Aporte real y cierre confirmado en cuatro cartas
+
+`voy` compara el nuevo total **tras** limitar el incremento al saldo. Si no supera el máximo se rechaza sin consumir turno; se puede igualar o ir de resto. Un aporte que agota el saldo marca resto incluso si igualó exactamente. Si sobra la porción de una única apuesta que nadie cubrió, la mesa bloquea las acciones de ese turno y espera el asiento inverso en el ledger antes de devolver fichas y avanzar.
+
+En validación, **Igualar** aporta solo al principal, aunque el jugador tenga juego. Solo compiten por el pique quienes cantaron; gana el mejor juego según jerarquía, puntos y bono de Mano, no el primero en contestar. Reabrir no repite débitos. Si queda un exceso sin igualar, se devuelve al cierre de la apuesta, no por tener juego.
+
+Las RPC estrictas conceden hasta 10 s por solicitud; un vencimiento no confirma que el dinero se haya movido ni que la operación haya revertido. El showdown intermedio expira a los 30 s. Un segundo cierre no repite pagos y la devolución sigue protegida hasta actualizar el aporte en memoria. El pique diferido no publica premios ni recoge manos hasta confirmar todos sus recibos; si se pagó solo una parte en SQL, queda en revisión manual. Esto no convierte el pago de varios ganadores en una única transacción.
+
+**Pruebas:** `MesaRoom.test.ts`, `JuegoValidation.test.ts`, `SupabaseServiceExtended.test.ts` y `20261118030000_pique_remote_equivalent_e2e.test.sql`.
+
+---
+
+## E-016: Precio confirmado y turnos de reapertura en PIQUE
+
+El primer Voy de La Mano fija el precio solo después del débito confirmado. Los siguientes igualan ese precio (también si omiten el importe) o aportan su saldo completo si no alcanza. Una oferta inválida no consume turno ni reloj. Un rechazo comprobado no mueve fichas ni pozos; saldo insuficiente retira al actor. Un acuse incierto se consulta repitiendo importe y referencia de la misma ronda; si no se confirma o hay conflicto, la mesa se bloquea para revisión. Ante reconexión se aplica el recibo al asiento recuperado; si la moderación ya está cancelando, su RPC decide la devolución desde el ledger. La captura de PIQUE conserva el aporte junto con el turno que quedó pendiente.
+
+Se ofrece la reapertura a los pasadores provisionales que todavía conservan sus cartas. Una segunda botada en otro reparto devuelve las cartas y ya no permite reabrir ese asiento; si son del mismo palo, se muestran. La revelación cierra con `dismiss-reveal`, al vencer su reloj o cuando se retira el asiento de quien mostró, sin saltar al siguiente jugador. Un Paso que seguía en cola de la primera vuelta no cuenta como respuesta de la reapertura. Después de diez reinicios, si otro cierre exige reiniciar, se vuelve al lobby sin banda nueva y con devolución confirmada si había un único aporte.
+
+**Pruebas**: `MesaRoom.test.ts`, `SupabaseServiceExtended.test.ts` y ensayo SQL local de recibo repetido, saldo insuficiente y dos conexiones.
+
+---
+
+## E-015: Validar saldo y quórum antes del reparto
+
+La cuenta atrás vive en `LOBBY`. Todos los conectados que no esperan deben estar listos y cubrir el pique mínimo vigente; hacen falta tres en la primera mano y dos en las siguientes. Si sube el pique por votación o baja el saldo antes de comenzar, la cuenta atrás se cancela cuando deja de cumplirse esa condición. Un temporizador cancelado no puede iniciar otra partida.
+
+Si todavía se cumple el quórum, un jugador que ya estaba desconectado al comenzar conserva su reserva pero espera el siguiente chico: no se incorpora al sorteo ni al roster de recuperación de esa mano. Esto no cambia la gracia de quien se desconecta **después** de entrar al reparto.
+
+**Pruebas**: `SorteoStartingLeave.test.ts` y `MesaRoom.test.ts`. No se mueven fichas ni se cambia el reglamento de apuestas.
 
 ---
 
@@ -48,7 +83,7 @@ Tras repartir PIQUE o seleccionar Mano, la transición espera a que vuelvan los 
 
 ## E-012: Reemplazos durante desconexión
 
-Un jugador desconectado que conserva su asiento durante la gracia de reconexión espera su turno sin consumir cartas; si vuelve, recibe sus reemplazos. Si fue retirado, el reparto se detiene para revisión sin extraer su carta. Un callback obsoleto, bloqueado o fuera de fase no reparte ni completa la fase dos veces. El `deviceId` no identifica por sí solo al destinatario anónimo.
+Un jugador desconectado que conserva su asiento durante la gracia de reconexión espera su turno sin consumir cartas; si vuelve, recibe solo sus reemplazos pendientes. El turno pertenece al participante del reparto, no a una nueva incorporación con el mismo `userId` o `deviceId`. Si el naipe no alcanza o una mano pendiente no suma cuatro con sus reposiciones, el motor bloquea antes de repartir. Si falta una carta entre entregas, conserva el pendiente y no avanza. El fondo ceremonial, en cambio, puede estar vacío: las manos completas pasan a Guerra sin carta del fondo. Los relojes de reposición y fondo solo avanzan una vez y para la generación vigente.
 
 **Pruebas**: `ReemplazoDescartePhase.test.ts` cubre espera, reconexión, vencimiento, bloqueos, cambio de fase, finalización única y privacidad. El bloqueo actual vive en memoria; no acredita recuperación durable tras crash. Los demás repartos y la liquidación financiera siguen pendientes.
 
@@ -58,19 +93,19 @@ La protección comienza en STARTING o BARAJANDO y se mantiene hasta la transici�
 
 Ante salida voluntaria o vencimiento de gracia de un jugador con reemplazos pendientes, la sala bloquea antes de retirar su estado; no se resetea si el último jugador entra en gracia con reemplazos pendientes. `MesaRoom.test.ts` y `ConnectionManagerReconnection.test.ts` cubren esta preservación y el rechazo del reingreso durante revisión. El intervalo se detiene al observar el bloqueo. La salida de un jugador sin reemplazos pendientes no activa esta guarda.
 
-La protección de las cartas descartadas comienza en DESCARTE, antes de formar la cola de reemplazos. Si un jugador ya recibió todos sus reemplazos, puede salir mientras se reparten los de otro; una vez terminado todo el reparto, la salida vuelve al comportamiento ordinario.
+La protección comienza en DESCARTE, antes de formar la cola de reemplazos. Si el jugador ya recibió todos sus reemplazos y no hay un aporte que preservar, puede salir mientras se reparten los de otro: sus cartas regresan al tope. Ante una salida con aporte principal registrado, o un pozo que queda sin participantes, la mesa conserva la evidencia y no paga ni devuelve en automático. Si se retira el actor antes de decidir y puede salir, el turno continúa desde el sucesor, aunque esté en gracia. La Mano se transfiere en el orden de asientos. Quienes esperan otro chico no descartan ni heredan el pozo.
 
 ---
 
 ## E-011: Banda y rotación del próximo chico
 
-**Regla**: En el próximo chico después de cobrar banda, si el cobrador es el candidato en la rotación ordinaria de Mano, se elige al siguiente asiento. Si no es el candidato, no se conserva ninguna exclusión. La transferencia de Mano activa no está afectada.
+**Regla**: En el próximo chico después de cobrar banda, si el cobrador es el candidato en la rotación ordinaria de Mano, se elige al siguiente asiento conectado, que no esté en espera y pueda cubrir el pique mínimo. La exclusión no se conserva en el nuevo reparto, aunque conserve el mismo `gameId`. La transferencia de Mano activa dentro del chico no está afectada.
 
 **Ejemplo**: con P1 de Mano y P2 cobrador, la rotación elige P3; en rotaciones posteriores P2 vuelve a ser elegible.
 
-**Candidato local:** antes de ordenar la liquidación, la mesa espera la escritura confirmada del checkpoint con la clave de la operación. Si no se confirma, no ordena el pago. Tras el commit, repetir la misma operación devuelve el recibo anterior sin nuevos movimientos. Guardar la intención no demuestra que una sala nueva tenga derecho a continuar la mano: E-008 sigue en revisión manual.
+**Candidato local:** antes de ordenar la liquidación, la mesa espera la escritura confirmada del checkpoint con la clave de la operación. Si no se confirma, no ordena el pago. Tras el commit, repetir la misma operación devuelve el recibo anterior sin nuevos movimientos. Cada intento de liquidación se acota a 10 s; un vencimiento es incierto, no un rechazo. El recibo debe corresponder a la operación y cuadrar devolución, banda y deuda. Un bloqueo nuevo, la retirada definitiva de un involucrado o la detección de un movimiento externo de su billetera durante la liquidación conservan el pozo y la evidencia: no se incorpora un acuse tardío ni se vuelve a repartir. Si moderación confirma la cancelación, sus saldos se aplican desde el ledger. Guardar la intención no demuestra que una sala nueva tenga derecho a continuar la mano: E-008 sigue en revisión manual.
 
-**Pruebas**: `MesaRoom.test.ts` (rotación, checkpoint pendiente o rechazado, reintento incierto); `ConnectionManagerReconnection.test.ts` (remapeo del pasador); prueba SQL de carreras de `settle_pique_restart` (respuesta perdida después del commit).
+**Pruebas**: `MesaRoom.test.ts` (tarifas, deuda, recibo discrepante y tardío, restauración de auto-dispose, retirada durante la liquidación y rotación); `ConnectionManagerReconnection.test.ts` (remapeo del pasador); SQL con dos rondas de un `gameId` y pruebas de carreras de liquidación/cobro de deuda.
 
 ---
 
@@ -121,7 +156,7 @@ Cartas: P1=PRIMERA, P2=NINGUNA, P3=NINGUNA
 ## E-002: Paso Con Juego → "Llevo Juego" (Pique Diferido)
 
 **Fase**: APUESTA_4_CARTAS  
-**Regla**: Cuando un jugador pasa la apuesta principal y SÍ tiene juego (PRIMERA, CHIVO o SEGUNDA), el servidor le pregunta si "lleva juego". Si dice sí, sale del pozo principal pero compite por el pique. El pique se resuelve al final de la fase, no inmediatamente.
+**Regla**: Cuando un jugador pasa ante una apuesta que no igualó y sí tiene juego (PRIMERA, CHIVO o SEGUNDA), el servidor le ofrece cantar. Si canta explícitamente, sale del principal y compite por el pique diferido. Si no canta o se agota el tiempo, **el servidor no canta por él**. Solo el CHIVO puede conservar sus cartas sin mostrarlas y seguir en el principal por lo que ya cubrió; con aporte cero conserva cartas pero no disputa ese pozo. No iguala automáticamente ni reclama el pique. Con otro juego, se bota y devuelve sus cartas.
 
 **Lógica del servidor**:
 1. `evaluateHand(player.cards)` → tipo ≠ `NINGUNA`
@@ -164,7 +199,7 @@ Cartas: P1=PRIMERA, P2=PRIMERA, P3=NINGUNA
 3. Al terminar → `resolvePiqueAfterApuesta4()`:
     - Compara combinación y puntos mediante `resolveHandWinners()`
     - Aplica `+1` a La Mano activa
-    - `awardPiqueToContestant()` o `awardSplitPiqueToContestants()` paga con 5% rake
+    - `payApuesta4Pique()` liquida con 5% de rake y espera todos los recibos (E-017)
    - **Todos** los contestants: `revealedCards=""`, `collectPlayerCards()` → animación
 
 **Ejemplo**:
@@ -194,6 +229,7 @@ Cartas: P1=PRIMERA, P2=CHIVO, P3=PRIMERA
 2. `state.pot += state.piquePot`
 3. **NO** se llama `collectPlayerCards(manoId)` — Mano sigue jugando
 4. `piquePot` se reinicia a 0 y el pozo se liquida en el showdown
+5. Si hubo apuestas principales, el pique aumenta solo el primer nivel y conserva sus elegibles. Si no hubo apuestas principales, el pique integrado es el único pozo. No se liquida como un lateral adicional.
 
 **Ejemplo**:
 ```
@@ -214,8 +250,20 @@ Pique: $300k
 
 ## E-009: Empate Residual → División De Cada Pozo
 
+**Candidato, sin publicar:** después del descarte, si el jugador de resto tiene juego, su turno de `DECLARAR_JUEGO` no tiene reloj. Solo ve «Llevo juego». Su pulsación explícita confirma y muestra sus cartas; no abre `PIQUE_REVEAL`. El servidor vuelve a enviar la opción privada al sincronizar el propio asiento. Ver regresiones «H2» en `MesaRoom.test.ts` y «Llevo juego» en `ActionControls.test.tsx`.
+
+**H2 · principal y un lateral entre dos rivales:** con aportes de 100/300/300 y A de resto como único declarante, se reservan 300 para A y B/C disputan 400 en `GUERRA_LATERAL`. Si ambos muestran, se compara por puntos. Si B (Mano) quiere mostrar y C sube 100, B vuelve a decidir: igualar mantiene abierta la ronda con lateral de 600; pasar devuelve los 100 no igualados y ambos muestran por 400. A no vuelve a apostar. La mesa separa ambos importes en pantalla.
+
+Antes de los premios se exige un checkpoint privado no reanudable con el plan desglosado. Se usan referencias por partida, pozo y usuario; si falta un recibo, no se acreditan fichas en sala ni se devuelven aportes en automático. No se trata de un pago atómico de toda la mano: si un premio se confirmó antes del fallo, el caso se envía a revisión. Rivales o niveles fuera de este caso no se liquidan por esta rama.
+
 **Fase**: SHOWDOWN
 **Regla**: Si los jugadores comparten categoría y puntos después de aplicar el bono de La Mano, todos son ganadores del pozo para el que son elegibles. El rake se calcula sobre el pozo completo y el neto se divide entre ellos.
+
+**Aportes de retirados, protección candidata:** un retirado financia los niveles que cubrió, pero no puede ganarlos. Si su salida en cuatro cartas, validación, revelación de pique/fondo o durante un showdown con el principal pendiente borraría el aporte, se conserva el asiento para revisión. Con 100/300/300/300 y el cuarto retirado, se conservan los niveles de 400 y 600. Antes de un premio, devolución de exceso o cierre, si el bruto no coincide con los aportes conocidos más el pique integrado trazado, la mano queda en revisión: no se paga ni se devuelve un importe dudoso y no se inventa la elegibilidad de un asiento perdido. Ver «ID-22» en `PotManager.test.ts` y `MesaRoom.test.ts`.
+
+**Niveles sin elegibles o pique sin resolver:** no se adjudica solo una parte ni se entrega el lateral al único activo que no lo cubrió. La mesa conserva la mano y los importes en revisión antes de iniciar la liquidación. Un pique que sigue separado en el showdown final no se entrega al ganador del último lateral. La resolución separada del pique reclamado sigue siendo la del showdown intermedio (E-003). Ver «ID-23» en `MesaRoom.test.ts`.
+
+**Comisión por pozo:** se cobra el 5 % sobre lo ganado, es decir, el bruto del pozo menos lo que aportaron sus ganadores (su apuesta se recupera sin comisión). Se calcula una sola vez por pozo, se redondea hacia arriba al peso de 100 centavos y solo después se reparte el neto y la comisión entre los ganadores. El centavo sobrante va a los primeros asientos elegibles, no al orden de respuesta ni de inserción. El plan completo se valida antes de mostrar, mover fichas o pedir la RPC: si algún ganador quedaría con menos de un centavo de neto, o la suma por usuario excede el máximo del ledger, se bloquea para revisión sin pagar una parte. Un pozo de cero se cierra sin emitir un premio cero. Decisión del dueño del producto (2026-12-07); aplica también al pique. Ver «ID-24» en `MesaRoom.test.ts` y `PotManager.test.ts`.
 
 **Ejemplos**:
 ```

@@ -9,6 +9,26 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
+## Correcciones sin publicar
+
+E-015: la cuenta atrás se vuelve a validar contra el saldo y el pique mínimo vigente; el sorteo y el roster durable excluyen a quien ya estaba desconectado al comenzar. No cambian los mínimos de jugadores ni las reglas de apuesta.
+
+E-016: PIQUE valida el precio antes de consumir el turno y solo lo fija al confirmar el débito. Se conserva la identidad del aporte al repetir un acuse incierto; una segunda botada definitiva no reabre y el tope de reinicios vuelve a ser efectivo.
+
+E-011: el recibo de banda también debe confirmar la deuda y ya no aplica saldo tras un bloqueo nuevo. El siguiente reparto asigna Mano a un asiento elegible y no conserva exclusiones del anterior.
+
+E-017: la apuesta de cuatro cartas compara el aporte real y marca resto al agotar el saldo. Los pagos requieren recibo. El canto es explícito: el Chivo que pasa sin cantar conserva cartas y aporte cubierto, e igualar no concede el pique. Los cantos se comparan por mano, no por orden de respuesta.
+
+E-012: la reposición comprueba el naipe y conserva la identidad del asiento y su pendiente. Una salida permitida devuelve sus cartas; un reloj duplicado o viejo ya no extrae otra carta ni inicia Guerra.
+
+Guerra, Cánticos y Guerra de Juego: los débitos requieren recibo antes de mover fichas y no se reutiliza una acción encolada al cambiar de fase. E-009/H2: el jugador de resto canta y muestra manualmente sin reloj y gana el principal cubierto. El lateral entre dos rivales se muestra o se vuelve a apostar; pasar devuelve lo no igualado sin botar. Intención privada y acuses de cada premio antes de publicar fichas.
+
+E-009: antes de liquidar, las bajas no borran aportes de retirados en las fases protegidas. Si el bruto del principal no concilia con los aportes y el pique integrado trazado, se bloquean premios, devoluciones y cierres ordinarios. No cambia la fórmula de los niveles ni el rake.
+
+E-004/E-009: el pique integrado aumenta solo el nivel principal y se aplica una sola comisión a ese bruto. Los laterales conservan sus elegibles. Un nivel sin elegibles o un pique residual en el showdown final bloquea la liquidación en lugar de pagar una parte o reasignar el remanente.
+
+E-009, comisión: el 5 % se cobra sobre lo ganado (bruto menos lo aportado por los ganadores del pozo), se redondea una vez por pozo y después se reparte; el residuo sigue el orden de asientos. Esto reduce la comisión en empates, laterales cubiertos por sus ganadores y el pique. Si el plan deja una cuota no positiva o excede el límite del ledger por usuario, no se mueve ninguna ficha de ese showdown y queda en revisión. No se reduce la tasa ni se cobra la comisión sola. Decisión del dueño del producto; cambia importes netos, no quién gana.
+
 ## v4.2.0 (candidato, sin publicar) — Transferencias seguras desde la mesa
 
 E-014: la mesa transfiere solo fuera de una mano activa, con `transfer_from_table` idempotente por `operationId`, y las fichas se actualizan desde el ledger con `WalletSync`. Queda inactivo hasta encender `transfers_enabled`.
