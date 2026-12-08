@@ -45,6 +45,16 @@ export class Player extends Schema {
   declaredJuego: boolean | null = null;
   /** Player declined extra bet in GUERRA_JUEGO but stays in showdown. Server-only. */
   declinedGuerraJuegoBet: boolean = false;
+  /** Chivo que pasó sin cantar: conserva lo cubierto, sin más turnos de cuatro cartas. */
+  declinedApuesta4Bet: boolean = false;
+}
+
+export class LateralAward extends Schema {
+  @type("string") winnerId: string = "";
+  @type("uint8") potIndex: number = 0;
+  @type("uint32") potAmount: number = 0;
+  @type("uint32") payout: number = 0;
+  @type("uint32") rake: number = 0;
 }
 
 export class GameState extends Schema {
@@ -91,4 +101,10 @@ export class GameState extends Schema {
   @type("uint8") piqueVotesFor: number = 0;
   @type("uint8") piqueVotesAgainst: number = 0;
   @type("uint8") piqueVotersTotal: number = 0;
+  /** Porción del pot ya adjudicada, pero aún no acreditada mientras se disputa el lateral. */
+  @type("uint32") reservedMainPot: number = 0;
+  /** Identifica el turno actual del lateral aun si se repite el mismo asiento. */
+  @type("string") lateralDecision: string = "";
+  /** Sólo premios confirmados; nunca contiene referencias del ledger. */
+  @type([LateralAward]) lateralAwards = new ArraySchema<LateralAward>();
 }

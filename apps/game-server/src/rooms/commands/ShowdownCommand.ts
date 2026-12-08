@@ -2,6 +2,7 @@ import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
 import { evaluateHand } from "../combinations";
+import { planPotAwards } from "../core/PotManager";
 import { SupabaseService } from "../../services/SupabaseService";
 
 /**
@@ -18,13 +19,13 @@ interface PasoJuegoResponsePayload { llevaJuego?: boolean }
 
 export function handleDismissShowdown(room: MesaRoom, _client: Client): void {
   const r: RoomCtx = room;
-  if (r.state.phase !== "SHOWDOWN") return;
+  if (r.state.phase !== "SHOWDOWN" || r.apuesta4DismissBlocked || r.financialReviewLocked || r.recoveryLocked) return;
 
   r.clearTurnTimer();
   r.clearShowdownAutoTimer();
 
   if (r.pendingPiqueWinnerIds.length > 0) {
-    r.finalizeApuesta4PiqueShowdown();
+    void r.finalizeApuesta4PiqueShowdown();
     return;
   }
 
@@ -40,10 +41,11 @@ export function handleDismissShowdown(room: MesaRoom, _client: Client): void {
   // Caso 2: Showdown de un solo jugador sin pendingShowdownData
   if (!r.pendingShowdownData) {
     r.state.players.forEach((p: Player) => { p.revealedCards = ""; });
-    const winner = Array.from(r.state.players.values() as IterableIterator<Player>)
-      .find((p: Player) => !p.isFolded && p.connected);
-    if (winner && r.state.pot > 0) {
+    const winner = r.state.players.get(r.forcedShowdownRevealWinnerId || r.state.turnPlayerId);
+    if (winner && !winner.isWaiting && !winner.isFolded && r.state.pot > 0) {
       r.awardPot(winner.id);
+    } else if (r.forcedShowdownRevealWinnerId && (r.state.pot > 0 || r.state.piquePot > 0)) {
+      r.lockForFinancialReview('Mesa bloqueada: no se pudo verificar al ganador de la muestra obligatoria.');
     } else {
       // pot=0 o sin ganador: nada que entregar, ir a LOBBY directamente
       r.endHandEarlyAfterFoldOut();
@@ -96,27 +98,26 @@ export function handleShowMuck(room: MesaRoom, client: Client, message: ShowMuck
 
 export function handleDeclararJuego(room: MesaRoom, client: Client, message: DeclararJuegoPayload): void {
   const r: RoomCtx = room;
-  if (r.state.phase !== "DECLARAR_JUEGO") return;
+  if (r.state.phase !== "DECLARAR_JUEGO" || r.recoveryLocked || r.financialReviewLocked) return;
   if (r.state.turnPlayerId !== client.sessionId) return;
 
-  r.clearTurnTimer();
   const player = r.state.players.get(client.sessionId);
-  if (!player) return;
+  if (!player || !player.connected || player.isWaiting || player.isFolded || player.hasActed) return;
 
-  // Server-side validation: determine if the player actually has juego
   const hand = evaluateHand(player.cards);
-  const actuallyHasJuego = hand.type !== 'NINGUNA';
-  // Force the correct value regardless of what the client sent
-  const tiene = actuallyHasJuego;
+  const tiene = hand.type !== 'NINGUNA';
+  const manualAllIn = player.isAllIn && player.chips === 0 && tiene;
+  if (manualAllIn && message?.tiene !== true) return;
+  r.clearTurnTimer();
 
   player.hasActed = true;
   player.declaredJuego = tiene;
+  if (manualAllIn) player.revealedCards = player.cards;
   r.recordEvent({ event: 'declarar_juego', player: client.sessionId, tiene, clientClaimed: message?.tiene, serverOverride: message?.tiene !== tiene, time: Date.now(), rng_state: r.getRngState() });
 
   if (tiene) {
-    const hand2 = evaluateHand(player.cards);
-    r.state.lastAction = `${player.nickname} declara: ¡Tengo ${hand2.type}!`;
-    console.log(`[MesaRoom] ${player.nickname} declara tener juego (${hand2.type}, ${hand2.points} pts)`);
+    r.state.lastAction = `${player.nickname} declara: ¡Tengo ${hand.type}!`;
+    console.log(`[MesaRoom] ${player.nickname} declara tener juego (${hand.type}, ${hand.points} pts)`);
   } else {
     r.state.lastAction = `${player.nickname} declara: No tengo juego`;
     console.log(`[MesaRoom] ${player.nickname} declara no tener juego`);
@@ -125,9 +126,9 @@ export function handleDeclararJuego(room: MesaRoom, client: Client, message: Dec
   r.advanceTurnDeclarar();
 }
 
-export function handleDismissReveal(room: MesaRoom, _client: Client): void {
+export function handleDismissReveal(room: MesaRoom, _client?: Client, nextPiqueSeat?: string): void {
   const r: RoomCtx = room;
-  if (r.state.phase !== "PIQUE_REVEAL") return;
+  if (r.state.phase !== "PIQUE_REVEAL" || r.apuesta4CleanupPending || r.financialReviewLocked || r.recoveryLocked) return;
 
   r.clearTurnTimer();
 
@@ -145,23 +146,10 @@ export function handleDismissReveal(room: MesaRoom, _client: Client): void {
 
     // Verificar cuántos quedan activos
     const remaining = Array.from(r.state.players.values() as IterableIterator<Player>)
-      .filter(p => !p.isFolded && p.connected);
+      .filter(p => !p.isFolded && !p.isWaiting && p.connected);
 
     if (remaining.length <= 1) {
-      // Solo el caller queda → devolver pot sin rake, nueva ronda
-      if (remaining.length === 1 && r.state.pot > 0) {
-        const solo = remaining[0];
-        solo.chips += r.state.pot;
-        console.log(`[MesaRoom] Devolviendo $${r.state.pot} a ${solo.nickname} — sin oponentes tras JUEGO_VALIDACION (sin rake)`);
-        if (solo.supabaseUserId) {
-          SupabaseService.awardPot(solo.supabaseUserId, r.state.pot, 0, r.currentGameId, undefined, {
-            operationId: `refund-caller-solo-${r.currentGameId}-${solo.id}`,
-          }).catch(console.error);
-        }
-        r.state.lastAction = `${solo.nickname} recupera su apuesta ($${(r.state.pot / 100).toLocaleString()})`;
-        r.state.pot = 0;
-      }
-      r.clock.setTimeout(() => r.cleanupRound(), 3000);
+      void r.finishApuesta4WithoutOpponents(remaining, 'refund-caller-solo');
       return;
     }
 
@@ -175,8 +163,11 @@ export function handleDismissReveal(room: MesaRoom, _client: Client): void {
   // ── Caso: Llevo Juego durante DESCARTE (o cualquier fase de apuestas) ──
   if (r.pendingLlevoJuegoPlayerId) {
     const playerId = r.pendingLlevoJuegoPlayerId;
-    r.pendingLlevoJuegoPlayerId = "";
     const player = r.state.players.get(playerId);
+    const paysPique = player !== undefined && r.state.piquePot > 0;
+    const award = paysPique ? planPotAwards(r.state.piquePot, [playerId], undefined, r.piqueStaked.get(playerId) ?? 0)?.[0] : undefined;
+    if (paysPique && !award) return r.lockForUnpayablePot();
+    r.pendingLlevoJuegoPlayerId = "";
 
     if (player) {
       player.revealedCards = "";
@@ -192,20 +183,22 @@ export function handleDismissReveal(room: MesaRoom, _client: Client): void {
       }
       r.setPlayerCards(playerId, "");
 
-      // Pagar pique menos comisión
-      const piqueRake = Math.ceil(r.state.piquePot * 0.05 / 100) * 100;
-      const piquePayout = r.state.piquePot - piqueRake;
-      player.chips += piquePayout;
-      console.log(`[MesaRoom] ${player.nickname} gana el pique por Llevo Juego: $${piquePayout} (Rake: $${piqueRake})`);
-      r.state.lastAction = `¡${player.nickname} gana el Pique! (+$${(piquePayout / 100).toLocaleString()})`;
+      // Pagar pique menos comisión (solo si hay pique pendiente)
+      if (award) {
+        const { rake: piqueRake, payout: piquePayout } = award;
+        player.chips += piquePayout;
+        console.log(`[MesaRoom] ${player.nickname} gana el pique por Llevo Juego: $${piquePayout} (Rake: $${piqueRake})`);
+        r.state.lastAction = `¡${player.nickname} gana el Pique! (+$${(piquePayout / 100).toLocaleString()})`;
 
-      if (player.supabaseUserId) {
-        SupabaseService.awardPot(player.supabaseUserId, piquePayout, piqueRake, r.currentGameId, undefined, {
-          operationId: `pique-showdown-${r.currentGameId}-${player.id}`,
-        }).catch(console.error);
+        if (player.supabaseUserId) {
+          SupabaseService.awardPot(player.supabaseUserId, piquePayout, piqueRake, r.currentGameId, undefined, {
+            operationId: `pique-showdown-${r.currentGameId}-${player.id}`,
+          }).catch(console.error);
+        }
+        r.recordEvent({ event: 'pique_won', winner: playerId, piquePot: r.state.piquePot, payout: piquePayout, rake: piqueRake, time: Date.now(), rng_state: r.getRngState() });
+        r.state.piquePot = 0;
+        r.piqueStaked.clear();
       }
-      r.recordEvent({ event: 'pique_won', winner: playerId, piquePot: r.state.piquePot, payout: piquePayout, rake: piqueRake, time: Date.now(), rng_state: r.getRngState() });
-      r.state.piquePot = 0;
 
       // Retirar al jugador del pot principal
       player.isFolded = true;
@@ -236,7 +229,7 @@ export function handleDismissReveal(room: MesaRoom, _client: Client): void {
   }
   // Restaurar la fase PIQUE y continuar el turno
   r.state.phase = "PIQUE";
-  r.advanceTurnPhase2();
+  r.advanceTurnPhase2(nextPiqueSeat);
 }
 
 export function handleLlevoJuego(room: MesaRoom, client: Client): void {
@@ -275,13 +268,15 @@ export function handlePasoJuegoResponse(room: MesaRoom, client: Client, message:
   if (r.pendingPasoJuegoPlayerId !== client.sessionId) return;
   const resolvePhase = r.pendingPasoJuegoPhase;
   if (r.state.phase !== resolvePhase) return;
+  if (resolvePhase === 'APUESTA_4_CARTAS' && typeof message?.llevaJuego !== 'boolean') return;
 
   r.clearTurnTimer();
   const player = r.state.players.get(client.sessionId);
   if (!player) return;
 
   const hand = evaluateHand(player.cards);
-  const llevaJuego = hand.type !== 'NINGUNA';
+  const manual = resolvePhase === 'APUESTA_4_CARTAS';
+  const llevaJuego = hand.type !== 'NINGUNA' && (!manual || message.llevaJuego === true);
   r.pendingPasoJuegoPlayerId = "";
   r.pendingPasoJuegoPhase = "";
 
@@ -289,6 +284,22 @@ export function handlePasoJuegoResponse(room: MesaRoom, client: Client, message:
 
   // Callback de siguiente fase según la fase actual
   const nextPhaseCallback = r.getNextPhaseCallback(resolvePhase);
+
+  if (manual && !llevaJuego && hand.type === 'CHIVO') {
+    player.hasActed = true;
+    player.declinedApuesta4Bet = true;
+    if (player.totalMainBet === 0) {
+      // Conserva sus cartas, pero sin aporte al principal no disputa ese pozo.
+      const wasMano = player.id === r.state.activeManoId;
+      player.isFolded = true;
+      r.attemptManoRotation(client.sessionId, "Mano pasa sin aporte");
+      if (wasMano) r.transferMano();
+    }
+    r.state.lastAction = `${player.nickname} pasa sin igualar`;
+    // No publicar ni el tipo de mano ni las cartas al ejercer la excepción.
+    void r.advanceTurnBetting(undefined, nextPhaseCallback);
+    return;
+  }
 
   if (llevaJuego) {
     player.hasActed = true;

@@ -21,8 +21,12 @@ describe("SupabaseService: pique, banda pendiente, recargas y recovery", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
   describe("settlePiqueRestart", () => {
+    function respond(response: unknown) {
+      mockRpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue(response) });
+    }
+
     it("envía la identidad durable y confirma con importes de la base", async () => {
-      mockRpc.mockResolvedValue({ data: { success: true, idempotent: true, refund_cents: 500000, banda_total_cents: 150000, pending_total_cents: 50000 }, error: null });
+      respond({ data: { success: true, idempotent: true, operation_id: "op-1", refund_cents: 500000, banda_total_cents: 150000, pending_total_cents: 50000 }, error: null });
       await expect(SupabaseService.settlePiqueRestart(settleInput)).resolves.toEqual({
         status: "confirmed", idempotent: true, refundCents: 500_000, bandaTotalCents: 150_000, pendingTotalCents: 50_000,
       });
@@ -33,20 +37,40 @@ describe("SupabaseService: pique, banda pendiente, recargas y recovery", () => {
       });
     });
     it("rechazo con código es rechazo confirmado", async () => {
-      mockRpc.mockResolvedValue({ data: { success: false, error_code: "insufficient_balance", error: "Saldo insuficiente" }, error: null });
+      respond({ data: { success: false, error_code: "insufficient_balance", error: "Saldo insuficiente" }, error: null });
       await expect(SupabaseService.settlePiqueRestart(settleInput)).resolves.toEqual({ status: "rejected", errorCode: "insufficient_balance", error: "Saldo insuficiente" });
     });
     it.each([
       ["error de transporte", { data: null, error: { message: "timeout" } }],
       ["respuesta vacía", { data: null, error: null }],
       ["respuesta no reconocida", { data: { success: "quizás" }, error: null }],
+      ["acuse sin deuda", { data: { success: true, idempotent: false, operation_id: "op-1", refund_cents: 500000, banda_total_cents: 150000 }, error: null }],
+      ["acuse de otra operación", { data: { success: true, idempotent: false, operation_id: "op-2", refund_cents: 500000, banda_total_cents: 150000, pending_total_cents: 50000 }, error: null }],
     ])("%s es resultado incierto", async (_caso, response) => {
-      mockRpc.mockResolvedValue(response);
+      respond(response);
       await expect(SupabaseService.settlePiqueRestart(settleInput)).resolves.toMatchObject({ status: "uncertain" });
     });
     it("una excepción también es incierta", async () => {
-      mockRpc.mockRejectedValue(new Error("socket hang up"));
+      mockRpc.mockReturnValue({ abortSignal: vi.fn().mockRejectedValue(new Error("socket hang up")) });
       await expect(SupabaseService.settlePiqueRestart(settleInput)).resolves.toMatchObject({ status: "uncertain" });
+    });
+
+    it("acota el acuse por intento y trata el vencimiento como incierto", async () => {
+      const controller = new AbortController();
+      const deadline = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+      const sent = vi.fn((signal: AbortSignal) => new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+      mockRpc.mockReturnValue({ abortSignal: sent });
+      try {
+        const waiting = SupabaseService.settlePiqueRestart(settleInput);
+        controller.abort(new Error("fin del plazo"));
+        await expect(waiting).resolves.toMatchObject({ status: "uncertain" });
+        expect(deadline).toHaveBeenCalledWith(10_000);
+        expect(sent).toHaveBeenCalledExactlyOnceWith(controller.signal);
+      } finally {
+        deadline.mockRestore();
+      }
     });
   });
 

@@ -1,5 +1,7 @@
 import type { ColyseusTestServer } from '@colyseus/testing';
 import { createServer } from 'node:net';
+import type { MesaRoom } from '../MesaRoom';
+import type { Player } from '../../schemas/GameState';
 
 interface CreateMesaTestContextOptions {
   tableId: string;
@@ -47,6 +49,13 @@ export async function createMesaTestContext(
 
 export async function waitForStatePropagation(delayMs: number = 100) {
   await new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
+/** Para fixtures de liquidación: las fichas iniciales ya representan el saldo tras apostar. */
+export function seedMainPot(room: MesaRoom, players: readonly Player[], contributions: readonly number[]): void {
+  if (players.length !== contributions.length) throw new Error('Fixture de aportes incompleto');
+  players.forEach((player, i) => { player.totalMainBet = contributions[i]; });
+  room.state.pot = contributions.reduce((sum, amount) => sum + amount, 0);
 }
 
 export async function getAvailableTestPort() {

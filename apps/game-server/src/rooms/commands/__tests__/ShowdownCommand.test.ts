@@ -60,6 +60,7 @@ function room(overrides: Record<string, any> = {}) {
     advanceTurnPhaseDescarte: vi.fn(),
     advanceTurnPhase2: vi.fn(),
     advanceTurnBetting: vi.fn(),
+    finishApuesta4WithoutOpponents: vi.fn(),
     getNextPhaseCallback: vi.fn((phase: string) => `callback:${phase}`),
     cleanupRound: vi.fn(),
     clock: {
@@ -110,16 +111,17 @@ describe('ShowdownCommand branch behavior', () => {
     expect(r.advanceTurnBetting).toHaveBeenCalledWith(undefined, 'callback:APUESTA_4_CARTAS');
   });
 
-  it('dismiss-reveal refunds the only remaining caller after juego validation', () => {
+  it('dismiss-reveal delegates the payout for the only remaining caller', () => {
     const r = room({ state: { ...room().state, phase: 'PIQUE_REVEAL', pot: 1200 } });
     r.juegoValidationCallerId = 'p1';
     r.state.players.get('p2').isFolded = true;
 
     handleDismissReveal(r as any, client());
 
-    expect(r.state.players.get('p1').chips).toBe(2200);
-    expect(r.state.pot).toBe(0);
-    expect(r.cleanupRound).toHaveBeenCalled();
+    expect(r.finishApuesta4WithoutOpponents).toHaveBeenCalledWith([r.state.players.get('p1')], 'refund-caller-solo');
+    expect(r.state.players.get('p1').chips).toBe(1000);
+    expect(r.state.pot).toBe(1200);
+    expect(r.cleanupRound).not.toHaveBeenCalled();
   });
 
   it('llevo-juego in DESCARTE reveals cards and moves to PIQUE_REVEAL', () => {

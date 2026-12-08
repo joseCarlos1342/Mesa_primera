@@ -1,8 +1,64 @@
 import { describe, it, expect } from 'vitest';
-import { calculateSidePots, type SidePotPlayer } from '../PotManager';
+import { calculateSidePots, planPotAwards, type SidePotPlayer } from '../PotManager';
 
 const p = (id: string, totalMainBet: number): SidePotPlayer => ({ id, totalMainBet });
 const folded = (id: string, totalMainBet: number): SidePotPlayer => ({ id, totalMainBet, eligible: false });
+
+describe('ID-24 plan de premios por pozo', () => {
+  it.each([
+    [101, 1, 100], [1999, 1899, 100], [2000, 1900, 100], [2001, 1801, 200],
+    [4000, 3800, 200], [4001, 3701, 300],
+    [2_147_483_647, 2_040_109_447, 107_374_200],
+  ])('bruto %i: un neto de %i y comisión de %i', (amount, payout, rake) => {
+    expect(planPotAwards(amount, ['a'])).toEqual([{ winnerId: 'a', potAmount: amount, payout, rake }]);
+  });
+
+  it.each([0, 99, 100, 2_147_483_648])('bruto %i no produce una orden para un único ganador', amount => {
+    expect(planPotAwards(amount, ['a'])).toBeNull();
+  });
+
+  // Regla del dueño del producto: la comisión se cobra sobre lo ganado, no sobre lo apostado.
+  it.each([
+    [400, 100, 300, 100], [400_000, 100_000, 385_000, 15_000],
+    [400_000, 400_000, 400_000, 0],
+    [2_000_100, 0, 1_900_000, 100_100], [101, 1, 1, 100],
+  ])('bruto %i con %i aportados por el ganador: neto %i y comisión %i', (amount, staked, payout, rake) => {
+    expect(planPotAwards(amount, ['a'], ['a'], staked)).toEqual([{ winnerId: 'a', potAmount: amount, payout, rake }]);
+  });
+
+  it.each([-1, 1.5])('un aporte no verificable (%s) no genera orden', staked => {
+    expect(planPotAwards(100_000, ['a'], ['a'], staked)).toBeNull();
+  });
+
+  it('un aporte mayor que el pozo se rechaza en vez de recortarse', () => {
+    expect(planPotAwards(500_000, ['a'], ['a'], 600_000)).toBeNull();
+  });
+
+  it('resta lo aportado por todos los ganadores antes de repartir', () => {
+    expect(planPotAwards(400_000, ['a', 'b'], ['b', 'a'], 200_000)).toEqual([
+      { winnerId: 'b', potAmount: 400_000, payout: 195_000, rake: 5000 },
+      { winnerId: 'a', potAmount: 400_000, payout: 195_000, rake: 5000 },
+    ]);
+  });
+
+  it.each([2, 3, 4, 5, 6, 7])('divide el neto y la comisión una vez con %i ganadores', n => {
+    const seats = Array.from({ length: n }, (_, i) => `p${i}`);
+    const awards = planPotAwards(2001, [...seats].reverse(), ['retirado', ...seats]);
+    expect(awards?.map(award => award.winnerId)).toEqual(seats);
+    for (const [key, total] of [['payout', 1801], ['rake', 200]] as const) {
+      const amounts = awards!.map(award => award[key]);
+      expect(amounts.reduce((sum, amount) => sum + amount, 0)).toBe(total);
+      const residue = total % n;
+      expect(amounts.slice(0, residue)).toEqual(Array<number>(residue).fill(Math.ceil(total / n)));
+      expect(amounts.slice(residue)).toEqual(Array<number>(n - residue).fill(Math.floor(total / n)));
+    }
+  });
+
+  it('no usa el orden de llegada si no se conoce el asiento de un empatado', () => {
+    expect(planPotAwards(2001, ['a', 'b'], ['b', 'c'])).toBeNull();
+    expect(planPotAwards(2001, ['a', 'b'], ['b', 'b'])).toBeNull();
+  });
+});
 
 describe('PotManager — calculateSidePots', () => {
   it('apuestas iguales producen un único pot con todos los elegibles', () => {
@@ -91,5 +147,23 @@ describe('PotManager — calculateSidePots', () => {
     const totalBets = players.reduce((acc, q) => acc + q.totalMainBet, 0);
     const totalPots = calculateSidePots(players).reduce((acc, sp) => acc + sp.amount, 0);
     expect(totalPots).toBe(totalBets);
+  });
+
+  it.each([
+    { count: 2, bets: [300, 300], amounts: [600], eligible: [['1', '2']] },
+    { count: 3, bets: [100, 300, 300], amounts: [300, 400], eligible: [['1', '2', '3'], ['2', '3']] },
+    { count: 4, bets: [100, 100, 300, 300], amounts: [400, 400], eligible: [['1', '2', '3', '4'], ['3', '4']] },
+    { count: 5, bets: [100, 100, 200, 300, 300], amounts: [500, 300, 200],
+      eligible: [['1', '2', '3', '4', '5'], ['3', '4', '5'], ['4', '5']] },
+    { count: 6, bets: [100, 100, 200, 200, 300, 300], amounts: [600, 400, 200],
+      eligible: [['1', '2', '3', '4', '5', '6'], ['3', '4', '5', '6'], ['5', '6']] },
+    { count: 7, bets: [100, 100, 200, 200, 300, 300, 300], amounts: [700, 500, 300],
+      eligible: [['1', '2', '3', '4', '5', '6'], ['3', '4', '5', '6'], ['5', '6']] },
+  ])('ID-22 con $count: bruto por nivel y elegibilidad aunque cambie el orden de entrada', ({ bets, amounts, eligible }) => {
+    const contributors = bets.map((amount, i) => i === 6 ? folded(String(i + 1), amount) : p(String(i + 1), amount));
+    const pots = calculateSidePots(contributors.reverse());
+    expect(pots.map(pot => pot.amount)).toEqual(amounts);
+    expect(pots.map(pot => [...pot.eligiblePlayerIds].sort())).toEqual(eligible);
+    expect(pots.reduce((total, pot) => total + pot.amount, 0)).toBe(bets.reduce((total, amount) => total + amount, 0));
   });
 });

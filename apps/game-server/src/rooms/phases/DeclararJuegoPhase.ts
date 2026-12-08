@@ -3,19 +3,26 @@
  *
  * Lift-and-shift verbatim de `MesaRoom.startPhaseDeclararJuego`.
  */
-import type { IGamePhase, PhaseContext } from "./IGamePhase";
+import type { Client } from "colyseus";
+import type { IGamePhase } from "./IGamePhase";
 import { Player } from "../../schemas/GameState";
 import { evaluateHand } from "../combinations";
 
 import type { MesaRoom } from "../MesaRoom";
 type Ctx = MesaRoom;
 
+export function sendDeclarationOption(client: Client, player: Player): void {
+  const hand = evaluateHand(player.cards);
+  client.send("declarar-juego-option", { hasJuego: hand.type !== 'NINGUNA', handType: hand.type });
+}
+
 export const declararJuegoPhase: IGamePhase = {
   id: "DECLARAR_JUEGO",
   enter(ctx: Ctx) {
     const r: Ctx = ctx;
+    const preserveLateralRoster = r.needsLateralDeclarationRoster();
     const activePlayers = (Array.from(r.state.players.values()) as Player[])
-      .filter((p: Player) => !p.isFolded && p.connected && !p.isWaiting);
+      .filter((p: Player) => !p.isFolded && (p.connected || preserveLateralRoster) && !p.isWaiting);
 
     // Si solo queda 1 jugador o menos, ir directo al showdown
     if (activePlayers.length <= 1) {
@@ -38,12 +45,8 @@ export const declararJuegoPhase: IGamePhase = {
 
     // Send each player their valid option via private message
     for (const p of activePlayers) {
-      const hand = evaluateHand(p.cards);
-      const hasJuego = hand.type !== 'NINGUNA';
       const client = r.clientMap.get(p.id);
-      if (client) {
-        client.send("declarar-juego-option", { hasJuego, handType: hand.type });
-      }
+      if (client) sendDeclarationOption(client, p);
     }
 
     // Iniciar desde La Mano

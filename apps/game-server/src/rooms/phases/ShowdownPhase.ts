@@ -8,7 +8,9 @@
  */
 import type { IGamePhase, PhaseContext } from "./IGamePhase";
 import { Player } from "../../schemas/GameState";
-import { evaluateHand, resolveHandWinners, splitAmount } from "../combinations";
+import { evaluateHand, resolveHandWinners } from "../combinations";
+import { planPotAwards, winnerStakeAtLevel } from "../core/PotManager";
+import { MAX_LEDGER_ENTRY_CENTS } from "../core/constants";
 
 import type { MesaRoom } from "../MesaRoom";
 type Ctx = MesaRoom;
@@ -17,12 +19,35 @@ export const showdownPhase: IGamePhase = {
   id: "SHOWDOWN",
   enter(ctx: Ctx) {
     const r: Ctx = ctx;
-    r.state.phase = "SHOWDOWN";
-    console.log(`[MesaRoom] Iniciando Fase 6: Showdown`);
+    if (!r.ensureMainPotReconciled() || !r.ensurePiqueResolvedForClose()) return;
+    const onlyDeclarants = r.state.phase === 'GUERRA_JUEGO';
 
     // Include isAllIn players (they stay to compete) + non-folded connected
     const activePlayers = (Array.from(r.state.players.values()) as Player[])
-      .filter((p: Player) => !p.isFolded && (p.connected || p.isAllIn));
+      .filter((p: Player) => !p.isFolded && !p.isWaiting && (p.connected || p.isAllIn)
+        && (!onlyDeclarants || p.declaredJuego === true));
+    const sidePots = r.calculateSidePots(activePlayers);
+    if (!r.ensureShowdownPotsHaveEligiblePlayers(sidePots)) return;
+    const manoId = r.state.activeManoId || r.state.dealerId;
+    const levels = r.mainPotLevels();
+    const plans = [];
+    const grossByWinner = new Map<string, number>();
+    for (const [index, pot] of sidePots.entries()) {
+      const eligible = activePlayers.filter(player => pot.eligiblePlayerIds.includes(player.id));
+      const winnerIds = resolveHandWinners(eligible, manoId);
+      const staked = winnerStakeAtLevel(levels, index, winnerIds.length)
+        + (index === 0 ? winnerIds.reduce((sum, id) => sum + (r.piqueStaked.get(id) ?? 0), 0) : 0);
+      const awards = planPotAwards(pot.amount, winnerIds, r.seatOrder, staked);
+      if (!awards) return r.lockForUnpayablePot();
+      for (const { winnerId, payout, rake } of awards) {
+        const gross = (grossByWinner.get(winnerId) ?? 0) + payout + rake;
+        if (gross > MAX_LEDGER_ENTRY_CENTS) return r.lockForUnpayablePot();
+        grossByWinner.set(winnerId, gross);
+      }
+      plans.push({ winnerIds: awards.map(award => award.winnerId), awards });
+    }
+    r.state.phase = "SHOWDOWN";
+    console.log(`[MesaRoom] Iniciando Fase 6: Showdown`);
 
     if (activePlayers.length === 0) {
       r.state.pot = 0;
@@ -82,13 +107,6 @@ export const showdownPhase: IGamePhase = {
     });
     console.log(`[MesaRoom] Showdown: revelando cartas de ${activePlayers.length} jugadores activos`);
 
-    // Calculate side pots
-    const sidePots = r.calculateSidePots(activePlayers);
-
-    // Evaluate hands — La Mano activa (activeManoId) gets +1 point tiebreaker.
-    // If the bonus still leaves a tie, the corresponding pot is split.
-    const manoId = r.state.activeManoId || r.state.dealerId;
-
     // Award each side pot to its best eligible hand
     let overallWinnerId = "";
     let totalPayout = 0;
@@ -96,46 +114,17 @@ export const showdownPhase: IGamePhase = {
     let lastPotWinnerCount = 0;
     const potWinners: { winnerId: string; potAmount: number; payout: number; rake: number }[] = [];
 
-    for (const sp of sidePots) {
-      const eligible = sp.eligiblePlayerIds
-        .map((id: string) => activePlayers.find((p: Player) => p.id === id))
-        .filter(Boolean) as Player[];
-
-      if (eligible.length === 0) continue;
-
-      const rake = Math.ceil(sp.amount * 0.05 / 100) * 100;
-      const payout = sp.amount - rake;
-      totalPayout += payout;
-      totalRake += rake;
-      const winnerIds = resolveHandWinners(eligible, manoId).sort((left, right) => {
-        const leftSeat = r.seatOrder.indexOf(left);
-        const rightSeat = r.seatOrder.indexOf(right);
-        return (leftSeat === -1 ? Number.MAX_SAFE_INTEGER : leftSeat)
-          - (rightSeat === -1 ? Number.MAX_SAFE_INTEGER : rightSeat);
-      });
+    for (const { winnerIds, awards } of plans) {
       lastPotWinnerCount = winnerIds.length;
-      const payoutShares = splitAmount(payout, winnerIds);
-      const rakeShares = splitAmount(rake, winnerIds);
-
-      for (let i = 0; i < payoutShares.length; i++) {
-        const share = payoutShares[i];
-        const winner = r.state.players.get(share.playerId);
-        if (winner) winner.chips += share.amount;
-        potWinners.push({
-          winnerId: share.playerId,
-          potAmount: sp.amount,
-          payout: share.amount,
-          rake: rakeShares[i]?.amount ?? 0,
-        });
+      for (const award of awards) {
+        const winner = r.state.players.get(award.winnerId);
+        if (winner) winner.chips += award.payout;
+        totalPayout += award.payout;
+        totalRake += award.rake;
+        potWinners.push(award);
       }
 
       overallWinnerId = winnerIds[0] ?? overallWinnerId;
-      const winnerNames = winnerIds
-        .map((id) => r.state.players.get(id)?.nickname)
-        .filter(Boolean)
-        .join(' y ');
-      const tieLabel = winnerIds.length > 1 ? ' (pozo dividido)' : '';
-      console.log(`[MesaRoom] Side pot $${sp.amount}: ${winnerNames} gana(n) $${payout}${tieLabel}`);
     }
 
     // Determine overall winner for display (last/largest pot winner)

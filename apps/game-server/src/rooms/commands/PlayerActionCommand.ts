@@ -2,7 +2,10 @@ import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { evaluateHand } from "../combinations";
 import { SupabaseService } from "../../services/SupabaseService";
+import { AlertService } from "../../services/AlertService";
+import type { Player } from "../../schemas/GameState";
 import { piqueBetReference } from "../../services/pique-references";
+import { MAX_LEDGER_ENTRY_CENTS } from "../core/constants";
 
 /**
  * PlayerActionCommand — handler unificado del mensaje "action" extraído de MesaRoom.
@@ -27,8 +30,29 @@ export function validateBetAmount(amount: unknown): amount is number {
 }
 
 export async function handlePlayerAction(room: MesaRoom, client: Client, message: any): Promise<void> {
+  const phase = room.state.phase;
+  const game = room.currentGameId;
+  const turn = room.state.turnPlayerId;
+  const lateralDecision = phase === 'GUERRA_LATERAL' ? room.state.lateralDecision : null;
+  const lateBetting = ['GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'].includes(phase);
+  // La reapertura puede devolverle el turno al mismo asiento inmediatamente.
+  // Un mensaje en cola de la vuelta anterior no es una decisión de la nueva.
+  const pique = room.state.phase === "PIQUE" ? {
+    gameId: room.currentGameId, roundNo: room.piqueRoundNo,
+    reopened: room.piqueReopenActive, turn: room.state.turnPlayerId,
+  } : null;
   const operation = room.actionQueue.then(async () => {
     if (room.recoveryLocked || room.financialReviewLocked) return;
+    if (room.state.phase === 'GUERRA_LATERAL' && phase !== room.state.phase) return;
+    if (lateralDecision !== null && (!lateralDecision || message?.lateralDecision !== lateralDecision
+        || room.state.lateralDecision !== lateralDecision)) return;
+    if (lateBetting && (game !== room.currentGameId || phase !== room.state.phase
+        || turn !== client.sessionId || room.state.turnPlayerId !== turn)) return;
+    if (pique || room.state.phase === "PIQUE") {
+      if (!pique || room.state.phase !== "PIQUE" || pique.gameId !== room.currentGameId
+        || pique.roundNo !== room.piqueRoundNo || pique.reopened !== room.piqueReopenActive
+        || pique.turn !== client.sessionId) return;
+    }
     const oldTurn = room.state.turnPlayerId;
     const gameId = room.currentGameId;
     const eventCount = room.currentTimeline.length;
@@ -39,12 +63,88 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
   await operation;
 }
 
+/** Confirma un único aporte de este asiento y reparto antes de cambiar la mesa. */
+async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, amount?: number): Promise<boolean> {
+  const price = room.state.currentMaxBet || room.state.minPique;
+  const maySetPrice = !room.state.currentMaxBet && player.id === room.state.activeManoId;
+  const actualBet = Math.min(amount ?? price, player.chips);
+  if (actualBet > MAX_LEDGER_ENTRY_CENTS) {
+    client.send("error", { message: "El importe de la apuesta excede el máximo permitido" });
+    return false;
+  }
+  if (maySetPrice && actualBet > 0 && actualBet < price) {
+    client.send("error", { message: `El pique mínimo es $${(price / 100).toLocaleString()}` });
+    return false;
+  }
+  if (!maySetPrice && (actualBet > price || (actualBet > 0 && actualBet < price && actualBet !== player.chips))) {
+    client.send("error", { message: `Debes apostar $${(price / 100).toLocaleString()} (lo que picó La Mano)` });
+    return false;
+  }
+
+  room.clearTurnTimer();
+  let insufficient = false;
+  let actor = player;
+  const userId = player.supabaseUserId;
+  if (actualBet > 0 && userId) {
+    const gameId = room.currentGameId;
+    const roundNo = room.piqueRoundNo;
+    const meta = { roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
+    const submit = () => SupabaseService.recordBet(userId, actualBet, gameId, undefined, meta);
+    const actingSeat = () => {
+      if (room.currentGameId !== gameId || room.state.phase !== "PIQUE" || room.piqueRoundNo !== roundNo) return;
+      const turn = room.state.players.get(room.state.turnPlayerId);
+      // La reconexión verificada conserva el turno, aunque cambie la sesión.
+      if (turn?.supabaseUserId === userId && !turn.isWaiting && !turn.isFolded && !turn.hasActed
+          && room.seatOrder.includes(turn.id)) return turn;
+    };
+
+    let result = await submit();
+    // Moderación espera esta cola; su RPC concilia el ledger aunque el acuse se haya perdido.
+    if (room.hasPendingHandCancellation()) return false;
+    const uncertain = result.uncertain === true;
+    if (uncertain && actingSeat() && !room.financialReviewLocked && !room.recoveryLocked) result = await submit();
+    if (room.hasPendingHandCancellation()) return false;
+    const current = actingSeat();
+    if (result.requiresReview || (uncertain && !result.success) || (result.success && (!current || actualBet > current.chips))) {
+      if (room.currentGameId === gameId && !room.financialReviewLocked) room.lockForFinancialReview('Mesa bloqueada: no se pudo conciliar la apuesta de pique.');
+      void AlertService.recoveryManualReview(gameId, room.roomId).catch(() => undefined);
+      return false;
+    }
+    if (!current || room.financialReviewLocked || room.recoveryLocked) return false;
+    actor = current;
+    insufficient = result.isBalanceError === true;
+    if (!result.success && !insufficient) {
+      room.startTurnTimer();
+      (room.clientMap.get(actor.id) ?? client).send("error", { message: "No se pudo registrar tu apuesta. Intenta de nuevo." });
+      return false;
+    }
+  }
+
+  room.piqueReopenPendingIds.delete(actor.id);
+  actor.hasActed = true;
+  if (actualBet <= 0 || insufficient) {
+    actor.isFolded = true;
+    room.state.lastAction = insufficient ? `${actor.nickname} se bota (fondos insuficientes)` : `${actor.nickname} no tiene fichas y se bota`;
+    if (actor.id === room.state.activeManoId) room.transferMano();
+  } else {
+    if (!room.state.currentMaxBet) room.state.currentMaxBet = maySetPrice ? actualBet : price;
+    actor.chips -= actualBet;
+    actor.isAllIn = actor.chips === 0;
+    room.state.piquePot += actualBet;
+    room.piqueContributions.set(actor.id, actualBet);
+    room.piqueStaked.set(actor.id, (room.piqueStaked.get(actor.id) ?? 0) + actualBet);
+    room.state.lastAction = `${actor.nickname} va $${(actualBet / 100).toLocaleString()} para Pique`;
+  }
+  return true;
+}
+
 async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, message: any): Promise<void> {
   const r: RoomCtx = room;
   if (r.state.turnPlayerId !== client.sessionId) return;
 
-  const player = r.state.players.get(client.sessionId);
-  if (!player) return;
+  const actor = r.state.players.get(client.sessionId);
+  if (!actor) return;
+  let player = actor;
 
   if (r.state.phase === "PIQUE") {
     const { action } = message; // "voy" o "paso"
@@ -64,16 +164,9 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       return;
     }
 
-    r.clearTurnTimer();
-
-    // Reiniciar contador de restarts cuando un jugador actúa
-    r.piqueRestartCount = 0;
-
-    player.hasActed = true;
-
-    r.recordEvent({ event: 'action', phase: 'PIQUE', player: client.sessionId, action, time: Date.now(), rng_state: r.getRngState() });
-
     if (action === "paso") {
+      r.clearTurnTimer();
+      player.hasActed = true;
       player.isFolded = true;
       r.piquePassPlayerIds.add(client.sessionId);
       // Rastrear si pasó antes de que existiera apuesta fija (candidato a reapertura)
@@ -92,6 +185,8 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       r.piqueFoldCount.set(client.sessionId, newFolds);
 
       if (newFolds >= 2) {
+        // Botada definitiva: no reabrir un asiento que ya devolvió sus cartas.
+        r.piquePreBetPasserIds.delete(client.sessionId);
         // Verificar si "lleva juego" (2 cartas del mismo palo → potencial Segunda)
         const playerCards = player.cards ? player.cards.split(',').filter(Boolean) : [];
         const suits = playerCards.map((c: string) => c.split('-')[1]);
@@ -99,7 +194,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
         if (llevaJuego) {
           // Mostrar cartas públicamente (lleva juego y se bota)
-          // El jugador controlará cuándo cerrar con "dismiss-reveal"
+          // La mesa puede cerrar con "dismiss-reveal"; también hay autoavance.
           player.revealedCards = player.cards;
           r.state.lastAction = `${player.nickname} lleva juego y se bota (muestra cartas)`;
           r.state.phase = "PIQUE_REVEAL";
@@ -122,6 +217,10 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
         if (llevaJuego) {
           // No avanzar turno aquí — esperar a que el jugador cierre el reveal
+          r.attemptManoRotation(client.sessionId, "Mano pasa en Pique");
+          if (player.id === r.state.activeManoId) r.transferMano();
+          r.recordEvent({ event: 'action', phase: 'PIQUE', player: player.id, action, time: Date.now(), rng_state: r.getRngState() });
+          r.startTurnTimer();
           return;
         }
       } else {
@@ -131,71 +230,13 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
       r.attemptManoRotation(client.sessionId, "Mano pasa en Pique");
       if (player.id === r.state.activeManoId) r.transferMano();
-    } else if (action === "voy") {
-      // Durante reapertura, sacar al jugador del set de pendientes
-      if (r.piqueReopenActive) {
-        r.piqueReopenPendingIds.delete(client.sessionId);
-      }
-       const betAmount = message.amount ?? r.state.minPique;
-      const actualBet = Math.min(betAmount, player.chips);
-
-      // ── Privilegio de La Mano: fija el precio del pique ──
-      if (player.id === r.state.activeManoId) {
-        // La Mano debe respetar el pique mínimo de la mesa
-        if (actualBet > 0 && actualBet < r.state.minPique) {
-          player.hasActed = false;
-          r.currentTimeline.pop();
-          client.send("error", { message: `El pique mínimo es $${(r.state.minPique / 100).toLocaleString()}` });
-          return;
-        }
-        // La Mano impone el monto obligatorio para todos los demás
-        if (actualBet > 0) {
-          r.state.currentMaxBet = actualBet;
-          console.log(`[MesaRoom] La Mano (${player.nickname}) fija el pique en $${actualBet}`);
-        }
-      } else {
-        // ── Los demás DEBEN igualar exactamente lo que picó La Mano ──
-        const requiredBet = r.state.currentMaxBet > 0 ? r.state.currentMaxBet : r.state.minPique;
-        // Permitir all-in si no le alcanzan las fichas
-        if (actualBet > 0 && actualBet < requiredBet && actualBet !== player.chips) {
-          player.hasActed = false;
-          r.currentTimeline.pop();
-          client.send("error", { message: `Debes apostar $${(requiredBet / 100).toLocaleString()} (lo que picó La Mano)` });
-          return;
-        }
-      }
-
-      if (actualBet <= 0) {
-        player.isFolded = true;
-        r.state.lastAction = `${player.nickname} no tiene fichas y se bota`;
-        if (player.id === r.state.activeManoId) r.transferMano();
-      } else {
-        // Persist bet to DB before modifying RAM state
-        if (player.supabaseUserId) {
-          const result = await SupabaseService.recordBet(player.supabaseUserId, actualBet, r.currentGameId, undefined, { roomId: r.roomId, tableName: r.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(r.currentGameId, r.piqueRoundNo) });
-          if (result && !result.success && result.isBalanceError) {
-            player.isFolded = true;
-            r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
-            if (player.id === r.state.activeManoId) r.transferMano();
-            r.advanceTurnPhase2();
-            return;
-          }
-          if (result && !result.success) {
-            player.hasActed = false;
-            r.currentTimeline.pop();
-            client.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
-            return;
-          }
-        }
-        player.chips -= actualBet;
-        r.state.piquePot += actualBet;
-        // Aporte confirmado por el ledger con referencia durable de la ronda.
-        r.piqueContributions.set(client.sessionId, (r.piqueContributions.get(client.sessionId) ?? 0) + actualBet);
-        r.state.lastAction = `${player.nickname} va $${(actualBet / 100).toLocaleString()} para Pique`;
-      }
+    } else if (!await handlePiqueBet(r, client, player, message.amount)) {
+      return;
     }
 
+    r.recordEvent({ event: 'action', phase: 'PIQUE', player: r.state.turnPlayerId, action, time: Date.now(), rng_state: r.getRngState() }, { checkpoint: false });
     r.advanceTurnPhase2();
+    if (r.state.turnPlayerId && !r.pendingPiqueSettlement) void r.persistRecoveryCheckpoint();
   } else if (r.state.phase === "DESCARTE") {
     const { action, droppedCards } = message;
     if (action !== 'discard' && action !== 'paso') return;
@@ -227,9 +268,15 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       if (player.id === r.state.activeManoId) r.transferMano();
     }
     r.advanceTurnPhaseDescarte();
-  } else if (r.state.phase === "APUESTA_4_CARTAS" || r.state.phase === "GUERRA" || r.state.phase === "CANTICOS" || r.state.phase === "GUERRA_JUEGO") {
+  } else if (r.state.phase === "APUESTA_4_CARTAS" || r.state.phase === "GUERRA" || r.state.phase === "CANTICOS"
+      || r.state.phase === "GUERRA_JUEGO" || r.state.phase === "GUERRA_LATERAL") {
     const { action, amount } = message;
     const phase = r.state.phase;
+    if (phase === 'APUESTA_4_CARTAS' && (r.pendingPasoJuegoPlayerId || player.declinedApuesta4Bet)) return;
+    if (phase !== 'APUESTA_4_CARTAS' && (!player.connected || player.isWaiting || player.isFolded || player.isAllIn
+        || r.pendingPasoJuegoPlayerId
+        || (phase === 'GUERRA_JUEGO' && (player.declaredJuego !== true || player.declinedGuerraJuegoBet))
+        || (phase === 'GUERRA_LATERAL' && (!r.isDeclarationLateralContender(player) || player.declinedGuerraJuegoBet)))) return;
     const advanceNext = () => r.advanceTurnBetting(
       undefined,
       r.getNextPhaseCallback(phase)
@@ -243,6 +290,51 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       client.send('error', { message: 'El importe de la apuesta no es válido' });
       return;
     }
+    if (action === 'voy' && player.chips > 0
+        && player.roundBet + Math.min(amount, player.chips) <= r.state.currentMaxBet) {
+      client.send("error", { message: `La apuesta debe superar $${(r.state.currentMaxBet / 100).toLocaleString()}` });
+      return;
+    }
+
+    const debit = async (cents: number, kind: string): Promise<'applied' | 'insufficient' | 'stop'> => {
+      if (phase === 'GUERRA_LATERAL' && r.state.pot - r.state.reservedMainPot + cents > MAX_LEDGER_ENTRY_CENTS) {
+        r.startTurnTimer();
+        client.send('error', { message: 'La apuesta supera el límite del pozo lateral.' });
+        return 'stop';
+      }
+      if (!player.supabaseUserId) return 'applied';
+      const gameId = r.currentGameId;
+      const lateralDecision = r.state.lateralDecision;
+      const operationId = `bet-${gameId}-${player.id}-${phase}-${kind}${r.currentTimeline.length}`;
+      let result: Awaited<ReturnType<typeof SupabaseService.recordBet>> | undefined;
+      r.ledgerWritesInFlight += 1;
+      try {
+        result = await SupabaseService.recordBet(player.supabaseUserId, cents, gameId, undefined,
+          { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId });
+      } catch (cause) {
+        result = { success: false, uncertain: true, error: String(cause) };
+      } finally {
+        r.ledgerWritesInFlight -= 1;
+      }
+      if (r.hasPendingHandCancellation() || r.financialReviewLocked || r.recoveryLocked || r.currentGameId !== gameId) return 'stop';
+      const current = phase === 'GUERRA_LATERAL' ? r.resolveDeclarationLateralPlayer(player) : r.state.players.get(player.id) === player ? player : undefined;
+      if (!result || result.uncertain || result.requiresReview || (result.success
+          && (r.state.phase !== phase || !current || r.state.turnPlayerId !== current.id || current.chips < cents
+            || (phase === 'GUERRA_LATERAL' && r.state.lateralDecision !== lateralDecision)))) {
+        r.lockForFinancialReview('Mesa bloqueada: no se pudo conciliar la apuesta.');
+        void AlertService.recoveryManualReview(gameId, r.roomId).catch(() => undefined);
+        return 'stop';
+      }
+      if (current) player = current;
+      if (result && !result.success) {
+        if (result.isBalanceError) return 'insufficient';
+        r.currentTimeline.pop();
+        r.startTurnTimer();
+        client.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
+        return 'stop';
+      }
+      return 'applied';
+    };
 
     r.clearTurnTimer();
 
@@ -253,7 +345,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         // Check: nadie ha apostado o ya igualamos
         player.hasActed = true;
         r.state.lastAction = `${player.nickname} pasa (check)`;
-      } else if (phase === "GUERRA_JUEGO") {
+      } else if (phase === "GUERRA_JUEGO" || phase === 'GUERRA_LATERAL') {
         // GUERRA_JUEGO: declinar la apuesta extra sin perder elegibilidad de showdown
         player.hasActed = true;
         player.declinedGuerraJuegoBet = true;
@@ -269,6 +361,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
           r.pendingPasoJuegoPhase = phase;
           client.send('paso-juego-choice', { hasJuego: true, handType: hand.type });
           r.state.lastAction = `${player.nickname} decide si lleva juego...`;
+          if (phase === 'APUESTA_4_CARTAS') r.startTurnTimer();
           console.log(`[MesaRoom] ${player.nickname} paso definitivo con juego (${hand.type}) en ${phase} — esperando decisión inmediata`);
           // NO llamar advanceNext() — turn queda en este jugador hasta que responda
           return;
@@ -286,18 +379,13 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
           if (wasMano) r.transferMano();
         }
       }
-      advanceNext();
+      await advanceNext();
 
     } else if (action === "voy") {
       r.pasoPendienteIds.delete(client.sessionId);
       const betIncrement = amount || 0;
       if (betIncrement <= 0) {
         console.log(`[MesaRoom] ${player.nickname} intentó IR con monto inválido.`);
-        return;
-      }
-      // Validar que el nuevo total supere currentMaxBet (raise)
-      if (player.roundBet + betIncrement <= r.state.currentMaxBet) {
-        client.send("error", { message: `La apuesta debe superar $${(r.state.currentMaxBet / 100).toLocaleString()}` });
         return;
       }
       const actualBet = Math.min(betIncrement, player.chips);
@@ -307,80 +395,67 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         r.state.lastAction = `${player.nickname} no tiene fichas y se bota`;
         r.attemptManoRotation(client.sessionId, "Mano sin fichas en apuestas");
         if (player.id === r.state.activeManoId) r.transferMano();
-        advanceNext();
+        await advanceNext();
         return;
       }
-      // Persist to DB
-      if (player.supabaseUserId) {
-        const result = await SupabaseService.recordBet(player.supabaseUserId, actualBet, r.currentGameId, undefined, { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId: `bet-${r.currentGameId}-${player.id}-${phase}-${r.currentTimeline.length}` });
-        if (result && !result.success && result.isBalanceError) {
-          player.isFolded = true;
-          player.hasActed = true;
-          r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
-          r.attemptManoRotation(client.sessionId, "Mano sin fondos en apuestas");
-          if (player.id === r.state.activeManoId) r.transferMano();
-          advanceNext();
-          return;
-        }
-        if (result && !result.success) {
-          r.currentTimeline.pop();
-          client.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
-          return;
-        }
+      const receipt = await debit(actualBet, '');
+      if (receipt === 'stop') return;
+      if (receipt === 'insufficient') {
+        player.isFolded = true;
+        player.hasActed = true;
+        r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
+        r.attemptManoRotation(client.sessionId, "Mano sin fondos en apuestas");
+        if (player.id === r.state.activeManoId) r.transferMano();
+        await advanceNext();
+        return;
       }
       player.chips -= actualBet;
+      player.isAllIn = player.chips === 0;
       player.roundBet += actualBet;
       player.totalMainBet += actualBet;
       r.state.pot += actualBet;
       r.state.currentMaxBet = player.roundBet;
-      r.state.highestBetPlayerId = client.sessionId;
+      r.state.highestBetPlayerId = player.id;
       player.hasActed = true;
       r.state.lastAction = `${player.nickname} va $${(actualBet / 100).toLocaleString()}`;
       r.persistRecoveryCheckpoint();
-      r.markDisconnectedAsImplicitAllIn();
-      advanceNext();
+      if (phase !== 'GUERRA_LATERAL') r.markDisconnectedAsImplicitAllIn();
+      await advanceNext();
 
     } else if (action === "igualar") {
       r.pasoPendienteIds.delete(client.sessionId);
       const callAmount = r.state.currentMaxBet - player.roundBet;
       if (callAmount <= 0) {
         player.hasActed = true;
-        advanceNext();
+        await advanceNext();
         return;
       }
       const actualCall = Math.min(callAmount, player.chips);
-      // Persist to DB
-      if (player.supabaseUserId) {
-        const result = await SupabaseService.recordBet(player.supabaseUserId, actualCall, r.currentGameId, undefined, { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId: `bet-${r.currentGameId}-${player.id}-${phase}-call-${r.currentTimeline.length}` });
-        if (result && !result.success && result.isBalanceError) {
-          player.isFolded = true;
-          player.hasActed = true;
-          r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
-          r.attemptManoRotation(client.sessionId, "Mano sin fondos al igualar");
-          if (player.id === r.state.activeManoId) r.transferMano();
-          advanceNext();
-          return;
-        }
-        if (result && !result.success) {
-          r.currentTimeline.pop();
-          client.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
-          return;
-        }
+      const receipt = actualCall > 0 ? await debit(actualCall, 'call-') : 'applied';
+      if (receipt === 'stop') return;
+      if (receipt === 'insufficient') {
+        player.isFolded = true;
+        player.hasActed = true;
+        r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
+        r.attemptManoRotation(client.sessionId, "Mano sin fondos al igualar");
+        if (player.id === r.state.activeManoId) r.transferMano();
+        await advanceNext();
+        return;
       }
       player.chips -= actualCall;
+      player.isAllIn = player.chips === 0;
       player.roundBet += actualCall;
       player.totalMainBet += actualCall;
       r.state.pot += actualCall;
       if (actualCall < callAmount) {
         // Couldn't fully call → implicit all-in
-        player.isAllIn = true;
         r.state.lastAction = `${player.nickname} iguala parcial $${(actualCall / 100).toLocaleString()} (resto)`;
       } else {
         r.state.lastAction = `${player.nickname} iguala $${(actualCall / 100).toLocaleString()}`;
       }
       player.hasActed = true;
       r.persistRecoveryCheckpoint();
-      advanceNext();
+      await advanceNext();
 
     } else if (action === "resto") {
       r.pasoPendienteIds.delete(client.sessionId);
@@ -391,26 +466,19 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         r.state.lastAction = `${player.nickname} no tiene fichas y se bota`;
         r.attemptManoRotation(client.sessionId, "Mano sin fichas para resto");
         if (player.id === r.state.activeManoId) r.transferMano();
-        advanceNext();
+        await advanceNext();
         return;
       }
-      // Persist to DB
-      if (player.supabaseUserId) {
-        const result = await SupabaseService.recordBet(player.supabaseUserId, allInAmount, r.currentGameId, undefined, { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId: `bet-${r.currentGameId}-${player.id}-${phase}-all-in-${r.currentTimeline.length}` });
-        if (result && !result.success && result.isBalanceError) {
-          player.isFolded = true;
-          player.hasActed = true;
-          r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
-          r.attemptManoRotation(client.sessionId, "Mano sin fondos para resto");
-          if (player.id === r.state.activeManoId) r.transferMano();
-          advanceNext();
-          return;
-        }
-        if (result && !result.success) {
-          r.currentTimeline.pop();
-          client.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
-          return;
-        }
+      const receipt = await debit(allInAmount, 'all-in-');
+      if (receipt === 'stop') return;
+      if (receipt === 'insufficient') {
+        player.isFolded = true;
+        player.hasActed = true;
+        r.state.lastAction = `${player.nickname} se bota (fondos insuficientes)`;
+        r.attemptManoRotation(client.sessionId, "Mano sin fondos para resto");
+        if (player.id === r.state.activeManoId) r.transferMano();
+        await advanceNext();
+        return;
       }
       player.chips -= allInAmount;
       player.roundBet += allInAmount;
@@ -419,13 +487,13 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       player.isAllIn = true;
       if (player.roundBet > r.state.currentMaxBet) {
         r.state.currentMaxBet = player.roundBet;
-        r.state.highestBetPlayerId = client.sessionId;
+        r.state.highestBetPlayerId = player.id;
       }
       player.hasActed = true;
       r.state.lastAction = `${player.nickname} va RESTO $${(allInAmount / 100).toLocaleString()}`;
       r.persistRecoveryCheckpoint();
-      r.markDisconnectedAsImplicitAllIn();
-      advanceNext();
+      if (phase !== 'GUERRA_LATERAL') r.markDisconnectedAsImplicitAllIn();
+      await advanceNext();
     }
   }
 }

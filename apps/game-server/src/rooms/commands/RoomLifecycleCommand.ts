@@ -1,5 +1,6 @@
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
+import { sendDeclarationOption } from "../phases/DeclararJuegoPhase";
 import { MIN_BALANCE_CENTS } from "../core/constants";
 
 /**
@@ -67,6 +68,9 @@ export function handleRequestResync(room: MesaRoom, client: Client): void {
     // Enviar directamente por el client live (no depender de clientMap lookup)
     const cards = player.cards.split(",").filter(Boolean);
     client.send("private-cards", cards);
+  }
+  if (r.state.phase === 'DECLARAR_JUEGO' && player.connected && !player.isWaiting && !player.isFolded && !player.hasActed) {
+    sendDeclarationOption(client, player);
   }
 
   // Colyseus 0.18 ya no conserva mensajes enviados antes de registrar callbacks.

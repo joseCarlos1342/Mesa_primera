@@ -57,6 +57,8 @@ function hasRecoveryRuntime(runtime: unknown): runtime is RecoverySnapshotV1['ru
     && typeof value.phaseBeforePiqueReveal === 'string'
     && (value.piqueRoundNo === undefined || (Number.isSafeInteger(value.piqueRoundNo) && value.piqueRoundNo >= 0))
     && (value.piqueContributions === undefined || isStringNumberEntries(value.piqueContributions))
+    && (value.piqueStaked === undefined || (isStringNumberEntries(value.piqueStaked)
+      && value.piqueStaked.every(([, amount]) => amount >= 0)))
     && (value.pendingPiqueSettlement === undefined || value.pendingPiqueSettlement === null
       || isPendingPiqueSettlement(value.pendingPiqueSettlement));
 }

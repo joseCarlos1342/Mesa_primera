@@ -26,6 +26,16 @@ if (!supabaseKey) {
 
 /** Cached table ID to avoid refetching on every saveReplay/createGameSession call */
 let cachedTableId: string | null = null;
+const FOUR_CARD_LEDGER_TIMEOUT_MS = 10_000;
+
+function matchesLedgerMovement(receipt: unknown, expectedDelta: number): boolean {
+  if (!receipt || typeof receipt !== 'object') return false;
+  const { success, ledger_id, balance_before, balance_after } = receipt as Record<string, unknown>;
+  return success === true && typeof ledger_id === 'string' && ledger_id.length > 0
+    && typeof balance_before === 'number' && Number.isSafeInteger(balance_before) && balance_before >= 0
+    && typeof balance_after === 'number' && Number.isSafeInteger(balance_after) && balance_after >= 0
+    && balance_after - balance_before === expectedDelta;
+}
 
 export interface PiqueRestartPayer {
   userId: string;
@@ -821,8 +831,9 @@ export class SupabaseService {
     rake: number,
     gameId?: string,
     tableId?: string,
-    meta?: { roomId?: string; tableName?: string; operationId?: string; playersPresent?: { odisplayName: string; odisplayAvatar?: string }[] }
+    meta?: { roomId?: string; tableName?: string; operationId?: string; requireReceipt?: boolean; playersPresent?: { odisplayName: string; odisplayAvatar?: string }[] }
   ): Promise<{ success: boolean; balance_after?: number; error?: string }> {
+    if (!supabaseKey && meta?.requireReceipt) return { success: false, error: 'Ledger no disponible' };
     if (!supabaseKey) return { success: true };
     try {
       const potDetails = {
@@ -837,7 +848,7 @@ export class SupabaseService {
         commission_pct: 0.05
       };
 
-      const { data, error } = await supabase.rpc('award_pot', {
+      const request = supabase.rpc('award_pot', {
         p_winner_id: userId,
         p_payout: payout,
         p_rake: rake,
@@ -845,9 +856,15 @@ export class SupabaseService {
         p_table_id: tableId || null,
         p_pot_details: potDetails
       });
+      const { data, error } = await (meta?.requireReceipt
+        ? request.abortSignal(AbortSignal.timeout(FOUR_CARD_LEDGER_TIMEOUT_MS)) : request);
 
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
+      if (meta?.requireReceipt && (data?.success !== true || !matchesLedgerMovement(data.win_result, payout + rake)
+          || (rake > 0 && !matchesLedgerMovement(data.rake_result, -rake)))) {
+        return { success: false, error: 'Acuse incompleto del premio' };
+      }
 
       console.log(`[SupabaseService] Pot awarded via RPC: winner=${userId}, payout=${payout}, rake=${rake}, balance_after=${data?.balance_after}`);
       return { success: true, balance_after: data?.balance_after };
@@ -867,9 +884,15 @@ export class SupabaseService {
     tableId?: string,
     meta?: { roomId?: string; tableName?: string; phase?: string; operationId?: string }
   ) {
+    const mainBet = meta?.phase !== undefined
+      && ['APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'].includes(meta.phase);
+    const durable = meta?.phase === 'PIQUE' || mainBet;
+    if (!supabaseKey && durable) {
+      return { success: false, error: 'Ledger no disponible', requiresReview: true };
+    }
     if (!supabaseKey) return { success: true, balance_after: null };
     try {
-      const { data, error } = await supabase.rpc('process_ledger_entry', {
+      const request = supabase.rpc('process_ledger_entry', {
         p_user_id: userId,
         p_amount_cents: amount,
         p_type: 'bet',
@@ -884,16 +907,25 @@ export class SupabaseService {
           phase: meta?.phase || null
         }
       });
+      const { data, error } = await (mainBet
+        ? request.abortSignal(AbortSignal.timeout(FOUR_CARD_LEDGER_TIMEOUT_MS)) : request);
 
       if (error) throw error;
       if (data?.error) {
         console.warn(`[SupabaseService] Bet rejected: ${data.error}`);
+        if (durable && data.error === 'La referencia ya pertenece a otra operación') {
+          return { success: false, error: data.error, requiresReview: true };
+        }
         return { success: false, error: data.error, isBalanceError: String(data.error).includes('insuficiente') };
+      }
+      if (durable && !matchesLedgerMovement(data, -amount)) {
+        return { success: false, error: 'Acuse incompleto del ledger', uncertain: true };
       }
 
       return { success: true, balance_after: data?.balance_after };
     } catch (e) {
       console.error('[SupabaseService] Error recording bet:', e);
+      if (durable) return { success: false, error: String(e), uncertain: true };
       return { success: false, error: String(e), isBalanceError: false };
     }
   }
@@ -949,11 +981,7 @@ export class SupabaseService {
    * - uncertain: no hay respuesta fiable; reintentar con el mismo operationId.
    */
   static async settlePiqueRestart(input: PiqueRestartSettlementInput): Promise<PiqueRestartSettlementResult> {
-    if (!supabaseKey) {
-      const banda = input.payers.reduce((sum, p) => sum + p.chargedCents, 0);
-      const pending = input.payers.reduce((sum, p) => sum + p.owedCents - p.chargedCents, 0);
-      return { status: "confirmed", idempotent: false, refundCents: input.refundCents, bandaTotalCents: banda, pendingTotalCents: pending };
-    }
+    if (!supabaseKey) return { status: "rejected", errorCode: "service_role_unconfigured", error: "Ledger no disponible" };
     try {
       const { data, error } = await supabase.rpc("settle_pique_restart", {
         p_operation_id: input.operationId,
@@ -963,17 +991,24 @@ export class SupabaseService {
         p_refund_cents: input.refundCents,
         p_payers: input.payers.map((p) => ({ user_id: p.userId, owed_cents: p.owedCents, charged_cents: p.chargedCents })),
         p_metadata: { room_id: input.roomId ?? null, table_name: input.tableName ?? null },
-      });
+      }).abortSignal(AbortSignal.timeout(10_000));
       if (error) return { status: "uncertain", error: error.message };
       if (!data || typeof data !== "object") return { status: "uncertain", error: "respuesta vacía" };
       const result = data as Record<string, unknown>;
       if (result.success === true) {
+        const { refund_cents: refund, banda_total_cents: banda, pending_total_cents: pending } = result;
+        if (result.operation_id !== input.operationId || typeof result.idempotent !== "boolean"
+          || typeof refund !== "number" || !Number.isSafeInteger(refund) || refund <= 0
+          || typeof banda !== "number" || !Number.isSafeInteger(banda) || banda < 0
+          || typeof pending !== "number" || !Number.isSafeInteger(pending) || pending < 0) {
+          return { status: "uncertain", error: "Acuse de liquidación incompleto o de otra operación" };
+        }
         return {
           status: "confirmed",
-          idempotent: result.idempotent === true,
-          refundCents: Number(result.refund_cents),
-          bandaTotalCents: Number(result.banda_total_cents),
-          pendingTotalCents: Number(result.pending_total_cents),
+          idempotent: result.idempotent,
+          refundCents: refund,
+          bandaTotalCents: banda,
+          pendingTotalCents: pending,
         };
       }
       if (result.success === false && typeof result.error_code === "string") {
@@ -1258,12 +1293,13 @@ export class SupabaseService {
     userId: string,
     amount: number,
     gameId?: string,
-    meta?: { roomId?: string; tableName?: string; reason?: string; operationId?: string }
+    meta?: { roomId?: string; tableName?: string; reason?: string; operationId?: string; requireReceipt?: boolean }
   ) {
+    if (!supabaseKey && meta?.requireReceipt) return { success: false, error: 'Ledger no disponible' };
     if (!supabaseKey) return { success: true };
     if (amount <= 0) return { success: true };
     try {
-      const { data, error } = await supabase.rpc('process_ledger_entry', {
+      const request = supabase.rpc('process_ledger_entry', {
         p_user_id: userId,
         p_amount_cents: amount,
         p_type: 'refund',
@@ -1278,11 +1314,16 @@ export class SupabaseService {
           reason: meta?.reason || 'room_disposed'
         }
       });
+      const { data, error } = await (meta?.requireReceipt
+        ? request.abortSignal(AbortSignal.timeout(FOUR_CARD_LEDGER_TIMEOUT_MS)) : request);
 
       if (error) throw error;
       if (data?.error) {
         console.warn(`[SupabaseService] Refund failed: ${data.error}`);
         return { success: false, error: data.error };
+      }
+      if (meta?.requireReceipt && !matchesLedgerMovement(data, amount)) {
+        return { success: false, error: 'Acuse incompleto de la devolución' };
       }
 
       console.log(`[SupabaseService] Refund issued: user=${userId}, amount=${amount}, balance_after=${data?.balance_after}`);

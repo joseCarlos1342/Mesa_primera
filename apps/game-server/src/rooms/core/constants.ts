@@ -6,6 +6,8 @@
 
 /** Saldo mínimo (en centavos COP) para sentarse: $50.000 COP. */
 export const MIN_BALANCE_CENTS = 5_000_000;
+/** Límite del INTEGER de process_ledger_entry y del bruto de award_pot. */
+export const MAX_LEDGER_ENTRY_CENTS = 2_147_483_647;
 
 /** Código de cierre consentido de Colyseus (cliente cerró voluntariamente). */
 export const COLYSEUS_CONSENTED_CLOSE_CODE = 4000;

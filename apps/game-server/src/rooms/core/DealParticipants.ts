@@ -14,6 +14,16 @@ export function lockInterruptedDeal(room: MesaRoom): void {
   });
 }
 
+export function discardDepartureRequiresReview(room: MesaRoom, player: Player): boolean {
+  const { phase, pot, piquePot, players } = room.state;
+  if (phase !== 'DESCARTE' && phase !== 'COMPLETAR_DESCARTE') return false;
+  if (!player.isFolded && (player.pendingDiscardCards?.length ?? 0) > 0) return true;
+  // Quitar el aporte del roster alteraría los niveles de pozo sin que cambie el bruto.
+  if (player.totalMainBet > 0) return true;
+  return (pot > 0 || piquePot > 0) && ![...players.values()].some(p =>
+    p !== player && !p.isFolded && !p.isWaiting);
+}
+
 /** Identidad efímera, asociada a la incorporación, no al userId ni al deviceId. */
 export interface DealParticipant { current: Player }
 interface ActiveDeal { phase: string; participants: DealParticipant[] }
@@ -57,12 +67,19 @@ export function resolveDealParticipant(room: MesaRoom, participant: DealParticip
 
 export function activeDealContains(room: MesaRoom, player: Player): boolean {
   const deal = activeDeals.get(room);
-  return Boolean(deal && deal.phase === room.state.phase && deal.participants.some(participant => participant.current === player));
+  return Boolean(deal && deal.phase === room.state.phase && deal.participants.some(participant =>
+    participant.current === player && stillDealing(deal, player)));
 }
 
 export function hasActiveDeal(room: MesaRoom): boolean {
   const deal = activeDeals.get(room);
-  return Boolean(deal && deal.phase === room.state.phase && deal.participants.length);
+  return Boolean(deal && deal.phase === room.state.phase && deal.participants.some(({ current }) => stillDealing(deal, current)));
+}
+
+function stillDealing(deal: ActiveDeal, player: Player): boolean {
+  // En reposición, el asiento deja de estar protegido al recibir su último reemplazo,
+  // aunque el mismo intervalo todavía tenga que repartir al asiento siguiente.
+  return deal.phase !== 'COMPLETAR_DESCARTE' || (!player.isFolded && player.pendingDiscardCards.length > 0);
 }
 
 export function finishDeal(room: MesaRoom, participants: DealParticipant[]): void {

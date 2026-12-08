@@ -105,7 +105,10 @@ describe('SupabaseService — Extended Coverage', () => {
 
     it('recordBet writes a debit ledger entry with phase metadata', async () => {
       vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
-      mockRpc.mockResolvedValue({ data: { balance_after: 75000 }, error: null });
+      mockRpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue({
+        data: { success: true, ledger_id: 'entry-1', balance_before: 100000, balance_after: 75000 },
+        error: null,
+      }) });
 
       await expect(SupabaseService.recordBet('user-1', 25000, 'game-1', 'table-ignored', {
         roomId: 'room-1',
@@ -134,6 +137,57 @@ describe('SupabaseService — Extended Coverage', () => {
         error: 'saldo insuficiente',
         isBalanceError: true,
       });
+    });
+
+    it.each([
+      { data: { success: true, idempotent: true, ledger_id: 'entry-1', balance_before: 100000, balance_after: 75000 }, error: null, expected: { success: true, balance_after: 75000 } },
+      { data: null, error: null, expected: { success: false, uncertain: true } },
+      { data: { success: true }, error: null, expected: { success: false, uncertain: true } },
+      { data: { success: true, ledger_id: 'entry-1', balance_before: 100000, balance_after: 74000 }, error: null, expected: { success: false, uncertain: true } },
+      { data: null, error: { message: 'timeout' }, expected: { success: false, uncertain: true } },
+      { data: { error: 'La referencia ya pertenece a otra operación' }, error: null, expected: { success: false, requiresReview: true } },
+    ])('clasifica el acuse del PIQUE antes de tocar fichas: $expected', async ({ data, error, expected }) => {
+      mockRpc.mockResolvedValue({ data, error });
+      await expect(SupabaseService.recordBet('user-1', 25000, 'game-1', undefined, {
+        phase: 'PIQUE', operationId: 'pique:game-1:1:bet',
+      })).resolves.toMatchObject(expected);
+    });
+
+    it.each(['APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'])('no simula confirmación con acuse incompleto de %s', async phase => {
+      mockRpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue({ data: { success: true }, error: null }) });
+      await expect(SupabaseService.recordBet('user-1', 25000, 'game-1', undefined, {
+        phase, operationId: 'stable-bet',
+      })).resolves.toMatchObject({ success: false, uncertain: true });
+    });
+
+    it('no admite que un premio o devolución de cuatro cartas confirme sin recibo', async () => {
+      mockRpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue({ data: { success: true }, error: null }) });
+      await expect(SupabaseService.awardPot('winner-1', 95000, 5000, 'game-1', undefined,
+        { operationId: 'pique-apuesta4-game-1-winner-1', requireReceipt: true }))
+        .resolves.toMatchObject({ success: false });
+      await expect(SupabaseService.refundPlayer('user-1', 50000, 'game-1',
+        { operationId: 'validation-excess-game-1-user-1', requireReceipt: true }))
+        .resolves.toMatchObject({ success: false });
+    });
+
+    it('acota cada RPC estricta de cuatro cartas, sin confirmar un aborto de transporte', async () => {
+      const signal = new AbortController().signal;
+      const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(signal);
+      const abortSignal = vi.fn().mockResolvedValue({ data: null, error: { message: 'Request was aborted' }, status: 0 });
+      mockRpc.mockReturnValue({ abortSignal });
+      try {
+        await expect(SupabaseService.recordBet('u', 500, 'g', undefined, { phase: 'APUESTA_4_CARTAS', operationId: 'bet-g' }))
+          .resolves.toMatchObject({ success: false, uncertain: true });
+        await expect(SupabaseService.refundPlayer('u', 400, 'g', { operationId: 'uncalled-g', requireReceipt: true }))
+          .resolves.toMatchObject({ success: false });
+        await expect(SupabaseService.awardPot('u', 1900, 100, 'g', undefined, { operationId: 'early-end-pot-g', requireReceipt: true }))
+          .resolves.toMatchObject({ success: false });
+        expect(deadline.mock.calls).toEqual([[10_000], [10_000], [10_000]]);
+        expect(abortSignal.mock.calls).toEqual([[signal], [signal], [signal]]);
+        expect(mockRpc).toHaveBeenCalledTimes(3);
+      } finally {
+        deadline.mockRestore();
+      }
     });
 
     it('transferPiqueBanda sends all losers through the atomic banda RPC', async () => {

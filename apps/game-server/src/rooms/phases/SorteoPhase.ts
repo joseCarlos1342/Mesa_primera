@@ -144,6 +144,7 @@ export const piquePhase: IGamePhase = {
     // Cada reparto de pique es una ronda con identidad durable propia.
     r.piqueRoundNo += 1;
     r.piqueContributions.clear();
+    r.piqueStaked.clear();
     const generation = startDealGeneration(r);
     const skipAnte = opts?.skipAnte === true;
 
@@ -162,13 +163,14 @@ export const piquePhase: IGamePhase = {
     r.state.players.forEach((p: Player, sessionId: string) => {
       r.setPlayerCards(sessionId, "");
       p.revealedCards = "";
+      p.isAllIn = false;
     });
 
     r.state.activeManoId = r.state.dealerId;
 
     const dealerPlayer = r.state.players.get(r.state.activeManoId);
-    if (dealerPlayer && !dealerPlayer.connected) {
-      console.log(`[MesaRoom] startPhase2Pique: dealer ${dealerPlayer.nickname} desconectado, transfiriendo mano activa...`);
+    if (dealerPlayer && (!dealerPlayer.connected || dealerPlayer.isWaiting)) {
+      console.log(`[MesaRoom] startPhase2Pique: dealer ${dealerPlayer.nickname} no está disponible, transfiriendo mano activa...`);
       r.transferMano();
     }
 

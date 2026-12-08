@@ -3,11 +3,13 @@
  *
  * Lift-and-shift verbatim de `MesaRoom.startPhaseReemplazoDescarte`.
  */
-import type { IGamePhase, PhaseContext } from "./IGamePhase";
+import type { IGamePhase } from "./IGamePhase";
 import { Player } from "../../schemas/GameState";
 
 import type { MesaRoom } from "../MesaRoom";
-import { startDealGeneration, isDealGeneration } from '../core/DealParticipants';
+import {
+  finishDeal, isDealGeneration, lockInterruptedDeal, registerDeal, resolveDealParticipant, startDealGeneration,
+} from '../core/DealParticipants';
 type Ctx = MesaRoom;
 
 export const reemplazoDescartePhase: IGamePhase = {
@@ -22,20 +24,29 @@ export const reemplazoDescartePhase: IGamePhase = {
     // Ordered by seatOrder starting from activeManoId
     const manoSeatIdx = r.seatOrder.indexOf(r.state.activeManoId);
     const startIdx = manoSeatIdx >= 0 ? manoSeatIdx : 0;
-    const playersNeedingCards: { player: Player; sessionId: string; userId: string }[] = [];
+    const playersNeedingCards: Player[] = [];
     for (let i = 0; i < r.seatOrder.length; i++) {
       const idx = (startIdx + i) % r.seatOrder.length;
       const sessionId = r.seatOrder[idx];
       const p = r.state.players.get(sessionId);
-      if (p && !p.isFolded && p.pendingDiscardCards.length > 0) {
-        playersNeedingCards.push({ player: p, sessionId, userId: p.supabaseUserId });
+      if (!p || p.isFolded || p.isWaiting) continue;
+      if (!hasValidReplacementCount(p)) {
+        lockInterruptedDeal(r);
+        return;
       }
+      if (p.pendingDiscardCards.length > 0) playersNeedingCards.push(p);
     }
 
     if (playersNeedingCards.length === 0) {
       r.startPhaseRevealBottomCard();
       return;
     }
+    const needed = playersNeedingCards.reduce((sum, player) => sum + player.pendingDiscardCards.length, 0);
+    if (r.deck.length < needed) {
+      lockInterruptedDeal(r);
+      return;
+    }
+    const participants = registerDeal(r, "COMPLETAR_DESCARTE", playersNeedingCards);
 
     // Block dealing: all pending cards for current player, then next player
     let currentPlayerIdx = 0;
@@ -59,39 +70,29 @@ export const reemplazoDescartePhase: IGamePhase = {
         dealInterval.clear();
         return;
       }
-      if (currentPlayerIdx >= playersNeedingCards.length) {
-        finished = true;
-        dealInterval.clear();
-        r.startPhaseRevealBottomCard();
-        return;
-      }
-
-      const original = playersNeedingCards[currentPlayerIdx];
-      const candidates = Array.from(r.state.players.entries()).filter(([id, player]) => {
-        if (original.userId) return player.supabaseUserId === original.userId;
-        return id === original.sessionId && player === original.player;
-      });
-      if (candidates.length !== 1) {
+      const player = resolveDealParticipant(r, participants[currentPlayerIdx]);
+      if (!player || (!player.isFolded && !hasValidReplacementCount(player))) {
         // Sin destinatario inequívoco no se extrae ninguna carta ni se avanza.
         finished = true;
         dealInterval.clear();
-        r.financialReviewLocked = true;
-        r.autoDispose = false;
-        r.state.turnPlayerId = "";
-        r.state.lastAction = "Mesa bloqueada: reparto requiere revisión manual.";
+        lockInterruptedDeal(r);
         return;
       }
-      const [sessionId, player] = candidates[0];
       // Durante la gracia se conserva el turno y se espera al jugador.
-      if (!player.connected) return;
+      if (!player.connected && !player.isFolded && player.pendingDiscardCards.length > 0) return;
 
-      if (player.pendingDiscardCards.length > 0) {
+      if (!player.isFolded && player.pendingDiscardCards.length > 0) {
         // Deal 1 card from bottom of deck
-        const card = r.deck.shift();
-        if (card) {
-          const newCards = player.cards ? player.cards + "," + card : card;
-          r.setPlayerCards(sessionId, newCards);
+        const card = r.deck[0];
+        if (!card) {
+          finished = true;
+          dealInterval.clear();
+          lockInterruptedDeal(r);
+          return;
         }
+        r.deck.shift();
+        const newCards = player.cards ? player.cards + "," + card : card;
+        r.setPlayerCards(player.id, newCards);
         player.pendingDiscardCards = player.pendingDiscardCards.slice(1);
 
         // If this player got all their cards, move to next player
@@ -104,11 +105,16 @@ export const reemplazoDescartePhase: IGamePhase = {
       }
 
       // Check if all done
-      if (currentPlayerIdx >= playersNeedingCards.length) {
+      if (currentPlayerIdx >= participants.length) {
         finished = true;
         dealInterval.clear();
+        finishDeal(r, participants);
         r.startPhaseRevealBottomCard();
       }
     }, 800); // 800ms between each individual card
   },
 };
+
+function hasValidReplacementCount(player: Player): boolean {
+  return player.cards.split(',').filter(Boolean).length + player.pendingDiscardCards.length === 4;
+}

@@ -1,7 +1,35 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateHand, compareHands, HandEvaluation, resolveHandWinners, splitAmount } from '../combinations';
+import { evaluateHand, compareHands, HandEvaluation, evaluateHandWithManoBonus, resolveHandWinners, splitAmount } from '../combinations';
 
 describe('Combinations & Hand Evaluation', () => {
+  it.each([
+    { rank: 1, points: 16 }, { rank: 2, points: 12 }, { rank: 3, points: 13 },
+    { rank: 4, points: 14 }, { rank: 5, points: 15 }, { rank: 6, points: 18 },
+    { rank: 7, points: 21 },
+  ])('valora el rango $rank en $points en cada palo', ({ rank, points }) => {
+    for (const suit of ['O', 'C', 'E', 'B']) {
+      expect(evaluateHand(`${rank}-${suit}`)).toEqual({ type: 'NINGUNA', points });
+    }
+  });
+
+  it.each([
+    { cards: '1-O,7-B', type: 'NINGUNA', points: 21 },
+    { cards: '1-O,7-O,2-B,6-B', type: 'NINGUNA', points: 37 },
+    { cards: '7-O,7-C,7-E,7-B', type: 'PRIMERA', points: 84 },
+    { cards: '1-O,6-O,7-O,7-B', type: 'CHIVO', points: 55 },
+    { cards: '1-O,6-O,7-O,2-O', type: 'SEGUNDA', points: 67 },
+  ])('evalúa $cards como $type de $points', ({ cards, type, points }) => {
+    expect(evaluateHand(cards)).toEqual({ type, points });
+  });
+
+  it('la categoría prima sobre los puntos, incluso con bono de Mano', () => {
+    const primera = evaluateHandWithManoBonus('7-O,7-C,5-E,7-B', true);
+    const chivo = evaluateHand('1-E,6-E,7-E,1-B');
+    expect(primera).toEqual({ type: 'PRIMERA', points: 79 });
+    expect(chivo.points).toBe(55);
+    expect(compareHands(chivo, primera)).toBeGreaterThan(0);
+  });
+
   it('identificats NINGUNA for empty or insufficient cards', () => {
     expect(evaluateHand('').type).toBe('NINGUNA');
     expect(evaluateHand('1-O,7-C').type).toBe('NINGUNA');
@@ -65,6 +93,28 @@ describe('Combinations & Hand Evaluation', () => {
   });
 
   describe('Sin juego / Points-based resolution with Mano bonus', () => {
+    it.each([2, 3])('devuelve %i ganadores no Mano en el orden suministrado', tied => {
+      const winners = ['O', 'C', 'E'].slice(0, tied).map(suit => Object.freeze({
+        id: suit, cards: [1, 2, 3, 4].map(rank => `${rank}-${suit}`).join(','),
+      }));
+      const mano = Object.freeze({ id: 'mano', cards: '2-B,3-B,4-B,5-B' }); // 54 + 1 = 55
+      const lowMano = Object.freeze({ ...mano, cards: '1-B,6-B,7-B,5-E' }); // categoría menor
+      for (const order of [winners, winners.slice().reverse()]) {
+        const table = Object.freeze([lowMano, ...order]);
+        for (let i = 0; i < 2; i++) expect(resolveHandWinners(table, 'mano')).toEqual(order.map(p => p.id));
+      }
+      expect(resolveHandWinners([mano, ...winners], 'mano')).toEqual(['mano', ...winners.map(p => p.id)]);
+      expect(evaluateHand(mano.cards)).toEqual({ type: 'SEGUNDA', points: 54 });
+    });
+
+    it('un punto no alcanza para empatar si la diferencia base es dos', () => {
+      const players = [
+        { id: 'mano', cards: '1-O,2-O,3-O,4-O' },
+        { id: 'rival', cards: '1-C,2-C,4-C,5-C' },
+      ];
+      expect(resolveHandWinners(players, 'mano')).toEqual(['rival']);
+    });
+
     it('La Mano wins a NINGUNA vs NINGUNA tie with +1 point bonus', () => {
       // Same NINGUNA hand — Mano should win with the +1 bonus
       const handA = evaluateHand('7-O,6-O,5-E,1-B'); // NINGUNA
@@ -129,7 +179,7 @@ describe('Combinations & Hand Evaluation', () => {
     it('uses the Mano bonus to break an otherwise equal hand', () => {
       const players = [
         { id: 'mano', cards: '1-O,2-C,3-E,4-B' },
-        { id: 'player-b', cards: '1-O,2-C,3-E,4-B' },
+        { id: 'player-b', cards: '2-O,3-C,4-E,1-B' },
       ];
 
       expect(resolveHandWinners(players, 'mano')).toEqual(['mano']);

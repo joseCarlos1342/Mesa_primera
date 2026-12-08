@@ -1,6 +1,7 @@
 import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
+import { AlertService } from "../../services/AlertService";
 import { EXTERNAL_WALLET_MOVEMENT_TYPES } from "../../services/wallet-movements";
 
 /**
@@ -84,6 +85,16 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
     if (row.sequence <= cursor || !EXTERNAL_TYPES.has(row.type) || row.amount_cents <= 0) continue;
     delta += row.direction === "credit" ? row.amount_cents : -row.amount_cents;
     cursor = row.sequence;
+  }
+  if (delta !== 0 && ((room.pendingPiqueSettlement && room.hasPendingPiqueSettlementForUser(userId))
+      || room.hasPendingApuesta4Credit?.(userId))) {
+    // El delta externo puede depender de un crédito ya confirmado en
+    // SQL, pero aún ausente en RAM. No consumir el cursor ni aplicar por partes.
+    if (!room.financialReviewLocked) {
+      room.lockForFinancialReview('Mesa bloqueada: cambio de saldo durante una liquidación.');
+      void AlertService.recoveryManualReview(room.currentGameId, room.roomId).catch(() => undefined);
+    }
+    return 0;
   }
   state.cursors.set(userId, cursor);
   if (delta === 0) return 0;
