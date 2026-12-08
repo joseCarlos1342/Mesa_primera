@@ -298,6 +298,16 @@ describe('ActionControls', () => {
     });
   });
 
+  it.each([
+    { currentMaxBet: 0, label: 'Mostrar' },
+    { currentMaxBet: 100_000, label: 'Pasar sin botarse' },
+  ])('en el lateral ofrece $label sin botar al jugador', ({ currentMaxBet, label }) => {
+    render(<ActionControls room={mockRoom} phase="GUERRA_LATERAL" isMyTurn myChips={700_000} currentMaxBet={currentMaxBet}
+      lateralDecision="turno-lateral-vigente" />);
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(mockRoom.send).toHaveBeenCalledWith('action', { action: 'paso', lateralDecision: 'turno-lateral-vigente' });
+  });
+
   describe('DECLARAR_JUEGO Phase', () => {
     it('Should show only "Tengo" button when server says hasJuego = true', () => {
       render(
@@ -375,7 +385,7 @@ describe('ActionControls', () => {
       expect(mockRoom.send).toHaveBeenCalledWith('declarar-juego', { tiene: false });
     });
 
-    it('Should render for all-in players during DECLARAR_JUEGO', () => {
+    it('muestra solo Llevo juego para el jugador de resto y no envía el canto de pique', () => {
       render(
         <ActionControls 
           room={mockRoom} 
@@ -386,28 +396,70 @@ describe('ActionControls', () => {
         />
       );
 
-      expect(screen.getByText(/Tengo SEGUNDA/)).toBeInTheDocument();
+      const button = screen.getByRole('button', { name: /^Llevo juego$/i });
+      expect(screen.getAllByRole('button')).toEqual([button]);
+      fireEvent.click(button);
+      expect(mockRoom.send).toHaveBeenCalledTimes(1);
+      expect(mockRoom.send).toHaveBeenCalledWith('declarar-juego', { tiene: true });
     });
   });
 
   describe('paso-juego-choice prompt', () => {
-    it('shows only Llevo Juego when the server confirms the player has juego', () => {
+    it('envía un reclamo explícito al pulsar Llevo Juego con cuatro cartas', () => {
       const onPasoJuegoResolved = jest.fn();
       render(
         <ActionControls
           room={mockRoom}
           phase="APUESTA_4_CARTAS"
           isMyTurn={true}
+          currentMaxBet={500_000}
           pasoJuegoChoice={{ hasJuego: true, handType: 'PRIMERA' }}
           onPasoJuegoResolved={onPasoJuegoResolved}
         />
       );
 
-      expect(screen.getByText(/Llevo Juego/i)).toBeInTheDocument();
-      expect(screen.queryByText(/No Llevo/i)).not.toBeInTheDocument();
+      expect(mockRoom.send).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: /Llevo Juego/i }));
-      expect(mockRoom.send).toHaveBeenCalledWith('paso-juego-response', { llevaJuego: true });
-      expect(onPasoJuegoResolved).toHaveBeenCalled();
+      expect(mockRoom.send.mock.calls).toEqual([['paso-juego-response', { llevaJuego: true }]]);
+      expect(onPasoJuegoResolved).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['CHIVO', /conservas tus cartas sin mostrarlas.*aporte previo/i],
+      ['SEGUNDA', /te botas y devuelves tus cartas al mazo/i],
+      ['PRIMERA', /te botas y devuelves tus cartas al mazo/i],
+    ])('permite no cantar %s y anticipa qué ocurre al pasar o guardar silencio', (handType, consequence) => {
+      const onPasoJuegoResolved = jest.fn();
+      render(
+        <ActionControls
+          room={mockRoom}
+          phase="APUESTA_4_CARTAS"
+          isMyTurn={true}
+          currentMaxBet={500_000}
+          pasoJuegoChoice={{ hasJuego: true, handType }}
+          onPasoJuegoResolved={onPasoJuegoResolved}
+        />
+      );
+
+      expect(screen.getByRole('button', { name: 'Llevo Juego' })).toBeInTheDocument();
+      expect(screen.getByText(/si no cantas o se agota el tiempo/i)).toHaveTextContent(consequence);
+      fireEvent.click(screen.getByRole('button', { name: 'No cantar' }));
+
+      expect(mockRoom.send.mock.calls).toEqual([['paso-juego-response', { llevaJuego: false }]]);
+      expect(onPasoJuegoResolved).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['GUERRA', 'CANTICOS', 'GUERRA_JUEGO'])('mantiene una sola acción con juego durante %s', (phase) => {
+      render(
+        <ActionControls
+          room={mockRoom}
+          phase={phase}
+          isMyTurn={true}
+          pasoJuegoChoice={{ hasJuego: true, handType: 'CHIVO' }}
+        />
+      );
+
+      expect(screen.getAllByRole('button')).toEqual([screen.getByRole('button', { name: 'Llevo Juego' })]);
     });
 
     it('sends No Llevo when the server says the player has no juego', () => {
@@ -444,10 +496,29 @@ describe('ActionControls', () => {
       expect(screen.getByRole('button', { name: /pasar/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /igualar/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /llevo juego/i })).toBeInTheDocument();
+      expect(screen.getByText(/solo «llevo juego» reclama el pique.*valor de la mano/i)).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: /llevo juego/i }));
 
-      expect(mockRoom.send).toHaveBeenCalledWith('juego-validation-response', { action: 'claim-juego' });
+      expect(mockRoom.send.mock.calls).toEqual([['juego-validation-response', { action: 'claim-juego' }]]);
+    });
+
+    it('igualar al pozo principal no reclama el pique aunque el jugador tenga juego', () => {
+      const onResolved = jest.fn();
+      render(
+        <ActionControls
+          room={mockRoom}
+          phase="JUEGO_VALIDACION"
+          isMyTurn={true}
+          juegoValidation={{ hasJuego: true, handType: 'SEGUNDA', minPique: 500_000 }}
+          onJuegoValidationResolved={onResolved}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /igualar al principal/i }));
+
+      expect(mockRoom.send.mock.calls).toEqual([['juego-validation-response', { action: 'call', amount: 500_000 }]]);
+      expect(onResolved).toHaveBeenCalledTimes(1);
     });
 
     it('pasar no envía importe e igualar envía el pique mínimo; ambos cierran el aviso', () => {

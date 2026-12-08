@@ -93,8 +93,40 @@ describe('/rules', () => {
       expect(screen.getByRole('heading', { level: 4, name: section.title })).toBeInTheDocument()
     }
     expect(screen.getByText(/no existe captura de cartas ni objetivo de 15/i)).toBeInTheDocument()
-    expect(screen.getByText(/rake del 5% sobre cada pozo adjudicado/i)).toBeInTheDocument()
+    expect(screen.getByText(/rake del 5% sobre lo ganado/i)).toBeInTheDocument()
     expect(screen.getByText(/durante exactamente 60 segundos/i)).toBeInTheDocument()
+  })
+
+  it('publica la regla de no cantar frente a una apuesta pendiente con cuatro cartas', () => {
+    render(<PublicRulesPage />)
+    const chapter = screen.getByRole('heading', { level: 4, name: '11. Llevo Juego' }).closest('details')!
+
+    expect(within(chapter).getByText(/decisión privada/i)).toBeInTheDocument()
+    expect(within(chapter).getByText(/chivo.*sin mostrarlas.*aporte previo/i)).toBeInTheDocument()
+    expect(within(chapter).getByText(/segunda o primera.*devuelve sus cartas al mazo/i)).toBeInTheDocument()
+    expect(within(chapter).getByText(/si no responde.*equivale a no cantar/i)).toBeInTheDocument()
+  })
+
+  it('distingue igualar al principal de reclamar el pique y publica cómo se comparan reclamos', () => {
+    render(<PublicRulesPage />)
+    const chapter = screen.getByRole('heading', { level: 4, name: '12. Validación de juego' }).closest('details')!
+
+    expect(within(chapter).getByText(/igualar:.*solo al pozo principal.*sin reclamar el pique/i)).toBeInTheDocument()
+    expect(within(chapter).getByText(/segunda > chivo > primera.*orden de respuesta nunca decide/i)).toBeInTheDocument()
+  })
+
+  it('explica que la carta ceremonial se omite si se agota el mazo', () => {
+    const chapter = OFFICIAL_RULEBOOK.find(section => section.id === 'carta-fondo')
+    expect(chapter?.paragraphs.join(' ')).toMatch(/si el mazo está vacío,.*guerra sin revelar/i)
+    expect(HAND_TIMELINE.find(step => step.id === 'paso-fondo')?.text).toMatch(/si queda alguna carta/i)
+  })
+
+  it('distingue el canto manual sin reloj del derecho a disputar un lateral', () => {
+    const declaration = OFFICIAL_RULEBOOK.find(section => section.id === 'declaracion')
+    const allIn = OFFICIAL_RULEBOOK.find(section => section.id === 'all-in')
+    expect(declaration?.paragraphs.join(' ')).toMatch(/de resto.*«Llevo juego».*sin reloj/i)
+    expect(allIn?.paragraphs.join(' ')).toMatch(/pozo lateral.*mostrar.*apostar/i)
+    expect(allIn?.bullets?.join(' ')).toMatch(/se devuelve.*no igualada.*conserva.*ya cubierto/i)
   })
 
   it('cada enlace "Leer regla oficial §N" apunta a un capítulo existente con su número correcto', () => {
@@ -141,6 +173,15 @@ describe('rulesGuide', () => {
 })
 
 describe('HandTimeline', () => {
+  it('resume en el paso a paso que un Chivo puede seguir sin cantar y que igualar no reclama el pique', () => {
+    render(<HandTimeline />)
+    const step = screen.getByRole('heading', { level: 3, name: '¿Llevas juego?' }).closest('li')!
+
+    expect(within(step).getByText(/chivo.*sin mostrar.*aporte previo/i)).toBeInTheDocument()
+    expect(within(step).getByText(/igualar.*solo al principal.*llevo juego.*reclama el pique/i)).toBeInTheDocument()
+    expect(within(step).getByText('No cantar')).toBeInTheDocument()
+  })
+
   it('resalta el paso que cruza el centro de la pantalla', () => {
     render(<HandTimeline />)
     const steps = screen.getAllByRole('listitem').filter((li) => li.hasAttribute('data-step-index'))

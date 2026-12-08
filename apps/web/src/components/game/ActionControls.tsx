@@ -26,6 +26,8 @@ interface ActionControlsProps {
   myChips?: number;
   /** Si el jugador ya está restiado (all-in). */
   isAllIn?: boolean;
+  /** Token del turno lateral, emitido por el motor. */
+  lateralDecision?: string;
   /** Si el jugador pasó con juego en APUESTA_4_CARTAS — reclamará pique en DESCARTE. */
   passedWithJuego?: boolean;
   /** Opción válida de juego derivada por el servidor (null = aún no recibida). */
@@ -43,21 +45,33 @@ interface ActionControlsProps {
 }
 
 const EMPTY_CARDS: string[] = [];
-const ACTIVE_PHASES = ['PIQUE', 'APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'DESCARTE', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'DECLARAR_JUEGO'];
-const BETTING_PHASES_4CARDS = ['APUESTA_4_CARTAS', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO'];
+const ACTIVE_PHASES = ['PIQUE', 'APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'DESCARTE', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL', 'DECLARAR_JUEGO'];
+const BETTING_PHASES_4CARDS = ['APUESTA_4_CARTAS', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'];
+const CHOICE_PANEL = 'flex w-max max-w-[min(22rem,45vw)] flex-col items-center gap-2 rounded-tl-2xl border-l border-t border-border-brass bg-surface-wood px-3 py-2 text-center text-text-primary md:p-3';
+const CHOICE_BUTTON = 'min-h-11 rounded-lg px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-light';
+const CHOICE_PRIMARY = `${CHOICE_BUTTON} bg-primary text-text-on-primary hover:bg-primary-light`;
+const CHOICE_SECONDARY = `${CHOICE_BUTTON} border border-border-brass hover:border-primary hover:text-primary-light`;
+const CHOICE_ROW = 'flex flex-wrap justify-center gap-2';
 
 export function ActionControls({
   room, phase, isMyTurn, selectedCards = EMPTY_CARDS, onClearSelection,
   totalBet = 0, onBetConfirm, onBetClear, minPique = 500_000,
-  currentMaxBet = 0, myRoundBet = 0, myChips = 0, isAllIn = false,
+  currentMaxBet = 0, myRoundBet = 0, myChips = 0, isAllIn = false, lateralDecision,
   passedWithJuego = false, validJuegoOption = null, piqueReopenActive = false,
   pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved,
 }: ActionControlsProps) {
   if (!isMyTurn || !ACTIVE_PHASES.includes(phase)) return null;
   if (isAllIn && phase !== 'DECLARAR_JUEGO' && phase !== 'JUEGO_VALIDACION') return null; // Restiado players still declare juego
 
-  // Paso definitivo con juego: resolución inmediata (Llevo Juego / No Llevo)
+  // En la apuesta de cuatro cartas, el jugador decide si canta su juego.
   if (pasoJuegoChoice && BETTING_PHASES_4CARDS.includes(phase)) {
+    const canDeclineJuego = phase === 'APUESTA_4_CARTAS' && pasoJuegoChoice.hasJuego;
+    const sendPasoJuego = (llevaJuego: boolean) => {
+      if (navigator.vibrate) navigator.vibrate(50);
+      room.send('paso-juego-response', { llevaJuego });
+      onPasoJuegoResolved?.();
+    };
+
     return (
       <AnimatePresence>
         <m.div
@@ -65,33 +79,33 @@ export function ActionControls({
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: 20, opacity: 0 }}
           transition={{ type: "spring", stiffness: 200, damping: 20 }}
-          className="flex flex-col items-center gap-1 z-[60] pointer-events-auto shrink-0 max-w-[calc(100vw-1rem)] overflow-x-auto bg-[#0a180e]/95 rounded-tl-2xl border-t border-l border-[#d4af37]/30 backdrop-blur-xl shadow-[0_-10px_30px_rgba(0,0,0,0.6)] px-3 py-2 md:p-3"
+          className={canDeclineJuego ? CHOICE_PANEL : 'flex flex-col items-center gap-1 z-[60] pointer-events-auto shrink-0 max-w-[calc(100vw-1rem)] overflow-x-auto bg-[#0a180e]/95 rounded-tl-2xl border-t border-l border-[#d4af37]/30 backdrop-blur-xl shadow-[0_-10px_30px_rgba(0,0,0,0.6)] px-3 py-2 md:p-3'}
         >
-          <span className="text-[11px] md:text-xs text-[#d4af37] font-bold uppercase tracking-wider">
+          <span className={canDeclineJuego ? 'font-semibold text-primary-light' : 'text-[11px] md:text-xs text-[#d4af37] font-bold uppercase tracking-wider'}>
             Tienes {pasoJuegoChoice.handType}
           </span>
-          <div className="flex flex-row gap-1">
-            {pasoJuegoChoice.hasJuego ? (
+          {canDeclineJuego && (
+            <p className="max-w-[34ch] text-sm leading-snug">
+              Si no cantas o se agota el tiempo: {pasoJuegoChoice.handType === 'CHIVO'
+                ? 'conservas tus cartas sin mostrarlas y solo disputas lo que cubre tu aporte previo.'
+                : 'te botas y devuelves tus cartas al mazo.'}
+            </p>
+          )}
+          <div className={canDeclineJuego ? CHOICE_ROW : 'flex flex-row gap-1'}>
+            {pasoJuegoChoice.hasJuego && (
               <button
-                onClick={() => {
-                  if (navigator.vibrate) navigator.vibrate(50);
-                  room.send('paso-juego-response', { llevaJuego: true });
-                  onPasoJuegoResolved?.();
-                }}
-                className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#fdf0a6] via-[#d4af37] to-[#8a6d1c] text-[#2a1b04] rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#5c4613] active:scale-95 transition-all uppercase tracking-wider"
+                onClick={() => sendPasoJuego(true)}
+                className={canDeclineJuego ? CHOICE_PRIMARY : 'h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#fdf0a6] via-[#d4af37] to-[#8a6d1c] text-[#2a1b04] rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#5c4613] active:scale-95 transition-all uppercase tracking-wider'}
               >
                 Llevo Juego
               </button>
-            ) : (
+            )}
+            {(canDeclineJuego || !pasoJuegoChoice.hasJuego) && (
               <button
-                onClick={() => {
-                  if (navigator.vibrate) navigator.vibrate(50);
-                  room.send('paso-juego-response', { llevaJuego: false });
-                  onPasoJuegoResolved?.();
-                }}
-                className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#f87171] to-[#dc2626] text-white rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#7f1d1d] active:scale-95 transition-all uppercase tracking-wider"
+                onClick={() => sendPasoJuego(false)}
+                className={canDeclineJuego ? CHOICE_SECONDARY : 'h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#f87171] to-[#dc2626] text-white rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#7f1d1d] active:scale-95 transition-all uppercase tracking-wider'}
               >
-                No Llevo
+                {canDeclineJuego ? 'No cantar' : 'No Llevo'}
               </button>
             )}
           </div>
@@ -116,20 +130,25 @@ export function ActionControls({
           initial={{ y: 20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: 20, opacity: 0 }}
-          className="flex flex-col items-center gap-2 z-[60] pointer-events-auto shrink-0 max-w-[calc(100vw-1rem)] overflow-x-auto bg-[#0a180e]/95 rounded-tl-2xl border-t border-l border-[#d4af37]/30 backdrop-blur-xl shadow-[0_-10px_30px_rgba(0,0,0,0.6)] px-3 py-2 md:p-3"
+          className={CHOICE_PANEL}
         >
-          <span className="text-[11px] md:text-xs text-[#d4af37] font-bold uppercase tracking-wider">
-            ¿Tienes juego? {juegoValidation.hasJuego ? juegoValidation.handType : 'No tienes combinación'}
+          <span className="font-semibold text-primary-light">
+            {juegoValidation.hasJuego ? `Tienes ${juegoValidation.handType}` : 'No tienes combinación'}
           </span>
-          <div className="flex flex-row gap-1">
-            <button onClick={() => sendValidation('pass')} className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#6b7280] to-[#374151] text-white rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#1f2937] active:scale-95 transition-all uppercase tracking-wider">
+          {juegoValidation.hasJuego && (
+            <p className="max-w-[34ch] text-sm leading-snug">
+              Solo «Llevo Juego» reclama el pique. Entre reclamos, cuenta el valor de la mano.
+            </p>
+          )}
+          <div className={CHOICE_ROW}>
+            <button onClick={() => sendValidation('pass')} className={CHOICE_SECONDARY}>
               Pasar
             </button>
-            <button onClick={() => sendValidation('call')} className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#4ade80] to-[#16a34a] text-white rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-green-700 active:scale-95 transition-all uppercase tracking-wider">
-              Igualar ${formatAmount(juegoValidation.minPique)}
+            <button onClick={() => sendValidation('call')} className={CHOICE_SECONDARY}>
+              Igualar al principal ${formatAmount(juegoValidation.minPique)}
             </button>
             {juegoValidation.hasJuego && (
-              <button onClick={() => sendValidation('claim-juego')} className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#fdf0a6] via-[#d4af37] to-[#8a6d1c] text-[#2a1b04] rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#5c4613] active:scale-95 transition-all uppercase tracking-wider">
+              <button onClick={() => sendValidation('claim-juego')} className={CHOICE_PRIMARY}>
                 Llevo Juego
               </button>
             )}
@@ -142,6 +161,7 @@ export function ActionControls({
   const is4CardBetting = BETTING_PHASES_4CARDS.includes(phase);
   const isPique = phase === 'PIQUE';
   const isDeclararJuego = phase === 'DECLARAR_JUEGO';
+  const isLateral = phase === 'GUERRA_LATERAL';
   const isBetBelowMin = isPique && totalBet > 0 && totalBet < minPique;
 
   // Pique obligatorio: La Mano ya fijó el monto y yo no soy La Mano
@@ -158,7 +178,7 @@ export function ActionControls({
 
   const send = (action: string, extra?: object) => {
     if (navigator.vibrate) navigator.vibrate(50);
-    room.send('action', { action, ...extra });
+    room.send('action', { action, ...extra, ...(isLateral && { lateralDecision }) });
     onClearSelection?.();
   };
 
@@ -230,7 +250,7 @@ export function ActionControls({
             onClick={() => send('igualar')}
             className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#4ade80] to-[#16a34a] text-white rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-green-700 active:scale-95 transition-all uppercase tracking-wider"
           >
-            IR ${formatAmount(callAmount)}
+            {isLateral ? 'Igualar' : 'IR'} {formatAmount(callAmount)}
           </button>
         )}
 
@@ -287,13 +307,14 @@ export function ActionControls({
         {/* ── DECLARAR_JUEGO: Show only the server-validated option ── */}
         {isDeclararJuego && validJuegoOption && validJuegoOption.hasJuego && (
           <button
+            type="button"
             onClick={() => {
               if (navigator.vibrate) navigator.vibrate(50);
               room.send('declarar-juego', { tiene: true });
             }}
-            className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#fdf0a6] via-[#d4af37] to-[#8a6d1c] text-[#2a1b04] rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#5c4613] active:scale-95 transition-all uppercase tracking-wider"
+            className={CHOICE_PRIMARY}
           >
-            Tengo {validJuegoOption.handType}
+            {isAllIn && myChips === 0 ? 'Llevo juego' : `Tengo ${validJuegoOption.handType}`}
           </button>
         )}
         {isDeclararJuego && validJuegoOption && !validJuegoOption.hasJuego && (
@@ -325,7 +346,7 @@ export function ActionControls({
                 send('paso');
               }
             }}
-            className={`h-8 md:h-10 px-3 md:px-6 rounded-lg font-bold text-[11px] md:text-sm shadow border-b-2 active:scale-95 transition-all uppercase tracking-widest ${
+            className={isLateral ? CHOICE_SECONDARY : `h-8 md:h-10 px-3 md:px-6 rounded-lg font-bold text-[11px] md:text-sm shadow border-b-2 active:scale-95 transition-all uppercase tracking-widest ${
               // Check style (green/neutral) when no active bet in 4-card phases or DESCARTE
               ((is4CardBetting && !hasActiveBet) || phase === 'DESCARTE')
                 ? 'bg-gradient-to-b from-[#6b7280] to-[#4b5563] text-white border-b-[#374151]'
@@ -333,7 +354,7 @@ export function ActionControls({
                 : 'bg-gradient-to-b from-[#f87171] to-[#dc2626] text-white border-b-[#7f1d1d]'
             }`}
           >
-            Paso
+            {isLateral ? (hasActiveBet ? 'Pasar sin botarse' : 'Mostrar') : 'Paso'}
           </button>
         )}
       </m.div>

@@ -35,7 +35,7 @@ jest.mock('../ChipSelector', () => ({
 }))
 jest.mock('../GameAnnouncer', () => ({ GameAnnouncer: ({ customMessage }: { customMessage?: string | null }) => <div data-testid="game-announcer">{customMessage ?? 'announcer'}</div> }))
 jest.mock('../Card', () => ({ Card: ({ value, suit, isHidden, className }: any) => <div data-testid="card" data-hidden={String(Boolean(isHidden))} className={className}>{value ? `${value}-${suit}` : 'back'}</div> }))
-jest.mock('../ShowdownCinematic', () => ({ ShowdownCinematic: ({ onDismiss, pot, piquePot }: any) => <div data-testid="showdown">showdown:{pot}:{piquePot}<button type="button" onClick={onDismiss}>Dismiss showdown</button></div> }))
+jest.mock('../ShowdownCinematic', () => ({ ShowdownCinematic: ({ onDismiss, pot, piquePot, results }: any) => <div data-testid="showdown">showdown:{pot}:{piquePot}<button type="button" onClick={onDismiss}>Dismiss showdown</button>{results && <output data-testid="showdown-awards">{JSON.stringify(results.awards)}</output>}</div> }))
 jest.mock('../PiqueRevealOverlay', () => ({ PiqueRevealOverlay: () => <div data-testid="pique-overlay" /> }))
 jest.mock('../AnimationLayer', () => ({ AnimationLayer: () => <div data-testid="animation-layer" /> }))
 jest.mock('../ShuffleAnimation', () => ({ ShuffleAnimation: () => <div data-testid="shuffle-animation" /> }))
@@ -71,6 +71,30 @@ const players = [
 ]
 
 describe('Board misc guards and banners', () => {
+  it('una apuesta del render anterior no se etiqueta con la decisión nueva del room', () => {
+    const room = createRoom()
+    room.state.phase = 'GUERRA_LATERAL'
+    room.state.lateralDecision = 'turno-visto'
+    render(<Board room={room} phase="GUERRA_LATERAL" pot={700_000} piquePot={0}
+      players={[{ ...players[0], chips: 1_000_000 }, players[1]]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar chip' }))
+    room.state.lateralDecision = 'turno-siguiente'
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar apuesta' }))
+    expect(room.send).toHaveBeenCalledWith('action', { action: 'voy', amount: 500_000, lateralDecision: 'turno-visto' })
+  })
+
+  it('entrega al showdown los dos premios confirmados, sin deducirlos de la mano más alta', () => {
+    const room = createRoom()
+    room.state.phase = 'SHOWDOWN'
+    const awards = [
+      { winnerId: 'player-1', potIndex: 0, potAmount: 300_000, payout: 285_000, rake: 15_000 },
+      { winnerId: 'player-2', potIndex: 1, potAmount: 400_000, payout: 380_000, rake: 20_000 },
+    ]
+    room.state.lateralAwards = awards
+    render(<Board room={room} phase="SHOWDOWN" pot={700_000} piquePot={0} players={players} />)
+    expect(JSON.parse(screen.getByTestId('showdown-awards').textContent ?? '')).toEqual(awards)
+  })
+
   it('retorna null cuando room es null', () => {
     const { container } = render(<Board room={null} phase="PIQUE" pot={0} piquePot={0} players={players} />)
     expect(container.firstChild).toBeNull()

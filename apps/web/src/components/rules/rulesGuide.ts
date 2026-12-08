@@ -60,8 +60,8 @@ export const HAND_TIMELINE: readonly TimelineStep[] = [
   {
     id: 'paso-llevo',
     title: '¿Llevas juego?',
-    text: 'Si pasas frente a una apuesta teniendo Segunda, Chivo o Primera, puedes decir Llevo Juego: sales del pozo principal pero sigues peleando el pique. Si todos pasan y alguien tiene juego, hay 30 segundos para decidir.',
-    actions: ['Llevo Juego', 'No Llevo'],
+    text: 'Si pasas frente a una apuesta, «Llevo Juego» te deja disputar el pique. Si no cantas, incluso por silencio, con Chivo sigues sin mostrar tus cartas y solo por tu aporte previo; con Segunda o Primera te botas. Si todos pasan y alguien tiene juego, hay 30 segundos para decidir: Igualar apuesta solo al principal y «Llevo Juego» reclama el pique por el valor de la mano.',
+    actions: ['Llevo Juego', 'No cantar', 'Pasar', 'Igualar al principal'],
     refs: ['llevo-juego', 'validacion'],
   },
   {
@@ -73,7 +73,7 @@ export const HAND_TIMELINE: readonly TimelineStep[] = [
   {
     id: 'paso-fondo',
     title: 'Carta del fondo',
-    text: 'Se muestra una carta del fondo durante unos segundos. Es solo informativa: no cambia puntos, apuestas ni ganador.',
+    text: 'Si queda alguna carta en el mazo, se muestra la del fondo. Es solo informativa: no cambia puntos, apuestas ni ganador.',
     refs: ['carta-fondo'],
   },
   {
@@ -86,7 +86,7 @@ export const HAND_TIMELINE: readonly TimelineStep[] = [
   {
     id: 'paso-declarar',
     title: 'Se declara el juego',
-    text: 'Si nadie tiene juego, gana quien tenga más puntos. Si lo tiene uno, gana y muestra sus cartas. Si son varios, apuestan entre ellos en la Guerra de Juego.',
+    text: 'Si nadie tiene juego, se compara por puntos. Si solo uno tiene juego, muestra y gana lo que cubrió; si fue de resto, pulsa «Llevo juego» sin reloj. Si varios tienen juego, sigue la Guerra de Juego.',
     refs: ['declaracion', 'guerra-juego'],
   },
   {

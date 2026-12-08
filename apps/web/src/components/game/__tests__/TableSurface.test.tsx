@@ -52,6 +52,14 @@ describe('bottomCardSrc', () => {
 })
 
 describe('TablePots', () => {
+  it('separa el principal reservado del lateral y no lo rotula como pique', () => {
+    render(<TablePots pot={300_000} piquePot={0} lateralPot={400_000} />)
+    expect(screen.getByTestId('pot-main')).toHaveTextContent('3.000')
+    expect(screen.getByTestId('pot-lateral')).toHaveTextContent('Pozo lateral')
+    expect(screen.getByTestId('pot-lateral')).toHaveTextContent('4.000')
+    expect(screen.queryByTestId('pot-pique')).not.toBeInTheDocument()
+  })
+
   it('muestra ambos pozos con los testid del tablero por defecto', () => {
     render(<TablePots pot={500_000} piquePot={100_000} />)
     const main = screen.getByTestId('pot-main')

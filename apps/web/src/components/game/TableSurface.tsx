@@ -96,6 +96,7 @@ export function bottomCardSrc(card: string | null | undefined): string | null {
 }
 
 interface TablePotsProps {
+  readonly lateralPot?: number
   readonly pot: number
   readonly piquePot: number
   readonly bottomCard?: string | null
@@ -108,7 +109,8 @@ interface TablePotsProps {
 }
 
 /** Displays de Apuesta Principal y Apuesta Pique con el mazo y la carta del fondo en el centro. */
-export function TablePots({ pot, piquePot, bottomCard, className = 'mb-12 lg:mb-20', testIdPrefix = '', compact = false }: TablePotsProps) {
+export function TablePots({ pot, piquePot, lateralPot, bottomCard, className = 'mb-12 lg:mb-20', testIdPrefix = '', compact = false }: TablePotsProps) {
+  const secondPot = lateralPot ?? piquePot
   const bottomSrc = bottomCardSrc(bottomCard)
   const [bottomValue, bottomSuit] = bottomCard?.split('-') ?? []
   const bottomLabel = bottomValue && bottomSuit
@@ -130,13 +132,13 @@ export function TablePots({ pot, piquePot, bottomCard, className = 'mb-12 lg:mb-
           </div>
           <div data-testid="deck-pedestal" aria-hidden="true" className={`relative h-[58px] w-16 shrink-0 pointer-events-none md:h-[94px] ${compact ? 'md:w-16' : 'md:w-[168px]'}`} />
           <div
-            data-testid={`${testIdPrefix}pot-pique`}
-            className={`relative flex h-[58px] w-[112px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-[14px] border border-[#8b6b2e] bg-[#160b08]/95 px-1.5 text-center shadow-[0_10px_20px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(240,170,105,0.28),inset_0_-5px_12px_rgba(0,0,0,0.65)] backdrop-blur-md transition-opacity md:h-[76px] ${compact ? 'md:w-[112px]' : 'md:w-[154px]'} md:rounded-[18px] md:px-2 ${piquePot > 0 ? 'opacity-100' : 'opacity-55'}`}
+            data-testid={`${testIdPrefix}pot-${lateralPot === undefined ? 'pique' : 'lateral'}`}
+            className={`relative flex h-[58px] w-[112px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-[14px] border border-[#8b6b2e] bg-[#160b08]/95 px-1.5 text-center shadow-[0_10px_20px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(240,170,105,0.28),inset_0_-5px_12px_rgba(0,0,0,0.65)] backdrop-blur-md transition-opacity md:h-[76px] ${compact ? 'md:w-[112px]' : 'md:w-[154px]'} md:rounded-[18px] md:px-2 ${secondPot > 0 ? 'opacity-100' : 'opacity-55'}`}
           >
             <div className="pointer-events-none absolute inset-[3px] rounded-[11px] border border-[#d4af37]/20 md:rounded-[15px]" />
-            <span className="relative z-10 text-[11px] font-bold uppercase leading-tight tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs md:tracking-[0.1em]">Apuesta Pique</span>
-            <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${compact ? compactPotValueSizeClass(piquePot) : getPotValueSizeClass(piquePot)}`}>
-              {formatCurrency(piquePot)}
+            <span className="relative z-10 text-[11px] font-bold uppercase leading-tight tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs md:tracking-[0.1em]">{lateralPot === undefined ? 'Apuesta Pique' : 'Pozo lateral'}</span>
+            <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${compact ? compactPotValueSizeClass(secondPot) : getPotValueSizeClass(secondPot)}`}>
+              {formatCurrency(secondPot)}
             </span>
           </div>
         </div>

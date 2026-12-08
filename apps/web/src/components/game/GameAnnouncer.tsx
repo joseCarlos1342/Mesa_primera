@@ -37,6 +37,7 @@ export function GameAnnouncer({ phase, customMessage }: GameAnnouncerProps) {
       'CANTICOS': '¡Cánticos!',
       'DECLARAR_JUEGO': '¿Tienes Juego?',
       'GUERRA_JUEGO': '¡Guerra de Juegos!',
+      'GUERRA_LATERAL': 'Pozo lateral',
       'SHOWDOWN': '¡Cartas sobre la mesa!',
       'PAYOUT': 'Repartiendo el Pozo',
     };

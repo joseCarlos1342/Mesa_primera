@@ -87,14 +87,30 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'llevo-juego',
     title: '11. Llevo Juego',
     summary: 'Paso con una combinación válida',
-    paragraphs: ['Cuando un jugador enfrenta una apuesta y tiene Segunda, Chivo o Primera, el servidor abre la decisión Llevo Juego / No Llevo. La mano real se vuelve a evaluar en el servidor; el cliente no puede inventar una combinación.', 'Llevo Juego retira al jugador del pozo principal y conserva su derecho a competir por el pique. No Llevo confirma el retiro y devuelve sus cartas al mazo cuando corresponde.'],
+    paragraphs: [
+      'En la apuesta de cuatro cartas, si un jugador pasa ante una apuesta que no ha igualado y tiene Segunda, Chivo o Primera, recibe una decisión privada: «Llevo Juego» o «No cantar». El servidor verifica la combinación real.',
+      'Si no responde antes de que venza el tiempo, equivale a no cantar.',
+    ],
+    bullets: [
+      'Llevo Juego: el jugador canta su combinación, sale del pozo principal y disputa el pique.',
+      'No cantar con Chivo: conserva sus cartas sin mostrarlas y solo puede disputar lo que cubre su aporte previo.',
+      'No cantar con Segunda o Primera: se bota y devuelve sus cartas al mazo.',
+    ],
   },
   {
     id: 'validacion',
     title: '12. Validación de juego',
-    summary: 'Decisión simultánea después de todos los checks',
-    paragraphs: ['Si todos pasan en la apuesta de cuatro cartas y existe al menos una combinación válida, el servidor abre una ventana simultánea de 30 segundos. Cada jugador activo recibe sus propias opciones sin revelar públicamente quién tiene juego.'],
-    bullets: ['Pasar: no reclamar juego ni aportar al pique.', 'Igualar: aportar como mínimo el pique configurado.', 'Llevo Juego: reclamar una combinación válida y disputar el pique.', 'Al vencer el tiempo, la respuesta pendiente se considera Pasar.'],
+    summary: 'Decisión simultánea si nadie apuesta con cuatro cartas',
+    paragraphs: [
+      'Si todos pasan en la apuesta de cuatro cartas y existe al menos una combinación válida, el servidor abre una ventana simultánea de 30 segundos. Cada jugador activo recibe sus propias opciones sin revelar públicamente quién tiene juego.',
+      'Los reclamos explícitos del pique se comparan por el valor de la mano: Segunda > Chivo > Primera, con los desempates del §19. El orden de respuesta nunca decide quién gana el pique.',
+    ],
+    bullets: [
+      'Pasar: no apostar al pozo principal ni reclamar el pique.',
+      'Igualar: apostar solo al pozo principal, por un monto igual al pique mínimo de la mesa, sin reclamar el pique.',
+      'Llevo Juego: reclamar el pique con una combinación válida.',
+      'Al vencer el tiempo, la respuesta pendiente se considera Pasar.',
+    ],
   },
   {
     id: 'descarte',
@@ -106,7 +122,7 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'carta-fondo',
     title: '14. Carta del fondo',
     summary: 'Revelación informativa',
-    paragraphs: ['Después de la reposición se revela una carta del fondo durante unos segundos. Esta carta es únicamente informativa y ceremonial: no cambia el puntaje, las apuestas, la jerarquía ni el ganador.'],
+    paragraphs: ['Después de la reposición se revela la carta del fondo si queda alguna en el mazo. Si el mazo está vacío, la mano pasa a Guerra sin revelar una carta. Esta carta es únicamente informativa y ceremonial: no cambia el puntaje, las apuestas, la jerarquía ni el ganador.'],
   },
   {
     id: 'guerra',
@@ -124,8 +140,11 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'declaracion',
     title: '17. Declaración de juego',
     summary: 'Confirmación antes del showdown',
-    paragraphs: ['Cuando no hubo apuesta en Cánticos, el servidor solicita declarar juego. La declaración visual es una confirmación de una evaluación que ya hizo el servidor; nunca puede convertir una mano sin combinación en una mano válida.'],
-    bullets: ['Cero jugadores con juego: se compara por Puntos en el showdown.', 'Un jugador con juego: gana la disputa y debe mostrar sus cartas.', 'Dos o más jugadores con juego: pasan a Guerra de Juego.'],
+    paragraphs: [
+      'Cuando no hubo apuesta en Cánticos, el servidor solicita declarar juego. La declaración nunca convierte una mano sin combinación en una mano válida.',
+      'Con las cuatro cartas definitivas, si vas de resto y tienes juego, en tu turno solo se ofrece «Llevo juego», sin reloj. Tú lo pulsas para cantar y mostrar en un solo paso. La mesa no canta por ti.',
+    ],
+    bullets: ['Cero jugadores con juego: se compara por Puntos en el showdown.', 'Un jugador con juego: gana los pozos que cubrió y debe mostrar sus cartas.', 'Dos o más jugadores con juego: pasan a Guerra de Juego.'],
   },
   {
     id: 'guerra-juego',
@@ -150,8 +169,11 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'all-in',
     title: '21. Resto y pozos secundarios',
     summary: 'Cuando no todos pueden apostar lo mismo',
-    paragraphs: ['Un jugador puede ir de resto con sus fichas disponibles aunque no alcance la apuesta de otro. El pozo se divide en niveles según la contribución total de cada jugador; cada nivel solo puede ganarlo quien contribuyó a él.'],
-    bullets: ['El servidor calcula los pozos secundarios, no el cliente.', 'Un jugador all-in continúa elegible para los pozos que cubrió.', 'Las apuestas no igualadas se devuelven antes del cálculo final.'],
+    paragraphs: [
+      'Un jugador puede ir de resto con sus fichas disponibles aunque no alcance la apuesta de otro. El pozo se divide en niveles según la contribución total de cada jugador; cada nivel solo puede ganarlo quien contribuyó a él.',
+      'Si el único jugador con juego fue de resto y solo cubre el principal, gana ese pozo. Si queda un pozo lateral entre dos rivales, ellos pueden mostrar o apostar de nuevo por ese lateral.',
+    ],
+    bullets: ['El servidor calcula los pozos secundarios, no el cliente.', 'Un jugador all-in continúa elegible para los pozos que cubrió.', 'Si la Mano del lateral pidió mostrar y su rival apuesta, vuelve a decidir. Si iguala, sigue la ronda. Si pasa, se devuelve la apuesta no igualada, la Mano conserva su derecho a lo ya cubierto y ambos muestran por puntos.'],
   },
   {
     id: 'economia',
@@ -164,8 +186,8 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'rake',
     title: '23. Reglas económicas',
     summary: 'Rake y moneda del juego',
-    paragraphs: ['La mesa aplica un rake del 5% sobre cada pozo adjudicado. El rake se calcula una sola vez sobre el importe bruto del pozo, antes de repartir el neto entre los ganadores.', 'Los premios se expresan en COP y se registran en el ledger. El saldo visible de fichas debe coincidir con el saldo persistido una vez confirmada la liquidación.'],
-    bullets: ['En un empate, primero se descuenta el 5% del pozo completo y después se divide el neto.', 'El redondeo del rake se hace al bloque mínimo definido por el sistema.', 'La plataforma no promete disponibilidad de retiros fuera de sus procesos de revisión y aprobación.'],
+    paragraphs: ['La mesa aplica un rake del 5% sobre lo ganado en cada pozo: el importe del pozo menos lo que sus ganadores aportaron a él. La apuesta propia se recupera sin comisión. El rake se calcula una sola vez por pozo, antes de repartir el neto entre los ganadores.', 'Los premios se expresan en COP y se registran en el ledger. El saldo visible de fichas debe coincidir con el saldo persistido una vez confirmada la liquidación.'],
+    bullets: ['En un empate, se descuenta una sola vez el 5% de lo ganado por el conjunto de ganadores y después se divide el neto.', 'El redondeo del rake se hace al bloque mínimo definido por el sistema (hacia arriba al peso).', 'El centavo sobrante del reparto va a los primeros asientos elegibles. Si el neto de un ganador no alcanza un centavo, la mano se envía a revisión en lugar de pagar una parte.', 'La plataforma no promete disponibilidad de retiros fuera de sus procesos de revisión y aprobación.'],
   },
   {
     id: 'tiempos',

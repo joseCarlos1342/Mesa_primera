@@ -9,7 +9,7 @@ import { ActionControls } from './ActionControls'
 import { ChipSelector } from './ChipSelector'
 import { GameAnnouncer } from './GameAnnouncer'
 import { Card } from './Card'
-import { ShowdownCinematic } from './ShowdownCinematic'
+import { ShowdownCinematic, type ShowdownResults } from './ShowdownCinematic'
 import { PiqueRevealOverlay } from './PiqueRevealOverlay'
 import { useState, useEffect, useRef } from 'react'
 import { AnimationLayer } from './AnimationLayer'
@@ -79,6 +79,11 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
   const getPlayerIndex = (id: string) => players.findIndex(p => p.id === id);
 
   const totalBet = Object.entries(chipCounts).reduce((sum, [denom, count]) => sum + Number(denom) * count, 0);
+  const lateralDecision: string | undefined = room?.state.lateralDecision;
+  const lateralAwards = Array.from<ShowdownResults['awards'][number]>(room?.state.lateralAwards ?? []);
+  const showdownResults: ShowdownResults | undefined = lateralAwards.length
+    ? { kind: 'main', winnerIds: [...new Set(lateralAwards.map(award => award.winnerId))], awards: lateralAwards }
+    : undefined;
 
   // Hide dealer badge during preliminary phases before the sorteo is confirmed
   const hideMano = ['LOBBY', 'STARTING', 'BARAJANDO', 'SORTEO_MANO'].includes(phase);
@@ -527,7 +532,12 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
         })}
       </div>
       {/* TABLE CENTER - pozos con el mazo incrustado en el divisor */}
-      <TablePots pot={pot} piquePot={piquePot} bottomCard={room.state.bottomCard} />
+      <TablePots
+        pot={room.state.reservedMainPot || pot}
+        lateralPot={room.state.reservedMainPot > 0 ? Math.max(0, pot - room.state.reservedMainPot) : undefined}
+        piquePot={piquePot}
+        bottomCard={room.state.bottomCard}
+      />
       {/* UNIFIED PLAYER DASHBOARD - Split Left / Center / Right */}
       <div data-testid="player-dashboard" className="fixed bottom-0 left-0 z-50 w-full pointer-events-none pb-[env(safe-area-inset-bottom,0px)]">
         
@@ -552,7 +562,8 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
               <div className="flex flex-col items-start shrink-0 pointer-events-auto z-[51]">
                 {/* CHIPS: Stacked above the HUD during betting phases */}
                 <AnimatePresence>
-                  {isMyTurn && (phase === 'PIQUE' || phase === 'APUESTA_4_CARTAS' || phase === 'GUERRA' || phase === 'CANTICOS' || phase === 'GUERRA_JUEGO') && (
+                  {isMyTurn && (phase === 'PIQUE' || phase === 'APUESTA_4_CARTAS' || phase === 'GUERRA' || phase === 'CANTICOS'
+                    || phase === 'GUERRA_JUEGO' || phase === 'GUERRA_LATERAL') && (
                     <m.div 
                       className="mb-2"
                       initial={{ scale: 0.9, opacity: 0, y: 10 }}
@@ -679,7 +690,8 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                   onClearSelection={() => setSelectedCards([])}
                   totalBet={totalBet}
                   onBetConfirm={() => {
-                    room.send('action', { action: 'voy', amount: totalBet });
+                    room.send('action', { action: 'voy', amount: totalBet,
+                      ...(phase === 'GUERRA_LATERAL' && { lateralDecision }) });
                     setChipCounts({});
                   }}
                   onBetClear={() => setChipCounts({})}
@@ -688,6 +700,7 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                   myRoundBet={me?.roundBet ?? 0}
                   myChips={me?.chips ?? 0}
                   isAllIn={me?.isAllIn ?? false}
+                  lateralDecision={lateralDecision}
                   passedWithJuego={me?.passedWithJuego ?? false}
                   validJuegoOption={validJuegoOption}
                   piqueReopenActive={piqueReopenActive}
@@ -733,6 +746,7 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
               pot={phase === 'SHOWDOWN' ? pot : 0}
               piquePot={piquePot}
               dealerId={manoId}
+              results={showdownResults}
               onDismiss={() => room.send('dismiss-showdown')}
             />
           </m.div>
