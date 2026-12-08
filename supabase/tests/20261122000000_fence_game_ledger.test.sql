@@ -121,6 +121,234 @@ BEGIN
   PERFORM extensions.dblink_disconnect('writer'); PERFORM extensions.dblink_disconnect('opener');
 END $$;
 
+-- Cuatro cartas: una devolución en vuelo y su reintento con la misma
+-- referencia no pueden devolver dos veces el exceso.
+DO $$ DECLARE
+  conn text:=format('host=%s port=%s dbname=%s',current_setting('unix_socket_directories'),current_setting('port'),current_database());
+  u uuid; g uuid:=gen_random_uuid(); refund_ref text:='uncalled-'||g; q text;
+  j jsonb; receipt jsonb; a int; b int; stop_at timestamptz; balance_before bigint;
+BEGIN
+  SELECT i.u INTO STRICT u FROM fence_test.ids i;
+  SELECT balance_cents INTO STRICT balance_before FROM public.wallets WHERE user_id=u;
+  PERFORM extensions.dblink_connect('refund_a',conn);
+  PERFORM extensions.dblink_connect('refund_b',conn);
+  PERFORM extensions.dblink_exec('refund_a',format('INSERT INTO public.games(id,table_id,status) SELECT %L,t,''in_progress'' FROM fence_test.ids',g));
+  PERFORM extensions.dblink_exec('refund_a','SET ROLE service_role');
+  PERFORM extensions.dblink_exec('refund_b','SET ROLE service_role');
+  SELECT x INTO j FROM extensions.dblink('refund_a',format(
+    'SELECT public.process_ledger_entry(%L,900,''bet'',''debit'',%L,NULL,''Apuesta en mesa (APUESTA_4_CARTAS)'',''apuesta-cuatro'')',u,g)) t(x jsonb);
+  IF j->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Apuesta del fixture rechazada'; END IF;
+  SELECT p INTO a FROM extensions.dblink('refund_a','SELECT pg_backend_pid()') t(p int);
+  SELECT p INTO b FROM extensions.dblink('refund_b','SELECT pg_backend_pid()') t(p int);
+  PERFORM extensions.dblink_exec('refund_a','BEGIN');
+  q:=format('SELECT public.process_ledger_entry(%L,400,''refund'',''credit'',%L,NULL,''Apuesta no igualada'',%L)',u,g,refund_ref);
+  SELECT x INTO receipt FROM extensions.dblink('refund_a',q) t(x jsonb);
+  IF receipt->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Devolución del fixture rechazada'; END IF;
+  PERFORM extensions.dblink_send_query('refund_b',q);
+  stop_at:=clock_timestamp()+interval '3 seconds';
+  WHILE NOT a=ANY(pg_blocking_pids(b)) LOOP
+    IF extensions.dblink_is_busy('refund_b')=0 OR clock_timestamp()>stop_at THEN RAISE EXCEPTION 'El segundo reembolso no esperó al primero'; END IF;
+    PERFORM pg_sleep(.005);
+  END LOOP;
+  PERFORM extensions.dblink_exec('refund_a','COMMIT');
+  SELECT x INTO j FROM extensions.dblink_get_result('refund_b') t(x jsonb);
+  IF j->>'idempotent' IS DISTINCT FROM 'true'
+    OR j->>'ledger_id' IS DISTINCT FROM receipt->>'ledger_id'
+    OR (SELECT count(*) FROM public.ledger WHERE game_id=g AND type='refund') <> 1
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=u) <> balance_before - 500
+    THEN RAISE EXCEPTION 'Recibo de reembolso duplicado o saldo incorrecto: %',j; END IF;
+  PERFORM extensions.dblink_disconnect('refund_b');
+  PERFORM extensions.dblink_disconnect('refund_a');
+END $$;
+
+-- Guerra y Cánticos devuelven con un asiento inverso. Guerra de Juego
+-- conserva el aporte efectivamente cubierto.
+DO $$ DECLARE i fence_test.ids%ROWTYPE; phase text; g uuid; op text;
+  debit jsonb; credit jsonb; retry jsonb; previous bigint; refund int;
+BEGIN
+  SELECT * INTO STRICT i FROM fence_test.ids;
+  FOREACH phase IN ARRAY ARRAY['GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'] LOOP
+    SELECT balance_cents INTO STRICT previous FROM public.wallets WHERE user_id=i.u;
+    g:=gen_random_uuid();
+    INSERT INTO public.games(id,table_id,status) VALUES(g,i.t,'in_progress');
+    op:='bet-'||g||'-'||phase;
+    debit:=public.process_ledger_entry(i.u,900,'bet','debit',g,NULL,'Apuesta en mesa ('||phase||')',
+      op,NULL,NULL,jsonb_build_object('phase',phase));
+    retry:=public.process_ledger_entry(i.u,900,'bet','debit',g,NULL,'Apuesta en mesa ('||phase||')',
+      op,NULL,NULL,jsonb_build_object('phase',phase));
+    IF debit->>'success' IS DISTINCT FROM 'true' OR debit->>'ledger_id' IS NULL
+      OR (debit->>'balance_after')::bigint IS DISTINCT FROM previous-900
+      OR (debit->>'balance_before')::bigint IS DISTINCT FROM previous
+      OR retry->>'idempotent' IS DISTINCT FROM 'true'
+      OR retry->>'ledger_id' IS DISTINCT FROM debit->>'ledger_id'
+      THEN RAISE EXCEPTION 'Débito sin recibo estable en %: % / %',phase,debit,retry; END IF;
+    retry:=public.process_ledger_entry(i.u,901,'bet','debit',g,NULL,'Apuesta en mesa ('||phase||')',
+      op,NULL,NULL,jsonb_build_object('phase',phase));
+    IF retry->>'error' IS DISTINCT FROM 'La referencia ya pertenece a otra operación'
+      THEN RAISE EXCEPTION 'Referencia reutilizada con otro importe en %: %',phase,retry; END IF;
+    refund:=CASE WHEN phase='GUERRA_JUEGO' THEN 0 ELSE 900 END;
+    IF refund>0 THEN
+      op:='uncalled-'||g||'-'||phase;
+      credit:=public.process_ledger_entry(i.u,refund,'refund','credit',g,NULL,'Apuesta no igualada',op);
+      retry:=public.process_ledger_entry(i.u,refund,'refund','credit',g,NULL,'Apuesta no igualada',op);
+      IF credit->>'success' IS DISTINCT FROM 'true' OR retry->>'idempotent' IS DISTINCT FROM 'true'
+        OR credit->>'ledger_id' IS DISTINCT FROM retry->>'ledger_id'
+        THEN RAISE EXCEPTION 'Reverso sin recibo estable en %: % / %',phase,credit,retry; END IF;
+    END IF;
+    IF (SELECT count(*) FROM public.ledger WHERE game_id=g) <> (CASE WHEN refund>0 THEN 2 ELSE 1 END)
+      OR (SELECT balance_cents FROM public.wallets WHERE user_id=i.u) IS DISTINCT FROM previous-900+refund
+      THEN RAISE EXCEPTION 'No concilia ledger/wallet de %',phase; END IF;
+  END LOOP;
+END $$;
+
+-- H2: principal de 300.000, lateral de 400.000 y reverso de la subida
+-- no igualada. Repetir la liquidación no duplica ni el premio ni el rake.
+DO $$ DECLARE
+  u uuid; users uuid[] := ARRAY[gen_random_uuid(),gen_random_uuid(),gen_random_uuid()];
+  aportes int[] := ARRAY[100000,300000,300000]; g uuid:=gen_random_uuid(); i int;
+  ref text; first_receipt jsonb; retry jsonb; snapshot jsonb; absent jsonb;
+BEGIN
+  INSERT INTO public.games(id,table_id,status) VALUES(g,(SELECT t FROM fence_test.ids),'in_progress');
+  FOR i IN 1..3 LOOP
+    u:=users[i];
+    INSERT INTO auth.users(id,email) VALUES(u,'h2-'||i||'@test.invalid');
+    INSERT INTO public.profiles(id,username) VALUES(u,'fence_h2_'||i);
+    IF public.process_ledger_entry(u,aportes[i]+CASE WHEN i=1 THEN 0 ELSE 700000 END,'deposit','credit')->>'success' IS DISTINCT FROM 'true'
+      OR public.process_ledger_entry(u,aportes[i],'bet','debit',g,NULL,'Aporte H2','base-h2-'||g||'-'||i)->>'success' IS DISTINCT FROM 'true'
+      THEN RAISE EXCEPTION 'No se pudo sembrar H2 %',i; END IF;
+  END LOOP;
+  IF public.process_ledger_entry(users[3],100000,'bet','debit',g,NULL,'Subida lateral','extra-h2-'||g)->>'success' IS DISTINCT FROM 'true'
+    THEN RAISE EXCEPTION 'Subida rechazada en H2'; END IF;
+  ref:='uncalled-'||g||'-GUERRA_LATERAL';
+  first_receipt:=public.process_ledger_entry(users[3],100000,'refund','credit',g,NULL,'Apuesta no igualada',ref);
+  retry:=public.process_ledger_entry(users[3],100000,'refund','credit',g,NULL,'Apuesta no igualada',ref);
+  IF first_receipt->>'success' IS DISTINCT FROM 'true' OR retry->>'idempotent' IS DISTINCT FROM 'true'
+    OR first_receipt->>'ledger_id' IS DISTINCT FROM retry->>'ledger_id'
+    THEN RAISE EXCEPTION 'Reverso duplicado o no confirmado en H2'; END IF;
+  -- ID-22: el diagnóstico identifica el neto de una cuenta fuera del roster,
+  -- pero no certifica una liquidación ni escribe asientos.
+  absent:=public.verify_game_recovery_financials(g,jsonb_build_object('pot_cents',700000,'players',jsonb_build_array(
+    jsonb_build_object('user_id',users[1],'chips',0,'contributed_cents',100000),
+    jsonb_build_object('user_id',users[2],'chips',700000,'contributed_cents',300000))));
+  IF absent->>'verified' IS DISTINCT FROM 'false'
+    OR NOT COALESCE(absent->'mismatches' @> jsonb_build_array(jsonb_build_object(
+      'user_id',users[3],'reason','unlisted_contribution','ledger',300000)),false)
+    OR (SELECT count(*) FROM public.ledger WHERE game_id=g) <> 5
+    THEN RAISE EXCEPTION 'Diagnóstico incorrecto del aporte sin asiento: %',absent; END IF;
+  snapshot:=jsonb_build_object('gameState',jsonb_build_object('phase','GUERRA_LATERAL'),'declarationLateral',
+    jsonb_build_object('settlement',jsonb_build_array(
+      jsonb_build_object('userId',users[1],'operationId','h2-'||g||'-principal-'||users[1],'payout',290000,'rake',10000),
+      jsonb_build_object('userId',users[2],'operationId','h2-'||g||'-lateral-'||users[2],'payout',390000,'rake',10000))));
+  IF public.save_game_recovery_checkpoint(g,'h2-local',1,'h2-local',snapshot,users)->>'saved' IS DISTINCT FROM 'true'
+    THEN RAISE EXCEPTION 'No se guardó intención privada en H2'; END IF;
+  FOR i IN 1..2 LOOP
+    ref:=snapshot #>> ARRAY['declarationLateral','settlement',(i-1)::text,'operationId'];
+    first_receipt:=public.award_pot(users[i],CASE WHEN i=1 THEN 290000 ELSE 390000 END,
+      CASE WHEN i=1 THEN 10000 ELSE 10000 END,g,NULL,jsonb_build_object('operation_id',ref));
+    retry:=public.award_pot(users[i],CASE WHEN i=1 THEN 290000 ELSE 390000 END,
+      CASE WHEN i=1 THEN 10000 ELSE 10000 END,g,NULL,jsonb_build_object('operation_id',ref));
+    IF first_receipt->>'success' IS DISTINCT FROM 'true' OR retry->>'success' IS DISTINCT FROM 'true'
+      OR first_receipt#>>'{win_result,ledger_id}' IS NULL
+      OR first_receipt#>>'{rake_result,ledger_id}' IS NULL
+      OR (first_receipt#>>'{win_result,balance_after}')::bigint - (first_receipt#>>'{win_result,balance_before}')::bigint
+          IS DISTINCT FROM (CASE WHEN i=1 THEN 300000 ELSE 400000 END)
+      OR (first_receipt#>>'{rake_result,balance_before}')::bigint - (first_receipt#>>'{rake_result,balance_after}')::bigint
+          IS DISTINCT FROM 10000
+      OR first_receipt#>>'{win_result,ledger_id}' IS DISTINCT FROM retry#>>'{win_result,ledger_id}'
+      OR first_receipt#>>'{rake_result,ledger_id}' IS DISTINCT FROM retry#>>'{rake_result,ledger_id}'
+      THEN RAISE EXCEPTION 'Recibos no idempotentes de los dos pozos: % / %',first_receipt,retry; END IF;
+  END LOOP;
+  IF (SELECT count(*) FROM public.ledger WHERE game_id=g) <> 9
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=users[1]) IS DISTINCT FROM 290000
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=users[2]) IS DISTINCT FROM 1090000
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=users[3]) IS DISTINCT FROM 700000
+    OR (SELECT sum(amount_cents) FROM public.ledger WHERE game_id=g AND type='rake') IS DISTINCT FROM 20000
+    THEN RAISE EXCEPTION 'Los dos pozos no concilian en H2'; END IF;
+END $$;
+
+-- ID-23: 400.000 + 200.000 de pique integrado en el principal; un lateral
+-- de 300.000 empatado y otro de 200.000. Misma distribución que el oráculo del motor.
+DO $$ DECLARE
+  g uuid:=gen_random_uuid(); u uuid; i int;
+  users uuid[]:=ARRAY[gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()];
+  main int[]:=ARRAY[100000,200000,300000,300000];
+  pique int[]:=ARRAY[100000,100000,0,0];
+  net int[]:=ARRAY[580000,147500,342500,0];
+  rake int[]:=ARRAY[20000,2500,7500,0];
+  ref text; prize jsonb; retry jsonb; initial int;
+BEGIN
+  INSERT INTO public.games(id,table_id,status) VALUES(g,(SELECT t FROM fence_test.ids),'in_progress');
+  FOR i IN 1..4 LOOP
+    u:=users[i];
+    INSERT INTO auth.users(id,email) VALUES(u,'id23-'||i||'@test.invalid');
+    INSERT INTO public.profiles(id,username) VALUES(u,'fence_id23_'||i);
+    initial:=main[i]+pique[i]+CASE WHEN i>2 THEN 700000 ELSE 0 END;
+    IF public.process_ledger_entry(u,initial,'deposit','credit')->>'success' IS DISTINCT FROM 'true'
+      OR public.process_ledger_entry(u,main[i],'bet','debit',g,NULL,'Principal','id23-main-'||i||'-'||g)->>'success' IS DISTINCT FROM 'true'
+      THEN RAISE EXCEPTION 'No se pudo registrar el aporte % en ID-23',i; END IF;
+    IF pique[i]>0 AND public.process_ledger_entry(u,pique[i],'bet','debit',g,NULL,'Pique','id23-pique-'||i||'-'||g)->>'success' IS DISTINCT FROM 'true'
+      THEN RAISE EXCEPTION 'No se pudo registrar el pique % en ID-23',i; END IF;
+  END LOOP;
+  FOR i IN 1..4 LOOP
+    u:=users[i];
+    IF net[i]>0 THEN
+      ref:='showdown-'||g||'-'||u;
+      prize:=public.award_pot(u,net[i],rake[i],g,NULL,jsonb_build_object('operation_id',ref));
+      retry:=public.award_pot(u,net[i],rake[i],g,NULL,jsonb_build_object('operation_id',ref));
+      IF prize->>'success' IS DISTINCT FROM 'true' OR retry->>'success' IS DISTINCT FROM 'true'
+        OR prize#>>'{win_result,ledger_id}' IS DISTINCT FROM retry#>>'{win_result,ledger_id}'
+        OR prize#>>'{rake_result,ledger_id}' IS DISTINCT FROM retry#>>'{rake_result,ledger_id}'
+        THEN RAISE EXCEPTION 'Premio no idempotente en ID-23: % / %',prize,retry; END IF;
+    END IF;
+    IF (SELECT balance_cents FROM public.wallets WHERE user_id=u) IS DISTINCT FROM (net[i]+CASE WHEN i>2 THEN 700000 ELSE 0 END)
+      THEN RAISE EXCEPTION 'Saldo no conciliado en ID-23: %',i; END IF;
+  END LOOP;
+  IF (SELECT count(*) FROM public.ledger WHERE game_id=g) <> 12
+    OR (SELECT sum(amount_cents) FROM public.ledger WHERE game_id=g AND type='rake') IS DISTINCT FROM 30000
+    OR (SELECT sum(CASE direction WHEN 'credit' THEN amount_cents ELSE -amount_cents END)
+        FROM public.ledger WHERE game_id=g) IS DISTINCT FROM -30000
+    THEN RAISE EXCEPTION 'Bruto, premios y comisión no concilian en ID-23'; END IF;
+END $$;
+
+-- ID-24: el contrato no admite un premio cero/negativo ni el bruto fuera de INT;
+-- el menor neto positivo sí concilia y su reintento devuelve los mismos recibos.
+DO $$ DECLARE
+  g uuid:=gen_random_uuid(); u uuid:=gen_random_uuid();
+  v record; receipt jsonb; retry jsonb; ref text;
+BEGIN
+  INSERT INTO public.games(id,table_id,status) VALUES(g,(SELECT t FROM fence_test.ids),'in_progress');
+  INSERT INTO auth.users(id,email) VALUES(u,'id24-prize@test.invalid');
+  INSERT INTO public.profiles(id,username) VALUES(u,'fence_id24_prize');
+  IF public.process_ledger_entry(u,200000,'deposit','credit')->>'success' IS DISTINCT FROM 'true'
+    OR public.process_ledger_entry(u,200000,'bet','debit',g,NULL,'Fondo ID-24','bet-id24-'||g)->>'success' IS DISTINCT FROM 'true'
+    THEN RAISE EXCEPTION 'No se pudo registrar el aporte de ID-24'; END IF;
+  FOR v IN SELECT * FROM (VALUES (0,100),(-1,100),(1,-1),(0,0)) AS invalid(net,fee) LOOP
+    receipt:=public.award_pot(u,v.net,v.fee,g,NULL,jsonb_build_object('operation_id','invalid-id24-'||g));
+    IF NOT (receipt ? 'error') THEN RAISE EXCEPTION 'La RPC aceptó un premio inválido en ID-24: %',receipt; END IF;
+  END LOOP;
+  BEGIN
+    -- El neto por sí cabe en INT, pero el bruto (neto + comisión) no: debe fallar dentro de la RPC.
+    PERFORM public.award_pot(u,2_147_483_647::int,100,g,NULL,jsonb_build_object('operation_id','overflow-id24-'||g));
+    RAISE EXCEPTION 'Se aceptó un bruto mayor que INT en ID-24';
+  EXCEPTION WHEN numeric_value_out_of_range THEN NULL;
+  END;
+  IF (SELECT count(*) FROM public.ledger WHERE game_id=g) <> 1
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=u) IS DISTINCT FROM 0
+    THEN RAISE EXCEPTION 'Los premios inválidos de ID-24 alteraron el ledger o el saldo'; END IF;
+
+  ref:='minimal-net-id24-'||g;
+  receipt:=public.award_pot(u,1,100,g,NULL,jsonb_build_object('operation_id',ref));
+  retry:=public.award_pot(u,1,100,g,NULL,jsonb_build_object('operation_id',ref));
+  IF receipt->>'success' IS DISTINCT FROM 'true' OR retry->>'idempotent' IS DISTINCT FROM 'true'
+    OR receipt#>>'{win_result,ledger_id}' IS DISTINCT FROM retry#>>'{win_result,ledger_id}'
+    OR receipt#>>'{rake_result,ledger_id}' IS DISTINCT FROM retry#>>'{rake_result,ledger_id}'
+    OR (SELECT count(*) FROM public.ledger WHERE game_id=g) <> 3
+    OR (SELECT amount_cents FROM public.ledger WHERE game_id=g AND type='win') IS DISTINCT FROM 101
+    OR (SELECT amount_cents FROM public.ledger WHERE game_id=g AND type='rake') IS DISTINCT FROM 100
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=u) IS DISTINCT FROM 1
+    THEN RAISE EXCEPTION 'El premio mínimo no concilia o duplica la comisión en ID-24: % / %',receipt,retry; END IF;
+END $$;
+
 -- El overload histórico toca la misma wallet que process_ledger_entry.
 -- Si no toma primero el lock de usuario, una apuesta puede calcular un saldo
 -- anterior al premio y sobrescribirlo tras esperar a la fila de la wallet.

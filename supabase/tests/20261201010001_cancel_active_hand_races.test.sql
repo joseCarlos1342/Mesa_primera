@@ -45,7 +45,7 @@ END $$;
 
 -- Partidas confirmadas antes de las carreras: dblink no ve datos sin commit.
 CREATE TABLE race_test.games(n int PRIMARY KEY, g uuid NOT NULL);
-INSERT INTO race_test.games SELECT n, race_test.new_game() FROM generate_series(1, 4) n;
+INSERT INTO race_test.games SELECT n, race_test.new_game() FROM generate_series(1, 5) n;
 
 -- Espera a que `waiter` quede bloqueado por `holder`; falla si termina antes.
 CREATE FUNCTION race_test.wait_blocked(conn text, waiter int, holder int) RETURNS void LANGUAGE plpgsql AS $$
@@ -151,5 +151,38 @@ BEGIN
   IF r->>'success' = 'true' OR EXISTS (SELECT FROM public.ledger WHERE game_id = g AND type = 'win') THEN
     RAISE EXCEPTION 'Premio tardío pagado: %', r; END IF;
   PERFORM extensions.dblink_disconnect('cancel'); PERFORM extensions.dblink_disconnect('award');
+END $$;
+-- 5. El reintento del débito de PIQUE solo reconoce el asiento confirmado;
+--    incluso al cancelar luego la mano solo hay un aporte a devolver.
+DO $$ DECLARE
+  conn text := format('host=%s port=%s dbname=%s', current_setting('unix_socket_directories'), current_setting('port'), current_database());
+  i race_test.ids%ROWTYPE; g uuid; w int; p int; sql text; ref text;
+  original jsonb; retry jsonb; cancelled jsonb; balance_before bigint;
+BEGIN
+  SELECT * INTO STRICT i FROM race_test.ids; SELECT x.g INTO STRICT g FROM race_test.games x WHERE x.n = 5;
+  SELECT balance_cents INTO STRICT balance_before FROM public.wallets WHERE user_id=i.b;
+  ref := 'pique:' || g || ':1:bet';
+  sql := format('SELECT public.process_ledger_entry(%L,500000,''bet'',''debit'',%L,NULL,''Apuesta en mesa (PIQUE)'',%L,NULL,NULL,''{"phase":"PIQUE"}'')', i.b, g, ref);
+  PERFORM extensions.dblink_connect('writer', conn); PERFORM extensions.dblink_connect('retry', conn);
+  PERFORM extensions.dblink_exec('writer', 'SET ROLE service_role'); PERFORM extensions.dblink_exec('retry', 'SET ROLE service_role');
+  SELECT pid INTO w FROM extensions.dblink('writer', 'SELECT pg_backend_pid()') t(pid int);
+  SELECT pid INTO p FROM extensions.dblink('retry', 'SELECT pg_backend_pid()') t(pid int);
+  PERFORM extensions.dblink_exec('writer', 'BEGIN');
+  SELECT x INTO STRICT original FROM extensions.dblink('writer', sql) t(x jsonb);
+  PERFORM extensions.dblink_send_query('retry', sql);
+  PERFORM race_test.wait_blocked('retry', p, w);
+  PERFORM extensions.dblink_exec('writer', 'COMMIT');
+  SELECT x INTO STRICT retry FROM extensions.dblink_get_result('retry') t(x jsonb);
+  PERFORM * FROM extensions.dblink_get_result('retry') t(x jsonb);
+  IF original->>'success' IS DISTINCT FROM 'true' OR retry->>'idempotent' IS DISTINCT FROM 'true'
+    OR retry->>'ledger_id' IS DISTINCT FROM original->>'ledger_id'
+    OR (SELECT count(*) FROM public.ledger WHERE game_id=g AND user_id=i.b AND reference_id=ref) <> 1
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=i.b) IS DISTINCT FROM balance_before - 500000 THEN
+    RAISE EXCEPTION 'Débito repetido no conservó recibo/saldo: %, %', original, retry; END IF;
+  cancelled := public.cancel_active_hand(g, gen_random_uuid(), i.b, 'carrera de PIQUE');
+  IF cancelled->>'status' IS DISTINCT FROM 'cancelled'
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=i.b) IS DISTINCT FROM balance_before THEN
+    RAISE EXCEPTION 'La cancelación no devolvió exactamente un aporte: %', cancelled; END IF;
+  PERFORM extensions.dblink_disconnect('writer'); PERFORM extensions.dblink_disconnect('retry');
 END $$;
 \echo OK cancel_active_hand_races
