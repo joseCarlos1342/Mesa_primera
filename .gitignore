@@ -116,6 +116,7 @@ skills*.json
 /*plan.md
 
 # ── Internal documentation (business logic, sprints, deployment) ──
+/docs/qa/
 /plan_primera.md
 docs/game/plan_primera.md
 CHANGELOG.md
