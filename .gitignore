@@ -97,6 +97,7 @@ t\ --json\ number,title,headRefName,state\ --limit\ 10
 
 # ── Local debug & test scripts ──
 # Nota: los scripts oficiales de test deben vivir en packages/*/test/ o __tests__/
+apps/web/tutorial-videos/scripts/verify-accounts.mjs
 test-*.js
 test-*.ts
 test_*.js
