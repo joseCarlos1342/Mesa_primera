@@ -66,11 +66,53 @@ export function winnerStakeAtLevel(levels: readonly number[], index: number, win
 
 /** En estas fases aún no se puede desprender del roster un aporte confirmado. */
 export function mainDepartureRequiresReview(
-  state: { phase: string; pot: number }, player: { totalMainBet: number }, mainPendingInShowdown = false,
+  room: {
+    state: { phase: string; pot: number; piquePot: number; turnPlayerId?: string };
+    handAwardsPublished: boolean;
+    closingAwardsInFlight: boolean;
+    apuesta4DismissBlocked: boolean;
+    pendingShowdownData: { persisted?: boolean } | null;
+    openingBetInFlightUserId?: string;
+    forcedShowdownRevealWinnerId?: string;
+  },
+  player: { id?: string; supabaseUserId?: string; totalMainBet: number; isWaiting: boolean },
 ): boolean {
-  return state.pot > 0 && player.totalMainBet > 0
-    && (['APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'PIQUE_REVEAL', 'REVELAR_CARTA', 'SHOWDOWN_WAIT'].includes(state.phase)
-      || (state.phase === 'SHOWDOWN' && mainPendingInShowdown));
+  const { state, pendingShowdownData } = room;
+  const isActor = Boolean(player.id && player.id === state.turnPlayerId);
+  if (player.supabaseUserId && room.openingBetInFlightUserId === player.supabaseUserId) return true;
+  // Un pique separado en liquidación también necesita conservar su roster.
+  if (!player.isWaiting && state.piquePot > 0 && (room.closingAwardsInFlight || room.apuesta4DismissBlocked)) return true;
+  if (state.pot <= 0 || room.handAwardsPublished) return false;
+  // Aunque su totalMainBet sea cero, puede ser el titular del pique integrado.
+  if (state.phase === 'SHOWDOWN_WAIT' && isActor) return true;
+  if (state.phase === 'SHOWDOWN' && player.id && room.forcedShowdownRevealWinnerId === player.id) return true;
+  // Un participante puede financiar solo el pique integrado, sin totalMainBet.
+  if (state.phase === 'SHOWDOWN' && pendingShowdownData && !player.isWaiting) return true;
+  return player.totalMainBet > 0
+    && (room.apuesta4DismissBlocked
+      || ['APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'PIQUE_REVEAL', 'REVELAR_CARTA', 'SHOWDOWN_WAIT'].includes(state.phase)
+      || state.phase === 'SHOWDOWN');
+}
+
+/** Una retirada definitiva no puede borrar un aporte o decisión del pique aún separado. */
+export function separatePiqueDepartureRequiresReview(
+  room: {
+    state: { piquePot: number };
+    piqueContributions?: ReadonlyMap<string, number>;
+    pendingLlevoJuegoPlayerId?: string;
+    pendingPiqueWinnerId?: string;
+    pendingPiqueWinnerIds?: readonly string[];
+    pendingPiqueContestantIds?: readonly string[];
+  },
+  sessionId: string,
+): boolean {
+  return room.state.piquePot > 0 && (
+    (room.piqueContributions?.get(sessionId) ?? 0) > 0
+    || room.pendingLlevoJuegoPlayerId === sessionId
+    || room.pendingPiqueWinnerId === sessionId
+    || room.pendingPiqueWinnerIds?.includes(sessionId) === true
+    || room.pendingPiqueContestantIds?.includes(sessionId) === true
+  );
 }
 
 /**

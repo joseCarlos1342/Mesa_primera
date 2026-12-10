@@ -10,7 +10,7 @@ import { activeDealContains, discardDepartureRequiresReview, hasActiveDeal, lock
 import { hasWalletCursor, setWalletCursor, syncPlayerWallet } from './WalletSync';
 import { registerTableSeat } from './TableSeats';
 import { transferWaitingSeat } from './WaitingRoom';
-import { mainDepartureRequiresReview } from './PotManager';
+import { mainDepartureRequiresReview, separatePiqueDepartureRequiresReview } from './PotManager';
 
 /**
  * ConnectionManager — lift-and-shift de los métodos lifecycle `onJoin` y `onLeave`
@@ -435,8 +435,6 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
 
   if (!player) return;
 
-  const shouldTransferActiveMano = r.state.activeManoId === client.sessionId && r.state.phase !== "LOBBY";
-
   console.log(`[MesaRoom] Cliente desconectado: ${player.nickname} (${client.sessionId}). Code: ${code}, Consented: ${consented}, Phase: ${r.state.phase}, dealerId: ${r.state.dealerId}, activeManoId: ${r.state.activeManoId}`);
   player.connected = false;
   if (r.recoveryLocked) {
@@ -445,7 +443,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   }
   r.updateLobbyMetadata();
 
-  if (!consented && (r.state.phase === 'PIQUE' || r.state.phase === 'DESCARTE' || r.isLateDecisionPhase)
+  if (!consented && (r.state.phase === 'PIQUE' || r.state.phase === 'APUESTA_4_CARTAS' || r.state.phase === 'DESCARTE' || r.isLateDecisionPhase)
       && r.state.turnPlayerId === client.sessionId) {
     r.clearTurnTimer();
   }
@@ -467,7 +465,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     lockInterruptedDeal(r);
     return;
   }
-  if (consented && mainDepartureRequiresReview(r.state, player, !r.pendingShowdownData)) {
+  if (consented && (mainDepartureRequiresReview(r, player) || separatePiqueDepartureRequiresReview(r, player.id))) {
     r.removePlayer(client.sessionId); // Conserva aporte y Mano antes de un posible reset.
     await revokeVoiceParticipant(r, player);
     return;
@@ -481,14 +479,16 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   const reservations = pendingReconnections.get(r);
   const discardInGrace = r.state.phase === 'DESCARTE' && playerValues.some(p => !p.isWaiting && !p.isFolded
     && (p === player ? !consented : reservations?.get(p.id)?.cancelled === false));
+  const openingInGrace = r.state.phase === 'APUESTA_4_CARTAS' && playerValues.some(p => !p.isWaiting && !p.isFolded
+    && (p === player ? !consented : reservations?.get(p.id)?.cancelled === false));
   const waitingLobby = r.state.phase === "LOBBY" && playerValues.some(p => p.lobbyStatus && (!consented || p !== player));
   const forcedShowdown = r.state.phase === 'SHOWDOWN' && Boolean(r.forcedShowdownRevealWinnerId);
   if (!r.recoveryLocked && !r.pendingPiqueSettlement && !anyoneConnected && r.state.players.size > 0 && !waitingLobby
-      && !replacementPending && !discardInGrace && !hasActiveDeal(r) && !r.isLateDecisionPhase && !forcedShowdown && !r.hasDeclarationLateral
-      && !playerValues.some(p => mainDepartureRequiresReview(r.state, p, !r.pendingShowdownData))
-      && (consented || r.state.phase !== 'PIQUE')) {
+      && !replacementPending && !discardInGrace && !openingInGrace && !hasActiveDeal(r) && !r.isLateDecisionPhase && !forcedShowdown && !r.hasDeclarationLateral
+      && !playerValues.some(p => mainDepartureRequiresReview(r, p))
+      && (consented || (r.state.phase !== 'PIQUE' && r.state.phase !== 'APUESTA_4_CARTAS'))) {
     console.log(`[MesaRoom] Todos los jugadores se desconectaron. Reseteando sala a estado limpio.`);
-    r.resetRoomState();
+    await r.resetRoomState();
     if (r.financialReviewLocked) {
       if (consented) await revokeVoiceParticipant(r, player);
       return;
@@ -498,37 +498,6 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   if (!r.recoveryLocked) r.checkStartCountdown();
 
   if (consented) {
-    if (shouldTransferActiveMano && !r.isLateDecisionPhase) {
-      console.log(`[MesaRoom] activeManoId era ${player.nickname}, transfiriendo mano activa por salida definitiva...`);
-      r.transferMano();
-    }
-
-    // Solo en desconexión explícita (CloseCode.CONSENTED = 4000): transferir dealerId y remover jugador
-    if (r.state.dealerId === client.sessionId) {
-      const currentSeatIdx = r.seatOrder.indexOf(client.sessionId);
-      let replaced = false;
-      if (currentSeatIdx !== -1) {
-        for (let i = 1; i < r.seatOrder.length; i++) {
-          const nextIdx = (currentSeatIdx + i) % r.seatOrder.length;
-          const nextId = r.seatOrder[nextIdx];
-          const p = r.state.players.get(nextId);
-          if (p && p.connected) {
-            r.state.dealerId = nextId;
-            r.dealerRotatedThisGame = true;
-            console.log(`[MesaRoom] El anfitrión se fue (consented). Mano pasa a ${p.nickname}.`);
-            replaced = true;
-            break;
-          }
-        }
-      }
-      if (!replaced) {
-        const fallback = (Array.from(r.state.players.values()) as Player[]).find((p: Player) => p.connected && p.id !== client.sessionId);
-        if (fallback) {
-          r.state.dealerId = fallback.id;
-          r.dealerRotatedThisGame = true;
-        }
-      }
-    }
     console.log(`[RECONNECT:ABANDON] ${player.nickname} (${client.sessionId}) — desconexión explícita (code=${code}), phase=${r.state.phase}`);
     await revokeVoiceParticipant(r, player);
     if (r.financialReviewLocked || r.recoveryLocked) return;
@@ -567,6 +536,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     if (r.recoveryLocked) r.noteRecoveryRosterChange();
     r.updateLobbyMetadata();
     if (!r.recoveryLocked && !r.financialReviewLocked && player.supabaseUserId) void syncPlayerWallet(r, player.supabaseUserId);
+    if (!r.recoveryLocked && !r.financialReviewLocked) r.checkStartCountdown();
     resumeDecisionAfterReconnect(r, player);
     console.log(`[RECONNECT:NATIVE] ${player.nickname} (${client.sessionId}), phase=${r.state.phase}, hasCards=${!!player.cards}, dealerId=${r.state.dealerId}, activeManoId=${r.state.activeManoId}`);
 
@@ -614,7 +584,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
       lockInterruptedDeal(r);
       return;
     }
-    if (mainDepartureRequiresReview(r.state, player, !r.pendingShowdownData)) {
+    if (mainDepartureRequiresReview(r, player)) {
       r.removePlayer(client.sessionId);
       await revokeVoiceParticipant(r, player);
       return;
@@ -633,24 +603,13 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
       r.state.lastAction = 'Mesa bloqueada: devolución del pique requiere revisión financiera.';
       return;
     }
-
-    if (shouldTransferActiveMano && !r.isLateDecisionPhase) {
-      console.log(`[MesaRoom] Grace period agotado para ${player.nickname}, transfiriendo mano activa...`);
-      r.transferMano();
+    if (separatePiqueDepartureRequiresReview(r, player.id)) {
+      r.removePlayer(client.sessionId);
+      await revokeVoiceParticipant(r, player);
+      return;
     }
 
-    const wasPiqueTurn = r.state.phase === 'PIQUE' && r.state.turnPlayerId === client.sessionId;
-    if (r.state.phase === 'PIQUE') {
-      r.piqueReopenPendingIds?.delete(client.sessionId);
-      r.piquePreBetPasserIds?.delete(client.sessionId);
-    }
-    const seatIndex = r.seatOrder.indexOf(client.sessionId);
-    const nextSeat = wasPiqueTurn && seatIndex >= 0 && r.seatOrder.length > 1
-      ? r.seatOrder[(seatIndex + 1) % r.seatOrder.length] : undefined;
     r.removePlayer(client.sessionId);
-    if (wasPiqueTurn && nextSeat && !r.financialReviewLocked && r.state.phase === 'PIQUE') {
-      r.advanceTurnPhase2(nextSeat);
-    }
     await revokeVoiceParticipant(r, player);
   } finally {
     if (roomPending.get(client.sessionId) === pending) roomPending.delete(client.sessionId);
@@ -665,7 +624,7 @@ function resumeDecisionAfterReconnect(room: MesaRoom, player: Player): void {
     room.advanceTurnDeclarar(room.state.activeManoId);
     return;
   }
-  if (!room.state.turnPlayerId && room.isLateDecisionPhase && phase !== 'DECLARAR_JUEGO') {
+  if (!room.state.turnPlayerId && (phase === 'APUESTA_4_CARTAS' || (room.isLateDecisionPhase && phase !== 'DECLARAR_JUEGO'))) {
     void room.advanceTurnBetting(room.state.activeManoId, room.getNextPhaseCallback(phase));
     return;
   }

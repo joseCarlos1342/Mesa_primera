@@ -19,7 +19,8 @@ export const showdownPhase: IGamePhase = {
   id: "SHOWDOWN",
   enter(ctx: Ctx) {
     const r: Ctx = ctx;
-    if (!r.ensureMainPotReconciled() || !r.ensurePiqueResolvedForClose()) return;
+    if (r.pendingShowdownData || r.closingAwardsInFlight || r.apuesta4DismissBlocked
+        || !r.ensureMainPotReconciled() || !r.ensurePiqueResolvedForClose()) return;
     const onlyDeclarants = r.state.phase === 'GUERRA_JUEGO';
 
     // Include isAllIn players (they stay to compete) + non-folded connected
@@ -101,12 +102,6 @@ export const showdownPhase: IGamePhase = {
       return;
     }
 
-    // Revelar cartas de TODOS los jugadores activos (obligatorio cuando 2+ compiten).
-    activePlayers.forEach((p: Player) => {
-      p.revealedCards = p.cards;
-    });
-    console.log(`[MesaRoom] Showdown: revelando cartas de ${activePlayers.length} jugadores activos`);
-
     // Award each side pot to its best eligible hand
     let overallWinnerId = "";
     let totalPayout = 0;
@@ -117,8 +112,6 @@ export const showdownPhase: IGamePhase = {
     for (const { winnerIds, awards } of plans) {
       lastPotWinnerCount = winnerIds.length;
       for (const award of awards) {
-        const winner = r.state.players.get(award.winnerId);
-        if (winner) winner.chips += award.payout;
         totalPayout += award.payout;
         totalRake += award.rake;
         potWinners.push(award);
@@ -129,22 +122,15 @@ export const showdownPhase: IGamePhase = {
 
     // Determine overall winner for display (last/largest pot winner)
     const mainWinner = r.state.players.get(overallWinnerId);
+    let result = '';
     if (mainWinner) {
        const bestHand = evaluateHand(mainWinner.cards);
-       r.state.lastAction = lastPotWinnerCount > 1
+       result = lastPotWinnerCount > 1
          ? `¡Pozo dividido entre ${lastPotWinnerCount} jugadores!`
          : `¡${mainWinner.nickname} gana con ${bestHand.type}! (${bestHand.points} pts)`;
     }
 
-    // Sin timer automático — se espera "dismiss-showdown" de cualquier jugador
     r.state.showdownTimer = 0;
-    r.clearTurnTimer();
-    // Auto-avance a LOBBY si nadie envía dismiss-showdown en 30s
-    r.startShowdownAutoTimer();
-    // Guardar datos del showdown para finalizar cuando alguien cierre
-    r.pendingShowdownData = { overallWinnerId, potWinners, totalPayout, totalRake, activePlayers };
-
-    // Persist payout immediately — don't wait for dismiss
-    r.persistShowdownResults(overallWinnerId, potWinners, totalPayout, totalRake, activePlayers);
+    return r.settleMainShowdown({ overallWinnerId, potWinners, totalPayout, totalRake, activePlayers }, result);
   },
 };

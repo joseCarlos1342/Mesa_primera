@@ -48,6 +48,9 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
         || room.state.lateralDecision !== lateralDecision)) return;
     if (lateBetting && (game !== room.currentGameId || phase !== room.state.phase
         || turn !== client.sessionId || room.state.turnPlayerId !== turn)) return;
+    if ((phase === 'APUESTA_4_CARTAS' || room.state.phase === 'APUESTA_4_CARTAS')
+        && (game !== room.currentGameId || phase !== room.state.phase
+          || turn !== client.sessionId || room.state.turnPlayerId !== turn)) return;
     if (pique || room.state.phase === "PIQUE") {
       if (!pique || room.state.phase !== "PIQUE" || pique.gameId !== room.currentGameId
         || pique.roundNo !== room.piqueRoundNo || pique.reopened !== room.piqueReopenActive
@@ -56,7 +59,24 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
     const oldTurn = room.state.turnPlayerId;
     const gameId = room.currentGameId;
     const eventCount = room.currentTimeline.length;
-    await handlePlayerActionUnlocked(room, client, message);
+    // La acción encolada conserva al aportante hasta publicar el débito, no
+    // solo hasta que se resuelve la promesa de la RPC.
+    const openingDebit = (phase === 'PIQUE' && message?.action === 'voy')
+      || (phase === 'APUESTA_4_CARTAS' && ['voy', 'igualar', 'resto'].includes(message?.action));
+    const userId = openingDebit && oldTurn === client.sessionId && room.state.phase === phase
+      ? room.state.players.get(oldTurn)?.supabaseUserId : '';
+    if (userId) {
+      room.openingBetInFlightUserId = userId;
+      room.ledgerWritesInFlight += 1;
+    }
+    try {
+      await handlePlayerActionUnlocked(room, client, message);
+    } finally {
+      if (userId) {
+        room.ledgerWritesInFlight -= 1;
+        room.openingBetInFlightUserId = '';
+      }
+    }
     await room.recordCompletedRecoveryTurn(gameId, oldTurn, eventCount);
   });
   room.actionQueue = operation.then(() => undefined, () => undefined);
@@ -234,6 +254,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       return;
     }
 
+    if (r.financialReviewLocked || r.recoveryLocked) return;
     r.recordEvent({ event: 'action', phase: 'PIQUE', player: r.state.turnPlayerId, action, time: Date.now(), rng_state: r.getRngState() }, { checkpoint: false });
     r.advanceTurnPhase2();
     if (r.state.turnPlayerId && !r.pendingPiqueSettlement) void r.persistRecoveryCheckpoint();
@@ -399,7 +420,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         return;
       }
       const receipt = await debit(actualBet, '');
-      if (receipt === 'stop') return;
+      if (receipt === 'stop' || r.financialReviewLocked || r.recoveryLocked) return;
       if (receipt === 'insufficient') {
         player.isFolded = true;
         player.hasActed = true;
@@ -432,7 +453,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       }
       const actualCall = Math.min(callAmount, player.chips);
       const receipt = actualCall > 0 ? await debit(actualCall, 'call-') : 'applied';
-      if (receipt === 'stop') return;
+      if (receipt === 'stop' || r.financialReviewLocked || r.recoveryLocked) return;
       if (receipt === 'insufficient') {
         player.isFolded = true;
         player.hasActed = true;
@@ -470,7 +491,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         return;
       }
       const receipt = await debit(allInAmount, 'all-in-');
-      if (receipt === 'stop') return;
+      if (receipt === 'stop' || r.financialReviewLocked || r.recoveryLocked) return;
       if (receipt === 'insufficient') {
         player.isFolded = true;
         player.hasActed = true;

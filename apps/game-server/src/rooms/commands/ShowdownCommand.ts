@@ -2,8 +2,6 @@ import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
 import { evaluateHand } from "../combinations";
-import { planPotAwards } from "../core/PotManager";
-import { SupabaseService } from "../../services/SupabaseService";
 
 /**
  * ShowdownCommand — handlers de fase final y revelación: Fase 2.4.
@@ -13,13 +11,13 @@ import { SupabaseService } from "../../services/SupabaseService";
 
 type RoomCtx = MesaRoom;
 
-interface ShowMuckPayload { action?: "show" | "muck" }
+interface ShowMuckPayload { action?: "show" | "hide" | "muck" }
 interface DeclararJuegoPayload { tiene?: boolean }
 interface PasoJuegoResponsePayload { llevaJuego?: boolean }
 
 export function handleDismissShowdown(room: MesaRoom, _client: Client): void {
   const r: RoomCtx = room;
-  if (r.state.phase !== "SHOWDOWN" || r.apuesta4DismissBlocked || r.financialReviewLocked || r.recoveryLocked) return;
+  if (r.state.phase !== "SHOWDOWN" || r.apuesta4DismissBlocked || r.closingAwardsInFlight || r.financialReviewLocked || r.recoveryLocked) return;
 
   r.clearTurnTimer();
   r.clearShowdownAutoTimer();
@@ -31,10 +29,7 @@ export function handleDismissShowdown(room: MesaRoom, _client: Client): void {
 
   // Caso 1: Showdown del pique (después de completar 4 cartas)
   if (r.pendingPiqueWinnerId) {
-    r.state.players.forEach((p: Player) => { p.revealedCards = ""; });
-    const winnerId = r.pendingPiqueWinnerId;
-    r.attemptManoRotation(winnerId, "Mano ganó Pique");
-    r.awardPiqueAndContinue(winnerId);
+    void r.awardPiqueAndContinue(r.pendingPiqueWinnerId);
     return;
   }
 
@@ -61,13 +56,14 @@ export function handleDismissShowdown(room: MesaRoom, _client: Client): void {
 
 export function handleShowMuck(room: MesaRoom, client: Client, message: ShowMuckPayload): void {
   const r: RoomCtx = room;
-  if (r.state.phase !== "SHOWDOWN_WAIT") return;
+  if (r.state.phase !== "SHOWDOWN_WAIT" || r.apuesta4DismissBlocked || r.closingAwardsInFlight
+      || r.financialReviewLocked || r.recoveryLocked) return;
+  const player = r.state.players.get(client.sessionId);
+  // Solo el ganador puede decidir
+  if (!player?.connected || client.sessionId !== r.state.turnPlayerId) return;
+  if (message.action !== 'show' && message.action !== 'hide' && message.action !== 'muck') return;
   r.clearTurnTimer();
   r.clearShowdownAutoTimer();
-  const player = r.state.players.get(client.sessionId);
-  if (!player) return;
-  // Solo el ganador puede decidir
-  if (client.sessionId !== r.state.turnPlayerId) return;
 
   // Check if this is a pique show/muck or main pot show/muck
   if (r.pendingPiqueWinnerId) {
@@ -87,6 +83,7 @@ export function handleShowMuck(room: MesaRoom, client: Client, message: ShowMuck
   if (message.action === "show") {
     r.state.lastAction = `${player.nickname} muestra sus cartas`;
     player.revealedCards = player.cards;
+    if (r.state.pot > 0) r.forcedShowdownRevealWinnerId = player.id;
     // Mostrar cartas sin timer automático — esperar "dismiss-showdown"
     r.state.phase = "SHOWDOWN";
     r.state.showdownTimer = 0;
@@ -128,7 +125,8 @@ export function handleDeclararJuego(room: MesaRoom, client: Client, message: Dec
 
 export function handleDismissReveal(room: MesaRoom, _client?: Client, nextPiqueSeat?: string): void {
   const r: RoomCtx = room;
-  if (r.state.phase !== "PIQUE_REVEAL" || r.apuesta4CleanupPending || r.financialReviewLocked || r.recoveryLocked) return;
+  if (r.state.phase !== "PIQUE_REVEAL" || r.apuesta4CleanupPending || r.closingAwardsInFlight
+      || r.financialReviewLocked || r.recoveryLocked) return;
 
   r.clearTurnTimer();
 
@@ -164,60 +162,35 @@ export function handleDismissReveal(room: MesaRoom, _client?: Client, nextPiqueS
   if (r.pendingLlevoJuegoPlayerId) {
     const playerId = r.pendingLlevoJuegoPlayerId;
     const player = r.state.players.get(playerId);
-    const paysPique = player !== undefined && r.state.piquePot > 0;
-    const award = paysPique ? planPotAwards(r.state.piquePot, [playerId], undefined, r.piqueStaked.get(playerId) ?? 0)?.[0] : undefined;
-    if (paysPique && !award) return r.lockForUnpayablePot();
-    r.pendingLlevoJuegoPlayerId = "";
+    if (!player && r.state.piquePot > 0) return r.lockForUnpayablePot();
 
-    if (player) {
-      player.revealedCards = "";
-
-      // Barajar cartas del jugador y ponerlas encima del naipe
-      const playerCards = player.cards ? player.cards.split(',').filter(Boolean) : [];
-      for (let i = playerCards.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [playerCards[i], playerCards[j]] = [playerCards[j], playerCards[i]];
-      }
-      for (const card of playerCards) {
-        r.deck.push(card);
-      }
-      r.setPlayerCards(playerId, "");
-
-      // Pagar pique menos comisión (solo si hay pique pendiente)
-      if (award) {
-        const { rake: piqueRake, payout: piquePayout } = award;
-        player.chips += piquePayout;
-        console.log(`[MesaRoom] ${player.nickname} gana el pique por Llevo Juego: $${piquePayout} (Rake: $${piqueRake})`);
-        r.state.lastAction = `¡${player.nickname} gana el Pique! (+$${(piquePayout / 100).toLocaleString()})`;
-
-        if (player.supabaseUserId) {
-          SupabaseService.awardPot(player.supabaseUserId, piquePayout, piqueRake, r.currentGameId, undefined, {
-            operationId: `pique-showdown-${r.currentGameId}-${player.id}`,
-          }).catch(console.error);
+    const resume = (recipient?: Player) => {
+      r.pendingLlevoJuegoPlayerId = "";
+      if (recipient) {
+        recipient.revealedCards = "";
+        // Barajar cartas del jugador y ponerlas encima del naipe.
+        const playerCards = recipient.cards.split(',').filter(Boolean);
+        for (let i = playerCards.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [playerCards[i], playerCards[j]] = [playerCards[j], playerCards[i]];
         }
-        r.recordEvent({ event: 'pique_won', winner: playerId, piquePot: r.state.piquePot, payout: piquePayout, rake: piqueRake, time: Date.now(), rng_state: r.getRngState() });
-        r.state.piquePot = 0;
-        r.piqueStaked.clear();
+        r.deck.push(...playerCards);
+        r.setPlayerCards(recipient.id, "");
+        recipient.isFolded = true;
+        if (recipient.id === r.state.activeManoId) r.transferMano();
       }
 
-      // Retirar al jugador del pot principal
-      player.isFolded = true;
-      if (player.id === r.state.activeManoId) r.transferMano();
-    }
-
-    // Reanudar la fase de origen
-    const returnPhase = r.phaseBeforePiqueReveal || "DESCARTE";
-    r.phaseBeforePiqueReveal = "";
-
-    if (returnPhase === "DESCARTE") {
-      r.state.phase = "DESCARTE";
-      r.advanceTurnPhaseDescarte();
-    } else {
-      // APUESTA_4_CARTAS, GUERRA, CANTICOS, etc.
+      const returnPhase = r.phaseBeforePiqueReveal || "DESCARTE";
+      r.phaseBeforePiqueReveal = "";
       r.state.phase = returnPhase;
-      const nextPhaseCallback = r.getNextPhaseCallback(returnPhase);
-      r.advanceTurnBetting(undefined, nextPhaseCallback);
-    }
+      if (returnPhase === "DESCARTE") {
+        r.advanceTurnPhaseDescarte();
+      } else {
+        void r.advanceTurnBetting(undefined, r.getNextPhaseCallback(returnPhase));
+      }
+    };
+    if (player) void r.confirmClaimedPique(player, 'pique-showdown', resume);
+    else resume();
     return;
   }
 
@@ -365,7 +338,7 @@ interface JuegoValidationResponsePayload { action?: string; amount?: number }
 
 export function handleJuegoValidationResponse(room: MesaRoom, client: Client, message: JuegoValidationResponsePayload): void {
   const r: RoomCtx = room;
-  if (r.state.phase !== "JUEGO_VALIDACION") return;
+  if (r.state.phase !== "JUEGO_VALIDACION" || r.apuesta4DismissBlocked || r.financialReviewLocked || r.recoveryLocked) return;
 
   const playerId = client.sessionId;
   if (!r.juegoValidationPendingIds.has(playerId)) return; // Ya respondió o no es parte

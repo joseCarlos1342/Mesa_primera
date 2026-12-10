@@ -241,21 +241,14 @@ describe('ConnectionManager reconexión', () => {
     expect(startTurnTimer).toHaveBeenCalledOnce();
   });
 
-  it('PIQUE retira sin banda al expirar gracia y continúa con el siguiente asiento', async () => {
+  it('PIQUE delega la baja definitiva una sola vez al expirar la gracia', async () => {
     const { data, room, oldClient, reject } = setup();
     Object.assign(data.state, { turnPlayerId: 'p1' });
-    const passers = new Set<string>(); const advanceTurnPhase2 = vi.fn();
-    const pending = new Set(['p1']); const preBet = new Set(['p1']);
-    Object.assign(data, { clearTurnTimer: vi.fn(), piquePassPlayerIds: passers, piqueReopenPendingIds: pending, piquePreBetPasserIds: preBet, advanceTurnPhase2,
-      removePlayer: vi.fn((id: string) => { data.state.players.delete(id); data.seatOrder = data.seatOrder.filter(seat => seat !== id); }) });
     const leaving = handleConnectionLeave(room, oldClient, 1006);
+    expect(data.removePlayer).not.toHaveBeenCalled();
     reject(new Error('expirada'));
     await leaving;
-    expect(data.removePlayer).toHaveBeenCalledWith('p1');
-    expect(passers.has('p1')).toBe(false);
-    expect(pending.has('p1')).toBe(false);
-    expect(preBet.has('p1')).toBe(false);
-    expect(advanceTurnPhase2).toHaveBeenCalledWith('p2');
+    expect(data.removePlayer).toHaveBeenCalledExactlyOnceWith('p1');
   });
   it('protege descarte ya realizado ante salida antes de crear cola de reemplazos', async () => {
     const { data, room, oldClient, player } = setup();
