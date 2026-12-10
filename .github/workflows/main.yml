@@ -64,6 +64,47 @@ jobs:
           name: game-server-coverage
           path: apps/game-server/coverage
 
+  # ── E2E ejecutables sin backend ──────────────────────────────────────────
+  # Solo los specs que pasan contra un servidor web aislado con env placeholder
+  # (landing y tema del login admin). El resto exige Supabase, sesión o el game
+  # server; su ejecución completa queda para la suite manual de QA.
+  e2e-smoke:
+    name: E2E smoke (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
+      NEXT_PUBLIC_GAME_SERVER_URL: http://localhost:2567
+      NEXT_PUBLIC_SOCKET_URL: http://localhost:2567
+      TURNSTILE_SECRET_KEY: ci-turnstile-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - name: Instalar navegador de Playwright
+        run: pnpm --filter web exec playwright install --with-deps chromium
+      - run: pnpm --filter web build
+      - name: Levantar servidor web
+        run: nohup pnpm --filter web exec next start -p 3000 > /tmp/next-smoke.log 2>&1 &
+      - name: Esperar al servidor
+        run: |
+          for _ in $(seq 1 30); do
+            curl -sf -o /dev/null http://127.0.0.1:3000/ && exit 0
+            sleep 2
+          done
+          cat /tmp/next-smoke.log
+          exit 1
+      - name: Ejecutar smoke e2e
+        run: pnpm --filter web exec playwright test --config ../../playwright.config.ts e2e/landing.spec.ts e2e/admin-auth-theme.spec.ts
+
   # ── Build & Push Game Server Image (solo en main, después de los checks) ─
   # Publica una imagen inmutable a GHCR. NO toca el VPS: el VPS hace pull
   # más tarde mediante `mesa-deploy` con guardrail (ver docs/deployment).
@@ -78,23 +119,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Compute image metadata
         id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/mesa-game-server
           tags: |
             type=raw,value=main
             type=sha,format=long,prefix=sha-
       - name: Build and push image
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: apps/game-server/Dockerfile
