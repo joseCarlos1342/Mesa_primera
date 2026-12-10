@@ -411,3 +411,85 @@ BEGIN
     OR public.collect_pique_banda_debts(i.u,gen_random_uuid())->>'remaining_cents' IS DISTINCT FROM '100000'
     OR (SELECT count(*) FROM public.ledger)<>cnt+2 THEN RAISE EXCEPTION 'El reintento alteró dinero'; END IF;
 END $$;
+
+-- ID-27: dos conexiones liquidan el mismo premio (misma referencia y payload)
+-- a la vez: un solo premio, una sola comisión y un solo saldo. Otro payload
+-- con esa referencia se rechaza sin escribir.
+CREATE TEMP TABLE id27_award AS
+  SELECT gen_random_uuid() AS u, gen_random_uuid() AS g, 'id27-award-' || gen_random_uuid() AS ref;
+DO $$ DECLARE i id27_award%ROWTYPE; BEGIN
+  SELECT * INTO STRICT i FROM id27_award;
+  INSERT INTO auth.users(id,email) VALUES(i.u,'id27-award@test.invalid');
+  INSERT INTO public.profiles(id,username) VALUES(i.u,'fence_id27_award');
+  INSERT INTO public.games(id,table_id,status) SELECT i.g,t,'in_progress' FROM fence_test.ids;
+  IF public.process_ledger_entry(i.u,1000000,'deposit','credit')->>'success' IS DISTINCT FROM 'true'
+    THEN RAISE EXCEPTION 'Depósito ID-27 falló'; END IF;
+END $$;
+DO $$ DECLARE
+  conn text:=format('host=%s port=%s dbname=%s',current_setting('unix_socket_directories'),current_setting('port'),current_database());
+  i id27_award%ROWTYPE; a int; b int; first_receipt jsonb; second jsonb; stop_at timestamptz; initial bigint;
+BEGIN
+  SELECT * INTO STRICT i FROM id27_award;
+  SELECT balance_cents INTO STRICT initial FROM public.wallets WHERE user_id=i.u;
+  PERFORM extensions.dblink_connect('settle_a',conn);
+  PERFORM extensions.dblink_connect('settle_b',conn);
+  PERFORM extensions.dblink_exec('settle_a','SET ROLE service_role');
+  PERFORM extensions.dblink_exec('settle_b','SET ROLE service_role');
+  SELECT p INTO a FROM extensions.dblink('settle_a','SELECT pg_backend_pid()') t(p int);
+  SELECT p INTO b FROM extensions.dblink('settle_b','SELECT pg_backend_pid()') t(p int);
+  BEGIN
+    PERFORM extensions.dblink_exec('settle_a','BEGIN');
+    SELECT r INTO first_receipt FROM extensions.dblink('settle_a',format(
+      'SELECT public.award_pot(%L,9500,500,%L,NULL,jsonb_build_object(''operation_id'',%L))',i.u,i.g,i.ref)) t(r jsonb);
+    IF first_receipt->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Premio inicial ID-27: %',first_receipt; END IF;
+    PERFORM extensions.dblink_send_query('settle_b',format(
+      'SELECT public.award_pot(%L,9500,500,%L,NULL,jsonb_build_object(''operation_id'',%L))',i.u,i.g,i.ref));
+    stop_at:=clock_timestamp()+interval '3 seconds';
+    WHILE NOT a=ANY(pg_blocking_pids(b)) LOOP
+      IF extensions.dblink_is_busy('settle_b')=0 OR clock_timestamp()>stop_at THEN RAISE EXCEPTION 'El segundo premio no esperó al primero'; END IF;
+      PERFORM pg_sleep(.005);
+    END LOOP;
+    PERFORM extensions.dblink_exec('settle_a','COMMIT');
+    SELECT r INTO second FROM extensions.dblink_get_result('settle_b') t(r jsonb);
+    IF second->>'success' IS DISTINCT FROM 'true' OR second->>'idempotent' IS DISTINCT FROM 'true'
+      OR first_receipt#>>'{win_result,ledger_id}' IS DISTINCT FROM second#>>'{win_result,ledger_id}'
+      OR first_receipt#>>'{rake_result,ledger_id}' IS DISTINCT FROM second#>>'{rake_result,ledger_id}'
+      OR (SELECT count(*) FROM public.ledger WHERE game_id=i.g)<>2
+      OR (SELECT balance_cents FROM public.wallets WHERE user_id=i.u)<>initial+9500
+      THEN RAISE EXCEPTION 'Premio o comisión duplicados: % / %',first_receipt,second; END IF;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM extensions.dblink_exec('settle_a','ROLLBACK');
+    PERFORM extensions.dblink_disconnect('settle_b');
+    PERFORM extensions.dblink_disconnect('settle_a');
+    RAISE;
+  END;
+  second:=public.award_pot(i.u,9400,500,i.g,NULL,jsonb_build_object('operation_id',i.ref));
+  IF NOT (second ? 'error') OR (SELECT count(*) FROM public.ledger WHERE game_id=i.g)<>2
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=i.u)<>initial+9500
+    THEN RAISE EXCEPTION 'Se aceptó otro payload con la misma referencia: %',second; END IF;
+  PERFORM extensions.dblink_disconnect('settle_b');
+  PERFORM extensions.dblink_disconnect('settle_a');
+END $$;
+
+-- ID-27: la liquidación del reinicio de pique es idempotente con la misma
+-- referencia y rechaza otro payload con esa referencia.
+DO $$ DECLARE
+  i fence_test.ids%ROWTYPE; g uuid:=gen_random_uuid(); op uuid:=gen_random_uuid();
+  first jsonb; retry jsonb; conflict jsonb; bal bigint;
+BEGIN
+  SELECT * INTO STRICT i FROM fence_test.ids;
+  INSERT INTO public.games(id,table_id,status) VALUES(g,i.t,'in_progress');
+  SELECT balance_cents INTO STRICT bal FROM public.wallets WHERE user_id=i.u;
+  IF public.process_ledger_entry(i.u,500000,'bet','debit',g,NULL,'Apuesta en mesa (PIQUE)',
+      'pique:'||g||':1:bet')->>'success' IS DISTINCT FROM 'true'
+    THEN RAISE EXCEPTION 'Apuesta de pique ID-27 rechazada'; END IF;
+  first:=public.settle_pique_restart(op,g,1,i.u,500000,'[]'::jsonb,NULL);
+  retry:=public.settle_pique_restart(op,g,1,i.u,500000,'[]'::jsonb,NULL);
+  conflict:=public.settle_pique_restart(op,g,1,i.u,400000,'[]'::jsonb,NULL);
+  IF first->>'success' IS DISTINCT FROM 'true' OR first->>'idempotent' IS DISTINCT FROM 'false'
+    OR retry->>'idempotent' IS DISTINCT FROM 'true'
+    OR conflict->>'error_code' IS DISTINCT FROM 'operation_conflict'
+    OR (SELECT count(*) FROM public.ledger WHERE game_id=g)<>2
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id=i.u)<>bal
+    THEN RAISE EXCEPTION 'Liquidación de pique no idempotente: % / % / %',first,retry,conflict; END IF;
+END $$;
