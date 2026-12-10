@@ -71,7 +71,8 @@ def main() -> None:
                PGOPTIONS='-c statement_timeout=30000')
     env.pop('NEXT_PUBLIC_SUPABASE_URL', None)
     vitest = GAME_SERVER / 'node_modules/.bin/vitest'
-    result = subprocess.run([vitest, 'run', TEST], cwd=GAME_SERVER, env=env, timeout=300)
+    # La matriz de reconexión N=2–7 ejecuta más de mil casos con PostgreSQL real.
+    result = subprocess.run([vitest, 'run', TEST], cwd=GAME_SERVER, env=env, timeout=600)
     if result.returncode:
         sys.exit(result.returncode)
     print('E2E DE RECUPERACIÓN COMPLETO')
