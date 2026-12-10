@@ -291,6 +291,34 @@ describe('LandingContent', () => {
     expect(screen.getByAltText('Mesa de Primera del club')).toHaveAttribute('src', '/club/mesa.jpg')
   })
 
+  it('monta la promo entre el club y los tutoriales con subtítulos en español', () => {
+    render(<LandingContent />)
+
+    const section = screen.getByRole('heading', { name: /así se juega en/i, level: 2 }).closest('section') as HTMLElement
+    const club = screen.getByRole('heading', { name: /el club en neiva/i, level: 2 }).closest('section') as HTMLElement
+    const tutorials = tutorialsSection()
+    expect(club.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(section.compareDocumentPosition(tutorials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const landscape = within(section).getByTestId('promo-video-landscape')
+    expect(landscape).toHaveAttribute('poster', '/promo/mesa-promo-16x9-poster.jpg')
+    expect(landscape).toHaveClass('hidden', 'md:block')
+    expect(landscape.querySelector('source')).toHaveAttribute('src', '/promo/mesa-promo-16x9.mp4')
+
+    const portrait = within(section).getByTestId('promo-video-portrait')
+    expect(portrait).toHaveAttribute('poster', '/promo/mesa-promo-9x16-poster.jpg')
+    expect(portrait).toHaveAttribute('preload', 'none')
+    expect(portrait).toHaveClass('md:hidden')
+    expect(portrait.querySelector('source')).toHaveAttribute('src', '/promo/mesa-promo-9x16.mp4')
+
+    for (const video of [landscape, portrait]) {
+      const track = video.querySelector('track')
+      expect(track).toHaveAttribute('kind', 'captions')
+      expect(track).toHaveAttribute('src', '/promo/mesa-promo.es.vtt')
+      expect(track).toHaveAttribute('srclang', 'es')
+    }
+  })
+
   it('muestra los tutoriales con sus pasos reales y desplaza el carril', () => {
     render(<LandingContent />)
 

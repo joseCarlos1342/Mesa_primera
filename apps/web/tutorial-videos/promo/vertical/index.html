@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Mesa Primera · Promo vertical</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body {
+        background: #0a0a0a;
+        color: #f3edd7;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse 80% 55% at 50% 22%, rgba(27, 77, 62, 0.85) 0%, rgba(10, 42, 31, 0.55) 45%, rgba(10, 10, 10, 1) 80%),
+          #0a0a0a;
+      }
+      .clip { position: absolute; }
+      .overlay { inset: 0; }
+      .footage { object-fit: cover; }
+
+      /* ── Intro ── */
+      .intro {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 26px;
+        text-align: center;
+        padding-inline: 60px;
+      }
+      #intro-title {
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 96px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: #e2b044;
+        line-height: 1.05;
+      }
+      #intro-rule {
+        width: 420px;
+        height: 2px;
+        background: linear-gradient(90deg, rgba(226, 176, 68, 0), #e2b044 35%, #e2b044 65%, rgba(226, 176, 68, 0));
+      }
+      #intro-sub { font-size: 26px; letter-spacing: 0.32em; text-transform: uppercase; }
+      #intro-kicker { font-size: 17px; letter-spacing: 0.3em; text-transform: uppercase; color: rgba(243, 237, 215, 0.62); }
+
+      /* ── Lobby ── */
+      #v-lobby { left: 372px; top: 196px; width: 336px; height: 726px; border-radius: 40px; }
+      #phone-frame {
+        position: absolute;
+        left: 359px;
+        top: 183px;
+        width: 362px;
+        height: 752px;
+        border-radius: 50px;
+        border: 2px solid rgba(226, 176, 68, 0.55);
+        box-shadow: 0 40px 120px rgba(0, 0, 0, 0.65), inset 0 0 0 9px #0a0a0a;
+      }
+      #phone-notch {
+        position: absolute;
+        top: 24px;
+        left: 50%;
+        width: 110px;
+        height: 10px;
+        margin-left: -55px;
+        border-radius: 6px;
+        background: #0a0a0a;
+      }
+      #lobby-copy { position: absolute; left: 90px; top: 1060px; width: 900px; display: grid; gap: 20px; text-align: center; justify-items: center; }
+      #lobby-kicker { font-size: 20px; letter-spacing: 0.3em; text-transform: uppercase; color: #e2b044; }
+      #lobby-title { font-family: Georgia, "Times New Roman", serif; font-size: 72px; line-height: 1.05; }
+      #lobby-sub { font-size: 27px; line-height: 1.5; color: rgba(243, 237, 215, 0.72); max-width: 760px; }
+
+      /* ── Mesa / fases ── */
+      #table-frame {
+        position: absolute;
+        left: 55px;
+        top: 500px;
+        width: 970px;
+        height: 480px;
+        border-radius: 26px;
+        border: 2px solid rgba(226, 176, 68, 0.42);
+        box-shadow: 0 50px 140px rgba(0, 0, 0, 0.6), inset 0 0 60px rgba(0, 0, 0, 0.5);
+      }
+      #table-frame::after {
+        content: "";
+        position: absolute;
+        inset: 12px;
+        border-radius: 16px;
+        border: 1px solid rgba(243, 237, 215, 0.1);
+      }
+      .table-video { left: 67px; top: 512px; width: 946px; height: 456px; border-radius: 18px; }
+      #table-title-wrap { position: absolute; left: 0; right: 0; top: 330px; display: grid; justify-items: center; gap: 12px; text-align: center; }
+      #table-title { font-family: Georgia, "Times New Roman", serif; font-size: 56px; }
+      #table-sub { font-size: 22px; letter-spacing: 0.12em; text-transform: uppercase; color: #e2b044; }
+
+      /* ── Subtítulos ── */
+      .caption {
+        position: absolute;
+        left: 90px;
+        width: 900px;
+        bottom: 250px;
+        text-align: center;
+        font-size: 30px;
+        font-weight: 600;
+        color: #f3edd7;
+        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9);
+        opacity: 0;
+      }
+      .caption b { color: #e2b044; font-weight: 700; }
+
+      /* ── Cierre ── */
+      #outro { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 30px; text-align: center; padding-inline: 60px; }
+      #outro-title { font-family: Georgia, "Times New Roman", serif; font-size: 88px; letter-spacing: 0.05em; color: #e2b044; line-height: 1.05; }
+      #outro-cta { font-size: 30px; letter-spacing: 0.18em; text-transform: uppercase; }
+      #outro-url { font-size: 26px; color: rgba(243, 237, 215, 0.72); }
+      #outro-rule { width: 360px; height: 2px; background: linear-gradient(90deg, rgba(226, 176, 68, 0), #e2b044, rgba(226, 176, 68, 0)); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="mesa-promo-vertical" data-start="0" data-width="1080" data-height="1920" data-duration="48">
+      <video id="v-lobby" class="clip footage" src="media/game-lobby.mp4" data-start="5" data-duration="6.5" data-media-start="7" data-track-index="0" muted playsinline preload="auto"></video>
+      <video id="v-table" class="clip footage table-video" src="media/game.mp4" data-start="11.5" data-duration="8.5" data-media-start="5.5" data-track-index="0" muted playsinline preload="auto"></video>
+      <video id="v-deal" class="clip footage table-video" src="media/game.mp4" data-start="20" data-duration="4.5" data-media-start="53.2" data-track-index="0" muted playsinline preload="auto"></video>
+      <video id="v-pique" class="clip footage table-video" src="media/game.mp4" data-start="24.5" data-duration="4.5" data-media-start="87.3" data-track-index="0" muted playsinline preload="auto"></video>
+      <video id="v-bet" class="clip footage table-video" src="media/game.mp4" data-start="29" data-duration="4" data-media-start="114.5" data-track-index="0" muted playsinline preload="auto"></video>
+      <video id="v-show" class="clip footage table-video" src="media/game-showdown.mp4" data-start="33" data-duration="9" data-media-start="5.5" data-track-index="0" muted playsinline preload="auto"></video>
+
+      <audio id="bgm" src="music/mesa-promo.wav" data-start="0" data-duration="48" data-track-index="10" data-volume="0.55"></audio>
+      <audio id="sfx-lobby" src="media/sfx/whoosh-short.mp3" data-start="4.9" data-duration="1.2" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-table" src="media/sfx/whoosh-short.mp3" data-start="11.4" data-duration="1.2" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="sfx-show" src="media/sfx/impact-bass-1.mp3" data-start="33.0" data-duration="1.5" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-win" src="media/sfx/chime.mp3" data-start="37.2" data-duration="2.0" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="sfx-outro" src="media/sfx/whoosh-short.mp3" data-start="42.0" data-duration="1.2" data-track-index="11" data-volume="0.4"></audio>
+
+      <section id="s-intro" class="clip overlay" data-start="0" data-duration="5">
+        <div class="intro">
+          <p id="intro-kicker">Primera Riverada · Los 4 Ases</p>
+          <h1 id="intro-title">MESA<br />PRIMERA</h1>
+          <div id="intro-rule"></div>
+          <p id="intro-sub">La Primera, ahora digital</p>
+        </div>
+      </section>
+
+      <section id="s-lobby" class="clip overlay" data-start="5" data-duration="6.5">
+        <div id="phone-frame"><div id="phone-notch"></div></div>
+        <div id="lobby-copy">
+          <p id="lobby-kicker">Desde tu celular</p>
+          <h2 id="lobby-title">Tu mesa te espera</h2>
+          <p id="lobby-sub">PWA instalable, botones grandes y flujos pensados para jugadores de todas las edades.</p>
+        </div>
+      </section>
+
+      <section id="s-frame" class="clip overlay" data-start="11.5" data-duration="30.5">
+        <div id="table-frame"></div>
+        <div id="table-title-wrap">
+          <h2 id="table-title">Tu club, en tiempo real</h2>
+          <p id="table-sub">Mesa multijugador con voz</p>
+        </div>
+        <p id="cap-deal" class="caption">Se reparte el <b>pique</b></p>
+        <p id="cap-pique" class="caption">Pica con tus fichas</p>
+        <p id="cap-bet" class="caption">Apuesta con <b>4 cartas</b></p>
+        <p id="cap-show" class="caption">¡Cartas sobre la mesa!</p>
+        <p id="cap-win" class="caption">Gana la <b>mejor mano</b></p>
+      </section>
+
+      <section id="s-outro" class="clip overlay" data-start="42" data-duration="6">
+        <div id="outro">
+          <h2 id="outro-title">MESA PRIMERA</h2>
+          <div id="outro-rule"></div>
+          <p id="outro-cta">Juega ahora</p>
+          <p id="outro-url">primerariveradalos4ases.com</p>
+        </div>
+      </section>
+    </div>
+
+    <script src="vendor/gsap.min.js"></script>
+    <script>
+      const tl = gsap.timeline({ paused: true })
+
+      tl.fromTo('#intro-kicker', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 0.3)
+        .fromTo('#intro-title', { y: 48, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, ease: 'power3.out' }, 0.5)
+        .fromTo('#intro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.8, ease: 'power2.inOut' }, 0.9)
+        .fromTo('#intro-sub', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 1.1)
+        .to('#intro-title, #intro-kicker, #intro-sub, #intro-rule', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 4.3)
+        .to('#intro-rule', { scaleX: 0, duration: 0.5 }, 4.3)
+
+      tl.fromTo('#phone-frame', { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, ease: 'power3.out' }, 5.1)
+        .fromTo('#lobby-kicker', { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 5.3)
+        .fromTo('#lobby-title', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 5.5)
+        .fromTo('#lobby-sub', { y: 28, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 5.8)
+        .to('#phone-frame, #lobby-copy > *', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 10.9)
+
+      tl.fromTo('#table-frame', { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 11.5)
+        .fromTo('#table-title', { y: 34, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 11.7)
+        .fromTo('#table-sub', { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 12.0)
+
+      tl.fromTo('#cap-deal', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 20.2)
+        .to('#cap-deal', { opacity: 0, duration: 0.25 }, 24.2)
+        .fromTo('#cap-pique', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 24.7)
+        .to('#cap-pique', { opacity: 0, duration: 0.25 }, 28.7)
+        .fromTo('#cap-bet', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 29.2)
+        .to('#cap-bet', { opacity: 0, duration: 0.25 }, 32.7)
+
+      tl.fromTo('#cap-show', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 33.4)
+        .to('#cap-show', { opacity: 0, duration: 0.25 }, 36.8)
+        .fromTo('#cap-win', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 37.2)
+        .to('#cap-win', { opacity: 0, duration: 0.4 }, 41.2)
+        .to('#table-frame, #table-title-wrap > *', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 41.4)
+
+      tl.fromTo('#outro-title', { y: 44, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 42.3)
+        .fromTo('#outro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: 'power2.inOut' }, 42.6)
+        .fromTo('#outro-cta', { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 42.9)
+        .fromTo('#outro-url', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 43.2)
+
+      window.__timelines['mesa-promo-vertical'] = tl
+    </script>
+  </body>
+</html>

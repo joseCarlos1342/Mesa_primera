@@ -1,0 +1,8 @@
+# Intermedios pesados: se regeneran con los scripts de grabación
+/media/
+/music/
+/vendor/
+/vertical/media/
+/vertical/music/
+/vertical/vendor/
+/vertical/renders/*.mp4.tmp

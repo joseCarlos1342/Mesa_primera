@@ -6,6 +6,7 @@ import { LandingNav } from './LandingNav'
 import { DeckBoard } from './sections/DeckBoard'
 import { StartSteps } from './sections/StartSteps'
 import { ClubSection } from './sections/ClubSection'
+import { PromoSection } from './sections/PromoSection'
 import { TutorialsSection } from './sections/TutorialsSection'
 import { FaqSection, LocationSection } from './sections/FaqLocation'
 import { ClosingTable, LandingFooter } from './sections/ClosingFooter'
@@ -37,6 +38,7 @@ export function LandingContent() {
         <DeckBoard onInstallHint={showInstallTutorial} />
         <StartSteps />
         <ClubSection address={LOCAL_LOCATION.address} />
+        <PromoSection />
         <TutorialsSection />
         <FaqSection />
         <LocationSection />
