@@ -71,6 +71,22 @@
   --leading-body-sm: 1.4;
 
   /* Font Weights */
+  /* Border Radius */
+  --radius-none: 0px;
+  --radius-full: 9999px;
+  --radius-pill: 9999px;
+  --radius-card: 24px;
+  --radius-button: 8px;
+}
+
+/*
+ * Tokens que NO se registran como utilidades: sus nombres chocan con escalas
+ * internas de Tailwind. --spacing-* pisa max-w-* y w-*, --radius-* pisa
+ * rounded-* y --font-weight-* pisa font-*. Se conservan como variables CSS
+ * para quien los consuma con var.
+ */
+:root {
+  /* Font Weights */
   --font-weight-display: 700;
   --font-weight-headline-lg: 800;
   --font-weight-headline-md: 700;
@@ -82,18 +98,13 @@
   --font-weight-label-md: 700;
   --font-weight-label-sm: 700;
 
-  /* Border Radius */
-  --radius-none: 0px;
+  /* Border Radius (escala estándar) */
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
   --radius-2xl: 16px;
   --radius-3xl: 24px;
-  --radius-full: 9999px;
-  --radius-pill: 9999px;
-  --radius-card: 24px;
-  --radius-button: 8px;
 
   /* Spacing */
   --spacing-xs: 4px;

@@ -1,7 +1,6 @@
-/* Player Theme — tokens live in src/design/player-theme.css */
-@import "../../design/player-theme.css";
-
-/* Player layout overrides */
+/* Player layout overrides.
+   Los tokens viven en src/design/player-theme.css y se importan desde
+   globals.css, junto a Tailwind, para que las utilidades se generen. */
 .player-layout {
   --background: #0a0a0a;
   --foreground: #f3edd7;

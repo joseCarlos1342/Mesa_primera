@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../design/admin-theme.css";
+@import "../design/player-theme.css";
 
 @theme inline {
   --color-background: var(--background);

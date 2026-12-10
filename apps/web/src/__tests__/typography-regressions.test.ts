@@ -37,7 +37,9 @@ describe('sistema tipográfico de Mesa Primera', () => {
     const adminTheme = readSource('../design/admin-theme.css')
     const globals = readSource('../app/globals.css')
 
-    expect(playerTheme).toMatch(/@import\s+["']\.\.\/\.\.\/design\/player-theme\.css["']/)
+    // Ambos temas se registran junto a Tailwind para que generen sus utilidades.
+    expect(globals).toMatch(/@import\s+["']\.\.\/design\/player-theme\.css["']/)
+    expect(playerTheme).not.toMatch(/@import\s+["']\.\.\/\.\.\/design\/player-theme\.css["']/)
     // Los tokens admin se registran junto a Tailwind y quedan aislados con el prefijo adm-.
     expect(globals).toMatch(/@import\s+["']\.\.\/design\/admin-theme\.css["']/)
     expect(adminTheme).toMatch(/--color-adm-canvas:\s*var\(--adm-canvas\)/)
