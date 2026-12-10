@@ -44,6 +44,34 @@ el resultado. Los dumps contienen datos personales: guardarlos fuera del
 repositorio con permisos `600` y nunca commitearlos. El ensayo no reemplaza
 restaurar un backup real con Vault y roles gestionados.
 
+## Suites de base de datos en CI
+
+`.github/workflows/db-suites.yml` ejecuta en `main`, nightly y a mano:
+
+- la suite SQL completa con `rehearse.py`,
+- el e2e de recuperación con `recovery_e2e.py`.
+
+Ambos necesitan el dump de esquema, que no se versiona. Se guarda comprimido en
+los secrets `MESA_SCHEMA_DUMP_1..3` (gzip+base64 en trozos de 40 KB, por el
+límite de 48 KB por secret de GitHub Actions):
+
+```bash
+gzip -9 -c supabase/rehearsal/schema.sql | base64 -w0 | split -b 40000 - /tmp/mesa-schema-
+gh secret set MESA_SCHEMA_DUMP_1 < /tmp/mesa-schema-aa
+gh secret set MESA_SCHEMA_DUMP_2 < /tmp/mesa-schema-ab
+gh secret set MESA_SCHEMA_DUMP_3 < /tmp/mesa-schema-ac
+```
+
+Tras cada `db push` hay que refrescar el dump y `supabase/rehearsal/remote-version`.
+Los jobs nunca corren en `pull_request`: el código de un PR podría leer esos secrets.
+
+## E2E de Playwright en CI
+
+CI ejecuta solo los specs que funcionan sin backend (`e2e/landing.spec.ts` y
+`e2e/admin-auth-theme.spec.ts`) contra un servidor web con variables placeholder.
+El resto de la suite (13 specs, 62 tests) requiere Supabase, sesión o el game
+server, y se corre manualmente en QA.
+
 ## Supabase local con el esquema real
 
 Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Para tener Auth, REST y Storage locales con el esquema de producción:
