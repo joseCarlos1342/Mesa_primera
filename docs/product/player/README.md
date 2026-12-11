@@ -343,8 +343,21 @@ Una vez dentro de la ruta de juego, el jugador entra primero a la `Sala de esper
 La experiencia de mesa añade dos condiciones importantes:
 
 - En móvil, la UI pide usar orientación horizontal para jugar (`Gira tu teléfono`).
-- Puede aparecer el aviso no bloqueante `Activa la voz y los avisos` con el botón `Permitir` para `Micrófono` y `Notificaciones`.
+- Al entrar a la mesa aparece la puerta `Antes de sentarte a la mesa`, que es bloqueante: el jugador no entra hasta cumplir los requisitos (ver abajo).
 - Si el navegador pausa el audio, aparece `Activa el sonido de la mesa`.
+
+### Requisitos técnicos de la puerta de entrada
+
+Antes de entrar a la mesa, la app comprueba el entorno y bloquea si algo obligatorio falta:
+
+- `Conexión segura`: la página debe abrirse por HTTPS.
+- `Navegador compatible`: se bloquean los navegadores in-app (Instagram, Facebook, TikTok, WhatsApp…). El mensaje indica abrir el juego en el navegador del sistema.
+- `App instalada`: se recomienda instalar la PWA. En iPhone/iPad es obligatoria, porque los avisos push solo existen dentro de la app instalada. La guía explica `Compartir → Añadir a pantalla de inicio` (iOS) o el menú `Instalar app` (Android).
+- `Conexión en tiempo real` (WebSocket), `Chat de voz` (WebRTC + micrófono), `Audio`, `Avisos de turno` (permiso de notificaciones), `Notificaciones push` y `Almacenamiento`: si el navegador no los soporta, se bloquea.
+- `Micrófono`: se solicita con `Permitir micrófono y avisos`. Si el jugador lo niega, el aviso indica habilitarlo en los ajustes del navegador.
+- `Dispositivo suficiente`: mínimo 2 núcleos, 2 GB de memoria y 256 MB de heap disponible. Cuando el navegador no expone ese dato (Safari), no se bloquea.
+
+El botón `Volver a las mesas` sale de la mesa si el dispositivo no puede cumplir los requisitos.
 
 ## 10. Acciones disponibles durante la partida
 

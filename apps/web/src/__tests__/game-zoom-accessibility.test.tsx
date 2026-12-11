@@ -5,6 +5,7 @@
  * Covers:
  * - useGamePermissions must not call requestFullscreen() automatically
  * - PermissionsGate must always render children immediately (non-blocking)
+ * - RequirementsGate may block until the player meets the requirements
  * - Game page shell must not trap zoom with h-screen + overflow-hidden
  */
 import { render, screen } from '@testing-library/react'
@@ -35,7 +36,7 @@ describe('useGamePermissions hook', () => {
 })
 
 // ────────────────────────────────────────────────
-// 2. PermissionsGate — always renders children
+// 2. PermissionsGate (aviso secundario) — no bloquea
 // ────────────────────────────────────────────────
 describe('PermissionsGate', () => {
   afterEach(() => {
@@ -58,14 +59,13 @@ describe('PermissionsGate', () => {
 
     // Dynamic import so the mock is applied first
     const { PermissionsGate } = await import('@/components/game/PermissionsGate')
-    
+
     render(
       <PermissionsGate>
         <div data-testid="game-content">Game loaded</div>
       </PermissionsGate>
     )
 
-    // Children must ALWAYS be visible — no blocking overlay
     expect(screen.getByTestId('game-content')).toBeVisible()
   })
 })

@@ -26,7 +26,7 @@ import { DepositModal } from '@/components/game/DepositModal'
 import { EMPTY_LOBBY, type WaitingRoomLobby } from '@/components/game/BrokeLobbyPanel'
 import { TableHelpModal } from '@/components/game/TableHelpModal'
 import { GameTransferModal } from '@/components/game/TransferModal'
-import { PermissionsGate } from '@/components/game/PermissionsGate'
+import { RequirementsGate } from '@/components/game/RequirementsGate'
 import { WaitingRoom } from '@/components/game/WaitingRoom'
 import { TableSurface } from '@/components/game/TableSurface'
 import { getPlayRoomShellClassName } from './play-room-shell'
@@ -687,7 +687,7 @@ export default function GameRoomPage() {
   }
 
   return (
-    <PermissionsGate>
+    <RequirementsGate onExit={leaveTable}>
       <div className={getPlayRoomShellClassName(phase)}>
 
         {/* ── ORIENTATION WARNING (global, cubre LOBBY y GAME) ── */}
@@ -817,6 +817,6 @@ export default function GameRoomPage() {
           />
         )}
       </div>
-    </PermissionsGate>
+    </RequirementsGate>
   )
 }

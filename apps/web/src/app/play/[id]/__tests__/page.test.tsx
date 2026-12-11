@@ -61,8 +61,8 @@ jest.mock('@/components/game/TableHelpModal', () => ({
   TableHelpModal: ({ isOpen, roomId, userId, onClose }: { isOpen: boolean; roomId: string; userId: string; onClose: () => void }) => isOpen ? <button onClick={onClose}>Ayuda {roomId} {userId}</button> : null,
 }))
 
-jest.mock('@/components/game/PermissionsGate', () => ({
-  PermissionsGate: ({ children }: { children: React.ReactNode }) => <div data-testid="permissions-gate">{children}</div>,
+jest.mock('@/components/game/RequirementsGate', () => ({
+  RequirementsGate: ({ children }: { children: React.ReactNode }) => <div data-testid="requirements-gate">{children}</div>,
 }))
 
 jest.mock('@/lib/colyseus', () => ({
