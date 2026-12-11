@@ -89,6 +89,7 @@ LOG_DIR="${FORCE_LOG_DIR:-/var/log/mesa-deploy}"
 CONTAINER_MEMORY="${CONTAINER_MEMORY:-2g}"
 CONTAINER_CPUS="${CONTAINER_CPUS:-2}"
 CONTAINER_PIDS="${CONTAINER_PIDS:-512}"
+CONTAINER_NOFILE="${CONTAINER_NOFILE:-65536}"
 
 validate_secret_file() {
   local file="$1"
@@ -168,6 +169,7 @@ run_container() {
     --cap-drop ALL \
     --security-opt no-new-privileges:true \
     --pids-limit "$CONTAINER_PIDS" \
+    --ulimit nofile="${CONTAINER_NOFILE}":${CONTAINER_NOFILE} \
     --memory "$CONTAINER_MEMORY" \
     --cpus "$CONTAINER_CPUS" \
     --log-driver local \

@@ -249,3 +249,22 @@ Pendientes antes de reactivar producción:
 
 El procedimiento detallado y el rollback están en
 `docs/deployment/vps_actualizacion_motor.md`.
+
+## Límite medido del VPS (2026-12-11)
+
+Prueba de carga real contra un servidor WebSocket Node 24 con `ws` (mismo runtime y librería que el motor), cliente escalonado con varias IP de origen:
+
+| Conexiones | Fallidas | Latencia media | RSS servidor |
+|---|---|---|---|
+| 16 000 | 0 | 71 ms | 379 MB |
+| 64 000 | 0 | 233 ms | 841 MB |
+| 100 000 (80 000 abiertas) | 0 | 246 ms | 966 MB |
+| 3 000 con `ulimit -n 1024` | 1 998 reseteadas | 17 ms | estable en 1002 conexiones |
+
+Conclusiones:
+
+- **El número de conexiones no es el límite.** Con descriptores suficientes, 100 000 conexiones concurrentes no causaron ni un error; el costo es ~24 KB de RSS por conexión y ~2 KB de heap.
+- **El límite operativo era `ulimit -n 1024`** del contenedor `mesa-backend`: se saturaba en ~1000 conexiones simultáneas. `mesa-deploy.sh` ahora pasa `--ulimit nofile=65536:65536` (`CONTAINER_NOFILE`).
+- **Memoria**: con ~24 KB por conexión, el contenedor de 2 GiB no es el cuello para decenas de miles de conexiones. Un `--max-old-space-size` acorde al cgroup evita que V8 pida heap de más y el OOM killer mate sin stack útil.
+- **Redis**: `redis.conf` del VPS no define `maxmemory`; el contenedor está limitado a 512 MiB. Añadir `maxmemory 384mb` y `maxmemory-policy noeviction` convierte un OOM kill silencioso en errores explícitos de escritura (las colas BullMQ y la presencia no deben evictarse).
+- **Escala horizontal**: el game-server ya usa `@colyseus/redis-presence` y `redis-driver`, así que varios procesos del motor detrás de Caddy comparten presencia cuando un solo hilo de Node no baste.
