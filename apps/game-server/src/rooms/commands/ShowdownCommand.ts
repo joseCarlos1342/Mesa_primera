@@ -15,9 +15,14 @@ interface ShowMuckPayload { action?: "show" | "hide" | "muck" }
 interface DeclararJuegoPayload { tiene?: boolean }
 interface PasoJuegoResponsePayload { llevaJuego?: boolean }
 
-export function handleDismissShowdown(room: MesaRoom, _client: Client): void {
+export function handleDismissShowdown(room: MesaRoom, client?: Client): void {
   const r: RoomCtx = room;
   if (r.state.phase !== "SHOWDOWN" || r.apuesta4DismissBlocked || r.closingAwardsInFlight || r.financialReviewLocked || r.recoveryLocked) return;
+  if (client) {
+    if (r.spectators?.has(client.sessionId)) return;
+    const sender = r.state.players.get(client.sessionId);
+    if (!sender || sender.isWaiting) return;
+  }
 
   r.clearTurnTimer();
   r.clearShowdownAutoTimer();
@@ -123,10 +128,15 @@ export function handleDeclararJuego(room: MesaRoom, client: Client, message: Dec
   r.advanceTurnDeclarar();
 }
 
-export function handleDismissReveal(room: MesaRoom, _client?: Client, nextPiqueSeat?: string): void {
+export function handleDismissReveal(room: MesaRoom, client?: Client, nextPiqueSeat?: string): void {
   const r: RoomCtx = room;
   if (r.state.phase !== "PIQUE_REVEAL" || r.apuesta4CleanupPending || r.closingAwardsInFlight
       || r.financialReviewLocked || r.recoveryLocked) return;
+  if (client) {
+    if (r.spectators?.has(client.sessionId)) return;
+    const sender = r.state.players.get(client.sessionId);
+    if (!sender || sender.isWaiting) return;
+  }
 
   r.clearTurnTimer();
 

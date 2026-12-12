@@ -97,7 +97,11 @@ export function mainDepartureRequiresReview(
 /** Una retirada definitiva no puede borrar un aporte o decisión del pique aún separado. */
 export function separatePiqueDepartureRequiresReview(
   room: {
-    state: { piquePot: number };
+    state: {
+      phase?: string;
+      piquePot: number;
+      players?: { get(id: string): { isFolded: boolean; isWaiting: boolean; hasActed: boolean } | undefined };
+    };
     piqueContributions?: ReadonlyMap<string, number>;
     pendingLlevoJuegoPlayerId?: string;
     pendingPiqueWinnerId?: string;
@@ -106,8 +110,12 @@ export function separatePiqueDepartureRequiresReview(
   },
   sessionId: string,
 ): boolean {
-  return room.state.piquePot > 0 && (
+  if (room.state.piquePot <= 0) return false;
+  const player = room.state.phase === 'PIQUE' ? room.state.players?.get(sessionId) : undefined;
+  const activePiqueVoy = Boolean(player && !player.isFolded && !player.isWaiting && player.hasActed);
+  return (
     (room.piqueContributions?.get(sessionId) ?? 0) > 0
+    || activePiqueVoy
     || room.pendingLlevoJuegoPlayerId === sessionId
     || room.pendingPiqueWinnerId === sessionId
     || room.pendingPiqueWinnerIds?.includes(sessionId) === true

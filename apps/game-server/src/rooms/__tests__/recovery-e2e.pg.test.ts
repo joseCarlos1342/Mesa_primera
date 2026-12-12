@@ -27,7 +27,11 @@ import { AlertService } from '../../services/AlertService';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
 import { handleConnectionJoin, handleConnectionLeave } from '../core/ConnectionManager';
 import { registerDeal } from '../core/DealParticipants';
-import { handleAbandon } from '../commands/RoomLifecycleCommand';
+import { handleAbandon, handleRequestResync } from '../commands/RoomLifecycleCommand';
+import { handleAdminBan, handleAdminKick } from '../commands/AdminCommand';
+import { handleTransfer } from '../commands/TransferCommand';
+import { handleWalletCreditMessage, setWalletCursor, syncAllSeatedWallets, syncPlayerWallet } from '../core/WalletSync';
+import { registerTableSeat } from '../core/TableSeats';
 
 const enabled = process.env.RECOVERY_E2E === '1';
 
@@ -63,6 +67,8 @@ const calls: { name: string; args: Record<string, unknown> }[] = [];
 const unexpected: string[] = [];
 let awardResponse: ((args: Record<string, unknown>, execute: () => Response) => Promise<Response>) | undefined;
 let ledgerResponse: typeof awardResponse;
+let transferResponse: typeof awardResponse;
+let ledgerQueryResponse: ((userId: string, afterSequence: number, execute: () => Response) => Promise<Response>) | undefined;
 const signatures = new Map<string, { args: Map<string, string>; set: boolean; void: boolean }>();
 function signature(name: string) {
   let s = signatures.get(name);
@@ -109,8 +115,52 @@ async function postgrest(req: Request): Promise<Response> {
     const args = JSON.parse((await req.text()) || '{}');
     calls.push({ name, args });
     const execute = () => Response.json(invoke(name, args));
-    const respond = name === 'award_pot' ? awardResponse : name === 'process_ledger_entry' ? ledgerResponse : undefined;
+    const respond = name === 'award_pot'
+      ? awardResponse
+      : name === 'process_ledger_entry'
+        ? ledgerResponse
+        : name === 'transfer_from_table'
+          ? transferResponse
+          : undefined;
     return respond ? respond(args, execute) : execute();
+  }
+  if (route === 'GET /rest/v1/ledger') {
+    const uid = u.searchParams.get('user_id') ?? ''; assert.match(uid, /^eq\.[0-9a-f-]{36}$/);
+    const userId = uid.slice(3);
+    const seqParam = u.searchParams.get('sequence');
+    const afterSeq = seqParam ? Number(seqParam.replace(/^gt\./, '')) : -1;
+    const typeParam = u.searchParams.get('type');
+    const types = typeParam ? typeParam.replace(/^in\.\(|\)$/g, '').split(',').filter(Boolean) : null;
+    types?.forEach(tName => assert.match(tName, /^[a-z_]+$/));
+    const statusParam = u.searchParams.get('status');
+    const statusVal = statusParam ? statusParam.replace(/^eq\./, '') : null;
+    const desc = (u.searchParams.get('order') ?? '').includes('.desc');
+    const limit = Math.max(1, Math.min(200, Number(u.searchParams.get('limit') ?? 100)));
+    const execute = () => {
+      const vars: Record<string, string> = { uid: userId };
+      const where = [`user_id = :'uid'`];
+      if (seqParam) { vars.seq = String(afterSeq); where.push(`sequence > :'seq'::bigint`); }
+      if (types) { vars.types = '{' + types.join(',') + '}'; where.push(`type = any(:'types'::text[])`); }
+      if (statusVal) { vars.st = statusVal; where.push(`status = :'st'`); }
+      const rowsData = json(`select coalesce(jsonb_agg(to_jsonb(x)),'[]') from (
+        select sequence, type, direction, amount_cents, balance_after_cents
+        from public.ledger where ${where.join(' and ')}
+        order by sequence ${desc ? 'desc' : 'asc'} limit ${limit}
+      ) x`, vars, true);
+      if ((req.headers.get('accept') ?? '').includes('vnd.pgrst.object+json')) {
+        return rowsData.length === 1 ? Response.json(rowsData[0]) : Response.json({ code: 'PGRST116' }, { status: 406 });
+      }
+      return Response.json(rowsData);
+    };
+    return (seqParam && ledgerQueryResponse) ? ledgerQueryResponse(userId, afterSeq, execute) : execute();
+  }
+  if (route === 'GET /rest/v1/wallets') {
+    const uid = u.searchParams.get('user_id') ?? ''; assert.match(uid, /^eq\.[0-9a-f-]{36}$/);
+    const row = sql(`select to_jsonb(x) from (select balance_cents from public.wallets where user_id=:'uid') x`, { uid: uid.slice(3) }, true);
+    if ((req.headers.get('accept') ?? '').includes('vnd.pgrst.object+json')) {
+      return row ? Response.json(JSON.parse(row)) : Response.json({ code: 'PGRST116' }, { status: 406 });
+    }
+    return Response.json(row ? [JSON.parse(row)] : []);
   }
   if (route === 'GET /rest/v1/profiles' && u.searchParams.get('select') === 'role') {
     const id = u.searchParams.get('id') ?? ''; assert.match(id, /^eq\.[0-9a-f-]{36}$/);
@@ -191,7 +241,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
     sql('create database qa_settlement template postgres');
     process.env.PGDATABASE = 'qa_settlement';
   });
-  afterAll(() => { process.env.PGDATABASE = 'postgres'; });
+  afterAll(() => { process.env.PGDATABASE = 'postgres'; calls.length = 0; });
   const initial = 1_000_000;
   const balance = (user: string): number => Number(sql(`select balance_cents from public.wallets where user_id=:'user'`, { user }));
   const ledger = (game: string) => json(`select coalesce(jsonb_agg(to_jsonb(l) order by id),'[]')
@@ -1949,6 +1999,1849 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
         });
       });
     }
+  });
+
+  describe('ID-29 PIQUE: reloj, reapertura, único Voy en gracia y bloqueo', () => {
+    const piqueSetup = async (count: number, opts?: { manoIdx?: number; minPique?: number; short?: number[] }) => {
+      const f = await setup(Array<number>(count).fill(0), [], opts?.short ?? false);
+      const { room, players } = f;
+      room.autoDispose = false;
+      room.state.phase = 'PIQUE';
+      room.state.minPique = opts?.minPique ?? 500_000;
+      room.state.currentMaxBet = 0;
+      room.piqueRoundNo = 1;
+      if (count === 2) room.state.isFirstGame = false;
+      room.recoveryRosterUserIds = players.map(p => p.supabaseUserId);
+      room['recoveryGameSessionReady'] = true;
+      for (const p of players) {
+        const cards = p.cards.split(',').filter(Boolean);
+        room.setPlayerCards(p.id, cards.slice(0, 2).join(','));
+        room.deck.push(...cards.slice(2));
+      }
+      const manoIdx = opts?.manoIdx ?? 0;
+      room.state.dealerId = room.state.activeManoId = room.state.turnPlayerId = players[manoIdx].id;
+      const clients = players.map(p => {
+        const c = { sessionId: p.id, reconnectionToken: `pique-tok-${p.id}`, send: vi.fn(), leave: vi.fn() } as unknown as Client;
+        room.clientMap.set(p.id, c);
+        return c;
+      });
+      inventory(room);
+      return { ...f, clients };
+    };
+
+    const cleanupPique = (room: MesaRoom) => {
+      if (vi.isFakeTimers()) { vi.clearAllTimers(); vi.useRealTimers(); }
+      ledgerResponse = undefined;
+      room.clock.clear();
+      vi.restoreAllMocks();
+    };
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-29 PIQUE detiene y rearma reloj en gracia (N=%i, Mano y no Mano)',
+      async n => {
+        const manoIdx = n % 2 === 1 ? n - 1 : 0;
+        const f = await piqueSetup(n, { manoIdx });
+        const { room, players, clients, game } = f;
+        onTestFinished(() => cleanupPique(room));
+
+        const actor = players[manoIdx];
+        const actorClient = clients[manoIdx];
+        const nextIdx = (manoIdx + 1) % n;
+        const next = players[nextIdx];
+        const nextClient = clients[nextIdx];
+
+        room.startTurnTimer();
+        expect(room.turnTimer).toBeDefined();
+        const reserve = vi.spyOn(room, 'allowReconnection');
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        // 1. Actor actual cae en gracia: se detiene el reloj y 120 s no lo vuelven pasador.
+        const dropActor = room.onLeave(actorClient, 1006);
+        expect(reserve).toHaveBeenCalledWith(actorClient, 60);
+        expect(room.turnTimer).toBeUndefined();
+        room.clock.currentTime -= 120_001;
+        room.clock.tick();
+        expect(actor.isFolded).toBe(false);
+        expect(actor.hasActed).toBe(false);
+        expect(room.piquePassPlayerIds.has(actor.id)).toBe(false);
+        expect(room.state.turnPlayerId).toBe(actor.id);
+
+        // Vuelve al límite de 59.999 ms: rearma el reloj de 120 s y puede ir de Voy en SQL.
+        await vi.advanceTimersByTimeAsync(59_999);
+        const tick = vi.spyOn(room.clock, 'setTimeout');
+        reserve.mock.results[0].value.resolve(actorClient);
+        await dropActor;
+        expect(actor.connected).toBe(true);
+        expect(room.state.turnPlayerId).toBe(actor.id);
+        expect(tick).toHaveBeenCalledWith(expect.any(Function), 120_000);
+        expect(ledger(game)).toHaveLength(0);
+
+        // 2. Siguiente asiento (no Mano) cae antes de su turno; actor hace Voy → turno espera sin reloj.
+        const dropNext = room.onLeave(nextClient, 1006);
+        await handlePlayerAction(room, actorClient, { action: 'voy', amount: 500_000 });
+        expect(room.state.piquePot).toBe(500_000);
+        expect(room.state.turnPlayerId).toBe(next.id);
+        expect(room.turnTimer).toBeUndefined();
+        expect(room.piquePassPlayerIds.has(next.id)).toBe(false);
+
+        // Al volver el no-Mano, se rearma su reloj y puede igualar para completar.
+        await vi.advanceTimersByTimeAsync(1_000);
+        reserve.mock.results[1].value.resolve(nextClient);
+        await dropNext;
+        expect(next.connected).toBe(true);
+        expect(room.turnTimer).toBeDefined();
+        expect(f.wallets()).toEqual(f.chips());
+        expect(ledger(game)).toHaveLength(1);
+        inventory(room);
+      },
+    );
+
+    it('ID-29 PIQUE no reactiva el reloj tras rechazo de recordBet si el actor cayó en gracia', async () => {
+      const f = await piqueSetup(3);
+      const { room, players, clients, game } = f;
+      onTestFinished(() => cleanupPique(room));
+
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      ledgerResponse = async (args) => {
+        if (args.p_type === 'bet') {
+          started.resolve();
+          await finish.promise;
+          return Response.json({ success: false, error: 'temporary_rejection' });
+        }
+        return Response.json({ success: true });
+      };
+      const receipt = Promise.withResolvers<Client>();
+      vi.spyOn(room, 'allowReconnection').mockImplementation(
+        () => receipt.promise as ReturnType<MesaRoom['allowReconnection']>,
+      );
+
+      room.startTurnTimer();
+      const bet = handlePlayerAction(room, clients[0], { action: 'voy', amount: 500_000 });
+      await started.promise;
+      const drop = room.onLeave(clients[0], 1006);
+      finish.resolve();
+      await bet;
+
+      expect(players[0].connected).toBe(false);
+      expect(room.state.turnPlayerId).toBe(players[0].id);
+      expect(room.turnTimer).toBeUndefined();
+      expect(room.state.piquePot).toBe(0);
+      expect(ledger(game)).toHaveLength(0);
+      expect(f.wallets()).toEqual(f.chips());
+      inventory(room);
+
+      receipt.resolve(clients[0]);
+      await drop;
+      expect(room.turnTimer).toBeDefined();
+    });
+
+    it('ID-29 PIQUE preserva la mano en curso si el último conectado sale consentido con rivales en gracia', async () => {
+      const f = await piqueSetup(3);
+      const { room, players, clients, game } = f;
+      onTestFinished(() => cleanupPique(room));
+
+      await handlePlayerAction(room, clients[0], { action: 'voy', amount: 500_000 });
+      const before = { wallets: f.wallets(), ledger: ledger(game), cards0: players[0].cards, cards1: players[1].cards };
+      const r0 = Promise.withResolvers<Client>();
+      const r1 = Promise.withResolvers<Client>();
+      vi.spyOn(room, 'allowReconnection')
+        .mockImplementationOnce(() => r0.promise as ReturnType<MesaRoom['allowReconnection']>)
+        .mockImplementationOnce(() => r1.promise as ReturnType<MesaRoom['allowReconnection']>);
+
+      const drop0 = room.onLeave(clients[0], 1006);
+      const drop1 = room.onLeave(clients[1], 1006);
+      await room.onLeave(clients[2], 4000);
+
+      expect(room.state.phase).toBe('PIQUE');
+      expect(room.state.piquePot).toBe(500_000);
+      expect(room.state.players.has(players[2].id)).toBe(false);
+      expect(room.state.players.get(players[0].id)).toBe(players[0]);
+      expect(room.state.players.get(players[1].id)).toBe(players[1]);
+      expect(players[0].cards).toBe(before.cards0);
+      expect(players[1].cards).toBe(before.cards1);
+      expect(room.state.turnPlayerId).toBe(players[1].id);
+      expect(room.turnTimer).toBeUndefined();
+      expect(f.wallets()).toEqual(before.wallets);
+      expect(f.chips()).toEqual(before.wallets);
+      expect(ledger(game)).toEqual(before.ledger);
+      inventory(room);
+
+      r0.resolve(clients[0]);
+      r1.resolve(clients[1]);
+      await Promise.all([drop0, drop1]);
+      expect(room.turnTimer).toBeDefined();
+    });
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-29 PIQUE reabre con pasador pre-apuesta en gracia: vuelve y decide o expira sin banda (N=%i)',
+      async n => {
+        for (const mode of ['vuelve-voy', 'expira'] as const) {
+          const manoIdx = n === 7 ? 6 : 0;
+          const f = await piqueSetup(n, { manoIdx });
+          const { room, players, clients, game } = f;
+          onTestFinished(() => cleanupPique(room));
+
+          const passerIdx = manoIdx;
+          const voyIdx = (manoIdx + 1) % n;
+          const passer = players[passerIdx];
+          const voy = players[voyIdx];
+
+          // Mano pasa antes del precio y cae en gracia.
+          await handlePlayerAction(room, clients[passerIdx], { action: 'paso' });
+          expect(room.piquePreBetPasserIds.has(passer.id)).toBe(true);
+          const reserve = vi.spyOn(room, 'allowReconnection');
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          const drop = room.onLeave(clients[passerIdx], 1006);
+
+          // Siguiente hace Voy (500.000) y el resto pasa post-apuesta → reabre al pasador en gracia.
+          await handlePlayerAction(room, clients[voyIdx], { action: 'voy', amount: 500_000 });
+          for (let step = 2; step < n; step++) {
+            const idx = (manoIdx + step) % n;
+            await handlePlayerAction(room, clients[idx], { action: 'paso' });
+          }
+
+          expect(room.piqueReopenActive).toBe(true);
+          expect(room.piqueReopenPendingIds.has(passer.id)).toBe(true);
+          expect(room.piquePassPlayerIds.has(passer.id)).toBe(false);
+          expect(room.state.turnPlayerId).toBe(passer.id);
+          expect(room.turnTimer).toBeUndefined();
+          inventory(room);
+
+          if (mode === 'vuelve-voy') {
+            await vi.advanceTimersByTimeAsync(59_999);
+            reserve.mock.results[0].value.resolve(clients[passerIdx]);
+            await drop;
+            expect(room.turnTimer).toBeDefined();
+            await handlePlayerAction(room, clients[passerIdx], { action: 'voy', amount: 500_000 });
+            expect(room.state.phase).toBe('COMPLETAR');
+            expect(room.state.piquePot).toBe(1_000_000);
+            const expectedWallets = players.map((_, i) => (i === passerIdx || i === voyIdx ? 500_000 : 1_000_000));
+            expect(f.wallets()).toEqual(expectedWallets);
+            expect(f.chips()).toEqual(expectedWallets);
+            inventory(room);
+          } else {
+            await vi.advanceTimersByTimeAsync(60_000);
+            await drop;
+            await room.piqueSettlementInFlight;
+
+            // El pasador expirado NO paga banda por desconexión y sus cartas vuelven al mazo.
+            expect(room.state.players.has(passer.id)).toBe(false);
+            expect(room.piquePassPlayerIds.has(passer.id)).toBe(false);
+            expect(room.state.piquePot).toBe(0);
+            const postBetPassers = n - 2;
+            const expectedPhase = n >= 3 ? 'BARAJANDO' : 'LOBBY';
+            expect(room.state.phase).toBe(expectedPhase);
+            const expectedWallets = players.map((_, i) => {
+              if (i === passerIdx) return 1_000_000; // 0 banda por desconexión
+              if (i === voyIdx) return 1_000_000 + postBetPassers * 200_000;
+              return 800_000; // pasadores post-apuesta sí pagan banda
+            });
+            expect(f.wallets()).toEqual(expectedWallets);
+            expect(f.chips().filter((_, i) => i !== passerIdx)).toEqual(expectedWallets.filter((_, i) => i !== passerIdx));
+            const sumDelta = expectedWallets.reduce((sum, w) => sum + (w - 1_000_000), 0);
+            expect(sumDelta).toBe(0);
+            inventory(room);
+          }
+          cleanupPique(room);
+        }
+      },
+    );
+
+    it('ID-29 PIQUE reabre omitiendo al pasador pre-apuesta que ya salió consentido', async () => {
+      const f = await piqueSetup(4);
+      const { room, players, clients, game } = f;
+      onTestFinished(() => cleanupPique(room));
+
+      // P0 y P1 pasan pre-apuesta; P0 sale consentido antes de la apuesta de P2.
+      await handlePlayerAction(room, clients[0], { action: 'paso' });
+      await handlePlayerAction(room, clients[1], { action: 'paso' });
+      await room.onLeave(clients[0], 4000);
+      expect(room.piquePreBetPasserIds.has(players[0].id)).toBe(false);
+      expect(room.piquePassPlayerIds.has(players[0].id)).toBe(false);
+
+      await handlePlayerAction(room, clients[2], { action: 'voy', amount: 500_000 });
+      await handlePlayerAction(room, clients[3], { action: 'paso' });
+
+      // Reabre solo a P1 (presente) y nunca espera ni cobra banda a P0 (ausente).
+      expect(room.piqueReopenActive).toBe(true);
+      expect([...room.piqueReopenPendingIds]).toEqual([players[1].id]);
+      expect(room.state.turnPlayerId).toBe(players[1].id);
+      expect(room.turnTimer).toBeDefined();
+      inventory(room);
+
+      await handlePlayerAction(room, clients[1], { action: 'paso' });
+      await room.piqueSettlementInFlight;
+
+      expect(room.state.phase).toBe('BARAJANDO');
+      expect(room.state.piquePot).toBe(0);
+      expect(f.wallets()).toEqual([1_000_000, 800_000, 1_400_000, 800_000]);
+      expect(f.chips()).toEqual([1_000_000, 800_000, 1_400_000, 800_000]);
+      expect(ledger(game).some(e => e.user_id === players[0].supabaseUserId)).toBe(false);
+      inventory(room);
+    });
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-29 PIQUE único Voy en gracia gana devolución y banda prevista en PostgreSQL (N=%i)',
+      async n => {
+        const manoIdx = n === 2 ? 0 : n - 1;
+        const f = await piqueSetup(n, { manoIdx });
+        const { room, players, clients, game } = f;
+        onTestFinished(() => cleanupPique(room));
+
+        const voyIdx = manoIdx;
+        const voy = players[voyIdx];
+        await handlePlayerAction(room, clients[voyIdx], { action: 'voy', amount: 500_000 });
+
+        // El único Voy cae en gracia de 60 s.
+        const receipt = Promise.withResolvers<Client>();
+        vi.spyOn(room, 'allowReconnection').mockImplementation(
+          () => receipt.promise as ReturnType<MesaRoom['allowReconnection']>,
+        );
+        const dropVoy = room.onLeave(clients[voyIdx], 1006);
+        expect(voy.connected).toBe(false);
+
+        // Todos los demás pasan explícitamente durante su gracia.
+        for (let step = 1; step < n; step++) {
+          const idx = (manoIdx + step) % n;
+          await handlePlayerAction(room, clients[idx], { action: 'paso' });
+        }
+        await room.piqueSettlementInFlight;
+
+        expect(room.financialReviewLocked).toBe(false);
+        expect(room.state.piquePot).toBe(0);
+        const bandaTotal = (n - 1) * 200_000;
+        const expectedWallets = players.map((_, i) => (i === voyIdx ? 1_000_000 + bandaTotal : 800_000));
+        expect(f.wallets()).toEqual(expectedWallets);
+        expect(f.chips()).toEqual(expectedWallets);
+        expect(expectedWallets.reduce((sum, w) => sum + (w - 1_000_000), 0)).toBe(0);
+        expect(room.state.phase).toBe(n === 2 ? 'LOBBY' : 'BARAJANDO');
+        expect(room.state.dealerId).not.toBe(voy.id);
+        inventory(room);
+
+        // El Voy vuelve dentro de su gracia con saldo ya conciliado.
+        receipt.resolve(clients[voyIdx]);
+        await dropVoy;
+        expect(voy.connected).toBe(true);
+        expect(f.wallets()).toEqual(f.chips());
+      },
+    );
+
+    it('ID-29 PIQUE único Voy en gracia en N=3 cobra banda a pasadores aunque otro pasador también esté en gracia', async () => {
+      const f = await piqueSetup(3);
+      const { room, players, clients } = f;
+      onTestFinished(() => cleanupPique(room));
+
+      await handlePlayerAction(room, clients[0], { action: 'voy', amount: 500_000 });
+      await handlePlayerAction(room, clients[1], { action: 'paso' });
+
+      const r0 = Promise.withResolvers<Client>();
+      const r1 = Promise.withResolvers<Client>();
+      vi.spyOn(room, 'allowReconnection')
+        .mockImplementationOnce(() => r0.promise as ReturnType<MesaRoom['allowReconnection']>)
+        .mockImplementationOnce(() => r1.promise as ReturnType<MesaRoom['allowReconnection']>);
+      const drop0 = room.onLeave(clients[0], 1006);
+      const drop1 = room.onLeave(clients[1], 1006);
+
+      await handlePlayerAction(room, clients[2], { action: 'paso' });
+      await room.piqueSettlementInFlight;
+
+      expect(room.financialReviewLocked).toBe(false);
+      expect(room.state.piquePot).toBe(0);
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.dealerId).toBe(players[2].id);
+      expect(f.wallets()).toEqual([1_400_000, 800_000, 800_000]);
+      expect(f.chips()).toEqual([1_400_000, 800_000, 800_000]);
+      inventory(room);
+
+      r0.resolve(clients[0]);
+      r1.resolve(clients[1]);
+      await Promise.all([drop0, drop1]);
+    });
+
+    it.each([
+      { label: 'único Voy sin aporte trazado (expira 60 s)', n: 3, othersFolded: true, clearContributions: true, consented: false },
+      { label: 'Voy sin aporte trazado con rival pendiente (expira 60 s)', n: 3, othersFolded: false, clearContributions: true, consented: false },
+      { label: 'único Voy sin aporte trazado (salida consentida)', n: 3, othersFolded: true, clearContributions: true, consented: true },
+      { label: 'Voy con aporte trazado en N=2 (expira 60 s sin cierre)', n: 2, othersFolded: false, clearContributions: false, consented: false },
+      { label: 'Voy sin aporte trazado en N=7 (expira 60 s)', n: 7, othersFolded: false, clearContributions: true, consented: false },
+    ])(
+      'ID-29 PIQUE bloquea sin vaciar pique ni cobrar banda: $label',
+      async ({ n, othersFolded, clearContributions, consented }) => {
+        const f = await piqueSetup(n);
+        const { room, players, clients, game } = f;
+        onTestFinished(() => cleanupPique(room));
+
+        await handlePlayerAction(room, clients[0], { action: 'voy', amount: 500_000 });
+        if (othersFolded) {
+          for (const p of players.slice(1)) {
+            p.isFolded = true;
+            p.hasActed = true;
+            room.piquePassPlayerIds.add(p.id);
+          }
+        }
+        if (clearContributions) room.piqueContributions.clear();
+
+        const before = {
+          wallets: f.wallets(),
+          chips: f.chips(),
+          ledger: ledger(game),
+          cards: players[0].cards,
+        };
+        const settleCallsBefore = calls.filter(c => c.name === 'settle_pique_restart' && c.args.p_game_id === game).length;
+
+        if (consented) {
+          await room.onLeave(clients[0], 4000);
+        } else {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          const drop = room.onLeave(clients[0], 1006);
+          await vi.advanceTimersByTimeAsync(60_000);
+          await drop;
+        }
+
+        // Reintentar restartPique tras el bloqueo tampoco debe mover dinero ni vaciar pique.
+        await room.restartPique();
+
+        expect(room.financialReviewLocked).toBe(true);
+        expect(room.state.phase).toBe('PIQUE');
+        expect(room.state.piquePot).toBe(500_000);
+        expect(room.state.turnPlayerId).toBe('');
+        expect(room.state.players.get(players[0].id)).toBe(players[0]);
+        expect(players[0].cards).toBe(before.cards);
+        expect(calls.filter(c => c.name === 'settle_pique_restart' && c.args.p_game_id === game)).toHaveLength(settleCallsBefore);
+        expect(f.wallets()).toEqual(before.wallets);
+        expect(f.chips()).toEqual(before.chips);
+        expect(ledger(game)).toEqual(before.ledger);
+        inventory(room);
+      },
+    );
+
+    it('ID-29 PIQUE en N=2 con único Voy en gracia y rival que sale consentido devuelve sin banda vía settle_pique_restart', async () => {
+      const f = await piqueSetup(2);
+      const { room, players, clients, game } = f;
+      onTestFinished(() => cleanupPique(room));
+
+      await handlePlayerAction(room, clients[0], { action: 'voy', amount: 500_000 });
+      const r0 = Promise.withResolvers<Client>();
+      vi.spyOn(room, 'allowReconnection').mockImplementation(
+        () => r0.promise as ReturnType<MesaRoom['allowReconnection']>,
+      );
+      const drop0 = room.onLeave(clients[0], 1006);
+
+      // P1 sale consentido sin pasar: no resetea a ciegas ni cobra banda; devuelve el pique de forma durable.
+      await room.onLeave(clients[1], 4000);
+      await room.piqueSettlementInFlight;
+
+      expect(room.financialReviewLocked).toBe(false);
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.piquePot).toBe(0);
+      expect(room.state.players.has(players[1].id)).toBe(false);
+      expect(f.wallets()).toEqual([1_000_000, 1_000_000]);
+      expect(players[0].chips).toBe(1_000_000);
+      expect(calls.filter(c => c.name === 'settle_pique_restart' && c.args.p_game_id === game)).toHaveLength(1);
+      inventory(room);
+
+      r0.resolve(clients[0]);
+      await drop0;
+    });
+
+    it('ID-29 PIQUE en reapertura con dos pasadores pre-apuesta cede al segundo cuando el primero expira en gracia', async () => {
+      const f = await piqueSetup(4);
+      const { room, players, clients, game } = f;
+      onTestFinished(() => cleanupPique(room));
+
+      await handlePlayerAction(room, clients[0], { action: 'paso' });
+      await handlePlayerAction(room, clients[1], { action: 'paso' });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const drop0 = room.onLeave(clients[0], 1006);
+
+      await handlePlayerAction(room, clients[2], { action: 'voy', amount: 500_000 });
+      await handlePlayerAction(room, clients[3], { action: 'paso' });
+
+      expect(room.piqueReopenActive).toBe(true);
+      expect(room.state.turnPlayerId).toBe(players[0].id);
+      expect(room.turnTimer).toBeUndefined();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      await drop0;
+
+      // Al expirar P0 no paga banda y cede turno con reloj a P1.
+      expect(room.state.players.has(players[0].id)).toBe(false);
+      expect(room.state.turnPlayerId).toBe(players[1].id);
+      expect(room.turnTimer).toBeDefined();
+      inventory(room);
+
+      await handlePlayerAction(room, clients[1], { action: 'paso' });
+      await room.piqueSettlementInFlight;
+
+      expect(room.state.phase).toBe('BARAJANDO');
+      expect(room.state.piquePot).toBe(0);
+      expect(f.wallets()).toEqual([1_000_000, 800_000, 1_400_000, 800_000]);
+      expect(ledger(game).some(e => e.user_id === players[0].supabaseUserId)).toBe(false);
+      inventory(room);
+    });
+
+    it('ID-29 PIQUE único Voy en gracia con minPique 1.000.000 cobra tarifa de 500.000 y registra deuda parcial en SQL', async () => {
+      const f = await piqueSetup(3, { minPique: 1_000_000 });
+      const { room, players, clients, game } = f;
+      onTestFinished(() => cleanupPique(room));
+
+      // Dejar saldo real de P1 en 150.000 vía partida previa para probar banda parcial (350.000 de deuda sobre 500.000).
+      const priorGame = randomUUID();
+      sql(`insert into public.games(id,table_id,status) select :'pg', table_id, 'in_progress' from public.games where id=:'g'`,
+        { pg: priorGame, g: game });
+      expect(json(`select public.process_ledger_entry(p_user_id => :'u', p_amount_cents => 850000, p_type => 'bet', p_direction => 'debit', p_game_id => :'pg')`,
+        { u: players[1].supabaseUserId, pg: priorGame }, true).success).toBe(true);
+      players[1].chips = 150_000;
+      expect(f.wallets()).toEqual(f.chips());
+
+      await handlePlayerAction(room, clients[0], { action: 'voy', amount: 1_000_000 });
+      const r0 = Promise.withResolvers<Client>();
+      vi.spyOn(room, 'allowReconnection').mockImplementation(
+        () => r0.promise as ReturnType<MesaRoom['allowReconnection']>,
+      );
+      const drop0 = room.onLeave(clients[0], 1006);
+
+      await handlePlayerAction(room, clients[1], { action: 'paso' });
+      await handlePlayerAction(room, clients[2], { action: 'paso' });
+      await room.piqueSettlementInFlight;
+
+      expect(room.financialReviewLocked).toBe(false);
+      expect(room.state.piquePot).toBe(0);
+      expect(players[1].isWaiting).toBe(true);
+      // P0 recupera 1.000.000 + 150.000 (P1) + 500.000 (P2) = 1.650.000; P1 queda en 0 con deuda de 350.000; P2 queda en 500.000.
+      expect(f.wallets()).toEqual([1_650_000, 0, 500_000]);
+      expect(f.chips()).toEqual([1_650_000, 0, 500_000]);
+      const debts: { payer_id: string; creditor_id: string; pending_cents: number }[] = json(
+        `select coalesce(jsonb_agg(jsonb_build_object('payer_id',payer_id,'creditor_id',creditor_id,'pending_cents',pending_cents)),'[]')
+         from public.pique_banda_debts where game_id=:'g'`,
+        { g: game },
+      );
+      expect(debts).toEqual([{
+        payer_id: players[1].supabaseUserId,
+        creditor_id: players[0].supabaseUserId,
+        pending_cents: 350_000,
+      }]);
+      inventory(room);
+
+      r0.resolve(clients[0]);
+      await drop0;
+    });
+  });
+
+  describe('ID-30 remapeo por identidad, privacidad, all-in desconectado y carreras', () => {
+    const cleanup = (room: MesaRoom) => {
+      if (vi.isFakeTimers()) { vi.clearAllTimers(); vi.useRealTimers(); }
+      ledgerResponse = undefined;
+      awardResponse = undefined;
+      room.clock.clear();
+      vi.restoreAllMocks();
+    };
+
+    const makeClient = (sessionId: string, onLeaveSync?: () => void) => ({
+      sessionId,
+      reconnectionToken: `tok-${sessionId}`,
+      send: vi.fn(),
+      leave: vi.fn(() => { onLeaveSync?.(); }),
+    }) as unknown as Client;
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-30 reconexión por identidad remapea sessionId sin fantasma ni baja sincrónica del socket viejo (N=%i)',
+      async n => {
+        const main = Array<number>(n).fill(100_000);
+        const pique = [80_000, ...Array<number>(n - 1).fill(0)];
+        const f = await setup(main, pique);
+        const { room, players, game } = f;
+        onTestFinished(() => cleanup(room));
+        vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
+        if (n === 2) room.state.isFirstGame = false;
+        room.autoDispose = false;
+        room.state.phase = 'GUERRA';
+        const targetIdx = n % 2 === 1 ? n - 1 : 0;
+        const target = players[targetIdx];
+        room.state.dealerId = room.state.activeManoId = room.state.turnPlayerId = target.id;
+        const originalCards = target.cards;
+        const oldSessionId = target.id;
+
+        // Simular que el socket viejo dispara onLeave(4000) sincrónicamente al ser reemplazado.
+        const oldClient = makeClient(oldSessionId, () => { void room.onLeave(oldClient, 4000); });
+        room.clientMap.set(oldSessionId, oldClient);
+        vi.spyOn(room, 'clients', 'get').mockReturnValue([oldClient] as never);
+
+        const newSessionId = `rejoined-${n}-${targetIdx}`;
+        const newClient = makeClient(newSessionId);
+        await handleConnectionJoin(room, newClient, {
+          userId: target.supabaseUserId, nickname: target.nickname, chips: 10_000_000,
+        });
+
+        expect(room.financialReviewLocked).toBe(false);
+        expect(room.state.players.size).toBe(n);
+        expect(room.state.players.has(oldSessionId)).toBe(false);
+        const restored = room.state.players.get(newSessionId)!;
+        expect(restored).toBeDefined();
+        expect(restored.supabaseUserId).toBe(target.supabaseUserId);
+        expect(restored.connected).toBe(true);
+        expect(restored.cards).toBe(originalCards);
+        expect(restored.totalMainBet).toBe(100_000);
+        expect(room.seatOrder).toContain(newSessionId);
+        expect(room.seatOrder).not.toContain(oldSessionId);
+        expect(room.state.dealerId).toBe(newSessionId);
+        expect(room.state.activeManoId).toBe(newSessionId);
+        expect(room.state.turnPlayerId).toBe(newSessionId);
+        expect(room.clientMap.get(newSessionId)).toBe(newClient);
+        expect(room.clientMap.has(oldSessionId)).toBe(false);
+        if (targetIdx === 0) {
+          expect(room.piqueContributions.get(newSessionId)).toBe(80_000);
+          expect(room.piqueStaked.get(newSessionId)).toBe(80_000);
+          expect(room.piqueContributions.has(oldSessionId)).toBe(false);
+        }
+        expect((newClient.send as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('private-cards', originalCards.split(','));
+        expect((oldClient.leave as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(4000, 'Replaced by new connection');
+        inventory(room);
+
+        // Además: el remapeo desde gracia nativa cancela la reserva previa y no expulsa al vencer 60 s.
+        const secondSessionId = `rejoined2-${n}-${targetIdx}`;
+        const secondClient = makeClient(secondSessionId);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const drop = room.onLeave(newClient, 1006);
+        await vi.advanceTimersByTimeAsync(1_000);
+        await handleConnectionJoin(room, secondClient, {
+          userId: target.supabaseUserId, nickname: target.nickname, chips: 10_000_000,
+        });
+        await vi.advanceTimersByTimeAsync(60_000);
+        await drop;
+        expect(room.state.players.size).toBe(n);
+        expect(room.state.players.has(secondSessionId)).toBe(true);
+        expect(room.state.players.has(newSessionId)).toBe(false);
+        expect(f.wallets()).toEqual(room.seatOrder.map(id => room.state.players.get(id)!.chips));
+        expect(ledger(game)).toHaveLength(n + 1);
+        inventory(room);
+      },
+    );
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-30 ingreso ajeno durante mano activa queda en espera sin robar dealerId ni recibir cartas (N=%i)',
+      async n => {
+        const f = await setup(Array<number>(n).fill(100_000));
+        const { room, players, game } = f;
+        onTestFinished(() => cleanup(room));
+        vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
+        if (n === 2) room.state.isFirstGame = false;
+        room.state.phase = 'GUERRA';
+        // Dealer desconectado (p. ej. all-in): un recién llegado en espera NO debe robar dealerId.
+        players[0].connected = false;
+        players[0].isAllIn = true;
+        const dealerBefore = room.state.dealerId;
+        const seatOrderBefore = [...room.seatOrder];
+
+        const outsiderClient = makeClient('outsider-late');
+        await handleConnectionJoin(room, outsiderClient, {
+          userId: randomUUID(), nickname: 'Tardio', chips: 10_000_000,
+        });
+
+        const outsider = room.state.players.get('outsider-late')!;
+        expect(outsider).toBeDefined();
+        expect(outsider.isWaiting).toBe(true);
+        expect(outsider.cards).toBe('');
+        expect(room.seatOrder).toEqual(seatOrderBefore);
+        expect(room.state.dealerId).toBe(dealerBefore);
+        expect((outsiderClient.send as ReturnType<typeof vi.fn>)).not.toHaveBeenCalledWith('private-cards', expect.anything());
+        expect(f.wallets()).toEqual(f.chips());
+        expect(ledger(game)).toHaveLength(n);
+        inventory(room);
+      },
+    );
+
+    it('ID-30 anónimo no hereda cartas por deviceId (ni de ghost anónimo ni de usuario autenticado)', async () => {
+      const f = await setup([100_000, 100_000, 100_000]);
+      const { room, players, game } = f;
+      onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
+      room.state.phase = 'GUERRA';
+
+      // Caso A: ghost anónimo con mismo deviceId → rechazado sin exponer cartas.
+      players[0].supabaseUserId = '';
+      players[0].deviceId = 'dev-anon';
+      players[0].connected = false;
+      const anonA = makeClient('anon-a');
+      await expect(handleConnectionJoin(room, anonA, { deviceId: 'dev-anon', chips: 10_000_000 })).rejects.toThrow();
+      expect((anonA.send as ReturnType<typeof vi.fn>)).not.toHaveBeenCalledWith('private-cards', expect.anything());
+      expect(room.state.players.get(players[0].id)).toBe(players[0]);
+
+      // Caso B: ghost autenticado con mismo deviceId → anónimo nunca hereda asiento ni cartas privadas.
+      players[1].deviceId = 'dev-auth';
+      players[1].connected = false;
+      const cardsP1 = players[1].cards;
+      const anonB = makeClient('anon-b');
+      await handleConnectionJoin(room, anonB, { deviceId: 'dev-auth', chips: 10_000_000 });
+      const joinedB = room.state.players.get('anon-b')!;
+      expect(joinedB.isWaiting).toBe(true);
+      expect(joinedB.cards).toBe('');
+      expect(room.state.players.get(players[1].id)?.cards).toBe(cardsP1);
+      expect((anonB.send as ReturnType<typeof vi.fn>)).not.toHaveBeenCalledWith('private-cards', expect.anything());
+      expect(ledger(game)).toHaveLength(3);
+      inventory(room);
+    });
+
+    it.each([3, 4, 5, 6, 7])(
+      'ID-30 salida simultánea con timer y acción encolada avanza un solo turno sin fantasma (N=%i)',
+      async n => {
+        const f = await setup(Array<number>(n).fill(0));
+        const { room, players, game } = f;
+        onTestFinished(() => cleanup(room));
+        room.state.phase = 'GUERRA';
+        const clients = players.map(p => {
+          const c = makeClient(p.id);
+          room.clientMap.set(p.id, c);
+          return c;
+        });
+        room.startTurnTimer();
+
+        // Retener actionQueue para que la acción encolada compita contra abandon + onLeave + timer del saliente.
+        const oldTimer = room.turnTimer;
+        const gate = Promise.withResolvers<void>();
+        room.actionQueue = gate.promise;
+        const queuedPaso = handlePlayerAction(room, clients[0], { action: 'paso' });
+
+        handleAbandon(room, clients[0]);
+        await room.onLeave(clients[0], 4000);
+        // El timer anterior del saliente quedó cancelado; además una invocación tardía no avanza otro turno.
+        expect(oldTimer?.active).toBe(false);
+        gate.resolve();
+        await queuedPaso;
+
+        // Turno pasa exactamente una vez a players[1] (no salta a players[2]) y sin fantasma.
+        expect(room.state.players.has(players[0].id)).toBe(false);
+        expect(room.seatOrder).not.toContain(players[0].id);
+        expect(room.state.turnPlayerId).toBe(players[1].id);
+        expect(players[1].hasActed).toBe(false);
+        expect(players[1].isFolded).toBe(false);
+        expect(f.wallets()).toEqual(f.chips());
+        expect(ledger(game)).toHaveLength(0);
+        inventory(room);
+      },
+    );
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-30 all-in desconectado con un solo conectado conserva el turno de igualar y gana en showdown (N=%i)',
+      async n => {
+        // P0 tiene Segunda (1-O,5-O,6-O,7-O) y va all-in por 300.000; P1 tiene mano menor y sigue conectado.
+        const f = await setup([300_000, ...Array<number>(n - 1).fill(0)], [], [0]);
+        const { room, players, game } = f;
+        onTestFinished(() => cleanup(room));
+        if (n === 2) room.state.isFirstGame = false;
+        room.state.phase = 'GUERRA';
+        room.state.currentMaxBet = 300_000;
+        room.state.highestBetPlayerId = players[0].id;
+        players[0].roundBet = 300_000;
+        players[0].hasActed = true;
+        players[0].isAllIn = true;
+        players[0].connected = false; // all-in desconectado
+        const clients = players.map(p => {
+          const c = makeClient(p.id);
+          room.clientMap.set(p.id, c);
+          return c;
+        });
+
+        // Dar manos NINGUNA a P2..Pn-1 para que su paso sea fold inmediato sin abrir Llevo Juego.
+        if (n >= 3) {
+          const fixedHands = ['1-O,5-O,6-O,7-O', '2-O,3-O,4-B,5-B'];
+          const pool = createDeck().filter(c => !fixedHands.some(h => h.split(',').includes(c)));
+          // Formar manos NINGUNA (ni 4 del mismo palo, ni 4 palos distintos, ni Chivo A-6-7).
+          const bySuit = (s: string) => pool.filter(c => c.endsWith(`-${s}`));
+          const c = bySuit('C'), e = bySuit('E'), b = bySuit('B'), o = bySuit('O');
+          const ningunaHands = [
+            [c[0], c[1], e[0], e[1]],
+            [c[2], c[3], e[2], e[3]],
+            [c[4], c[5], b[0], b[1]],
+            [e[4], e[5], b[2], b[3]],
+            [c[6], e[6], o[0], o[1]],
+          ].map(cards => cards.join(','));
+          for (let i = 0; i < n; i++) {
+            room.setPlayerCards(players[i].id, i < 2 ? fixedHands[i] : ningunaHands[i - 2]);
+          }
+          const used = players.flatMap(p => p.cards.split(','));
+          room.deck = createDeck().filter(card => !used.includes(card));
+          inventory(room);
+        }
+
+        // En N>=3, los rivales P2..Pn-1 foldean antes de que P1 (único conectado restante) haya actuado.
+        if (n >= 3) {
+          room.state.turnPlayerId = players[2].id;
+          for (let i = 2; i < n; i++) {
+            await handlePlayerAction(room, clients[i], { action: 'paso' });
+          }
+          // P0 sigue compitiendo por su all-in: NO debe devolverse el all-in ni saltarse el turno de P1.
+          expect(room.state.phase).toBe('GUERRA');
+          expect(room.state.turnPlayerId).toBe(players[1].id);
+          expect(room.state.pot).toBe(300_000);
+          expect(players[0].totalMainBet).toBe(300_000);
+        } else {
+          room.state.turnPlayerId = players[1].id;
+        }
+
+        // P1 (único conectado) iguala los 300.000 en PostgreSQL → pasa a CANTICOS, hace check y va a SHOWDOWN comparando [P0, P1].
+        await handlePlayerAction(room, clients[1], { action: 'igualar' });
+        expect(room.state.phase).toBe('CANTICOS');
+        expect(room.state.turnPlayerId).toBe(players[1].id);
+        await handlePlayerAction(room, clients[1], { action: 'paso' });
+        await vi.waitFor(() => expect(room.pendingShowdownData?.persisted).toBe(true));
+        expect(room.pendingShowdownData?.overallWinnerId).toBe(players[0].id);
+        expect(room.state.phase).toBe('SHOWDOWN');
+        expect(room.financialReviewLocked).toBe(false);
+
+        // Pozo de 600.000 (aporte ganador 300.000 → ganado 300.000 → comisión 15.000 → neto 585.000).
+        const expectedWallets = [585_000, 700_000, ...Array<number>(n - 2).fill(1_000_000)];
+        expect(f.wallets()).toEqual(expectedWallets);
+        expect(f.chips()).toEqual(expectedWallets);
+        const sumDelta = expectedWallets.reduce((acc, w, i) => acc + (w - f.opening[i]), 0);
+        expect(sumDelta + 15_000).toBe(0);
+        inventory(room);
+      },
+    );
+
+    it('ID-30 alta tardía y espectador durante SHOWDOWN_WAIT/SHOWDOWN de ganador único no alteran ganador ni muestra', async () => {
+      const f = await setup([100_000, 100_000, 100_000]);
+      const { room, players, game } = f;
+      onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
+      vi.spyOn(SupabaseService, 'validateSupervisionToken').mockResolvedValue({ valid: true, adminId: randomUUID() });
+
+      players[1].isFolded = true;
+      players[2].isFolded = true;
+      await room.startPhase6Showdown();
+      expect(room.state.phase).toBe('SHOWDOWN_WAIT');
+      expect(room.state.turnPlayerId).toBe(players[0].id);
+      const timer = room.showdownAutoTimer;
+
+      // Alta tardía y espectador admin entran durante SHOWDOWN_WAIT.
+      const lateClient = makeClient('late-waiter');
+      await handleConnectionJoin(room, lateClient, {
+        userId: randomUUID(), nickname: 'TardioShowdown', chips: 10_000_000,
+      });
+      const specClient = makeClient('admin-spec');
+      await handleConnectionJoin(room, specClient, { spectator: true, supervisionToken: 'tok-valid' });
+
+      // Ninguno puede decidir show/muck ni cancelar el reloj del ganador.
+      handleShowMuck(room, lateClient, { action: 'hide' });
+      handleShowMuck(room, specClient, { action: 'show' });
+      expect(room.state.phase).toBe('SHOWDOWN_WAIT');
+      expect(room.showdownAutoTimer).toBe(timer);
+      expect(room.state.turnPlayerId).toBe(players[0].id);
+      expect(room.state.dealerId).toBe(players[0].id);
+
+      // Ganador elige mostrar → entra a SHOWDOWN; ni el tardío ni el espectador pueden cerrarlo.
+      const winnerClient = makeClient(players[0].id);
+      handleShowMuck(room, winnerClient, { action: 'show' });
+      expect(room.state.phase).toBe('SHOWDOWN');
+      handleDismissShowdown(room, lateClient);
+      handleDismissShowdown(room, specClient);
+      expect(room.state.phase).toBe('SHOWDOWN');
+      expect(ledger(game)).toHaveLength(3);
+
+      // Solo un participante de la mano puede cerrar y liquidar una única vez al ganador real.
+      const awardSpy = vi.spyOn(room, 'awardPot');
+      handleDismissShowdown(room, winnerClient);
+      await Promise.all(awardSpy.mock.results.map(r => r.value));
+      expect(awardSpy).toHaveBeenCalledTimes(1);
+      expect(room.state.phase).toBe('LOBBY');
+      expect(f.wallets()).toEqual([1_190_000, 900_000, 900_000]);
+      expect(f.chips()).toEqual([1_190_000, 900_000, 900_000]);
+      inventory(room);
+    });
+
+    it('ID-30 endHandEarly nunca selecciona a un jugador en espera como ganador', async () => {
+      const f = await setup([0, 0, 0]);
+      const { room, players } = f;
+      onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
+      room.state.phase = 'GUERRA';
+      players.forEach(p => { p.isFolded = true; });
+      const lateClient = makeClient('late-only');
+      await handleConnectionJoin(room, lateClient, {
+        userId: randomUUID(), nickname: 'TardioSolo', chips: 10_000_000,
+      });
+
+      room.endHandEarly();
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.turnPlayerId).not.toBe('late-only');
+    });
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-30 request-resync respeta Admin Blindness y privacidad de cartas entre jugadores (N=%i)',
+      async n => {
+        const f = await setup(Array<number>(n).fill(100_000));
+        const { room, players } = f;
+        onTestFinished(() => cleanup(room));
+        vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
+        vi.spyOn(SupabaseService, 'validateSupervisionToken').mockResolvedValue({ valid: true, adminId: randomUUID() });
+        if (n === 2) room.state.isFirstGame = false;
+        room.state.phase = 'DECLARAR_JUEGO';
+
+        const specClient = makeClient('spec-resync');
+        await handleConnectionJoin(room, specClient, { spectator: true, supervisionToken: 'tok-valid' });
+        (specClient.send as ReturnType<typeof vi.fn>).mockClear();
+        handleRequestResync(room, specClient);
+        expect(room.state.players.has('spec-resync')).toBe(false);
+        expect(specClient.send).not.toHaveBeenCalled();
+
+        const waitClient = makeClient('wait-resync');
+        await handleConnectionJoin(room, waitClient, {
+          userId: randomUUID(), nickname: 'EnEspera', chips: 10_000_000,
+        });
+        (waitClient.send as ReturnType<typeof vi.fn>).mockClear();
+        handleRequestResync(room, waitClient);
+        expect(waitClient.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+        expect(waitClient.send).not.toHaveBeenCalledWith('declarar-juego-option', expect.anything());
+
+        // Cada jugador recibe únicamente sus propias cartas (cero cartas de otros asientos).
+        const allCards = players.flatMap(p => p.cards.split(','));
+        for (const p of players) {
+          const own = p.cards.split(',');
+          const foreign = allCards.filter(c => !own.includes(c));
+          const c = makeClient(p.id);
+          handleRequestResync(room, c);
+          const sent = (c.send as ReturnType<typeof vi.fn>).mock.calls;
+          expect(sent).toContainEqual(['private-cards', own]);
+          expect(sent.filter(([type]) => type === 'private-cards')).toHaveLength(1);
+          const serialized = JSON.stringify(sent);
+          for (const card of foreign) expect(serialized).not.toContain(card);
+        }
+        inventory(room);
+      },
+    );
+  });
+
+  describe('ID-31/32/33 Lote 10: moderación, cancelación, caída y H12', () => {
+    const cleanup = (room: MesaRoom) => {
+      if (vi.isFakeTimers()) { vi.clearAllTimers(); vi.useRealTimers(); }
+      ledgerResponse = undefined;
+      awardResponse = undefined;
+      room.clock.clear();
+      vi.restoreAllMocks();
+    };
+
+    const makeClient = (sessionId: string, onLeaveSync?: (code?: number) => void) => ({
+      sessionId,
+      reconnectionToken: `tok-${sessionId}`,
+      send: vi.fn(),
+      leave: vi.fn((code?: number) => { onLeaveSync?.(code); }),
+    }) as unknown as Client;
+
+    const addAdmin = (room: MesaRoom, sessionId = 'admin-spec') => {
+      const admin = makeClient(sessionId);
+      room.spectators.set(sessionId, admin);
+      room.spectatorAdminIds.set(sessionId, randomUUID());
+      return admin;
+    };
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-31 moderación en LOBBY expulsa sin cancelar mano ni activar gracia con cierre sincrónico (N=%i)',
+      async n => {
+        const f = await setup(Array<number>(n).fill(0));
+        const { room, players, game } = f;
+        onTestFinished(() => cleanup(room));
+        room.state.phase = 'LOBBY';
+        players.forEach(p => room.setPlayerCards(p.id, ''));
+        room.deck = createDeck();
+        const admin = addAdmin(room);
+        const allowSpy = vi.spyOn(room, 'allowReconnection');
+        const target = players[n - 1];
+        const targetClient = makeClient(target.id, code => { void room.onLeave(targetClient, code); });
+        room.clientMap.set(target.id, targetClient);
+        vi.spyOn(room, 'clients', 'get').mockReturnValue([targetClient] as never);
+
+        const cancelCallsBefore = calls.filter(c => c.name === 'cancel_active_hand').length;
+        await handleAdminKick(room, admin, { playerId: target.id });
+
+        expect(calls.filter(c => c.name === 'cancel_active_hand')).toHaveLength(cancelCallsBefore);
+        expect(allowSpy).not.toHaveBeenCalled();
+        expect(room.state.players.has(target.id)).toBe(false);
+        expect(room.seatOrder).not.toContain(target.id);
+        expect(f.wallets()).toEqual(Array<number>(n).fill(1_000_000));
+        expect(ledger(game)).toHaveLength(0);
+        inventory(room);
+      },
+    );
+
+    it('ID-31 handleAdminBan cancela reserva de gracia, revoca voz y no reactiva gracia al cerrar socket', async () => {
+      const f = await setup([0, 0, 0]);
+      const { room, players } = f;
+      onTestFinished(() => cleanup(room));
+      room.state.phase = 'LOBBY';
+      players.forEach(p => room.setPlayerCards(p.id, ''));
+      room.deck = createDeck();
+      const admin = addAdmin(room);
+      const voiceSpy = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
+
+      // P1 está desconectado en gracia de 60 s cuando el admin lo banea.
+      const target = players[1];
+      const targetClient = makeClient(target.id, code => {
+        const idx = room.clients.indexOf(targetClient as never);
+        if (idx !== -1) room.clients.splice(idx, 1);
+        void room.onLeave(targetClient, code);
+      });
+      room.clientMap.set(target.id, targetClient);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const allowSpy = vi.spyOn(room, 'allowReconnection');
+      const drop = room.onLeave(targetClient, 1006);
+      expect(room.hasReservedSeat(target.id, targetClient.reconnectionToken)).toBe(true);
+
+      await handleAdminBan(room, admin, { playerId: target.id });
+      // `drop` resuelve de inmediato sin avanzar 60 s: la reserva nativa fue cancelada por el ban.
+      await drop;
+
+      expect(allowSpy).toHaveBeenCalledTimes(1);
+      expect(room.state.players.has(target.id)).toBe(false);
+      expect(room.hasReservedSeat(target.id, targetClient.reconnectionToken)).toBe(false);
+      expect(voiceSpy).toHaveBeenCalledWith(room.roomId, target.supabaseUserId);
+      inventory(room);
+    });
+
+    it.each([2, 3, 4, 5, 6, 7])(
+      'ID-31 cancelar mano antes de pagar pique devuelve aportes netos (principal + pique) sin devolver banda previa (N=%i)',
+      async n => {
+        const f = await setup(Array<number>(n).fill(0));
+        const { room, players, game } = f;
+        onTestFinished(() => cleanup(room));
+        if (n === 2) room.state.isFirstGame = false;
+        room.state.phase = 'GUERRA';
+        const admin = addAdmin(room);
+        const tableId = sql(`select table_id from public.games where id=:'g'`, { g: game });
+
+        // Ronda 1 de pique: P0 va 500.000, P1 paga 200.000 de banda en settle_pique_restart (banda definitiva).
+        expect(await SupabaseService.recordBet(players[0].supabaseUserId, 500_000, game, tableId,
+          { phase: 'PIQUE', operationId: `pique:${game}:1:bet` })).toMatchObject({ success: true });
+        expect(json(`select public.settle_pique_restart(:'op', :'g', 1, :'w', 500000, :'payers', '{}')`, {
+          op: randomUUID(), g: game, w: players[0].supabaseUserId,
+          payers: JSON.stringify([{ user_id: players[1].supabaseUserId, owed_cents: 200_000, charged_cents: 200_000 }]),
+        }, true)).toMatchObject({ success: true });
+
+        // Ronda 2 de pique sin pagar + apuestas principales en curso.
+        for (const p of players) {
+          expect(await SupabaseService.recordBet(p.supabaseUserId, 100_000, game, tableId,
+            { phase: 'PIQUE', operationId: `pique:${game}:2:bet` })).toMatchObject({ success: true });
+          expect(await SupabaseService.recordBet(p.supabaseUserId, 200_000, game, tableId,
+            { phase: 'GUERRA', operationId: `main-${game}-${p.id}` })).toMatchObject({ success: true });
+          p.totalMainBet = 200_000;
+          room.piqueContributions.set(p.id, 100_000);
+        }
+        room.state.piquePot = n * 100_000;
+        room.state.pot = n * 200_000;
+        // Sincronizar chips iniciales con los saldos reales de SQL antes de cancelar.
+        const preWallets = f.wallets();
+        players.forEach((p, i) => { p.chips = preWallets[i]; });
+
+        const target = players[n - 1];
+        const targetClient = makeClient(target.id, code => { void room.onLeave(targetClient, code); });
+        room.clientMap.set(target.id, targetClient);
+        vi.spyOn(room, 'clients', 'get').mockReturnValue([targetClient] as never);
+
+        await handleAdminKick(room, admin, { playerId: target.id });
+
+        expect(room.financialReviewLocked).toBe(false);
+        expect(room.state.phase).toBe('LOBBY');
+        expect(room.state.players.has(target.id)).toBe(false);
+        // Banda de 200.000 entre P1→P0 se conserva; pique pendiente (100.000) + principal (200.000) se devuelven íntegros.
+        const expectedWallets = players.map((_, i) => (i === 0 ? 1_200_000 : i === 1 ? 800_000 : 1_000_000));
+        expect(f.wallets()).toEqual(expectedWallets);
+        expect(players.slice(0, -1).map(p => p.chips)).toEqual(expectedWallets.slice(0, -1));
+        expect(sql(`select status from public.games where id=:'g'`, { g: game })).toBe('finished');
+        inventory(room);
+      },
+    );
+
+    it('ID-31 cancelar mano después de pagar pique respeta premio/rake del pique y devuelve solo aportes principales', async () => {
+      const f = await setup([0, 0, 0]);
+      const { room, players, game } = f;
+      onTestFinished(() => cleanup(room));
+      room.state.phase = 'GUERRA';
+      const admin = addAdmin(room);
+      const tableId = sql(`select table_id from public.games where id=:'g'`, { g: game });
+
+      // Pique (200.000 total: 100.000 de P0 y 100.000 de P1) ya pagado a P0 (neto 195.000, rake 5.000).
+      for (const p of [players[0], players[1]]) {
+        expect(await SupabaseService.recordBet(p.supabaseUserId, 100_000, game, tableId,
+          { phase: 'PIQUE', operationId: `pique:${game}:1:bet` })).toMatchObject({ success: true });
+      }
+      expect(await SupabaseService.awardPot(players[0].supabaseUserId, 195_000, 5_000, game, tableId,
+        { operationId: `pique-apuesta4-${game}-${players[0].id}` })).toMatchObject({ success: true });
+
+      // Apuestas principales posteriores (300.000 cada uno).
+      for (const p of players) {
+        expect(await SupabaseService.recordBet(p.supabaseUserId, 300_000, game, tableId,
+          { phase: 'GUERRA', operationId: `main-after-pique-${game}-${p.id}` })).toMatchObject({ success: true });
+        p.totalMainBet = 300_000;
+      }
+      room.state.pot = 900_000;
+      const preWallets = f.wallets();
+      players.forEach((p, i) => { p.chips = preWallets[i]; });
+
+      const targetClient = makeClient(players[2].id, code => { void room.onLeave(targetClient, code); });
+      vi.spyOn(room, 'clients', 'get').mockReturnValue([targetClient] as never);
+
+      await handleAdminKick(room, admin, { playerId: players[2].id });
+
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.players.has(players[2].id)).toBe(false);
+      // P0 conserva +95.000 netos del pique; P1 conserva -100.000 del pique; los 300.000 principales vuelven a todos.
+      expect(f.wallets()).toEqual([1_095_000, 900_000, 1_000_000]);
+      expect([players[0].chips, players[1].chips]).toEqual([1_095_000, 900_000]);
+      expect((f.wallets().reduce((s, w) => s + (w - 1_000_000), 0)) + 5_000).toBe(0);
+      inventory(room);
+    });
+
+    it('ID-31 dos órdenes simultáneas comparten una cancelación y expulsan al asiento reconectado tras confirmar recibo', async () => {
+      const f = await setup([200_000, 200_000, 200_000]);
+      const { room, players, game } = f;
+      onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
+      room.state.phase = 'GUERRA';
+      const admin = addAdmin(room);
+      const target = players[2];
+
+      // Retener actionQueue para reconectar al infractor con sessionId nuevo mientras espera cancelActiveHand.
+      const gate = Promise.withResolvers<void>();
+      room.actionQueue = gate.promise;
+      const oldSessionId = target.id;
+      const kick1 = handleAdminKick(room, admin, { playerId: oldSessionId });
+      const kick2 = handleAdminKick(room, admin, { playerId: oldSessionId });
+
+      // Durante la espera de cancelación, el jugador sigue sentado (no expulsado antes del recibo).
+      expect(room.state.players.has(oldSessionId)).toBe(true);
+      // Simular remapeo de sesión del infractor durante la espera.
+      const reconnectedId = 'reconnected-offender';
+      const reconnectedClient = makeClient(reconnectedId, code => { void room.onLeave(reconnectedClient, code); });
+      const current = room.state.players.get(oldSessionId)!;
+      room.state.players.delete(oldSessionId);
+      current.id = reconnectedId;
+      room.state.players.set(reconnectedId, current);
+      room.seatOrder[room.seatOrder.indexOf(oldSessionId)] = reconnectedId;
+      vi.spyOn(room, 'clients', 'get').mockReturnValue([reconnectedClient] as never);
+
+      gate.resolve();
+      await Promise.all([kick1, kick2]);
+
+      expect(calls.filter(c => c.name === 'cancel_active_hand' && c.args.p_game_id === game)).toHaveLength(1);
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.players.has(oldSessionId)).toBe(false);
+      expect(room.state.players.has(reconnectedId)).toBe(false);
+      expect(f.wallets()).toEqual([1_000_000, 1_000_000, 1_000_000]);
+      inventory(room);
+    });
+
+    it.each([
+      { kind: 'principal-parcial', reason: 'pot_already_paid' },
+      { kind: 'pique-descuadrado', reason: 'pique_not_reconcilable' },
+      { kind: 'incidente-abierto', reason: 'recovery_incident' },
+    ] as const)(
+      'ID-32 $kind remite a revisión manual sin nueva escritura ni expulsión del jugador',
+      async ({ kind }) => {
+        const f = await setup([0, 0, 0]);
+        const { room, players, game } = f;
+        onTestFinished(() => cleanup(room));
+        room.state.phase = 'GUERRA';
+        const admin = addAdmin(room);
+        const tableId = sql(`select table_id from public.games where id=:'g'`, { g: game });
+
+        if (kind === 'principal-parcial') {
+          for (const p of players) {
+            expect(await SupabaseService.recordBet(p.supabaseUserId, 200_000, game, tableId,
+              { phase: 'GUERRA', operationId: `main-part-${game}-${p.id}` })).toMatchObject({ success: true });
+          }
+          // Primer premio parcial del pozo principal ya pagado → no se inventa reparto proporcional.
+          expect(await SupabaseService.awardPot(players[0].supabaseUserId, 290_000, 10_000, game, tableId,
+            { operationId: `showdown-side-0-${game}-${players[0].id}` })).toMatchObject({ success: true });
+        } else if (kind === 'pique-descuadrado') {
+          expect(await SupabaseService.recordBet(players[0].supabaseUserId, 200_000, game, tableId,
+            { phase: 'PIQUE', operationId: `pique:${game}:1:bet` })).toMatchObject({ success: true });
+          // Premio de pique que no cuadra con el total aportado (100.000 != 200.000).
+          expect(await SupabaseService.awardPot(players[0].supabaseUserId, 95_000, 5_000, game, tableId,
+            { operationId: `pique-apuesta4-${game}-${players[0].id}` })).toMatchObject({ success: true });
+        } else {
+          for (const p of players) {
+            expect(await SupabaseService.recordBet(p.supabaseUserId, 100_000, game, tableId,
+              { phase: 'GUERRA', operationId: `inc-${game}-${p.id}` })).toMatchObject({ success: true });
+          }
+          expect(await SupabaseService.createRecoveryIncident({
+            gameId: game, roomId: room.roomId, detectedAt: new Date(), causeCode: 'process_restart',
+          })).toMatchObject({ success: true });
+        }
+
+        const beforeWallets = f.wallets();
+        const beforeLedger = ledger(game);
+        players.forEach((p, i) => { p.chips = beforeWallets[i]; });
+
+        await handleAdminKick(room, admin, { playerId: players[2].id });
+
+        expect(room.financialReviewLocked).toBe(true);
+        expect(room.state.phase).toBe('GUERRA');
+        expect(room.state.players.has(players[2].id)).toBe(true);
+        expect((admin.send as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith('admin:moderation-blocked', {
+          reason: 'active_hand_requires_manual_review',
+        });
+        expect(f.wallets()).toEqual(beforeWallets);
+        expect(f.chips()).toEqual(beforeWallets);
+        expect(ledger(game)).toEqual(beforeLedger);
+        expect(sql(`select status from public.games where id=:'g'`, { g: game })).toBe('in_progress');
+        inventory(room);
+      },
+    );
+
+    it('ID-32 carrera cancelación/apuesta en vuelo y rechazo de movimiento tardío en PostgreSQL tras cancelar', async () => {
+      const f = await setup([100_000, 100_000, 100_000]);
+      const { room, players, game } = f;
+      onTestFinished(() => cleanup(room));
+      room.state.phase = 'GUERRA';
+      const admin = addAdmin(room);
+      const tableId = sql(`select table_id from public.games where id=:'g'`, { g: game });
+
+      const betStarted = Promise.withResolvers<void>();
+      const releaseBet = Promise.withResolvers<void>();
+      ledgerResponse = async (args, execute) => {
+        if (args.p_type === 'bet') {
+          betStarted.resolve();
+          await releaseBet.promise;
+        }
+        return execute();
+      };
+
+      const actorClient = makeClient(players[0].id);
+      room.clientMap.set(players[0].id, actorClient);
+      const betInFlight = handlePlayerAction(room, actorClient, { action: 'voy', amount: 150_000 });
+      await betStarted.promise;
+
+      // Cancelación entra mientras el débito está en vuelo: espera que termine antes de cancelar.
+      const kick = handleAdminKick(room, admin, { playerId: players[2].id });
+      releaseBet.resolve();
+      await Promise.all([betInFlight, kick]);
+
+      // La apuesta en vuelo se confirmó y luego cancel_active_hand devolvió TODO (100k + 150k a P0; 100k a P1 y P2).
+      expect(room.state.phase).toBe('LOBBY');
+      expect(f.wallets()).toEqual([1_000_000, 1_000_000, 1_000_000]);
+      const ledgerAfterCancel = ledger(game);
+
+      // Cualquier apuesta o premio tardío para la partida cancelada es rechazado por el guard de PostgreSQL.
+      const lateBet = await SupabaseService.recordBet(players[0].supabaseUserId, 50_000, game, tableId,
+        { phase: 'GUERRA', operationId: `late-bet-${game}` });
+      expect(lateBet.success).toBe(false);
+      const lateAward = await SupabaseService.awardPot(players[0].supabaseUserId, 95_000, 5_000, game, tableId,
+        { operationId: `late-award-${game}` });
+      expect(lateAward.success).toBe(false);
+
+      expect(f.wallets()).toEqual([1_000_000, 1_000_000, 1_000_000]);
+      expect(ledger(game)).toEqual(ledgerAfterCancel);
+    });
+
+    it('ID-33 caída pública mantiene gate manual (sin replacement ni refund), mazo corto no reparte parcialmente y H12 rechaza PIQUE_REVEAL→PIQUE en SQL', async () => {
+      const f = await setup([100_000, 100_000, 100_000]);
+      const { room, players, game } = f;
+      onTestFinished(() => cleanup(room));
+      const { CrashRecoveryService } = await import('../../services/CrashRecoveryService');
+      const roster = players.map(p => p.supabaseUserId);
+      const beforeWallets = f.wallets();
+      const beforeLedger = ledger(game);
+
+      // 1. Caída pública: checkpoint válido en PIQUE_REVEAL (doble botada mismo palo) → gate manual, 0 replacement, 0 refund.
+      const revealState = {
+        version: 1,
+        currentGameId: game,
+        rosterUserIds: roster,
+        deck: createDeck().slice(6),
+        seatOrder: players.map(p => p.id),
+        gameState: {
+          phase: 'PIQUE_REVEAL', dealerId: players[0].id, activeManoId: players[1].id, pot: 300_000, piquePot: 0,
+          turnPlayerId: players[0].id, minPlayers: 3, maxPlayers: 7, countdown: -1, lastSeed: '', lastAction: '',
+          showdownTimer: 0, currentMaxBet: 0, highestBetPlayerId: '', isFirstGame: false, bottomCard: '',
+          minPique: 500_000, proposedPique: 0, proposedPiqueBy: '', piqueVotesFor: 0, piqueVotesAgainst: 0, piqueVotersTotal: 0,
+        },
+        players: players.map((p, i) => ({
+          sessionId: p.id,
+          publicState: {
+            id: p.id, nickname: p.nickname, avatarUrl: '', connected: true, isFolded: i === 0, hasActed: i === 0,
+            isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: p.chips, roundBet: 0,
+            turnOrder: i + 1, cardCount: i === 0 ? 0 : 2, revealedCards: i === 0 ? '1-O,2-O' : '',
+          },
+          serverState: {
+            cards: i === 0 ? '' : createDeck().slice(i * 2, i * 2 + 2).join(','),
+            pendingDiscardCards: [], supabaseUserId: p.supabaseUserId, totalMainBet: 100_000,
+            declaredJuego: null, declinedGuerraJuegoBet: false,
+          },
+        })),
+        runtime: {
+          apuesta4OriginalManoId: '', pasoPendienteIds: [], currentTimeline: [], rngCounter: 1, juegoCallers: [],
+          pendingPiqueWinnerId: '', pendingPiqueWinnerIds: [], pendingPiqueContestantIds: [], pendingPiqueContinuation: 'DESCARTE',
+          pendingPiqueReopenCallers: [], pendingLlevoJuegoPlayerId: '', piqueVoters: [], piqueProposerId: '',
+          piquePassPlayerIds: [players[0].id], piquePreBetPasserIds: [], piqueReopenActive: false, piqueReopenPendingIds: [],
+          dealerRotatedThisGame: true, piqueRestartCount: 0, piqueFoldCount: [[players[0].id, 2]],
+          forcedShowdownRevealWinnerId: '', pendingPasoJuegoPlayerId: '', pendingPasoJuegoPhase: '', phaseBeforePiqueReveal: '',
+        },
+      };
+      const revealHash = hash(revealState);
+      expect(await SupabaseService.saveRecoveryCheckpoint({
+        gameId: game, roomId: room.roomId, checkpointVersion: 1, stateHash: revealHash, privateState: revealState, rosterUserIds: roster,
+      })).toEqual({ success: true });
+
+      const createReplacementRoom = vi.fn();
+      const deriveRecoveryRefunds = vi.fn();
+      const expireRecoveryIncidentAndRefund = vi.fn();
+      const service = new CrashRecoveryService({
+        loadPendingRecoveryCheckpoints: async () => [{
+          gameId: game, roomId: room.roomId, checkpointVersion: 1, stateHash: revealHash,
+          privateState: revealState, rosterUserIds: roster,
+        }],
+        hasUnresolvedFinancialOperation: async () => ({ success: false, error: 'gate cerrado' }),
+        createRecoveryIncident: input => SupabaseService.createRecoveryIncident(input),
+        claimRecoveryIncident: input => SupabaseService.claimRecoveryIncident(input),
+        saveRecoveredRoomMapping: input => SupabaseService.saveRecoveredRoomMapping(input),
+        renewRecoveredRoomMappingLease: input => SupabaseService.renewRecoveredRoomMappingLease(input),
+        createReplacementRoom,
+        disposeReplacementRoom: async () => {},
+        deriveRecoveryRefunds,
+        expireRecoveryIncidentAndRefund,
+        markRecoveryIncidentManualReview: input => SupabaseService.markRecoveryIncidentManualReview(input),
+        emitRecoveryManualReviewAlert: async () => {},
+        emitRecoveryInfrastructureAlert: async () => {},
+        schedule: () => 0,
+        now: () => new Date(),
+      });
+
+      const created = await service.recoverPendingCheckpoints();
+      service.stop();
+      expect(created).toEqual({});
+      expect(createReplacementRoom).not.toHaveBeenCalled();
+      expect(deriveRecoveryRefunds).not.toHaveBeenCalled();
+      expect(expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+      expect(sql(`select status from public.game_recovery_incidents where game_id=:'g'`, { g: game })).toBe('manual_review');
+      expect(f.wallets()).toEqual(beforeWallets);
+      expect(ledger(game)).toEqual(beforeLedger);
+
+      // 2. Ruta privada de descartes recuperados: mazo corto en project_recovered_replacements devuelve NULL sin reparto parcial.
+      const shortDiscardState = {
+        ...revealState,
+        deck: ['1-C'], // 1 carta en el mazo cuando P1 necesita 2 reemplazos
+        gameState: { ...revealState.gameState, phase: 'COMPLETAR_DESCARTE', turnPlayerId: players[1].id },
+        players: revealState.players.map((p, i) => ({
+          ...p,
+          publicState: { ...p.publicState, isFolded: i === 0, cardCount: i === 1 ? 2 : i === 2 ? 4 : 0 },
+          serverState: {
+            ...p.serverState,
+            cards: i === 1 ? '3-O,4-O' : i === 2 ? '5-O,6-O,7-O,1-E' : '',
+            pendingDiscardCards: i === 1 ? ['1-B', '2-B'] : [],
+          },
+        })),
+      };
+      expect(sql(`select public.project_recovered_replacements(:'s'::jsonb) is null`, { s: JSON.stringify(shortDiscardState) }, false)).toBe('t');
+
+      // 3. H12 demostrado en PostgreSQL real: record_recovery_next_turn rechaza PIQUE_REVEAL → PIQUE (sin transición durable).
+      const gameH12 = randomUUID();
+      const ownerH12 = randomUUID();
+      sql(`insert into public.games(id,table_id,status) select :'g2', table_id, 'in_progress' from public.games where id=:'g1'`,
+        { g2: gameH12, g1: game });
+      const baseH12 = { ...revealState, currentGameId: gameH12 };
+      const baseHashH12 = hash(baseH12);
+      expect(await SupabaseService.saveRecoveryCheckpoint({
+        gameId: gameH12, roomId: 'orig-h12', checkpointVersion: 1, stateHash: baseHashH12, privateState: baseH12, rosterUserIds: roster,
+      })).toEqual({ success: true });
+      expect(await SupabaseService.createRecoveryIncident({
+        gameId: gameH12, roomId: 'orig-h12', detectedAt: new Date(), causeCode: 'process_restart',
+      })).toMatchObject({ success: true });
+      const claimH12 = await SupabaseService.claimRecoveryIncident({ gameId: gameH12, ownerId: ownerH12 });
+      expect(claimH12.claimed).toBe(true);
+      expect(await SupabaseService.saveRecoveredRoomMapping({
+        gameId: gameH12, originalRoomId: 'orig-h12', recoveredRoomId: 'rec-h12', ownerId: ownerH12, fence: claimH12.fence!,
+      })).toEqual({ success: true });
+      const rosterSnap = { ...baseH12 };
+      const rosterHash = hash(rosterSnap);
+      expect(await SupabaseService.recordRecoveryRosterCheckpoint({
+        gameId: gameH12, roomId: 'rec-h12', ownerId: ownerH12, fence: claimH12.fence!,
+        baseVersion: 1, baseStateHash: baseHashH12, stateHash: rosterHash, privateState: rosterSnap, rosterUserIds: roster,
+      })).toBe(true);
+
+      const nextPique = {
+        ...rosterSnap,
+        gameState: { ...rosterSnap.gameState, phase: 'PIQUE', turnPlayerId: players[1].id },
+        runtime: {
+          ...rosterSnap.runtime,
+          currentTimeline: [{ event: 'action', phase: 'PIQUE_REVEAL', player: players[0].id, action: 'dismiss-reveal', time: 1 }],
+        },
+      };
+      expect(await SupabaseService.recordRecoveryNextTurn({
+        gameId: gameH12, roomId: 'rec-h12', ownerId: ownerH12, fence: claimH12.fence!,
+        baseVersion: 2, baseStateHash: rosterHash, stateHash: hash(nextPique), privateState: nextPique, rosterUserIds: roster,
+      })).toBe(false);
+      expect(sql(`select count(*) from public.game_recovery_turn_checkpoints where game_id=:'g'`, { g: gameH12 })).toBe('0');
+      expect(f.wallets()).toEqual(beforeWallets);
+      expect(ledger(game)).toEqual(beforeLedger);
+    });
+  });
+
+  describe('ID-34/35 Lote 11: transferencias, WalletSync y H11', () => {
+    const seqOf = (user: string): number => Number(sql(`select coalesce(max(sequence), 0) from public.ledger where user_id=:'user'`, { user }));
+    const transferRows = (op: string): number => Number(sql(`select count(*) from public.player_transfers where operation_id=:'op'`, { op }));
+    const transferLedgerRows = (op: string): number => Number(sql(`select count(*) from public.ledger where reference_id like 'transfer:' || :'op' || ':%'`, { op }));
+    const clientStub = (sessionId: string) => {
+      const sent: { type: string; data: any }[] = [];
+      const client = { sessionId, send: (type: string, data: any) => { sent.push({ type, data }); }, leave: vi.fn() } as unknown as Client;
+      return { client, sent };
+    };
+
+    async function setupLobbyWallet(n: number, openingCents: number | number[], opts: { firstGame?: boolean; transfersEnabled?: boolean } = {}) {
+      const game = randomUUID(), table = randomUUID();
+      const users = Array.from({ length: n }, () => randomUUID());
+      const openings = Array.isArray(openingCents) ? openingCents : users.map(() => openingCents);
+      sql(`insert into public.tables(id,name,game_type,table_category,max_players) values(:'t','QA-L11','primera','custom',7);
+        insert into public.games(id,table_id,status) values(:'g',:'t','in_progress');
+        insert into auth.users(id,email) select u,u::text||'@test.invalid' from unnest(:'users'::uuid[]) u;
+        insert into public.profiles(id,username) select u,'u_'||left(u::text,8) from unnest(:'users'::uuid[]) u on conflict(id) do nothing`,
+      { t: table, g: game, users: pgArray(users) });
+      for (const [i, u] of users.entries()) {
+        if (openings[i] > 0) {
+          expect(json(`select public.process_ledger_entry(:'u',:'amt'::integer,'deposit','credit')`, { u, amt: String(openings[i]) }, true).success).toBe(true);
+        }
+      }
+      sql(`update public.feature_flags set enabled = ${opts.transfersEnabled ? 'true' : 'false'}, allowed_user_ids = '{}' where key = 'transfers_enabled'`);
+      const room = new MesaRoom();
+      room.setState(new GameState());
+      room.roomId = `room-${game.slice(0, 12)}`;
+      room.currentGameId = game;
+      room.state.phase = 'LOBBY';
+      room.state.isFirstGame = opts.firstGame ?? (n >= 3);
+      room.state.minPlayers = 3;
+      room.state.minPique = 500_000;
+      vi.spyOn(SupabaseService, 'saveReplay').mockResolvedValue(undefined);
+      vi.spyOn(SupabaseService, 'updatePlayerStats').mockResolvedValue(undefined);
+      vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
+      vi.spyOn(room, 'metadata', 'get').mockReturnValue(undefined);
+      const players: Player[] = [];
+      const stubs: ReturnType<typeof clientStub>[] = [];
+      for (let i = 0; i < n; i++) {
+        const sid = `seat-${i}`;
+        const st = clientStub(sid);
+        const p = Object.assign(new Player(), {
+          id: sid, nickname: `P${i}`, supabaseUserId: users[i], connected: true,
+          isReady: false, isWaiting: false, lobbyStatus: '', chips: openings[i], turnOrder: i + 1,
+        });
+        room.state.players.set(sid, p);
+        room.seatOrder.push(sid);
+        room.clientMap.set(sid, st.client);
+        setWalletCursor(room, users[i], seqOf(users[i]));
+        await registerTableSeat(room, users[i]);
+        players.push(p);
+        stubs.push(st);
+      }
+      onTestFinished(() => {
+        transferResponse = undefined;
+        ledgerQueryResponse = undefined;
+        room.stopCountdown();
+        room.clearTurnTimer();
+        room.clock.clear();
+        sql(`update public.feature_flags set enabled = false, allowed_user_ids = '{}' where key = 'transfers_enabled'`);
+        vi.restoreAllMocks();
+      });
+      return { room, game, table, users, players, stubs };
+    }
+
+    it('ID-34 bandera transfers_enabled apagada y allowed_user_ids en PostgreSQL real', async () => {
+      const { room, users, players, stubs } = await setupLobbyWallet(3, 1_000_000, { transfersEnabled: false });
+      const op1 = randomUUID();
+      await handleTransfer(room, stubs[0].client, { operationId: op1, recipientUserId: users[1], amountCents: 200_000 });
+      expect(stubs[0].sent.at(-1)).toMatchObject({
+        type: 'transfer-result',
+        data: { success: false, error: 'Transferencias temporalmente deshabilitadas', operationId: op1, retryable: false },
+      });
+      expect(transferRows(op1)).toBe(0);
+      expect(transferLedgerRows(op1)).toBe(0);
+      expect(players.map(p => p.chips)).toEqual([1_000_000, 1_000_000, 1_000_000]);
+      expect(users.map(balance)).toEqual([1_000_000, 1_000_000, 1_000_000]);
+
+      // Habilitar solo a users[0] vía allowed_user_ids: users[1] sigue bloqueado, users[0] pasa.
+      sql(`update public.feature_flags set allowed_user_ids = array[:'u'::uuid] where key = 'transfers_enabled'`, { u: users[0] });
+      const op2 = randomUUID();
+      await handleTransfer(room, stubs[1].client, { operationId: op2, recipientUserId: users[0], amountCents: 100_000 });
+      expect(stubs[1].sent.at(-1)?.data).toMatchObject({ success: false, error: 'Transferencias temporalmente deshabilitadas' });
+      expect(transferRows(op2)).toBe(0);
+
+      const op3 = randomUUID();
+      await handleTransfer(room, stubs[0].client, { operationId: op3, recipientUserId: users[1], amountCents: 200_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: true, operationId: op3, amountCents: 200_000, newBalance: 800_000 });
+      expect(players[0].chips).toBe(800_000);
+      expect(players[1].chips).toBe(1_200_000);
+      expect(users.map(balance)).toEqual([800_000, 1_200_000, 1_000_000]);
+      expect(transferRows(op3)).toBe(1);
+      expect(transferLedgerRows(op3)).toBe(2);
+    });
+
+    it.each([2, 3, 4, 5, 6, 7])('ID-34 transferencia en LOBBY sin countdown concilia ledger, wallets y fichas (N=%i)', async (n) => {
+      const { room, users, players, stubs } = await setupLobbyWallet(n, 2_000_000, { firstGame: n >= 3, transfersEnabled: true });
+      const op = randomUUID();
+      await handleTransfer(room, stubs[0].client, { operationId: op, recipientUserId: users[n - 1], amountCents: 300_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: true, operationId: op, amountCents: 300_000, newBalance: 1_700_000 });
+      expect(stubs[n - 1].sent.find(m => m.type === 'transfer-received')?.data).toMatchObject({ senderName: 'P0', amountCents: 300_000, newBalance: 2_300_000 });
+      expect(transferRows(op)).toBe(1);
+      expect(transferLedgerRows(op)).toBe(2);
+      for (let i = 0; i < n; i++) expect(players[i].chips).toBe(balance(users[i]));
+      expect(users.map(balance).reduce((a, b) => a + b, 0)).toBe(n * 2_000_000);
+      expect(sql(`select count(*) from public.anti_cheat_events where signal_type='transfer_shared_table' and session_id=:'op'`, { op })).toBe('1');
+    });
+
+    it('ID-34 en espera durante mano activa vs jugador activo en mano/countdown, montos, saldo y límites diarios SQL', async () => {
+      const { room, users, players, stubs } = await setupLobbyWallet(3, [120_000_000, 2_000_000, 500_000], { transfersEnabled: true });
+      // En mano activa: jugador activo rechazado sin llamar RPC; jugador en espera permitido.
+      room.state.phase = 'GUERRA';
+      players[2].isWaiting = true;
+      const opActive = randomUUID();
+      await handleTransfer(room, stubs[0].client, { operationId: opActive, recipientUserId: users[1], amountCents: 100_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: false, error: 'Podrás transferir cuando termine la mano', operationId: opActive });
+      expect(transferRows(opActive)).toBe(0);
+
+      const opWaiting = randomUUID();
+      await handleTransfer(room, stubs[2].client, { operationId: opWaiting, recipientUserId: users[1], amountCents: 200_000 });
+      expect(stubs[2].sent.at(-1)?.data).toMatchObject({ success: true, operationId: opWaiting, newBalance: 300_000 });
+      expect([players[2].chips, players[1].chips]).toEqual([300_000, 2_200_000]);
+      expect([balance(users[2]), balance(users[1])]).toEqual([300_000, 2_200_000]);
+
+      // En LOBBY con countdown activo: jugador no en espera rechazado.
+      room.state.phase = 'LOBBY';
+      players[2].isWaiting = false;
+      room.state.countdown = 3;
+      const opCd = randomUUID();
+      await handleTransfer(room, stubs[0].client, { operationId: opCd, recipientUserId: users[1], amountCents: 100_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: false, error: 'Podrás transferir cuando termine la mano' });
+      expect(transferRows(opCd)).toBe(0);
+
+      // Volver a LOBBY sin countdown: validar mínimo, múltiplos, máximo, auto-transferencia y saldo insuficiente (RAM y BD).
+      room.state.countdown = -1;
+      for (const bad of [50_000, 150_000, 50_100_000]) {
+        const opBad = randomUUID();
+        await handleTransfer(room, stubs[0].client, { operationId: opBad, recipientUserId: users[1], amountCents: bad });
+        expect(stubs[0].sent.at(-1)?.data?.success).toBe(false);
+        expect(transferRows(opBad)).toBe(0);
+      }
+      // Saldo insuficiente en RAM (P2 tiene 300_000).
+      const opInsRam = randomUUID();
+      await handleTransfer(room, stubs[2].client, { operationId: opInsRam, recipientUserId: users[1], amountCents: 400_000 });
+      expect(stubs[2].sent.at(-1)?.data).toMatchObject({ success: false, error: 'Saldo insuficiente en la mesa' });
+      expect(transferRows(opInsRam)).toBe(0);
+
+      // Saldo insuficiente en BD (RAM adelantada vs wallet real tras débito externo no sincronizado).
+      expect(json(`select public.process_ledger_entry(:'u',200000,'adjustment','debit')`, { u: users[2] }, true).success).toBe(true);
+      const opInsDb = randomUUID();
+      await handleTransfer(room, stubs[2].client, { operationId: opInsDb, recipientUserId: users[1], amountCents: 200_000 });
+      expect(stubs[2].sent.at(-1)?.data).toMatchObject({ success: false, error: 'Saldo insuficiente', retryable: false });
+      expect(transferRows(opInsDb)).toBe(0);
+      expect(balance(users[2])).toBe(100_000);
+
+      // Límite diario por monto ($1.000.000 = 100_000_000 centavos en 24 h): 2×50M pasan, 3ª rechazada.
+      for (let i = 0; i < 2; i++) {
+        const opMax = randomUUID();
+        await handleTransfer(room, stubs[0].client, { operationId: opMax, recipientUserId: users[1], amountCents: 50_000_000 });
+        expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: true, amountCents: 50_000_000 });
+      }
+      const opOverAmt = randomUUID();
+      await handleTransfer(room, stubs[0].client, { operationId: opOverAmt, recipientUserId: users[1], amountCents: 100_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({
+        success: false, error: 'Superas el máximo de $1.000.000 transferidos en 24 horas', retryable: false,
+      });
+      expect(transferRows(opOverAmt)).toBe(0);
+      expect(players[0].chips).toBe(balance(users[0]));
+
+      // Límite diario por conteo (10 transferencias en 24 h): 10×100_000 de P1 pasan, 11ª rechazada.
+      for (let i = 0; i < 10; i++) {
+        const opCnt = randomUUID();
+        await handleTransfer(room, stubs[1].client, { operationId: opCnt, recipientUserId: users[0], amountCents: 100_000 });
+        expect(stubs[1].sent.at(-1)?.data).toMatchObject({ success: true });
+      }
+      const opOverCnt = randomUUID();
+      await handleTransfer(room, stubs[1].client, { operationId: opOverCnt, recipientUserId: users[0], amountCents: 100_000 });
+      expect(stubs[1].sent.at(-1)?.data).toMatchObject({
+        success: false, error: 'Llegaste al máximo de 10 transferencias en 24 horas', retryable: false,
+      });
+      expect(transferRows(opOverCnt)).toBe(0);
+      expect(players[0].chips).toBe(balance(users[0]));
+      expect(players[1].chips).toBe(balance(users[1]));
+    });
+
+    it('ID-34 operación en vuelo no inicia partida y misma operationId no descuenta dos veces (ni permite otro payload)', async () => {
+      const { room, users, players, stubs } = await setupLobbyWallet(3, [600_000, 1_000_000, 1_000_000], { transfersEnabled: true });
+      const startSpy = vi.spyOn(room, 'startNewGame').mockImplementation(() => {});
+      let releaseTransfer!: () => void;
+      const inFlightReached = new Promise<void>(r => {
+        transferResponse = async (_args, execute) => {
+          r();
+          await new Promise<void>(res => { releaseTransfer = res; });
+          return execute();
+        };
+      });
+
+      const op = randomUUID();
+      // P0 inicia transferencia de 200_000 (lo dejará en 400_000 < minPique 500_000) mientras countdown == -1.
+      const pendingTx = handleTransfer(room, stubs[0].client, { operationId: op, recipientUserId: users[1], amountCents: 200_000 });
+      await inFlightReached;
+      expect(room.transfersInFlight).toBe(1);
+
+      // Segunda transferencia concurrente del mismo emisor es rechazada sin entrar a PostgreSQL.
+      const opConcurrent = randomUUID();
+      await handleTransfer(room, stubs[0].client, { operationId: opConcurrent, recipientUserId: users[2], amountCents: 100_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: false, error: 'Ya hay una transferencia en curso', retryable: true });
+      expect(transferRows(opConcurrent)).toBe(0);
+
+      // Todos listos → countdown baja hasta el último tick, pero NO arranca mientras transfersInFlight > 0.
+      const tickSecond = () => { room.clock.currentTime -= 1_001; room.clock.tick(); };
+      players.forEach(p => { p.isReady = true; });
+      room.checkStartCountdown();
+      expect(room.state.countdown).toBe(5);
+      for (let i = 0; i < 6; i++) tickSecond();
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.countdown).toBe(1);
+
+      // Al resolverse la transferencia en vuelo, P0 baja a 400_000 < minPique → el countdown se cancela sin iniciar.
+      transferResponse = undefined;
+      releaseTransfer();
+      await pendingTx;
+      expect(room.transfersInFlight).toBe(0);
+      expect(players[0].chips).toBe(400_000);
+      expect(players[1].chips).toBe(1_200_000);
+      tickSecond();
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(room.state.countdown).toBe(-1);
+      expect(room.state.phase).toBe('LOBBY');
+
+      // Reintento con mismo operationId no vuelve a descontar ni enviar transfer-received duplicado.
+      const beforeReceivedCount = stubs[1].sent.filter(m => m.type === 'transfer-received').length;
+      await handleTransfer(room, stubs[0].client, { operationId: op, recipientUserId: users[1], amountCents: 200_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: true, operationId: op, newBalance: 400_000 });
+      expect(stubs[1].sent.filter(m => m.type === 'transfer-received')).toHaveLength(beforeReceivedCount);
+      expect(transferRows(op)).toBe(1);
+      expect(transferLedgerRows(op)).toBe(2);
+      expect([players[0].chips, players[1].chips]).toEqual([400_000, 1_200_000]);
+      expect([balance(users[0]), balance(users[1])]).toEqual([400_000, 1_200_000]);
+
+      // Mismo operationId con otro monto se rechaza en PostgreSQL sin mover dinero.
+      await handleTransfer(room, stubs[0].client, { operationId: op, recipientUserId: users[1], amountCents: 300_000 });
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: false, error: 'La operación ya existe con otros datos', retryable: false });
+      expect([balance(users[0]), balance(users[1])]).toEqual([400_000, 1_200_000]);
+    });
+
+    it('ID-34 operación en vuelo que conserva minPique detiene el último tick y al terminar arranca con saldo conciliado', async () => {
+      const { room, users, players, stubs } = await setupLobbyWallet(3, 1_000_000, { transfersEnabled: true });
+      const startSpy = vi.spyOn(room, 'startNewGame').mockImplementation(() => {});
+      let releaseTransfer!: () => void;
+      const inFlight = new Promise<void>(r => {
+        transferResponse = async (_args, execute) => {
+          r();
+          await new Promise<void>(res => { releaseTransfer = res; });
+          return execute();
+        };
+      });
+      const op = randomUUID();
+      const pending = handleTransfer(room, stubs[0].client, { operationId: op, recipientUserId: users[1], amountCents: 200_000 });
+      await inFlight;
+
+      const tickSecond = () => { room.clock.currentTime -= 1_001; room.clock.tick(); };
+      players.forEach(p => { p.isReady = true; });
+      room.checkStartCountdown();
+      for (let i = 0; i < 6; i++) tickSecond();
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(room.state.countdown).toBe(1);
+
+      transferResponse = undefined;
+      releaseTransfer();
+      await pending;
+      expect([players[0].chips, players[1].chips]).toEqual([800_000, 1_200_000]);
+      expect([balance(users[0]), balance(users[1])]).toEqual([800_000, 1_200_000]);
+      tickSecond();
+      expect(startSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([2, 3, 4, 5, 6, 7])('ID-35 crédito externo durante mano + aviso Redis duplicado + respaldo al volver/reconectar sin duplicar juegos (N=%i)', async (n) => {
+      const f = await setup(Array(n).fill(100_000));
+      const { room, players, game } = f;
+      const users = players.map(p => p.supabaseUserId);
+      const table = sql(`select table_id from public.games where id=:'g'`, { g: game });
+      for (let i = 0; i < n; i++) setWalletCursor(room, users[i], seqOf(users[i]));
+
+      // 1) Crédito externo durante GUERRA con 3 avisos Redis duplicados (2 concurrentes + 1 posterior).
+      expect(json(`select public.process_ledger_entry(:'u',300000,'deposit','credit')`, { u: users[0] }, true).success).toBe(true);
+      handleWalletCreditMessage(room, JSON.stringify({ userId: users[0] }));
+      handleWalletCreditMessage(room, JSON.stringify({ userId: users[0] }));
+      await syncPlayerWallet(room, users[0]);
+      handleWalletCreditMessage(room, JSON.stringify({ userId: users[0] }));
+      await syncPlayerWallet(room, users[0]);
+      expect(players[0].chips).toBe(balance(users[0]));
+      expect(players[0].chips).toBe(initial - 100_000 + 300_000);
+
+      // 2) Intercalar movimientos de juego (bet, refund, award_pot) y otro depósito externo sin aviso Redis.
+      const betOp = `qa35-bet-${game}-${users[1]}`;
+      expect(await SupabaseService.recordBet(users[1], 50_000, game, table, { phase: 'GUERRA', operationId: betOp })).toMatchObject({ success: true });
+      players[1].chips -= 50_000;
+      players[1].totalMainBet += 50_000;
+      room.state.pot += 50_000;
+      expect(await SupabaseService.refundPlayer(users[1], 50_000, game, `qa35-ref-${game}`)).toMatchObject({ success: true });
+      players[1].chips += 50_000;
+      players[1].totalMainBet -= 50_000;
+      room.state.pot -= 50_000;
+      // Crédito externo para users[1] sin emitir aviso Redis (aviso perdido).
+      expect(json(`select public.process_ledger_entry(:'u',400000,'deposit','credit')`, { u: users[1] }, true).success).toBe(true);
+
+      // Respaldo al volver a LOBBY (syncAllSeatedWallets) aplica solo los 400_000 externos, nunca bet/refund.
+      await syncAllSeatedWallets(room);
+      await syncAllSeatedWallets(room);
+      expect(players[1].chips).toBe(balance(users[1]));
+      expect(players[1].chips).toBe(initial - 100_000 + 400_000);
+      for (let i = 0; i < n; i++) expect(players[i].chips).toBe(balance(users[i]));
+
+      // 3) Aviso perdido durante mano + lectura de respaldo al reconectar por identidad (ghost restore).
+      players[0].connected = false;
+      expect(json(`select public.process_ledger_entry(:'u',200000,'adjustment','credit')`, { u: users[0] }, true).success).toBe(true);
+      const newClient = clientStub('seat-0-rejoined');
+      await handleConnectionJoin(room, newClient.client, { nickname: 'QA 0', userId: users[0], chips: players[0].chips });
+      // Esperar la lectura de respaldo disparada por handleConnectionJoin.
+      await syncPlayerWallet(room, users[0]);
+      const rejoined = room.state.players.get('seat-0-rejoined')!;
+      expect(rejoined.chips).toBe(balance(users[0]));
+      expect(rejoined.chips).toBe(initial - 100_000 + 300_000 + 200_000);
+      inventory(room);
+    });
+
+    it('ID-35 jugador sin saldo no puede apostar ni igualar gratis sin crédito confirmado; tras confirmar crédito sí puede', async () => {
+      const f = await setup([300_000, 100_000, 100_000, 100_000]);
+      const { room, players, game } = f;
+      const users = players.map(p => p.supabaseUserId);
+      for (let i = 0; i < 4; i++) setWalletCursor(room, users[i], seqOf(users[i]));
+      room.state.phase = 'GUERRA';
+      room.state.currentMaxBet = 200_000;
+      room.state.highestBetPlayerId = players[0].id;
+      players[0].roundBet = 200_000;
+      players[0].hasActed = true;
+      room.state.turnPlayerId = players[1].id;
+
+      // Dejar wallet de P1 en 0 por ajuste externo confirmado y sincronizado a RAM (chips === 0, isAllIn === false).
+      expect(json(`select public.process_ledger_entry(:'u',900000,'adjustment','debit')`, { u: users[1] }, true).success).toBe(true);
+      await syncPlayerWallet(room, users[1]);
+      expect(players[1].chips).toBe(0);
+      expect(balance(users[1])).toBe(0);
+      expect(players[1].isAllIn).toBe(false);
+
+      const potBefore = room.state.pot;
+      const ledgerBefore = ledger(game).length;
+      const c1 = clientStub(players[1].id);
+      room.clientMap.set(players[1].id, c1.client);
+
+      // Intentar igualar con saldo 0 ante apuesta abierta de 200_000: NO puede quedarse elegible/all-in gratis!
+      await handlePlayerAction(room, c1.client, { action: 'igualar' });
+      expect(players[1].isFolded).toBe(true);
+      expect(players[1].isAllIn).toBe(false);
+      expect(room.state.pot).toBe(potBefore);
+      expect(ledger(game)).toHaveLength(ledgerBefore);
+      expect(balance(users[1])).toBe(0);
+      inventory(room);
+
+      // P2 parece tener fichas en RAM pero su wallet real en PostgreSQL cayó a 0 (débito no sincronizado): recordBet falla cerrado.
+      room.state.turnPlayerId = players[2].id;
+      players[2].isFolded = false;
+      players[2].hasActed = false;
+      expect(json(`select public.process_ledger_entry(:'u',900000,'adjustment','debit')`, { u: users[2] }, true).success).toBe(true);
+      expect(balance(users[2])).toBe(0);
+      const c2 = clientStub(players[2].id);
+      room.clientMap.set(players[2].id, c2.client);
+      await handlePlayerAction(room, c2.client, { action: 'igualar' });
+      expect(players[2].isFolded).toBe(true);
+      expect(room.state.pot).toBe(potBefore);
+      expect(ledger(game)).toHaveLength(ledgerBefore);
+      expect(balance(users[2])).toBe(0);
+
+      // Ahora P2 recibe un crédito externo confirmado en PostgreSQL y WalletSync lo aplica → sí puede igualar!
+      expect(json(`select public.process_ledger_entry(:'u',300000,'deposit','credit')`, { u: users[2] }, true).success).toBe(true);
+      await syncPlayerWallet(room, users[2]);
+      expect(players[2].chips).toBe(300_000);
+      expect(balance(users[2])).toBe(300_000);
+      players[2].isFolded = false;
+      players[2].hasActed = false;
+      room.state.turnPlayerId = players[2].id;
+      await handlePlayerAction(room, c2.client, { action: 'igualar' });
+      expect(players[2].isFolded).toBe(false);
+      expect(players[2].chips).toBe(100_000);
+      expect(balance(users[2])).toBe(100_000);
+      expect(room.state.pot).toBe(potBefore + 200_000);
+      inventory(room);
+    });
+
+    it('ID-35 aviso Redis perdido al volver a LOBBY: notifyInsufficientBalance sincroniza el depósito y libera broke_choosing', async () => {
+      const { room, users, players } = await setupLobbyWallet(3, [200_000, 1_000_000, 1_000_000], { firstGame: true });
+      // Depósito externo confirmado sin aviso Redis mientras P0 tenía 200_000 < minPique (500_000).
+      expect(json(`select public.process_ledger_entry(:'u',400000,'deposit','credit')`, { u: users[0] }, true).success).toBe(true);
+      expect(balance(users[0])).toBe(600_000);
+
+      // Al volver a LOBBY, notifyInsufficientBalance marca broke_choosing y lanza syncAllSeatedWallets de respaldo.
+      room.notifyInsufficientBalance();
+      await vi.waitFor(() => expect(players[0].chips).toBe(600_000));
+      await vi.waitFor(() => expect(players[0].lobbyStatus).toBe(''));
+      expect(players[0].isWaiting).toBe(false);
+      // Repetir respaldo no duplica el crédito.
+      await syncAllSeatedWallets(room);
+      expect(players[0].chips).toBe(600_000);
+      expect(balance(users[0])).toBe(600_000);
+    });
+
+    it('ID-35 (H11) débito externo pendiente en WalletSync detiene el último tick de arranque y crédito posterior reactiva el countdown sin lobbyStatus', async () => {
+      const { room, users, players } = await setupLobbyWallet(3, [500_000, 1_000_000, 1_000_000], { firstGame: true, transfersEnabled: false });
+      const startSpy = vi.spyOn(room, 'startNewGame').mockImplementation(() => {});
+      players.forEach(p => { p.isReady = true; });
+      room.checkStartCountdown();
+      expect(room.state.countdown).toBe(5);
+      // Avanzar 4 ticks hasta countdown === 1 (último tick pendiente).
+      const tickSecond = () => { room.clock.currentTime -= 1_001; room.clock.tick(); };
+      for (let i = 0; i < 4; i++) tickSecond();
+      expect(room.state.countdown).toBe(1);
+      expect(startSpy).not.toHaveBeenCalled();
+
+      // Débito externo confirmado en PostgreSQL (P0 baja a 400_000 < minPique 500_000),
+      // mientras la lectura de WalletSync queda en vuelo justo durante el último tick.
+      expect(json(`select public.process_ledger_entry(:'u',100000,'adjustment','debit')`, { u: users[0] }, true).success).toBe(true);
+      expect(balance(users[0])).toBe(400_000);
+
+      let releaseSync!: () => void;
+      const syncInFlight = new Promise<void>(r => {
+        ledgerQueryResponse = async (userId, _after, execute) => {
+          if (userId === users[0]) {
+            r();
+            await new Promise<void>(res => { releaseSync = res; });
+          }
+          return execute();
+        };
+      });
+      const pendingSync = syncPlayerWallet(room, users[0]);
+      await syncInFlight;
+
+      // Último tick llega mientras WalletSync aún no aplicó el débito externo → NO debe arrancar la partida!
+      tickSecond();
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.countdown).toBe(1);
+
+      // Al resolverse WalletSync, P0 baja a 400_000 (< minPique) y el countdown se cancela (sin lobbyStatus).
+      ledgerQueryResponse = undefined;
+      releaseSync();
+      await pendingSync;
+      expect(players[0].chips).toBe(400_000);
+      expect(players[0].lobbyStatus).toBe('');
+      expect(room.state.countdown).toBe(-1);
+      expect(startSpy).not.toHaveBeenCalled();
+
+      // Crédito externo posterior repone el mínimo (400_000 + 200_000 = 600_000 >= minPique) sin lobbyStatus:
+      // WalletSync → onPlayerChipsChanged debe reevaluar y reactivar el countdown automáticamente!
+      expect(json(`select public.process_ledger_entry(:'u',200000,'deposit','credit')`, { u: users[0] }, true).success).toBe(true);
+      await syncPlayerWallet(room, users[0]);
+      expect(players[0].chips).toBe(600_000);
+      expect(balance(users[0])).toBe(600_000);
+      expect(room.state.countdown).toBe(5);
+
+      // Al completarse los 5 ticks sí arranca la mano con los saldos conciliados.
+      for (let i = 0; i < 5; i++) tickSecond();
+      expect(startSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

@@ -180,13 +180,11 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     const [oldSessionId, oldPlayer] = existingPlayerEntry;
     console.log(`[RECONNECT:GHOST] ${oldPlayer.nickname} (${oldSessionId}→${client.sessionId}), connected=${oldPlayer.connected}, phase=${r.state.phase}, hasCards=${!!oldPlayer.cards}, dealerId=${r.state.dealerId}, activeManoId=${r.state.activeManoId}`);
 
-    // Forzar cierre del socket viejo si seguía atascado
-    if (oldPlayer.connected) {
-      try {
-        const oldClient = r.clients.find((c: Client) => c.sessionId === oldSessionId);
-        if (oldClient) oldClient.leave(4000, "Replaced by new connection");
-      } catch (e) { }
-    }
+    // Capturar el socket viejo; cerrarlo solo tras retirar oldSessionId de state.players
+    // para que un cierre sincrónico no dispare una baja consentida del asiento restaurado.
+    const oldClient = oldPlayer.connected
+      ? r.clients.find((c: Client) => c.sessionId === oldSessionId)
+      : undefined;
 
     const newPlayer = new Player();
     newPlayer.id = client.sessionId;
@@ -243,6 +241,11 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     if (r.recoveryLocked) r.noteRecoveryRosterChange();
     // El ghost ya tiene una sesión nueva; la reserva nativa anterior no debe revivirlo.
     cancelPendingPlayerReconnection(r, oldSessionId);
+    if (oldClient) {
+      try {
+        oldClient.leave(4000, "Replaced by new connection");
+      } catch (e) { }
+    }
 
     // Actualizar el asiento en el orden estable para mantener la rotación correcta
     const ghostSeatIdx = r.seatOrder.indexOf(oldSessionId);
@@ -399,8 +402,9 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   r.updateLobbyMetadata();
 
   // El primer jugador es el dealer por defecto, o si el dealer actual no es válido
+  // (un alta tardía en espera nunca puede desplazar al dealer de la mano en curso).
   const currentDealer = r.state.players.get(r.state.dealerId);
-  if (r.state.players.size === 1 || !currentDealer || !currentDealer.connected) {
+  if (!newPlayer.isWaiting && (r.state.players.size === 1 || !currentDealer || !currentDealer.connected)) {
     r.state.dealerId = client.sessionId;
   }
 
@@ -477,6 +481,8 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   const replacementPending = (r.state.phase === "DESCARTE" || r.state.phase === "COMPLETAR_DESCARTE")
     && playerValues.some(p => !p.isFolded && !p.isWaiting && (p.pendingDiscardCards?.length ?? 0) > 0);
   const reservations = pendingReconnections.get(r);
+  const piqueInGrace = r.state.phase === 'PIQUE' && playerValues.some(p => !p.isWaiting && !p.isFolded
+    && (p === player ? !consented : reservations?.get(p.id)?.cancelled === false));
   const discardInGrace = r.state.phase === 'DESCARTE' && playerValues.some(p => !p.isWaiting && !p.isFolded
     && (p === player ? !consented : reservations?.get(p.id)?.cancelled === false));
   const openingInGrace = r.state.phase === 'APUESTA_4_CARTAS' && playerValues.some(p => !p.isWaiting && !p.isFolded
@@ -484,7 +490,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   const waitingLobby = r.state.phase === "LOBBY" && playerValues.some(p => p.lobbyStatus && (!consented || p !== player));
   const forcedShowdown = r.state.phase === 'SHOWDOWN' && Boolean(r.forcedShowdownRevealWinnerId);
   if (!r.recoveryLocked && !r.pendingPiqueSettlement && !anyoneConnected && r.state.players.size > 0 && !waitingLobby
-      && !replacementPending && !discardInGrace && !openingInGrace && !hasActiveDeal(r) && !r.isLateDecisionPhase && !forcedShowdown && !r.hasDeclarationLateral
+      && !replacementPending && !piqueInGrace && !discardInGrace && !openingInGrace && !hasActiveDeal(r) && !r.isLateDecisionPhase && !forcedShowdown && !r.hasDeclarationLateral
       && !playerValues.some(p => mainDepartureRequiresReview(r, p))
       && (consented || (r.state.phase !== 'PIQUE' && r.state.phase !== 'APUESTA_4_CARTAS'))) {
     console.log(`[MesaRoom] Todos los jugadores se desconectaron. Reseteando sala a estado limpio.`);

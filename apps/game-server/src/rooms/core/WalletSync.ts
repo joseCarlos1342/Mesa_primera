@@ -59,6 +59,12 @@ export function clearWalletCursor(room: MesaRoom, userId: string): void {
   stateOf(room).cursors.delete(userId);
 }
 
+/** Indica si hay alguna lectura externa de ledger aún en vuelo en esta sala. */
+export function hasPendingWalletSync(room: MesaRoom): boolean {
+  const state = roomStates.get(room);
+  return Boolean(state && state.inFlight.size > 0);
+}
+
 async function applyExternalMovements(room: MesaRoom, userId: string): Promise<number> {
   const state = stateOf(room);
   const startCursor = state.cursors.get(userId);
@@ -116,6 +122,7 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
 export function syncPlayerWallet(room: MesaRoom, userId: string): Promise<number> {
   if (!userId) return Promise.resolve(0);
   const state = stateOf(room);
+  if (!state.cursors.has(userId) && !state.inFlight.has(userId)) return Promise.resolve(0);
   const previous = state.inFlight.get(userId) ?? Promise.resolve(0);
   const next = previous
     .catch(() => 0)

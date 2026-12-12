@@ -20,7 +20,7 @@ import { handleToggleReady, handleAbandon, handleRequestResync } from "./command
 import { handleDismissShowdown, handleShowMuck, handleDeclararJuego, handleDismissReveal, handleLlevoJuego, handlePasoJuegoResponse, handleJuegoValidationResponse } from "./commands/ShowdownCommand";
 import { handlePlayerAction } from "./commands/PlayerActionCommand";
 import { setupSessionKickListener, handleSessionKick } from "../services/SessionEnforcer";
-import { WALLET_CREDIT_CHANNEL, clearWalletCursor, setWalletCursor, syncAllSeatedWallets } from "./core/WalletSync";
+import { WALLET_CREDIT_CHANNEL, clearWalletCursor, hasPendingWalletSync, setWalletCursor, syncAllSeatedWallets } from "./core/WalletSync";
 import {
   checkPendingRecharges, clearWaitingRoomTimers, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote,
   handleSpectatorVote, isWaitingForRecharge, markBrokePlayers, onPlayerChipsChanged, onWaitingRoomPlayerRemoved,
@@ -821,6 +821,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       }
     }
     if (inPique) {
+      this.piquePassPlayerIds.delete(sessionId);
       this.piqueReopenPendingIds.delete(sessionId);
       this.piquePreBetPasserIds.delete(sessionId);
     }
@@ -1084,6 +1085,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       p.declaredJuego = null;
       this.setPlayerCards(sessionId, "");
     }
+    this.createDeck();
   }
 
   /**
@@ -1156,8 +1158,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
           this.state.countdown -= 1;
 
           if (this.state.countdown <= 0) {
-            // Una transferencia en vuelo cambia fichas: se espera a que la base confirme.
-            if (this.transfersInFlight > 0) {
+            // Una transferencia o sincronización de saldo en vuelo cambia fichas: se espera a que la base confirme.
+            if (this.transfersInFlight > 0 || hasPendingWalletSync(this)) {
               this.state.countdown = 1;
               return;
             }
@@ -1591,11 +1593,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public restartPique(): Promise<void> | void {
     if (this.financialReviewLocked || this.closingRefundInFlight || this.roomDisposed) return;
     if (this.pendingPiqueSettlement) return this.piqueSettlementInFlight;
-    const seatedConnected = this.getPlayers().filter(p => p.connected && !p.isWaiting);
-    const aborting = seatedConnected.length < 2 || this.piqueRestartCount + 1 > MesaRoom.MAX_PIQUE_RESTARTS;
     // El único "voy" se resuelve a su favor aunque esté desconectado dentro de su gracia.
     const voyEntry = this.getPlayerEntries().find(([, p]) => !p.isFolded && !p.isWaiting);
     const [voySessionId, voyPlayer] = voyEntry ?? ["", undefined];
+    const activeContenders = this.getPlayers().filter(p => !p.isWaiting && (p.connected || p === voyPlayer));
+    const aborting = activeContenders.length < 2 || this.piqueRestartCount + 1 > MesaRoom.MAX_PIQUE_RESTARTS;
     const bandaAmount = this.state.minPique >= 1_000_000 ? 500_000 : 200_000;
 
     if (aborting && this.state.pot > 0) {
@@ -2784,7 +2786,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       && (phase !== 'GUERRA_JUEGO' || p.declaredJuego === true)
       && (phase !== 'GUERRA_LATERAL' || this.isDeclarationLateralContender(p));
     // Si solo queda 1 jugador activo (no folded), ir directo a showdown o siguiente fase
-    const activePlayers = this.getPlayers().filter(p => competes(p) && (p.connected || keepOpeningRoster));
+    const activePlayers = this.getPlayers().filter(p => competes(p) && (p.connected || p.isAllIn || keepOpeningRoster));
     if (keepOpeningRoster && activePlayers.length > 0 && activePlayers.every(p => !p.connected)) {
       this.clearTurnTimer();
       this.state.turnPlayerId = '';
@@ -2884,7 +2886,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     if (!canAdvanceAfterRefund() || !mayCloseWithRoster()) return;
     {
       const remainingAfterRefund = Array.from(this.state.players.values() as IterableIterator<Player>)
-        .filter(p => competes(p) && p.connected);
+        .filter(p => competes(p) && (p.connected || p.isAllIn));
       if (remainingAfterRefund.length === 0) {
         this.clearTurnTimer();
         this.endHandEarlyAfterFoldOut();
@@ -3622,7 +3624,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
   public endHandEarly() {
     if (this.declarationLateral) return this.lockDeclarationLateral();
-    const winner = Array.from(this.state.players.values() as IterableIterator<Player>).find(p => !p.isFolded && p.connected);
+    const winner = Array.from(this.state.players.values() as IterableIterator<Player>).find(p => !p.isFolded && !p.isWaiting && p.connected);
     if (winner) {
       console.log(`[MesaRoom] Ganador sin showdown (Rival retirado/Farol). Ofreciendo mostrar cartas a ${winner.id}...`);
       this.state.lastAction = `¡${winner.nickname} gana!`;

@@ -104,8 +104,9 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
           return;
         }
         cancelPendingPlayerReconnection(room, sessionId);
-        room.clients.find((c) => c.sessionId === sessionId)?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
+        const targetClient = room.clients.find((c) => c.sessionId === sessionId);
         room.removePlayer(sessionId);
+        targetClient?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
         kicked = true;
         confirmations.set(key, { userId: proof.userId, expiresAt: now + 30_000 });
       } else {
@@ -139,8 +140,8 @@ export async function handleAdminKick(room: MesaRoom, _client: Client, message: 
 
   const targetClient = r.clients.find((c: Client) => c.sessionId === targetId);
   cancelPendingPlayerReconnection(room, targetId);
-  if (targetClient) targetClient.leave(ADMIN_KICK_CLOSE_CODE, "Kicked by admin");
   r.removePlayer(targetId);
+  if (targetClient) targetClient.leave(ADMIN_KICK_CLOSE_CODE, "Kicked by admin");
   if (target.supabaseUserId) {
     void LiveKitModerationService.removeParticipant(r.roomId, target.supabaseUserId).catch(() => {});
   }
@@ -242,8 +243,12 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
   r.state.lastAction = `${target.nickname} fue baneado de la mesa`;
 
   const targetClient = r.clients.find((c: Client) => c.sessionId === targetId);
-  if (targetClient) targetClient.leave(4002, "Banned by admin");
+  cancelPendingPlayerReconnection(room, targetId);
   r.removePlayer(targetId);
+  if (targetClient) targetClient.leave(4002, "Banned by admin");
+  if (target.supabaseUserId) {
+    void LiveKitModerationService.removeParticipant(r.roomId, target.supabaseUserId).catch(() => {});
+  }
 }
 
 export function handleDeleteRoom(room: MesaRoom, _client: Client, message: DeleteRoomPayload): void {

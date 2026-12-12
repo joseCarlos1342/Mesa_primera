@@ -452,7 +452,16 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         return;
       }
       const actualCall = Math.min(callAmount, player.chips);
-      const receipt = actualCall > 0 ? await debit(actualCall, 'call-') : 'applied';
+      if (actualCall <= 0) {
+        player.isFolded = true;
+        player.hasActed = true;
+        r.state.lastAction = `${player.nickname} no tiene fichas y se bota`;
+        r.attemptManoRotation(client.sessionId, "Mano sin fichas al igualar");
+        if (player.id === r.state.activeManoId) r.transferMano();
+        await advanceNext();
+        return;
+      }
+      const receipt = await debit(actualCall, 'call-');
       if (receipt === 'stop' || r.financialReviewLocked || r.recoveryLocked) return;
       if (receipt === 'insufficient') {
         player.isFolded = true;

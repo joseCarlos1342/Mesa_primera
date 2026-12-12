@@ -389,7 +389,11 @@ export function collectBandaDebts(room: MesaRoom, sessionId: string, operationId
 /** Tras un cambio de fichas (WalletSync): cobra lo pendiente y, con saldo suficiente, sale del flujo sin saldo. */
 export async function onPlayerChipsChanged(room: MesaRoom, previousId: string): Promise<void> {
   const before = room.state.players.get(previousId);
-  if (!before || !before.lobbyStatus) return;
+  if (!before) return;
+  if (!before.lobbyStatus) {
+    if (room.state.phase === "LOBBY") room.checkStartCountdown();
+    return;
+  }
   const seat = waitingSeat(before);
   const clear = await collectBandaDebts(room, previousId);
   const { sessionId } = seat;
