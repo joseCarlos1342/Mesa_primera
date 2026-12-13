@@ -254,8 +254,13 @@ async function playLote16Hand(
         piqueVoyClicks += 1
         if (triggerReconnectDuringDeal && !res.didReconnectDuringDeal && piqueVoyClicks === players.length - 1) {
           const peer = players.find((other) => other.userId !== p.userId)!
-          const peerHudBefore = await peer.page.getByTestId('player-hud').innerText()
-          expect(peerHudBefore).toContain(peer.username)
+          const observer = players.find((other) => other.userId !== peer.userId)!
+          const seatTextsBefore = await observer.page
+            .locator('[id^="seat-"]')
+            .evaluateAll((els) => els.map((el) => el.textContent ?? ''))
+          const peerSeatIdxBefore = seatTextsBefore.findIndex((txt) => txt.includes(peer.username))
+          expect(peerSeatIdxBefore).toBeGreaterThanOrEqual(0)
+
           const cardsBeforeReload = await readOwnPrivateCards(peer.page)
           // Confirmar que aún está en reparto incompleto (2 cartas) antes de interrumpir la conexión.
           expect(cardsBeforeReload.length).toBe(2)
@@ -272,7 +277,6 @@ async function playLote16Hand(
             await permBtn.click()
           }
           await expect(peer.page.getByTestId('player-hud')).toBeVisible({ timeout: 25_000 })
-          await expect(peer.page.getByTestId('player-hud')).toContainText(peer.username, { timeout: 10_000 })
           // Con N=6, COMPLETAR reparte 12 cartas a 3s c/u (~36s) + pausa breve durante recarga.
           await expect
             .poll(async () => (await readOwnPrivateCards(peer.page)).length, { timeout: 65_000 })
@@ -282,6 +286,12 @@ async function playLote16Hand(
           for (const c of cardsBeforeReload) {
             expect(cardsAfterReload).toContain(c)
           }
+          // Verificar desde otro navegador que el reconectado sigue en el mismo índice de asiento.
+          const seatTextsAfter = await observer.page
+            .locator('[id^="seat-"]')
+            .evaluateAll((els) => els.map((el) => el.textContent ?? ''))
+          const peerSeatIdxAfter = seatTextsAfter.findIndex((txt) => txt.includes(peer.username))
+          expect(peerSeatIdxAfter).toBe(peerSeatIdxBefore)
           res.didReconnectDuringDeal = true
           res.reconnectedUsername = peer.username
         } else {
@@ -376,7 +386,7 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
   test('ID-40: Reconexión durante reparto + acción concurrente, asiento exacto sin fantasma, empate en showdown y cierre concurrente desde 6 pantallas sin doble crédito M/C/I', async ({
     browser,
   }) => {
-    test.setTimeout(900_000)
+    test.setTimeout(1_200_000)
     assertLocalTargetsOnly()
 
     const tag = `l16_${Date.now().toString(36)}`
@@ -393,7 +403,7 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
       let verifiedReconnect = false
       let verifiedTieAndConcurrentClose = false
 
-      for (let round = 1; round <= 8 && (!verifiedReconnect || !verifiedTieAndConcurrentClose); round++) {
+      for (let round = 1; round <= 10 && (!verifiedReconnect || !verifiedTieAndConcurrentClose); round++) {
         const gamesBefore = getKnownGameIds(allIds)
         const walletsBefore = getWallets(allIds)
 

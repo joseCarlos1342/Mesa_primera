@@ -98,9 +98,10 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
             .evaluateAll((els) => els.map((el) => el.getAttribute('alt') ?? ''))
           expect(shownAlts.length).toBe(4)
           const expectedCards = declarantHandsBeforeDeclare.get(declUser) ?? []
+          const suitNames: Record<string, string> = { O: 'Oros', C: 'Copas', E: 'Espadas', B: 'Bastos' }
           for (const card of expectedCards) {
             const [val, suit] = card.split('-')
-            expect(shownAlts).toContain(`${val} de ${suit}`)
+            expect(shownAlts).toContain(`${val} de ${suitNames[suit] ?? suit}`)
           }
         }
         res.sawMandatoryReveal = true
