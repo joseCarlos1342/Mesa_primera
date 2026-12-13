@@ -23,6 +23,7 @@ jest.mock('@/app/actions/profile', () => ({
 }))
 
 const supabase = {
+  rpc: jest.fn().mockResolvedValue({ error: null }),
   auth: { getUser, updateUser, verifyOtp, signOut },
   from: jest.fn(() => ({
     select: jest.fn().mockReturnValue({
@@ -170,6 +171,7 @@ describe('ProfilePage', () => {
       token: '123456',
       type: 'phone_change',
     }))
+    await waitFor(() => expect(supabase.rpc).toHaveBeenCalledWith('sync_my_auth_profile'))
     await waitFor(() => expect(updateEq).toHaveBeenCalledWith('id', 'user-1'))
     expect(await screen.findByText('¡Perfil actualizado con éxito!')).toBeInTheDocument()
   })
@@ -411,7 +413,7 @@ describe('ProfilePage', () => {
   })
 
   it('muestra error cuando falla la actualizacion de profiles con phoneOverride tras OTP', async () => {
-    updateEq.mockResolvedValueOnce({ error: { message: 'DB offline' } })
+    supabase.rpc.mockResolvedValueOnce({ error: { message: 'DB offline' } })
     await renderLoadedProfile()
 
     fireEvent.change(screen.getByDisplayValue('+573000000000'), { target: { value: '3000000001' } })

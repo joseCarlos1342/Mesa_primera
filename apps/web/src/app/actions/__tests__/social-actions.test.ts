@@ -105,29 +105,20 @@ describe('social actions', () => {
     await expect(searchUsers('ana')).resolves.toEqual([])
     expect(unauthSupabase.from).not.toHaveBeenCalled()
 
-    const limit = jest.fn().mockResolvedValue({ data: null, error: new Error('search failed') })
-    const neq = jest.fn().mockReturnValue({ limit })
-    const or = jest.fn().mockReturnValue({ neq })
-    const select = jest.fn().mockReturnValue({ or })
-    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ profiles: [{ select }] }))
+    const rpc = jest.fn().mockResolvedValue({ data: null, error: new Error('search failed') })
+    ;(createClient as jest.Mock).mockResolvedValueOnce({ auth: buildAuth(), rpc })
 
     await expect(searchUsers('ana')).resolves.toEqual([])
     expect(console.error).toHaveBeenCalledWith('Error searching users', expect.any(Error))
   })
 
-  it('busca usuarios por username, nombre o teléfono excluyendo al usuario actual', async () => {
-    const results = [{ id: 'friend-1', username: 'ana', full_name: 'Ana Mesa' }]
-    const limit = jest.fn().mockResolvedValue({ data: results, error: null })
-    const neq = jest.fn().mockReturnValue({ limit })
-    const or = jest.fn().mockReturnValue({ neq })
-    const select = jest.fn().mockReturnValue({ or })
-    const supabase = queuedSupabase({ profiles: [{ select }] })
-    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+  it('busca solo por apodo sin consultar perfiles privados', async () => {
+    const results = [{ id: 'friend-1', username: 'ana', avatar_url: null, level: 2 }]
+    const rpc = jest.fn().mockResolvedValue({ data: results, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ auth: buildAuth(), rpc })
 
     await expect(searchUsers('ana')).resolves.toEqual(results)
-    expect(or).toHaveBeenCalledWith('username.ilike.%ana%,full_name.ilike.%ana%,phone.ilike.%ana%')
-    expect(neq).toHaveBeenCalledWith('id', 'user-123')
-    expect(limit).toHaveBeenCalledWith(10)
+    expect(rpc).toHaveBeenCalledWith('search_player_aliases', { p_query: 'ana' })
   })
 
   it('clasifica amistades aceptadas, pendientes entrantes y pendientes salientes', async () => {
@@ -159,16 +150,18 @@ describe('social actions', () => {
         user: { id: 'user-123', username: 'rivera' },
       },
     ]
-    const or = jest.fn().mockResolvedValue({ data: friendships, error: null })
-    const select = jest.fn().mockReturnValue({ or })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ friendships: [{ select }] }))
+    const rpc = jest.fn().mockResolvedValue({ data: friendships.map(f => ({
+      friendship_id: f.id, status: f.status, outgoing: f.user_id === currentUser.id,
+      ...(f.user_id === currentUser.id ? f.friend : f.user), nickname: f.nickname_for_friend,
+    })), error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ auth: buildAuth(), rpc })
 
     const result = await getFriendships()
 
     expect(result.friends).toEqual([{ friendshipId: 'friendship-accepted', profile: { id: 'friend-1', username: 'ana' }, nickname: 'Anita' }])
     expect(result.pendingIncoming).toEqual([{ friendshipId: 'friendship-incoming', profile: { id: 'friend-2', username: 'carlos' } }])
     expect(result.pendingOutgoing).toEqual([{ friendshipId: 'friendship-outgoing', profile: { id: 'friend-3', username: 'lina' } }])
-    expect(or).toHaveBeenCalledWith('user_id.eq.user-123,friend_id.eq.user-123')
+    expect(rpc).toHaveBeenCalledWith('my_player_friendships')
   })
 
   it('maneja amistades sin sesión, error de lectura y nickname cuando el usuario no inició', async () => {
@@ -178,26 +171,16 @@ describe('social actions', () => {
     await expect(getFriendships()).resolves.toEqual({ friends: [], pendingIncoming: [], pendingOutgoing: [] })
     expect(unauthSupabase.from).not.toHaveBeenCalled()
 
-    const orWithError = jest.fn().mockResolvedValue({ data: null, error: new Error('friendships failed') })
-    const selectWithError = jest.fn().mockReturnValue({ or: orWithError })
-    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ friendships: [{ select: selectWithError }] }))
+    const rpc = jest.fn().mockResolvedValueOnce({ data: null, error: new Error('friendships failed') })
+    ;(createClient as jest.Mock).mockResolvedValue({ auth: buildAuth(), rpc })
 
     await expect(getFriendships()).resolves.toEqual({ friends: [], pendingIncoming: [], pendingOutgoing: [] })
     expect(console.error).toHaveBeenCalledWith('Error fetching friendships', expect.any(Error))
 
-    const friendships = [{
-      id: 'friendship-received-accepted',
-      status: 'accepted',
-      user_id: 'friend-1',
-      friend_id: 'user-123',
-      user: { id: 'friend-1', username: 'ana' },
-      friend: { id: 'user-123', username: 'rivera' },
-      nickname_for_friend: 'Rivera',
-      nickname_for_user: 'Mesa Ana',
-    }]
-    const or = jest.fn().mockResolvedValue({ data: friendships, error: null })
-    const select = jest.fn().mockReturnValue({ or })
-    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ friendships: [{ select }] }))
+    rpc.mockResolvedValueOnce({ data: [{
+      friendship_id: 'friendship-received-accepted', status: 'accepted', outgoing: false,
+      id: 'friend-1', username: 'ana', nickname: 'Mesa Ana',
+    }], error: null })
 
     await expect(getFriendships()).resolves.toEqual({
       friends: [{ friendshipId: 'friendship-received-accepted', profile: { id: 'friend-1', username: 'ana' }, nickname: 'Mesa Ana' }],

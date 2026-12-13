@@ -3,6 +3,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
+import { ensureAdminWithAal2 } from "./admin-guard";
 import { BROADCAST_TYPES, type BroadcastInput, type BroadcastResult } from "@/lib/broadcast";
 
 export type BroadcastHistoryRow = {
@@ -41,20 +42,6 @@ function normalizeBroadcastInput(data: BroadcastInput): BroadcastInput {
   return { ...data, title, body };
 }
 
-async function ensureAdmin(supabase: any) {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) throw new Error("No autenticado");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  return userData.user.id;
-}
-
 export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResult> {
   if (!isBroadcastType(data.type)) {
     throw new Error("Tipo inválido");
@@ -67,7 +54,7 @@ export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResu
   }
 
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
   // Fetch all player IDs (excluding admins if preferred, but usually broadcast is for everyone)
   const { data: users, error: fetchError } = await supabase
@@ -179,7 +166,7 @@ export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResu
 
 export async function getBroadcastHistory(limit = 50): Promise<BroadcastHistoryRow[]> {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   const { data: broadcasts, error } = await supabase
     .from("broadcast_messages")

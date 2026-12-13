@@ -21,26 +21,16 @@ export async function getLeaderboard(period: string, category: string) {
 }
 
 
-/**
- * Search users by name, username or phone
- */
-const SAFE_SEARCH_RE = /^[\p{L}\p{N}\s._@-]{3,80}$/u
+const SAFE_SEARCH_RE = /^[\p{L}\p{N}_]{3,20}$/u
 
 export async function searchUsers(query: string) {
-  if (!query || query.length < 3 || query.length > 80 || !SAFE_SEARCH_RE.test(query)) return [];
+  if (typeof query !== "string" || !SAFE_SEARCH_RE.test(query)) return [];
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return [];
 
-  const safeQuery = query.replace(/[%_\\]/g, '\\$&');
-
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("id, username, full_name, avatar_url, level, phone")
-    .or(`username.ilike.%${safeQuery}%,full_name.ilike.%${safeQuery}%,phone.ilike.%${safeQuery}%`)
-    .neq("id", user.id)
-    .limit(10);
+  const { data, error } = await supabase.rpc("search_player_aliases", { p_query: query });
 
   if (error) {
     console.error("Error searching users", error);
@@ -57,48 +47,30 @@ export async function getFriendships() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { friends: [], pendingIncoming: [], pendingOutgoing: [] };
 
-  // Note: Friendship records are in friendships table. We must check both user_id = me OR friend_id = me.
-  const { data, error } = await supabase
-    .from("friendships")
-    .select(`
-      id,
-      status,
-      user_id,
-      friend_id,
-      user:profiles!user_id(id, username, avatar_url, level),
-      friend:profiles!friend_id(id, username, avatar_url, level),
-      nickname_for_friend,
-      nickname_for_user
-    `)
-    .or(`user_id.eq.${user.id},friend_id.eq.${user.id}`);
+  const { data, error } = await supabase.rpc("my_player_friendships");
 
   if (error) {
     console.error("Error fetching friendships", error);
     return { friends: [], pendingIncoming: [], pendingOutgoing: [] };
   }
 
-  const friends: any[] = [];
-  const pendingIncoming: any[] = [];
-  const pendingOutgoing: any[] = [];
+  type Entry = {
+    friendshipId: string;
+    profile: { id: string; username: string; avatar_url: string | null; level: number };
+  };
+  const friends: (Entry & { nickname: string | null })[] = [];
+  const pendingIncoming: Entry[] = [];
+  const pendingOutgoing: Entry[] = [];
 
-  data.forEach((f) => {
-    const isInitiator = f.user_id === user.id;
-    const profile = isInitiator ? f.friend : f.user;
-
-    if (f.status === "accepted") {
-      friends.push({ 
-        friendshipId: f.id, 
-        profile, 
-        nickname: isInitiator ? f.nickname_for_friend : f.nickname_for_user
-      });
-    } else if (f.status === "pending") {
-      if (isInitiator) {
-        pendingOutgoing.push({ friendshipId: f.id, profile });
-      } else {
-        pendingIncoming.push({ friendshipId: f.id, profile });
-      }
+  for (const row of data ?? []) {
+    const { id, username, avatar_url, level } = row;
+    const entry = { friendshipId: row.friendship_id, profile: { id, username, avatar_url, level } };
+    if (row.status === "accepted") {
+      friends.push({ ...entry, nickname: row.nickname });
+    } else if (row.status === "pending") {
+      (row.outgoing ? pendingOutgoing : pendingIncoming).push(entry);
     }
-  });
+  }
 
   return { friends, pendingIncoming, pendingOutgoing };
 }

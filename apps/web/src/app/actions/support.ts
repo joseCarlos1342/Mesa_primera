@@ -2,6 +2,7 @@
 
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
+import { hasAal2 } from './admin-guard'
 
 // ─── Types ───────────────────────────────────────────────────
 
@@ -114,6 +115,7 @@ export async function resolveSupportIssueAdjustment(input: z.input<typeof suppor
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
   if (!await isCallerAdmin(supabase)) return { error: 'Acceso denegado' }
+  if (!await hasAal2(supabase)) return { error: 'Se requiere autenticación multifactor' }
 
   const adjustment = parsed.data
   const { data, error } = await supabase.rpc('resolve_support_issue_adjustment', {

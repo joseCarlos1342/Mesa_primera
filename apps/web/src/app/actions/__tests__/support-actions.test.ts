@@ -23,6 +23,7 @@ const user = { id: 'user-123' }
 function buildAuth(authUser: { id: string } | null = user) {
   return {
     getUser: jest.fn().mockResolvedValue({ data: { user: authUser } }),
+    mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) },
   }
 }
 
@@ -99,6 +100,24 @@ describe('support actions', () => {
       message: 'No recibí la transferencia.',
     })).resolves.toEqual({ error: 'El ID de transacción es obligatorio para este reclamo' })
     expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null },
+    { data: null, error: new Error('MFA no disponible') },
+  ])('no ejecuta el ajuste sin AAL2 confirmado: %o', async (result) => {
+    const rpc = jest.fn().mockResolvedValue({ data: true, error: null })
+    const supabase = queuedSupabase({ rpc })
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce(result)
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+
+    await expect(resolveSupportIssueAdjustment({
+      ticketId: '123e4567-e89b-12d3-a456-426614174000',
+      deltaCents: 500000,
+      reason: 'Depósito confirmado no acreditado',
+    })).resolves.toEqual({ error: 'Se requiere autenticación multifactor' })
+    expect(rpc).toHaveBeenCalledWith('is_admin')
+    expect(rpc).toHaveBeenCalledTimes(1)
   })
 
   it('crea un único ajuste financiero ligado al ticket', async () => {

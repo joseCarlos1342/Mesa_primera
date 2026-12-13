@@ -505,20 +505,8 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
   // Route based on flow
   switch (flow) {
     case 'register': {
-      // Phone verified — save it to profiles now (use user's own client; RLS allows self-update)
-      const { error: phoneErr } = await supabase
-        .from('profiles')
-        .update({ phone })
-        .eq('id', data.user.id)
-      if (phoneErr) {
-        console.error('[VERIFY_OTP] Error saving phone to profile for %s: code=%s message=%s', data.user.id, phoneErr.code, phoneErr.message)
-      }
-      // Confirm phone in auth.users (admin API — needs service_role)
-      const { createAdminClient } = await import('@/utils/supabase/server')
-      const adminSupabase = await createAdminClient()
-      await adminSupabase.auth.admin.updateUserById(data.user.id, {
-        phone_confirm: true,
-      })
+      const { error: phoneErr } = await supabase.rpc('sync_my_auth_profile')
+      if (phoneErr) return { error: 'No se pudo guardar el teléfono confirmado. Intenta de nuevo.' }
       return redirect(`/register/player/pin`)
     }
 
@@ -864,16 +852,8 @@ export async function setPlayerPin(prevState: unknown, formData: FormData) {
     return { error: 'No se pudo configurar la clave. Intenta de nuevo.' }
   }
 
-  // Mark profile as having a PIN (user's own client — RLS allows self-update)
-  const { error: profileError } = await supabase
-    .from('profiles')
-    .update({ has_pin: true })
-    .eq('id', user.id)
-
-  if (profileError) {
-    console.error('[AUTH_ERROR] Error al marcar has_pin para %s: code=%s message=%s', user.id, profileError.code, profileError.message)
-    // PIN was set but flag wasn't — don't block the user, just log it
-  }
+  const { error: profileError } = await supabase.rpc('sync_my_auth_profile', { p_confirm_pin: true })
+  if (profileError) return { error: 'La clave se guardó, pero no se pudo sincronizar el perfil.' }
 
   // Register this device as trusted
   await registerTrustedDevice(user.id)

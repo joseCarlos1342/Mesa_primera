@@ -120,7 +120,7 @@ describe('OTP y PIN auth actions', () => {
     jest.restoreAllMocks()
   })
 
-  it('verifyOtp en registro guarda el teléfono, confirma auth.users y redirige a PIN', async () => {
+  it('verifyOtp sincroniza el teléfono verificado por Auth y redirige a PIN', async () => {
     const supabase = buildSupabase()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
 
@@ -135,11 +135,8 @@ describe('OTP y PIN auth actions', () => {
       token: '123456',
       type: 'sms',
     })
-    expect(supabase.from).toHaveBeenCalledWith('profiles')
-    expect(supabase.update).toHaveBeenCalledWith({ phone: TEST_PHONE_E164 })
-    expect(createAdminClient).toHaveBeenCalled()
-    const admin = await (createAdminClient as jest.Mock).mock.results[0].value
-    expect(admin.auth.admin.updateUserById).toHaveBeenCalledWith('user-123', { phone_confirm: true })
+    expect(supabase.rpc).toHaveBeenCalledWith('sync_my_auth_profile')
+    expect(createAdminClient).not.toHaveBeenCalled()
     expect(redirect).toHaveBeenCalledWith('/register/player/pin')
   })
 
@@ -281,28 +278,16 @@ describe('OTP y PIN auth actions', () => {
     }))).resolves.toEqual({ error: 'Error de verificación. Intenta de nuevo.' })
   })
 
-  it('verifyOtp en registro sigue redirigiendo a PIN cuando falla el update de profiles', async () => {
-    const firstEq = jest.fn().mockResolvedValue({
-      error: { code: '42501', message: 'rls denied updating phone' },
-    })
-    const update = jest.fn().mockReturnValue({ eq: firstEq })
-    const supabase = buildSupabase({ from: jest.fn().mockReturnValue({ update }), update })
+  it('verifyOtp no avanza si no puede sincronizar el perfil', async () => {
+    const supabase = buildSupabase({ rpc: jest.fn().mockResolvedValue({ error: { code: '42501' } }) })
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
-    const consoleErrSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
 
     await expect(verifyOtp(null, formData({
       phone: TEST_PHONE_E164,
       token: '123456',
       flow: 'register',
-    }))).rejects.toThrow('NEXT_REDIRECT')
-
-    expect(consoleErrSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[VERIFY_OTP] Error saving phone to profile'),
-      'user-123',
-      '42501',
-      'rls denied updating phone',
-    )
-    expect(redirect).toHaveBeenCalledWith('/register/player/pin')
+    }))).resolves.toEqual({ error: expect.any(String) })
+    expect(redirect).not.toHaveBeenCalled()
   })
 
   it('verifyOtp redirige a /register/player/pin para usuarios legacy con flow=login-set-pin', async () => {
@@ -862,8 +847,7 @@ describe('OTP y PIN auth actions', () => {
     }))).rejects.toThrow('NEXT_REDIRECT')
 
     expect(supabase.auth.updateUser).toHaveBeenCalledWith({ password: '123456' })
-    expect(supabase.from).toHaveBeenCalledWith('profiles')
-    expect(supabase.update).toHaveBeenCalledWith({ has_pin: true })
+    expect(supabase.rpc).toHaveBeenCalledWith('sync_my_auth_profile', { p_confirm_pin: true })
     expect(supabase.rpc).toHaveBeenCalledWith('register_trusted_device', {
       p_device_id: 'trusted-device-123',
       p_trust_days: 30,
@@ -906,7 +890,7 @@ describe('OTP y PIN auth actions', () => {
     expect(redirect).toHaveBeenCalledWith('/dashboard')
   })
 
-  it('setPlayerPin informa error de updateUser y no bloquea si falla marcar has_pin', async () => {
+  it('setPlayerPin no completa el ingreso si falla Auth o la sincronización', async () => {
     const supabaseWithUpdateError = buildSupabase({
       auth: { ...buildSupabase().auth, updateUser: jest.fn().mockResolvedValue({ error: { message: 'weak password' } }) },
     })
@@ -914,13 +898,11 @@ describe('OTP y PIN auth actions', () => {
 
     await expect(setPlayerPin(null, formData({ pin: '123456', pinConfirm: '123456', flow: 'register' }))).resolves.toEqual({ error: 'No se pudo configurar la clave. Intenta de nuevo.' })
 
-    const firstEq = jest.fn().mockResolvedValue({ error: { code: '42501', message: 'rls denied' } })
-    const update = jest.fn().mockReturnValue({ eq: firstEq })
-    const supabaseWithProfileError = buildSupabase({ from: jest.fn().mockReturnValue({ update }), update })
+    const supabaseWithProfileError = buildSupabase({ rpc: jest.fn().mockResolvedValue({ error: { code: '42501' } }) })
     ;(createClient as jest.Mock).mockResolvedValue(supabaseWithProfileError)
 
-    await expect(setPlayerPin(null, formData({ pin: '654321', pinConfirm: '654321', flow: 'recovery' }))).rejects.toThrow('NEXT_REDIRECT')
-    expect(redirect).toHaveBeenCalledWith('/dashboard')
+    await expect(setPlayerPin(null, formData({ pin: '654321', pinConfirm: '654321', flow: 'recovery' }))).resolves.toEqual({ error: expect.any(String) })
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
   })
 
   it('startPinRecovery no envía OTP cuando el teléfono no existe', async () => {

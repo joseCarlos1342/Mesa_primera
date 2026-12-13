@@ -45,6 +45,9 @@ SUITE = [
     ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
     ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
     ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
+    ('20261213000000_profile_privacy.test.sql', 'profile_privacy_test'),
+    ('20261213184434_admin_aal2_guards.test.sql', 'aal2_races'),
+    ('20261213185901_replay_rpc_only.test.sql', 'replay_rpc_test'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
