@@ -102,6 +102,7 @@ export default function GameRoomPage() {
   const hasAttemptedJoin = useRef(false)
   /** Marca si el jugador abandonó intencionalmente (evita auto-reconexión) */
   const abandonedRef = useRef(false)
+  const prevPhaseRef = useRef<string>('LOBBY')
   const countdownTickAudioContextRef = useRef<AudioContext | null>(null)
   const lastCountdownTickRef = useRef<number | null>(null)
 
@@ -478,17 +479,20 @@ export default function GameRoomPage() {
           if (state.phase === 'LOBBY' || state.phase === 'STARTING') {
             setIsReconnecting(false);
           }
-          // Limpiar opción de juego cuando sale de DECLARAR_JUEGO
-          if (state.phase !== 'DECLARAR_JUEGO') {
+          const prevPhase = prevPhaseRef.current;
+          prevPhaseRef.current = state.phase;
+          // Limpiar opción de juego solo al salir de DECLARAR_JUEGO o volver a LOBBY
+          // (evita borrar un mensaje privado que llega antes del patch de cambio de fase).
+          if ((prevPhase === 'DECLARAR_JUEGO' && state.phase !== 'DECLARAR_JUEGO') || state.phase === 'LOBBY') {
             setValidJuegoOption(null);
           }
-          // Limpiar prompt de paso-juego cuando sale de APUESTA_4_CARTAS
-          if (state.phase !== 'APUESTA_4_CARTAS') {
+          // Limpiar prompt de paso-juego cuando sale de fases de apuesta de 4 cartas o cambia el turno
+          if (!['APUESTA_4_CARTAS', 'GUERRA', 'CANTICOS'].includes(state.phase)) {
             setPasoJuegoChoice(null);
           } else if (state.turnPlayerId !== joinedRoom.sessionId) {
             setPasoJuegoChoice(null);
           }
-          if (state.phase !== 'JUEGO_VALIDACION') {
+          if ((prevPhase === 'JUEGO_VALIDACION' && state.phase !== 'JUEGO_VALIDACION') || state.phase === 'LOBBY') {
             setJuegoValidation(null);
           }
           // Limpiar reapertura de pique cuando sale de PIQUE

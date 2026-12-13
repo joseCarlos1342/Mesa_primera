@@ -540,5 +540,18 @@ describe('ActionControls', () => {
       expect(mockRoom.send).toHaveBeenCalledWith('juego-validation-response', { action: 'call', amount: 500000 });
       expect(onResolved).toHaveBeenCalledTimes(2);
     });
+
+    it('no muestra el botón Paso de apuestas cuando ya respondió (juegoValidation=null) en JUEGO_VALIDACION', () => {
+      const { container } = render(
+        <ActionControls
+          room={mockRoom}
+          phase="JUEGO_VALIDACION"
+          isMyTurn={true}
+          juegoValidation={null}
+        />
+      );
+      expect(container.firstChild).toBeNull();
+      expect(screen.queryByRole('button', { name: /paso/i })).not.toBeInTheDocument();
+    });
   });
 });

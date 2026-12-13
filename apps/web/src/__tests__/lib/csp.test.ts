@@ -80,19 +80,37 @@ describe('buildContentSecurityPolicy', () => {
     expect(csp).toContain("style-src 'self' 'unsafe-inline'")
   })
 
-  it('allows local game and socket origins in development', () => {
+  it('allows local game, socket, and supabase origins only in development', () => {
+    const prevSupabase = process.env.NEXT_PUBLIC_SUPABASE_URL
     process.env.GAME_SERVER_URL = 'http://127.0.0.1:2567'
     process.env.SOCKET_URL = 'http://127.0.0.1:2568'
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321'
 
-    const csp = buildContentSecurityPolicy({
-      nonce: 'test-nonce',
-      isDevelopment: true,
-    })
+    try {
+      const devCsp = buildContentSecurityPolicy({
+        nonce: 'test-nonce',
+        isDevelopment: true,
+      })
+      expect(devCsp).toContain('http://127.0.0.1:2567')
+      expect(devCsp).toContain('ws://127.0.0.1:2567')
+      expect(devCsp).toContain('http://127.0.0.1:2568')
+      expect(devCsp).toContain('ws://127.0.0.1:2568')
+      expect(devCsp).toContain('http://127.0.0.1:54321')
+      expect(devCsp).toContain('ws://127.0.0.1:54321')
 
-    expect(csp).toContain('http://127.0.0.1:2567')
-    expect(csp).toContain('ws://127.0.0.1:2567')
-    expect(csp).toContain('http://127.0.0.1:2568')
-    expect(csp).toContain('ws://127.0.0.1:2568')
+      const prodCsp = buildContentSecurityPolicy({
+        nonce: 'test-nonce',
+        isDevelopment: false,
+      })
+      expect(prodCsp).not.toContain('http://127.0.0.1:54321')
+      expect(prodCsp).toContain('https://bhwchdzfvhhhuxovrqio.supabase.co')
+    } finally {
+      if (prevSupabase === undefined) {
+        delete process.env.NEXT_PUBLIC_SUPABASE_URL
+      } else {
+        process.env.NEXT_PUBLIC_SUPABASE_URL = prevSupabase
+      }
+    }
   })
 
   it('falls back to the default production origins when env URLs are invalid', () => {

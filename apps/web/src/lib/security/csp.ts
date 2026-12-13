@@ -29,10 +29,13 @@ export function buildContentSecurityPolicy({
 }: BuildContentSecurityPolicyOptions) {
   const gameServerOrigin = normalizeOrigin(process.env.GAME_SERVER_URL, defaultGameServerOrigin)
   const socketOrigin = normalizeOrigin(process.env.SOCKET_URL, defaultSocketOrigin)
+  const resolvedSupabaseOrigin = isDevelopment
+    ? normalizeOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL, supabaseOrigin)
+    : supabaseOrigin
   const connectSrc = [
     `'self'`,
-    supabaseOrigin,
-    'wss://bhwchdzfvhhhuxovrqio.supabase.co',
+    resolvedSupabaseOrigin,
+    toWebSocketOrigin(resolvedSupabaseOrigin),
     gameServerOrigin,
     toWebSocketOrigin(gameServerOrigin),
     socketOrigin,
@@ -91,7 +94,7 @@ export function buildContentSecurityPolicy({
     `script-src-elem ${scriptSrcElem.join(' ')}`,
     `style-src ${styleSrc.join(' ')}`,
     `font-src 'self'`,
-    `img-src 'self' ${supabaseOrigin} https://www.transparenttextures.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com data: blob:`,
+    `img-src 'self' ${resolvedSupabaseOrigin} https://www.transparenttextures.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com data: blob:`,
     `connect-src ${Array.from(new Set(connectSrc)).join(' ')}`,
     `media-src 'self'`,
     `worker-src 'self' blob:`,

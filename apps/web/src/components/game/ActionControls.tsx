@@ -114,7 +114,8 @@ export function ActionControls({
     );
   }
 
-  if (phase === 'JUEGO_VALIDACION' && juegoValidation) {
+  if (phase === 'JUEGO_VALIDACION') {
+    if (!juegoValidation) return null;
     const sendValidation = (action: 'pass' | 'call' | 'claim-juego') => {
       if (navigator.vibrate) navigator.vibrate(50);
       room.send('juego-validation-response', {

@@ -763,8 +763,23 @@ describe('GameRoomPage', () => {
     })
     expect(screen.getByTestId('board')).toHaveTextContent('paso={"hasJuego":true,"handType":"Primera"}')
 
+    // En GUERRA y CANTICOS también debe conservar paso-juego-choice mientras siga siendo el turno local.
     emitState({
-      phase: 'APUESTA_4_CARTAS',
+      phase: 'GUERRA',
+      turnPlayerId: 'player-1',
+      players: new Map([['player-1', { id: 'player-1', nickname: 'Ana', connected: true, chips: 6_000_000, isReady: true, cardCount: 4 }]])
+    })
+    expect(screen.getByTestId('board')).toHaveTextContent('paso={"hasJuego":true,"handType":"Primera"}')
+
+    emitState({
+      phase: 'CANTICOS',
+      turnPlayerId: 'player-1',
+      players: new Map([['player-1', { id: 'player-1', nickname: 'Ana', connected: true, chips: 6_000_000, isReady: true, cardCount: 4 }]])
+    })
+    expect(screen.getByTestId('board')).toHaveTextContent('paso={"hasJuego":true,"handType":"Primera"}')
+
+    emitState({
+      phase: 'CANTICOS',
       turnPlayerId: 'player-2',
       players: new Map([
         ['player-1', { id: 'player-1', nickname: 'Ana', connected: true, chips: 6_000_000, isReady: true, cardCount: 4 }],
