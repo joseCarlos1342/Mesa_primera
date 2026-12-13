@@ -86,13 +86,21 @@ Notas:
   configurarse como secreto en el VPS. Nunca usar una clave VAPID hardcodeada
   ni reutilizar credenciales expuestas.
 
-## Decisión de despliegue: no promover el juego
+## Estado operativo y despliegue (2026-12-13)
 
-**No habilitar el juego para jugadores reales.** La landing puede seguir publicada. La etiqueta `PRODUCTION` de Supabase no acredita que el juego esté listo.
+- **Web en Vercel (`https://primerariveradalos4ases.com`):** publicada y sincronizada con `main` (`HTTP/2 200`, CSP apuntando a `game.primerariveradalos4ases.com`, Supabase Cloud y LiveKit). Registro público controlado hasta finalizar la preparación de beta abierta.
+- **Supabase Cloud:** al día (`upToDate: true`), incluidas `20261205000000_safe_player_transfers.sql` (`transfers_enabled = false` por defecto) y `20261206000000_fix_integrity_rpc_grants.sql`.
+- **VPS del motor (`game.primerariveradalos4ases.com`):** activo en host compartido (junto con `loan-web.service`), corriendo `mesa-backend` (`v4.3.0`, pull-based vía `/usr/local/bin/mesa-deploy` + `mesa-deploy.timer`) y `mesa-redis` en `mesa-internal` sin puertos públicos, detrás de Caddy TLS. Usuarios SSH dedicados: `mesaops` (Mesa Primera) y `prestamosops` (préstamos).
+- **Calidad validada (41/41):** campaña QA completa (Etapa 1 documental, Etapa 2 motor + 1.873 casos PostgreSQL local + 17 suites SQL, Etapa 3 Playwright multicliente real N=2–7 con oráculos M/C/I y cierre H9). El gate público de recuperación tras caída (`E-008` / H12) permanece deliberadamente en `manual_review`.
+- **Pendientes antes de abrir a dinero real:**
+  - [x] **Endurecimiento SSH final:** `PermitRootLogin no` y `PasswordAuthentication no` activos en `/etc/ssh/sshd_config.d/99-hardening.conf`; acceso verificado solo por llave ED25519 con `mesaops` y `prestamosops` (`root` rechazado).
+  - [x] **Integridad de bóveda (`integrityCheck`):** migración `20261206000000_fix_integrity_rpc_grants.sql` aplicada en Supabase Cloud y cron fail-closed en `apps/game-server/src/cron/integrityCheck.ts` validado (`rehearse.py` 18/18 + Vitest 12/12). Pendiente solo limpiar los datos históricos de prueba (`-1.000.000` centavos) cuando se reinicie la base para la beta abierta.
+  - [ ] **Transferencias P2P:** mantener `transfers_enabled = false` hasta validar el piloto.
+  - [ ] **Recovery público (E-008):** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada).
 
-**Un push a `main` despliega.** Vercel publica Production en cada push a `main` y CI publica la imagen `mesa-game-server` en GHCR. Por eso el orden es: backup, `pnpm exec supabase db push`, y solo después push a `main`. Para revisar cambios sin publicar, usar una rama aparte (Preview).
+**Un push a `main` despliega.** Vercel publica Production en cada push a `main` y CI publica la imagen `mesa-game-server` en GHCR. Por eso el orden es: backup, `pnpm exec supabase db push`, push a `main` y despliegue en VPS vía `/usr/local/bin/mesa-deploy`. Para revisar cambios sin publicar, usar una rama aparte (Preview).
 
-### Evidencia (2026-12-01)
+### Evidencia histórica (2026-12-01)
 
 - **Migraciones:** `db push --dry-run` enumera 25 pendientes (`20261107190000` a `20261124000000`), más `20261201000000`. El esquema remoto es idéntico al dump ensayado. `supabase/rehearsal/rehearse.py` aplicó las 26 sobre ese esquema con la suite SQL, y sobre una copia de los datos de `public` (44 tablas, 1.891 filas) sin alterar filas existentes; en ambos casos `pg_dump -Fc`/`pg_restore` reproduce el resultado. Sin Vault ni datos de auth.
 - **Deriva corregida:** `get_active_users_count`, `get_table_financials` y `v_table_financials` constaban como aplicadas pero no existían en el remoto. `20261201000000_restore_admin_aggregate_rpcs.sql` recrea las dos RPC exigiendo admin con AAL2; la vista no se recrea porque concedía `SELECT` a cualquier sesión autenticada.
