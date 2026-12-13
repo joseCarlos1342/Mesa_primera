@@ -148,16 +148,47 @@ describe('integrityCheck cron', () => {
       );
     });
 
-    it('treats null RPC data as 0', async () => {
+    it('aborts fail-closed without false balanced log when RPC data is null', async () => {
       mockRpc
-        .mockResolvedValueOnce({ data: null })
-        .mockResolvedValueOnce({ data: null });
+        .mockResolvedValueOnce({ data: null, error: null })
+        .mockResolvedValueOnce({ data: null, error: null });
 
       await integrityCallback();
 
-      // diff = (null || 0) - (null || 0) = 0 → success
-      expect(consoleLogSpy).toHaveBeenCalledWith(
+      expect(consoleLogSpy).not.toHaveBeenCalledWith(
         expect.stringContaining('Bóveda cuadrada'),
+      );
+      expect(mockFromInsert).not.toHaveBeenCalled();
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('[CRON ERROR]'),
+        expect.any(Object),
+      );
+      expect(mockAlertEmitAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'critical',
+          category: 'integrity_error',
+        }),
+      );
+    });
+
+    it('does not emit false surplus discrepancy when get_total_users_balance returns permission denied', async () => {
+      mockRpc
+        .mockResolvedValueOnce({
+          data: null,
+          error: { code: '42501', message: 'permission denied for function get_total_users_balance' },
+        })
+        .mockResolvedValueOnce({ data: 2271605000, error: null });
+
+      await integrityCallback();
+
+      expect(mockFromInsert).not.toHaveBeenCalled();
+      expect(consoleWarnSpy).not.toHaveBeenCalled();
+      expect(mockAlertEmitAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'critical',
+          category: 'integrity_error',
+          message: expect.stringContaining('permission denied'),
+        }),
       );
     });
   });

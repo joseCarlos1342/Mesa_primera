@@ -44,6 +44,7 @@ SUITE = [
     ('20261204000000_ledger_append_only_trigger.test.sql', 'ledger_append_only'),
     ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
     ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
+    ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;

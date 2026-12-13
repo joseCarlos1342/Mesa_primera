@@ -17,11 +17,30 @@ export function startIntegrityCron() {
     try {
       console.log("[CRON] Ejecutando: Verificación de Integridad del Ledger");
 
-      // We simulate the integrity check by calling the DB RPCs
-      const { data: totalUsersBalance } = await supabase.rpc("get_total_users_balance");
-      const { data: ledgerNetBalance } = await supabase.rpc("get_ledger_net_balance");
+      // Consultar ambas RPCs y fallar cerrado si alguna devuelve error o valor nulo/no numérico.
+      const { data: rawUsersBalance, error: usersError } = await supabase.rpc("get_total_users_balance");
+      const { data: rawLedgerNet, error: ledgerError } = await supabase.rpc("get_ledger_net_balance");
 
-      const diff = (ledgerNetBalance || 0) - (totalUsersBalance || 0);
+      const totalUsersBalance = rawUsersBalance === null || rawUsersBalance === undefined ? NaN : Number(rawUsersBalance);
+      const ledgerNetBalance = rawLedgerNet === null || rawLedgerNet === undefined ? NaN : Number(rawLedgerNet);
+
+      if (usersError || ledgerError || !Number.isFinite(totalUsersBalance) || !Number.isFinite(ledgerNetBalance)) {
+        const errDetail = usersError?.message || ledgerError?.message || "Respuesta nula o no numérica de RPC de integridad";
+        console.error("[CRON ERROR] Fallo al consultar RPCs de integridad:", { usersError, ledgerError });
+        await AlertService.emitAsync({
+          severity: 'critical',
+          category: 'integrity_error',
+          title: 'Error consultando integridad del ledger',
+          message: errDetail,
+          metadata: {
+            usersError: usersError?.message ?? null,
+            ledgerError: ledgerError?.message ?? null,
+          },
+        });
+        return;
+      }
+
+      const diff = ledgerNetBalance - totalUsersBalance;
 
       // Si el balance total de usuarios es mayor al dinero respaldado, hay problema crítico
       const status = diff < 0 ? "CRÍTICO (Descuadre negativo)" : diff > 0 ? "ALERTA (Sobrante)" : "OPERATIVO (Cuadre perfecto)";
@@ -43,7 +62,7 @@ export function startIntegrityCron() {
           category: 'discrepancy',
           title: `Descuadre financiero: ${status}`,
           message: `Diferencia de ${diff} centavos entre ledger y wallets`,
-          metadata: { discrepancy_cents: diff, totalUsersBalance: totalUsersBalance || 0, ledgerNetBalance: ledgerNetBalance || 0 },
+          metadata: { discrepancy_cents: diff, totalUsersBalance, ledgerNetBalance },
         });
 
         console.warn(`[CRON ALERT] Discrepancia detectada: ${diff} centavos.`);
