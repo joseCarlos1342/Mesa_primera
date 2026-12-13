@@ -302,17 +302,11 @@ export class SupabaseService {
     return !error;
   }
 
-  /** Verifica en Supabase Auth la identidad usada exclusivamente en recovery. */
+  /** Asientos normales y recuperados: la supervisión usa otro camino, sin cartas. */
   static async validateRecoveryIdentity(accessToken: unknown, userId: string): Promise<boolean> {
-    if (!supabaseKey || typeof accessToken !== "string" || !userId) return false;
-
-    try {
-      const { data, error } = await supabase.auth.getUser(accessToken);
-      return !error && data.user?.id === userId;
-    } catch (error) {
-      console.error("[SupabaseService] Error validating recovery identity:", error);
-      return false;
-    }
+    if (!userId) return false;
+    const identity = await SupabaseService.getSocketIdentity(accessToken);
+    return identity?.role === 'player' && identity.userId === userId;
   }
 
   /** Valida la identidad y el rol para namespaces Socket.IO protegidos. */
