@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Mesa de Primera · Short 3 — Cómo se juega una mano (28s)</title>
+    <style>
+      @font-face { font-family: "Alegreya"; src: url("assets/fonts/alegreya-normal.woff2") format("woff2"); font-weight: 400 800; font-style: normal; }
+      @font-face { font-family: "Alegreya"; src: url("assets/fonts/alegreya-italic.woff2") format("woff2"); font-weight: 400 800; font-style: italic; }
+      @font-face { font-family: "Source Sans 3"; src: url("assets/fonts/source-sans-3-normal.woff2") format("woff2"); font-weight: 400 800; font-style: normal; }
+      @font-face { font-family: "Geist Mono"; src: url("assets/fonts/geist-mono-normal.woff2") format("woff2"); font-weight: 400 700; font-style: normal; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; background: #0a0a0a; color: #f3edd7; font-family: "Source Sans 3", sans-serif; overflow: hidden; }
+      #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: #0a0a0a; }
+      .bg-layer { position: absolute; inset: 0; pointer-events: none; }
+      #bg-felt { background: radial-gradient(ellipse 92% 58% at 50% 28%, rgba(27, 77, 62, 0.78) 0%, rgba(10, 42, 31, 0.45) 48%, rgba(10, 10, 10, 0.98) 84%); }
+      #bg-border { position: absolute; inset: 22px; border: 1.5px solid rgba(197, 160, 89, 0.24); border-radius: 22px; }
+      .clip { position: absolute; }
+      .overlay { inset: 0; }
+      .footage { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .cam-box { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .table-stage { position: absolute; left: 40px; top: 500px; width: 1000px; height: 468px; border-radius: 22px; overflow: hidden; background: transparent; pointer-events: none; }
+      .table-bezel { position: absolute; left: 28px; top: 488px; width: 1024px; height: 492px; border-radius: 30px; border: 2.5px solid rgba(226, 176, 68, 0.56); box-shadow: 0 36px 96px rgba(0, 0, 0, 0.72), inset 0 0 0 10px #120806; pointer-events: none; }
+      .top-header { position: absolute; left: 64px; right: 64px; top: 96px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
+      .step-pill { display: inline-flex; padding: 10px 24px; border-radius: 999px; background: #120806; border: 1.5px solid #8b6b2e; font-family: "Geist Mono", monospace; font-size: 22px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: #f0d78c; }
+      .v-title { font-family: "Alegreya", serif; font-size: 62px; font-weight: 700; line-height: 1.05; color: #f3edd7; }
+      .v-title em { font-style: italic; color: #e2b044; }
+      .v-sub { font-size: 30px; line-height: 1.35; color: #d9d3bf; max-width: 920px; }
+      .detail-box { position: absolute; left: 56px; right: 56px; top: 1044px; display: grid; gap: 20px; }
+      .phase-row { display: flex; justify-content: center; gap: 10px; }
+      .phase-chip { padding: 10px 18px; border-radius: 999px; background: #120806; border: 1.5px solid rgba(139, 107, 46, 0.55); font-size: 21px; font-weight: 700; color: #bdb7a6; }
+      .phase-chip.active { background: #e2b044; border-color: #f0d78c; color: #0a0a0a; }
+      .explain-card { padding: 30px 32px; border-radius: 20px; background: rgba(18, 8, 6, 0.95); border: 2px solid rgba(226, 176, 68, 0.58); text-align: center; }
+      .explain-card h3 { font-family: "Alegreya", serif; font-size: 48px; color: #f0d78c; }
+      .explain-card p { margin-top: 12px; font-size: 32px; line-height: 1.36; color: #f3edd7; }
+      .center-stage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 24px; padding: 120px 72px; }
+      .brand-logo { width: 148px; height: 148px; object-fit: contain; }
+      .hero-title { font-family: "Alegreya", serif; font-size: 82px; font-weight: 700; line-height: 1.05; color: #e2b044; }
+      .v-rule { width: 400px; height: 3px; background: #e2b044; border-radius: 2px; }
+      .domain-pill { padding: 16px 34px; border-radius: 999px; background: #120806; border: 2px solid #e2b044; font-family: "Geist Mono", monospace; font-size: 30px; font-weight: 700; color: #f0d78c; }
+      .legal-box { padding: 14px 26px; border-radius: 14px; background: rgba(18, 8, 6, 0.92); border: 1.5px solid rgba(197, 160, 89, 0.55); font-size: 24px; font-weight: 600; color: #f3edd7; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="mesa-short-como-se-juega" data-start="0" data-width="1080" data-height="1920" data-duration="28">
+      <div id="bg-felt" class="bg-layer"></div>
+      <div id="bg-border" class="bg-layer"></div>
+
+      <div class="table-stage">
+        <div id="cam-j" class="cam-box" data-layout-allow-overflow>
+          <video id="sj-pique" class="clip footage" src="media/first-game-2.mp4" data-start="3.5" data-duration="5.5" data-media-start="25.2" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="sj-four" class="clip footage" src="media/first-game-2.mp4" data-start="9" data-duration="5.5" data-media-start="36.3" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="sj-bajada" class="clip footage" src="media/first-game-2.mp4" data-start="14.5" data-duration="4.5" data-media-start="42.1" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="sj-show" class="clip footage" src="media/showdown-redesigned.mp4" data-start="19" data-duration="5" data-media-start="0.4" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <audio id="bgm" src="music/short-28.wav" data-start="0" data-duration="28" data-track-index="10" data-volume="0.58"></audio>
+      <audio id="sfx-j1" src="media/sfx/card-deal.wav" data-start="3.6" data-duration="0.32" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-j2" src="media/sfx/chip-tap.wav" data-start="6.0" data-duration="0.22" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-j3" src="media/sfx/card-deal.wav" data-start="14.6" data-duration="0.32" data-track-index="11" data-volume="0.42"></audio>
+      <audio id="sfx-j4" src="media/sfx/confirm-warm.wav" data-start="19.3" data-duration="1.4" data-track-index="11" data-volume="0.42"></audio>
+
+      <section id="sj-1" class="clip overlay" data-start="0" data-duration="3.5">
+        <div class="center-stage">
+          <img class="brand-logo" src="assets/brand/logo-transparent.svg" alt="Los 4 Ases" />
+          <span class="step-pill">Guía de partida · 4 fases</span>
+          <h1 class="hero-title">Así se juega una mano</h1>
+          <div class="v-rule"></div>
+          <p class="v-sub">Paso a paso real en Mesa de Primera, siguiendo el reglamento oficial.</p>
+        </div>
+      </section>
+
+      <section id="sj-game" class="clip overlay" data-start="3.5" data-duration="20.5">
+        <div class="table-bezel"></div>
+        <div id="sj-hdr" class="top-header">
+          <span class="step-pill">Partida real · Baraja de 28 cartas</span>
+          <h2 class="v-title">Primera Riverada <em>en acción</em></h2>
+        </div>
+
+        <div id="sj-p1" class="detail-box">
+          <div class="phase-row">
+            <span class="phase-chip active">1. Pique</span>
+            <span class="phase-chip">2. 4 cartas</span>
+            <span class="phase-chip">3. Bajada</span>
+            <span class="phase-chip">4. Cartas</span>
+          </div>
+          <div class="explain-card">
+            <h3>1. El Pique (2 cartas)</h3>
+            <p>Elige tus fichas en la barra inferior y toca «IR!» para entrar o «PASO» para retirarte.</p>
+          </div>
+        </div>
+
+        <div id="sj-p2" class="detail-box">
+          <div class="phase-row">
+            <span class="phase-chip">1. Pique</span>
+            <span class="phase-chip active">2. 4 cartas</span>
+            <span class="phase-chip">3. Bajada</span>
+            <span class="phase-chip">4. Cartas</span>
+          </div>
+          <div class="explain-card">
+            <h3>2. Apuesta con 4 cartas</h3>
+            <p>Recibes 2 cartas más para armar tu mano y decides si igualas, subes o pasas.</p>
+          </div>
+        </div>
+
+        <div id="sj-p3" class="detail-box">
+          <div class="phase-row">
+            <span class="phase-chip">1. Pique</span>
+            <span class="phase-chip">2. 4 cartas</span>
+            <span class="phase-chip active">3. Bajada</span>
+            <span class="phase-chip">4. Cartas</span>
+          </div>
+          <div class="explain-card">
+            <h3>3. La Bajada y Guerra</h3>
+            <p>Tocas las cartas que quieres botar, recibes reemplazos y se juega la ronda final.</p>
+          </div>
+        </div>
+
+        <div id="sj-p4" class="detail-box">
+          <div class="phase-row">
+            <span class="phase-chip">1. Pique</span>
+            <span class="phase-chip">2. 4 cartas</span>
+            <span class="phase-chip">3. Bajada</span>
+            <span class="phase-chip active">4. Cartas</span>
+          </div>
+          <div class="explain-card">
+            <h3>4. ¡Cartas sobre la mesa!</h3>
+            <p>Todos revelan sus 4 cartas y el pozo va a la mejor combinación o mayor puntaje.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="sj-end" class="clip overlay" data-start="24" data-duration="4">
+        <div class="center-stage">
+          <img class="brand-logo" src="assets/brand/logo-transparent.svg" alt="Los 4 Ases" />
+          <h2 class="hero-title">MESA DE PRIMERA</h2>
+          <div class="v-rule"></div>
+          <p class="v-sub">Mira el reglamento completo y los 8 tutoriales en video.</p>
+          <p class="domain-pill">primerariveradalos4ases.com</p>
+          <p class="legal-box">Exclusivo para mayores de 18 años · Juega responsablemente.</p>
+        </div>
+      </section>
+    </div>
+
+    <script src="vendor/gsap.min.js"></script>
+    <script>
+      const tl = gsap.timeline({ paused: true })
+      tl.fromTo('#sj-1 .center-stage > *', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08 }, 0.1)
+        .to('#sj-1 .center-stage > *', { opacity: 0, duration: 0.3 }, 3.15)
+        .set('#sj-p2, #sj-p3, #sj-p4', { opacity: 0 }, 0)
+        .fromTo('#sj-hdr > *', { y: -16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, stagger: 0.08 }, 3.55)
+        .fromTo('#sj-p1', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4 }, 3.6)
+        .fromTo('#cam-j', { scale: 1, x: 0, y: 0 }, { scale: 1.24, x: -75, y: -44, duration: 0.9, ease: 'power2.inOut', immediateRender: false }, 4.2)
+        .to('#sj-p1', { opacity: 0, duration: 0.2 }, 8.8)
+        .fromTo('#sj-p2', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, immediateRender: false }, 9.05)
+        .to('#cam-j', { scale: 1.12, x: -24, y: -22, duration: 0.7 }, 9.05)
+        .to('#sj-p2', { opacity: 0, duration: 0.2 }, 14.3)
+        .fromTo('#sj-p3', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, immediateRender: false }, 14.55)
+        .to('#cam-j', { scale: 1.18, x: -48, y: -30, duration: 0.7 }, 14.55)
+        .to('#sj-p3', { opacity: 0, duration: 0.2 }, 18.8)
+        .fromTo('#sj-p4', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, immediateRender: false }, 19.05)
+        .to('#cam-j', { scale: 1.06, x: 0, y: -6, duration: 0.7 }, 19.05)
+        .to('#sj-hdr > *, #sj-p4', { opacity: 0, duration: 0.3 }, 23.65)
+        .fromTo('#sj-end .center-stage > *', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08 }, 24.05)
+      window.__timelines['mesa-short-como-se-juega'] = tl
+    </script>
+  </body>
+</html>

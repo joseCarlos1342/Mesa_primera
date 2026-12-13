@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Mesa de Primera · Short 4 — Las 4 jugadas oficiales (24s)</title>
+    <style>
+      @font-face { font-family: "Alegreya"; src: url("assets/fonts/alegreya-normal.woff2") format("woff2"); font-weight: 400 800; font-style: normal; }
+      @font-face { font-family: "Alegreya"; src: url("assets/fonts/alegreya-italic.woff2") format("woff2"); font-weight: 400 800; font-style: italic; }
+      @font-face { font-family: "Source Sans 3"; src: url("assets/fonts/source-sans-3-normal.woff2") format("woff2"); font-weight: 400 800; font-style: normal; }
+      @font-face { font-family: "Geist Mono"; src: url("assets/fonts/geist-mono-normal.woff2") format("woff2"); font-weight: 400 700; font-style: normal; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; background: #0a0a0a; color: #f3edd7; font-family: "Source Sans 3", sans-serif; overflow: hidden; }
+      #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: #0a0a0a; }
+      .bg-layer { position: absolute; inset: 0; pointer-events: none; }
+      #bg-felt { background: radial-gradient(ellipse 92% 58% at 50% 34%, rgba(27, 77, 62, 0.82) 0%, rgba(10, 42, 31, 0.48) 50%, rgba(10, 10, 10, 0.98) 84%); }
+      #bg-border { position: absolute; inset: 22px; border: 1.5px solid rgba(197, 160, 89, 0.24); border-radius: 22px; }
+      .clip { position: absolute; }
+      .overlay { inset: 0; }
+      .center-stage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 26px; padding: 120px 68px; }
+      .brand-logo { width: 148px; height: 148px; object-fit: contain; }
+      .step-pill { display: inline-flex; padding: 10px 26px; border-radius: 999px; background: #120806; border: 1.5px solid #e2b044; font-family: "Geist Mono", monospace; font-size: 23px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #f0d78c; }
+      .hero-title { font-family: "Alegreya", serif; font-size: 86px; font-weight: 700; line-height: 1.03; color: #e2b044; }
+      .hand-title { font-family: "Alegreya", serif; font-size: 92px; font-weight: 700; line-height: 1; color: #f3edd7; }
+      .v-rule { width: 420px; height: 3px; background: #e2b044; border-radius: 2px; }
+      .v-sub { font-size: 34px; line-height: 1.35; color: #d9d3bf; max-width: 880px; }
+      .cards-showcase { display: flex; justify-content: center; gap: 18px; margin: 18px 0; }
+      .card-img { width: 204px; height: 306px; border-radius: 16px; border: 2.5px solid rgba(226, 176, 68, 0.65); box-shadow: 0 26px 56px rgba(0, 0, 0, 0.72); object-fit: cover; }
+      .pts-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; max-width: 880px; }
+      .pt-chip { padding: 14px 24px; border-radius: 14px; background: #120806; border: 1.5px solid #8b6b2e; font-family: "Geist Mono", monospace; font-size: 28px; font-weight: 700; color: #f0d78c; }
+      .domain-pill { padding: 16px 34px; border-radius: 999px; background: #120806; border: 2px solid #e2b044; font-family: "Geist Mono", monospace; font-size: 30px; font-weight: 700; color: #f0d78c; }
+      .legal-box { padding: 14px 26px; border-radius: 14px; background: rgba(18, 8, 6, 0.92); border: 1.5px solid rgba(197, 160, 89, 0.55); font-size: 24px; font-weight: 600; color: #f3edd7; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="mesa-short-manos" data-start="0" data-width="1080" data-height="1920" data-duration="24">
+      <div id="bg-felt" class="bg-layer"></div>
+      <div id="bg-border" class="bg-layer"></div>
+
+      <audio id="bgm" src="music/short-24.wav" data-start="0" data-duration="24" data-track-index="10" data-volume="0.58"></audio>
+      <audio id="sfx-m1" src="media/sfx/card-fan.wav" data-start="3.5" data-duration="0.85" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-m2" src="media/sfx/card-fan.wav" data-start="7.5" data-duration="0.85" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-m3" src="media/sfx/card-fan.wav" data-start="11.5" data-duration="0.85" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-m4" src="media/sfx/chip-tap.wav" data-start="15.5" data-duration="0.22" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-m5" src="media/sfx/confirm-warm.wav" data-start="19.6" data-duration="1.4" data-track-index="11" data-volume="0.4"></audio>
+
+      <!-- 0–3.5s: Intro -->
+      <section id="sm-0" class="clip overlay" data-start="0" data-duration="3.5">
+        <div class="center-stage">
+          <img class="brand-logo" src="assets/brand/logo-transparent.svg" alt="Los 4 Ases" />
+          <span class="step-pill">Reglamento oficial v4.0.0</span>
+          <h1 class="hero-title">Las 4 jugadas de Primera Riverada</h1>
+          <div class="v-rule"></div>
+          <p class="v-sub">Baraja española de 28 cartas · Jerarquía de mayor a menor.</p>
+        </div>
+      </section>
+
+      <!-- 3.5–7.5s: 1. Segunda -->
+      <section id="sm-1" class="clip overlay" data-start="3.5" data-duration="4">
+        <div class="center-stage">
+          <span class="step-pill">1.ª en jerarquía · La más alta</span>
+          <h2 class="hand-title">Segunda</h2>
+          <div class="cards-showcase">
+            <img class="card-img sm1-c" src="assets/cards/07-oros.webp" alt="7 de Oros" />
+            <img class="card-img sm1-c" src="assets/cards/06-oros.webp" alt="6 de Oros" />
+            <img class="card-img sm1-c" src="assets/cards/01-oros.webp" alt="As de Oros" />
+            <img class="card-img sm1-c" src="assets/cards/05-oros.webp" alt="5 de Oros" />
+          </div>
+          <p class="v-sub">Las 4 cartas son del mismo palo. Vence a cualquier otra jugada.</p>
+        </div>
+      </section>
+
+      <!-- 7.5–11.5s: 2. Chivo -->
+      <section id="sm-2" class="clip overlay" data-start="7.5" data-duration="4">
+        <div class="center-stage">
+          <span class="step-pill">2.ª en jerarquía</span>
+          <h2 class="hand-title">Chivo</h2>
+          <div class="cards-showcase">
+            <img class="card-img sm2-c" src="assets/cards/01-copas.webp" alt="As de Copas" />
+            <img class="card-img sm2-c" src="assets/cards/06-copas.webp" alt="6 de Copas" />
+            <img class="card-img sm2-c" src="assets/cards/07-copas.webp" alt="7 de Copas" />
+            <img class="card-img sm2-c" src="assets/cards/05-espadas.webp" alt="5 de Espadas" />
+          </div>
+          <p class="v-sub">As, 6 y 7 del mismo palo, más una cuarta carta cualquiera.</p>
+        </div>
+      </section>
+
+      <!-- 11.5–15.5s: 3. Primera -->
+      <section id="sm-3" class="clip overlay" data-start="11.5" data-duration="4">
+        <div class="center-stage">
+          <span class="step-pill">3.ª en jerarquía</span>
+          <h2 class="hand-title">Primera</h2>
+          <div class="cards-showcase">
+            <img class="card-img sm3-c" src="assets/cards/01-oros.webp" alt="As de Oros" />
+            <img class="card-img sm3-c" src="assets/cards/07-copas.webp" alt="7 de Copas" />
+            <img class="card-img sm3-c" src="assets/cards/06-espadas.webp" alt="6 de Espadas" />
+            <img class="card-img sm3-c" src="assets/cards/05-bastos.webp" alt="5 de Bastos" />
+          </div>
+          <p class="v-sub">Una carta de cada palo: Oros, Copas, Espadas y Bastos.</p>
+        </div>
+      </section>
+
+      <!-- 15.5–19.5s: 4. Puntos -->
+      <section id="sm-4" class="clip overlay" data-start="15.5" data-duration="4">
+        <div class="center-stage">
+          <span class="step-pill">4.ª · Si nadie forma jugada</span>
+          <h2 class="hand-title">Puntos</h2>
+          <p class="v-sub">Cuenta la suma más alta dentro de un mismo palo. El As vale 16 puntos.</p>
+          <div class="pts-grid">
+            <span class="pt-chip">7 = 21 pts</span>
+            <span class="pt-chip">6 = 18 pts</span>
+            <span class="pt-chip">As = 16 pts</span>
+            <span class="pt-chip">5 = 15 pts</span>
+            <span class="pt-chip">4 = 14 pts</span>
+            <span class="pt-chip">3 = 13 pts</span>
+            <span class="pt-chip">2 = 12 pts</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 19.5–24s: Cierre -->
+      <section id="sm-5" class="clip overlay" data-start="19.5" data-duration="4.5">
+        <div class="center-stage">
+          <img class="brand-logo" src="assets/brand/logo-transparent.svg" alt="Los 4 Ases" />
+          <h2 class="hero-title">MESA DE PRIMERA</h2>
+          <div class="v-rule"></div>
+          <p class="v-sub">Lee el reglamento completo y mira los 8 tutoriales paso a paso.</p>
+          <p class="domain-pill">primerariveradalos4ases.com</p>
+          <p class="legal-box">Exclusivo para mayores de 18 años · Juega responsablemente.</p>
+        </div>
+      </section>
+    </div>
+
+    <script src="vendor/gsap.min.js"></script>
+    <script>
+      const tl = gsap.timeline({ paused: true })
+      tl.fromTo('#sm-0 .center-stage > *', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08 }, 0.1)
+        .to('#sm-0 .center-stage > *', { opacity: 0, duration: 0.3 }, 3.15)
+        .fromTo('#sm-1 .step-pill, #sm-1 .hand-title, #sm-1 .v-sub', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, stagger: 0.08 }, 3.55)
+        .fromTo('.sm1-c', { y: 46, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08, ease: 'power3.out' }, 3.7)
+        .to('#sm-1 .center-stage > *', { opacity: 0, duration: 0.3 }, 7.15)
+        .fromTo('#sm-2 .step-pill, #sm-2 .hand-title, #sm-2 .v-sub', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, stagger: 0.08 }, 7.55)
+        .fromTo('.sm2-c', { y: 46, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08, ease: 'power3.out' }, 7.7)
+        .to('#sm-2 .center-stage > *', { opacity: 0, duration: 0.3 }, 11.15)
+        .fromTo('#sm-3 .step-pill, #sm-3 .hand-title, #sm-3 .v-sub', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, stagger: 0.08 }, 11.55)
+        .fromTo('.sm3-c', { y: 46, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08, ease: 'power3.out' }, 11.7)
+        .to('#sm-3 .center-stage > *', { opacity: 0, duration: 0.3 }, 15.15)
+        .fromTo('#sm-4 .center-stage > *, #sm-4 .pt-chip', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, stagger: 0.06 }, 15.55)
+        .to('#sm-4 .center-stage > *', { opacity: 0, duration: 0.3 }, 19.15)
+        .fromTo('#sm-5 .center-stage > *', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08 }, 19.55)
+      window.__timelines['mesa-short-manos'] = tl
+    </script>
+  </body>
+</html>

@@ -1,8 +1,18 @@
-# Intermedios pesados: se regeneran con los scripts de grabación
-/media/
-/music/
-/vendor/
-/vertical/media/
-/vertical/music/
-/vertical/vendor/
-/vertical/renders/*.mp4.tmp
+# Intermedios pesados: se regeneran con scripts/prepare_assets.mjs, make_music_v2.py y record_promo_extras.mjs
+/assets
+/media
+/music
+/vendor
+/renders
+/vertical/assets
+/vertical/media
+/vertical/music
+/vertical/vendor
+/vertical/renders
+/shorts/*/assets
+/shorts/*/media
+/shorts/*/music
+/shorts/*/vendor
+/shorts/*/renders
+# Shorts listos para redes sociales (en espera de publicación, fuera de git para no inflar el repo)
+/redes-en-espera/

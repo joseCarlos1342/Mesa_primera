@@ -311,12 +311,15 @@ describe('LandingContent', () => {
     expect(portrait).toHaveClass('md:hidden')
     expect(portrait.querySelector('source')).toHaveAttribute('src', '/promo/mesa-promo-9x16.mp4')
 
-    for (const video of [landscape, portrait]) {
-      const track = video.querySelector('track')
-      expect(track).toHaveAttribute('kind', 'captions')
-      expect(track).toHaveAttribute('src', '/promo/mesa-promo.es.vtt')
-      expect(track).toHaveAttribute('srclang', 'es')
-    }
+    const landscapeTrack = landscape.querySelector('track')
+    expect(landscapeTrack).toHaveAttribute('kind', 'captions')
+    expect(landscapeTrack).toHaveAttribute('src', '/promo/mesa-promo.es.vtt')
+    expect(landscapeTrack).toHaveAttribute('srclang', 'es')
+
+    const portraitTrack = portrait.querySelector('track')
+    expect(portraitTrack).toHaveAttribute('kind', 'captions')
+    expect(portraitTrack).toHaveAttribute('src', '/promo/mesa-promo-9x16.es.vtt')
+    expect(portraitTrack).toHaveAttribute('srclang', 'es')
   })
 
   it('muestra los tutoriales con sus pasos reales y desplaza el carril', () => {

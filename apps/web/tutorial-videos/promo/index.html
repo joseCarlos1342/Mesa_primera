@@ -3,266 +3,881 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
-    <title>Mesa Primera · Promo</title>
+    <title>Mesa de Primera · Video Promocional V2 (16:9)</title>
     <style>
+      @font-face {
+        font-family: "Alegreya";
+        src: url("assets/fonts/alegreya-normal.woff2") format("woff2");
+        font-weight: 400 800;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Alegreya";
+        src: url("assets/fonts/alegreya-italic.woff2") format("woff2");
+        font-weight: 400 800;
+        font-style: italic;
+      }
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("assets/fonts/source-sans-3-normal.woff2") format("woff2");
+        font-weight: 400 800;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Geist Mono";
+        src: url("assets/fonts/geist-mono-normal.woff2") format("woff2");
+        font-weight: 400 700;
+        font-style: normal;
+      }
+
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      body {
+      html, body {
+        width: 100%;
+        height: 100%;
         background: #0a0a0a;
         color: #f3edd7;
-        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-family: "Source Sans 3", sans-serif;
+        overflow: hidden;
       }
+
       #root {
         position: relative;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background:
-          radial-gradient(ellipse 70% 60% at 50% 26%, rgba(27, 77, 62, 0.85) 0%, rgba(10, 42, 31, 0.55) 42%, rgba(10, 10, 10, 1) 78%),
-          #0a0a0a;
+        background: #0a0a0a;
       }
-      .clip { position: absolute; }
-      .overlay { inset: 0; }
-      .footage { object-fit: cover; }
-      .serif { font-family: Georgia, "Times New Roman", serif; }
 
-      /* ── Intro ── */
-      .intro {
+      /* ── Fondo atmosférico permanente (tapete + madera + marco latón) ── */
+      .bg-layer {
         position: absolute;
         inset: 0;
+        pointer-events: none;
+      }
+      #bg-felt {
+        background:
+          radial-gradient(ellipse 72% 62% at 50% 34%, rgba(27, 77, 62, 0.72) 0%, rgba(10, 42, 31, 0.42) 45%, rgba(10, 10, 10, 0.98) 80%);
+      }
+      #bg-glow-gold {
+        position: absolute;
+        left: 260px;
+        top: 120px;
+        width: 1400px;
+        height: 840px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(226, 176, 68, 0.14) 0%, rgba(226, 176, 68, 0) 68%);
+      }
+      #bg-border {
+        position: absolute;
+        inset: 22px;
+        border: 1.5px solid rgba(197, 160, 89, 0.24);
+        border-radius: 18px;
+      }
+      .bg-ghost {
+        position: absolute;
+        left: 70px;
+        bottom: 24px;
+        font-family: "Alegreya", serif;
+        font-size: 164px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: rgba(226, 176, 68, 0.045);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+
+      .clip { position: absolute; }
+      .overlay { inset: 0; }
+      .footage {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      /* ── Contenedores de cámara sin data-start (transparentes cuando no hay video activo) ── */
+      .phone-stage-right {
+        position: absolute;
+        right: 170px;
+        top: 90px;
+        width: 416px;
+        height: 900px;
+        border-radius: 46px;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+      .phone-stage-left {
+        position: absolute;
+        left: 170px;
+        top: 90px;
+        width: 416px;
+        height: 900px;
+        border-radius: 46px;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+      .table-stage {
+        position: absolute;
+        left: 176px;
+        top: 178px;
+        width: 1568px;
+        height: 724px;
+        border-radius: 22px;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+      .web-stage {
+        position: absolute;
+        left: 311px;
+        top: 166px;
+        width: 1298px;
+        height: 730px;
+        border-radius: 20px;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+      .cam-box {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+
+      /* ── Marcos de dispositivo limpios y discretos ── */
+      .phone-bezel {
+        position: absolute;
+        width: 440px;
+        height: 924px;
+        border-radius: 56px;
+        border: 2.5px solid rgba(226, 176, 68, 0.58);
+        box-shadow: 0 36px 96px rgba(0, 0, 0, 0.72), inset 0 0 0 11px #120806;
+        pointer-events: none;
+      }
+      .phone-bezel.right { right: 158px; top: 78px; }
+      .phone-bezel.left { left: 158px; top: 78px; }
+
+      .table-bezel {
+        position: absolute;
+        left: 164px;
+        top: 166px;
+        width: 1592px;
+        height: 748px;
+        border-radius: 30px;
+        border: 2.5px solid rgba(226, 176, 68, 0.52);
+        box-shadow: 0 40px 110px rgba(0, 0, 0, 0.7), inset 0 0 0 11px #120806;
+        pointer-events: none;
+      }
+      .web-bezel {
+        position: absolute;
+        left: 299px;
+        top: 154px;
+        width: 1322px;
+        height: 754px;
+        border-radius: 28px;
+        border: 2.5px solid rgba(226, 176, 68, 0.52);
+        box-shadow: 0 40px 110px rgba(0, 0, 0, 0.7), inset 0 0 0 11px #120806;
+        pointer-events: none;
+      }
+
+      /* ── Tipografía y componentes editoriales ── */
+      .step-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 22px;
+        border-radius: 999px;
+        background: #120806;
+        border: 1.5px solid #8b6b2e;
+        font-family: "Geist Mono", monospace;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #f0d78c;
+      }
+      .scene-title {
+        font-family: "Alegreya", serif;
+        font-size: 74px;
+        font-weight: 700;
+        line-height: 1.06;
+        color: #f3edd7;
+      }
+      .scene-title em {
+        font-style: italic;
+        color: #e2b044;
+      }
+      .scene-body {
+        font-size: 32px;
+        line-height: 1.44;
+        color: #d9d3bf;
+        max-width: 780px;
+      }
+      .info-list {
         display: grid;
-        place-content: center;
-        justify-items: center;
-        gap: 22px;
+        gap: 18px;
+        margin-top: 8px;
+      }
+      .info-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 18px;
+        padding: 20px 24px;
+        border-radius: 16px;
+        background: rgba(18, 8, 6, 0.92);
+        border: 1.5px solid rgba(139, 107, 46, 0.65);
+      }
+      .info-card.highlight {
+        border-color: #e2b044;
+        background: rgba(18, 8, 6, 0.96);
+      }
+      .info-num {
+        flex-shrink: 0;
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        background: #e2b044;
+        color: #0a0a0a;
+        font-family: "Geist Mono", monospace;
+        font-size: 24px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .info-heading {
+        font-size: 28px;
+        font-weight: 700;
+        color: #f3edd7;
+        line-height: 1.25;
+      }
+      .info-desc {
+        font-size: 24px;
+        color: #d9d3bf;
+        line-height: 1.35;
+        margin-top: 4px;
+      }
+      .notice-bar {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px 24px;
+        border-radius: 14px;
+        background: #0a2a1f;
+        border: 1.5px solid #45996c;
+        font-size: 25px;
+        font-weight: 600;
+        color: #f3edd7;
+      }
+
+      /* ── Paneles laterales split 16:9 ── */
+      .copy-left {
+        position: absolute;
+        left: 110px;
+        top: 150px;
+        width: 900px;
+        display: grid;
+        gap: 24px;
+        justify-items: start;
+      }
+      .copy-right {
+        position: absolute;
+        left: 690px;
+        top: 140px;
+        width: 1080px;
+        display: grid;
+        gap: 24px;
+        justify-items: start;
+      }
+
+      /* ── Escena 1: Apertura ── */
+      .intro-wrap {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 24px;
         text-align: center;
+        padding: 60px 140px;
+      }
+      #intro-logo {
+        width: 152px;
+        height: 152px;
+        object-fit: contain;
+      }
+      #intro-kicker {
+        font-family: "Geist Mono", monospace;
+        font-size: 22px;
+        letter-spacing: 0.24em;
+        text-transform: uppercase;
+        color: #f0d78c;
       }
       #intro-title {
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 132px;
+        font-family: "Alegreya", serif;
+        font-size: 114px;
         font-weight: 700;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.05em;
         color: #e2b044;
         line-height: 1;
       }
       #intro-rule {
-        width: 560px;
-        height: 2px;
-        background: linear-gradient(90deg, rgba(226, 176, 68, 0), #e2b044 35%, #e2b044 65%, rgba(226, 176, 68, 0));
+        width: 520px;
+        height: 3px;
+        background: #e2b044;
+        border-radius: 2px;
       }
       #intro-sub {
-        font-size: 30px;
-        letter-spacing: 0.4em;
-        text-transform: uppercase;
-        color: #f3edd7;
-      }
-      #intro-kicker {
-        font-size: 20px;
-        letter-spacing: 0.32em;
-        text-transform: uppercase;
-        color: rgba(243, 237, 215, 0.62);
-      }
-
-      /* ── Lobby ── */
-      #v-lobby { right: 274px; top: 142px; width: 370px; height: 800px; border-radius: 42px; }
-      #phone-frame {
-        position: absolute;
-        right: 260px;
-        top: 128px;
-        width: 398px;
-        height: 828px;
-        border-radius: 54px;
-        border: 2px solid rgba(226, 176, 68, 0.55);
-        box-shadow: 0 40px 120px rgba(0, 0, 0, 0.65), inset 0 0 0 10px #0a0a0a;
-      }
-      #phone-notch {
-        position: absolute;
-        top: 26px;
-        left: 50%;
-        width: 120px;
-        height: 10px;
-        margin-left: -60px;
-        border-radius: 6px;
-        background: #0a0a0a;
-      }
-      #lobby-copy {
-        position: absolute;
-        left: 170px;
-        top: 300px;
-        width: 760px;
-        display: grid;
-        gap: 22px;
-      }
-      #lobby-kicker {
-        font-size: 22px;
-        letter-spacing: 0.3em;
-        text-transform: uppercase;
-        color: #e2b044;
-      }
-      #lobby-title {
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 82px;
-        line-height: 1.04;
-        color: #f3edd7;
-      }
-      #lobby-sub {
-        font-size: 30px;
-        line-height: 1.5;
-        color: rgba(243, 237, 215, 0.72);
-        max-width: 620px;
-      }
-
-      /* ── Mesa / fases ── */
-      #table-frame {
-        position: absolute;
-        left: 198px;
-        top: 216px;
-        width: 1524px;
-        height: 730px;
-        border-radius: 30px;
-        border: 2px solid rgba(226, 176, 68, 0.42);
-        box-shadow: 0 50px 140px rgba(0, 0, 0, 0.6), inset 0 0 60px rgba(0, 0, 0, 0.5);
-      }
-      #table-frame::after {
-        content: "";
-        position: absolute;
-        inset: 14px;
-        border-radius: 18px;
-        border: 1px solid rgba(243, 237, 215, 0.1);
-      }
-      .table-video { left: 210px; top: 228px; width: 1500px; height: 706px; border-radius: 20px; }
-      #table-title-wrap {
-        position: absolute;
-        left: 0;
-        right: 0;
-        top: 70px;
-        display: grid;
-        justify-items: center;
-        gap: 10px;
-        text-align: center;
-      }
-      #table-title {
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 62px;
-        color: #f3edd7;
-      }
-      #table-sub {
-        font-size: 26px;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: #e2b044;
-      }
-
-      /* ── Subtítulos ── */
-      .caption {
-        position: absolute;
-        left: 50%;
-        margin-left: -430px;
-        bottom: 64px;
-        width: 860px;
-        text-align: center;
-        font-size: 36px;
+        font-size: 40px;
         font-weight: 600;
         color: #f3edd7;
-        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9);
-        opacity: 0;
+        max-width: 1080px;
+        line-height: 1.3;
       }
-      .caption b { color: #e2b044; font-weight: 700; }
-
-      /* ── Cierre ── */
-      #outro {
+      .intro-cards {
         position: absolute;
         inset: 0;
-        display: grid;
-        place-content: center;
-        justify-items: center;
-        gap: 26px;
+        pointer-events: none;
+      }
+      .hero-card {
+        position: absolute;
+        width: 184px;
+        height: 276px;
+        border-radius: 14px;
+        box-shadow: 0 26px 60px rgba(0, 0, 0, 0.72);
+        border: 2px solid rgba(226, 176, 68, 0.55);
+        object-fit: cover;
+      }
+      #ic-1 { left: 108px; top: 270px; }
+      #ic-2 { left: 218px; top: 340px; }
+      #ic-3 { right: 218px; top: 340px; }
+      #ic-4 { right: 108px; top: 270px; }
+
+      /* ── Cabecera y pie de las escenas de mesa (38-75s) ── */
+      .table-header {
+        position: absolute;
+        left: 164px;
+        right: 164px;
+        top: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .table-header-left {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+      }
+      .table-phase-title {
+        font-family: "Alegreya", serif;
+        font-size: 52px;
+        font-weight: 700;
+        color: #f3edd7;
+        line-height: 1.05;
+      }
+      .phase-steps {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .phase-dot {
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: #120806;
+        border: 1.5px solid rgba(139, 107, 46, 0.55);
+        font-size: 20px;
+        font-weight: 600;
+        color: #bdb7a6;
+      }
+      .phase-dot.active {
+        background: #e2b044;
+        border-color: #f0d78c;
+        color: #0a0a0a;
+      }
+
+      .bottom-caption-bar {
+        position: absolute;
+        left: 164px;
+        right: 164px;
+        bottom: 42px;
+        padding: 18px 34px;
+        border-radius: 16px;
+        background: rgba(18, 8, 6, 0.94);
+        border: 1.5px solid rgba(226, 176, 68, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .bottom-caption-text {
+        font-size: 32px;
+        font-weight: 600;
+        color: #f3edd7;
+        line-height: 1.25;
+      }
+      .bottom-caption-text b {
+        color: #f0d78c;
+      }
+      .bottom-tag {
+        flex-shrink: 0;
+        font-family: "Geist Mono", monospace;
+        font-size: 22px;
+        font-weight: 600;
+        color: #f0d78c;
+        background: #0a2a1f;
+        border: 1.5px solid #45996c;
+        padding: 8px 18px;
+        border-radius: 10px;
+      }
+
+      /* ── Indicador de giro horizontal en Escena 4 ── */
+      .rotate-cue {
+        position: absolute;
+        right: 170px;
+        bottom: 120px;
+        width: 416px;
+        padding: 18px 22px;
+        border-radius: 16px;
+        background: rgba(10, 42, 31, 0.96);
+        border: 2px solid #e2b044;
         text-align: center;
+        font-size: 24px;
+        font-weight: 700;
+        color: #f3edd7;
+      }
+
+      /* ── Escena 10A: Tutoriales y Reglamento ── */
+      .web-header {
+        position: absolute;
+        left: 268px;
+        right: 268px;
+        top: 52px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .web-title {
+        font-family: "Alegreya", serif;
+        font-size: 54px;
+        font-weight: 700;
+        color: #f3edd7;
+      }
+
+      /* ── Escena 10B: Cierre oficial ── */
+      .outro-wrap {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        text-align: center;
+        padding: 60px 160px;
+      }
+      #outro-logo {
+        width: 136px;
+        height: 136px;
+        object-fit: contain;
       }
       #outro-title {
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 110px;
-        letter-spacing: 0.06em;
+        font-family: "Alegreya", serif;
+        font-size: 98px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
         color: #e2b044;
         line-height: 1;
       }
-      #outro-cta {
-        font-size: 34px;
-        letter-spacing: 0.18em;
-        text-transform: uppercase;
+      #outro-tagline {
+        font-size: 36px;
+        font-weight: 600;
         color: #f3edd7;
       }
-      #outro-url {
-        font-size: 30px;
-        color: rgba(243, 237, 215, 0.72);
-        letter-spacing: 0.04em;
-      }
       #outro-rule {
-        width: 420px;
-        height: 2px;
-        background: linear-gradient(90deg, rgba(226, 176, 68, 0), #e2b044, rgba(226, 176, 68, 0));
+        width: 440px;
+        height: 3px;
+        background: #e2b044;
+        border-radius: 2px;
       }
+      #outro-domain {
+        padding: 14px 36px;
+        border-radius: 999px;
+        background: #120806;
+        border: 2px solid #e2b044;
+        font-family: "Geist Mono", monospace;
+        font-size: 32px;
+        font-weight: 700;
+        color: #f0d78c;
+      }
+      #outro-help {
+        font-size: 27px;
+        color: #d9d3bf;
+      }
+      #outro-legal {
+        margin-top: 10px;
+        padding: 12px 28px;
+        border-radius: 12px;
+        background: rgba(18, 8, 6, 0.9);
+        border: 1.5px solid rgba(197, 160, 89, 0.55);
+        font-size: 24px;
+        font-weight: 600;
+        color: #f3edd7;
+      }
+      .outro-card {
+        position: absolute;
+        width: 162px;
+        height: 242px;
+        border-radius: 12px;
+        border: 2px solid rgba(226, 176, 68, 0.5);
+        box-shadow: 0 24px 54px rgba(0, 0, 0, 0.7);
+        object-fit: cover;
+      }
+      #oc-1 { left: 112px; top: 300px; }
+      #oc-2 { left: 212px; top: 360px; }
+      #oc-3 { right: 212px; top: 360px; }
+      #oc-4 { right: 112px; top: 300px; }
     </style>
   </head>
   <body>
-    <div id="root" data-composition-id="mesa-promo" data-start="0" data-width="1920" data-height="1080" data-duration="48">
-      <!-- Footage real (móvil vertical + mesa horizontal) -->
-      <video id="v-lobby" class="clip footage" src="media/game-lobby.mp4" data-start="5" data-duration="6.5" data-media-start="7" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-table" class="clip footage table-video" src="media/game.mp4" data-start="11.5" data-duration="8.5" data-media-start="5.5" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-deal" class="clip footage table-video" src="media/game.mp4" data-start="20" data-duration="4.5" data-media-start="53.2" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-pique" class="clip footage table-video" src="media/game.mp4" data-start="24.5" data-duration="4.5" data-media-start="87.3" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-bet" class="clip footage table-video" src="media/game.mp4" data-start="29" data-duration="4" data-media-start="114.5" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-show" class="clip footage table-video" src="media/game-showdown.mp4" data-start="33" data-duration="9" data-media-start="5.5" data-track-index="0" muted playsinline preload="auto"></video>
+    <div id="root" data-composition-id="mesa-promo-v2" data-start="0" data-width="1920" data-height="1080" data-duration="92">
+      <!-- Fondo permanente (nunca hay fotogramas negros) -->
+      <div id="bg-felt" class="bg-layer"></div>
+      <div id="bg-glow-gold" class="bg-layer"></div>
+      <div id="bg-border" class="bg-layer"></div>
 
-      <!-- Audio: música sintetizada + SFX de transición -->
-      <audio id="bgm" src="music/mesa-promo.wav" data-start="0" data-duration="48" data-track-index="10" data-volume="0.55"></audio>
-      <audio id="sfx-lobby" src="media/sfx/whoosh-short.mp3" data-start="4.9" data-duration="1.2" data-track-index="11" data-volume="0.45"></audio>
-      <audio id="sfx-table" src="media/sfx/whoosh-short.mp3" data-start="11.4" data-duration="1.2" data-track-index="11" data-volume="0.4"></audio>
-      <audio id="sfx-show" src="media/sfx/impact-bass-1.mp3" data-start="33.0" data-duration="1.5" data-track-index="11" data-volume="0.45"></audio>
-      <audio id="sfx-win" src="media/sfx/chime.mp3" data-start="37.2" data-duration="2.0" data-track-index="11" data-volume="0.35"></audio>
-      <audio id="sfx-outro" src="media/sfx/whoosh-short.mp3" data-start="42.0" data-duration="1.2" data-track-index="11" data-volume="0.4"></audio>
+      <!-- ══ PISTAS DE VIDEO REALES (sin ancestros con data-start) ══ -->
 
-      <!-- Intro -->
-      <section id="s-intro" class="clip overlay" data-start="0" data-duration="5">
-        <div class="intro">
-          <p id="intro-kicker">Primera Riverada · Los 4 Ases</p>
-          <h1 id="intro-title">MESA PRIMERA</h1>
+      <!-- Escena 2 (6–16s): Ingreso real sin OTP -> Inicio con saldo -->
+      <div class="phone-stage-right">
+        <div id="cam-login" class="cam-box">
+          <video id="v-login-form" class="clip footage" src="media/login-1.mp4" data-start="6" data-duration="5.5" data-media-start="0.4" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-login-home" class="clip footage" src="media/login-1.mp4" data-start="11.5" data-duration="4.5" data-media-start="13.5" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <!-- Escena 3 (16–28s): Recarga real por Nequi -->
+      <div class="phone-stage-left">
+        <div id="cam-deposit" class="cam-box">
+          <video id="v-deposit" class="clip footage" src="media/wallet-1.mp4" data-start="16" data-duration="12" data-media-start="0" data-playback-rate="1.15" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <!-- Escena 4 (28–38s): Mesas disponibles (corte limpio antes de pantalla negra larga) -->
+      <div class="phone-stage-right">
+        <div id="cam-lobby" class="cam-box">
+          <video id="v-lobby" class="clip footage" src="media/first-game-1.mp4" data-start="28" data-duration="10" data-media-start="0.2" data-playback-rate="0.92" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <!-- Escenas 5–8 (38–75s): Partida real de Primera Riverada (horizontal) -->
+      <div class="table-stage">
+        <div id="cam-table" class="cam-box" data-layout-allow-overflow>
+          <video id="v-wait" class="clip footage" src="media/first-game-2.mp4" data-start="38" data-duration="4.5" data-media-start="0.5" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-draw" class="clip footage" src="media/first-game-2.mp4" data-start="42.5" data-duration="3.5" data-media-start="11.8" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-pique" class="clip footage" src="media/first-game-2.mp4" data-start="46" data-duration="6" data-media-start="25.0" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-four" class="clip footage" src="media/first-game-2.mp4" data-start="52" data-duration="5" data-media-start="36.2" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-bajada" class="clip footage" src="media/first-game-2.mp4" data-start="57" data-duration="4.2" data-media-start="42.1" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-fondo" class="clip footage" src="media/first-game-2.mp4" data-start="61.2" data-duration="2.8" data-media-start="54.6" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-guerra" class="clip footage" src="media/first-game-2.mp4" data-start="64" data-duration="3" data-media-start="58.2" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="v-showdown" class="clip footage" src="media/showdown-redesigned.mp4" data-start="67" data-duration="8" data-media-start="0.4" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <!-- Escena 9 (75–84s): Billetera, movimientos y retiro real -->
+      <div class="phone-stage-left">
+        <div id="cam-withdraw" class="cam-box">
+          <video id="v-withdraw" class="clip footage" src="media/withdraw-1.mp4" data-start="75" data-duration="9" data-media-start="0" data-playback-rate="1.4" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <!-- Escena 10A (84–87.8s): Grabación real nueva de Tutoriales y Reglamento -->
+      <div class="web-stage">
+        <div id="cam-web" class="cam-box">
+          <video id="v-tutorials-rules" class="clip footage" src="media/tutorials-rules-desktop.mp4" data-start="84" data-duration="3.8" data-media-start="1.1" data-playback-rate="1.45" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <!-- ══ PISTAS DE AUDIO (música original colombiana + SFX orgánicos) ══ -->
+      <audio id="bgm" src="music/mesa-promo-16x9.wav" data-start="0" data-duration="92" data-track-index="10" data-volume="0.58"></audio>
+      <audio id="sfx-intro-cards" src="media/sfx/card-fan.wav" data-start="0.4" data-duration="0.85" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-login" src="media/sfx/ui-tap.wav" data-start="6.1" data-duration="0.14" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="sfx-deposit" src="media/sfx/soft-whoosh.wav" data-start="15.9" data-duration="0.55" data-track-index="11" data-volume="0.32"></audio>
+      <audio id="sfx-lobby" src="media/sfx/soft-whoosh.wav" data-start="27.9" data-duration="0.55" data-track-index="11" data-volume="0.32"></audio>
+      <audio id="sfx-table-in" src="media/sfx/card-fan.wav" data-start="38.1" data-duration="0.85" data-track-index="11" data-volume="0.42"></audio>
+      <audio id="sfx-pique-deal" src="media/sfx/card-deal.wav" data-start="46.1" data-duration="0.32" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-pique-chip" src="media/sfx/chip-tap.wav" data-start="48.5" data-duration="0.22" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-four-deal" src="media/sfx/card-deal.wav" data-start="52.1" data-duration="0.32" data-track-index="11" data-volume="0.42"></audio>
+      <audio id="sfx-bajada" src="media/sfx/card-deal.wav" data-start="57.1" data-duration="0.32" data-track-index="11" data-volume="0.42"></audio>
+      <audio id="sfx-showdown" src="media/sfx/confirm-warm.wav" data-start="67.4" data-duration="1.4" data-track-index="11" data-volume="0.42"></audio>
+      <audio id="sfx-withdraw" src="media/sfx/soft-whoosh.wav" data-start="74.9" data-duration="0.55" data-track-index="11" data-volume="0.32"></audio>
+      <audio id="sfx-outro" src="media/sfx/card-fan.wav" data-start="87.8" data-duration="0.85" data-track-index="11" data-volume="0.4"></audio>
+
+      <!-- ══ ESCENA 1 (0–6s): APERTURA ══ -->
+      <section id="s-intro" class="clip overlay" data-start="0" data-duration="6">
+        <div class="intro-cards">
+          <img id="ic-1" class="hero-card" src="assets/cards/01-oros.webp" alt="As de Oros" />
+          <img id="ic-2" class="hero-card" src="assets/cards/07-copas.webp" alt="7 de Copas" />
+          <img id="ic-3" class="hero-card" src="assets/cards/06-espadas.webp" alt="6 de Espadas" />
+          <img id="ic-4" class="hero-card" src="assets/cards/05-bastos.webp" alt="5 de Bastos" />
+        </div>
+        <div class="intro-wrap">
+          <img id="intro-logo" src="assets/brand/logo-transparent.svg" alt="Club Primera Riverada Los 4 Ases" />
+          <p id="intro-kicker">Club Primera Riverada Los 4 Ases · Neiva, Huila</p>
+          <h1 id="intro-title">MESA DE PRIMERA</h1>
           <div id="intro-rule"></div>
-          <p id="intro-sub">La Primera, ahora digital</p>
+          <p id="intro-sub">La Primera Riverada de siempre, ahora desde tu celular.</p>
         </div>
       </section>
 
-      <!-- Lobby (móvil) -->
-      <section id="s-lobby" class="clip overlay" data-start="5" data-duration="6.5">
-        <div id="phone-frame">
-          <div id="phone-notch"></div>
-        </div>
-        <div id="lobby-copy">
-          <p id="lobby-kicker">Desde tu celular</p>
-          <h2 id="lobby-title">Tu mesa te espera</h2>
-          <p id="lobby-sub">PWA instalable, botones grandes y flujos pensados para jugadores de todas las edades.</p>
+      <!-- ══ ESCENA 2 (6–16s): INGRESO Y SALDO ══ -->
+      <section id="s-login" class="clip overlay" data-start="6" data-duration="10">
+        <div id="bezel-login" class="phone-bezel right"></div>
+        <div id="copy-login" class="copy-left">
+          <span class="step-pill">Paso 01 · Tu cuenta</span>
+          <h2 class="scene-title">Ingresa a tu cuenta y <em>consulta tu saldo</em></h2>
+          <p class="scene-body">Entras con tu número de celular y tu clave de 6 dígitos. Al llegar a Inicio tienes todo a la vista.</p>
+          <div class="info-list">
+            <div id="lg-c1" class="info-card highlight">
+              <span class="info-num">1</span>
+              <div>
+                <p class="info-heading">Acceso sencillo y seguro</p>
+                <p class="info-desc">Solo escribes tu celular, tu clave secreta y tocas «Entrar a jugar».</p>
+              </div>
+            </div>
+            <div id="lg-c2" class="info-card">
+              <span class="info-num">2</span>
+              <div>
+                <p class="info-heading">Tu saldo siempre visible</p>
+                <p class="info-desc">Desde Inicio entras a las mesas, recargas saldo o revisas tus movimientos.</p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- Mesa y fases -->
-      <section id="s-frame" class="clip overlay" data-start="11.5" data-duration="30.5">
-        <div id="table-frame"></div>
-        <div id="table-title-wrap">
-          <h2 id="table-title">Tu club, en tiempo real</h2>
-          <p id="table-sub">Mesa multijugador con voz</p>
+      <!-- ══ ESCENA 3 (16–28s): RECARGA POR NEQUI ══ -->
+      <section id="s-deposit" class="clip overlay" data-start="16" data-duration="12">
+        <div id="bezel-deposit" class="phone-bezel left"></div>
+        <div id="copy-deposit" class="copy-right">
+          <span class="step-pill">Paso 02 · Cargar saldo</span>
+          <h2 class="scene-title">Así puedes <em>recargar</em> por Nequi</h2>
+          <div class="info-list">
+            <div id="dep-c1" class="info-card">
+              <span class="info-num">1</span>
+              <div>
+                <p class="info-heading">Copia el número Nequi</p>
+                <p class="info-desc">Envía el valor que desees cargar (desde $10.000) a la cuenta indicada en la app.</p>
+              </div>
+            </div>
+            <div id="dep-c2" class="info-card">
+              <span class="info-num">2</span>
+              <div>
+                <p class="info-heading">Escribe el monto y sube la captura</p>
+                <p class="info-desc">Adjunta la imagen de tu comprobante de pago y toca «Confirmar depósito».</p>
+              </div>
+            </div>
+            <div id="dep-c3" class="info-card">
+              <span class="info-num">3</span>
+              <div>
+                <p class="info-heading">Revisión antes de acreditar</p>
+                <p class="info-desc">Tu solicitud se valida por el equipo y recibes aviso cuando el saldo queda cargado.</p>
+              </div>
+            </div>
+          </div>
+          <p id="dep-notice" class="notice-bar">Demostración con datos ficticios · La acreditación requiere revisión del comprobante.</p>
         </div>
-        <p id="cap-deal" class="caption">Se reparte el <b>pique</b></p>
-        <p id="cap-pique" class="caption">Pica con tus fichas</p>
-        <p id="cap-bet" class="caption">Apuesta con <b>4 cartas</b></p>
-        <p id="cap-show" class="caption">¡Cartas sobre la mesa!</p>
-        <p id="cap-win" class="caption">Gana la <b>mejor mano</b></p>
       </section>
 
-      <!-- Cierre -->
-      <section id="s-outro" class="clip overlay" data-start="42" data-duration="6">
-        <div id="outro">
-          <h2 id="outro-title">MESA PRIMERA</h2>
+      <!-- ══ ESCENA 4 (28–38s): MESAS DISPONIBLES ══ -->
+      <section id="s-lobby" class="clip overlay" data-start="28" data-duration="10">
+        <div id="bezel-lobby" class="phone-bezel right"></div>
+        <div id="copy-lobby" class="copy-left">
+          <span class="step-pill">Paso 03 · Mesas del club</span>
+          <h2 class="scene-title">Conoce las <em>condiciones</em> de cada mesa</h2>
+          <p class="scene-body">Antes de sentarte puedes ver todos los detalles de cada mesa disponible.</p>
+          <div class="info-list">
+            <div id="lob-c1" class="info-card highlight">
+              <span class="info-num">$</span>
+              <div>
+                <p class="info-heading">Entrada mínima y pique</p>
+                <p class="info-desc">Cada tarjeta muestra la entrada requerida (ej. $50.000) y el pique mínimo ($5.000).</p>
+              </div>
+            </div>
+            <div id="lob-c2" class="info-card">
+              <span class="info-num">7</span>
+              <div>
+                <p class="info-heading">Estado y lugares libres</p>
+                <p class="info-desc">Ves cuántos jugadores hay sentados (hasta 7) y tocas «Entrar» cuando quieras.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p id="lob-rotate" class="rotate-cue">Al entrar, gira tu celular en horizontal para ver la mesa completa</p>
+      </section>
+
+      <!-- ══ ESCENA 5 (38–46s): INICIO DE PARTIDA ══ -->
+      <section id="s-game-start" class="clip overlay" data-start="38" data-duration="8">
+        <div class="table-bezel"></div>
+        <div id="hdr-5" class="table-header">
+          <div class="table-header-left">
+            <span class="step-pill">Paso 04</span>
+            <h2 class="table-phase-title">Sala de espera y sorteo de La Mano</h2>
+          </div>
+          <div class="phase-steps">
+            <span class="phase-dot active">1. Inicio</span>
+            <span class="phase-dot">2. Pique</span>
+            <span class="phase-dot">3. 4 cartas</span>
+            <span class="phase-dot">4. Bajada</span>
+            <span class="phase-dot">5. Resultado</span>
+          </div>
+        </div>
+        <div id="bar-5" class="bottom-caption-bar">
+          <p class="bottom-caption-text">Cada jugador toca <b>«Estoy listo»</b>. El primer Oro define quién es <b>La Mano</b> y se barajan las 28 cartas.</p>
+          <span class="bottom-tag">Baraja española · 28 cartas</span>
+        </div>
+      </section>
+
+      <!-- ══ ESCENA 6 (46–57s): EL PIQUE Y 4 CARTAS ══ -->
+      <section id="s-game-pique" class="clip overlay" data-start="46" data-duration="11">
+        <div class="table-bezel"></div>
+        <div id="hdr-6" class="table-header">
+          <div class="table-header-left">
+            <span class="step-pill">Paso 05</span>
+            <h2 class="table-phase-title">El Pique y la apuesta con 4 cartas</h2>
+          </div>
+          <div class="phase-steps">
+            <span class="phase-dot">1. Inicio</span>
+            <span class="phase-dot active">2. Pique</span>
+            <span class="phase-dot active">3. 4 cartas</span>
+            <span class="phase-dot">4. Bajada</span>
+            <span class="phase-dot">5. Resultado</span>
+          </div>
+        </div>
+        <div id="bar-6a" class="bottom-caption-bar">
+          <p class="bottom-caption-text"><b>Con 2 cartas (El Pique):</b> elige tus fichas abajo y toca <b>«IR!»</b> para participar o <b>«PASO»</b> para retirarte.</p>
+          <span class="bottom-tag">2 cartas iniciales</span>
+        </div>
+        <div id="bar-6b" class="bottom-caption-bar">
+          <p class="bottom-caption-text"><b>Con 4 cartas:</b> recibes 2 cartas más y decides si quieres <b>igualar</b>, <b>subir</b> o <b>pasar</b> en tu turno.</p>
+          <span class="bottom-tag">Mano de 4 cartas</span>
+        </div>
+      </section>
+
+      <!-- ══ ESCENA 7 (57–67s): LA BAJADA, CARTA DEL FONDO Y GUERRA ══ -->
+      <section id="s-game-bajada" class="clip overlay" data-start="57" data-duration="10">
+        <div class="table-bezel"></div>
+        <div id="hdr-7" class="table-header">
+          <div class="table-header-left">
+            <span class="step-pill">Paso 06</span>
+            <h2 class="table-phase-title">La Bajada, Carta del fondo y Guerra</h2>
+          </div>
+          <div class="phase-steps">
+            <span class="phase-dot">1. Inicio</span>
+            <span class="phase-dot">2. Pique</span>
+            <span class="phase-dot">3. 4 cartas</span>
+            <span class="phase-dot active">4. Bajada</span>
+            <span class="phase-dot">5. Resultado</span>
+          </div>
+        </div>
+        <div id="bar-7a" class="bottom-caption-bar">
+          <p class="bottom-caption-text"><b>La Bajada:</b> toca las cartas que deseas cambiar para recibir reemplazos del mazo.</p>
+          <span class="bottom-tag">Cambio de cartas</span>
+        </div>
+        <div id="bar-7b" class="bottom-caption-bar">
+          <p class="bottom-caption-text">Sale la <b>Carta del fondo</b> (informativa) y comienza <b>Guerra</b>, la ronda final de apuestas.</p>
+          <span class="bottom-tag">Ronda final</span>
+        </div>
+      </section>
+
+      <!-- ══ ESCENA 8 (67–75s): RESULTADO / CARTAS SOBRE LA MESA ══ -->
+      <section id="s-game-result" class="clip overlay" data-start="67" data-duration="8">
+        <div class="table-bezel"></div>
+        <div id="hdr-8" class="table-header">
+          <div class="table-header-left">
+            <span class="step-pill">Paso 07</span>
+            <h2 class="table-phase-title">Cartas sobre la mesa y resultado</h2>
+          </div>
+          <div class="phase-steps">
+            <span class="phase-dot">1. Inicio</span>
+            <span class="phase-dot">2. Pique</span>
+            <span class="phase-dot">3. 4 cartas</span>
+            <span class="phase-dot">4. Bajada</span>
+            <span class="phase-dot active">5. Resultado</span>
+          </div>
+        </div>
+        <div id="bar-8" class="bottom-caption-bar">
+          <p class="bottom-caption-text">Todos muestran sus 4 cartas. Orden oficial: <b>Segunda</b> › <b>Chivo</b> › <b>Primera</b> › <b>Puntos</b>.</p>
+          <span class="bottom-tag">7=21 · 6=18 · As=16</span>
+        </div>
+      </section>
+
+      <!-- ══ ESCENA 9 (75–84s): MOVIMIENTOS Y RETIRO ══ -->
+      <section id="s-withdraw" class="clip overlay" data-start="75" data-duration="9">
+        <div id="bezel-withdraw" class="phone-bezel left"></div>
+        <div id="copy-withdraw" class="copy-right">
+          <span class="step-pill">Paso 08 · Billetera y retiros</span>
+          <h2 class="scene-title">Revisa tus movimientos y <em>solicita un retiro</em></h2>
+          <div class="info-list">
+            <div id="wd-c1" class="info-card highlight">
+              <span class="info-num">1</span>
+              <div>
+                <p class="info-heading">Monto mínimo $10.000</p>
+                <p class="info-desc">Entra a Billetera, toca «Retirar», escribe el valor y los datos de tu cuenta.</p>
+              </div>
+            </div>
+            <div id="wd-c2" class="info-card">
+              <span class="info-num">2</span>
+              <div>
+                <p class="info-heading">Procesamiento en 1 a 12 horas hábiles</p>
+                <p class="info-desc">Cada solicitud se revisa antes del envío. Siempre puedes consultar el estado en tu historial.</p>
+              </div>
+            </div>
+            <div id="wd-c3" class="info-card">
+              <span class="info-num">3</span>
+              <div>
+                <p class="info-heading">Solo a una cuenta a tu nombre</p>
+                <p class="info-desc">Por seguridad, no se realizan transferencias a terceros.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ ESCENA 10A (84–87.8s): TUTORIALES Y REGLAMENTO ══ -->
+      <section id="s-web-help" class="clip overlay" data-start="84" data-duration="3.8">
+        <div class="web-bezel"></div>
+        <div id="hdr-10a" class="web-header">
+          <h2 class="web-title">Tutoriales paso a paso y Reglamento Oficial</h2>
+          <span class="step-pill">Siempre disponibles</span>
+        </div>
+        <div id="bar-10a" class="bottom-caption-bar">
+          <p class="bottom-caption-text">Encuentra <b>8 tutoriales en video</b> y el <b>Reglamento completo</b> de Primera Riverada en nuestra plataforma.</p>
+          <span class="bottom-tag">Reglamento v4.0.0</span>
+        </div>
+      </section>
+
+      <!-- ══ ESCENA 10B (87.8–92s): CIERRE OFICIAL ══ -->
+      <section id="s-outro" class="clip overlay" data-start="87.8" data-duration="4.2">
+        <div class="intro-cards">
+          <img id="oc-1" class="outro-card" src="assets/cards/01-oros.webp" alt="As de Oros" />
+          <img id="oc-2" class="outro-card" src="assets/cards/07-copas.webp" alt="7 de Copas" />
+          <img id="oc-3" class="outro-card" src="assets/cards/06-espadas.webp" alt="6 de Espadas" />
+          <img id="oc-4" class="outro-card" src="assets/cards/05-bastos.webp" alt="5 de Bastos" />
+        </div>
+        <div class="outro-wrap">
+          <img id="outro-logo" src="assets/brand/logo-transparent.svg" alt="Club Primera Riverada Los 4 Ases" />
+          <h2 id="outro-title">MESA DE PRIMERA</h2>
+          <p id="outro-tagline">La tradición de nuestro club, ahora también en digital.</p>
           <div id="outro-rule"></div>
-          <p id="outro-cta">Juega ahora</p>
-          <p id="outro-url">primerariveradalos4ases.com</p>
+          <p id="outro-domain">primerariveradalos4ases.com</p>
+          <p id="outro-help">Consulta los tutoriales y el reglamento completo antes de jugar.</p>
+          <p id="outro-legal">Exclusivo para mayores de 18 años · Juega responsablemente.</p>
         </div>
       </section>
     </div>
@@ -271,48 +886,105 @@
     <script>
       const tl = gsap.timeline({ paused: true })
 
-      // Intro (0–5)
-      tl.fromTo('#intro-kicker', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 0.3)
-        .fromTo('#intro-title', { y: 48, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, ease: 'power3.out' }, 0.5)
-        .fromTo('#intro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.8, ease: 'power2.inOut' }, 0.9)
-        .fromTo('#intro-sub', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 1.1)
-        .to('#intro-title, #intro-kicker, #intro-sub, #intro-rule', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 4.3)
-        .to('#intro-rule', { scaleX: 0, duration: 0.5 }, 4.3)
+      // Movimiento ambiental constante (finito para determinismo)
+      tl.fromTo('#bg-glow-gold', { scale: 0.94, opacity: 0.72 }, { scale: 1.06, opacity: 1, duration: 46, ease: 'sine.inOut' }, 0)
+        .to('#bg-glow-gold', { scale: 0.96, opacity: 0.8, duration: 46, ease: 'sine.inOut' }, 46)
 
-      // Lobby (5–11.5)
-      tl.fromTo('#phone-frame', { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, ease: 'power3.out' }, 5.1)
-        .fromTo('#lobby-kicker', { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 5.3)
-        .fromTo('#lobby-title', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 5.5)
-        .fromTo('#lobby-sub', { y: 28, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 5.8)
-        .to('#phone-frame, #lobby-copy > *', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 10.9)
+      // ── Escena 1: Apertura (0–6s) ──
+      tl.fromTo('#intro-logo', { y: 26, scale: 0.88, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.75, ease: 'power3.out' }, 0.15)
+        .fromTo('#intro-kicker', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power2.out' }, 0.35)
+        .fromTo('#intro-title', { y: 36, opacity: 0 }, { y: 0, opacity: 1, duration: 0.85, ease: 'power3.out' }, 0.5)
+        .fromTo('#intro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: 'power2.inOut' }, 0.85)
+        .fromTo('#intro-sub', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power2.out' }, 1.05)
+        .fromTo('#ic-1', { x: -80, y: 40, rotation: -18, opacity: 0 }, { x: 0, y: 0, rotation: -11, opacity: 0.92, duration: 0.85, ease: 'power3.out' }, 0.45)
+        .fromTo('#ic-2', { x: -60, y: 60, rotation: -6, opacity: 0 }, { x: 0, y: 0, rotation: 5, opacity: 0.95, duration: 0.85, ease: 'power3.out' }, 0.6)
+        .fromTo('#ic-3', { x: 60, y: 60, rotation: 6, opacity: 0 }, { x: 0, y: 0, rotation: -5, opacity: 0.95, duration: 0.85, ease: 'power3.out' }, 0.6)
+        .fromTo('#ic-4', { x: 80, y: 40, rotation: 18, opacity: 0 }, { x: 0, y: 0, rotation: 11, opacity: 0.92, duration: 0.85, ease: 'power3.out' }, 0.45)
+        .to('#intro-logo, #intro-kicker, #intro-title, #intro-rule, #intro-sub, #ic-1, #ic-2, #ic-3, #ic-4', { opacity: 0, duration: 0.45, ease: 'power1.in' }, 5.45)
 
-      // Mesa (11.5–20)
-      tl.fromTo('#table-frame', { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 11.5)
-        .fromTo('#table-title', { y: 34, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 11.7)
-        .fromTo('#table-sub', { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 12.0)
+      // ── Escena 2: Ingreso y saldo (6–16s) ──
+      tl.fromTo('#bezel-login', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: 'power3.out' }, 6.0)
+        .fromTo('#copy-login > *', { x: -34, opacity: 0 }, { x: 0, opacity: 1, duration: 0.65, stagger: 0.12, ease: 'power3.out' }, 6.1)
+        .to('#lg-c1', { borderColor: 'rgba(139, 107, 46, 0.55)', duration: 0.35 }, 11.4)
+        .to('#lg-c2', { borderColor: '#e2b044', duration: 0.35 }, 11.4)
+        .to('#bezel-login, #copy-login > *', { opacity: 0, duration: 0.4, ease: 'power1.in' }, 15.5)
 
-      // Fases (20–33)
-      tl.fromTo('#cap-deal', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 20.2)
-        .to('#cap-deal', { opacity: 0, duration: 0.25 }, 24.2)
-        .fromTo('#cap-pique', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 24.7)
-        .to('#cap-pique', { opacity: 0, duration: 0.25 }, 28.7)
-        .fromTo('#cap-bet', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 29.2)
-        .to('#cap-bet', { opacity: 0, duration: 0.25 }, 32.7)
+      // ── Escena 3: Recarga Nequi (16–28s) ──
+      tl.fromTo('#bezel-deposit', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: 'power3.out' }, 16.0)
+        .fromTo('#copy-deposit > *', { x: 34, opacity: 0 }, { x: 0, opacity: 1, duration: 0.6, stagger: 0.1, ease: 'power3.out' }, 16.1)
+        .to('#dep-c1', { borderColor: '#e2b044', duration: 0.3 }, 18.2)
+        .to('#dep-c1', { borderColor: 'rgba(139, 107, 46, 0.55)', duration: 0.3 }, 21.5)
+        .to('#dep-c2', { borderColor: '#e2b044', duration: 0.3 }, 21.5)
+        .to('#dep-c2', { borderColor: 'rgba(139, 107, 46, 0.55)', duration: 0.3 }, 24.8)
+        .to('#dep-c3', { borderColor: '#e2b044', duration: 0.3 }, 24.8)
+        .to('#bezel-deposit, #copy-deposit > *', { opacity: 0, duration: 0.4, ease: 'power1.in' }, 27.5)
 
-      // Showdown (33–42)
-      tl.fromTo('#cap-show', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 33.4)
-        .to('#cap-show', { opacity: 0, duration: 0.25 }, 36.8)
-        .fromTo('#cap-win', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 37.2)
-        .to('#cap-win', { opacity: 0, duration: 0.4 }, 41.2)
-        .to('#table-frame, #table-title-wrap > *', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 41.4)
+      // ── Escena 4: Mesas disponibles (28–38s) ──
+      tl.fromTo('#bezel-lobby', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: 'power3.out' }, 28.0)
+        .fromTo('#copy-lobby > *', { x: -34, opacity: 0 }, { x: 0, opacity: 1, duration: 0.6, stagger: 0.1, ease: 'power3.out' }, 28.1)
+        .fromTo('#lob-rotate', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 34.8)
+        .to('#bezel-lobby, #copy-lobby > *, #lob-rotate', { opacity: 0, duration: 0.4, ease: 'power1.in' }, 37.5)
 
-      // Cierre (42–48)
-      tl.fromTo('#outro-title', { y: 44, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 42.3)
-        .fromTo('#outro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: 'power2.inOut' }, 42.6)
-        .fromTo('#outro-cta', { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 42.9)
-        .fromTo('#outro-url', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 43.2)
+      // ── Escena 5: Inicio de partida (38–46s) ──
+      tl.fromTo('#hdr-5', { y: -22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 38.05)
+        .fromTo('#bar-5', { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 38.15)
+        .to('#hdr-5, #bar-5', { opacity: 0, duration: 0.3, ease: 'power1.in' }, 45.65)
 
-      window.__timelines['mesa-promo'] = tl
+      // ── Escena 6: El Pique y 4 cartas (46–57s) con acercamiento funcional sobre controles ──
+      tl.set('#bar-6b, #bar-7b', { opacity: 0 }, 0)
+        .fromTo('#hdr-6', { opacity: 0 }, { opacity: 1, duration: 0.35, immediateRender: false }, 46.0)
+        .fromTo('#bar-6a', { opacity: 0 }, { opacity: 1, duration: 0.35, immediateRender: false }, 46.05)
+        .fromTo('#cam-table', { scale: 1, x: 0, y: 0 }, { scale: 1.15, x: -70, y: -46, duration: 1.1, ease: 'power2.inOut', immediateRender: false }, 47.0)
+        .to('#cam-table', { scale: 1.05, x: -20, y: -16, duration: 0.8, ease: 'power2.inOut' }, 51.8)
+        .to('#bar-6a', { opacity: 0, duration: 0.25 }, 51.8)
+        .fromTo('#bar-6b', { opacity: 0 }, { opacity: 1, duration: 0.3, immediateRender: false }, 52.1)
+        .to('#cam-table', { scale: 1, x: 0, y: 0, duration: 0.6, ease: 'power2.out' }, 56.3)
+        .to('#hdr-6, #bar-6b', { opacity: 0, duration: 0.3 }, 56.65)
+
+      // ── Escena 7: La Bajada, Carta del fondo y Guerra (57–67s) ──
+      tl.fromTo('#hdr-7', { opacity: 0 }, { opacity: 1, duration: 0.35, immediateRender: false }, 57.0)
+        .fromTo('#bar-7a', { opacity: 0 }, { opacity: 1, duration: 0.35, immediateRender: false }, 57.05)
+        .to('#cam-table', { scale: 1.12, x: -45, y: -32, duration: 0.9, ease: 'power2.inOut' }, 57.4)
+        .to('#cam-table', { scale: 1, x: 0, y: 0, duration: 0.7, ease: 'power2.inOut' }, 61.1)
+        .to('#bar-7a', { opacity: 0, duration: 0.25 }, 61.1)
+        .fromTo('#bar-7b', { opacity: 0 }, { opacity: 1, duration: 0.3, immediateRender: false }, 61.4)
+        .to('#hdr-7, #bar-7b', { opacity: 0, duration: 0.3 }, 66.65)
+
+      // ── Escena 8: Resultado / Showdown limpio (67–75s) ──
+      tl.fromTo('#hdr-8', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 67.0)
+        .fromTo('#bar-8', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 67.1)
+        .to('#cam-table', { scale: 1.07, x: 0, y: -8, duration: 1.0, ease: 'power2.out' }, 67.5)
+        .to('#cam-table', { scale: 1, x: 0, y: 0, duration: 0.5 }, 74.4)
+        .to('#hdr-8, #bar-8', { opacity: 0, duration: 0.35 }, 74.6)
+
+      // ── Escena 9: Movimientos y Retiros (75–84s) ──
+      tl.fromTo('#bezel-withdraw', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: 'power3.out' }, 75.0)
+        .fromTo('#copy-withdraw > *', { x: 34, opacity: 0 }, { x: 0, opacity: 1, duration: 0.6, stagger: 0.1, ease: 'power3.out' }, 75.1)
+        .to('#wd-c1', { borderColor: 'rgba(139, 107, 46, 0.55)', duration: 0.3 }, 78.2)
+        .to('#wd-c2', { borderColor: '#e2b044', duration: 0.3 }, 78.2)
+        .to('#wd-c2', { borderColor: 'rgba(139, 107, 46, 0.55)', duration: 0.3 }, 81.2)
+        .to('#wd-c3', { borderColor: '#e2b044', duration: 0.3 }, 81.2)
+        .to('#bezel-withdraw, #copy-withdraw > *', { opacity: 0, duration: 0.35, ease: 'power1.in' }, 83.6)
+
+      // ── Escena 10A: Tutoriales y Reglamento (84–87.8s) ──
+      tl.fromTo('#hdr-10a', { y: -20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: 'power2.out' }, 84.0)
+        .fromTo('#bar-10a', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: 'power2.out' }, 84.1)
+        .to('#hdr-10a, #bar-10a', { opacity: 0, duration: 0.35 }, 87.4)
+
+      // ── Escena 10B: Cierre oficial (87.8–92s, mantiene fotograma final estable) ──
+      tl.fromTo('#outro-logo', { y: 24, scale: 0.9, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.6, ease: 'power3.out' }, 87.85)
+        .fromTo('#outro-title', { y: 28, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: 'power3.out' }, 88.0)
+        .fromTo('#outro-tagline', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.55, ease: 'power2.out' }, 88.15)
+        .fromTo('#outro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: 'power2.inOut' }, 88.25)
+        .fromTo('#outro-domain', { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.55, ease: 'power2.out' }, 88.35)
+        .fromTo('#outro-help', { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 88.5)
+        .fromTo('#outro-legal', { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 88.65)
+        .fromTo('#oc-1', { x: -60, rotation: -16, opacity: 0 }, { x: 0, rotation: -10, opacity: 0.9, duration: 0.7, ease: 'power3.out' }, 88.0)
+        .fromTo('#oc-2', { x: -45, rotation: -4, opacity: 0 }, { x: 0, rotation: 5, opacity: 0.92, duration: 0.7, ease: 'power3.out' }, 88.15)
+        .fromTo('#oc-3', { x: 45, rotation: 4, opacity: 0 }, { x: 0, rotation: -5, opacity: 0.92, duration: 0.7, ease: 'power3.out' }, 88.15)
+        .fromTo('#oc-4', { x: 60, rotation: 16, opacity: 0 }, { x: 0, rotation: 10, opacity: 0.9, duration: 0.7, ease: 'power3.out' }, 88.0)
+
+      window.__timelines['mesa-promo-v2'] = tl
     </script>
   </body>
 </html>

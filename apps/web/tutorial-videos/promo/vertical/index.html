@@ -3,180 +3,474 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1080, height=1920" />
-    <title>Mesa Primera · Promo vertical</title>
+    <title>Mesa de Primera · Promo Vertical V2 (9:16)</title>
     <style>
+      @font-face {
+        font-family: "Alegreya";
+        src: url("assets/fonts/alegreya-normal.woff2") format("woff2");
+        font-weight: 400 800;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Alegreya";
+        src: url("assets/fonts/alegreya-italic.woff2") format("woff2");
+        font-weight: 400 800;
+        font-style: italic;
+      }
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("assets/fonts/source-sans-3-normal.woff2") format("woff2");
+        font-weight: 400 800;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Geist Mono";
+        src: url("assets/fonts/geist-mono-normal.woff2") format("woff2");
+        font-weight: 400 700;
+        font-style: normal;
+      }
+
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      body {
+      html, body {
+        width: 100%;
+        height: 100%;
         background: #0a0a0a;
         color: #f3edd7;
-        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-family: "Source Sans 3", sans-serif;
+        overflow: hidden;
       }
       #root {
         position: relative;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background:
-          radial-gradient(ellipse 80% 55% at 50% 22%, rgba(27, 77, 62, 0.85) 0%, rgba(10, 42, 31, 0.55) 45%, rgba(10, 10, 10, 1) 80%),
-          #0a0a0a;
-      }
-      .clip { position: absolute; }
-      .overlay { inset: 0; }
-      .footage { object-fit: cover; }
-
-      /* ── Intro ── */
-      .intro {
-        position: absolute;
-        inset: 0;
-        display: grid;
-        place-content: center;
-        justify-items: center;
-        gap: 26px;
-        text-align: center;
-        padding-inline: 60px;
-      }
-      #intro-title {
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 96px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        color: #e2b044;
-        line-height: 1.05;
-      }
-      #intro-rule {
-        width: 420px;
-        height: 2px;
-        background: linear-gradient(90deg, rgba(226, 176, 68, 0), #e2b044 35%, #e2b044 65%, rgba(226, 176, 68, 0));
-      }
-      #intro-sub { font-size: 26px; letter-spacing: 0.32em; text-transform: uppercase; }
-      #intro-kicker { font-size: 17px; letter-spacing: 0.3em; text-transform: uppercase; color: rgba(243, 237, 215, 0.62); }
-
-      /* ── Lobby ── */
-      #v-lobby { left: 372px; top: 196px; width: 336px; height: 726px; border-radius: 40px; }
-      #phone-frame {
-        position: absolute;
-        left: 359px;
-        top: 183px;
-        width: 362px;
-        height: 752px;
-        border-radius: 50px;
-        border: 2px solid rgba(226, 176, 68, 0.55);
-        box-shadow: 0 40px 120px rgba(0, 0, 0, 0.65), inset 0 0 0 9px #0a0a0a;
-      }
-      #phone-notch {
-        position: absolute;
-        top: 24px;
-        left: 50%;
-        width: 110px;
-        height: 10px;
-        margin-left: -55px;
-        border-radius: 6px;
         background: #0a0a0a;
       }
-      #lobby-copy { position: absolute; left: 90px; top: 1060px; width: 900px; display: grid; gap: 20px; text-align: center; justify-items: center; }
-      #lobby-kicker { font-size: 20px; letter-spacing: 0.3em; text-transform: uppercase; color: #e2b044; }
-      #lobby-title { font-family: Georgia, "Times New Roman", serif; font-size: 72px; line-height: 1.05; }
-      #lobby-sub { font-size: 27px; line-height: 1.5; color: rgba(243, 237, 215, 0.72); max-width: 760px; }
 
-      /* ── Mesa / fases ── */
-      #table-frame {
-        position: absolute;
-        left: 55px;
-        top: 500px;
-        width: 970px;
-        height: 480px;
-        border-radius: 26px;
-        border: 2px solid rgba(226, 176, 68, 0.42);
-        box-shadow: 0 50px 140px rgba(0, 0, 0, 0.6), inset 0 0 60px rgba(0, 0, 0, 0.5);
+      .bg-layer { position: absolute; inset: 0; pointer-events: none; }
+      #bg-felt {
+        background: radial-gradient(ellipse 92% 58% at 50% 28%, rgba(27, 77, 62, 0.78) 0%, rgba(10, 42, 31, 0.45) 48%, rgba(10, 10, 10, 0.98) 84%);
       }
-      #table-frame::after {
-        content: "";
-        position: absolute;
-        inset: 12px;
-        border-radius: 16px;
-        border: 1px solid rgba(243, 237, 215, 0.1);
-      }
-      .table-video { left: 67px; top: 512px; width: 946px; height: 456px; border-radius: 18px; }
-      #table-title-wrap { position: absolute; left: 0; right: 0; top: 330px; display: grid; justify-items: center; gap: 12px; text-align: center; }
-      #table-title { font-family: Georgia, "Times New Roman", serif; font-size: 56px; }
-      #table-sub { font-size: 22px; letter-spacing: 0.12em; text-transform: uppercase; color: #e2b044; }
-
-      /* ── Subtítulos ── */
-      .caption {
+      #bg-glow-gold {
         position: absolute;
         left: 90px;
+        top: 260px;
         width: 900px;
-        bottom: 250px;
+        height: 900px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(226, 176, 68, 0.14) 0%, rgba(226, 176, 68, 0) 68%);
+      }
+      #bg-border {
+        position: absolute;
+        inset: 22px;
+        border: 1.5px solid rgba(197, 160, 89, 0.24);
+        border-radius: 22px;
+      }
+
+      .clip { position: absolute; }
+      .overlay { inset: 0; }
+      .footage { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .cam-box { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+      /* ── Escenarios de video nativos 9:16 (grandes y legibles en celular) ── */
+      .phone-stage {
+        position: absolute;
+        left: 264px;
+        top: 418px;
+        width: 552px;
+        height: 1194px;
+        border-radius: 46px;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+      .phone-bezel {
+        position: absolute;
+        left: 250px;
+        top: 404px;
+        width: 580px;
+        height: 1222px;
+        border-radius: 58px;
+        border: 2.5px solid rgba(226, 176, 68, 0.6);
+        box-shadow: 0 36px 90px rgba(0, 0, 0, 0.72), inset 0 0 0 12px #120806;
+        pointer-events: none;
+      }
+      .table-stage {
+        position: absolute;
+        left: 40px;
+        top: 526px;
+        width: 1000px;
+        height: 468px;
+        border-radius: 22px;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+      .table-bezel {
+        position: absolute;
+        left: 28px;
+        top: 514px;
+        width: 1024px;
+        height: 492px;
+        border-radius: 30px;
+        border: 2.5px solid rgba(226, 176, 68, 0.56);
+        box-shadow: 0 36px 96px rgba(0, 0, 0, 0.72), inset 0 0 0 10px #120806;
+        pointer-events: none;
+      }
+
+      /* ── Cabecera superior (área segura móvil) ── */
+      .top-header {
+        position: absolute;
+        left: 64px;
+        right: 64px;
+        top: 94px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
         text-align: center;
+        gap: 16px;
+      }
+      .step-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 10px 24px;
+        border-radius: 999px;
+        background: #120806;
+        border: 1.5px solid #8b6b2e;
+        font-family: "Geist Mono", monospace;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #f0d78c;
+      }
+      .v-title {
+        font-family: "Alegreya", serif;
+        font-size: 62px;
+        font-weight: 700;
+        line-height: 1.06;
+        color: #f3edd7;
+      }
+      .v-title em { font-style: italic; color: #e2b044; }
+      .v-sub {
+        font-size: 30px;
+        line-height: 1.35;
+        color: #d9d3bf;
+        max-width: 920px;
+      }
+
+      /* ── Tarjeta inferior limpia (arriba de la zona de botones de redes) ── */
+      .bottom-card {
+        position: absolute;
+        left: 60px;
+        right: 60px;
+        bottom: 130px;
+        padding: 22px 28px;
+        border-radius: 18px;
+        background: rgba(18, 8, 6, 0.95);
+        border: 2px solid rgba(226, 176, 68, 0.58);
+        text-align: center;
+      }
+      .bottom-card-text {
         font-size: 30px;
         font-weight: 600;
+        line-height: 1.32;
         color: #f3edd7;
-        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9);
-        opacity: 0;
       }
-      .caption b { color: #e2b044; font-weight: 700; }
+      .bottom-card-text b { color: #f0d78c; }
 
-      /* ── Cierre ── */
-      #outro { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 30px; text-align: center; padding-inline: 60px; }
-      #outro-title { font-family: Georgia, "Times New Roman", serif; font-size: 88px; letter-spacing: 0.05em; color: #e2b044; line-height: 1.05; }
-      #outro-cta { font-size: 30px; letter-spacing: 0.18em; text-transform: uppercase; }
-      #outro-url { font-size: 26px; color: rgba(243, 237, 215, 0.72); }
-      #outro-rule { width: 360px; height: 2px; background: linear-gradient(90deg, rgba(226, 176, 68, 0), #e2b044, rgba(226, 176, 68, 0)); }
+      /* ── Panel didáctico debajo de la mesa horizontal (aprovecha el 9:16 con propósito) ── */
+      .game-detail-panel {
+        position: absolute;
+        left: 56px;
+        right: 56px;
+        top: 1066px;
+        display: grid;
+        gap: 20px;
+      }
+      .phase-row {
+        display: flex;
+        justify-content: center;
+        gap: 12px;
+      }
+      .phase-chip {
+        padding: 10px 20px;
+        border-radius: 999px;
+        background: #120806;
+        border: 1.5px solid rgba(139, 107, 46, 0.55);
+        font-size: 22px;
+        font-weight: 700;
+        color: #bdb7a6;
+      }
+      .phase-chip.active {
+        background: #e2b044;
+        border-color: #f0d78c;
+        color: #0a0a0a;
+      }
+      .game-explain-card {
+        padding: 28px 32px;
+        border-radius: 20px;
+        background: rgba(18, 8, 6, 0.94);
+        border: 2px solid rgba(226, 176, 68, 0.55);
+        text-align: center;
+      }
+      .game-explain-title {
+        font-family: "Alegreya", serif;
+        font-size: 46px;
+        font-weight: 700;
+        color: #f0d78c;
+      }
+      .game-explain-desc {
+        margin-top: 10px;
+        font-size: 31px;
+        line-height: 1.38;
+        color: #f3edd7;
+      }
+      .game-mini-note {
+        padding: 16px 24px;
+        border-radius: 14px;
+        background: #0a2a1f;
+        border: 1.5px solid #45996c;
+        text-align: center;
+        font-family: "Geist Mono", monospace;
+        font-size: 23px;
+        font-weight: 600;
+        color: #f3edd7;
+      }
+
+      /* ── Apertura y Cierre vertical ── */
+      .center-stage {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 24px;
+        padding: 120px 72px;
+      }
+      #v-intro-logo, #v-outro-logo { width: 156px; height: 156px; object-fit: contain; }
+      #v-intro-title, #v-outro-title {
+        font-family: "Alegreya", serif;
+        font-size: 92px;
+        font-weight: 700;
+        line-height: 1.02;
+        color: #e2b044;
+      }
+      .v-rule { width: 420px; height: 3px; background: #e2b044; border-radius: 2px; }
+      .v-cards-row {
+        display: flex;
+        justify-content: center;
+        gap: 18px;
+        margin-top: 14px;
+      }
+      .v-card {
+        width: 176px;
+        height: 264px;
+        border-radius: 14px;
+        border: 2px solid rgba(226, 176, 68, 0.55);
+        box-shadow: 0 22px 50px rgba(0, 0, 0, 0.72);
+        object-fit: cover;
+      }
+      #v-outro-domain {
+        padding: 16px 34px;
+        border-radius: 999px;
+        background: #120806;
+        border: 2px solid #e2b044;
+        font-family: "Geist Mono", monospace;
+        font-size: 30px;
+        font-weight: 700;
+        color: #f0d78c;
+      }
+      #v-outro-legal {
+        padding: 14px 26px;
+        border-radius: 14px;
+        background: rgba(18, 8, 6, 0.92);
+        border: 1.5px solid rgba(197, 160, 89, 0.55);
+        font-size: 24px;
+        font-weight: 600;
+        color: #f3edd7;
+      }
     </style>
   </head>
   <body>
-    <div id="root" data-composition-id="mesa-promo-vertical" data-start="0" data-width="1080" data-height="1920" data-duration="48">
-      <video id="v-lobby" class="clip footage" src="media/game-lobby.mp4" data-start="5" data-duration="6.5" data-media-start="7" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-table" class="clip footage table-video" src="media/game.mp4" data-start="11.5" data-duration="8.5" data-media-start="5.5" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-deal" class="clip footage table-video" src="media/game.mp4" data-start="20" data-duration="4.5" data-media-start="53.2" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-pique" class="clip footage table-video" src="media/game.mp4" data-start="24.5" data-duration="4.5" data-media-start="87.3" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-bet" class="clip footage table-video" src="media/game.mp4" data-start="29" data-duration="4" data-media-start="114.5" data-track-index="0" muted playsinline preload="auto"></video>
-      <video id="v-show" class="clip footage table-video" src="media/game-showdown.mp4" data-start="33" data-duration="9" data-media-start="5.5" data-track-index="0" muted playsinline preload="auto"></video>
+    <div id="root" data-composition-id="mesa-promo-vertical-v2" data-start="0" data-width="1080" data-height="1920" data-duration="56">
+      <div id="bg-felt" class="bg-layer"></div>
+      <div id="bg-glow-gold" class="bg-layer"></div>
+      <div id="bg-border" class="bg-layer"></div>
 
-      <audio id="bgm" src="music/mesa-promo.wav" data-start="0" data-duration="48" data-track-index="10" data-volume="0.55"></audio>
-      <audio id="sfx-lobby" src="media/sfx/whoosh-short.mp3" data-start="4.9" data-duration="1.2" data-track-index="11" data-volume="0.45"></audio>
-      <audio id="sfx-table" src="media/sfx/whoosh-short.mp3" data-start="11.4" data-duration="1.2" data-track-index="11" data-volume="0.4"></audio>
-      <audio id="sfx-show" src="media/sfx/impact-bass-1.mp3" data-start="33.0" data-duration="1.5" data-track-index="11" data-volume="0.45"></audio>
-      <audio id="sfx-win" src="media/sfx/chime.mp3" data-start="37.2" data-duration="2.0" data-track-index="11" data-volume="0.35"></audio>
-      <audio id="sfx-outro" src="media/sfx/whoosh-short.mp3" data-start="42.0" data-duration="1.2" data-track-index="11" data-volume="0.4"></audio>
+      <!-- ══ VIDEOS REALES (sin ancestros con data-start) ══ -->
+      <div class="phone-stage">
+        <div id="cam-phone" class="cam-box">
+          <video id="vv-login-1" class="clip footage" src="media/login-1.mp4" data-start="5" data-duration="3.2" data-media-start="0.6" data-playback-rate="1.25" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-login-2" class="clip footage" src="media/login-1.mp4" data-start="8.2" data-duration="2.8" data-media-start="13.6" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-deposit" class="clip footage" src="media/wallet-1.mp4" data-start="11" data-duration="7" data-media-start="0.2" data-playback-rate="1.95" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-lobby" class="clip footage" src="media/first-game-1.mp4" data-start="18" data-duration="6" data-media-start="1.0" data-playback-rate="1.28" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-withdraw" class="clip footage" src="media/withdraw-1.mp4" data-start="41" data-duration="7" data-media-start="0" data-playback-rate="1.8" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-rules" class="clip footage" src="media/tutorials-rules-mobile.mp4" data-start="48" data-duration="3.8" data-media-start="1.5" data-playback-rate="1.6" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
 
-      <section id="s-intro" class="clip overlay" data-start="0" data-duration="5">
-        <div class="intro">
-          <p id="intro-kicker">Primera Riverada · Los 4 Ases</p>
-          <h1 id="intro-title">MESA<br />PRIMERA</h1>
-          <div id="intro-rule"></div>
-          <p id="intro-sub">La Primera, ahora digital</p>
+      <div class="table-stage">
+        <div id="cam-vtable" class="cam-box" data-layout-allow-overflow>
+          <video id="vv-pique" class="clip footage" src="media/first-game-2.mp4" data-start="24" data-duration="5" data-media-start="25.2" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-four" class="clip footage" src="media/first-game-2.mp4" data-start="29" data-duration="2.6" data-media-start="36.6" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-bajada" class="clip footage" src="media/first-game-2.mp4" data-start="31.6" data-duration="2.6" data-media-start="42.2" data-track-index="0" muted playsinline preload="auto"></video>
+          <video id="vv-show" class="clip footage" src="media/showdown-redesigned.mp4" data-start="34.2" data-duration="6.8" data-media-start="0.4" data-track-index="0" muted playsinline preload="auto"></video>
+        </div>
+      </div>
+
+      <!-- ══ AUDIO ══ -->
+      <audio id="bgm" src="music/mesa-promo-9x16.wav" data-start="0" data-duration="56" data-track-index="10" data-volume="0.58"></audio>
+      <audio id="sfx-v-open" src="media/sfx/card-fan.wav" data-start="0.3" data-duration="0.85" data-track-index="11" data-volume="0.44"></audio>
+      <audio id="sfx-v-tap" src="media/sfx/ui-tap.wav" data-start="5.2" data-duration="0.14" data-track-index="11" data-volume="0.38"></audio>
+      <audio id="sfx-v-dep" src="media/sfx/soft-whoosh.wav" data-start="11.0" data-duration="0.55" data-track-index="11" data-volume="0.3"></audio>
+      <audio id="sfx-v-lob" src="media/sfx/soft-whoosh.wav" data-start="18.0" data-duration="0.55" data-track-index="11" data-volume="0.3"></audio>
+      <audio id="sfx-v-pique" src="media/sfx/card-deal.wav" data-start="24.2" data-duration="0.32" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-v-chip" src="media/sfx/chip-tap.wav" data-start="26.5" data-duration="0.22" data-track-index="11" data-volume="0.45"></audio>
+      <audio id="sfx-v-show" src="media/sfx/confirm-warm.wav" data-start="34.5" data-duration="1.4" data-track-index="11" data-volume="0.42"></audio>
+      <audio id="sfx-v-wd" src="media/sfx/soft-whoosh.wav" data-start="41.0" data-duration="0.55" data-track-index="11" data-volume="0.3"></audio>
+      <audio id="sfx-v-close" src="media/sfx/card-fan.wav" data-start="51.8" data-duration="0.85" data-track-index="11" data-volume="0.4"></audio>
+
+      <!-- ══ 0–5s: APERTURA ══ -->
+      <section id="sv-intro" class="clip overlay" data-start="0" data-duration="5">
+        <div class="center-stage">
+          <img id="v-intro-logo" src="assets/brand/logo-transparent.svg" alt="Club Primera Riverada Los 4 Ases" />
+          <span id="v-intro-kicker" class="step-pill">Los 4 Ases · Neiva, Huila</span>
+          <h1 id="v-intro-title">MESA DE PRIMERA</h1>
+          <div id="v-intro-rule" class="v-rule"></div>
+          <p id="v-intro-sub" class="v-sub">La Primera Riverada de siempre, ahora desde tu celular.</p>
+          <div class="v-cards-row">
+            <img id="vic-1" class="v-card" src="assets/cards/01-oros.webp" alt="As de Oros" />
+            <img id="vic-2" class="v-card" src="assets/cards/07-copas.webp" alt="7 de Copas" />
+            <img id="vic-3" class="v-card" src="assets/cards/06-espadas.webp" alt="6 de Espadas" />
+            <img id="vic-4" class="v-card" src="assets/cards/05-bastos.webp" alt="5 de Bastos" />
+          </div>
         </div>
       </section>
 
-      <section id="s-lobby" class="clip overlay" data-start="5" data-duration="6.5">
-        <div id="phone-frame"><div id="phone-notch"></div></div>
-        <div id="lobby-copy">
-          <p id="lobby-kicker">Desde tu celular</p>
-          <h2 id="lobby-title">Tu mesa te espera</h2>
-          <p id="lobby-sub">PWA instalable, botones grandes y flujos pensados para jugadores de todas las edades.</p>
+      <!-- ══ 5–11s: INGRESO Y SALDO ══ -->
+      <section id="sv-login" class="clip overlay" data-start="5" data-duration="6">
+        <div class="phone-bezel"></div>
+        <div id="vh-login" class="top-header">
+          <span class="step-pill">Paso 1 · Tu cuenta</span>
+          <h2 class="v-title">Ingresa y <em>consulta tu saldo</em></h2>
+          <p class="v-sub">Celular, clave de 6 dígitos y listo: llegas a tu pantalla de Inicio.</p>
+        </div>
+        <div id="vb-login" class="bottom-card">
+          <p class="bottom-card-text">En Inicio ves tu <b>saldo</b>, las mesas y tus <b>últimos movimientos</b>.</p>
         </div>
       </section>
 
-      <section id="s-frame" class="clip overlay" data-start="11.5" data-duration="30.5">
-        <div id="table-frame"></div>
-        <div id="table-title-wrap">
-          <h2 id="table-title">Tu club, en tiempo real</h2>
-          <p id="table-sub">Mesa multijugador con voz</p>
+      <!-- ══ 11–18s: RECARGA NEQUI ══ -->
+      <section id="sv-deposit" class="clip overlay" data-start="11" data-duration="7">
+        <div class="phone-bezel"></div>
+        <div id="vh-deposit" class="top-header">
+          <span class="step-pill">Paso 2 · Cargar saldo</span>
+          <h2 class="v-title">Recarga por <em>Nequi</em></h2>
+          <p class="v-sub">Copia la cuenta, escribe el monto y sube la captura del comprobante.</p>
         </div>
-        <p id="cap-deal" class="caption">Se reparte el <b>pique</b></p>
-        <p id="cap-pique" class="caption">Pica con tus fichas</p>
-        <p id="cap-bet" class="caption">Apuesta con <b>4 cartas</b></p>
-        <p id="cap-show" class="caption">¡Cartas sobre la mesa!</p>
-        <p id="cap-win" class="caption">Gana la <b>mejor mano</b></p>
+        <div id="vb-deposit" class="bottom-card">
+          <p class="bottom-card-text"><b>Transparencia:</b> el saldo se acredita cuando el equipo revisa tu pago.</p>
+        </div>
       </section>
 
-      <section id="s-outro" class="clip overlay" data-start="42" data-duration="6">
-        <div id="outro">
-          <h2 id="outro-title">MESA PRIMERA</h2>
-          <div id="outro-rule"></div>
-          <p id="outro-cta">Juega ahora</p>
-          <p id="outro-url">primerariveradalos4ases.com</p>
+      <!-- ══ 18–24s: MESAS DISPONIBLES ══ -->
+      <section id="sv-lobby" class="clip overlay" data-start="18" data-duration="6">
+        <div class="phone-bezel"></div>
+        <div id="vh-lobby" class="top-header">
+          <span class="step-pill">Paso 3 · Mesas</span>
+          <h2 class="v-title">Elige tu <em>mesa</em></h2>
+          <p class="v-sub">Revisa entrada mínima, pique y lugares disponibles antes de entrar.</p>
+        </div>
+        <div id="vb-lobby" class="bottom-card">
+          <p class="bottom-card-text">Al sentarte, <b>gira el celular en horizontal</b> para ver la mesa completa.</p>
+        </div>
+      </section>
+
+      <!-- ══ 24–41s: PARTIDA REAL (ENCUADRE MÓVIL CON ZOOM DIRIGIDO) ══ -->
+      <section id="sv-game" class="clip overlay" data-start="24" data-duration="17">
+        <div class="table-bezel"></div>
+        <div id="vh-game" class="top-header">
+          <span class="step-pill">Paso 4 · Partida real</span>
+          <h2 class="v-title">Así se juega una <em>mano</em></h2>
+          <p class="v-sub">Reglas oficiales de Primera Riverada con baraja española de 28 cartas.</p>
+        </div>
+
+        <div id="vp-pique" class="game-detail-panel">
+          <div class="phase-row">
+            <span class="phase-chip active">1. El Pique</span>
+            <span class="phase-chip">2. 4 cartas y Bajada</span>
+            <span class="phase-chip">3. Resultado</span>
+          </div>
+          <div class="game-explain-card">
+            <h3 class="game-explain-title">¡A Picar con 2 cartas!</h3>
+            <p class="game-explain-desc">Elige tus fichas abajo y toca «IR!» para entrar al pique o «PASO» para retirarte.</p>
+          </div>
+          <p class="game-mini-note">Primer Oro define La Mano · Controles grandes y claros</p>
+        </div>
+
+        <div id="vp-bajada" class="game-detail-panel">
+          <div class="phase-row">
+            <span class="phase-chip">1. El Pique</span>
+            <span class="phase-chip active">2. 4 cartas y Bajada</span>
+            <span class="phase-chip">3. Resultado</span>
+          </div>
+          <div class="game-explain-card">
+            <h3 class="game-explain-title">Apuesta con 4 cartas y La Bajada</h3>
+            <p class="game-explain-desc">Igualas, subes o pasas. Luego cambias las cartas que quieras antes de Guerra.</p>
+          </div>
+          <p class="game-mini-note">Incluye Carta del fondo (informativa) y ronda de Guerra</p>
+        </div>
+
+        <div id="vp-show" class="game-detail-panel">
+          <div class="phase-row">
+            <span class="phase-chip">1. El Pique</span>
+            <span class="phase-chip">2. 4 cartas y Bajada</span>
+            <span class="phase-chip active">3. Resultado</span>
+          </div>
+          <div class="game-explain-card">
+            <h3 class="game-explain-title">¡Cartas sobre la mesa!</h3>
+            <p class="game-explain-desc">Todos muestran sus 4 cartas y gana la mejor combinación o el mayor puntaje.</p>
+          </div>
+          <p class="game-mini-note">Jerarquía: Segunda › Chivo › Primera › Puntos</p>
+        </div>
+      </section>
+
+      <!-- ══ 41–48s: RETIRO DE SALDO ══ -->
+      <section id="sv-withdraw" class="clip overlay" data-start="41" data-duration="7">
+        <div class="phone-bezel"></div>
+        <div id="vh-withdraw" class="top-header">
+          <span class="step-pill">Paso 5 · Billetera</span>
+          <h2 class="v-title">Solicita un <em>retiro</em></h2>
+          <p class="v-sub">Desde $10.000 a una cuenta a tu nombre. Sin envíos a terceros.</p>
+        </div>
+        <div id="vb-withdraw" class="bottom-card">
+          <p class="bottom-card-text">Los retiros se procesan en <b>1 a 12 horas hábiles</b> tras validación.</p>
+        </div>
+      </section>
+
+      <!-- ══ 48–51.8s: TUTORIALES Y REGLAMENTO ══ -->
+      <section id="sv-rules" class="clip overlay" data-start="48" data-duration="3.8">
+        <div class="phone-bezel"></div>
+        <div id="vh-rules" class="top-header">
+          <span class="step-pill">Guías y reglamento</span>
+          <h2 class="v-title">Aprende <em>paso a paso</em></h2>
+          <p class="v-sub">8 tutoriales en video y el Reglamento Oficial siempre disponibles.</p>
+        </div>
+      </section>
+
+      <!-- ══ 51.8–56s: CIERRE OFICIAL ══ -->
+      <section id="sv-outro" class="clip overlay" data-start="51.8" data-duration="4.2">
+        <div class="center-stage">
+          <img id="v-outro-logo" src="assets/brand/logo-transparent.svg" alt="Club Primera Riverada Los 4 Ases" />
+          <h2 id="v-outro-title">MESA DE PRIMERA</h2>
+          <div id="v-outro-rule" class="v-rule"></div>
+          <p id="v-outro-tag" class="v-sub">La tradición de nuestro club, ahora también en digital.</p>
+          <p id="v-outro-domain">primerariveradalos4ases.com</p>
+          <p id="v-outro-help" class="v-sub">Consulta los tutoriales y el reglamento en nuestra plataforma.</p>
+          <p id="v-outro-legal">Exclusivo para mayores de 18 años · Juega responsablemente.</p>
         </div>
       </section>
     </div>
@@ -185,42 +479,63 @@
     <script>
       const tl = gsap.timeline({ paused: true })
 
-      tl.fromTo('#intro-kicker', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 0.3)
-        .fromTo('#intro-title', { y: 48, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, ease: 'power3.out' }, 0.5)
-        .fromTo('#intro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.8, ease: 'power2.inOut' }, 0.9)
-        .fromTo('#intro-sub', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 1.1)
-        .to('#intro-title, #intro-kicker, #intro-sub, #intro-rule', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 4.3)
-        .to('#intro-rule', { scaleX: 0, duration: 0.5 }, 4.3)
+      tl.fromTo('#bg-glow-gold', { scale: 0.94, opacity: 0.72 }, { scale: 1.07, opacity: 1, duration: 28, ease: 'sine.inOut' }, 0)
+        .to('#bg-glow-gold', { scale: 0.95, opacity: 0.8, duration: 28, ease: 'sine.inOut' }, 28)
 
-      tl.fromTo('#phone-frame', { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, ease: 'power3.out' }, 5.1)
-        .fromTo('#lobby-kicker', { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 5.3)
-        .fromTo('#lobby-title', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 5.5)
-        .fromTo('#lobby-sub', { y: 28, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 5.8)
-        .to('#phone-frame, #lobby-copy > *', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 10.9)
+      // 0–5s Apertura
+      tl.fromTo('#v-intro-logo', { y: 24, scale: 0.9, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.6, ease: 'power3.out' }, 0.1)
+        .fromTo('#v-intro-kicker', { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 0.25)
+        .fromTo('#v-intro-title', { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 0.4)
+        .fromTo('#v-intro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: 'power2.inOut' }, 0.7)
+        .fromTo('#v-intro-sub', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power2.out' }, 0.85)
+        .fromTo('#vic-1, #vic-2, #vic-3, #vic-4', { y: 50, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, stagger: 0.08, ease: 'power3.out' }, 0.95)
+        .to('#sv-intro .center-stage > *', { opacity: 0, duration: 0.4, ease: 'power1.in' }, 4.55)
 
-      tl.fromTo('#table-frame', { opacity: 0 }, { opacity: 1, duration: 0.6, ease: 'power2.out' }, 11.5)
-        .fromTo('#table-title', { y: 34, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 11.7)
-        .fromTo('#table-sub', { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: 'power3.out' }, 12.0)
+      // 5–11s Ingreso
+      tl.fromTo('#vh-login > *', { y: -20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: 'power2.out' }, 5.05)
+        .fromTo('#vb-login', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 5.25)
+        .to('#vh-login > *, #vb-login', { opacity: 0, duration: 0.35 }, 10.6)
 
-      tl.fromTo('#cap-deal', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 20.2)
-        .to('#cap-deal', { opacity: 0, duration: 0.25 }, 24.2)
-        .fromTo('#cap-pique', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 24.7)
-        .to('#cap-pique', { opacity: 0, duration: 0.25 }, 28.7)
-        .fromTo('#cap-bet', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 29.2)
-        .to('#cap-bet', { opacity: 0, duration: 0.25 }, 32.7)
+      // 11–18s Recarga
+      tl.fromTo('#vh-deposit > *', { y: -20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: 'power2.out' }, 11.05)
+        .fromTo('#vb-deposit', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 11.25)
+        .to('#vh-deposit > *, #vb-deposit', { opacity: 0, duration: 0.35 }, 17.6)
 
-      tl.fromTo('#cap-show', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 33.4)
-        .to('#cap-show', { opacity: 0, duration: 0.25 }, 36.8)
-        .fromTo('#cap-win', { opacity: 0 }, { opacity: 1, duration: 0.35 }, 37.2)
-        .to('#cap-win', { opacity: 0, duration: 0.4 }, 41.2)
-        .to('#table-frame, #table-title-wrap > *', { opacity: 0, duration: 0.5, ease: 'power1.in' }, 41.4)
+      // 18–24s Mesas
+      tl.fromTo('#vh-lobby > *', { y: -20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: 'power2.out' }, 18.05)
+        .fromTo('#vb-lobby', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 18.25)
+        .to('#vh-lobby > *, #vb-lobby', { opacity: 0, duration: 0.35 }, 23.6)
 
-      tl.fromTo('#outro-title', { y: 44, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8, ease: 'power3.out' }, 42.3)
-        .fromTo('#outro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: 'power2.inOut' }, 42.6)
-        .fromTo('#outro-cta', { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 42.9)
-        .fromTo('#outro-url', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 43.2)
+      // 24–41s Partida real con zoom funcional en la mesa horizontal
+      tl.set('#vp-bajada, #vp-show', { opacity: 0 }, 0)
+        .fromTo('#vh-game > *', { y: -20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: 'power2.out' }, 24.05)
+        .fromTo('#vp-pique', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: 'power2.out' }, 24.15)
+        .fromTo('#cam-vtable', { scale: 1, x: 0, y: 0 }, { scale: 1.24, x: -75, y: -44, duration: 1.0, ease: 'power2.inOut', immediateRender: false }, 24.8)
+        .to('#vp-pique', { opacity: 0, duration: 0.25 }, 28.8)
+        .fromTo('#vp-bajada', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'power2.out', immediateRender: false }, 29.05)
+        .to('#cam-vtable', { scale: 1.14, x: -35, y: -24, duration: 0.8, ease: 'power2.inOut' }, 29.1)
+        .to('#vp-bajada', { opacity: 0, duration: 0.25 }, 34.0)
+        .fromTo('#vp-show', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'power2.out', immediateRender: false }, 34.25)
+        .to('#cam-vtable', { scale: 1.08, x: 0, y: -6, duration: 0.8, ease: 'power2.out' }, 34.3)
+        .to('#cam-vtable', { scale: 1, x: 0, y: 0, duration: 0.4 }, 40.5)
+        .to('#vh-game > *, #vp-show', { opacity: 0, duration: 0.35 }, 40.6)
 
-      window.__timelines['mesa-promo-vertical'] = tl
+      // 41–48s Retiro
+      tl.fromTo('#vh-withdraw > *', { y: -20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: 'power2.out' }, 41.05)
+        .fromTo('#vb-withdraw', { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 41.25)
+        .to('#vh-withdraw > *, #vb-withdraw', { opacity: 0, duration: 0.35 }, 47.6)
+
+      // 48–51.8s Tutoriales y reglamento
+      tl.fromTo('#vh-rules > *', { y: -20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.08, ease: 'power2.out' }, 48.05)
+        .to('#vh-rules > *', { opacity: 0, duration: 0.35 }, 51.4)
+
+      // 51.8–56s Cierre (estable hasta el último fotograma)
+      tl.fromTo('#v-outro-logo', { y: 24, scale: 0.9, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.55, ease: 'power3.out' }, 51.85)
+        .fromTo('#v-outro-title', { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out' }, 52.0)
+        .fromTo('#v-outro-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.55, ease: 'power2.inOut' }, 52.2)
+        .fromTo('#v-outro-tag, #v-outro-domain, #v-outro-help, #v-outro-legal', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, stagger: 0.1, ease: 'power2.out' }, 52.3)
+
+      window.__timelines['mesa-promo-vertical-v2'] = tl
     </script>
   </body>
 </html>
