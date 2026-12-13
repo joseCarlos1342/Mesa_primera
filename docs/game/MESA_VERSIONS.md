@@ -9,25 +9,26 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
-## Correcciones sin publicar
+## v4.3.0 (candidato, listo para despliegue) — Endurecimiento completo de QA (41/41) y cierre H9
 
-E-015: la cuenta atrás se vuelve a validar contra el saldo y el pique mínimo vigente; el sorteo y el roster durable excluyen a quien ya estaba desconectado al comenzar. No cambian los mínimos de jugadores ni las reglas de apuesta.
+**Tipo**: MINOR (endurecimiento de motor, UI de mesa, transferencias seguras y reloj de respaldo; sin cambio de reglas ni del mínimo inicial).
 
-E-016: PIQUE valida el precio antes de consumir el turno y solo lo fija al confirmar el débito. Se conserva la identidad del aporte al repetir un acuse incierto; una segunda botada definitiva no reabre y el tope de reinicios vuelve a ser efectivo.
+### Resumen consolidado (incluye candidatos v4.1.0 y v4.2.0)
 
-E-011: el recibo de banda también debe confirmar la deuda y ya no aplica saldo tras un bloqueo nuevo. El siguiente reparto asigna Mano a un asiento elegible y no conserva exclusiones del anterior.
+- **Inicio, sorteo y pique (E-015 / E-016 / E-011):** la cuenta atrás revalida saldo y pique mínimo en el último tick (incluyendo lecturas externas pendientes de `WalletSync` — H11); el sorteo y el roster durable excluyen asientos ya desconectados. `PIQUE` valida el precio antes de consumir el turno y solo lo fija al confirmar el débito; conserva la identidad del aporte ante acuses inciertos; una segunda botada definitiva no reabre y el tope de reinicios es efectivo. El pago de banda exige confirmación previa del checkpoint y recibo completo de deuda; el siguiente reparto asigna Mano a un asiento elegible sin arrastrar exclusiones.
+- **Cuatro cartas, validación y descarte (E-017 / E-012):** la apuesta de cuatro cartas compara aporte efectivo y marca resto al agotar saldo; el canto es explícito (Chivo que pasa sin cantar conserva cartas y aporte cubierto; igualar no concede pique; los cantos se comparan por mano y no por orden de llegada). La reposición en descarte valida el naipe, conserva identidad/pendientes, devuelve cartas ante salida consentida e ignora relojes duplicados o viejos.
+- **Guerra, Cánticos, Guerra de Juego, lateral y liquidación (E-004 / E-009 / H2 / H10):** los débitos requieren recibo antes de mover fichas y no se reutilizan acciones encoladas al cambiar de fase. En H2, el jugador de resto con juego canta y muestra manualmente sin reloj y gana el principal cubierto; el lateral entre dos rivales permite mostrar o volver a apostar. Las bajas en fases protegidas preservan aportes de retirados; el pique integrado va al primer nivel y el 5 % de rake se calcula sobre lo ganado (redondeado una vez por pozo). Cualquier descuadre de bruto o cuota no positiva bloquea la liquidación para revisión manual.
+- **Reconexión, cancelación y caída (E-008 / E-010 / H4 / H8 / H12):** ventana de 60 s en las 19 fases + `SHOWDOWN_WAIT` con remapeo íntegro por `userId` sin fantasmas ni filtración de cartas a espectadores/altas tardías; pausa/rearme de reloj en `PIQUE` y cuatro cartas. Moderación/cancelación exige recibo de `cancel_active_hand` antes de retirar al asiento vigente y reconstruye las 28 cartas; ante principal parcial, pique descuadrado o incidente abierto remite a `manual_review`. El gate público de E-008 permanece cerrado en `manual_review` (H12).
+- **Reloj de respaldo en `PIQUE_REVEAL` (H9):** todas las entradas a `PIQUE_REVEAL` (doble botada en `PIQUE`, `Llevo Juego` en `DESCARTE` y `paso-juego-response` en `GUERRA`/`CANTICOS`/`GUERRA_JUEGO`) arman `startTurnTimer()` para auto-cerrar la muestra y continuar la mano si nadie pulsa «Continuar».
+- **Transferencias seguras y frontera de saldo (E-014 / H11):** `transfer_from_table` idempotente por `operationId` solo fuera de mano activa y sin countdown (`20261205000000_safe_player_transfers.sql`, apagado por defecto tras `transfers_enabled`), sincronizado vía `WalletSync`; un jugador con `chips === 0` no puede igualar sin crédito confirmado.
+- **UI de mesa (`apps/web`):** `ActionControls` oculta controles en `JUEGO_VALIDACION` sin estado privado; `page.tsx` conserva `pasoJuegoChoice` en `GUERRA`/`CANTICOS` y evita limpiar prompts por estados retrasados; `csp.ts` permite el origen de Supabase local únicamente en desarrollo.
 
-E-017: la apuesta de cuatro cartas compara el aporte real y marca resto al agotar el saldo. Los pagos requieren recibo. El canto es explícito: el Chivo que pasa sin cantar conserva cartas y aporte cubierto, e igualar no concede el pique. Los cantos se comparan por mano, no por orden de respuesta.
+### Validación
+- Motor (`apps/game-server`): suite completa Vitest + **1.873/1.873** casos PostgreSQL local (`recovery_e2e.py`) + **17 archivos SQL** (`rehearse.py`) + pruebas H9 en `ShowdownCommand.test.ts` y `MesaRoom.test.ts`.
+- Web (`apps/web`): Jest completo, ESLint, `tsc --noEmit` y CI verde en GitHub Actions.
+- E2E multicliente real (`e2e/qa-etapa3-lote12..17.spec.ts`): **41/41** familias aprobadas (N=2 a N=7) con oráculos M/C/I y revisión de CodeRabbit CLI.
 
-E-012: la reposición comprueba el naipe y conserva la identidad del asiento y su pendiente. Una salida permitida devuelve sus cartas; un reloj duplicado o viejo ya no extrae otra carta ni inicia Guerra.
-
-Guerra, Cánticos y Guerra de Juego: los débitos requieren recibo antes de mover fichas y no se reutiliza una acción encolada al cambiar de fase. E-009/H2: el jugador de resto canta y muestra manualmente sin reloj y gana el principal cubierto. El lateral entre dos rivales se muestra o se vuelve a apostar; pasar devuelve lo no igualado sin botar. Intención privada y acuses de cada premio antes de publicar fichas.
-
-E-009: antes de liquidar, las bajas no borran aportes de retirados en las fases protegidas. Si el bruto del principal no concilia con los aportes y el pique integrado trazado, se bloquean premios, devoluciones y cierres ordinarios. No cambia la fórmula de los niveles ni el rake.
-
-E-004/E-009: el pique integrado aumenta solo el nivel principal y se aplica una sola comisión a ese bruto. Los laterales conservan sus elegibles. Un nivel sin elegibles o un pique residual en el showdown final bloquea la liquidación en lugar de pagar una parte o reasignar el remanente.
-
-E-009, comisión: el 5 % se cobra sobre lo ganado (bruto menos lo aportado por los ganadores del pozo), se redondea una vez por pozo y después se reparte; el residuo sigue el orden de asientos. Esto reduce la comisión en empates, laterales cubiertos por sus ganadores y el pique. Si el plan deja una cuota no positiva o excede el límite del ledger por usuario, no se mueve ninguna ficha de ese showdown y queda en revisión. No se reduce la tasa ni se cobra la comisión sola. Decisión del dueño del producto; cambia importes netos, no quién gana.
+---
 
 ## v4.2.0 (candidato, sin publicar) — Transferencias seguras desde la mesa
 

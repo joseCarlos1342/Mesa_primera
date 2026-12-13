@@ -244,6 +244,7 @@ export function handleLlevoJuego(room: MesaRoom, client: Client): void {
     llevaJuego: true,
     cards: player.cards
   });
+  r.startTurnTimer();
 }
 
 export function handlePasoJuegoResponse(room: MesaRoom, client: Client, message: PasoJuegoResponsePayload): void {
@@ -323,6 +324,7 @@ export function handlePasoJuegoResponse(room: MesaRoom, client: Client, message:
         llevaJuego: true,
         cards: player.cards
       });
+      r.startTurnTimer();
     }
   } else {
     // No lleva juego: fold y devolver cartas al mazo

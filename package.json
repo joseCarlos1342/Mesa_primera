@@ -22,6 +22,11 @@
     "test:coverage": "pnpm --filter web exec jest --coverage --ci --openHandlesTimeout=5000 && pnpm --filter game-server test:coverage",
     "test:handles:web": "pnpm --filter web exec jest --ci --runInBand --detectOpenHandles --no-cache",
     "test:e2e": "pnpm --filter web exec playwright test --config ../../playwright.config.ts",
+    "review:uncommitted": "coderabbit review --uncommitted",
+    "review:branch": "coderabbit review --base main --deep",
+    "review:gate": "coderabbit review --uncommitted --gate major",
+    "review:findings": "coderabbit review findings",
+    "review:validate": "coderabbit config validate --agent",
     "prepare": "husky"
   }
 }

@@ -4398,6 +4398,41 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(room.state.phase).not.toBe('PIQUE_REVEAL');
     });
 
+    it('GUERRA — Llevo Juego → PIQUE_REVEAL arma reloj de respaldo y auto-cierra al expirar (H9)', async () => {
+      const { room, internalRoom, clients, players } = await setupGuerraPassScenario();
+      const originalPiquePot = room.state.piquePot;
+      const originalChips = players[0].chips;
+
+      clients[0].send('action', { action: 'paso' });
+      await new Promise(r => setTimeout(r, 200));
+
+      clients[0].send('paso-juego-response', { llevaJuego: true });
+      await new Promise(r => setTimeout(r, 200));
+
+      expect(room.state.phase).toBe('PIQUE_REVEAL');
+      const scheduledTimer = (internalRoom as unknown as { turnTimer?: { tick: (ms: number) => void } }).turnTimer;
+      expect(scheduledTimer).toBeDefined();
+
+      // Avanzar el temporizador programado de la sala hasta su vencimiento (120 s) sin pulsar Continuar.
+      scheduledTimer!.tick(120_000);
+      await new Promise(r => setTimeout(r, 200));
+
+      expect(players[0].isFolded).toBe(true);
+      expect(players[0].cards).toBe('');
+      const expectedRake = Math.ceil(originalPiquePot * 0.05 / 100) * 100;
+      const expectedChipsAfterAward = originalChips + originalPiquePot - expectedRake;
+      expect(players[0].chips).toBe(expectedChipsAfterAward);
+      expect(room.state.piquePot).toBe(0);
+      expect(room.state.phase).not.toBe('PIQUE_REVEAL');
+
+      // Un cierre duplicado tras el vencimiento no debe modificar fichas ni volver a devolver cartas al mazo.
+      const deckLenAfterAutoDismiss = internalRoom.deck.length;
+      clients[1].send('dismiss-reveal');
+      await new Promise(r => setTimeout(r, 150));
+      expect(players[0].chips).toBe(expectedChipsAfterAward);
+      expect(internalRoom.deck.length).toBe(deckLenAfterAutoDismiss);
+    });
+
     it('APUESTA_4_CARTAS — non-pendiente paso with juego also triggers immediate resolution', async () => {
       const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
         tableId: `test-a4c-nonpendiente-${Date.now()}`,

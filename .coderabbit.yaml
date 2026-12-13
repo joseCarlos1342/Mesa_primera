@@ -12,10 +12,13 @@ reviews:
   sequence_diagrams: true
   collapse_walkthrough: true
 
-  # Los snapshots y la cobertura son artefactos generados.
+  # Excluye artefactos generados, lockfiles y changelogs que añaden ruido.
   path_filters:
     - "!**/*.snap"
     - "!**/coverage/**"
+    - "!pnpm-lock.yaml"
+    - "!skills-lock.json"
+    - "!CHANGELOG.md"
 
   path_instructions:
     - path: "supabase/**"
@@ -51,6 +54,21 @@ reviews:
         - La interfaz de admin no debe mostrar estado activo de juego.
         - Sin any injustificado, sin secretos en cliente, sin console.log.
         - Cuida accesibilidad básica y estados de carga/error en formularios.
+    - path: ".github/workflows/**"
+      instructions: |
+        CI/CD en GitHub Actions. Revisa permisos mínimos (permissions), uso
+        seguro de secretos, inyección en expresiones ${{ ... }} y evitar
+        operaciones destructivas sobre producción.
+    - path: "infra/**"
+      instructions: |
+        Infraestructura y despliegue. Revisa exposición innecesaria de puertos,
+        secretos hardcodeados, usuarios no-root en contenedores y comandos
+        destructivos sin confirmación.
+    - path: "e2e/**"
+      instructions: |
+        Tests E2E multicliente en Playwright. Señala flakiness, esperas fijas
+        (waitForTimeout) innecesarias, fugas de contexto/sesión entre tests y
+        aserciones débiles ante condiciones de carrera entre jugadores.
     - path: "**/*.{test,spec}.{ts,tsx}"
       instructions: |
         Prioriza que los tests cubran dinero, reconexión y RLS con casos borde
@@ -75,8 +93,21 @@ reviews:
       enabled: false
 
   pre_merge_checks:
+    docstrings:
+      mode: "off"
     title:
       mode: warning
       requirements: "En español y en formato Conventional Commits: <tipo>(<alcance>): <descripción>."
     description:
       mode: warning
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - ".github/instructions/*.instructions.md"
+      - "apps/web/src/design/DESIGN-*.md"
+
+code_generation:
+  docstrings:
+    language: es

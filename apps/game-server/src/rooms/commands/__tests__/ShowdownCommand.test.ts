@@ -48,6 +48,7 @@ function room(overrides: Record<string, any> = {}) {
     seatOrder: ['p1', 'p2'],
     currentGameId: 'game-1',
     clearTurnTimer: vi.fn(),
+    startTurnTimer: vi.fn(),
     getRngState: vi.fn(() => 'rng-state'),
     recordEvent: vi.fn(),
     broadcast: vi.fn(),
@@ -124,7 +125,7 @@ describe('ShowdownCommand branch behavior', () => {
     expect(r.cleanupRound).not.toHaveBeenCalled();
   });
 
-  it('llevo-juego in DESCARTE reveals cards and moves to PIQUE_REVEAL', () => {
+  it('llevo-juego in DESCARTE reveals cards, moves to PIQUE_REVEAL and arms backup turn timer (H9)', () => {
     const r = room();
     r.state.players.get('p1').passedWithJuego = true;
 
@@ -135,11 +136,33 @@ describe('ShowdownCommand branch behavior', () => {
     expect(r.pendingLlevoJuegoPlayerId).toBe('p1');
     expect(r.phaseBeforePiqueReveal).toBe('DESCARTE');
     expect(r.state.phase).toBe('PIQUE_REVEAL');
+    expect(r.startTurnTimer).toHaveBeenCalledTimes(1);
     expect(r.broadcast).toHaveBeenCalledWith('pique-fold-reveal', {
       playerId: 'p1',
       llevaJuego: true,
       cards: '1O,2O,3O,4O',
     });
+  });
+
+  it('paso-juego-response in GUERRA/CANTICOS with juego enters PIQUE_REVEAL and arms backup turn timer (H9)', () => {
+    for (const phase of ['GUERRA', 'CANTICOS'] as const) {
+      const r = room({ state: { ...room().state, phase, turnPlayerId: 'p1' } });
+      r.state.players.get('p1').cards = '1-O,2-O,3-O,4-O';
+      r.pendingPasoJuegoPlayerId = 'p1';
+      r.pendingPasoJuegoPhase = phase;
+
+      handlePasoJuegoResponse(r as any, client('p1'), { llevaJuego: true });
+
+      expect(r.state.phase).toBe('PIQUE_REVEAL');
+      expect(r.pendingLlevoJuegoPlayerId).toBe('p1');
+      expect(r.phaseBeforePiqueReveal).toBe(phase);
+      expect(r.startTurnTimer).toHaveBeenCalledTimes(1);
+      expect(r.broadcast).toHaveBeenCalledWith('pique-fold-reveal', {
+        playerId: 'p1',
+        llevaJuego: true,
+        cards: '1-O,2-O,3-O,4-O',
+      });
+    }
   });
 
   it('paso-juego-response folds and advances betting when server detects no juego', () => {
