@@ -1,0 +1,82 @@
+# Configuración de CodeRabbit para Mesa Primera (V2).
+# Esquema: https://docs.coderabbit.ai/reference/configuration
+language: es
+tone_instructions: >-
+  Responde en español, directo y conciso. Prioriza bugs reales y riesgos de
+  dinero, seguridad o reconexión; el estilo va después. Cita archivo y línea.
+early_access: false
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  sequence_diagrams: true
+  collapse_walkthrough: true
+
+  # Los snapshots y la cobertura son artefactos generados.
+  path_filters:
+    - "!**/*.snap"
+    - "!**/coverage/**"
+
+  path_instructions:
+    - path: "supabase/**"
+      instructions: |
+        Este proyecto maneja dinero real y estado de juego. Revisa con dureza:
+        - Admin Blindness: ninguna política RLS, vista, RPC o grant puede dejar
+          que el admin (o un espectador) lea estado activo de juego: cartas,
+          manos en curso, mazos. Tabla nueva: RLS activada y deny-by-default.
+        - public.ledger es de solo inserción: nunca UPDATE ni DELETE; un error
+          se corrige con un asiento inverso.
+        - El dinero solo se mueve por las RPC financieras (process_ledger_entry,
+          award_pot, ...), atómicas e idempotentes por referencia de operación.
+          wallets.balance_cents solo se actualiza en la misma transacción.
+        - Fail-closed: si la transacción no confirma, las fichas no cambian.
+        - En SECURITY DEFINER: fija search_path, valida auth.uid()/rol y no
+          confíes en parámetros del cliente. Rechaza SQL dinámico sin necesidad.
+        - Señala migraciones destructivas o no reversibles.
+    - path: "apps/game-server/**"
+      instructions: |
+        Motor de juego en Colyseus (TypeScript). Revisa:
+        - Reconexión: 60 s de gracia con allowReconnection, recuperación por
+          userId, sin jugadores fantasma y efectos secundarios exactamente una vez.
+        - Los espectadores no reciben cartas ni estado oculto.
+        - Sin console.log de depuración (usa el logger), sin any injustificado.
+        - Cambios de estado solo dentro de los comandos; evita mutaciones fuera
+          de orden y condiciones de carrera entre jugadores.
+    - path: "apps/web/**"
+      instructions: |
+        Next.js App Router + TypeScript. Revisa:
+        - Dual-UI: apps/web/src/app/(player) y (admin) no se importan entre sí.
+          Cada interfaz usa sus tokens (player-theme.css / admin-theme.css); no
+          mezcles paletas.
+        - La interfaz de admin no debe mostrar estado activo de juego.
+        - Sin any injustificado, sin secretos en cliente, sin console.log.
+        - Cuida accesibilidad básica y estados de carga/error en formularios.
+    - path: "**/*.{test,spec}.{ts,tsx}"
+      instructions: |
+        Prioriza que los tests cubran dinero, reconexión y RLS con casos borde
+        (reintentos, doble envío, carrera entre jugadores), no solo el camino feliz.
+
+  auto_review:
+    enabled: true
+    drafts: false
+    ignore_title_keywords:
+      - "WIP"
+
+  tools:
+    eslint:
+      enabled: true
+    actionlint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    trufflehog:
+      enabled: true
+    languagetool:
+      enabled: false
+
+  pre_merge_checks:
+    title:
+      mode: warning
+      requirements: "En español y en formato Conventional Commits: <tipo>(<alcance>): <descripción>."
+    description:
+      mode: warning
