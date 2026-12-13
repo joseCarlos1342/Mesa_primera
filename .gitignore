@@ -167,3 +167,6 @@ supabase/tests/20261111030001_direct_ledger_v1_races_standalone.test.sql
 supabase/tests/20261111030003_direct_unique_race_standalone.test.sql
 supabase/tests/20261112000000_financial_review_legacy_blockers_red_standalone.test.sql
 supabase/tests/20261117010001_ledger_authorization_races_standalone.test.sql
+.env*
+__pycache__/
+*.pyc
