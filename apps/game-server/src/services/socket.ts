@@ -1,6 +1,5 @@
 import { Server as SocketIOServer, Namespace } from "socket.io";
 import { createServer } from "http";
-import { enqueuePushNotification } from "./push-notifications";
 import { SupabaseService, type SocketIdentity } from "./SupabaseService";
 
 let notifNamespace: Namespace | null = null;
@@ -27,24 +26,6 @@ export function emitBroadcastToClients(payload: {
     console.log(`[Socket.IO] Broadcast emitted to /notifications:`, payload.broadcastId);
 }
 
-/** Enqueue push notifications for a list of user IDs */
-export async function enqueueBroadcastPush(
-    userIds: string[],
-    payload: { title: string; body: string; broadcastId: string }
-) {
-    let queued = 0;
-    for (const uid of userIds) {
-        try {
-            await enqueuePushNotification(uid, payload);
-            queued++;
-        } catch (e) {
-            console.error(`[Socket.IO] Failed to enqueue push for ${uid}:`, e);
-        }
-    }
-    console.log(`[Socket.IO] Queued push for ${queued}/${userIds.length} users`);
-    return queued;
-}
-
 export function initializeSocketIOServer() {
     const httpServer = createServer();
     const io = new SocketIOServer(httpServer, {
@@ -64,7 +45,7 @@ export function initializeSocketIOServer() {
                 ? (auth as { accessToken?: unknown }).accessToken
                 : undefined;
             const identity = await SupabaseService.getSocketIdentity(accessToken);
-            if (!identity) {
+            if (!identity || (identity.role === 'admin' && identity.aal !== 'aal2')) {
                 next(new Error("unauthorized"));
                 return;
             }
@@ -79,7 +60,7 @@ export function initializeSocketIOServer() {
         const identity = socket.data.identity as SocketIdentity;
         console.log(`[Socket.IO] New connection in /support: ${socket.id}`);
 
-        if (identity.role === 'admin') socket.join('support:admins');
+        if (identity.role === 'admin' && identity.aal === 'aal2') socket.join('support:admins');
 
         // Player/Admin joins their ticket room for scoped broadcasts
         socket.on("support:join", async (ticketId: string) => {
@@ -181,7 +162,7 @@ export function initializeSocketIOServer() {
                 ? (auth as { accessToken?: unknown }).accessToken
                 : undefined;
             const identity = await SupabaseService.getSocketIdentity(accessToken);
-            if (!identity) {
+            if (!identity || (identity.role === 'admin' && identity.aal !== 'aal2')) {
                 next(new Error("unauthorized"));
                 return;
             }

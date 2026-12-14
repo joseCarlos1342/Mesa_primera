@@ -3,10 +3,25 @@ import { describe, expect, it, vi } from "vitest";
 import { installCrashProcessHandlers } from "../CrashProcessHandlers";
 
 describe("installCrashProcessHandlers", () => {
-  it('no inicia servicios secundarios si shutdown ocurre durante recovery', async () => {
+  it.each([
+    { scenario: 'no inicia servicios secundarios si shutdown ocurre durante recovery', early: true },
+    { scenario: 'inicia y detiene el dispatcher OneSignal sin cargar VAPID', early: false },
+  ])('$scenario', async ({ early }) => {
     let finishRecovery!: () => void;
     const recovery = new Promise<void>(resolve => { finishRecovery = resolve; });
     const starts = vi.fn();
+    const stopDispatcher = vi.fn();
+    const startDispatcher = vi.fn(() => stopDispatcher);
+    const loadWebPush = vi.fn(() => ({ default: { setVapidDetails: vi.fn() } }));
+    vi.doMock('web-push', loadWebPush);
+    const queues: string[] = [];
+    class BullResource {
+      constructor(name: string) { queues.push(name); }
+      on = vi.fn();
+      close = vi.fn();
+    }
+    vi.doMock('bullmq', () => ({ Queue: BullResource, Worker: BullResource }));
+    vi.doMock('../SupabaseService', () => ({ SupabaseService: {} }));
     const listeners = new Map<string, () => void>();
     const on = vi.spyOn(process, 'on').mockImplementation(((event: string, listener: () => void) => { listeners.set(event, listener); return process; }) as typeof process.on);
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
@@ -14,22 +29,34 @@ describe("installCrashProcessHandlers", () => {
     vi.doMock('../../app.config', () => ({ default: {} }));
     vi.doMock('../../cron/integrityCheck', () => ({ startIntegrityCron: starts }));
     vi.doMock('../../cron/antiCollusion', () => ({ startAntiCollusionCron: starts }));
-    vi.doMock('../socket', () => ({ initializeSocketIOServer: starts }));
+    vi.doMock('../socket', async (importOriginal) => ({
+      ...await importOriginal<typeof import('../socket')>(),
+      initializeSocketIOServer: starts.mockReturnValue({}),
+    }));
     vi.doMock('../../runtime-state', () => ({ setDraining: vi.fn() }));
     const closed = { close: vi.fn().mockResolvedValue(undefined) };
     vi.doMock('../../workers', () => ({ ledgerQueue: closed, ledgerQueueEvents: closed, ledgerWorker: closed }));
     vi.doMock('../CrashRecoveryService', () => ({ CrashRecoveryService: class { start() { return recovery; } stop() {} } }));
     vi.doMock('../CrashProcessHandlers', () => ({ installCrashProcessHandlers: vi.fn() }));
-    vi.doMock('../notification-dispatcher', () => ({ startNotificationDispatcher: starts }));
-    vi.doMock('../../workers/push.worker', () => ({ pushWorker: closed }));
+    vi.doMock('../notification-dispatcher', () => ({ startNotificationDispatcher: startDispatcher }));
     vi.doMock('../ReplayFileService', () => ({ ReplayFileService: { stopCleanupJob: vi.fn() } }));
     try {
       await import('../../index');
       await vi.waitFor(() => expect(listeners.has('SIGTERM')).toBe(true));
+      if (!early) {
+        finishRecovery();
+        await vi.waitFor(() => expect(startDispatcher).toHaveBeenCalledTimes(1));
+      }
       listeners.get('SIGTERM')!();
-      finishRecovery();
+      if (early) finishRecovery();
       await vi.waitFor(() => expect(exit).toHaveBeenCalled());
-      expect(starts).not.toHaveBeenCalled();
+      if (early) {
+        expect(starts).not.toHaveBeenCalled();
+        expect(startDispatcher).not.toHaveBeenCalled();
+      }
+      expect(stopDispatcher).toHaveBeenCalledTimes(early ? 0 : 1);
+      expect(loadWebPush).not.toHaveBeenCalled();
+      expect(queues).not.toContain('push-notifications');
     } finally {
       on.mockRestore(); exit.mockRestore(); vi.doUnmock('@colyseus/tools'); vi.resetModules();
     }

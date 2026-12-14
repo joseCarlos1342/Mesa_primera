@@ -1,20 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
-  enqueuePushNotification,
   getSocketIdentity,
   canAccessSupportTicket,
   getSupportMessageEvent,
   getSupportTicketEventState,
 } = vi.hoisted(() => ({
-  enqueuePushNotification: vi.fn(),
   getSocketIdentity: vi.fn(),
   canAccessSupportTicket: vi.fn(),
   getSupportMessageEvent: vi.fn(),
   getSupportTicketEventState: vi.fn(),
 }));
 
-vi.mock('../push-notifications', () => ({ enqueuePushNotification }));
 vi.mock('../SupabaseService', () => ({
   SupabaseService: {
     getSocketIdentity,
@@ -47,25 +44,6 @@ describe('socket service', () => {
     });
 
     expect(warnSpy).toHaveBeenCalledWith('[Socket.IO] /notifications namespace not initialized');
-  });
-
-  it('queues push notifications and continues after individual failures', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    enqueuePushNotification
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error('queue down'))
-      .mockResolvedValueOnce(undefined);
-    const { enqueueBroadcastPush } = await import('../socket');
-
-    await expect(enqueueBroadcastPush(['u1', 'u2', 'u3'], {
-      title: 'Mesa',
-      body: 'Mensaje',
-      broadcastId: 'broadcast-1',
-    })).resolves.toBe(2);
-
-    expect(enqueuePushNotification).toHaveBeenCalledTimes(3);
-    expect(errorSpy).toHaveBeenCalledWith('[Socket.IO] Failed to enqueue push for u2:', expect.any(Error));
   });
 
   it('initializes support and notifications namespaces without opening a real port', async () => {
@@ -151,7 +129,7 @@ describe('socket service', () => {
     const { initializeSocketIOServer } = await import('../socket');
     initializeSocketIOServer();
 
-    getSocketIdentity.mockResolvedValue({ userId: 'user-1', role: 'admin' });
+    getSocketIdentity.mockResolvedValue({ userId: 'user-1', role: 'admin', aal: 'aal2' });
     canAccessSupportTicket.mockResolvedValue(true);
     const ticketId = '11111111-1111-4111-8111-111111111111';
     const attendedTicketId = '22222222-2222-4222-8222-222222222222';
@@ -184,7 +162,7 @@ describe('socket service', () => {
       to: vi.fn(() => ({ emit: vi.fn() })),
       broadcast: { emit: vi.fn() },
     };
-    supportSocket.data.identity = { userId: 'user-1', role: 'admin' };
+    supportSocket.data.identity = { userId: 'user-1', role: 'admin', aal: 'aal2' };
     namespaces['/support'].handlers.connection(supportSocket);
 
     await supportHandlers['support:join'](ticketId);
@@ -240,5 +218,47 @@ describe('socket service', () => {
     await namespace.use.mock.calls[0][0]({ handshake: { auth: {} }, data: {} }, next);
 
     expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'unauthorized' }));
+  });
+
+  it('rechaza conexiones admin de support sin MFA (AAL2) y acepta jugadores AAL1', async () => {
+    const listen = vi.fn();
+    vi.doMock('http', () => ({ createServer: vi.fn(() => ({ listen })) }));
+
+    const namespaces: Record<string, any> = {};
+    vi.doMock('socket.io', () => ({
+      Server: vi.fn(function Server() {
+        return {
+          of: vi.fn((name: string) => {
+            const ns = { use: vi.fn(), on: vi.fn(), emit: vi.fn() };
+            namespaces[name] = ns;
+            return ns;
+          }),
+        };
+      }),
+    }));
+
+    const { initializeSocketIOServer } = await import('../socket');
+    initializeSocketIOServer();
+
+    const supportAuth = namespaces['/support'].use.mock.calls[0][0];
+    const notifAuth = namespaces['/notifications'].use.mock.calls[0][0];
+
+    for (const authMiddleware of [supportAuth, notifAuth]) {
+      for (const identity of [
+        { userId: 'admin-1', role: 'admin', aal: 'aal1' },
+        { userId: 'admin-1', role: 'admin', aal: null },
+        { userId: 'admin-1', role: 'admin' },
+      ]) {
+        getSocketIdentity.mockResolvedValueOnce(identity);
+        const next = vi.fn();
+        await authMiddleware({ handshake: { auth: { accessToken: 'tok' } }, data: {} }, next);
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'unauthorized' }));
+      }
+
+      getSocketIdentity.mockResolvedValueOnce({ userId: 'player-1', role: 'player', aal: 'aal1' });
+      const playerNext = vi.fn();
+      await authMiddleware({ handshake: { auth: { accessToken: 'tok-p' } }, data: {} }, playerNext);
+      expect(playerNext).toHaveBeenCalledWith();
+    }
   });
 });

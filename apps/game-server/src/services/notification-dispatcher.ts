@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { OneSignalDeliveryError, sendOneSignalPush } from './onesignal';
+import { OneSignalDeliveryError, sendOneSignalPush, isOneSignalConfigured } from './onesignal';
+import { AlertService } from './AlertService';
 
 type OutboxRow = {
   id: string;
@@ -16,12 +17,26 @@ type DispatcherClient = SupabaseClient;
 
 const MAX_ATTEMPTS = 5;
 const POLL_INTERVAL_MS = 5_000;
+const MONITOR_INTERVAL_MS = 60_000;
+const ALERT_COOLDOWN_MS = 300_000;
+const issues = {
+  configuration: 'OneSignal sin configuración válida. Reservas suspendidas.',
+  database: 'No se pudo consultar la cola de notificaciones.',
+  monitor: 'No se pudo comprobar la salud de las notificaciones.',
+  timeout: 'El dispatcher lleva más de tres minutos en el mismo lote.',
+  stalled: 'Cola atrasada sin aceptaciones en los últimos cinco minutos.',
+  failed: 'Tres o más envíos fallidos sin aceptaciones en cinco minutos.',
+};
 
 function createDispatcherClient(): DispatcherClient | null {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
-  return createClient(url, key);
+  try {
+    return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
+  } catch {
+    return null;
+  }
 }
 
 function retryDelay(attempts: number): string {
@@ -50,7 +65,7 @@ export async function dispatchPendingNotifications(
   client: DispatcherClient | null = createDispatcherClient(),
   limit = 50,
 ): Promise<number> {
-  if (!client) return 0;
+  if (!client || !isOneSignalConfigured()) return 0;
 
   const { data: rows, error } = await client.rpc('claim_notification_outbox', { p_limit: limit });
   if (error) throw error;
@@ -108,22 +123,64 @@ export async function dispatchPendingNotifications(
   return processed;
 }
 
-export function startNotificationDispatcher(): () => void {
-  let running = false;
+export function startNotificationDispatcher(client = createDispatcherClient()): () => void {
+  const reported = new Map<keyof typeof issues, number>();
+  const report = (code: keyof typeof issues) => {
+    const now = Date.now();
+    if (now - (reported.get(code) ?? -Infinity) < ALERT_COOLDOWN_MS) return;
+    reported.set(code, now);
+    void AlertService.emitAsync({
+      severity: 'critical',
+      category: 'notifications',
+      title: issues[code],
+      dedupe_key: `notifications:${code}:${Math.floor(now / ALERT_COOLDOWN_MS)}`,
+    }).catch(() => console.error('[NotificationDispatcher] No se pudo registrar la alerta.'));
+  };
+
+  let started: number | undefined;
   const tick = async () => {
-    if (running) return;
-    running = true;
+    if (!client) return report('database');
+    if (!isOneSignalConfigured()) return report('configuration');
+    if (started !== undefined) {
+      if (Date.now() - started >= 180_000) report('timeout');
+      return;
+    }
+    started = Date.now();
     try {
-      await dispatchPendingNotifications();
-    } catch (error) {
-      console.error('[NotificationDispatcher] poll failed:', error);
+      // OneSignal tiene 10 s de timeout por aviso; no reservar 50 en serie por 5 min.
+      await dispatchPendingNotifications(client, 10);
+    } catch {
+      report('database');
     } finally {
-      running = false;
+      started = undefined;
     }
   };
 
+  let checking = false;
+  const monitor = async () => {
+    if (!client || checking) return;
+    checking = true;
+    try {
+      const { data, error } = await client.rpc('monitor_notification_delivery')
+        .abortSignal(AbortSignal.timeout(10_000));
+      if (error || !data || typeof data.critical !== 'boolean') return report('monitor');
+      if (data.critical) AlertService.signalCritical('critical');
+      if (data.delivery === 'failed' || data.delivery === 'stalled') report(data.delivery);
+      else if (data.delivery !== 'ok') report('monitor');
+    } catch {
+      report('monitor');
+    } finally {
+      checking = false;
+    }
+  };
   const timer = setInterval(() => void tick(), POLL_INTERVAL_MS);
+  const health = setInterval(() => void monitor(), MONITOR_INTERVAL_MS);
   timer.unref();
+  health.unref();
   void tick();
-  return () => clearInterval(timer);
+  void monitor();
+  return () => {
+    clearInterval(timer);
+    clearInterval(health);
+  };
 }

@@ -152,6 +152,7 @@ export interface ExpireRecoveryIncidentInput {
 export interface SocketIdentity {
   userId: string;
   role: 'admin' | 'player';
+  aal?: 'aal1' | 'aal2' | null;
 }
 
 export interface WalletSnapshot {
@@ -309,6 +310,22 @@ export class SupabaseService {
     return identity?.role === 'player' && identity.userId === userId;
   }
 
+  /** Extrae el nivel AAL solo tras validar el token con Supabase Auth. */
+  private static readVerifiedJwtAal(accessToken: string, expectedUserId: string): 'aal1' | 'aal2' | null {
+    const parts = accessToken.split('.');
+    if (parts.length !== 3) return null;
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+        aal?: unknown;
+        sub?: unknown;
+      };
+      if (payload.sub !== expectedUserId) return null;
+      return payload.aal === 'aal2' || payload.aal === 'aal1' ? payload.aal : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Valida la identidad y el rol para namespaces Socket.IO protegidos. */
   static async getSocketIdentity(accessToken: unknown): Promise<SocketIdentity | null> {
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY || typeof accessToken !== 'string' || !supabase) return null;
@@ -325,7 +342,8 @@ export class SupabaseService {
         .single();
       if (profileError || (profile?.role !== 'admin' && profile?.role !== 'player')) return null;
 
-      return { userId, role: profile.role };
+      const aal = SupabaseService.readVerifiedJwtAal(accessToken, userId);
+      return { userId, role: profile.role, aal };
     } catch (error) {
       console.error('[SupabaseService] Error validating Socket.IO identity:', error);
       return null;
@@ -333,7 +351,7 @@ export class SupabaseService {
   }
 
   static async canAccessSupportTicket(ticketId: string, identity: SocketIdentity): Promise<boolean> {
-    if (identity.role === 'admin') return true;
+    if (identity.role === 'admin') return identity.aal === 'aal2';
     if (!supabase) return false;
 
     const { data, error } = await supabase

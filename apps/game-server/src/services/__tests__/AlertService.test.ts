@@ -42,6 +42,33 @@ describe('AlertService', () => {
     consoleErrorSpy.mockRestore();
   });
 
+  it('señal externa optativa y acotada, sin contenido privado ni redirecciones', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    const payload = { severity: 'critical' as const, category: 'private-id', title: 'privado', message: 'privado' };
+    try {
+      vi.stubEnv('OPS_ALERT_WEBHOOK_URL', 'http://example.invalid/private');
+      AlertService.emit(payload);
+      expect(fetchMock).not.toHaveBeenCalled();
+      vi.stubEnv('OPS_ALERT_WEBHOOK_URL', 'https://example.invalid/hook');
+      AlertService.emit({ ...payload, severity: 'info' });
+      expect(fetchMock).not.toHaveBeenCalled();
+      AlertService.emit(payload);
+      await AlertService.emitAsync(payload);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith('https://example.invalid/hook', expect.objectContaining({
+        method: 'POST', redirect: 'error', signal: expect.any(AbortSignal),
+      }));
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ service: 'mesa', event: 'critical' });
+      fetchMock.mockRejectedValueOnce(new Error('url-privada'));
+      await AlertService.emitAsync({ ...payload, category: 'notifications' });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('url-privada');
+    } finally {
+      vi.stubEnv('OPS_ALERT_WEBHOOK_URL', '');
+      fetchMock.mockRestore();
+    }
+  });
+
   it('no aborta al importar si falla la inicialización del cliente de alertas', async () => {
     vi.resetModules();
     vi.mocked(createClient).mockImplementationOnce(() => { throw new Error('secreto-url-invalida'); });
