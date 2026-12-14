@@ -45,8 +45,17 @@ function clearSeatSession(roomId: string) {
 
 export default function GameRoomPage() {
   const router = useRouter()
+  const { id } = useParams()
+  function exitGate() {
+    try {
+      if (typeof id === 'string') clearSeatSession(id)
+    } catch {
+      // El propio bloqueo puede deberse a que sessionStorage no está disponible.
+    }
+    router.push('/lobby')
+  }
   return (
-    <RequirementsGate onExit={() => router.push('/lobby')}>
+    <RequirementsGate onExit={exitGate}>
       <GameRoomSession />
     </RequirementsGate>
   )

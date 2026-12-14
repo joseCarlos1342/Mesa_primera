@@ -217,6 +217,9 @@ describe('VoiceChat (solicitud de token)', () => {
     act(() => events.onError(new DOMException('permiso', 'NotAllowedError')))
     expect(screen.getByTestId('livekit-room')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(/micrófono/i)
+    await act(async () => { fireEvent.click(screen.getByTitle('Activar o desactivar micrófono')) })
+    expect(setMicrophoneEnabled).toHaveBeenCalledWith(true)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it.each(['onError', 'onDisconnected'])('permite recuperar voz tras %s del SDK sin exponer detalles', async event => {

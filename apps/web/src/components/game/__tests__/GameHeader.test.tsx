@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { BugReport } from '@/components/player/bug-report'
 import { GameHeader } from '../game-header'
 import { useFullscreen } from '@/hooks/useFullscreen'
 import { createSupportIssue } from '@/app/actions/support'
@@ -46,9 +47,24 @@ describe('GameHeader', () => {
     expect(open).toBeVisible()
   })
 
+  it.each(['Inicio', 'Lobby', 'Mesa'] as const)('incluye el origen %s en los 2000 caracteres admitidos', async origin => {
+    const submit = jest.mocked(createSupportIssue)
+    submit.mockResolvedValueOnce({ data: { ticket_id: 'ok', message_id: 'm' } })
+    render(<BugReport origin={origin} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Reportar bug' }))
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox')
+    const draft = 'a'.repeat(input.maxLength)
+    fireEvent.change(input, { target: { value: draft } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    await screen.findByRole('status')
+    expect(submit.mock.calls[0][0].message).toBe(`[Bug beta · ${origin}] ${draft}`)
+    expect(submit.mock.calls[0][0].message).toHaveLength(2000)
+  })
+
   it('bloquea envíos simultáneos y permite volver a la mesa mientras llega la respuesta', async () => {
     const submit = jest.mocked(createSupportIssue)
-    submit.mockResolvedValueOnce({ error: 'Error interno' })
+    let finish!: () => void
+    submit.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ error: 'Error interno' }) }))
     render(<GameHeader />)
     const open = screen.getByRole('button', { name: 'Reportar bug' })
     fireEvent.click(open)
@@ -60,6 +76,8 @@ describe('GameHeader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(open)
+    expect(screen.getByRole('button', { name: /Enviando/ })).toBeDisabled()
+    await act(async () => finish())
     expect(await screen.findByRole('alert')).not.toHaveTextContent('Error interno')
     expect(screen.getByRole('textbox')).toHaveValue('Se corta el audio')
     expect(submit).toHaveBeenCalledTimes(1)

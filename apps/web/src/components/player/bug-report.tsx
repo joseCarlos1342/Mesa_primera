@@ -8,6 +8,7 @@ import { playerButton, TextareaField } from './PlayerUI'
 type Origin = 'Inicio' | 'Lobby' | 'Mesa'
 
 export function BugReport({ origin }: { readonly origin: Origin }) {
+  const prefix = `[Bug beta · ${origin}] `
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -22,7 +23,7 @@ export function BugReport({ origin }: { readonly origin: Origin }) {
       // Solo compartimos el origen fijo y el texto voluntario; la cuota se aplica en SQL.
       const result = await createSupportIssue({
         category: 'beta_bug',
-        message: `[Bug beta · ${origin}] ${draft.trim()}`,
+        message: prefix + draft.trim(),
       })
       if (!result.data?.ticket_id) {
         setErrorMessage(
@@ -76,7 +77,7 @@ export function BugReport({ origin }: { readonly origin: Origin }) {
             <TextareaField
               label="¿Qué pasó?"
               hint="No incluyas cartas, contraseñas ni datos personales o bancarios."
-              maxLength={2000}
+              maxLength={2000 - prefix.length}
               value={draft}
               readOnly={sending}
               onChange={event => setDraft(event.target.value)}

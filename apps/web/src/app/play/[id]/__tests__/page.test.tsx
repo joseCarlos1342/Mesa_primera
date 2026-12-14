@@ -1125,6 +1125,7 @@ describe('GameRoomPage', () => {
       expect(mockReconnect).not.toHaveBeenCalled()
 
       fireEvent.click(screen.getByRole('button', { name: 'Volver a las mesas' }))
+      expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
       expect(push).toHaveBeenCalledWith('/lobby')
     } finally {
       mockGateBlocked = false

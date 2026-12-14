@@ -220,7 +220,10 @@ export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceCha
       </StartAudio>
 
       {micFailure === voice && <p role="alert">No pudimos activar el micrófono. Puedes seguir escuchando.</p>}
-      <CustomMicToggle forcedMuted={isAdminMuted} onUserMuteChange={setIsSelfMuted} />
+      <CustomMicToggle forcedMuted={isAdminMuted} onUserMuteChange={muted => {
+        setIsSelfMuted(muted);
+        if (!muted) setMicFailure(previous => previous === voice ? null : previous);
+      }} />
 
       {mounted && <PlayerAudioModal isOpen={isAudioModalOpen} onClose={() => setIsAudioModalOpen(false)} />}
     </LiveKitRoom>
@@ -270,6 +273,7 @@ function CustomMicToggle({
     setIsPending(true);
     try {
       await localParticipant.setMicrophoneEnabled(nextEnabled);
+      setMicNotice(null);
       onUserMuteChange(!nextEnabled);
     } catch (e: unknown) {
       console.error('Failed to toggle mic', e);
