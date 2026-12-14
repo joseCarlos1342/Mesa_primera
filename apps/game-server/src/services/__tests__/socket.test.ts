@@ -28,6 +28,7 @@ describe('socket service', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -86,6 +87,8 @@ describe('socket service', () => {
     expect(namespaces['/support'].use).toHaveBeenCalled();
     expect(listen).toHaveBeenCalledWith(2568, expect.any(Function));
 
+    const reader = { data: { identity: { role: 'player', exp: 4_000_000_000 } }, emit: vi.fn() };
+    namespaces['/notifications'].sockets = new Map([['reader', reader]]);
     emitBroadcastToClients({
       broadcastId: 'broadcast-1',
       type: 'info',
@@ -93,10 +96,11 @@ describe('socket service', () => {
       body: 'Cuerpo',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
-    expect(namespaces['/notifications'].emit).toHaveBeenCalledWith('notification', expect.objectContaining({ broadcastId: 'broadcast-1' }));
+    expect(reader.emit).toHaveBeenCalledWith('notification', expect.objectContaining({ broadcastId: 'broadcast-1' }));
   });
 
   it('wires support and notification socket event handlers', async () => {
+    vi.useFakeTimers({ now: 100_000 });
     const listen = vi.fn((_port: number | string, callback: () => void) => callback());
     vi.doMock('http', () => ({ createServer: vi.fn(() => ({ listen })) }));
 
@@ -129,7 +133,8 @@ describe('socket service', () => {
     const { initializeSocketIOServer } = await import('../socket');
     initializeSocketIOServer();
 
-    getSocketIdentity.mockResolvedValue({ userId: 'user-1', role: 'admin', aal: 'aal2' });
+    const identity = { userId: 'user-1', role: 'admin', aal: 'aal2', exp: 101 };
+    getSocketIdentity.mockResolvedValue(identity);
     canAccessSupportTicket.mockResolvedValue(true);
     const ticketId = '11111111-1111-4111-8111-111111111111';
     const attendedTicketId = '22222222-2222-4222-8222-222222222222';
@@ -153,7 +158,9 @@ describe('socket service', () => {
     const supportHandlers: Record<string, (...args: any[]) => void> = {};
     const supportSocket = {
       id: 'socket-1',
-      data: {},
+      data: { identity },
+      connected: true,
+      disconnect: vi.fn(),
       join: vi.fn(),
       leave: vi.fn(),
       on: vi.fn((event: string, handler: (...args: any[]) => void) => {
@@ -162,27 +169,48 @@ describe('socket service', () => {
       to: vi.fn(() => ({ emit: vi.fn() })),
       broadcast: { emit: vi.fn() },
     };
-    supportSocket.data.identity = { userId: 'user-1', role: 'admin', aal: 'aal2' };
+    const expiredReader = { data: { identity: { ...identity, exp: 100 } }, disconnect: vi.fn(), emit: vi.fn() };
+    const player = { data: { identity: { role: 'player', exp: 101 } }, disconnect: vi.fn(), emit: vi.fn() };
+    const admin = { data: { identity }, disconnect: vi.fn(), emit: vi.fn() };
+    namespaces['/support'].sockets = new Map<string, unknown>([['expired', expiredReader], ['player', player], ['admin', admin]]);
+    namespaces['/support'].adapter = { rooms: new Map([
+      ['support:admins', new Set(['expired', 'admin'])],
+      [`ticket:${ticketId}`, new Set(['player', 'admin'])],
+    ]) };
     namespaces['/support'].handlers.connection(supportSocket);
 
     await supportHandlers['support:join'](ticketId);
     await supportHandlers['support:leave'](ticketId);
+    // El jugador cambia de consulta mientras la anterior espera autorización.
+    let authorize!: (allowed: boolean) => void;
+    canAccessSupportTicket.mockReturnValueOnce(new Promise<boolean>(resolve => { authorize = resolve; }));
+    const oldJoin = supportHandlers['support:join'](finalizedTicketId);
+    supportHandlers['support:leave'](finalizedTicketId);
+    await supportHandlers['support:join'](ticketId);
+    authorize(true);
+    await oldJoin;
+    expect(supportSocket.join).not.toHaveBeenCalledWith(`ticket:${finalizedTicketId}`);
+    expect(supportSocket.join).toHaveBeenLastCalledWith(`ticket:${ticketId}`);
     await supportHandlers['support:ticket-created']({ ticketId, userId: 'forged-user', username: 'Ana', preview: 'Hola' });
     await supportHandlers['support:message-created']({ ticketId, messageId: 'm1', message: 'forged', from: 'player', userId: 'forged-user', timestamp: 'now' });
     await supportHandlers['support:ticket-attended']({ ticketId: attendedTicketId });
     await supportHandlers['support:ticket-finalized']({ ticketId: finalizedTicketId, closedByRole: 'player' });
     await supportHandlers['support:attachment-added']({ ticketId, fileName: 'proof.png', mimeType: 'image/png' });
-    supportHandlers.disconnect();
+    expect(expiredReader.disconnect).toHaveBeenCalled();
 
     expect(supportSocket.join).toHaveBeenCalledWith(`ticket:${ticketId}`);
     expect(supportSocket.leave).toHaveBeenCalledWith(`ticket:${ticketId}`);
     expect(namespaces['/support'].emit).not.toHaveBeenCalledWith('support:ticket-created', expect.anything());
-    expect(supportSocket.to).toHaveBeenCalledWith(`ticket:${ticketId}`);
+    expect(expiredReader.emit).not.toHaveBeenCalled();
+    expect(admin.emit.mock.calls.filter(([event]) => event === 'support:message-created')).toHaveLength(1);
+    expect(player.emit).toHaveBeenCalledWith('support:message-created', expect.objectContaining({ message: 'Hola' }));
 
     const notificationHandlers: Record<string, (...args: any[]) => void> = {};
     const notificationSocket = {
       id: 'socket-2',
-      data: { identity: { userId: 'user-1', role: 'admin' } },
+      data: { identity },
+      connected: true,
+      disconnect: vi.fn(),
       join: vi.fn(),
       on: vi.fn((event: string, handler: (...args: any[]) => void) => {
         notificationHandlers[event] = handler;
@@ -190,9 +218,19 @@ describe('socket service', () => {
     };
     namespaces['/notifications'].handlers.connection(notificationSocket);
     notificationHandlers.register('forged-user');
-    notificationHandlers.disconnect();
-
     expect(notificationSocket.join).toHaveBeenCalledWith('user-1');
+    const joining = supportHandlers['support:join'](attendedTicketId);
+    vi.advanceTimersByTime(999);
+    expect(supportSocket.disconnect).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    await joining;
+    expect(supportSocket.disconnect).toHaveBeenCalledTimes(1);
+    expect(notificationSocket.disconnect).toHaveBeenCalledTimes(1);
+    expect(supportSocket.join).not.toHaveBeenCalledWith(`ticket:${attendedTicketId}`);
+    notificationHandlers.register();
+    expect(notificationSocket.join).toHaveBeenCalledTimes(1);
+    supportHandlers.disconnect();
+    notificationHandlers.disconnect();
   });
 
   it('rechaza conexiones de support sin identidad Supabase valida', async () => {
@@ -245,9 +283,11 @@ describe('socket service', () => {
 
     for (const authMiddleware of [supportAuth, notifAuth]) {
       for (const identity of [
-        { userId: 'admin-1', role: 'admin', aal: 'aal1' },
-        { userId: 'admin-1', role: 'admin', aal: null },
-        { userId: 'admin-1', role: 'admin' },
+        { userId: 'admin-1', role: 'admin', aal: 'aal1', exp: 4_000_000_000 },
+        { userId: 'admin-1', role: 'admin', aal: 'aal2', exp: 1 },
+        { userId: 'player-1', role: 'player', aal: 'aal1' },
+        { userId: 'admin-1', role: 'admin', aal: null, exp: 4_000_000_000 },
+        { userId: 'admin-1', role: 'admin', exp: 4_000_000_000 },
       ]) {
         getSocketIdentity.mockResolvedValueOnce(identity);
         const next = vi.fn();
@@ -255,7 +295,7 @@ describe('socket service', () => {
         expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'unauthorized' }));
       }
 
-      getSocketIdentity.mockResolvedValueOnce({ userId: 'player-1', role: 'player', aal: 'aal1' });
+      getSocketIdentity.mockResolvedValueOnce({ userId: 'player-1', role: 'player', aal: 'aal1', exp: 4_000_000_000 });
       const playerNext = vi.fn();
       await authMiddleware({ handshake: { auth: { accessToken: 'tok-p' } }, data: {} }, playerNext);
       expect(playerNext).toHaveBeenCalledWith();

@@ -903,7 +903,14 @@ describe('SupabaseService.getSocketIdentity y AAL2 en soporte', () => {
     mockFrom.mockReset();
   });
 
-  it('extrae aal solo tras verificar el token y exigir sub coincidente', async () => {
+  it('no acepta claims de un JWT rechazado por Auth aunque declare AAL2 y exp futuro', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: { message: 'invalid' } });
+    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal2', exp: 4_000_000_000 })))
+      .resolves.toBeNull();
+    expect(mockFrom).not.toHaveBeenCalled();
+  });
+
+  it('extrae aal y exp solo tras verificar el token y exigir sub coincidente', async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: 'admin-1' } }, error: null });
     mockFrom.mockReturnValue({
       select: vi.fn().mockReturnThis(),
@@ -911,11 +918,15 @@ describe('SupabaseService.getSocketIdentity y AAL2 en soporte', () => {
       single: vi.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
     });
 
-    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal2' })))
-      .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: 'aal2' });
+    const exp = 2_000_000_000;
+    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal2', exp })))
+      .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: 'aal2', exp });
+    for (const invalid of [undefined, null, '2000000000', 123.5]) {
+      expect((await SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal2', exp: invalid })))?.exp).toBeUndefined();
+    }
     await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal1' })))
       .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: 'aal1' });
-    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'otro', aal: 'aal2' })))
+    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'otro', aal: 'aal2', exp })))
       .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: null });
     await expect(SupabaseService.getSocketIdentity('token-no-jwt'))
       .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: null });
