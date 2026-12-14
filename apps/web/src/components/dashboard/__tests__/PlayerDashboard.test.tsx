@@ -191,15 +191,16 @@ describe('PlayerDashboard', () => {
   })
 
   it('ignora una respuesta tardía después de desmontar', async () => {
-    let resolveRequest: (value: Awaited<ReturnType<typeof getWalletData>>) => void = () => {}
-    mockGetWalletData.mockImplementation(() => new Promise((resolve) => { resolveRequest = resolve }))
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    let resolveRequest!: (value: Awaited<ReturnType<typeof getWalletData>>) => void
+    mockGetWalletData.mockImplementationOnce(() => new Promise((resolve) => { resolveRequest = resolve }))
+    const readWallet = jest.fn(() => initialData.wallet)
+    const response = { ...initialData, get wallet() { return readWallet() } }
 
     const { unmount } = render(<PlayerDashboard />)
+    expect(mockGetWalletData).toHaveBeenCalledTimes(1)
     unmount()
-    await act(async () => { resolveRequest(initialData as never) })
+    await act(async () => { resolveRequest(response as never) })
 
-    expect(consoleError).not.toHaveBeenCalled()
-    consoleError.mockRestore()
+    expect(readWallet).not.toHaveBeenCalled()
   })
 })

@@ -24,6 +24,11 @@ function authChange(event: string, value: ReturnType<typeof session> | null) {
 const mockIo = io as jest.MockedFunction<typeof io>
 
 describe('useNotificationSocket', () => {
+  const originalUrl = process.env.NEXT_PUBLIC_SOCKET_URL
+  afterEach(() => {
+    if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_SOCKET_URL
+    else process.env.NEXT_PUBLIC_SOCKET_URL = originalUrl
+  })
   beforeEach(() => {
     jest.clearAllMocks()
     onAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe } } })
@@ -75,6 +80,7 @@ describe('useNotificationSocket', () => {
   })
 
   it('deriva URL local y reemplaza la conexión solo cuando cambia el token', () => {
+    delete process.env.NEXT_PUBLIC_SOCKET_URL
     Object.defineProperty(window, '__MESA_PRIMERA_RUNTIME_ENV__', {
       configurable: true,
       value: undefined,
