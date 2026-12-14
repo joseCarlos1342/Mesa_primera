@@ -13,8 +13,10 @@ import { formatAmount } from '@/utils/format'
 import type { LobbyTable } from '@/app/actions/admin-tables'
 import { AuthAlert } from '@/components/auth/AuthForm'
 import { ConfirmDialog } from '@/components/player/ConfirmDialog'
+import { BugReport } from '@/components/player/bug-report'
 import { PageHeader, Section, playerButton } from '@/components/player/PlayerUI'
 import { LobbyTableCard, ServerStatusBar, toTableView, type ServerStatus } from './LobbyParts'
+import { getBlockingBrowserRequirements } from '@/lib/browser-requirements'
 
 interface LobbyProps {
   lobbyTables?: { common: LobbyTable[]; custom: LobbyTable[] };
@@ -32,7 +34,6 @@ interface LobbyProfile {
   role?: string
   username?: string | null
   avatar_url?: string | null
-  balance: number
   balance_cents: number
 }
 
@@ -66,12 +67,15 @@ function matchmakingMessage(e: unknown, fallback: string): string {
 export function Lobby({ lobbyTables }: LobbyProps) {
   const [rooms, setRooms] = useState<RoomAvailable[]>([])
   const [status, setStatus] = useState<ServerStatus>('connecting')
+  const [roomsReceived, setRoomsReceived] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reconnecting, setReconnecting] = useState(false)
   const [creating, setCreating] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [isAdmin, setIsAdmin] = useState(false)
   const [userProfile, setUserProfile] = useState<LobbyProfile | null>(null)
+  const isAdmin = userProfile?.role === 'admin'
+  const [balanceFailed, setBalanceFailed] = useState(false)
+  const [balanceAttempt, setBalanceAttempt] = useState(0)
   const router = useRouter()
   const lobbyRoomRef = useRef<Room | null>(null)
   const creatingRef = useRef(false)
@@ -91,6 +95,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         lobbyRoomRef.current.leave()
       }
 
+      setRoomsReceived(false)
       const lobby = await client.joinOrCreate("lobby")
       lobbyRoomRef.current = lobby
       setStatus('online')
@@ -98,6 +103,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
 
       lobby.onMessage("rooms", (availableRooms) => {
         setRooms(availableRooms)
+        setRoomsReceived(true)
       })
 
       lobby.onMessage("+", ([roomId, room]) => {
@@ -132,42 +138,35 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   }, [])
 
   useEffect(() => {
+    if (reconnecting) return
+    let cancelled = false
     const syncUser = async () => {
       const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', user.id)
-          .single()
-
-        if (profile) {
-          setIsAdmin(profile.role === 'admin')
-
-          const { data: wallet } = await supabase
-            .from('wallets')
-            .select('balance_cents')
-            .eq('user_id', user.id)
-            .single()
-
-          setUserProfile({
-            ...profile,
-            balance: wallet ? wallet.balance_cents / 100 : 0,
-            balance_cents: wallet ? wallet.balance_cents : 0,
-          })
-          if (profile.username) {
-            localStorage.setItem('nickname', profile.username)
-          }
-          if (profile.avatar_url) {
-            localStorage.setItem('avatarUrl', profile.avatar_url)
-          } else if (user.user_metadata?.avatar_url) {
-            localStorage.setItem('avatarUrl', user.user_metadata.avatar_url)
-          }
-        }
+      const { data: { user }, error: authError } = await supabase.auth.getUser()
+      if (cancelled) return
+      if (authError || !user) throw new Error('Sesión no disponible')
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles').select('*').eq('id', user.id).single()
+      if (cancelled) return
+      if (profileError || !profile) throw new Error('Perfil no disponible')
+      const { data: wallet, error: walletError } = await supabase
+        .from('wallets').select('balance_cents').eq('user_id', user.id).single()
+      if (cancelled) return
+      if (walletError || !Number.isSafeInteger(wallet?.balance_cents) || wallet.balance_cents < 0) {
+        throw new Error('Saldo no disponible')
       }
+      setUserProfile({ ...profile, balance_cents: wallet.balance_cents })
+      if (profile.username) localStorage.setItem('nickname', profile.username)
+      const avatar = profile.avatar_url || user.user_metadata?.avatar_url
+      if (avatar) localStorage.setItem('avatarUrl', avatar)
     }
+    void syncUser().catch(() => {
+      if (!cancelled) setBalanceFailed(true)
+    })
+    return () => { cancelled = true }
+  }, [balanceAttempt, reconnecting])
 
+  useEffect(() => {
     // Reconexión automática: si hay un token activo en sessionStorage, vuelve a esa mesa.
     const checkActiveSessions = () => {
       const keys = Object.keys(sessionStorage);
@@ -182,10 +181,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       return false;
     }
 
-    if (!checkActiveSessions()) {
-      syncUser()
-      connectToLobby()
-    }
+    if (!reconnecting && !checkActiveSessions()) void connectToLobby()
 
     return () => {
       if (retryRef.current) clearTimeout(retryRef.current)
@@ -195,18 +191,27 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         room.leave()
       }
     }
-  }, [connectToLobby, router])
+  }, [connectToLobby, router, reconnecting])
 
   const requireBalance = (minEntryCents: number, tableName: string): boolean => {
-    const balance = userProfile?.balance_cents || 0
+    if (!userProfile) return false
+    const balance = userProfile.balance_cents
     if (balance >= minEntryCents) return true
     setError(`Necesitas al menos $${formatAmount(minEntryCents)} de saldo para entrar a ${tableName}. Carga saldo y vuelve a intentarlo.`)
     setShowDeposit(true)
     return false
   }
 
+  const requireBrowserSupport = (): boolean => {
+    const blocking = getBlockingBrowserRequirements()
+    if (blocking.length === 0) return true
+    setError(blocking[0].hint)
+    return false
+  }
+
   const enterNewRoom = async (key: string, roomOptions: Record<string, unknown>, failMessage: string) => {
-    if (creating || creatingRef.current) return
+    if (!userProfile || creating || creatingRef.current) return
+    if (!requireBrowserSupport()) return
     creatingRef.current = true
     setCreating(true)
     setBusyKey(key)
@@ -242,7 +247,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         nickname: nick,
         deviceId,
         avatarUrl,
-        chips: userProfile?.balance_cents || 0,
+        chips: userProfile.balance_cents,
         userId: identity.userId,
         accessToken: identity.accessToken,
       })
@@ -287,6 +292,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const playTable = async (room: LobbyRoomEntry) => {
     const view = toTableView(room as Parameters<typeof toTableView>[0])
     if (!requireBalance(view.minEntryCents, view.name)) return
+    if (!requireBrowserSupport()) return
 
     if (!view.isPlaceholder) {
       router.push(`/play/${room.roomId}`)
@@ -320,13 +326,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     }
   }
 
-  // Mesas comunes desde BD (con Mesa #1 / Mesa #2 como respaldo)
-  const commonTables: LobbyTable[] = (lobbyTables?.common && lobbyTables.common.length > 0)
-    ? lobbyTables.common
-    : [
-        { id: 'fallback-1', name: 'Mesa #1', game_type: 'primera_28', max_players: 7, table_category: 'common' as const, lobby_slot: 1, min_entry_cents: 5000000, min_pique_cents: 500000, disabled_chips: [], sort_order: 1 },
-        { id: 'fallback-2', name: 'Mesa #2', game_type: 'primera_28', max_players: 7, table_category: 'common' as const, lobby_slot: 2, min_entry_cents: 5000000, min_pique_cents: 500000, disabled_chips: [], sort_order: 2 },
-      ];
+  const commonTables = lobbyTables?.common ?? [];
 
   const customTables: LobbyTable[] = lobbyTables?.custom || [];
   const tableNameOf = (r: RoomAvailable) => (r.metadata as { tableName?: string } | undefined)?.tableName
@@ -377,7 +377,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
             <LobbyTableCard
               table={view}
               busy={busyKey === room.roomId}
-              disabled={creating || offline}
+              disabled={!userProfile || creating || offline}
               onPlay={() => { void playTable(room) }}
               onClose={isAdmin && !view.isPlaceholder ? () => setTableToClose({ roomId: room.roomId, name: view.name }) : undefined}
             />
@@ -415,6 +415,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     <>
       <PageHeader
         title="Mesas"
+        action={<BugReport origin="Lobby" />}
         lead="Elige una mesa libre para abrirla o entra a una donde ya hay jugadores."
       />
 
@@ -427,6 +428,15 @@ export function Lobby({ lobbyTables }: LobbyProps) {
           onRetry={() => { void connectToLobby() }}
         />
 
+        {!userProfile && (balanceFailed ? (
+          <AuthAlert>
+            <p>No pudimos consultar el saldo.</p>
+            <button type="button" className={`${playerButton.secondary} mt-4`} onClick={() => {
+              setBalanceFailed(false)
+              setBalanceAttempt(attempt => attempt + 1)
+            }}>Reintentar consulta de saldo</button>
+          </AuthAlert>
+        ) : <p role="status">Consultando saldo…</p>)}
         {userProfile && (
           <div className="flex flex-wrap items-center gap-4 lg:justify-end">
             <p className="text-lg text-[#d9d3bf]">
@@ -455,9 +465,22 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         </AuthAlert>
       )}
 
-      <Section id="lobby-principales" title="Mesas del club" className="mt-10">
-        {renderTables(fixedTablesToShow)}
-      </Section>
+      {!lobbyTables && (
+        <AuthAlert className="mt-6">
+          <p>No pudimos cargar la configuración de las mesas.</p>
+          <button type="button" className={`${playerButton.secondary} mt-4`} onClick={() => router.refresh()}>
+            Reintentar carga de mesas
+          </button>
+        </AuthAlert>
+      )}
+      {lobbyTables && !offline && roomsReceived && allTables.length === 0 && (
+        <p role="status" className="mt-6 text-lg text-text-premium">No hay mesas disponibles por ahora.</p>
+      )}
+      {fixedTablesToShow.length > 0 && (
+        <Section id="lobby-principales" title="Mesas del club" className="mt-10">
+          {renderTables(fixedTablesToShow)}
+        </Section>
+      )}
 
       {otherTables.length > 0 && (
         <Section id="lobby-otras" title="Otras mesas" className="mt-12">

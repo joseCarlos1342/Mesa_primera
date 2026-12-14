@@ -141,7 +141,7 @@ export async function POST(request: NextRequest) {
     const at = new AccessToken(apiKey, apiSecret, {
       identity: user.id,
       name: participantName,
-      // TTL set to 2 hours
+      // El token de entrada caduca a los cinco minutos.
       ttl: '5m',
     });
 

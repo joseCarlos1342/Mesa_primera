@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Film } from "lucide-react";
 import { getPlayerMesaReplays, type ReplayFilters } from "@/app/actions/replays";
+import { ReplayListError } from "@/components/replay/ReplayListError";
 import { EmptyState, ListRow, Money, PageHeader, RowList, playerButton } from "@/components/player/PlayerUI";
 import { REPLAY_PERIODS, ReplayPeriodFilter, periodLabel, replayQuery } from "@/components/replay/ReplayFilters";
 
@@ -18,20 +19,25 @@ const timeFormat = new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "
 
 export default async function PlayerReplaysPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const filters = replayFilters(await searchParams);
-  const mesas = await getPlayerMesaReplays(filters);
+  const result = await getPlayerMesaReplays(filters);
   const custom = Boolean(filters.from || filters.to);
+  const mesas = result.ok ? result.rows : [];
 
   return (
     <div className="max-w-4xl">
       <PageHeader
         back={{ href: "/lobby", label: "Mesas" }}
         title="Repeticiones"
-        lead={`${mesas.length} ${mesas.length === 1 ? "mesa jugada" : "mesas jugadas"}${custom ? " en las fechas elegidas" : ` · ${periodLabel(filters.period)}`}. Toca una mesa para ver sus partidas.`}
+        lead={result.ok
+          ? `${mesas.length} ${mesas.length === 1 ? "mesa jugada" : "mesas jugadas"}${custom ? " en las fechas elegidas" : ` · ${periodLabel(filters.period)}`}. Toca una mesa para ver sus partidas.`
+          : "No pudimos mostrar el resumen de tus mesas."}
       />
 
       <ReplayPeriodFilter filters={filters} />
 
-      {mesas.length === 0 ? (
+      {!result.ok ? (
+        <ReplayListError code={result.code} />
+      ) : mesas.length === 0 ? (
         <EmptyState
           icon={Film}
           title="No hay partidas en este periodo"

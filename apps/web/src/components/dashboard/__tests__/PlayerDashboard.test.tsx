@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PlayerDashboard } from '../PlayerDashboard'
 import { getWalletData } from '@/app/actions/wallet'
+
+jest.mock('@/app/actions/support', () => ({ createSupportIssue: jest.fn() }))
 
 jest.mock('@/app/actions/wallet', () => ({
   getWalletData: jest.fn(),
@@ -34,11 +36,31 @@ describe('PlayerDashboard', () => {
     jest.clearAllMocks()
   })
 
+  it('prioriza datos nuevos del servidor frente a una consulta pendiente', async () => {
+    let finish = () => {}
+    mockGetWalletData.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ error: 'consulta antigua' })
+    }))
+    const { rerender } = render(<PlayerDashboard />)
+    expect(screen.getByTestId('dashboard-loading')).toBeInTheDocument()
+    rerender(<PlayerDashboard initialData={initialData} />)
+    await act(async () => { finish() })
+    expect(screen.getByText('1.250')).toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-loading')).not.toBeInTheDocument()
+    rerender(<PlayerDashboard initialData={{ ...initialData, wallet: { balance_cents: 250000 } }} />)
+    expect(screen.getByText('2.500')).toBeInTheDocument()
+  })
+
   it('renderiza saldo, accesos rápidos y últimos movimientos con datos iniciales', () => {
     render(<PlayerDashboard initialData={initialData} />)
 
     expect(screen.getByText('Tu saldo')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reportar bug' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Inicio')
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
     expect(screen.getByText('1.250')).toBeInTheDocument()
+    // Datos iniciales válidos: no se repite la petición.
+    expect(mockGetWalletData).not.toHaveBeenCalled()
     expect(screen.getByRole('link', { name: /jugar ahora/i })).toHaveAttribute('href', '/lobby')
     expect(screen.getByRole('link', { name: /cargar saldo/i })).toHaveAttribute('href', '/wallet/deposit')
     expect(screen.getByRole('link', { name: /retirar/i })).toHaveAttribute('href', '/wallet/withdraw')
@@ -95,6 +117,9 @@ describe('PlayerDashboard', () => {
     render(<PlayerDashboard />)
 
     expect(screen.getByTestId('dashboard-loading')).toBeInTheDocument()
+    // Durante la carga no se muestra ningún importe (el antiguo "$ 0" ficticio).
+    expect(screen.queryByText('$')).not.toBeInTheDocument()
+    expect(screen.queryByText(/aún no tienes movimientos/i)).not.toBeInTheDocument()
 
     await waitFor(() => {
       expect(mockGetWalletData).toHaveBeenCalledTimes(1)
@@ -102,13 +127,79 @@ describe('PlayerDashboard', () => {
     })
   })
 
-  it('usa null si getWalletData devuelve error y muestra estado vacío', async () => {
+  it('trata el cero real con lista vacía como éxito', () => {
+    render(<PlayerDashboard initialData={{ wallet: { balance_cents: 0 }, transactions: [] }} />)
+
+    expect(screen.getByText('Tu saldo')).toBeInTheDocument()
+    expect(screen.getByText('0')).toBeInTheDocument()
+    expect(screen.getByText(/aún no tienes movimientos/i)).toBeInTheDocument()
+  })
+
+  it('muestra error y Reintentar si getWalletData devuelve error', async () => {
     mockGetWalletData.mockResolvedValue({ error: 'fallo' } as never)
     render(<PlayerDashboard />)
 
-    await waitFor(() => {
-      expect(mockGetWalletData).toHaveBeenCalledTimes(1)
-      expect(screen.getByText(/aún no tienes movimientos/i)).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no pudimos cargar/i)
+    expect(screen.getByRole('button', { name: /reintentar/i })).toBeInTheDocument()
+    expect(screen.queryByText('$')).not.toBeInTheDocument()
+    expect(screen.queryByText(/aún no tienes movimientos/i)).not.toBeInTheDocument()
+  })
+
+  it('muestra error y Reintentar si la consulta lanza una excepción', async () => {
+    mockGetWalletData.mockRejectedValue(new Error('sin red'))
+    render(<PlayerDashboard />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no pudimos cargar/i)
+    expect(screen.getByRole('button', { name: /reintentar/i })).toBeInTheDocument()
+    expect(screen.queryByText('$')).not.toBeInTheDocument()
+  })
+
+  it('no muestra importe si el saldo falta o no es un número válido', async () => {
+    mockGetWalletData.mockResolvedValue({ wallet: {}, transactions: [] } as never)
+    render(<PlayerDashboard initialData={{ wallet: { balance_cents: null }, transactions: [] }} />)
+
+    expect(screen.queryByText('$')).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no pudimos cargar/i)
+  })
+
+  it('reintenta manualmente y muestra los datos cuando la segunda respuesta es válida', async () => {
+    mockGetWalletData.mockRejectedValueOnce(new Error('sin red')).mockResolvedValueOnce(initialData as never)
+    render(<PlayerDashboard />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
+
+    expect(await screen.findByText('1.250')).toBeInTheDocument()
+    expect(mockGetWalletData).toHaveBeenCalledTimes(2)
+  })
+
+  it('no lanza dos peticiones al pulsar Reintentar dos veces', async () => {
+    mockGetWalletData.mockRejectedValueOnce(new Error('sin red'))
+    render(<PlayerDashboard />)
+
+    const retry = await screen.findByRole('button', { name: /reintentar/i })
+    let resolveRetry: (value: Awaited<ReturnType<typeof getWalletData>>) => void = () => {}
+    mockGetWalletData.mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve }))
+
+    await act(async () => {
+      fireEvent.click(retry)
+      fireEvent.click(retry)
     })
+
+    expect(mockGetWalletData).toHaveBeenCalledTimes(2)
+    await act(async () => { resolveRetry(initialData as never) })
+    expect(await screen.findByText('1.250')).toBeInTheDocument()
+  })
+
+  it('ignora una respuesta tardía después de desmontar', async () => {
+    let resolveRequest: (value: Awaited<ReturnType<typeof getWalletData>>) => void = () => {}
+    mockGetWalletData.mockImplementation(() => new Promise((resolve) => { resolveRequest = resolve }))
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+    const { unmount } = render(<PlayerDashboard />)
+    unmount()
+    await act(async () => { resolveRequest(initialData as never) })
+
+    expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 })

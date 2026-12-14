@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { VoiceChat, PlayerAudioModal } from '../VoiceChat'
 
 const setMicrophoneEnabled = jest.fn()
+const mockRenderedToken = jest.fn()
+const mockVoiceEvents = jest.fn()
 let microphoneEnabled = false
 let connectionState = 'connected'
 let microphonePermission: 'granted' | 'denied' | 'unavailable' = 'granted'
@@ -9,11 +11,15 @@ let participants: any[] = []
 let localParticipant: any = { identity: 'local-user', setMicrophoneEnabled }
 
 jest.mock('@livekit/components-react', () => ({
-  LiveKitRoom: ({ children, token, serverUrl, className }: any) => (
-    <section data-testid="livekit-room" data-token={token} data-server-url={serverUrl} className={className}>
-      {children}
-    </section>
-  ),
+  LiveKitRoom: ({ children, token, serverUrl, className, audio, onError, onDisconnected }: any) => {
+    mockRenderedToken(token)
+    mockVoiceEvents({ onError, onDisconnected })
+    return (
+      <section data-testid="livekit-room" data-token={token} data-server-url={serverUrl} data-audio={audio} className={className}>
+        {children}
+      </section>
+    )
+  },
   RoomAudioRenderer: () => <div data-testid="room-audio-renderer" />,
   StartAudio: ({ children, label }: any) => (
     <button type="button" aria-label={label}>{children}</button>
@@ -45,7 +51,7 @@ describe('VoiceChat', () => {
     participants = []
     localParticipant = { identity: 'local-user', setMicrophoneEnabled }
     global.fetch = jest.fn(async () =>
-      ({ json: async () => ({ token: 'voice-token', url: 'wss://voice.test' }) })
+      ({ ok: true, status: 200, json: async () => ({ token: 'voice-token', url: 'wss://voice.test' }) })
     ) as jest.Mock
   })
 
@@ -60,6 +66,7 @@ describe('VoiceChat', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ room: 'mesa-1' }),
+      signal: expect.any(AbortSignal),
     })
   })
 
@@ -172,6 +179,212 @@ describe('VoiceChat', () => {
   })
 })
 
+describe('VoiceChat (solicitud de token)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    microphoneEnabled = false
+    connectionState = 'connected'
+    microphonePermission = 'granted'
+    participants = []
+    localParticipant = { identity: 'local-user', setMicrophoneEnabled }
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  function okResponse(payload: unknown = { token: 'voice-token', url: 'wss://voice.test' }) {
+    return { ok: true, status: 200, json: async () => payload }
+  }
+
+  it.each([
+    [403, /no estás autorizado/i],
+    [429, /demasiados intentos/i],
+    [503, /servicio de voz no está disponible/i],
+  ] as const)('explica el error HTTP %i sin revelar la respuesta', async (status, message) => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status, json: async () => ({ error: 'interno' }) })
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    expect(alert).not.toHaveTextContent('interno')
+  })
+
+  it('no desconecta el audio entrante por permiso de micrófono denegado', async () => {
+    global.fetch = jest.fn().mockResolvedValue(okResponse())
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    await screen.findByTestId('livekit-room')
+    const events = mockVoiceEvents.mock.calls.at(-1)![0]
+    act(() => events.onError(new DOMException('permiso', 'NotAllowedError')))
+    expect(screen.getByTestId('livekit-room')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/micrófono/i)
+  })
+
+  it.each(['onError', 'onDisconnected'])('permite recuperar voz tras %s del SDK sin exponer detalles', async event => {
+    global.fetch = jest.fn().mockResolvedValue(okResponse())
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    await screen.findByTestId('livekit-room')
+    const events = mockVoiceEvents.mock.calls.at(-1)![0]
+    act(() => events[event](new Error('datos privados')))
+    expect(screen.getByRole('alert')).not.toHaveTextContent('datos privados')
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    await screen.findByTestId('livekit-room')
+    act(() => events.onDisconnected())
+    expect(screen.getByTestId('livekit-room')).toBeInTheDocument()
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('muestra un aviso accesible y Reintentar si el HTTP no es exitoso', async () => {
+    global.fetch = jest.fn(async () => ({ ok: false, status: 503, json: async () => ({ error: 'sin servicio' }) })) as jest.Mock
+
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo conectar la voz/i)
+    expect(screen.getByRole('button', { name: /reintentar/i })).toBeInTheDocument()
+    expect(screen.queryByTestId('livekit-room')).not.toBeInTheDocument()
+  })
+
+  it('trata un JSON inválido como fallo sin mostrar la respuesta', async () => {
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => { throw new Error('bad json') } })) as jest.Mock
+
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo conectar la voz/i)
+    expect(screen.queryByText(/bad json/i)).not.toBeInTheDocument()
+  })
+
+  it('trata una respuesta incompleta (sin url) como fallo', async () => {
+    global.fetch = jest.fn(async () => okResponse({ token: 'voice-token' })) as jest.Mock
+
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo conectar la voz/i)
+    expect(screen.queryByTestId('livekit-room')).not.toBeInTheDocument()
+  })
+
+  it('aborta la espera tras 10 segundos y permite reintentar', async () => {
+    jest.useFakeTimers()
+    const hangingFetch = jest.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    }))
+    global.fetch = hangingFetch as unknown as jest.Mock
+
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    expect(screen.getByRole('status')).toHaveTextContent('Conectando la voz…')
+
+    await act(async () => {
+      jest.advanceTimersByTime(10_000)
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo conectar la voz/i)
+    const signal = hangingFetch.mock.calls[0][1]?.signal as AbortSignal
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(signal.aborted).toBe(true)
+  })
+
+  it('no solicita publicar audio al reconectar tras un silencio administrativo', async () => {
+    global.fetch = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(okResponse())
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    const retry = await screen.findByRole('button', { name: /reintentar/i })
+    act(() => { window.dispatchEvent(new Event('admin-voice-muted')) })
+    fireEvent.click(retry)
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'false')
+    expect(setMicrophoneEnabled).not.toHaveBeenCalledWith(true)
+  })
+
+  it('conserva el micrófono silenciado por el jugador al reconectar y lo reactiva solo si el jugador lo vuelve a activar', async () => {
+    microphoneEnabled = true
+    setMicrophoneEnabled.mockResolvedValue(undefined)
+    global.fetch = jest.fn().mockResolvedValue(okResponse())
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'true')
+    const micButton = screen.getByTitle('Activar o desactivar micrófono')
+    await act(async () => {
+      fireEvent.click(micButton)
+    })
+    expect(setMicrophoneEnabled).toHaveBeenCalledWith(false)
+    microphoneEnabled = false
+
+    const events = mockVoiceEvents.mock.calls.at(-1)![0]
+    act(() => events.onDisconnected())
+    fireEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
+
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'false')
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Activar o desactivar micrófono'))
+    })
+    expect(setMicrophoneEnabled).toHaveBeenCalledWith(true)
+    microphoneEnabled = true
+
+    const eventsAfterUnmute = mockVoiceEvents.mock.calls.at(-1)![0]
+    act(() => eventsAfterUnmute.onDisconnected())
+    fireEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
+
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'true')
+  })
+
+  it('reintenta manualmente y conecta cuando la segunda respuesta es válida', async () => {
+    global.fetch = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce(okResponse()) as jest.Mock
+
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
+
+    const room = await screen.findByTestId('livekit-room')
+    expect(room).toHaveAttribute('data-token', 'voice-token')
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('no vuelve a renderizar el token de una sala ya conectada al cambiar de mesa', async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce(okResponse()).mockImplementationOnce(() => new Promise(() => {}))
+    const { rerender } = render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    await screen.findByTestId('livekit-room')
+    mockRenderedToken.mockClear()
+    rerender(<VoiceChat roomName="mesa-2" username="Jose" />)
+    expect(mockRenderedToken).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toHaveTextContent('Conectando la voz')
+  })
+
+  it('descarta la respuesta de la sala anterior al cambiar de sala', async () => {
+    let resolveOld: (value: unknown) => void = () => {}
+    global.fetch = jest
+      .fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+      .mockResolvedValueOnce(okResponse({ token: 'token-nueva', url: 'wss://nueva.test' })) as jest.Mock
+
+    const { rerender } = render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    rerender(<VoiceChat roomName="mesa-2" username="Jose" />)
+
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-token', 'token-nueva')
+
+    await act(async () => {
+      resolveOld(okResponse({ token: 'token-vieja', url: 'wss://vieja.test' }))
+    })
+
+    expect(screen.getByTestId('livekit-room')).toHaveAttribute('data-token', 'token-nueva')
+    expect(screen.getByTestId('livekit-room')).toHaveAttribute('data-server-url', 'wss://nueva.test')
+  })
+
+  it('cancela la solicitud pendiente al desmontar sin actualizar estado', async () => {
+    const pendingFetch = jest.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    }))
+    global.fetch = pendingFetch as unknown as jest.Mock
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+    const { unmount } = render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    unmount()
+
+    expect((pendingFetch.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true)
+    await act(async () => { await Promise.resolve() })
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+})
+
 describe('PlayerAudioModal', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -280,7 +493,7 @@ describe('VoiceChat (branches adicionales)', () => {
     participants = []
     localParticipant = { identity: 'local-user', setMicrophoneEnabled }
     global.fetch = jest.fn(async () =>
-      ({ json: async () => ({ token: 'voice-token', url: 'wss://voice.test' }) })
+      ({ ok: true, status: 200, json: async () => ({ token: 'voice-token', url: 'wss://voice.test' }) })
     ) as jest.Mock
   })
 
@@ -290,10 +503,11 @@ describe('VoiceChat (branches adicionales)', () => {
 
     render(<VoiceChat roomName="mesa-1" username="Jose" />)
 
-    await waitFor(() => {
-      expect(consoleError).toHaveBeenCalledWith('Failed to fetch LiveKit token', expect.any(Error))
-    })
-    expect(screen.getByRole('status')).toHaveTextContent('Conectando la voz…')
+    // Expectativa sustituida: antes esperaba una carga infinita con console.error;
+    // ahora el fallo de red se anuncia y ofrece reintento, sin registrar detalles.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo conectar la voz/i)
+    expect(screen.getByRole('button', { name: /reintentar/i })).toBeInTheDocument()
+    expect(consoleError).not.toHaveBeenCalled()
   })
 
   it('muestra aviso role=alert cuando falla togglear microfono', async () => {
