@@ -55,6 +55,7 @@ SUITE = [
     ('20261214144134_notification_health.test.sql', 'notification_health_test'),
     ('20261214144932_beta_bug_report_limits.test.sql', 'beta_reports_test'),
     ('20261214153000_complete_player_signup_profile.test.sql', 'signup_profile_test'),
+    ('20261214185003_support_ticket_retry_races.test.sql', 'support_retry_races'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
