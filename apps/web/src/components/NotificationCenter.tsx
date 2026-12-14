@@ -34,6 +34,7 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
     setNotifications([]);
     if (!userId) return;
     let active = true;
+    let initialReads: Map<string, string> | null = new Map();
 
     // 1. Fetch initial notifications
     const fetchNotifications = async () => {
@@ -44,12 +45,14 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
         .order('created_at', { ascending: false })
         .limit(20);
 
+      const received = initialReads;
+      initialReads = null;
       if (active && data) {
         setNotifications(current => {
           const byId = new Map(current.map(n => [n.id, n]));
           for (const row of data as AppNotification[]) {
             const existing = byId.get(row.id);
-            byId.set(row.id, { ...row, read_at: existing?.read_at ?? row.read_at });
+            byId.set(row.id, { ...row, read_at: existing?.read_at ?? received?.get(row.id) ?? row.read_at });
           }
           return [...byId.values()];
         });
@@ -92,6 +95,7 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
         },
         ({ new: row }: { new: Pick<AppNotification, 'id' | 'read_at'> }) => {
           if (!active || !row.read_at) return;
+          initialReads?.set(row.id, row.read_at);
           setNotifications(prev => prev.map(n =>
             n.id === row.id && !n.read_at ? { ...n, read_at: row.read_at } : n
           ));

@@ -66,6 +66,8 @@ describe('OneSignalPushOptIn', () => {
   })
 
   afterEach(async () => {
+    jest.useRealTimers()
+    delete process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
     await logoutOneSignalUser()
     if (originalAppId === undefined) delete process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
     else process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = originalAppId
@@ -96,6 +98,7 @@ describe('OneSignalPushOptIn', () => {
       appId: 'app-id-123',
       serviceWorkerPath: '/sw.js',
       serviceWorkerParam: { scope: '/' },
+      promptOptions: { slidedown: { prompts: [{ type: 'push', autoPrompt: false }] } },
     })
     expect(client.login).toHaveBeenCalledWith('player-1')
     expect(screen.queryByRole('button', { name: /activar notificaciones/i })).not.toBeInTheDocument()
@@ -232,6 +235,102 @@ describe('OneSignalPushOptIn', () => {
     await logoutOneSignalUser()
 
     expect(client.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('no ofrece activar push por timeout y vuelve a cerrar un login que termina después del logout', async () => {
+    jest.useFakeTimers()
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    client.login.mockReturnValueOnce(pending.promise)
+    renderWithAppId()
+    await act(async () => {
+      void window.OneSignalDeferred!.at(-1)!(client)
+      await jest.advanceTimersByTimeAsync(10_001)
+    })
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(client.User.PushSubscription.addEventListener).not.toHaveBeenCalled()
+    await logoutOneSignalUser()
+    expect(client.logout).toHaveBeenCalledTimes(1)
+    await act(async () => { pending.resolve() })
+    expect(client.logout).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each(['login', 'logout'] as const)('restaura la cuenta nueva tras un %s tardío', async operation => {
+    jest.useFakeTimers()
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    const view = renderWithAppId()
+    client[operation].mockReturnValueOnce(pending.promise)
+    await act(async () => {
+      void window.OneSignalDeferred!.at(-1)!(client)
+      await jest.advanceTimersByTimeAsync(0)
+      if (operation === 'logout') void logoutOneSignalUser()
+      await jest.advanceTimersByTimeAsync(10_001)
+    })
+    view.rerender(<OneSignalPushOptIn userId="player-2" />)
+    await initialize(client)
+    client.login.mockClear()
+    await act(async () => { pending.resolve() })
+    expect(client.login).toHaveBeenCalledWith('player-2')
+  })
+
+  it('tras recargar /play carga el SDK para desvincular sin login ni permisos aunque tarde', async () => {
+    jest.useFakeTimers()
+    process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'app-id-123'
+    const client = createClient()
+    const closing = logoutOneSignalUser()
+    await jest.advanceTimersByTimeAsync(1_500)
+    await closing
+    expect(document.querySelector('script[data-onesignal-sdk]')).not.toBeNull()
+    await initialize(client)
+    expect(client.init).toHaveBeenCalledTimes(1)
+    expect(client.logout).toHaveBeenCalledTimes(1)
+    expect(client.login).not.toHaveBeenCalled()
+    expect(client.Notifications.requestPermission).not.toHaveBeenCalled()
+    expect(client.User.PushSubscription.optIn).not.toHaveBeenCalled()
+  })
+
+  it('un cierre durante init impide que el montaje anterior vuelva a iniciar sesión', async () => {
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    client.init.mockReturnValueOnce(pending.promise)
+    renderWithAppId()
+    const mounting = window.OneSignalDeferred!.at(-1)!(client)
+    const closing = logoutOneSignalUser()
+    pending.resolve()
+    await act(async () => { await Promise.all([mounting, closing]) })
+    expect(client.login).not.toHaveBeenCalled()
+    expect(client.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('descarta un cierre de /play si el SDK llega después de entrar con otra cuenta', async () => {
+    process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'app-id-123'
+    const client = createClient()
+    const closing = logoutOneSignalUser()
+    const deferredClose = window.OneSignalDeferred!.at(-1)!
+    renderWithAppId('player-2')
+    await initialize(client)
+    await deferredClose(client)
+    await closing
+    expect(client.logout).not.toHaveBeenCalled()
+    expect(client.login).toHaveBeenCalledWith('player-2')
+  })
+
+  it('espera la confirmación real del login tardío si sigue siendo la cuenta deseada', async () => {
+    jest.useFakeTimers()
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    client.login.mockReturnValueOnce(pending.promise)
+    renderWithAppId()
+    await act(async () => {
+      void window.OneSignalDeferred!.at(-1)!(client)
+      await jest.advanceTimersByTimeAsync(10_001)
+    })
+    expect(screen.queryByRole('button')).toBeNull()
+    await act(async () => { pending.resolve() })
+    expect(screen.getByRole('button')).toBeEnabled()
+    expect(client.login).toHaveBeenCalledTimes(1)
   })
 
   it('libera el estado ocupado aunque la activación falle', async () => {

@@ -8,6 +8,7 @@ type OneSignalClient = {
     appId: string;
     serviceWorkerPath: string;
     serviceWorkerParam: { scope: string };
+    promptOptions: { slidedown: { prompts: [{ type: 'push'; autoPrompt: false }] } };
   }): Promise<void>;
   login(externalId: string): Promise<void>;
   logout(): Promise<void>;
@@ -64,16 +65,63 @@ function withTimeout(promise: Promise<void>, ms: number): Promise<void> {
 }
 
 function withIdentityLock(operation: () => Promise<void>) {
-  // Acota cada operación para que una llamada colgada del SDK no bloquee la cola indefinidamente.
-  identityQueue = identityQueue
-    .then(() => withTimeout(operation(), IDENTITY_OP_TIMEOUT_MS))
-    .catch(() => undefined);
+  identityQueue = identityQueue.then(operation).catch(() => undefined);
   return identityQueue;
+}
+
+async function applyIdentity(client: OneSignalClient, target: string | null, confirmed?: () => void) {
+  activeUserId = null;
+  loginInFlight = target !== null;
+  let released = false;
+  try {
+    const operation = target === null ? client.logout() : client.login(target);
+    // El plazo libera la cola, pero solo la promesa real confirma la identidad.
+    await withTimeout(operation.then(() => {
+      activeUserId = target;
+      if (target === desiredUserId) {
+        confirmed?.();
+      } else if (released) {
+        // El SDK terminó fuera de orden. Releer el destino al recuperar el turno.
+        void withIdentityLock(() => applyIdentity(client, desiredUserId));
+      }
+    }), IDENTITY_OP_TIMEOUT_MS);
+  } finally {
+    released = true;
+    loginInFlight = false;
+  }
 }
 
 function subscribed(client: OneSignalClient) {
   const subscription = client.User.PushSubscription;
   return subscription.optedIn && Boolean(subscription.id);
+}
+
+function deferClient(callback: (client: OneSignalClient) => Promise<void>) {
+  window.OneSignalDeferred ??= [];
+  window.OneSignalDeferred.push(callback);
+  if (document.querySelector('script[data-onesignal-sdk]')) return;
+  const script = document.createElement('script');
+  script.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+  script.async = true;
+  script.dataset.onesignalSdk = 'true';
+  document.head.appendChild(script);
+}
+
+async function ensureInitialized(client: OneSignalClient, appId: string) {
+  let ready = initialized.get(client);
+  if (!ready) {
+    ready = client.init({
+      appId, serviceWorkerPath: '/sw.js', serviceWorkerParam: { scope: '/' },
+      promptOptions: { slidedown: { prompts: [{ type: 'push', autoPrompt: false }] } },
+    });
+    initialized.set(client, ready);
+  }
+  try {
+    await ready;
+  } catch (error) {
+    if (initialized.get(client) === ready) initialized.delete(client);
+    throw error;
+  }
 }
 
 export async function logoutOneSignalUser(): Promise<void> {
@@ -82,26 +130,32 @@ export async function logoutOneSignalUser(): Promise<void> {
   const client = activeOneSignalClient;
   activeOneSignalClient = null;
   activeUserId = null;
+  const close = async (sdk: OneSignalClient) => {
+    await initialized.get(sdk);
+    await withIdentityLock(async () => {
+      if (myEpoch === identityEpoch) await applyIdentity(sdk, null);
+    });
+  };
 
-  // Un login() pendiente no debe bloquear el cierre de sesión; cuando resuelva verá
-  // que cambió identityEpoch y cerrará sesión en OneSignal automáticamente.
-  if (loginInFlight || !client) return;
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const logoutTask = withIdentityLock(async () => {
-    if (myEpoch !== identityEpoch) return;
-    await client.logout();
-  });
-  try {
-    await Promise.race([
-      logoutTask,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, LOGOUT_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
+  if (client) {
+    const task = close(client).catch(() => undefined);
+    if (!loginInFlight) await withTimeout(task, LOGOUT_TIMEOUT_MS);
+    return;
   }
+
+  // Tras recargar /play puede persistir una identidad aunque no se haya montado el CTA.
+  if (typeof window === 'undefined') return;
+  const appId = getAppId();
+  if (!appId) return;
+  const task = new Promise<void>((resolve) => {
+    deferClient(async sdk => {
+      if (myEpoch === identityEpoch) {
+        await ensureInitialized(sdk, appId).then(() => close(sdk)).catch(() => undefined);
+      }
+      resolve();
+    });
+  });
+  await withTimeout(task, LOGOUT_TIMEOUT_MS).catch(() => undefined);
 }
 
 function getAppId(): string | null {
@@ -124,6 +178,8 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
     if (!userId) return;
     const appId = getAppId();
     if (!appId) return;
+    desiredUserId = userId;
+    const myEpoch = ++identityEpoch;
     let cancelled = false;
     let initializedClient: OneSignalClient | null = null;
 
@@ -134,65 +190,31 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
       setError(null);
     };
     const init = async (client: OneSignalClient) => {
-      if (cancelled) return;
-      let ready = initialized.get(client);
-      if (!ready) {
-        ready = client.init({ appId, serviceWorkerPath: '/sw.js', serviceWorkerParam: { scope: '/' } });
-        initialized.set(client, ready);
-      }
+      if (cancelled || myEpoch !== identityEpoch) return;
+      if (activeOneSignalClient !== client) activeUserId = null;
+      activeOneSignalClient = client;
       try {
-        await ready;
+        await ensureInitialized(client, appId);
       } catch {
-        if (initialized.get(client) === ready) initialized.delete(client);
         return;
       }
-      desiredUserId = userId;
-      const myEpoch = ++identityEpoch;
-      await withIdentityLock(async () => {
-        if (cancelled || myEpoch !== identityEpoch || desiredUserId !== userId) return;
-        if (activeOneSignalClient === client && activeUserId === userId) {
-          initializedClient = client;
-          setOneSignal(client);
-          setSupported(client.Notifications.isPushSupported());
-          client.User.PushSubscription.addEventListener('change', syncSubscription);
-          syncSubscription();
-          return;
-        }
-        if (activeOneSignalClient === client && activeUserId && activeUserId !== userId) {
-          await client.logout();
-          activeUserId = null;
-        }
-        loginInFlight = true;
-        try {
-          await withTimeout(client.login(userId), IDENTITY_OP_TIMEOUT_MS);
-        } finally {
-          loginInFlight = false;
-        }
-        if (myEpoch !== identityEpoch) {
-          if (desiredUserId === null) await client.logout();
-          return;
-        }
-        activeOneSignalClient = client;
-        activeUserId = userId;
-        if (cancelled) return;
+      const confirmed = () => {
+        if (cancelled || myEpoch !== identityEpoch) return;
         initializedClient = client;
         setOneSignal(client);
         setSupported(client.Notifications.isPushSupported());
         client.User.PushSubscription.addEventListener('change', syncSubscription);
         syncSubscription();
+      };
+      await withIdentityLock(async () => {
+        if (cancelled || myEpoch !== identityEpoch) return;
+        if (activeUserId === userId) return confirmed();
+        if (activeUserId) await applyIdentity(client, null);
+        if (myEpoch === identityEpoch) await applyIdentity(client, userId, confirmed);
       });
     };
 
-    window.OneSignalDeferred = window.OneSignalDeferred || [];
-    window.OneSignalDeferred.push(init);
-
-    if (!document.querySelector('script[data-onesignal-sdk]')) {
-      const script = document.createElement('script');
-      script.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
-      script.async = true;
-      script.dataset.onesignalSdk = 'true';
-      document.head.appendChild(script);
-    }
+    deferClient(init);
 
     return () => {
       cancelled = true;

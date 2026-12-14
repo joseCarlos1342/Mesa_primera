@@ -145,6 +145,19 @@ describe('NotificationCenter', () => {
     expect(window.Audio).not.toHaveBeenCalled()
   })
 
+  it('conserva una lectura recibida antes de que llegue la página inicial', async () => {
+    let finish!: () => void
+    limitMock.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ data: notifications })
+    }))
+    render(<NotificationCenter userId="user-1" />)
+    act(() => updateHandler!({ new: { ...notifications[0], read_at: '2026-12-13T12:00:00Z' } }))
+    await act(async () => finish())
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    expect(screen.getByText('Nueva solicitud')).toBeInTheDocument()
+    expect(screen.getByText(/todas leídas/i)).toBeInTheDocument()
+  })
+
   it('conserva un INSERT durante la carga inicial y no cuenta dos veces el mismo aviso', async () => {
     let finish = () => {}
     limitMock.mockImplementationOnce(() => new Promise(resolve => {
