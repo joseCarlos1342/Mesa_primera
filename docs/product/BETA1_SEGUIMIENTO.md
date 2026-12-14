@@ -3,6 +3,7 @@
 > **Fecha de la auditoría:** 2026-12-13
 > **Rama:** `main` · **HEAD auditado:** `dc5a548` · **Motor:** `v4.3.0`
 > **Modalidad inicial:** auditoría de solo lectura. Los hallazgos históricos se conservan abajo.
+> **Corte del 2026-12-14 · NO-GO.** Ver §24 para los commits locales del bloque B, §23 para las correcciones de soporte y §19–21 para el PR #4. §22 contiene la propuesta económica pendiente de decisión. La matriz y el checklist conservan su contexto histórico.
 > **Estado:** seguridad, notificaciones, soporte, reporte de bugs beta, correcciones de revisión, puerta de acceso móvil/escritorio (UX-01/02/03/13) y controles de alta/OTP (AUTH-01/02/04/05) validados en local. Los encargos de §9 y §10 son históricos. Ver §11–§18 para las entregas, diagnóstico remoto de solo lectura, correcciones locales y pendientes. Sin despliegues.
 
 ### Registro de avances · 2026-12-13
@@ -1104,3 +1105,140 @@ La matriz de §8.2 es el diagnóstico inicial. `supabase/migrations/202612141338
 - **Web:** 255 suites, 2.755 pruebas aprobadas (0 omitidas); `eslint` sin errores (2 avisos previos) y `tsc --noEmit` sin errores.
 
 **Pendientes:** probar alta completa end-to-end contra Supabase Auth + proveedor SMS real (AUTH-03), validar `TURNSTILE_SECRET_KEY` y Redis distribuido en Vercel (OPS-01), y decidir arquitectura/parámetros de economía demo (`ECO-01..06` / `SEG-06`). Sigue el **NO-GO**.
+
+## 19. Revisión de Astra y del PR #4 — 2026-12-14
+
+**Estado:** correcciones locales sobre `c7652cc` (`fix/beta-privacidad-perfiles`). Sin migraciones nuevas, cambios remotos ni despliegues en este bloque. El PR sigue abierto; el resultado local no sustituye a CI ni a una verificación en producción. **NO-GO**.
+
+| ID | Causa y corrección local | Archivos principales y regresión |
+|---|---|---|
+| AST-01 | El socket conservaba la autorización inicial indefinidamente. Se toma `exp` del JWT validado y asociado al usuario, se exige AAL2 al admin y se desconecta al vencer. Se verifica también al entregar eventos, aunque se retrase el temporizador. | `apps/game-server/src/services/{SupabaseService,socket}.ts` y pruebas: claims inválidos, lectores vencidos, expiración durante una operación y una sola entrega al admin presente en dos canales. |
+| AST-02 | Agotar el plazo del SDK se interpretaba como identidad confirmada. Solo la operación real puede confirmarla; las operaciones tardías vuelven a consultar la cuenta deseada. El cierre invalida también una inicialización pendiente. | `OneSignalPushOptIn.tsx` y pruebas: cambio de cuenta, inicio y cierre tardíos, cierre durante inicialización. |
+| AST-03 | Al recargar `/play` no había cliente en memoria para cerrar la sesión push persistente. Se recupera el SDK sin solicitar permisos y se limita la espera del cierre. | `OneSignalPushOptIn.tsx` y pruebas de recarga y cierre. No implica confirmación de entrega en un dispositivo real. |
+| AST-04 | Faltaba `inviteCode` en los formularios de registro por celular y finalización con Google. Ambos envían el campo, opcional en registro abierto; el servidor decide si lo exige. | `register/player/{page,complete/page}.tsx` y `AuthShell.test.tsx`: `FormData` en ambos flujos. |
+| AST-05 | Los clientes de soporte usaban un token fijo y no retomaban la consulta tras reconectarse. Se comparte la suscripción a Auth, se descartan sesiones ajenas y se repite `support:join` al conectar. | `use-support-socket.ts`, `SupportChat.tsx`, `admin/SupportConversationList.tsx` y pruebas de rotación, desconexión y reingreso. |
+| AST-06 | El aviso de micrófono seguía visible tras activarlo. Se limpia al confirmar la activación de esa sesión, sin alterar la preferencia de silencio. | `VoiceChat.tsx` y prueba de recuperación tras denegar el permiso. |
+| AST-07 | Los 2.000 caracteres no incluían el prefijo de origen. El límite del campo ahora descuenta el prefijo exacto. | `player/bug-report.tsx` y `GameHeader.test.tsx`: envío al límite desde Inicio, Lobby y Mesa; cierre y reapertura durante un envío pendiente. |
+
+**Revisión del PR:** CodeRabbit terminó con 20 comentarios en línea sobre la rama publicada. Además de los solapamientos con AST, se corrigió la salida explícita de `RequirementsGate` (limpia solo la sesión de esa mesa), la lectura recibida por `NotificationCenter` antes de completar la carga inicial, la conservación de adjuntos ante respuestas tardías y la difusión del envío confirmado aunque se cambie de consulta. Se reforzó la prueba del reintento de soporte.
+
+**CI:** el `Quality Gate` remoto falló en `Web coverage gate` por una prueba dependiente del entorno, no por los umbrales. CI fija el puerto 2567; `useNotificationSocket.test.tsx` esperaba el puerto de reserva 2568. La prueba ahora aísla y restaura la variable. Sin modificar puertos de producción ni umbrales.
+
+**Validación local:** web con variables de CI y cobertura: 255 suites, 2.773 pruebas aprobadas (99,51 % líneas, 93,50 % ramas, 98,84 % funciones). TypeScript web y motor sin errores. ESLint web: cero errores y los dos avisos previos. Ensayo SQL desde `20261204000000`: 28/28 y restauración `pg_dump` / `pg_restore` correctas.
+
+**Motor, ejecución final con cobertura:** `pnpm --filter game-server test:coverage --maxWorkers=3` terminó en 295,95 s. 47 archivos aprobados y 1 omitido; 1.775 pruebas aprobadas y 1.873 omitidas. Se superaron los umbrales: 90,86 % de sentencias, 87,53 % de ramas, 90,31 % de funciones y 94,47 % de líneas.
+
+**Pendientes del PR:** priorizar la idempotencia de `create_support_ticket` si se pierde la confirmación del primer mensaje. Revisar sincronización de PIN tras un fallo parcial, limpieza de Storage sin cookies, compatibilidad de rutas antiguas, historial parcial cuando fallan los adjuntos, apertura si el navegador bloquea la ventana y prueba de respuesta tardía del dashboard. Dos avisos no se reproducen en el esquema ensayado: se conserva la política `Players can view their own messages` y `game_replays` tiene valores predeterminados para `round_number`, `pot_breakdown` y `final_hands`. No se han cerrado hilos en GitHub.
+
+**Antes de publicar:** repetir CI sobre los cambios publicados, comprobar en dispositivos reales la desvinculación push, cambio de cuenta, voz y reconexión de soporte. Siguen pendientes `ECO-01..06` / `SEG-06` y las verificaciones remotas de §18.
+
+## 20. Pendientes de la revisión del PR #4 — 2026-12-14
+
+**Alcance:** continuación local de §19 en `fix/beta-privacidad-perfiles`, sobre `c7652cc`. Los comentarios se contrastan con el código y las pruebas; no se marcan como resueltos en GitHub antes de publicar y comprobar la rama.
+
+| Área | Corrección y evidencia |
+|---|---|
+| AUTH-08 · PIN y perfil | Si Auth ya guardó el PIN y la RPC falló, `setPlayerPin` permite reintentar `sync_my_auth_profile` ante el código exacto `same_password`. Cualquier otro error de Auth detiene el flujo. Solo se completa la sesión cuando se confirma el perfil. Regresión en `otp-and-pin-actions.test.ts` para el fallo parcial y el segundo intento. |
+| Dashboard | `PlayerDashboard.test.tsx` comprueba que la respuesta tardía no se consume tras desmontar, sin depender de que React registre un error en consola. |
+| BUG-02 · primer mensaje | `20261214185003_support_ticket_retry.sql` añade `first_message_id` al ticket. Si el alta se confirmó pero se perdió la respuesta, el mismo jugador con el mismo ID y texto normalizado recupera el recibo original. No se vuelve a insertar. Se rechazan otros titulares y textos, y tickets históricos sin referencia inequívoca. `20261214185003_support_ticket_retry_races.test.sql` reproduce dos altas simultáneas con `dblink`, además de reintentos tras respuestas y cierre. |
+| Soporte · Storage | `app/actions/support.ts` usa un cliente de servicio sin cookies únicamente para comprobar y limpiar objetos huérfanos. Si la comprobación falla o existe la fila, no borra el objeto. La firma temporal admite rutas históricas seguras y registradas sin ampliar RLS. |
+| Soporte · historial y apertura | Si falla la consulta de adjuntos, se conservan los mensajes. `SupportChat.tsx` ofrece un enlace firmado de respaldo cuando el navegador bloquea la ventana; descarta respuestas de otra conversación. Pruebas en `support-actions.test.ts` y `SupportChat.test.tsx`. |
+
+**Validación final local:** web con las variables de CI: 255 suites, 2.791 pruebas aprobadas; cobertura de líneas 99,51 %, ramas 93,49 %, funciones 98,84 %. TypeScript web limpio; ESLint sin errores y con los dos avisos previos. Ensayo desde el esquema local `20261204000000`: 14 migraciones, 29 pruebas SQL y simulacro de restauración correctos. El motor no cambió desde §19; sus resultados corresponden a ese bloque.
+
+**Relevo:** cerrados en local los pendientes de código enumerados en §19. Sin commit, push, resolución remota de hilos, migraciones remotas ni despliegue. Incluir el hook de soporte y los archivos SQL nuevos al preparar el commit; excluir `.coderabbit-recovery-nsdoSd/`. Pendientes la revisión de la rama publicada y CI, validación real de Auth/SMS, Storage histórico y dos dispositivos (push, lectura, voz y Safari). Sigue el **NO-GO**. Próximo bloque: decidir con el usuario el aislamiento de la economía demo y sus reglas antes de implementar `ECO-01..06` y `SEG-06`.
+
+## 21. Revisión del cierre de §19–20 · 2026-12-14
+
+**Inventario completo, cierre pendiente.** En `fix/beta-privacidad-perfiles`, HEAD y referencia local de origin en `c7652cc`, 29 rutas modificadas y 3 nuevas del bloque. Índice vacío. La carpeta de recuperación preexistente queda fuera. Propuesta de commits por intención, con las pruebas junto al cambio y sin partir archivos compartidos.
+
+| Asunto propuesto | Rutas | Alcance |
+|---|---:|---|
+| `test(web): aísla la URL del socket y verifica el desmontaje del panel` | 2 | Pruebas de `useNotificationSocket` y `PlayerDashboard`. |
+| `fix(supabase): haz idempotente el alta del ticket de soporte` | 3 | Nuevos `M/20261214185003_support_ticket_retry.sql` y `supabase/tests/20261214185003_support_ticket_retry_races.test.sql`, junto con `supabase/rehearsal/rehearse.py`. |
+| `fix(game): valida la vigencia de cada socket antes de entregar avisos` | 4 | `SupabaseService`, `socket` y sus dos pruebas. |
+| `fix(web): renueva la sesión de soporte y protege los adjuntos` | 7 | Nuevo `W/components/use-support-socket.ts`, `SupportChat`, `SupportConversationList`, acción `support.ts` y tres pruebas. |
+| `fix(auth): envía la invitación y permite resincronizar el PIN` | 5 | Ambas páginas de alta, `auth-actions.ts`, pruebas de PIN y `AuthShell`. |
+| `fix(web): sincroniza la identidad push y conserva las lecturas` | 4 | `OneSignalPushOptIn`, `NotificationCenter` y sus pruebas. |
+| `fix(web): corrige la salida de mesa, el aviso de voz y los reportes` | 6 | Página de partida, `VoiceChat`, `bug-report` y pruebas de página, voz y `GameHeader`. |
+| `docs(product): registra la revisión y la propuesta de economía demo` | 1 | Este seguimiento, incluidos §19–20. |
+
+Los ocho asuntos pasaron `pnpm exec commitlint` y cubren 32 rutas. Se verificaron los tres archivos nuevos por separado y `git diff --check` pasó para los cambios rastreados.
+
+**Tres casos abiertos de soporte.** Las pruebas existentes dirigidas pasaron en local (Jest 68/68 con puerto de CI, Vitest 5/5 con tres trabajadores). Pruebas temporales adicionales con dobles, retiradas tras el diagnóstico, mostraron lo siguiente.
+
+1. **Aviso de alta.** Si la consulta aún no existe al cargarla, al confirmar el primer mensaje `SupportChat.tsx` cambia de estado a pendiente. Esto recrea `listen` y `use-support-socket.ts` desconecta una vez tras emitir. En una simulación independiente de `G/services/socket.ts`, el admin recibió el evento con el emisor conectado y ninguno si se desconectó durante la autorización. Riesgo de perder el aviso en vivo, sin evidencia de pérdida del ticket. Falta probar ambos extremos juntos. Mantener estable la conexión y volver a unirse al ticket una vez persistido, conservando caducidad, AAL2 y cambio de cuenta.
+2. **Historial tardío.** En `SupportChat.tsx`, una respuesta inicial anterior al mensaje en vivo reemplazó la lista y el mensaje dejó de verse. Combinar por ID y reconciliar los mensajes optimistas con el recibo.
+3. **Estado de otra conversación.** Al cambiar a una consulta nueva, una respuesta tardía de `fetchStatus` con la anterior finalizada ocultó el campo de envío. Descartar respuestas obsoletas por conversación.
+
+Antes del cierre, fijar estas regresiones con TDD, corregir y volver a validar. Revisar también los tipos generados en `W/types/supabase.ts` al sincronizar el esquema (faltan `first_message_id` y `create_support_ticket`). Las cifras completas de §19–20 corresponden a la sesión anterior. No se repitió la campaña 41/41.
+
+**SQL y publicación.** Se ensayaron las 14 migraciones sobre el esquema local `20261204000000` en PostgreSQL temporal sin datos reales y se consultó el catálogo. Se mantienen la lectura propia de mensajes y los tres valores predeterminados de replays de §19. Sin nueva migración, cambios de implementación, commit, push ni despliegue. Los 20 comentarios son los registrados en el relevo. Los hilos y el Quality Gate siguen pendientes de publicación y verificación remota.
+
+## 22. ECO-01–06 y SEG-06 · propuesta P0 del 2026-12-14
+
+**Pendiente de aprobación.** Solo análisis y documentación. Ningún entorno creado ni parámetro activado.
+
+### Aislamiento y bloqueo antes de emitir fichas
+
+- **ECO-02.** Recomiendo un proyecto Supabase exclusivo. Compartir base exigiría separar cada saldo, referencia, RPC, cola y consulta de conciliación. Preparar una base reproducible de solo esquema, revisar funciones, permisos, Storage y datos mínimos de configuración y ensayar desde cero. Las migraciones antiguas solas no reconstruyen el esquema. No copiar cuentas, objetos ni movimientos. Presupuestar y probar por separado Auth/SMS, copias y recuperación.
+- **Identidad del entorno.** Vincular proyecto, modo y campaña en configuración protegida de BD. Web y motor deben comprobar que coinciden con su destino esperado. Si falta configuración o difieren, bloquear nuevas operaciones y entradas. Separar dominios, sesiones, claves, Storage, Redis (incluidos `wallet_credit` y BullMQ `ledgerProcessing`), notificaciones y copias. Corregir el origen fijo de `W/lib/security/csp.ts`. Probar una configuración cruzada deliberada en local.
+- **SEG-06.** El catálogo local migrado conserva privilegios de escritura de `authenticated` y políticas de actualización de la billetera propia e inserción en `transactions`, `deposit_requests` y `withdrawal_requests`. Es un riesgo P0 independiente del descuadre. Sin modificar saldos ni comprobar producción. Retirar escrituras directas y privilegios innecesarios, incluido truncado, sobre esas tablas y `ledger`. RLS cerrada por defecto, RPC con permisos mínimos y control interno incluso en funciones privilegiadas. Restringir `record_ledger_entry` heredada y las operaciones genéricas de `process_ledger_entry` para que no permitan saltarse los límites de emisión.
+- **ECO-03/04 y P2P.** Deshabilitar rutas, menús, enlaces y acciones de jugador y admin, carga de comprobantes en el bucket `deposits`, captura de datos bancarios, aprobaciones y espera por depósito en `WaitingRoom.ts`. Denegar en SQL incluso a clientes antiguos. Cubrir `wallet.ts`, `withdrawals.ts`, `admin-wallet.ts`, `process_admin_transaction`, `transfer.ts`, `TransferCommand.ts`, las dos RPC de transferencia y la firma antigua. Bloquear aun con `allowed_user_ids` o bandera activada. Conservar liquidaciones propias del juego, incluidos pique, banda y deudas.
+- **Ajustes y premios.** Bloquear ajustes manuales, compensaciones de disputas y soporte, y `claim_bonus` (bono mensual por actividad). Conservar pozos, reembolsos y comisión solo en fichas. Si se aprueba compensar incidencias, exigir una RPC demo específica con AAL2, tope, motivo y referencia única por incidente. Mantener Admin Blindness y E-008 cerrado.
+
+### Emisión propuesta y experiencia del jugador
+
+- **ECO-01.** El alta de `20261214153000` crea la billetera a cero antes de verificar la cuenta. Tras verificar identidad, perfil, rol jugador y elegibilidad, asegurar automáticamente el abono antes del lobby, recuperable en accesos posteriores. Propuesta de 500.000 fichas (50.000.000 unidades internas, diez entradas comunes). Usar unidad demo explícita y tipos propios para bienvenida y recarga. Adaptar el validador de la RPC, filtros de historial de `wallet.ts`, `wallet-movements.ts` y `WalletSync.ts`.
+- **Recarga gratuita.** Propuesta de 250.000 fichas a solicitud si el saldo confirmado es inferior a 50.000, máximo una por cuenta en 24 horas móviles según reloj SQL, sin acumulación de turnos. Fuera de mesa, sin asiento reservado, liquidación ni recuperación pendiente. Coordinar con la reserva de asiento y respetar los 60 s. Añadir cuota de solicitudes y un límite global de emisión con alerta y pausa.
+- **Atomicidad.** Derivar usuario de sesión e importe de campaña. Una RPC por operación, con el mismo bloqueo por usuario del ledger. Recuperar el recibo de la misma solicitud antes de reevaluar saldo o plazo. Referencia única por campaña y jugador para bienvenida, y por número de recarga asignado en BD para las siguientes. Vincular la clave de reintento al recibo, rechazar conflictos y serializar solicitudes distintas. Comprobar saldo derivado y último asiento. Registrar recibo, asiento y saldo mediante la RPC financiera en la misma transacción. Sin confirmación, no cambiar fichas.
+- **ECO-05.** «Beta gratuita. Las fichas son de prueba, sin valor monetario. No se pueden retirar ni convertir en dinero». Mostrarlo en landing, alta, tutoriales y condiciones. Adaptar SEO, vídeo, subtítulos, reglas, soporte, avisos, paneles y estadísticas. Billetera «Mis fichas», historial demo y próxima recarga visible. Distinguir error de lectura de saldo cero. Cinco mesas y voz opcional siguen como propuestas independientes.
+
+### Conciliación, cierre y aceptación
+
+**ECO-06.** Los −1.000.000 centavos provienen de `docs/deployment/README.md`, sin medición actual. `G/cron/integrityCheck.ts` compara dos lecturas separadas y `G/workers/index.ts` puede omitir errores individuales. Proponer una lectura consistente en SQL por cuenta y global, con cobertura total, cadena por secuencia, neto de créditos menos débitos, último saldo, billetera, duplicados y huérfanos. Exigir diferencia cero y cero cuentas sin revisar. Comprobar además emisión autorizada frente a recibos. Investigar el primer desvío histórico sobre una copia autorizada y restaurada. Conservar el origen intacto, sin ajustes a ciegas ni descontar la diferencia de las alertas. Un movimiento ordinario puede variar ambos lados por igual.
+
+**Salida.** Pausar altas, recargas y nuevas mesas, completar manos y resolver pendientes antes de conciliar, respaldar y archivar la beta con acceso y retención definidos. Abrir la economía real en un entorno limpio y validado por separado. Sin conversión, cambio de modo sobre la beta ni arrastre de saldos, ledger, premios o estadísticas. Solo considerar identidad mínima con consentimiento y nueva verificación.
+
+**Orden de pruebas tras aprobación.** Primero denegaciones por rol, rutas directas, Storage, RPC y entorno cruzado. Después alta, reintento tras pérdida de respuesta, carreras `dblink`, límite exacto de 24 h, saldo insuficiente, entrada concurrente y fallo de BD. Por último, una mano de tres jugadores, reconexión, historial, conciliación incompleta y cierre ensayado. Validar SQL con `rehearse.py`, web con Jest y motor con Vitest. Mantener separados los ensayos locales de las verificaciones remotas autorizadas.
+
+Referencias consultadas mediante ctx7 y documentación oficial de Supabase sobre [entornos](https://supabase.com/docs/guides/deployment/managing-environments), [permisos de funciones](https://supabase.com/docs/guides/database/functions) y [RLS](https://supabase.com/docs/guides/database/postgres/row-level-security).
+
+## 23. Bloque A · carreras en el chat de soporte · 2026-12-14
+
+**Corregidas en local las tres incidencias de §21** sobre `fix/beta-privacidad-perfiles` en `c7652cc`. Las regresiones se incorporaron a `W/components/__tests__/SupportChat.test.tsx` y `G/services/__tests__/socket.test.ts` antes de cada corrección. Se mantienen los grupos de commits 3 y 4 de §21.
+
+| Caso | Fallo reproducido | Corrección local |
+|---|---|---|
+| A1 · Aviso de alta y primera respuesta | El cambio de estado provocaba una desconexión al confirmar el envío del jugador y del admin. El motor podía descartar el aviso durante la autorización. | `W/components/use-support-socket.ts` separa la conexión autenticada de los eventos de la consulta. `SupportChat.tsx` conserva la conexión al cambiar de estado o de vista y vuelve a solicitar la unión después del alta. Se mantiene la desconexión por cambio de cuenta o token. |
+| A1 · Cambio de consulta durante la autorización | Con la conexión estable, una autorización atrasada podía volver a unir al jugador a la consulta abandonada. La prueba del motor reprodujo la incorporación tras salir. | `G/services/socket.ts` invalida la unión pendiente al recibir la salida o un nuevo intento para ese ticket. El aviso de alta sigue su curso con las comprobaciones de identidad, vigencia y AAL2 habituales. |
+| A2 · Historial tardío | Desaparecían tanto la respuesta en vivo como un mensaje propio aún sin confirmar. | `W/components/SupportChat.tsx` combina historial y mensajes visibles por ID. Sustituye el ID provisional por el del recibo o retira la copia provisional si el historial ya contiene el mensaje. Probados ambos órdenes de llegada y la repetición del evento. |
+| A3 · Estado tardío | Una lectura o un cierre de la consulta anterior ocultaba el nuevo borrador. Una lectura de estado pendiente podía reabrir un chat cerrado en vivo. | `SupportChat.tsx` descarta lecturas obsoletas y aplica el cierre solo a la conversación correspondiente. Una respuesta atrasada no revierte un estado atendido o finalizado. |
+
+**Integración local adicional.** Un ensayo temporal conectó el componente de jugador y un cliente admin al motor por Socket.IO sobre WebSocket en loopback, con Auth y persistencia simulados. Se retuvo la autorización hasta salir de la primera consulta. El cliente admin recibió el aviso original y el jugador quedó suscrito solo a la segunda. El ensayo final terminó correctamente. Los intentos previos con transporte HTTP dejaron una petición abierta en el entorno de prueba. Se retiraron los archivos temporales.
+
+**Validación local del 2026-12-14**
+
+- Web dirigida, 150/150 en `SupportChat`, `SupportConversationList` y `support-actions`. Suite web completa con variables de CI y tres trabajadores, 255 suites y 2.799/2.799 pruebas (ocho casos adicionales respecto a §20). Cobertura de líneas y sentencias 99,51 %, ramas 93,50 % y funciones 98,84 %.
+- Motor dirigido, 74/74 en `socket.test.ts` y `SupabaseServiceExtended.test.ts` con `--maxWorkers=3`. Vite mantiene un aviso sobre la futura carga nativa de su configuración. Sin repetir la suite completa del motor ni la campaña 41/41.
+- TypeScript web y motor sin errores. ESLint web sin errores y con los dos avisos anteriores de `jest.config.mjs` y `middleware.ts`. `git diff --check` correcto.
+
+**Producción y pendientes.** Sin cambios SQL ni migraciones en este bloque. Sin commit, push, despliegue ni verificación remota. Mantener la prueba en dos dispositivos con Auth real, la revisión del PR #4 y el Quality Gate tras publicar. La economía demo de §22 queda pendiente de decisión. **NO-GO para Beta 1 abierta.**
+
+## 24. Bloque B · revisión final y commits locales · 2026-12-14
+
+**Rama `fix/beta-privacidad-perfiles`, base `c7652cc`.** La revisión final de §19–23 confirmó el inventario de 32 rutas de §21. Los siete primeros commits agrupan 31 archivos de implementación, pruebas y ensayo. El octavo recoge exclusivamente este seguimiento. La carpeta de recuperación preexistente se mantuvo fuera del índice.
+
+| Grupo de §21 | Commit local | Contenido |
+|---|---|---|
+| 1 | `5856e1b` | Aislamiento de la URL del socket en CI y prueba de desmontaje del panel. |
+| 2 | `9c00321` | Migración aditiva `20261214185003_support_ticket_retry.sql`, carrera SQL y registro en el ensayo. |
+| 3 | `29c92b9` | Vigencia del JWT, entrega de avisos y cancelación de uniones tardías. |
+| 4 | `ac711a7` | Sesión de soporte, historial, estado de la consulta y adjuntos. Incluye `use-support-socket.ts`. |
+| 5 | `3d0c12d` | Invitaciones y recuperación del PIN tras un fallo parcial. |
+| 6 | `af79958` | Identidad de OneSignal y lecturas recibidas durante la carga. |
+| 7 | `6b856de` | Salida de la mesa, aviso del micrófono y longitud de los reportes. |
+
+**Validación local.** Los ocho mensajes pasaron `commitlint`. En cada commit de código y pruebas, el hook ejecutó las suites completas sobre el árbol de trabajo con los cambios acumulados. Pasaron 255 suites web (2.799 pruebas) y 47 archivos del motor (1.775 pruebas, tres trabajadores). Se mantienen un archivo y 1.873 pruebas omitidas del motor. TypeScript web y motor sin errores, ESLint web con los dos avisos de §23 y `git diff --check` correcto. Ensayo SQL repetido sobre el esquema local `20261204000000` con 14 migraciones, 29 pruebas y restauración `pg_dump` / `pg_restore` correctas. Sin migraciones adicionales en este bloque.
+
+**Publicación pendiente.** Sin push, revisión remota de la nueva serie, resolución de hilos, migraciones en producción ni despliegues. El Quality Gate del PR #4 requiere verificación tras publicar con autorización independiente. Siguen pendientes las pruebas reales de §23 y las decisiones de §22. **NO-GO para Beta 1 abierta.**
