@@ -6,6 +6,7 @@ import {
   closeSupportTicket,
   createSupportIssue,
   createSupportTicket,
+  getSupportAttachmentUrl,
   getSupportTicket,
   getSupportTicketHistory,
   listUserTickets,
@@ -99,13 +100,22 @@ describe('SupportChat', () => {
     ;(appendSupportMessage as jest.Mock).mockResolvedValue({ data: { message_id: 'msg-next', from: 'player' } })
     ;(closeSupportTicket as jest.Mock).mockResolvedValue({ data: { closed_by_role: 'player' } })
     ;(uploadSupportAttachment as jest.Mock).mockResolvedValue({
-      data: { id: 'attachment-1', file_name: 'evidencia.png' },
+      data: { id: 'attachment-1', file_name: 'evidencia.png', storage_path: 'u/ticket-1/a.png' },
+    })
+    ;(getSupportAttachmentUrl as jest.Mock).mockResolvedValue({
+      data: 'https://signed.test/evidencia.png',
     })
   })
 
   afterEach(() => {
     jest.restoreAllMocks()
     Object.defineProperty(window, 'Audio', { configurable: true, writable: true, value: originalAudio })
+  })
+
+  it('abre la lista de reclamos desde una notificación de incidencia', async () => {
+    render(<SupportChat userId="user-1" />)
+    act(() => window.dispatchEvent(new CustomEvent('open-support-chat', { detail: 'issues' })))
+    await waitFor(() => expect(listPlayerIssueTickets).toHaveBeenCalled())
   })
 
   it('permite reportar un depósito no acreditado desde el centro de ayuda', async () => {
@@ -453,6 +463,68 @@ describe('SupportChat', () => {
     })
   })
 
+  it('muestra adjuntos persistidos del historial y los abre en una ventana abierta en el clic', async () => {
+    const popup = { opener: window, location: { href: '' }, close: jest.fn() }
+    const openSpy = jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({
+      data: {
+        messages: defaultHistory.data.messages,
+        attachments: [{
+          id: 'att-persisted',
+          ticket_id: 'ticket-1',
+          message_id: null,
+          uploaded_by: 'user-1',
+          storage_path: 'user-1/ticket-1/proof.png',
+          file_name: 'comprobante.png',
+          mime_type: 'image/png',
+          size_bytes: 1024,
+          created_at: '2026-05-24T10:02:00.000Z',
+        }],
+      },
+    })
+
+    render(<SupportChat userId="user-1" embedded ticketId="ticket-1" />)
+    const attachmentBtn = await screen.findByRole('button', { name: '📎 comprobante.png' })
+    fireEvent.click(attachmentBtn)
+
+    expect(openSpy).toHaveBeenCalledWith('', '_blank')
+    expect(popup.opener).toBeNull()
+    await waitFor(() => expect(getSupportAttachmentUrl).toHaveBeenCalledWith('user-1/ticket-1/proof.png'))
+    expect(popup.location.href).toBe('https://signed.test/evidencia.png')
+    expect(popup.close).not.toHaveBeenCalled()
+  })
+
+  it('cierra la ventana y muestra error accesible si falla la firma de un adjunto en vista jugador', async () => {
+    const popup = { opener: window, location: { href: '' }, close: jest.fn() }
+    jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    ;(getSupportAttachmentUrl as jest.Mock).mockResolvedValueOnce({ error: 'No se pudo generar la URL del adjunto' })
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({
+      data: {
+        messages: defaultHistory.data.messages,
+        attachments: [{
+          id: 'att-player',
+          ticket_id: 'ticket-1',
+          message_id: null,
+          uploaded_by: 'user-1',
+          storage_path: 'user-1/ticket-1/recibo.pdf',
+          file_name: 'recibo.pdf',
+          mime_type: 'application/pdf',
+          size_bytes: 2048,
+          created_at: '2026-05-24T10:02:00.000Z',
+        }],
+      },
+    })
+
+    render(<SupportChat userId="user-1" ticketId="ticket-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+
+    const attachmentBtn = await screen.findByRole('button', { name: '📎 recibo.pdf' })
+    fireEvent.click(attachmentBtn)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo generar la URL del adjunto')
+    expect(popup.close).toHaveBeenCalledTimes(1)
+  })
+
   it('muestra error de adjunto como mensaje de sistema', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     ;(uploadSupportAttachment as jest.Mock).mockResolvedValueOnce({ error: 'Archivo demasiado grande' })
@@ -625,8 +697,7 @@ describe('SupportChat', () => {
     expect(socket.emit).toHaveBeenCalledWith('support:ticket-attended', { ticketId: 'ticket-1' })
   })
 
-  it('no envia createSupportTicket cuando falla y no emite ticket-created', async () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+  it('recupera el borrador y vuelve a crear el ticket si falló el primer envío', async () => {
     ;(getSupportTicketHistory as jest.Mock).mockResolvedValue({ data: { messages: [], attachments: [] } })
     ;(createSupportTicket as jest.Mock).mockResolvedValueOnce({ error: 'DB caída' })
 
@@ -637,13 +708,17 @@ describe('SupportChat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
 
     await waitFor(() => expect(createSupportTicket).toHaveBeenCalledWith('user-1', 'Tengo un problema'))
-    expect(consoleError).toHaveBeenCalledWith('Failed to create ticket:', 'DB caída')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo confirmar el envío')
+    expect(screen.getByPlaceholderText('Escribe tu consulta...')).toHaveValue('Tengo un problema')
+    expect(screen.queryByText('Tengo un problema')).not.toBeInTheDocument()
     expect(socket.emit).not.toHaveBeenCalledWith('support:ticket-created', expect.anything())
-    consoleError.mockRestore()
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    await waitFor(() => expect(createSupportTicket).toHaveBeenCalledTimes(2))
+    expect(appendSupportMessage).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('no emite message-created cuando appendSupportMessage falla en mensaje posterior', async () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     ;(appendSupportMessage as jest.Mock).mockResolvedValueOnce({ error: 'RPC caída' })
 
     render(<SupportChat userId="user-1" embedded ticketId="ticket-1" />)
@@ -655,8 +730,9 @@ describe('SupportChat', () => {
 
     await waitFor(() => expect(appendSupportMessage).toHaveBeenCalledWith('ticket-1', 'Segundo mensaje'))
     expect(socket.emit).not.toHaveBeenCalledWith('support:message-created', expect.objectContaining({ message: 'Segundo mensaje' }))
-    expect(consoleError).toHaveBeenCalledWith('Failed to send message:', 'RPC caída')
-    consoleError.mockRestore()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo confirmar el envío')
+    expect(screen.getByPlaceholderText('Escribe tu consulta...')).toHaveValue('Segundo mensaje')
+    expect(screen.queryByText('Segundo mensaje')).not.toBeInTheDocument()
   })
 
   it('ignora mensajes socket de otros tickets', async () => {

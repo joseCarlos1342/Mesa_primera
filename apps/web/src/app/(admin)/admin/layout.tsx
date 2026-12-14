@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import "./admin.css";
 import { getAdminNavCounts } from "@/app/actions/admin-nav";
 import { AdminShell } from "@/components/admin/shell/admin-shell";
+import { AdminInbox } from "@/components/admin/admin-inbox";
 import { OneSignalPushOptIn } from "@/components/OneSignalPushOptIn";
 import { ADMIN_THEME_COOKIE, parseAdminTheme } from "@/lib/admin-theme";
 import { createClient } from "@/utils/supabase/server";
@@ -34,7 +35,12 @@ export default async function AdminLayout({
         counts={counts}
         email={user?.email ?? null}
         theme={theme}
-        topActions={user ? <OneSignalPushOptIn userId={user.id} appearance="admin" /> : null}
+        topActions={user ? (
+          <>
+            <AdminInbox key={user.id} userId={user.id} />
+            <OneSignalPushOptIn userId={user.id} appearance="admin" />
+          </>
+        ) : null}
       >
         {children}
       </AdminShell>

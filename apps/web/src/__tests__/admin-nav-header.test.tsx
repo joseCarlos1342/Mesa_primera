@@ -2,13 +2,16 @@
  * Navegación del admin: marca a /admin, Broadcast como acción de la barra superior,
  * volver en subrutas y sin enlaces redundantes al panel en páginas de primer nivel.
  */
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { createClient } from '@/utils/supabase/client'
+import { createClient as serverClient } from '@/utils/supabase/server'
 import fs from 'fs'
 import path from 'path'
 import { usePathname, useRouter } from 'next/navigation'
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(), useRouter: jest.fn() }))
 jest.mock('next/headers', () => ({ cookies: jest.fn().mockResolvedValue({ get: () => undefined }) }))
+jest.mock('@/utils/supabase/client', () => ({ createClient: jest.fn() }))
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn().mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } }),
 }))
@@ -51,6 +54,88 @@ describe('Admin layout', () => {
 })
 
 const FIRST_LEVEL_PAGES = ['broadcast', 'alerts', 'audit', 'deposits', 'withdrawals', 'ganancias']
+
+describe('Avisos personales del administrador', () => {
+  const deposit = {
+    id: 'd', type: 'deposit_request', title: 'Nuevo depósito', body: 'Pendiente',
+    user_id: 'admin', read_at: null, created_at: '2026-12-10T10:00:00Z', data: { url: '//evil.example' },
+  }
+  const foreign = { ...deposit, user_id: 'player', title: 'Recibo ajeno' }
+  const read = { ...deposit, read_at: '2026-12-10T10:01:00Z' }
+
+  async function mount() {
+    jest.mocked(serverClient).mockResolvedValueOnce({
+      auth: { getUser: async () => ({ data: { user: { id: 'admin' } } }) },
+    } as never)
+    const select = jest.fn().mockReturnThis()
+    const db = {
+      from: jest.fn().mockReturnThis(), select, eq: jest.fn().mockReturnThis(),
+      order: jest.fn().mockReturnThis(), limit: jest.fn().mockResolvedValue({ data: [deposit, foreign] }),
+      update: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(),
+      channel: jest.fn().mockReturnThis(), on: jest.fn().mockReturnThis(),
+      subscribe: jest.fn().mockReturnThis(), removeChannel: jest.fn(),
+    }
+    jest.mocked(createClient).mockReturnValue(db as never)
+    const view = await renderLayout('/admin')
+    fireEvent.click(await screen.findByRole('button', { name: 'Avisos personales: 1 sin leer' }))
+    return { db, ...view }
+  }
+
+  it('aísla los recibos, sincroniza altas y lecturas una sola vez y solo enlaza destinos fijos', async () => {
+    const { db, unmount } = await mount()
+    expect(db.eq).toHaveBeenCalledWith('user_id', 'admin')
+    expect(db.channel).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Recibo ajeno')).toBeNull()
+    const panel = within(screen.getByRole('dialog', { name: 'Avisos personales' }))
+    expect(panel.getByRole('link')).toHaveAttribute('href', '/admin/deposits')
+    function emit(event: string, row: typeof deposit | typeof read) {
+      const listener = db.on.mock.calls.find(([, opts]) => opts.event === event)!
+      expect(listener[1]).toMatchObject({ table: 'notifications', filter: 'user_id=eq.admin' })
+      act(() => listener[2]({ new: row }))
+    }
+    emit('INSERT', { ...foreign, id: 'x' })
+    emit('UPDATE', { ...read, user_id: 'player' })
+    emit('INSERT', deposit)
+    expect(screen.queryByText('Recibo ajeno')).toBeNull()
+    expect(panel.getAllByText('Marcar como leído')).toHaveLength(1)
+    emit('UPDATE', read)
+    expect(panel.queryByText('Marcar como leído')).toBeNull()
+    emit('INSERT', { ...deposit, id: 'w', type: 'withdrawal_request', title: 'Retiro' })
+    emit('INSERT', { ...deposit, id: 'b', type: 'broadcast', title: 'Mensaje' })
+    expect(panel.getByText('Mensaje')).toBeInTheDocument()
+    expect(panel.getAllByRole('link')).toHaveLength(2)
+    expect(panel.getByText('Ver retiros')).toHaveAttribute('href', '/admin/withdrawals')
+    emit('INSERT', { ...deposit, id: 's', type: 'server_alert', title: 'Alerta crítica' })
+    expect(panel.getByText('Ver registro del servidor')).toHaveAttribute('href', '/admin/server-log')
+    unmount()
+    expect(db.removeChannel).toHaveBeenCalledWith(db)
+  })
+
+  it('mantiene sin leer hasta confirmar la fila propia y permite reintentar', async () => {
+    const { db } = await mount()
+    db.eq.mockClear()
+    db.select.mockResolvedValueOnce({ data: [{ ...read, user_id: 'player' }] })
+      .mockResolvedValueOnce({ data: [read] })
+    fireEvent.click(screen.getByText('Marcar como leído'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/confirmar/)
+    expect(db.eq).toHaveBeenCalledWith('user_id', 'admin')
+    expect(db.eq).toHaveBeenCalledWith('id', 'd')
+    expect(db.is).toHaveBeenCalledWith('read_at', null)
+    fireEvent.click(screen.getByText('Marcar como leído'))
+    expect(await screen.findByText('Leído')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('recupera avisos al reconectar y permite reintentar si falla la consulta', async () => {
+    const { db } = await mount()
+    db.limit.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ data: [read] })
+    act(() => db.subscribe.mock.calls[0][0]('SUBSCRIBED'))
+    fireEvent.click(await screen.findByText('Reintentar'))
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando avisos')
+    expect(await screen.findByText('Leído')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
 
 describe('Páginas de primer nivel sin enlace redundante al panel', () => {
   for (const name of FIRST_LEVEL_PAGES) {

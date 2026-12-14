@@ -2,6 +2,7 @@ import { Ban, ShieldAlert, Smartphone, Users } from "lucide-react";
 import Link from "next/link";
 import { formatCurrency } from "@/utils/format";
 import { UserBanControl } from "@/components/admin/UserBanControl";
+import { UserMessageControl } from "@/components/admin/UserMessageControl";
 import { UserBalanceControl } from "@/components/admin/UserBalanceControl";
 import { UserSearch } from "@/components/admin/UserSearch";
 import { getUsersList } from "@/app/actions/admin-users";
@@ -159,12 +160,13 @@ export default async function AdminUsersPage(props: PageProps) {
       header: "Moderación",
       align: "right",
       render: (user) => (
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           <Link href={`/admin/ledger/${user.id}`} className={buttonClasses({ size: "sm", variant: "ghost" })}>
             Historial
           </Link>
           {user.role !== 'admin' && (
             <>
+              <UserMessageControl userId={user.id} userName={user.username || user.display_name} />
               <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} />
               <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} />
             </>
@@ -200,6 +202,9 @@ export default async function AdminUsersPage(props: PageProps) {
             </Link>
             {user.role !== 'admin' && (
               <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-3 grid">
+                  <UserMessageControl userId={user.id} userName={user.username || user.display_name} />
+                </div>
                 <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} layout="mobile-split" />
                 <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} layout="mobile-split" />
               </div>

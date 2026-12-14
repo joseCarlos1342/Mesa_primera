@@ -189,7 +189,7 @@ describe('social actions', () => {
     })
   })
 
-  it('crea una solicitud de amistad y notifica al receptor', async () => {
+  it('delega el aviso de solicitud al trigger', async () => {
     const friendshipInsert = jest.fn().mockResolvedValue({ error: null })
     const notificationInsert = jest.fn().mockResolvedValue({ error: null })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
@@ -199,12 +199,8 @@ describe('social actions', () => {
 
     await expect(sendFriendRequest('friend-1')).resolves.toEqual({ success: true })
     expect(friendshipInsert).toHaveBeenCalledWith({ user_id: 'user-123', friend_id: 'friend-1', status: 'pending' })
-    expect(notificationInsert).toHaveBeenCalledWith(expect.objectContaining({
-      user_id: 'friend-1',
-      type: 'friend_request',
-      body: 'Rivera quiere ser tu amigo.',
-      data: { senderId: 'user-123' },
-    }))
+    expect(notificationInsert).not.toHaveBeenCalled()
+    expect(createClient).toHaveBeenCalledTimes(1)
     expect(revalidatePath).toHaveBeenCalledWith('/friends')
   })
 
@@ -230,7 +226,7 @@ describe('social actions', () => {
     expect(revalidatePath).toHaveBeenCalledWith('/friends')
   })
 
-  it('acepta una solicitud y notifica al iniciador original', async () => {
+  it('delega el aviso de aceptación al trigger sin volver a consultar la amistad', async () => {
     const friendEq = jest.fn().mockResolvedValue({ error: null })
     const idEqForUpdate = jest.fn().mockReturnValue({ eq: friendEq })
     const update = jest.fn().mockReturnValue({ eq: idEqForUpdate })
@@ -246,14 +242,11 @@ describe('social actions', () => {
     await expect(acceptFriendRequest('friendship-1')).resolves.toEqual({ success: true })
     expect(update).toHaveBeenCalledWith({ status: 'accepted' })
     expect(friendEq).toHaveBeenCalledWith('friend_id', 'user-123')
-    expect(notificationInsert).toHaveBeenCalledWith(expect.objectContaining({
-      user_id: 'sender-1',
-      type: 'friend_accepted',
-      data: { friendId: 'user-123' },
-    }))
+    expect(select).not.toHaveBeenCalled()
+    expect(notificationInsert).not.toHaveBeenCalled()
   })
 
-  it('maneja aceptar amistad sin sesión, error de update y amistad sin iniciador', async () => {
+  it('maneja aceptar amistad sin sesión, error de update y éxito sin consulta adicional', async () => {
     const unauthSupabase = queuedSupabase({}, null)
     ;(createClient as jest.Mock).mockResolvedValueOnce(unauthSupabase)
 
@@ -271,14 +264,11 @@ describe('social actions', () => {
     const friendEq = jest.fn().mockResolvedValue({ error: null })
     const idEqForUpdate = jest.fn().mockReturnValue({ eq: friendEq })
     const update = jest.fn().mockReturnValue({ eq: idEqForUpdate })
-    const single = jest.fn().mockResolvedValue({ data: null, error: null })
-    const idEqForSelect = jest.fn().mockReturnValue({ single })
-    const select = jest.fn().mockReturnValue({ eq: idEqForSelect })
-    const supabase = queuedSupabase({ friendships: [{ update }, { select }] })
+    const supabase = queuedSupabase({ friendships: [{ update }] })
     ;(createClient as jest.Mock).mockResolvedValueOnce(supabase)
 
     await expect(acceptFriendRequest('friendship-1')).resolves.toEqual({ success: true })
-    expect(supabase.from).toHaveBeenCalledTimes(2)
+    expect(supabase.from).toHaveBeenCalledTimes(1)
   })
 
   it('elimina amistad si pertenece al usuario y maneja errores o falta de sesión', async () => {
@@ -422,11 +412,12 @@ describe('social actions', () => {
     ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ notifications: [{ select: selectWithError }] }))
     await expect(getNotifications()).resolves.toEqual([])
 
-    const markEq = jest.fn().mockResolvedValue({ error: null })
+    const marked = jest.fn().mockResolvedValue({ data: [{ id: 'n1', read_at: '2026-01-01' }], error: null })
+    const markEq = jest.fn().mockReturnValueOnce({ eq: jest.fn().mockReturnValue({ select: marked }) })
     const update = jest.fn().mockReturnValue({ eq: markEq })
     ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ notifications: [{ update }] }))
     await expect(markNotificationAsRead('n1')).resolves.toEqual({ success: true })
-    expect(update).toHaveBeenCalledWith({ is_read: true })
+    expect(update).toHaveBeenCalledWith({ read_at: expect.any(String) })
     expect(revalidatePath).toHaveBeenCalledWith('/')
 
     const deleteEq = jest.fn().mockResolvedValue({ error: new Error('delete notification failed') })
@@ -434,6 +425,19 @@ describe('social actions', () => {
     ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ notifications: [{ delete: deleteFn }] }))
     await expect(deleteNotification('n1')).resolves.toEqual({ success: false })
     expect(revalidatePath).toHaveBeenCalledWith('/')
+  })
+
+  it('no confirma lectura sin sesión ni con cero filas afectadas', async () => {
+    const select = jest.fn().mockResolvedValue({ data: [], error: null })
+    const eq = jest.fn().mockReturnThis()
+    const update = jest.fn().mockReturnValue({ eq, select })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({}, null))
+      .mockResolvedValueOnce(queuedSupabase({ notifications: [{ update }] }))
+    await expect(markNotificationAsRead('n1')).resolves.toEqual({ success: false })
+    await expect(markNotificationAsRead('n1')).resolves.toEqual({ success: false })
+    expect(eq).toHaveBeenCalledWith('user_id', currentUser.id)
+    expect(eq).toHaveBeenCalledWith('id', 'n1')
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
   it('rechaza actualizar apodo vacío o demasiado largo', async () => {

@@ -49,6 +49,7 @@ describe('ConsultasPage', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Consultas e incidencias' })).toBeInTheDocument()
     expect(screen.getByText('Bandeja de reclamos')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Solo bugs de beta' })).toHaveAttribute('href', '/admin/consultas?beta=1')
     expect(screen.getByRole('searchbox', { name: 'Buscar en consultas globales' })).toBeInTheDocument()
     const submit = screen.getByRole('button', { name: /buscar/i })
     expect(submit).toHaveAttribute('type', 'submit')
@@ -65,6 +66,12 @@ describe('ConsultasPage', () => {
     expect(screen.getByText('replay')).toBeInTheDocument()
     expect(screen.getByText('user')).toBeInTheDocument()
     expect(mockGlobalSearch).not.toHaveBeenCalled()
+  })
+
+  it('consulta solo reportes de beta y permite volver a todos', async () => {
+    render(await ConsultasPage({ searchParams: Promise.resolve({ beta: '1' }) }))
+    expect(mockListAdminIssueTickets).toHaveBeenCalledWith(true)
+    expect(screen.getByRole('link', { name: 'Todos los reclamos' })).toHaveAttribute('href', '/admin/consultas')
   })
 
   it('lista resultados, enlaces por entidad y CTA de disputa con evidencia', async () => {

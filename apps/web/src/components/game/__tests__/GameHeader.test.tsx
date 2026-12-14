@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { GameHeader } from '../game-header'
 import { useFullscreen } from '@/hooks/useFullscreen'
+import { createSupportIssue } from '@/app/actions/support'
+
+jest.mock('@/app/actions/support', () => ({ createSupportIssue: jest.fn() }))
 
 jest.mock('@/hooks/useFullscreen', () => ({
   useFullscreen: jest.fn(),
@@ -18,6 +21,48 @@ describe('GameHeader', () => {
       isSupported: true,
       toggle: jest.fn(),
     })
+  })
+
+  it('reporta en la misma mesa, conserva el borrador y solo envía texto y origen fijo', async () => {
+    const leave = jest.fn()
+    const submit = jest.mocked(createSupportIssue)
+    submit.mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ data: { ticket_id: 'ref-123', message_id: 'msg-1' } })
+    render(<GameHeader onMenuClick={leave} />)
+    const open = screen.getByRole('button', { name: 'Reportar bug' })
+    fireEvent.click(open)
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '  No funciona el audio  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(await screen.findByRole('alert')).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(open)
+    expect(screen.getByRole('textbox')).toHaveValue('  No funciona el audio  ')
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('ref-123')
+    expect(submit.mock.calls).toEqual(Array(2).fill([{ category: 'beta_bug', message: '[Bug beta · Mesa] No funciona el audio' }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    expect(leave).not.toHaveBeenCalled()
+    expect(open).toBeVisible()
+  })
+
+  it('bloquea envíos simultáneos y permite volver a la mesa mientras llega la respuesta', async () => {
+    const submit = jest.mocked(createSupportIssue)
+    submit.mockResolvedValueOnce({ error: 'Error interno' })
+    render(<GameHeader />)
+    const open = screen.getByRole('button', { name: 'Reportar bug' })
+    fireEvent.click(open)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Se corta el audio' } })
+    const send = screen.getByRole('button', { name: 'Enviar' })
+    fireEvent.click(send)
+    expect(send).toBeDisabled()
+    fireEvent.click(send)
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(open)
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('Error interno')
+    expect(screen.getByRole('textbox')).toHaveValue('Se corta el audio')
+    expect(submit).toHaveBeenCalledTimes(1)
   })
 
   it('abre el menú (role=menu) y dispara eventos de las acciones principales', () => {

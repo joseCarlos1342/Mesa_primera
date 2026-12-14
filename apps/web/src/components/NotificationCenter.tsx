@@ -24,13 +24,16 @@ interface AppNotification {
 export function NotificationCenter({ userId }: NotificationCenterProps) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [isMarkingAll, setIsMarkingAll] = useState(false);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
+  const unreadCount = notifications.filter((notification) => !notification.read_at).length;
   const supabase = createClient();
   const router = useRouter();
 
   useEffect(() => {
+    setNotifications([]);
     if (!userId) return;
+    let active = true;
 
     // 1. Fetch initial notifications
     const fetchNotifications = async () => {
@@ -41,10 +44,15 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
         .order('created_at', { ascending: false })
         .limit(20);
 
-      if (data) {
-        const typedNotifications = data as AppNotification[];
-        setNotifications(typedNotifications);
-        setUnreadCount(typedNotifications.filter((notification) => !notification.read_at).length);
+      if (active && data) {
+        setNotifications(current => {
+          const byId = new Map(current.map(n => [n.id, n]));
+          for (const row of data as AppNotification[]) {
+            const existing = byId.get(row.id);
+            byId.set(row.id, { ...row, read_at: existing?.read_at ?? row.read_at });
+          }
+          return [...byId.values()];
+        });
       }
     };
 
@@ -62,9 +70,9 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
           filter: `user_id=eq.${userId}`,
         },
         (payload: { new: AppNotification }) => {
-          const newNotif = payload.new as AppNotification;
-          setNotifications(prev => [newNotif, ...prev]);
-          setUnreadCount(prev => prev + 1);
+          if (!active) return;
+          const newNotif = payload.new;
+          setNotifications(prev => prev.some(n => n.id === newNotif.id) ? prev : [newNotif, ...prev]);
           
           // Play sound
           try {
@@ -74,23 +82,58 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
           } catch { /* audio play not critical */ }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${userId}`,
+        },
+        ({ new: row }: { new: Pick<AppNotification, 'id' | 'read_at'> }) => {
+          if (!active || !row.read_at) return;
+          setNotifications(prev => prev.map(n =>
+            n.id === row.id && !n.read_at ? { ...n, read_at: row.read_at } : n
+          ));
+        }
+      )
       .subscribe();
 
     return () => {
+      active = false;
       supabase.removeChannel(channel);
     };
   }, [userId, supabase]);
 
   const markAllRead = async () => {
-    const { error } = await supabase
-      .from('notifications')
-      .update({ read_at: new Date().toISOString() })
-      .eq('user_id', userId)
-      .is('read_at', null);
+    if (isMarkingAll || notifications.length === 0) return;
+    // Corte del servidor: incluye avisos antiguos fuera de la página, no los posteriores.
+    const cutoff = notifications.reduce((latest, n) =>
+      Date.parse(n.created_at) > Date.parse(latest) ? n.created_at : latest,
+      notifications[0].created_at);
+    setIsMarkingAll(true);
+    try {
+      const { data, error } = await supabase
+        .from('notifications')
+        .update({ read_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .is('read_at', null)
+        .lte('created_at', cutoff)
+        .select('id, read_at');
 
-    if (!error) {
-      setNotifications(prev => prev.map(n => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })));
-      setUnreadCount(0);
+      if (error) return;
+
+      // Solo se reflejan las filas que la base confirmó; el resto sigue sin leer.
+      const rows = (data ?? []) as Array<{ id: string; read_at: string | null }>;
+      const confirmed = new Map(rows.map(row => [row.id, row.read_at]));
+      if (confirmed.size === 0) return;
+      setNotifications(prev => prev.map(n => (
+        confirmed.has(n.id) ? { ...n, read_at: n.read_at ?? confirmed.get(n.id) ?? null } : n
+      )));
+    } catch {
+      // Red caída o respuesta inesperada: no se marca nada y el botón queda para reintentar.
+    } finally {
+      setIsMarkingAll(false);
     }
   };
 
@@ -100,7 +143,6 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
     const res = await deleteNotification(id);
     if (res.success) {
       setNotifications(prev => prev.filter(n => n.id !== id));
-      setUnreadCount(prev => notifications.find(n => n.id === id && !n.read_at) ? Math.max(0, prev - 1) : prev);
     }
     setIsDeleting(null);
   };
@@ -110,9 +152,6 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
     const res = await deleteNotification(n.id);
     if (res.success) {
       setNotifications(prev => prev.filter(item => item.id !== n.id));
-      if (!n.read_at) {
-        setUnreadCount(prev => Math.max(0, prev - 1));
-      }
     }
 
     setIsOpen(false);
@@ -134,13 +173,14 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
         router.push(friendId ? `/friends?chat=${friendId}` : '/friends');
         break;
       }
-      case 'deposit_success':
-      case 'withdraw_success':
-      case 'wallet_update':
-        router.push('/wallet');
+      case 'support_reply':
+      case 'issue_reply':
+        window.dispatchEvent(new CustomEvent('open-support-chat', {
+          detail: n.type === 'issue_reply' ? 'issues' : 'list',
+        }));
         break;
       default:
-        // Default might be profile or home
+        if (WALLET_TYPES.has(n.type)) router.push('/wallet');
         break;
     }
   };
@@ -206,7 +246,8 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
             <button
               type="button"
               onClick={markAllRead}
-              className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border border-[#8b6b2e]/80 text-lg font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
+              disabled={isMarkingAll}
+              className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border border-[#8b6b2e]/80 text-lg font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:opacity-50"
             >
               <CheckCheck className="h-5 w-5" aria-hidden="true" />
               Marcar todas como leídas
@@ -280,21 +321,36 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
   );
 }
 
+const WALLET_TYPES = new Set([
+  'transfer_received',
+  'balance_adjustment',
+  'deposit_pending',
+  'withdrawal_pending',
+  'deposit_completed',
+  'withdrawal_completed',
+  'deposit_success',
+  'withdraw_success',
+  'withdrawal_success',
+  'deposit_failed',
+  'withdrawal_failed',
+  'wallet_update',
+]);
+
 const NAVIGABLE_TYPES = new Set([
   'game_invite',
   'friend_request',
   'friend_accepted',
   'friend_removed',
   'direct_message',
-  'deposit_success',
-  'withdraw_success',
-  'wallet_update',
+  'support_reply',
+  'issue_reply',
+  ...WALLET_TYPES,
 ]);
 
 function notificationIcon(type: string) {
   if (type?.startsWith('friend')) return UserPlus;
   if (type === 'game_invite') return Gamepad2;
-  if (type === 'direct_message') return MessageCircle;
-  if (type?.startsWith('deposit') || type?.startsWith('withdraw') || type === 'wallet_update') return Wallet;
+  if (type === 'direct_message' || type === 'support_reply') return MessageCircle;
+  if (type?.startsWith('deposit') || type?.startsWith('withdraw') || WALLET_TYPES.has(type)) return Wallet;
   return Info;
 }

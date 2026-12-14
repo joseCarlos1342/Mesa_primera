@@ -1,73 +1,74 @@
 'use client';
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import type { SocketBroadcastEvent } from '@/lib/broadcast';
+import { createClient } from '@/utils/supabase/client';
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 
-/**
- * Global Socket.IO client for `/notifications` namespace.
- * Connects once per player session, registers user for targeted notifications,
- * and dispatches a custom DOM event when a broadcast arrives so that
- * NotificationCenter can pick it up without tight coupling.
- */
+function notificationEndpoint() {
+  const configured = window.__MESA_PRIMERA_RUNTIME_ENV__?.NEXT_PUBLIC_SOCKET_URL?.trim()
+    || process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
+  try {
+    const endpoint = new URL(configured || `${window.location.protocol}//${window.location.hostname}:2568`);
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+    if (!configured && !local) return null;
+    if (endpoint.protocol !== 'https:' && !(local && endpoint.protocol === 'http:')) return null;
+    if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return null;
+    return `${endpoint.href.replace(/\/+$/, '')}/notifications`;
+  } catch {
+    return null;
+  }
+}
+
+/** Difusiones del motor; la bandeja individual usa Supabase Realtime. */
 export function useNotificationSocket(userId: string | undefined) {
   const socketRef = useRef<Socket | null>(null);
 
-  const getSocketUrl = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      const runtimeUrl = (window as any).__MESA_PRIMERA_RUNTIME_ENV__?.NEXT_PUBLIC_SOCKET_URL;
-      if (runtimeUrl) return runtimeUrl;
-
-      const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
-      return `${protocol}//${window.location.hostname}:2568`;
-    }
-
-    return (
-      process.env.NEXT_PUBLIC_SOCKET_URL ||
-      process.env.SOCKET_URL ||
-      'http://127.0.0.1:2568'
-    );
-  }, []);
-
   useEffect(() => {
     if (!userId) return;
+    const endpoint = notificationEndpoint();
+    if (!endpoint) return;
+    let disposed = false;
+    let currentToken: string | undefined;
 
-    const socketUrl = getSocketUrl();
-    const socket = io(`${socketUrl}/notifications`, {
-      withCredentials: true,
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 10000,
-    });
+    const disconnect = () => {
+      socketRef.current?.removeAllListeners();
+      socketRef.current?.disconnect();
+      socketRef.current = null;
+      currentToken = undefined;
+    };
 
-    socketRef.current = socket;
-
-    socket.on('connect', () => {
-      socket.emit('register', userId);
-    });
-
-    socket.on('notification', (data: SocketBroadcastEvent) => {
-      // Dispatch a custom event so NotificationCenter can deduplicate
-      window.dispatchEvent(
-        new CustomEvent('socket-notification', { detail: data })
-      );
-    });
-
-    socket.on('disconnect', (reason) => {
-      console.log(`[NotifSocket] Disconnected: ${reason}`);
-    });
-
-    socket.on('reconnect', () => {
-      socket.emit('register', userId);
+    const { data: { subscription } } = createClient().auth.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
+      if (disposed) return;
+      const accessToken = event !== 'SIGNED_OUT' && session?.user.id === userId
+        ? session.access_token : undefined;
+      if (accessToken === currentToken) return;
+      disconnect();
+      if (!accessToken) return;
+      const socket = io(endpoint, {
+        auth: { accessToken },
+        withCredentials: true,
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 10000,
+      });
+      currentToken = accessToken;
+      socketRef.current = socket;
+      // `connect` se emite también al reconectar. El servidor deriva el ID del JWT.
+      socket.on('connect', () => { socket.emit('register'); });
+      socket.on('notification', (data: SocketBroadcastEvent) => {
+        window.dispatchEvent(new CustomEvent('socket-notification', { detail: data }));
+      });
     });
 
     return () => {
-      socket.disconnect();
-      socketRef.current = null;
+      disposed = true;
+      subscription.unsubscribe();
+      disconnect();
     };
-  }, [userId, getSocketUrl]);
+  }, [userId]);
 
   return socketRef;
 }

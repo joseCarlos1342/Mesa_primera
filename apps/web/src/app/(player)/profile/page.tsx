@@ -15,7 +15,7 @@ import { AuthButton, AuthField } from '@/components/auth/AuthForm';
 import { CodeInput } from '@/components/auth/CodeInput';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
 import { Section, Skeleton, playerButton } from '@/components/player/PlayerUI';
-import { LockToggle, ProfileHelp, ProfileIdentity, ProfileStats } from './_components/ProfileSections';
+import { LockToggle, ProfileHelp, ProfileIdentity, ProfileStats, PushPreferences } from './_components/ProfileSections';
 
 export default function ProfilePage() {
   const supabase = createClient();
@@ -261,6 +261,7 @@ export default function ProfilePage() {
             disabled={saving}
           />
           <ProfileStats stats={stats} />
+          {user && <PushPreferences key={user.id} userId={user.id} />}
         </div>
 
         <div className="min-w-0 space-y-12">

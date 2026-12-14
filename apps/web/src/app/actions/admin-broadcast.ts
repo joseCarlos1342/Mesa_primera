@@ -1,10 +1,32 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
 import { ensureAdminWithAal2 } from "./admin-guard";
 import { BROADCAST_TYPES, type BroadcastInput, type BroadcastResult } from "@/lib/broadcast";
+
+const playerNotice = z.object({
+  playerId: z.string().uuid(),
+  body: z.string().trim().min(1).max(1000),
+});
+
+export async function sendPlayerNotice(playerId: string, body: string) {
+  const supabase = await createClient();
+  await ensureAdminWithAal2(supabase);
+  const parsed = playerNotice.safeParse({ playerId, body });
+  if (!parsed.success) throw new Error("Mensaje o destinatario inválido.");
+  // La RPC limita frecuencia y audita en la misma transacción que la bandeja.
+  const { data, error } = await supabase.rpc("notify_user", {
+    p_user_id: parsed.data.playerId,
+    p_type: "admin_message",
+    p_title: "Mensaje de administración",
+    p_body: parsed.data.body,
+  });
+  if (error || !data) throw new Error("No se pudo confirmar el mensaje.");
+  return { success: true };
+}
 
 export type BroadcastHistoryRow = {
   id: string;

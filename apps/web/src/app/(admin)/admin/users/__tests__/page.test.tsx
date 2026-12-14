@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import AdminUsersPage, { dynamic, revalidate } from '../page'
 import { getUsersList } from '@/app/actions/admin-users'
 
+jest.mock('@/app/actions/admin-broadcast', () => ({ sendPlayerNotice: jest.fn() }))
+
 jest.mock('@/app/actions/admin-users', () => ({
   getUsersList: jest.fn(),
 }))

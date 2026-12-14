@@ -93,12 +93,7 @@ export async function sendFriendRequest(friendId: string) {
 
   revalidatePath("/friends");
 
-  if (!error) {
-    // Create notification for receiver
-    const senderName = user.user_metadata?.username || user.email?.split('@')[0] || "Alguien";
-    await createNotification(friendId, "friend_request", "Solicitud de Amistad", `${senderName} quiere ser tu amigo.`, { senderId: user.id });
-  }
-
+  // El trigger de friendships crea el aviso y su outbox en la misma transacción.
   return { success: !error };
 }
 
@@ -124,18 +119,7 @@ export async function acceptFriendRequest(friendshipId: string) {
 
   revalidatePath("/friends");
 
-  // Get original initiator to notify them
-  const { data: friendship } = await supabase
-    .from("friendships")
-    .select("user_id")
-    .eq("id", friendshipId)
-    .single();
-
-  if (friendship) {
-    const myName = user.user_metadata?.username || user.email?.split('@')[0] || "Alguien";
-    await createNotification(friendship.user_id, "friend_accepted", "Solicitud Aceptada", `${myName} ha aceptado tu solicitud de amistad.`, { friendId: user.id });
-  }
-
+  // Solo el trigger de transición pending → accepted avisa al solicitante.
   return { success: true };
 }
 
@@ -206,13 +190,18 @@ export async function getNotifications() {
 
 export async function markNotificationAsRead(id: string) {
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { success: false };
+  const { data, error } = await supabase
     .from("notifications")
-    .update({ is_read: true })
-    .eq("id", id);
-  
+    .update({ read_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .select("id, read_at");
+
+  if (error || data?.length !== 1 || data[0].id !== id || !data[0].read_at) return { success: false };
   revalidatePath("/");
-  return { success: !error };
+  return { success: true };
 }
 
 export async function deleteNotification(id: string) {
