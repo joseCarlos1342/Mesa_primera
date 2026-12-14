@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { io, Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { Send, MessageSquare, Clock, CheckCircle2, ChevronLeft, ChevronRight, PlusCircle, Lock, Paperclip, AlertTriangle } from 'lucide-react';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,6 +10,7 @@ import {
   appendSupportMessage,
   closeSupportTicket,
   listUserTickets,
+  getSupportTicket,
   getSupportTicketHistory,
   getSupportAttachmentUrl,
   uploadSupportAttachment,
@@ -21,10 +22,11 @@ import { getPlayerIssueMessages, listPlayerIssueTickets, type AdminIssueTicket, 
 import { closeIssueTicket } from '@/app/actions/admin-issues';
 import { IssueAttachmentComposer } from '@/components/IssueAttachmentComposer';
 import { IssueAttachmentList } from '@/components/IssueAttachmentList';
-import { createClient } from '@/utils/supabase/client';
+import { useSupportSocket } from './use-support-socket';
 
 interface SupportChatProps {
   userId: string;
+  adminId?: string;
   isAdmin?: boolean;
   embedded?: boolean;
   ticketId?: string;
@@ -36,6 +38,16 @@ interface ChatMessage {
   text: string;
   time: string;
   ticketId: string;
+}
+
+function mergeById<T extends { id: string }>(current: T[], incoming: T[]) {
+  return [...new Map([...current, ...incoming].map(item => [item.id, item])).values()];
+}
+
+// En una misma consulta una respuesta tardía no puede deshacer la atención ni el cierre.
+function advanceStatus(current: SupportTicketStatus | null, next: SupportTicketStatus) {
+  if (current === 'finalized' || (current === 'attended' && next === 'pending')) return current;
+  return next;
 }
 
 interface TicketListItem {
@@ -54,7 +66,7 @@ const issueCategoryOptions: ReadonlyArray<{ value: SupportIssueCategory; label: 
   { value: 'other', label: 'Otro problema', description: 'Cuéntanos qué ocurrió.' },
 ];
 
-export function SupportChat({ userId, isAdmin = false, embedded = false, ticketId: initialTicketId }: SupportChatProps) {
+export function SupportChat({ userId, adminId, isAdmin = false, embedded = false, ticketId: initialTicketId }: SupportChatProps) {
   const [isOpen, setIsOpen] = useState(embedded);
   const [view, setView] = useState<'list' | 'chat' | 'issue' | 'issues'>(isAdmin || initialTicketId ? 'chat' : 'list');
   const [activeTicketId, setActiveTicketId] = useState<string | null>(initialTicketId || null);
@@ -63,6 +75,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [attachments, setAttachments] = useState<SupportAttachment[]>([]);
   const [openingAttachmentId, setOpeningAttachmentId] = useState<string | null>(null);
+  const [fallback, setFallback] = useState<{ url: string; name: string } | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -83,18 +96,10 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
   const [attachmentVersion, setAttachmentVersion] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const socketRef = useRef<Socket | null>(null);
-  const pendingSocketEventsRef = useRef<Array<[string, unknown]>>([]);
 
   const isFinalized = ticketStatus === 'finalized';
-
-  const emitSocketEvent = useCallback((event: string, payload: unknown) => {
-    if (socketRef.current) {
-      socketRef.current.emit(event, payload);
-      return;
-    }
-    pendingSocketEventsRef.current.push([event, payload]);
-  }, []);
+  const chatOpen = useRef(isOpen);
+  useEffect(() => { chatOpen.current = isOpen; }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || isAdmin || view !== 'issues') return;
@@ -130,11 +135,12 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
 
   // Load message history for active ticket
   useEffect(() => {
+    let cancelled = false;
     async function loadHistory() {
       if (!activeTicketId) { setMessages([]); setAttachments([]); setAttachmentError(null); return; }
       const result = await getSupportTicketHistory(activeTicketId);
-      if (result.data) {
-        setMessages(result.data.messages.map(msg => ({
+      if (!cancelled && result.data) {
+        const history = result.data.messages.map(msg => ({
           id: msg.id,
           sender: isAdmin
             ? (msg.from_admin ? 'Tú' : 'Jugador')
@@ -142,29 +148,29 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
           text: msg.message,
           time: new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           ticketId: msg.ticket_id,
-        })));
-        setAttachments(result.data.attachments ?? []);
+        }));
+        // El historial está ordenado y puede ser anterior a los eventos ya visibles.
+        setMessages(current => mergeById(history, current));
+        const incoming = result.data.attachments ?? [];
+        setAttachments(current => mergeById(current, incoming));
         setAttachmentError(null);
       }
     }
     if (isOpen && (view === 'chat' || (isAdmin && userId))) loadHistory();
+    return () => { cancelled = true; };
   }, [userId, isOpen, view, activeTicketId, isAdmin]);
 
   // Fetch ticket status when active ticket changes
   useEffect(() => {
-    async function fetchStatus() {
-      if (!activeTicketId) { setTicketStatus(null); return; }
-      const { getSupportTicket } = await import('@/app/actions/support');
-      const result = await getSupportTicket(activeTicketId);
-      if (result.data) setTicketStatus(result.data.status);
-    }
-    fetchStatus();
+    if (!activeTicketId) return;
+    let cancelled = false;
+    void getSupportTicket(activeTicketId).then(({ data }) => {
+      if (!cancelled && data) setTicketStatus(current => advanceStatus(current, data.status));
+    });
+    return () => { cancelled = true; };
   }, [activeTicketId]);
 
-  // Socket.IO connection and event listeners
   useEffect(() => {
-    let cancelled = false;
-    let s: Socket | null = null;
     const handleOpenChat = (event: Event) => {
       if (!isAdmin && event instanceof CustomEvent && (event.detail === 'list' || event.detail === 'issues')) {
         setSelectedIssue(null);
@@ -173,26 +179,11 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
       setIsOpen(true);
     };
     window.addEventListener('open-support-chat', handleOpenChat);
+    return () => window.removeEventListener('open-support-chat', handleOpenChat);
+  }, [isAdmin]);
 
-    void (async () => {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (cancelled || !session?.access_token) return;
-
-    const socketUrl = (typeof window !== 'undefined' && (window as any).__MESA_PRIMERA_RUNTIME_ENV__?.NEXT_PUBLIC_SOCKET_URL)
-      || process.env.NEXT_PUBLIC_SOCKET_URL
-      || (typeof window !== 'undefined' ? `${window.location.protocol === 'https:' ? 'https:' : 'http:'}//${window.location.hostname}:2568` : 'http://127.0.0.1:2568');
-    s = io(`${socketUrl}/support`, {
-      auth: { accessToken: session.access_token },
-      withCredentials: true,
-    });
-    socketRef.current = s;
-    for (const [event, payload] of pendingSocketEventsRef.current.splice(0)) {
-      s.emit(event, payload);
-    }
-
-    // Join ticket room for scoped messages
-    if (activeTicketId) s.emit('support:join', activeTicketId);
+  const listen = useCallback((s: Socket) => {
+    let cancelled = false;
 
     // New message in current ticket
     s.on('support:message-created', (data: { ticketId: string; message: string; from: 'player' | 'admin'; messageId: string; timestamp: string }) => {
@@ -200,14 +191,15 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
       const senderLabel = data.from === 'admin' ? (isAdmin ? 'Tú' : 'Soporte') : (isAdmin ? 'Usuario' : 'Tú');
       // Skip if the sender is us (optimistically added already)
       if ((data.from === 'admin' && isAdmin) || (data.from === 'player' && !isAdmin)) return;
-      setMessages(prev => [...prev, {
+      const message = {
         id: data.messageId || uuidv4(),
         sender: senderLabel,
         text: data.message,
         time: new Date(data.timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         ticketId: data.ticketId,
-      }]);
-      if (!isAdmin && !isOpen) {
+      };
+      setMessages(prev => prev.some(item => item.id === message.id) ? prev : [...prev, message]);
+      if (!isAdmin && !chatOpen.current) {
         try { const a = new Audio('/sounds/notification.mp3'); a.volume = 0.5; a.play().catch(() => undefined); } catch { /* Audio no disponible. */ }
       }
       window.dispatchEvent(new CustomEvent('support-notification', { detail: data }));
@@ -220,28 +212,23 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
 
     // Ticket status changed to attended
     s.on('support:ticket-attended', (data: { ticketId: string }) => {
-      if (data.ticketId === activeTicketId && ticketStatus === 'pending') setTicketStatus('attended');
+      if (data.ticketId === activeTicketId) {
+        setTicketStatus(status => advanceStatus(status, 'attended'));
+      }
     });
 
     // Attachment added by the other participant: reload persisted attachments
     s.on('support:attachment-added', (data: { ticketId: string }) => {
       if (data.ticketId !== activeTicketId) return;
       void getSupportTicketHistory(data.ticketId).then((res) => {
-        if (!cancelled && res.data) setAttachments(res.data.attachments ?? []);
+        const incoming = res.data?.attachments;
+        if (!cancelled && incoming) setAttachments(current => mergeById(current, incoming));
       });
     });
 
-    // Legacy support events are intentionally not subscribed.
-    })();
-
-    return () => {
-      cancelled = true;
-      if (activeTicketId) s?.emit('support:leave', activeTicketId);
-      s?.disconnect();
-      socketRef.current = null;
-      window.removeEventListener('open-support-chat', handleOpenChat);
-    };
-  }, [isAdmin, userId, isOpen, activeTicketId, ticketStatus]);
+    return () => { cancelled = true; };
+  }, [isAdmin, activeTicketId]);
+  const emitSocketEvent = useSupportSocket(isAdmin ? adminId : userId, listen, activeTicketId);
 
   useEffect(() => {
     if (messagesEndRef.current) messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
@@ -253,6 +240,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
     setInput('');
     setSendFailed(false);
     setActiveTicketId(uuidv4());
+    setFallback(null);
     setMessages([]);
     setAttachments([]);
     setAttachmentError(null);
@@ -294,11 +282,12 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
 
   const handleCloseTicket = useCallback(async () => {
     if (!activeTicketId || isFinalized) return;
+    const thread = conversation.current;
     setIsClosingTicket(true);
     try {
       const result = await closeSupportTicket(activeTicketId);
       if (result.error) { console.error('Error closing ticket:', result.error); return; }
-      setTicketStatus('finalized');
+      if (thread === conversation.current) setTicketStatus('finalized');
       emitSocketEvent('support:ticket-finalized', { ticketId: activeTicketId, closedByRole: isAdmin ? 'admin' : 'player' });
     } finally {
       setIsClosingTicket(false);
@@ -326,36 +315,47 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
     };
     setMessages(prev => [...prev, optimisticMsg]);
 
-    let confirmed = false;
+    let confirmedId: string | undefined;
     try {
       // First message in a new ticket: create the ticket
       if (draftTicket.current && !isAdmin) {
         const result = await createSupportTicket(ticketId, trimmed);
-        if (!result.data?.message_id || thread !== conversation.current) return;
-        confirmed = true;
-        draftTicket.current = false;
-        setTicketStatus('pending');
+        if (!result.data?.message_id) return;
+        confirmedId = result.data.message_id;
+        if (thread === conversation.current) {
+          draftTicket.current = false;
+          setTicketStatus(current => advanceStatus(current, 'pending'));
+          // La unión inicial pudo rechazarse mientras el ticket era un borrador.
+          emitSocketEvent('support:join', ticketId);
+        }
         emitSocketEvent('support:ticket-created', { ticketId, userId, username: 'Usuario', preview: trimmed.slice(0, 100) });
       } else {
         // Subsequent messages: use RPC
         const result = await appendSupportMessage(ticketId, trimmed);
-        if (!result.data?.message_id || thread !== conversation.current) return;
-        confirmed = true;
+        if (!result.data?.message_id) return;
+        confirmedId = result.data.message_id;
         const from = result.data?.from || (isAdmin ? 'admin' : 'player');
         emitSocketEvent('support:message-created', { ticketId, messageId: result.data?.message_id, message: trimmed, from, userId, timestamp: new Date().toISOString() });
         // Auto-transition: if admin replies to pending, it becomes attended
         if (isAdmin && ticketStatus === 'pending') {
-          setTicketStatus('attended');
+          if (thread === conversation.current) setTicketStatus(current => advanceStatus(current, 'attended'));
           emitSocketEvent('support:ticket-attended', { ticketId });
         }
       }
     } catch {
       // El socket solo difunde: su fallo no invalida un mensaje ya persistido.
     } finally {
-      if (!confirmed && thread === conversation.current) {
-        setMessages(prev => prev.filter(msg => msg !== optimisticMsg));
-        setInput(trimmed);
-        setSendFailed(true);
+      if (thread === conversation.current) {
+        const id = confirmedId;
+        setMessages(prev => {
+          // El historial puede incluir ya la fila persistida cuando llega el recibo.
+          if (!id || prev.some(msg => msg.id === id)) return prev.filter(msg => msg !== optimisticMsg);
+          return prev.map(msg => msg === optimisticMsg ? { ...msg, id } : msg);
+        });
+        if (!id) {
+          setInput(trimmed);
+          setSendFailed(true);
+        }
       }
       setIsSending(false);
     }
@@ -401,30 +401,50 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
 
   const openAttachment = useCallback(async (attachment: SupportAttachment) => {
     if (!attachment.storage_path || openingAttachmentId) return;
+    const thread = conversation.current;
+    setFallback(null);
     setOpeningAttachmentId(attachment.id);
     setAttachmentError(null);
     // Abrir la ventana de forma síncrona dentro del clic evita el bloqueo de popups en Safari iOS.
-    const popup = window.open('', '_blank');
-    if (popup) popup.opener = null;
+    let popup: Window | null = null;
     try {
+      popup = window.open('', '_blank');
+      if (popup) popup.opener = null;
       const result = await getSupportAttachmentUrl(attachment.storage_path);
+      if (thread !== conversation.current) {
+        popup?.close();
+        return;
+      }
       if (result.error || !result.data) {
         popup?.close();
         setAttachmentError(result.error || 'No se pudo abrir el adjunto.');
         return;
       }
-      if (popup) {
-        popup.location.href = result.data;
+      const url = new URL(result.data);
+      if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
+        throw new Error('URL de adjunto inválida');
+      }
+      if (popup && !popup.closed) {
+        popup.location.href = url.href;
       } else {
-        window.open(result.data, '_blank', 'noopener,noreferrer');
+        setFallback({ url: url.href, name: attachment.file_name });
       }
     } catch {
       popup?.close();
-      setAttachmentError('No se pudo abrir el adjunto.');
+      if (thread === conversation.current) setAttachmentError('No se pudo abrir el adjunto.');
     } finally {
       setOpeningAttachmentId(null);
     }
   }, [openingAttachmentId]);
+
+  const fallbackLink = fallback && (
+    <p role="status">
+      <a href={fallback.url} target="_blank" rel="noopener noreferrer"
+        className={embedded ? 'break-all text-adm-accent underline' : 'break-all text-brand-gold-light underline'}>
+        Abrir {fallback.name} en otra pestaña
+      </a>
+    </p>
+  );
 
   const sendAlert = sendFailed && (
     <p role="alert" className={embedded ? 'px-4 text-sm text-adm-danger' : 'text-base text-danger'}>
@@ -481,6 +501,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
                 </li>
               ))}
             </ul>
+            {fallbackLink}
             {attachmentError && <p role="alert" className="mt-1.5 text-[12px] text-adm-danger">{attachmentError}</p>}
           </div>
         )}
@@ -688,6 +709,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
                         setAttachments([]);
                         setAttachmentError(null);
                         setActiveTicketId(ticket.id);
+                        setFallback(null);
                         setTicketStatus(ticket.status);
                         setView('chat');
                       }}
@@ -894,6 +916,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
                   </li>
                 ))}
               </ul>
+              {fallbackLink}
               {attachmentError && <p role="alert" className="text-base text-danger">{attachmentError}</p>}
             </section>
           )}

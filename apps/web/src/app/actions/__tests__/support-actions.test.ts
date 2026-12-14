@@ -12,11 +12,15 @@ import {
   uploadSupportAttachment,
   type SupportTicketStatus,
 } from '../support'
-import { createAdminClient, createClient } from '@/utils/supabase/server'
+import { createClient } from '@/utils/supabase/server'
+import { createClient as createServiceClient } from '@supabase/supabase-js'
 
+jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }))
+jest.mock('@/utils/supabase/env', () => ({
+  getAdminSupabaseEnv: () => ({ url: 'https://storage.test', serviceRoleKey: 'test-only' }),
+}))
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
-  createAdminClient: jest.fn(),
 }))
 
 const user = { id: '60000000-0000-4000-8000-000000000001' }
@@ -385,6 +389,17 @@ describe('support actions', () => {
     })
   })
 
+  it.each([true, false])('conserva mensajes si fallan los adjuntos (rechazo: %s)', async reject => {
+    const messages = [{ id: 'msg' }]
+    const query = (order: jest.Mock) => ({ select: () => ({ eq: () => ({ order }) }) })
+    const order = reject ? jest.fn().mockRejectedValue(new Error('red')) : jest.fn().mockResolvedValue({ error: {} })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ tables: {
+      support_messages: [query(jest.fn().mockResolvedValue({ data: messages }))],
+      support_attachments: [query(order)],
+    } }))
+    await expect(getSupportTicketHistory(ticketId)).resolves.toEqual({ data: { messages, attachments: [] } })
+  })
+
   it('propaga errores de mensajes al obtener historial', async () => {
     const messageOrder = jest.fn().mockResolvedValue({ data: null, error: { message: 'Historial no disponible' } })
     const messageEq = jest.fn().mockReturnValue({ order: messageOrder })
@@ -623,14 +638,19 @@ describe('support actions', () => {
     expect(supabase.from).toHaveBeenCalledTimes(1)
   })
 
-  it('no anuncia éxito si el ticket se cierra durante la subida y limpia solo si confirma que no se registró', async () => {
+  it.each([
+    { data: { id: 'att-committed' }, error: null },
+    { data: null, error: { message: 'timeout' } },
+    {},
+  ])('limpia solo si confirma que no se registró y conserva ante %j', async verification => {
     const ticket = { id: ticketId, status: 'pending', user_id: user.id }
     const rpc = jest.fn().mockResolvedValueOnce({ data: false }).mockResolvedValue({ error: { message: 'cerrado' } })
     const upload = jest.fn().mockResolvedValue({ error: null })
     const remove = jest.fn().mockResolvedValue({ data: [], error: null })
     const maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null })
-    ;(createAdminClient as jest.Mock).mockResolvedValue({
-      from: () => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }),
+    const eq = jest.fn(() => ({ maybeSingle }))
+    ;(createServiceClient as jest.Mock).mockReturnValue({
+      from: () => ({ select: () => ({ eq }) }),
       storage: { from: () => ({ remove }) },
     })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc,
@@ -641,11 +661,15 @@ describe('support actions', () => {
     form.append('file', new File(['image'], 'proof.png', { type: 'image/png' }))
     await expect(uploadSupportAttachment(ticketId, form)).resolves.toEqual({ error: 'No fue posible registrar el adjunto' })
     const uploadedPath = upload.mock.calls[0][0]
+    expect(createServiceClient).toHaveBeenCalledWith('https://storage.test', 'test-only', {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    })
+    expect(eq).toHaveBeenCalledWith('storage_path', uploadedPath)
     expect(remove).toHaveBeenCalledWith([uploadedPath])
 
-    // Si la fila sí existía (p. ej. pérdida de respuesta tras commit), conserva el objeto.
+    // Si la fila existía o la verificación no es concluyente, conserva el objeto.
     remove.mockClear()
-    maybeSingle.mockResolvedValueOnce({ data: { id: 'att-committed' }, error: null })
+    maybeSingle.mockResolvedValueOnce(verification)
     rpc.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ error: { message: 'timeout' } })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc,
       storage: { from: () => ({ upload }) },
@@ -653,6 +677,25 @@ describe('support actions', () => {
     }))
     await expect(uploadSupportAttachment(ticketId, form)).resolves.toEqual({ error: 'No fue posible registrar el adjunto' })
     expect(remove).not.toHaveBeenCalled()
+  })
+
+  it.each(['1700000000000.Captura de pantalla_1 (2)', '1700000000000.JPEG', `${ticketId}.pdf`])('firma la ruta registrada sin alterar %s', async name => {
+    const stored = `${user.id}/${ticketId}/${name}`
+    const createSignedUrl = jest.fn().mockResolvedValue({ data: { signedUrl: 'https://signed.test/file' } })
+    const single = async () => ({ data: { storage_path: stored } })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
+      storage: { from: () => ({ createSignedUrl }) }, tables: { support_attachments: [{ select: () => ({ eq: () => ({ single }) }) }] },
+    }))
+    await getSupportAttachmentUrl(stored)
+    expect(createSignedUrl).toHaveBeenCalledWith(stored, 300)
+    expect(createServiceClient).not.toHaveBeenCalled()
+  })
+
+  it.each(['../otro', '%2f', 'a?b', 'a#b', 'a\\b', 'a\n', 'a/b'])('rechaza sufijo histórico inseguro %j', async suffix => {
+    const supabase = queuedSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    expect(await getSupportAttachmentUrl(`${user.id}/${ticketId}/1700000000000.${suffix}`)).toEqual({ error: 'Ruta de adjunto inválida' })
+    expect(supabase.from).not.toHaveBeenCalled()
   })
 
   it.each([true, false])('solo firma metadatos visibles por RLS (visible: %s)', async visible => {

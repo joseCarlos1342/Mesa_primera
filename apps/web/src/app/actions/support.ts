@@ -1,6 +1,8 @@
 'use server'
 
-import { createAdminClient, createClient } from '@/utils/supabase/server'
+import { createClient as createServiceClient } from '@supabase/supabase-js'
+import { getAdminSupabaseEnv } from '@/utils/supabase/env'
+import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
 import { hasAal2 } from './admin-guard'
 
@@ -14,7 +16,12 @@ const messageSchema = z.string().trim().min(1, 'El mensaje no puede estar vacío
 const attachmentExtensions = new Map([
   ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['image/gif', 'gif'], ['application/pdf', 'pdf'],
 ])
-const attachmentPath = z.string().regex(/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{1,36}\.[a-z0-9]{1,10}$/i)
+// Antes se usaba Date.now() y el último segmento del nombre (incluso el nombre entero sin punto).
+const attachmentPath = z.string().max(1024).refine(path => {
+  const [uploader, ticket, file, extra] = path.split('/')
+  return extra === undefined && ticketIdSchema.safeParse(uploader).success && ticketIdSchema.safeParse(ticket).success &&
+    (/^[a-f0-9-]{1,36}\.(jpg|png|webp|gif|pdf)$/.test(file) || /^\d{13}\.[a-zA-Z0-9_ ()-]+$/.test(file))
+})
 export type SupportIssueCategory = (typeof supportIssueCategories)[number]
 
 const supportIssueSchema = z.object({
@@ -246,7 +253,7 @@ export async function getSupportTicketHistory(ticketId: string): Promise<ActionR
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const { error: denied } = await supportAccess(supabase)
   if (denied) return { error: denied }
-  const [msgResult, attResult] = await Promise.all([
+  const [msgResult, attResult] = await Promise.allSettled([
     supabase
       .from('support_messages')
       .select('*')
@@ -259,12 +266,13 @@ export async function getSupportTicketHistory(ticketId: string): Promise<ActionR
       .order('created_at', { ascending: true }),
   ])
 
-  if (msgResult.error || attResult.error) return { error: 'No fue posible cargar el historial' }
+  if (msgResult.status === 'rejected' || msgResult.value.error) return { error: 'No fue posible cargar el historial' }
+  const attachments = attResult.status === 'fulfilled' && !attResult.value.error ? attResult.value.data : []
 
   return {
     data: {
-      messages: (msgResult.data || []) as SupportMessage[],
-      attachments: (attResult.data || []) as SupportAttachment[],
+      messages: (msgResult.value.data || []) as SupportMessage[],
+      attachments: (attachments || []) as SupportAttachment[],
     },
   }
 }
@@ -368,7 +376,11 @@ export async function uploadSupportAttachment(
   })
   if (insertError || attachment?.storage_path !== storagePath || !attachment.id) {
     try {
-      const adminClient = await createAdminClient()
+      // Un cliente SSR con cookies podría verificar la ausencia bajo la RLS del usuario.
+      const { url, serviceRoleKey } = getAdminSupabaseEnv()
+      const adminClient = createServiceClient(url, serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      })
       // Confirmar que la fila no se persistió antes de eliminar el objeto en Storage
       // (evita borrar un adjunto ya registrado si solo se perdió la respuesta de red).
       const { data: existing, error: verifyError } = await adminClient
@@ -376,7 +388,7 @@ export async function uploadSupportAttachment(
         .select('id')
         .eq('storage_path', storagePath)
         .maybeSingle()
-      if (!verifyError && !existing) {
+      if (verifyError === null && existing === null) {
         await adminClient.storage.from('support-attachments').remove([storagePath])
       }
     } catch {
