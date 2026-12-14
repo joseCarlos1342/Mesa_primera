@@ -901,8 +901,9 @@ export async function setPlayerPin(prevState: unknown, formData: FormData) {
     password: parsed.data.pin,
   })
 
-  if (error) {
-    console.error('[AUTH_ERROR] Error al configurar PIN para %s: %s', user.id, error.message)
+  // Auth puede haber guardado la clave antes de que fallara la RPC de perfil.
+  // Solo el código explícito de clave idéntica permite repetir la sincronización.
+  if (error && error.code !== 'same_password') {
     return { error: 'No se pudo configurar la clave. Intenta de nuevo.' }
   }
 

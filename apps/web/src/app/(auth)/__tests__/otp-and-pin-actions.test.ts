@@ -897,6 +897,32 @@ describe('OTP y PIN auth actions', () => {
     expect(redirect).toHaveBeenCalledWith('/dashboard')
   })
 
+  it('reintenta sincronizar el PIN ya guardado y solo completa la sesión tras confirmar el perfil', async () => {
+    const supabase = buildSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    const input = formData({ pin: '654321', pinConfirm: '654321', flow: 'register' })
+    supabase.rpc.mockResolvedValueOnce({ error: { code: 'network' } })
+    await expect(setPlayerPin(null, input)).resolves.toEqual({ error: expect.stringContaining('sincronizar') })
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+    supabase.auth.updateUser.mockResolvedValueOnce({ error: { code: 'same_password' } })
+    await expect(setPlayerPin(null, input)).rejects.toThrow('NEXT_REDIRECT')
+    expect(supabase.rpc.mock.calls.filter(([name]) => name === 'sync_my_auth_profile')).toHaveLength(2)
+    expect(enforceSessionPolicy).toHaveBeenCalledTimes(1)
+  })
+
+  it('same_password no sustituye la confirmación del perfil ni habilita el dispositivo', async () => {
+    const supabase = buildSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    supabase.auth.updateUser.mockResolvedValueOnce({ error: { code: 'same_password' } })
+    supabase.rpc.mockResolvedValueOnce({ error: { code: '42501' } })
+    const input = formData({ pin: '654321', pinConfirm: '654321', flow: 'recovery' })
+    await expect(setPlayerPin(null, input)).resolves.toEqual({ error: expect.stringContaining('sincronizar') })
+    expect(supabase.rpc).toHaveBeenCalledTimes(1)
+    expect(supabase.rpc).toHaveBeenCalledWith('sync_my_auth_profile', { p_confirm_pin: true })
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
   it('setPlayerPin no completa el ingreso si falla Auth o la sincronización', async () => {
     const supabaseWithUpdateError = buildSupabase({
       auth: { ...buildSupabase().auth, updateUser: jest.fn().mockResolvedValue({ error: { message: 'weak password' } }) },
