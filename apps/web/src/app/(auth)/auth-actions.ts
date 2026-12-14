@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
+import { checkRateLimit } from '@/utils/redis'
 import {
   registerPlayerSchema,
   loginPlayerSchema,
@@ -21,6 +22,7 @@ import { enforceSessionPolicy } from './auth-actions-helpers'
 import { normalizePhone } from '@/lib/phone'
 import { logAdminAction } from '@/app/actions/admin-audit'
 import { verifyTurnstile } from '@/lib/security/turnstile'
+import { checkBetaRegistrationAccess, getBetaRegistrationMode } from '@/lib/security/beta-registration'
 
 const DEVICE_COOKIE_NAME = 'device_trusted_id'
 const DEVICE_TRUST_DAYS = 30
@@ -251,10 +253,13 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   const rl = await enforceRateLimiting('register_player', 3, 300)
   if (!rl.success) return { error: rl.error }
 
+  const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
+  if (!betaAccess.allowed) return { error: betaAccess.error }
+
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()
   const nickname = (formData.get('nickname') as string ?? '').trim()
-  const avatarId = formData.get('avatarId') as string
+  const avatarId = ((formData.get('avatarId') as string | null) ?? '').trim() || 'as-oros'
 
   const parsed = registerPlayerSchema.safeParse({ phone: rawPhone, fullName, nickname })
   if (!parsed.success) {
@@ -537,6 +542,55 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
       return redirect('/dashboard')
     }
   }
+}
+
+const RESEND_OTP_FLOWS = ['register', 'login', 'login-set-pin', 'device-verify', 'recovery'] as const
+export type ResendOtpFlow = (typeof RESEND_OTP_FLOWS)[number]
+
+/**
+ * Reenvía un código OTP por SMS para un flujo de verificación ya iniciado.
+ * Nunca crea usuarios nuevos (`shouldCreateUser: false`) y aplica cuotas por IP y teléfono.
+ */
+export async function resendOtp(
+  rawPhone: string,
+  flow: ResendOtpFlow = 'login',
+): Promise<{ ok: true } | { error: string }> {
+  if (!RESEND_OTP_FLOWS.includes(flow)) {
+    return { error: 'Flujo de verificación inválido.' }
+  }
+  if (flow === 'register' && getBetaRegistrationMode() === 'closed') {
+    return { error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.' }
+  }
+
+  const phone = normalizePhone((rawPhone ?? '').trim())
+  if (!/^\+[0-9]{10,15}$/.test(phone)) {
+    return { error: 'Número de teléfono inválido.' }
+  }
+
+  const rlIp = await enforceRateLimiting('resend_otp', 3, 300)
+  if (!rlIp.success) return { error: rlIp.error ?? 'Demasiados intentos. Espera antes de volver a intentar.' }
+
+  // Cuota por teléfono independiente de la IP para evitar abuso distribuido (CWE-799).
+  const rlPhone = await checkRateLimit(`rate_limit:resend_otp_phone:${phone}`, 1, 60)
+  if (!rlPhone.success) return { error: 'Espera 60 segundos antes de solicitar otro código.' }
+
+  const supabase = await createClient()
+  const { error } = await supabase.auth.signInWithOtp({
+    phone,
+    options: { shouldCreateUser: false },
+  })
+
+  if (error) {
+    if (isSupabaseLegacyKeyDisabled(error.message)) {
+      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
+    }
+    if (isOtpProviderDisabled(error.message)) {
+      return { error: 'El servicio de SMS no está disponible en este momento. Inténtalo más tarde.' }
+    }
+    return { error: 'No pudimos reenviar el código. Inténtalo de nuevo en unos momentos.' }
+  }
+
+  return { ok: true }
 }
 
 /**
@@ -973,6 +1027,9 @@ export async function checkPhoneHasPin(phone: string): Promise<boolean | null> {
 export async function completeGoogleRegistration(prevState: unknown, formData: FormData) {
   const rl = await enforceRateLimiting('complete_google_reg', 3, 300)
   if (!rl.success) return { error: rl.error }
+
+  const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
+  if (!betaAccess.allowed) return { error: betaAccess.error }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()

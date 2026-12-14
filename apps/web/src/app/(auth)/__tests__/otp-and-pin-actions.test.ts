@@ -4,12 +4,15 @@ import { redirect } from 'next/navigation'
 import { createClient, createAdminClient } from '@/utils/supabase/server'
 import { enforceSessionPolicy } from '../auth-actions-helpers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
+import { checkRateLimit } from '@/utils/redis'
 import { verifyTurnstile } from '@/lib/security/turnstile'
 import {
+  completeGoogleRegistration,
   enrollAdminTotp,
   loginWithPhone,
   loginWithPin,
   registerPlayer,
+  resendOtp,
   setPlayerPin,
   signOut,
   startPinRecovery,
@@ -30,6 +33,10 @@ jest.mock('@/lib/security/turnstile', () => ({
 
 jest.mock('@/app/actions/anti-fraud', () => ({
   enforceRateLimiting: jest.fn().mockResolvedValue({ success: true }),
+}))
+
+jest.mock('@/utils/redis', () => ({
+  checkRateLimit: jest.fn().mockResolvedValue({ success: true, limit: 1, remaining: 0, reset: 60 }),
 }))
 
 jest.mock('next/headers', () => ({
@@ -1115,5 +1122,89 @@ describe('OTP y PIN auth actions', () => {
 
     expect(supabase.auth.signOut).toHaveBeenCalled()
     expect(redirect).toHaveBeenCalledWith('/login/admin')
+  })
+
+  it('bloquea registerPlayer y completeGoogleRegistration cuando BETA_REGISTRATION_MODE=closed (AUTH-01)', async () => {
+    const prevMode = process.env.BETA_REGISTRATION_MODE
+    process.env.BETA_REGISTRATION_MODE = 'closed'
+    const supabase = buildSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    try {
+      const regResult = await registerPlayer(null, formData({
+        phone: TEST_PHONE_LOCAL,
+        fullName: 'Jose Carlos',
+        nickname: 'AsDeOros',
+      }))
+      expect(regResult).toEqual({
+        error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.',
+      })
+
+      const googleResult = await completeGoogleRegistration(null, formData({
+        phone: TEST_PHONE_LOCAL,
+        fullName: 'Jose Carlos',
+        nickname: 'AsDeOros',
+      }))
+      expect(googleResult).toEqual({
+        error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.',
+      })
+      expect(supabase.auth.signInWithOtp).not.toHaveBeenCalled()
+    } finally {
+      if (prevMode === undefined) delete process.env.BETA_REGISTRATION_MODE
+      else process.env.BETA_REGISTRATION_MODE = prevMode
+    }
+  })
+
+  it('resendOtp valida flujo, teléfono, cuotas y reenvía con shouldCreateUser:false (AUTH-05)', async () => {
+    const prevMode = process.env.BETA_REGISTRATION_MODE
+    const supabase = buildSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+
+    try {
+      await expect(resendOtp(TEST_PHONE_E164, 'invalid' as never)).resolves.toEqual({
+        error: 'Flujo de verificación inválido.',
+      })
+
+      process.env.BETA_REGISTRATION_MODE = 'closed'
+      await expect(resendOtp(TEST_PHONE_E164, 'register')).resolves.toEqual({
+        error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.',
+      })
+      delete process.env.BETA_REGISTRATION_MODE
+
+      await expect(resendOtp('123', 'login')).resolves.toEqual({
+        error: 'Número de teléfono inválido.',
+      })
+
+      ;(enforceRateLimiting as jest.Mock).mockResolvedValueOnce({ success: false, error: 'Demasiados intentos.' })
+      await expect(resendOtp(TEST_PHONE_E164, 'login')).resolves.toEqual({ error: 'Demasiados intentos.' })
+
+      ;(checkRateLimit as jest.Mock).mockResolvedValueOnce({ success: false, limit: 1, remaining: 0, reset: 60 })
+      await expect(resendOtp(TEST_PHONE_E164, 'login')).resolves.toEqual({
+        error: 'Espera 60 segundos antes de solicitar otro código.',
+      })
+      expect(checkRateLimit).toHaveBeenCalledWith(`rate_limit:resend_otp_phone:${TEST_PHONE_E164}`, 1, 60)
+
+      supabase.auth.signInWithOtp.mockResolvedValueOnce({ error: null })
+      await expect(resendOtp(TEST_PHONE_LOCAL, 'register')).resolves.toEqual({ ok: true })
+      expect(supabase.auth.signInWithOtp).toHaveBeenCalledWith({
+        phone: TEST_PHONE_E164,
+        options: { shouldCreateUser: false },
+      })
+
+      supabase.auth.signInWithOtp.mockResolvedValueOnce({ error: { message: 'Legacy API keys are disabled' } })
+      await expect(resendOtp(TEST_PHONE_E164, 'recovery')).resolves.toMatchObject({ error: expect.any(String) })
+
+      supabase.auth.signInWithOtp.mockResolvedValueOnce({ error: { message: 'otp_disabled' } })
+      await expect(resendOtp(TEST_PHONE_E164, 'device-verify')).resolves.toEqual({
+        error: 'El servicio de SMS no está disponible en este momento. Inténtalo más tarde.',
+      })
+
+      supabase.auth.signInWithOtp.mockResolvedValueOnce({ error: { message: 'rate limit' } })
+      await expect(resendOtp(TEST_PHONE_E164, 'login')).resolves.toEqual({
+        error: 'No pudimos reenviar el código. Inténtalo de nuevo en unos momentos.',
+      })
+    } finally {
+      if (prevMode === undefined) delete process.env.BETA_REGISTRATION_MODE
+      else process.env.BETA_REGISTRATION_MODE = prevMode
+    }
   })
 })

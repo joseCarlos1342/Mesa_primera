@@ -31,7 +31,9 @@
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
         "TURNSTILE_SECRET_KEY",
-        "PUBLIC_DEV_HOST"
+        "PUBLIC_DEV_HOST",
+        "BETA_REGISTRATION_MODE",
+        "BETA_INVITE_CODES"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "!.next/cache/**"]

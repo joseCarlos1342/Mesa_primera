@@ -3,7 +3,7 @@
 > **Fecha de la auditoría:** 2026-12-13
 > **Rama:** `main` · **HEAD auditado:** `dc5a548` · **Motor:** `v4.3.0`
 > **Modalidad inicial:** auditoría de solo lectura. Los hallazgos históricos se conservan abajo.
-> **Estado:** implementación local del bloque de seguridad. Sin despliegues ni cambios remotos.
+> **Estado:** seguridad, notificaciones, soporte, reporte de bugs beta, correcciones de revisión, puerta de acceso móvil/escritorio (UX-01/02/03/13) y controles de alta/OTP (AUTH-01/02/04/05) validados en local. Los encargos de §9 y §10 son históricos. Ver §11–§18 para las entregas, diagnóstico remoto de solo lectura, correcciones locales y pendientes. Sin despliegues.
 
 ### Registro de avances · 2026-12-13
 
@@ -730,8 +730,8 @@ Mesa Primera está en un punto adecuado para cambiar el foco de desarrollo. El m
 
 **Qué falta hacer:**
 
-- [ ] Mostrar estado de error visible con causa y botón de reintento; comprobar `resp.ok` y validar el contenido.
-- [ ] Timeout y reintento acotado; `onError`/`onDisconnected` en `LiveKitRoom`.
+- [x] Mostrar error y reintento, comprobar `resp.ok` y validar el contenido (local; errores HTTP conocidos, sin mostrar detalles internos).
+- [x] Timeout del token y reintento manual; `onError`/`onDisconnected` en `LiveKitRoom` (local con SDK simulado).
 - [ ] Distinguir 403, 404, 429 y 503 en la respuesta y en la UI.
 - [ ] Reintentar cuando el jugador esté en ventana de gracia o posponer la petición hasta reconectar.
 - [ ] Refrescar el token antes de que caduque (TTL real documentado y corregido el comentario).
@@ -800,15 +800,307 @@ El push no se configura por evento: **toda fila insertada en `notifications` se 
 
 #### Checklist de resolución
 
-- [ ] Unificar `is_read`/`read_at` con migración y corregir `markNotificationAsRead`.
+- [x] Unificar `is_read`/`read_at` con migración y corregir `markNotificationAsRead` (ensayo local; falta aplicar y verificar en producción).
 - [ ] Marcado de leído fiable en servidor (RPC atómica) y al abrir cada notificación.
-- [ ] Suscripción realtime a UPDATE y deduplicación de INSERT por id, o refresco al volver visible.
-- [ ] Eliminar triggers/RPC duplicados por evento.
-- [ ] Corregir el socket `/notifications` (token) y el banner de broadcast.
-- [ ] Retirar la inserción directa de notificaciones entre amigos.
-- [ ] Añadir notificación in-app y push para transferencia recibida, sanciones, mensajes del admin y respuestas de soporte.
-- [ ] Enrutar alertas operativas críticas a los admins y a un canal externo.
-- [ ] Confirmar el runtime del dispatcher, limpiar el outbox atrasado y alertar si no hay entregas.
-- [ ] Unificar permiso/suscripción OneSignal y preferencias por tipo.
-- [ ] Montar inbox in-app en el panel admin.
-- [ ] Retirar la cola legacy y unificar tipos/deep links.
+- [x] Suscripción realtime a UPDATE y deduplicación de INSERT por id (local; faltan dos dispositivos reales).
+- [x] Eliminar productores duplicados confirmados de amistad y rechazo financiero (local, §13).
+- [x] Corregir el socket `/notifications` (token) y el banner de broadcast (local, §11–13).
+- [x] Retirar la inserción directa de notificaciones entre amigos (migración local `20261213184434_admin_aal2_guards.sql`, no desplegada).
+- [x] Añadir productores de bandeja y cola push para transferencia recibida, sanciones, mensajes del admin y respuestas de soporte (local, §14).
+- [ ] Confirmar aceptación de OneSignal y recepción en dispositivo después del despliegue (§14).
+- [x] Enrutar alertas operativas críticas a los admins y a un canal externo (local, §16; falta probar webhook real).
+- [x] Alertar si no hay entregas o faltan credenciales en el dispatcher (local, §16; falta confirmar runtime y limpiar outbox atrasado en remoto).
+- [x] Filtrar por antigüedad y preferencias en el dispatcher sin borrar la bandeja (local, §15).
+- [ ] Validar permiso y suscripción OneSignal en dispositivos reales con las preferencias de §15.
+- [x] Montar inbox in-app en el panel admin (local, §15).
+- [x] Retirar la cola legacy VAPID/BullMQ conservando la cola del ledger (local, §16; falta validar tipos/deep links en remoto).
+
+## 9. Relevo a Savant — trabajo local para revisión de Astra
+
+**Preparado el 2026-12-13.** Base de código: `111f31d` en `fix/beta-privacidad-perfiles`, subida a origin. Este encargo se añadió después, en el MD local. No lo descartes ni hagas checkout para recuperarlo. No se ha desplegado la rama. El veredicto sigue siendo **NO-GO**.
+
+**Objetivo:** entregar cambios pequeños que puedan comprobarse sin cuentas, dinero, micrófono ni proveedores reales. La documentación de [SubQ Savant 1.4](https://docs.subq.ai/llms.txt) describe un modelo en preview con contexto extenso y uso de herramientas. Aquí aprovechamos esa capacidad para contrastar productores, consumidores y pruebas. El modo `max` no sustituye las pruebas ni la revisión.
+
+### 9.1. Límites y secuencia
+
+1. Lee `AGENTS.md`, las instrucciones de web, testing y documentación indicadas allí, `apps/web/src/design/DESIGN-player.md` y §8. Comprueba `git status -sb` y `git log -1 --oneline`. Si cambió la base o hay ediciones ajenas en los cuatro archivos de código, detente y pregunta. Conserva este MD y no toques `.coderabbit-recovery-nsdoSd/`.
+2. Solo puedes editar **este §9** y, dentro de `apps/web/src/components/`, **`NotificationCenter.tsx`, `VoiceChat.tsx`, `__tests__/NotificationCenter.test.tsx` y `__tests__/VoiceChat.test.tsx`**. No crees archivos, ramas ni dependencias. Para investigar usa código y migraciones versionados, no dumps, `.env*`, credenciales ni datos reales. Consulta documentación pública con `ctx7` para las APIs que uses.
+3. Trabaja en orden, un ID por vez. Para cada corrección escribe primero la regresión, ejecútala y comprueba que falla por la causa prevista. Aplica el cambio mínimo, vuelve a probar y registra evidencia antes de avanzar. Si el comportamiento ya es correcto, demuéstralo y evita cambios innecesarios. Si falta una decisión, se requieren otros archivos o una prueba sigue fallando tras dos intentos, registra el bloqueo; no acumules cambios sobre una suite rota.
+4. Sin permisos heredados de otros chats. No accedas a servicios del proyecto, ni siquiera en lectura. No envíes push, no pruebes voz real, no instales, no delegues, no hagas `git add`, commits, push, PR, despliegues ni limpiezas de Git. No modifiques SQL, RLS, Auth, dinero, motor, sockets, rutas API, SDK, temas ni decisiones de producto. **SEG-06 queda para Astra y el responsable del proyecto.**
+
+### 9.2. Entregables, en orden
+
+**SV-01 · Mapa de notificaciones (NOTIF-12, solo documentación).** Contrasta la matriz de §8.2 con las migraciones versionadas en orden, `app/actions/social-actions.ts`, `app/actions/admin-broadcast.ts`, los productores del motor y el `switch` de `NotificationCenter`. Documenta en §9.3 solo discrepancias o huecos: tipo literal, productor `ruta:símbolo`, destinatario, claves de `data`, destino actual y destino respaldado por código. Distingue jugador de admin, alias antiguos de tipos vigentes, aviso in-app de entrega push. Si solo hay evidencia histórica, dilo. No des por vigente la política entre amigos de NOTIF-07: la migración local `20261213184434_admin_aal2_guards.sql` la retira. No infieras el estado remoto.
+
+**SV-02 · Destinos del jugador (NOTIF-12, parcial).** En `NotificationCenter`, corrige únicamente tipos reales de jugador confirmados en SV-01 con una ruta existente e inequívoca. Conserva alias previos, destino por defecto, comportamiento de «Ir» y borrado. No inventes tipos ni aceptes URLs de `data`. Prueba cada alias corregido, uno anterior, uno desconocido y que los mensajes directos conservan el chat correcto. Si no hay discrepancia demostrable, entrega solo el mapa.
+
+**SV-03 · «Marcar todas» sin falsos positivos (NOTIF-01, parcial).** Hoy `markAllRead` interpreta ausencia de error como éxito total. Conserva filtros de titular y `read_at IS NULL`, y el alcance actual de «todas», no solo las 20 visibles. Solicita al UPDATE los IDs y `read_at` persistidos. Refleja únicamente filas confirmadas, sin sobrescribir lecturas previas ni poner el contador a cero a ciegas. El contador debe coincidir con los avisos no leídos en pantalla. Ante cero filas, respuesta parcial, error o excepción, no simules éxito; deja reintentar y evita peticiones simultáneas. No cambies el contrato de `is_read`, el borrado al navegar, la suscripción ni el marcado individual.
+
+Prueba éxito total, cero filas sin error, parcial, rechazo de red y llegada de un INSERT mientras el UPDATE sigue pendiente: el aviso nuevo no confirmado debe quedar sin leer. Simula desmontar y volver a montar con la respuesta persistida del mock. Esto **no** prueba persistencia en producción ni resuelve NOTIF-02.
+
+**SV-04 · Salida del estado «Conectando la voz…» (UX-04, parcial).** Solo si lo anterior está verde. En `VoiceChat`, limita la espera del `POST /api/livekit` a 10 segundos por intento, incluida la lectura de la respuesta. Maneja HTTP no exitoso, JSON inválido, token o URL ausentes, red y tiempo agotado. Muestra un aviso accesible y «Reintentar» manual sin bloquear la mesa. Sin bucles automáticos, sin mostrar ni registrar tokens, URLs o respuestas. Cancela al desmontar o cambiar de sala e ignora resultados tardíos; nunca uses el token de la sala anterior. Conserva `PlayerSheet`, permisos, moderación, eventos y conexión tras respuesta válida. No cambies el flujo posterior de LiveKit ni atribuyas una causa a producción.
+
+Usa fetch simulado y temporizadores controlados. Prueba error HTTP, respuesta incompleta o inválida, red, timeout, reintento exitoso, cambio de sala con respuesta antigua y desmontaje. Mantén verdes las pruebas de moderación. Si un test anterior espera carga infinita, explica la expectativa sustituida y conserva el resto de sus garantías.
+
+### 9.3. Registro de Savant y entrega a Astra
+
+Actualiza cada fila con fecha, archivos, prueba roja → verde, resultado y pendiente. Estados: ⬜ pendiente, 🟡 en curso, 🧪 validado localmente para revisión, 🔴 bloqueado. **No marques resueltos los IDs generales ni cambies el veredicto.**
+
+| ID | Estado | Evidencia y pendientes |
+|---|---|---|
+| SV-01 | 🧪 | 2026-12-13 · Solo `docs/product/BETA1_SEGUIMIENTO.md` §9.3. Mapa de discrepancias abajo. ID documental: no hay prueba roja→verde. No se infiere el estado remoto. |
+| SV-02 | 🧪 | 2026-12-13 · `apps/web/src/components/NotificationCenter.tsx`, `__tests__/NotificationCenter.test.tsx`. Rojo: 3 casos (`withdrawal_success`, `deposit_failed`, `withdrawal_failed`) no mostraban «Abrir» → verde 26/26. Alias previos (`withdraw_success`, `wallet_update`), tipo desconocido y `direct_message` → `/friends?chat=<senderId>` conservados por las pruebas existentes. Pendiente: no cubre persistencia real ni tipos sin productor. |
+| SV-03 | 🧪 | 2026-12-13 · `apps/web/src/components/NotificationCenter.tsx`, `__tests__/NotificationCenter.test.tsx`. Rojo: 6 casos (error, cero filas, parcial, INSERT durante el UPDATE, doble pulsación, rechazo de red) → verde 32/32. El UPDATE mantiene `eq(user_id)`/`is(read_at, null)` y ahora pide `.select('id, read_at')`; el contador se deriva de las filas y solo se aplican IDs confirmados. `is_read`, borrado al navegar, suscripción y marcado individual sin cambios. Pendiente: mock de PostgREST, no persistencia real; NOTIF-02 sigue abierto. |
+| SV-04 | 🧪 | 2026-12-13 · `apps/web/src/components/VoiceChat.tsx`, `__tests__/VoiceChat.test.tsx`. Rojo: 7 casos (HTTP no exitoso, JSON inválido, respuesta incompleta, timeout, reintento, cambio de sala, desmontaje) → verde 28/28; con SV-03, 60/60 en la suite de componentes. `AbortSignal` + 10 s por intento, aviso `role=alert` y «Reintentar» manual; resultados tardíos descartados. Expectativas sustituidas: el test de red ahora espera aviso + reintento sin `console.error`, y el de conexión añade `signal: expect.any(AbortSignal)`; sus mocks de fetch devuelven `ok: true`, como un `fetch` real. Moderación y mute administrativo siguen verdes. No prueba voz real ni LiveKit desplegado. |
+
+#### SV-01 · Mapa de notificaciones (NOTIF-12, 2026-12-13)
+
+Solo se listan discrepancias y huecos; la matriz completa sigue en §8.2. Convenciones: `W/` = `apps/web/src/`, `M/` = `supabase/migrations/`, `G/` = `apps/game-server/src/`, `DB` = `supabase/rehearsal/schema.sql` (esquema local de referencia, evidencia histórica: no prueba el estado remoto). No se da por vigente la política entre amigos de NOTIF-07: `M/20261213184434_admin_aal2_guards.sql:16` la retira.
+
+| Tipo literal | Productor (`ruta:símbolo`) | Destinatario | Claves de `data` | Destino actual | Destino respaldado por código |
+|---|---|---|---|---|---|
+| `withdraw_success` | Ninguno: alias histórico | Jugador | — | `/wallet` | Ninguno: el tipo vigente es `withdrawal_success` |
+| `withdrawal_success` | `M/20260722000100:notify_financial_request_event` (trigger `withdrawal_requests_notification_event`) | Jugador | `{url:'/wallet', requestId}` | Ninguno (`default`) | `/wallet`: mismo destino que su alias `withdraw_success` (`W/components/NotificationCenter.tsx:137-141`); el cuerpo remite a la billetera |
+| `deposit_failed`, `withdrawal_failed` | `M/20260722000100:notify_financial_request_event` (`status='rejected'`) | Jugador | `{url:'/wallet', requestId}` | Ninguno | `/wallet` (mismo cuerpo: «Revisa el detalle en tu billetera»), no codificado |
+| `deposit_request`, `withdrawal_request` | `M/20260722000100:notify_financial_request_event` (INSERT) | Admin (`profiles.role='admin'`) | `{url:'/admin/deposits'\|'/admin/withdrawals', requestId}` | Ninguno: no hay inbox in-app en el panel (`W/app/(admin)/admin/layout.tsx:37` solo monta `OneSignalPushOptIn`) | Push con deep link: `G/services/onesignal.ts:44-94` acepta `data.url` si empieza por `/`. In-app sin consumidor (NOTIF-10) |
+| `balance_adjustment` | `W/app/actions/admin-users.ts:adjustUserBalance` (109-121) | Jugador | `{amount_cents, direction, balance_after}` | Ninguno (`default`) | Ninguno explícito; `/wallet` es plausible pero no está codificado |
+| `friend_removed` | Ninguno: `W/app/actions/social-actions.ts:removeFriendship` (145-163) solo borra la amistad | Jugador | — | `/friends` | Sin productor: tipo consumido pero muerto |
+| `wallet_update` | Ninguno | Jugador | — | `/wallet` | Sin productor: tipo consumido pero muerto |
+| `friend_accepted` | `M/20260722000100:notify_social_user`, llamada desde `W/app/actions/social-actions.ts:acceptFriendRequest` (136) | Jugador | `{senderId}`: la RPC (174) descarta el `{friendId}` que pasa la acción | `/friends` | `/friends` |
+| `friend_request` | `M/20260722000100:notify_social_user` (`sendFriendRequest`, 99) y, solo en `DB:7290`, el trigger legacy `on_friend_request_created` | Jugador | `{senderId}`; el trigger legacy añade `friendshipId` (`DB:2868-2874`) | `/friends?tab=requests` | `/friends`: `W/app/(player)/friends/page.tsx:35,67` solo interpreta `chat`; `tab` se ignora |
+| `direct_message` | `M/20260722000100:notify_social_user` (`sendDirectMessage`, 255) | Jugador | `{senderId}` | `/friends?chat=<senderId>` | Correcto. `data.chatWith` (`W/components/NotificationCenter.tsx:133`) no lo produce nadie |
+| `game_invite` | `M/20260722000100:notify_social_user` (`inviteToPlay`, 333-340) | Jugador | `{senderId}` | `/lobby` | `/lobby`; `senderId` no se usa en el destino |
+| `deposit_pending`, `deposit_completed`, `deposit_rejected`, `withdrawal_pending`, `withdrawal_completed`, `withdrawal_rejected` | Solo triggers legacy en `DB:2813-2933` (`handle_deposit_request_notification`, `handle_withdrawal_request_notification`); no existen en migraciones versionadas | Jugador | — | Solo cubiertos por el prefijo `deposit`/`withdraw` del icono | Evidencia histórica/remota: no se puede afirmar su vigencia desde el repo |
+| Difusiones `system_announcement`, `maintenance`, `promo`, `security` | `W/app/actions/admin-broadcast.ts:sendBroadcast` (89-101) | Jugadores | — (`broadcast_id` va en columna) | Ninguno en el `switch`; `W/components/BroadcastBanner.tsx:61-95` los muestra como banner | Banner + push; sin destino propio en el centro |
+| `transfer_received` | Ninguno: `W/app/actions/transfer.ts:101` solo publica en Redis | Jugador | — | — | — |
+| Respuesta de soporte, sanción, mensaje del admin | Ninguno en código versionado: `notify_user` (`M/20260722000100:32`) no tiene llamador | Jugador | — | — | — |
+
+Notas que acotan la tabla:
+
+- **Alias antiguos frente a tipos vigentes:** `withdraw_success` es el alias consumido; `withdrawal_success` es el que emite hoy la migración versionada. `deposit_completed`/`withdrawal_completed` solo constan en el esquema local histórico. En `friend_request`/`friend_accepted`/`direct_message`/`game_invite` conviven el flujo RPC (`notify_social_user`) y, si siguiera desplegado, un trigger legacy.
+- **Aviso in-app frente a entrega push:** no hay push sin fila in-app: todo INSERT en `notifications` encola en `notification_outbox` (`M/20260722000000:29-50`), y `G/services/notification-dispatcher.ts:55` la entrega a OneSignal (`G/services/onesignal.ts:44-94`). El socket `/notifications` (`G/services/socket.ts:176-205`) solo emite difusiones (`emitBroadcastToClients`) y `W/hooks/useNotificationSocket.ts:36-43` conecta sin `accessToken` (NOTIF-05); el centro del jugador depende de Supabase Realtime (`W/components/NotificationCenter.tsx:54-77`).
+- **Duplicados:** en el repo versionado hay un productor por evento. La duplicación de §8.2 (recargas, retiros, amistades) exige que sigan desplegados los triggers legacy que solo constan en `DB:7238,7286-7298`; es evidencia histórica, no una inferencia sobre el remoto.
+- **`read_at` frente a `is_read`:** las migraciones versionadas solo crean `read_at` (`M/20260310000008:28-37`). `is_read` solo aparece en `DB:6042-6053` y en `W/app/actions/social-actions.ts:207-215`; ninguna migración del repo lo crea (NOTIF-02 sigue abierto).
+- **Observación fuera de alcance:** `notify_user`/`notify_admins` (`M/20260722000100:15-20,47-52`) comprueban rol admin pero no AAL2 dentro de la función. No se corrige aquí.
+
+**Validación ejecutada el 2026-12-13 (raíz del repo):** `jest NotificationCenter.test VoiceChat.test --runInBand` → 2 suites, 60/60. `pnpm --filter web lint` → 0 errores, 2 avisos previos (`jest.config.mjs` y `middleware.ts`, ajenos a este cambio). `tsc --noEmit` → sin errores. `pnpm --filter web test --maxWorkers=3` → 253 suites, 2.679 pruebas, todas aprobadas, ninguna omitida. `git diff --check` → limpio. `git diff --stat HEAD` → 5 archivos, +450/−46: `NotificationCenter.tsx`, `VoiceChat.tsx`, sus dos pruebas y este MD. `git status -sb` → rama `fix/beta-privacidad-perfiles` sin commits nuevos; solo esos 5 archivos modificados y `.coderabbit-recovery-nsdoSd/` sin tocar. Cambios locales sin commit, pendientes de revisión de Astra.
+
+**Validación:** ejecuta la suite del componente tras cada cambio. Al cerrar, ejecuta desde la raíz y anota resultados reales, incluidos fallos u omisiones:
+
+```sh
+pnpm --filter web exec jest NotificationCenter.test VoiceChat.test --runInBand
+pnpm --filter web lint
+pnpm --filter web exec tsc --noEmit -p tsconfig.json
+pnpm --filter web test --maxWorkers=3
+git diff --check
+git diff --stat HEAD
+git status -sb
+```
+
+**Entrega sin commit:** resume cambios por ID, evidencia, límites de las simulaciones y primer paso pendiente. Deja el diff local. Astra revisará contra `111f31d`, en especial destinos no confiables, carreras del contador, limpieza de temporizadores, aislamiento entre salas y conservación del mute administrativo. No abras otro bloque.
+
+## 10. Segundo relevo a Savant · datos no disponibles frente a resultados vacíos
+
+**Meta:** que un fallo de consulta no se presente como un hecho sobre la cuenta del jugador. Solo interfaz del jugador y dos consultas de listados. No implementar el modo demo, cambiar importes ni decidir políticas de acceso.
+
+### 10.1. Punto de partida y límites
+
+- Lee `AGENTS.md`, las instrucciones de web, testing, Supabase y documentación que correspondan, `apps/web/src/design/DESIGN-player.md` y UX-08/09/10 del §3. Sigue las reglas del proyecto, usa `ctx7` para APIs externas y conserva los componentes y estilos existentes.
+- Comprueba `git status -sb`, `git log -1 --oneline` y `git diff --stat HEAD`. Base prevista: `111f31d`, rama `fix/beta-privacidad-perfiles`. **Ya hay cambios locales** en este MD, `NotificationCenter.tsx`, `VoiceChat.tsx` y sus dos tests. No los restaures, reformatees, prepares ni modifiques. Solo completa §10.3 en este MD. Ignora `.coderabbit-recovery-nsdoSd/`. Si la base cambió o hay ediciones previas en archivos del segundo bloque, pregunta antes de escribir.
+- Únicos archivos de código editables, relativos a `apps/web/src/`:
+  - SV-05: `components/dashboard/PlayerDashboard.tsx` y `components/dashboard/__tests__/PlayerDashboard.test.tsx`.
+  - SV-06/07: `app/actions/replays.ts` **solo** `getPlayerMesaReplays`, `getPlayerReplaysForRoom` y el tipo local de resultado; `app/actions/__tests__/replays-actions.test.ts`; `app/(player)/replays/page.tsx`, `app/(player)/replays/mesa/[roomId]/page.tsx` y `app/(player)/replays/__tests__/pages.test.tsx`.
+  - SV-08: solo documentación. No edites el lobby.
+- Sin archivos nuevos, dependencias, subagentes, ramas, staging, commits, push, PR, despliegues, limpieza ni accesos a servicios del proyecto. No leas `.env*`, dumps, credenciales ni datos reales. Solo pruebas locales simuladas. No tocar `wallet.ts`, SQL, RLS, Auth, motor, admin, reproducción de partidas, permisos, moderación ni archivos compartidos de diseño.
+- Ejecuta en orden. Para cada corrección: prueba roja por el defecto esperado → cambio mínimo → prueba verde → anotar. No ocultes fallos con `skip`, `any`, aserciones débiles ni capturas generales de excepciones. Actualiza expectativas antiguas solo si contradicen directamente el nuevo comportamiento; explica por qué. Si necesitas ampliar el alcance, registra el bloqueo y detente. No avances dejando pruebas rotas.
+
+### 10.2. Trabajo autorizado
+
+**SV-05 · Dashboard sin saldo ficticio (UX-08, parcial).** `PlayerDashboard` usa `balance_cents ?? 0` y ante error puede mostrar «Aún no tienes movimientos». Distingue carga, fallo y éxito. No muestres un importe durante la carga ni ante `{ error }`, rechazo de promesa o saldo ausente/no válido. En error ofrece un aviso accesible y «Reintentar» manual, sin mensaje de historial vacío. Cero numérico confirmado sí es válido. Conserva datos iniciales válidos sin nueva petición, estadísticas, enlaces y modal. Evita peticiones duplicadas al reintentar y respuestas tardías tras desmontar. No introduzcas reintentos automáticos: `getWalletData` tiene una rama que intenta crear una billetera; **no la ejecutes contra una base real**. El rechazo durante el render del servidor en `dashboard/page.tsx` queda fuera de esta tarea.
+
+Prueba carga pendiente sin cero, cero real con lista vacía, saldo ausente, error devuelto y excepción, reintento exitoso y doble pulsación. Conserva las pruebas de movimientos reales. Revisa el caso antiguo que trata error como vacío.
+
+**SV-06 · Listado de mesas con repeticiones (UX-10, parcial).** Verifica los consumidores con búsqueda global antes de cambiar el retorno de `getPlayerMesaReplays`. Actualmente devuelve `[]` tanto en error como en éxito sin filas. Diferencia mediante una unión discriminada `ok: true` con filas o `ok: false` con código cerrado (`invalid_filters`, `unauthenticated`, `unavailable`). Solo un array válido sin error es éxito. No expongas errores crudos. Conserva validación, identidad derivada de la sesión, RPC, límites y fechas. No cambies las demás acciones ni agregues endpoints.
+
+En `replays/page.tsx`, muestra «No hay partidas en este periodo» exclusivamente para éxito vacío. En fallo no muestres «0 mesas jugadas»; ofrece reintento real para un fallo temporal manteniendo los filtros válidos, y una salida segura para filtros inválidos o sesión ausente. Conserva la página como componente de servidor. No conviertas redirecciones de Next.js en errores de datos. Prueba éxito con y sin filas, fallo de RPC, respuesta nula, sesión ausente, filtros inválidos y recuperación. Verifica tanto la acción como la página.
+
+**SV-07 · Partidas de una mesa (UX-10, parcial).** Aplica el mismo contrato a `getPlayerReplaysForRoom` y su página. Conserva `roomId`, la codificación del segmento, fechas, navegación de vuelta y enlaces al detalle. No uses URLs arbitrarias para reintentar. Prueba la distinción entre vacío y fallo, conservación de filtros y un identificador con caracteres que requieran codificación. No cambies `getPlayerReplayDetail`, las cartas, los datos privados ni el historial financiero. Si aparece un consumidor fuera de la lista autorizada, detente antes de romper su contrato.
+
+**SV-08 · Diagnóstico del lobby (UX-08/09, solo lectura).** Traza `app/(player)/lobby/page.tsx` → `app/actions/admin-tables.ts:getLobbyTables` → `components/game/Lobby.tsx` y sus pruebas. En §10.3 registra una tabla breve con caso, comportamiento actual, riesgo, `ruta:símbolo` y prueba propuesta. Distingue error de RPC con consulta alternativa exitosa, fallo de ambas, lista válida vacía, solo mesas personalizadas, salas activas en tiempo real y saldo ausente frente a cero real. Identifica qué está confirmado y qué requiere decisión. No cambies accesos, reservas, mesas predeterminadas ni mínimos de entrada.
+
+### 10.3. Registro de la segunda entrega
+
+Actualiza solo este apartado. Fecha, archivos, evidencia roja → verde y límites por ID. Usa 🧪 para validado localmente y 🔴 para bloqueado. No cierres los UX generales.
+
+| ID | Estado | Evidencia y pendientes |
+|---|---|---|
+| SV-05 | 🧪 | 2026-12-13 · `components/dashboard/PlayerDashboard.tsx`, `__tests__/PlayerDashboard.test.tsx`. Rojo: 7 casos (carga sin importe, error devuelto, excepción, saldo ausente, reintento, doble pulsación, respuesta tardía) → verde 13/13. Máquina de estados carga/fallo/éxito: cero numérico válido; sin `$` ficticio; `role="alert"` + «Reintentar» manual; guarda contra peticiones simultáneas e invalidación al desmontar. Sustituida la prueba antigua que esperaba estado vacío ante error (contradecía el nuevo requisito). Límite: `getWalletData` simulado; no se probó contra base real ni la rama que crea billetera. |
+| SV-06 | 🧪 | 2026-12-13 · `app/actions/replays.ts` (`getPlayerMesaReplays` + `PlayerReplaysResult`), `app/actions/__tests__/replays-actions.test.ts`, `app/(player)/replays/page.tsx`, `app/(player)/replays/__tests__/pages.test.tsx`. Rojo: contrato antiguo (`[]` para todo) → verde 55/55 junto con SV-07. Unión `ok:true/rows` o `ok:false` con `invalid_filters`/`unauthenticated`/`unavailable`; solo array válido sin error es éxito. Página: vacío solo en éxito vacío, sin «0 mesas jugadas» en fallo, reintento con filtros, salida segura para filtros inválidos o sesión ausente. Sin consumidores fuera de las páginas (búsqueda global). Pendiente: RPC/client simulados; no se verificó contra base real. |
+| SV-07 | 🧪 | 2026-12-13 · Mismo contrato en `getPlayerReplaysForRoom` y `app/(player)/replays/mesa/[roomId]/page.tsx` + pruebas. Rojo → verde (55/55 entre acción y páginas). Reintento conserva filtros y codifica el segmento (`sala%2Funo%201`); vuelta al listado con filtros; salida limpia sin ellos para filtros inválidos; enlace de sesión. `getPlayerReplayDetail`, cartas e historial financiero intactos. Pendiente: RPC/client simulados. |
+| SV-08 | 🧪 | 2026-12-13 · Solo lectura, sin cambios de código. Diagnóstico abajo; el lobby no se editó. |
+
+#### SV-08 · Diagnóstico del lobby (UX-08/09, solo lectura, 2026-12-13)
+
+Flujo trazado: `app/(player)/lobby/page.tsx:LobbyPage` → `app/actions/admin-tables.ts:getLobbyTables` → `components/game/Lobby.tsx:Lobby` → `components/game/LobbyParts.tsx:toTableView` y sus pruebas (`shell-pages.test.tsx`, `admin-ledger-and-tables.test.ts`, `Lobby.test.tsx`, `LobbyParts.test.tsx`).
+
+| Caso | Comportamiento actual | Riesgo | `ruta:símbolo` | Prueba propuesta |
+|---|---|---|---|---|
+| Error de RPC con consulta alternativa exitosa | Si la RPC falla, se consulta `tables` directamente y se usan sus filas; el error de RPC no se registra ni se informa | El fallo pasa desapercibido; si el fallback devuelve menos columnas o filas por permisos, el lobby muestra datos parciales como completos | `app/actions/admin-tables.ts:getLobbyTables` | RPC con error + fallback con filas → devuelve filas y no lanza (ya cubierto). Añadir, si se decide alertar, espía del error |
+| Fallo de ambas consultas | `getLobbyTables` lanza; `LobbyPage` lo captura y registra; `Lobby` recibe `{common:[],custom:[]}` y sustituye las comunes por `Mesa #1`/`Mesa #2` con entrada 5.000.000 y pique 500.000 | El jugador ve mesas que quizá no existen y puede abrir una sala con configuración por defecto; no hay aviso de configuración salvo el estado del socket | `app/(player)/lobby/page.tsx:LobbyPage`; `components/game/Lobby.tsx:Lobby` (324-329) | `getLobbyTables` rechaza → no fabricar tarjetas; mostrar aviso + reintento. Requiere decisión de producto |
+| Lista válida vacía | Mismo fallback de dos mesas; indistinguible del fallo | Un vacío legítimo (mantenimiento o sin mesas) se presenta como oferta; no se puede distinguir de un error | `components/game/Lobby.tsx:Lobby` (324-329) | `{common:[],custom:[]}` → decidir si «no hay mesas» o fallback; probar que error y vacío se distinguen |
+| Solo mesas personalizadas | `common` vacío dispara igualmente el fallback de comunes, que se muestran junto a las personalizadas | Aparecen mesas comunes no configuradas; sus mínimos fijos no reflejan la configuración real | `components/game/Lobby.tsx:Lobby` (324-331) | `{common:[], custom:[vip]}` → solo vip, sin fallback |
+| Salas activas en tiempo real | `rooms` de Colyseus se emparejan por `metadata.tableName`; una sala viva sustituye al placeholder del mismo nombre; ocupación `activePlayers ?? clients`; lleno por `totalReservedSeats ?? occupied`; capacidad `maxClients` antes que `max_players` de BD | Un cambio de nombre en BD deja la sala viva como «Otras mesas» duplicando la misma mesa lógica; sin `tableName` todo cae en «Otras mesas»; la capacidad puede diferir de la configurada | `components/game/Lobby.tsx:Lobby` (332-368); `components/game/LobbyParts.tsx:toTableView` | Sala viva con nombre coincidente no duplica; sala sin `tableName` no se pierde; ya probados `activePlayers`, reserved y defaults en `LobbyParts.test.tsx`; falta el emparejamiento en `Lobby.test.tsx` |
+| Saldo ausente frente a cero real | Hasta `syncUser`, `userProfile` es `null` y el bloque de saldo no se muestra. Si `wallets.single()` falla o no hay fila, se guarda `balance_cents: 0` y se pinta «Tu saldo $0»; `requireBalance` usa `\|\| 0` y abre depósito | Un fallo de consulta se presenta como cuenta sin saldo y empuja a recargar; el cero real es indistinguible del fallo; sin aviso ni reintento | `components/game/Lobby.tsx:Lobby` (134-169, 200-206, 430-437) | Wallet con error → aviso, no `$0`; wallet con 0 → `$0`; wallet ausente → decisión. Ya existe `usa saldo cero cuando el perfil no tiene wallet`, que fija el comportamiento actual |
+
+Notas adicionales confirmadas:
+
+- La RPC que devuelve `[]` sin error no activa el fallback (`!rpcError && rpcData` acepta el array vacío, que es truthy): puede ocultar filas que sí existen en `tables`. `app/actions/admin-tables.ts:getLobbyTables` (484-488).
+- `createTable` exige saldo mínimo, pero `createCustomMesa` llama a `enterNewRoom` sin `requireBalance`. `components/game/Lobby.tsx:Lobby` (270-285). No se toca.
+- Un `reconnectionToken_*` obsoleto en `sessionStorage` desvía a `/play/:roomId` sin comprobar que la sala siga viva; «Cancelar» borra todos los tokens. `components/game/Lobby.tsx:Lobby` (172-188, 390-412).
+
+**Confirmado en código:** el fallback común incondicional ante error y vacío, el silencio del error de RPC cuando el fallback funciona, el saldo 0 ante wallet ausente o con error, y las pruebas actuales que fijan el fallback. **Requiere decisión de producto:** qué mostrar ante error o vacío (aviso + reintento frente a mesas de respaldo), si el respaldo debe mantenerse, y cómo distinguir saldo ausente de cero real. No se cambió ningún acceso, reserva, mesa predeterminada ni mínimo de entrada.
+
+**Validación ejecutada el 2026-12-13 (raíz del repo, base `111f31d`):** `jest 'PlayerDashboard.test|replays-actions.test|replays/__tests__/pages.test' --runInBand` → 3 suites, 68/68. `pnpm --filter web lint` → 0 errores, los mismos 2 avisos previos (`jest.config.mjs`, `middleware.ts`, ajenos). `tsc --noEmit` → sin errores. `pnpm --filter web test --maxWorkers=3` → 253 suites, 2.694 pruebas aprobadas, ninguna omitida (incluye las 60 de SV-01 a SV-04, intactas). `git diff --check` → limpio. `git diff --stat HEAD` → 12 archivos; los 5 de la primera entrega siguen sin commit y se añaden 7 de código/pruebas más este MD. `git status -sb` → rama `fix/beta-privacidad-perfiles` sin commits nuevos; `.coderabbit-recovery-nsdoSd/` sin tocar. Todo el diff queda local para Astra.
+
+Ejecuta las pruebas del área tras cada cambio. Al finalizar registra resultados de:
+
+```sh
+pnpm --filter web exec jest 'PlayerDashboard.test|replays-actions.test|replays/__tests__/pages.test' --runInBand
+pnpm --filter web lint
+pnpm --filter web exec tsc --noEmit -p tsconfig.json
+pnpm --filter web test --maxWorkers=3
+git diff --check
+git diff --stat HEAD
+git status -sb
+```
+
+Entrega el diff local sin commit. Distingue tus archivos de los cinco preexistentes y resume lo pendiente para Astra. No inicies una tercera tanda.
+
+## 11. Revisión de las entregas de Savant y continuación · 2026-12-13
+
+Base `111f31d`, rama `fix/beta-privacidad-perfiles`. Revisión local del diff y segunda lectura por agente revisor. Los resultados de §9 y §10 corresponden a entregas previas, no al estado final. Las pruebas de interfaz usan servicios simulados.
+
+| Área | Evidencia y cambios locales | Pendiente |
+|---|---|---|
+| SV-01/02 · NOTIF-12 | Se conservaron los destinos del jugador para `withdrawal_success`, `deposit_failed` y `withdrawal_failed` y los alias anteriores. El mapa de §9 documenta productores, no entregas. | Contrastar eventos reales, rutas y cobertura OneSignal antes de cerrar NOTIF-12. |
+| SV-03 · NOTIF-01 | `NotificationCenter.tsx`: la carga inicial podía reemplazar altas en vivo. Se combinan por ID sin duplicar el contador. El UPDATE exige confirmación y usa como corte el `created_at` más reciente recibido, sin limitar «todas» a 20 filas. | No es una instantánea transaccional: verificar avisos con igual fecha, entrega tardía, reapertura real, cambios entre dispositivos y NOTIF-02. |
+| SV-04 · UX-04 | `VoiceChat.tsx`: reintento con silencio administrativo sin solicitar publicación de audio. Se reprodujo un render con el token anterior al cambiar de mesa; ahora se comprueban sala y usuario antes de montar LiveKit. | Probar audio, moderación y conectividad reales. El timeout del token no diagnostica fallos posteriores de LiveKit. |
+| SV-05/08 · UX-08 | `PlayerDashboard.tsx`: una respuesta inicial válida sustituye a la petición pendiente. `Lobby.tsx`: carga, error recuperable y cero real se distinguen. Sin saldo confirmado no se habilita entrada ni se sugiere recargar. Reintentar saldo no vuelve a conectar el lobby. | Verificar con sesión real. No se modificó la creación de billeteras ni la autorización del motor. |
+| SV-06/07 · UX-10 | Se conserva el contrato diferenciado de listados. `ReplayListError.tsx` sustituye dos avisos duplicados; el botón solicita `router.refresh()` en la misma ruta. Las pruebas pulsan el botón y simulan una segunda consulta, no solo un remontaje manual. | Verificar en navegador con filtros; historial financiero fuera de alcance. |
+| SV-08 · UX-09 | `lobby/page.tsx` y `Lobby.tsx`: se eliminaron las dos mesas ficticias. Si falla la configuración se ofrece reintento y se conservan salas reales. El vacío se anuncia tras recibir el listado en vivo y una configuración válida sin mesas. | Mantenimiento requiere una señal explícita del servidor; no se infiere de una lista vacía. |
+
+**Validación local final:** `pnpm --filter web test --maxWorkers=3` → 253 suites, 2.700 pruebas aprobadas. TypeScript y `git diff --check` sin errores. Lint: cero errores y dos avisos previos (`jest.config.mjs`, `middleware.ts`). No hubo cambios de SQL, motor, servicios remotos ni despliegues. Sigue el **NO-GO** para beta abierta.
+
+## 12. Voz, leído y push · diagnóstico del 2026-12-13
+
+### 12.1. Producción: solo lectura, sin pruebas activas
+
+- **Supabase Cloud:** última migración `20261206000000`. De 65 avisos, 36 sin `read_at`, 16 con fecha pero sin bandera `is_read=true`, ninguno con bandera positiva y fecha nula. La divergencia existe, pero no explica por sí sola que un mismo aviso reaparezca: la bandeja lee la fecha. `notifications` figura en `supabase_realtime`.
+- **NOTIF-03/08:** las 49 filas de `notification_outbox` estaban en `failed`, todas al primer intento con el error de configuración ausente de `getOneSignalConfig`. Cero pendientes. Otros 16 avisos sin fila asociada; ninguno de ellos desde el 10 de diciembre. Último aviso y último fallo: 2026-12-10. La aplicación de producción de OneSignal consultada devolvió cero mensajes generales y cero de API. No se reenviaron avisos.
+- **Situación actual:** el contenedor `mesa-backend` tiene `ONESIGNAL_APP_ID` y `ONESIGNAL_REST_API_KEY` no vacías y Vercel Production tiene `NEXT_PUBLIC_ONESIGNAL_APP_ID`. No se comprobaron valores, coincidencia ni validez. El ID público alternativo no es obligatorio en el motor si hay ID de servidor. No hay eventos posteriores al 10 de diciembre que acrediten éxito o fallo con el runtime actual. No reactivar en masa avisos históricos.
+- **UX-04:** Vercel y motor en `674c301e`. Backend y Redis activos. Variables LiveKit, URL del motor, secreto interno y Redis presentes en Vercel; esto no comprueba conectividad. Sin solicitudes `/api/livekit` en la última hora consultable y sin errores de moderación en la muestra disponible del motor. El plan no permitió consultar 24 h. Causa remota no determinada.
+
+### 12.2. Correcciones locales sin desplegar
+
+| ID | Corrección | Verificación |
+|---|---|---|
+| NOTIF-01/02 | `20261214034732_notification_read_state.sql`: concilia filas divergentes, fija la primera lectura con hora del servidor y mantiene ambas columnas coherentes. Si solo existía la bandera, se usa la hora de conciliación. Sin operación de «marcar no leído». `social-actions.ts` filtra por titular e ID y exige confirmación. | Fallo reproducido con escritura antigua. Prueba SQL homónima registrada en `rehearse.py`: compatibilidad, fecha no manipulable, reintento, aislamiento entre usuarios y cola sin duplicados. Jest verifica sesión y cero filas. |
+| NOTIF-06 | `BroadcastBanner` solicita lectura al cerrar manualmente el anuncio propio; el cierre automático solo lo oculta en la sesión. `NotificationCenter` escucha UPDATE por titular y no deshace una lectura por un evento antiguo. | Jest con eventos simulados. Si no hay confirmación remota, el descarte local no garantiza persistencia. |
+| NOTIF-09 / UX-12 | `OneSignalPushOptIn`: permiso concedido no equivale a suscripción. Ofrece activación explícita hasta disponer de `optedIn` e ID, escucha cambios, reutiliza la inicialización y ordena los cambios de identidad. | SDK simulado: permiso previo, solicitud sin concesión, reintento, suscripción tardía y cambio de cuenta. No prueba entrega real. |
+| UX-04 | `VoiceChat` diferencia fallos HTTP, desconexión, error del SDK y denegación de micrófono. Ignora eventos tardíos de otra conexión y permite reintento manual. La ruta documenta TTL de 5 minutos; mantiene 403 para denegación y sala no encontrada en la autorización interna. | Pruebas de eventos, reintento y conservación de audio entrante con micrófono denegado. |
+
+**Validación:** ensayo SQL desde esquema local `20261204000000` con restauración correcta, no ensayo sobre datos de producción. Web: 253 suites, 2.711 pruebas aprobadas, TypeScript correcto y lint con los dos avisos anteriores. Motor: 5 pruebas dirigidas de OneSignal y dispatcher. No se modificó el motor.
+
+**Pendientes de verificación con autorización específica:** una invitación nueva entre cuentas de prueba con suscripción confirmada; seguir su paso por bandeja, outbox, aceptación del proveedor y recepción en dispositivo. Verificar la lectura del mismo ID tras reabrir y desde otro dispositivo. Reproducir voz al entrar y reconectar en mesa de prueba, registrar solo estado HTTP y fase del fallo. No confundir aceptación con entrega. Quedan abiertos el socket, productores duplicados, eventos sin productor, preferencias y cobertura completa de §8.2. Mantener **NO-GO**.
+
+## 13. NOTIF-04/05 — 2026-12-14 · validado en local, sin desplegar
+
+- **NOTIF-05:** `apps/web/src/hooks/useNotificationSocket.ts` y `utils/supabase/env.ts` envían `auth.accessToken` solo con sesión coincidente y destino HTTPS configurado (HTTP solo en loopback). Rotan la conexión al renovar el token, vuelven a registrar sin ID en cada conexión y desconectan al salir. El socket transporta difusiones; la bandeja sigue en Realtime. Pendiente verificar `NEXT_PUBLIC_SOCKET_URL` y la conexión real en producción.
+- **NOTIF-04:** `apps/web/src/app/actions/social-actions.ts` deja solicitud y aceptación a los triggers de amistad. `supabase/migrations/20261214133120_notification_producers.sql` hace que la RPC antigua consulte el aviso por `friendshipId` sin reinsertar. En recargas y retiros el rechazo tenía dos productores: se conserva `*_failed` con `requestId`. Los avisos iniciales de jugador y administrador tienen destinatarios distintos y se conservan. Sin cambios de saldo ni reenvío histórico.
+- **Pruebas:** regresiones en `useNotificationSocket.test.tsx`, `social-actions.test.ts` y `supabase/tests/20261214034732_notification_read_state.test.sql`. Se reprodujo la duplicación de solicitud antes del cambio. Después: 253 suites web, 2.712 pruebas aprobadas, TypeScript limpio, lint sin errores (dos avisos previos), ensayo SQL y restauración correctos.
+- **Producción:** sin migración ni despliegue. Prueba con dispositivos de invitación, lectura y voz aplazada por el usuario. No se enviaron avisos. Quedan pendientes la cobertura de los demás eventos, la entrega efectiva y la verificación del socket. **NO-GO**.
+
+## 14. NOTIF-07/12 y BUG-02 parcial — 2026-12-14 · solo local
+
+La matriz de §8.2 es el diagnóstico inicial. `supabase/migrations/20261214133855_player_notification_events.sql` añade estos productores. Una fila en `notification_outbox` prueba **encolado**, no aceptación de OneSignal ni recepción. No hay reenvío histórico.
+
+| Evento y causa | Productor y destino comprobados en local |
+|---|---|
+| `transfer_received`: solo se publicaba por Redis | INSERT de `player_transfers` (mesa o billetera), una vez por operación. Solo receptor, `/wallet`, sin importe ni contraparte. No cambia las RPC financieras; si falla la escritura del aviso se revierte también la operación. |
+| `support_reply`, `issue_reply`: el socket no proporciona bandeja persistente | Mensaje administrativo de chat o actualización de caso → titular del ticket. «Abrir» lleva a la lista de chats o a «Mis reclamos». Sin texto del caso en la notificación. |
+| `sanction_applied`, `sanction_revoked`, `account_banned`, `account_unbanned`: sin productor | Alta, revocación o cambio efectivo de bloqueo → cuenta afectada. Sin motivo, sala ni identidad administrativa. No hay evento por expiración automática. |
+| `admin_message`: RPC sin consumidor y sin MFA obligatorio | **Usuarios → Mensaje** en escritorio y móvil, destinatario individual, MFA en acción y SQL, auditoría sin texto. Máximo 10 por minuto por admin y uno por destinatario y admin por minuto. Solo la bandeja contiene el texto; el dispatcher recibe un aviso genérico. |
+
+- **Seguridad:** se reprodujo la suplantación por `from_admin=true` y se restringieron las escrituras directas de mensajes, tickets y sanciones. El primer mensaje del jugador sigue siendo directo, solo sobre ticket propio pendiente. Administración responde por RPC; se exige AAL2 también en `notify_admins`. BUG-02 sigue parcial: consolidar alta de ticket y primer mensaje en una RPC atómica y revisar adjuntos y contadores.
+- **Web:** `app/actions/admin-broadcast.ts`, `(admin)/admin/users/page.tsx`, `components/admin/UserMessageControl.tsx`, `NotificationCenter.tsx` y `SupportChat.tsx` bajo `apps/web/src`. Se incorporaron destinos de billetera para pendientes, completados y `balance_adjustment`; la proyección push del ajuste excluye saldo, importe y motivo.
+- **Pruebas:** `supabase/tests/20261214133855_player_notification_events.test.sql`, `20261205000000_safe_player_transfers.test.sql` y `supabase/rehearsal/rehearse.py`. Se verificaron denegaciones, rol/MFA, privacidad del payload, reintento de transferencia y dos sesiones `dblink` compitiendo por el mismo aviso. Ensayo SQL y restauración correctos. Web: 253 suites, 2.723 pruebas, TypeScript limpio, lint sin errores y dos avisos previos. Motor: 5 pruebas de dispatcher/OneSignal con dobles.
+- **Pendiente:** revisar y desplegar la migración antes de habilitar la nueva web. No hubo cambios remotos, envíos reales ni comprobación visual en navegador. Verificar permisos y destino en dispositivos, voz y push. NOTIF-08 (antigüedad), preferencias, bandeja administrativa y demás pendientes de §8 siguen abiertos. **NO-GO**.
+
+## 15. Soporte, vigencia de push y bandeja administrativa — 2026-12-14
+
+**Estado: implementado y probado en local. Sin commit, migración remota, envío real ni despliegue.** Esta sección actualiza los pendientes de §14.
+
+| ID | Causa y cambio | Archivos principales |
+|---|---|---|
+| BUG-02 | El alta en dos escrituras dejaba tickets sin mensaje. `create_support_ticket` guarda ambos o ninguno; se retiran las escrituras directas de tickets, mensajes y metadatos. Las RPC derivan el remitente, verifican titular y estado, y exigen MFA al admin. El chat recupera el borrador si no se confirma el envío. | `supabase/migrations/20261214135834_support_atomic_ticket.sql`, `apps/web/src/app/actions/support.ts`, `components/SupportChat.tsx` |
+| BUG-02 · adjuntos | `register_support_attachment` valida propietario del objeto, ruta, ticket abierto, tamaño y MIME declarado en Storage. Serializa registro y contador con el cierre. Solo se firma un adjunto registrado y autorizado por RLS, por 5 minutos. Si falla el registro tras subir el archivo puede quedar un objeto huérfano; no se autoriza su firma. | Misma migración y acción. Storage simulado, no se comprobó el servicio remoto. |
+| NOTIF-08 | Se podían recuperar entregas obsoletas. `claim_notification_outbox` omite invitaciones desde 15 minutos y otros avisos desde 24 horas, usando la fecha más antigua entre bandeja y cola. Estado terminal `skipped` con motivo `expired` o `muted`, sin consumir intentos. Conserva reservas vigentes, aceptados y fallos históricos. No limita el tiempo de entrega una vez aceptado por el proveedor. | `supabase/migrations/20261214135829_push_delivery_preferences.sql` |
+| NOTIF-09 | **Perfil → Notificaciones push** permite configurar 10 categorías por cuenta. RLS limita lectura y cambios al titular. Se verifica la respuesta al guardar. Sin preferencia se conserva el envío habitual. Reactivar no reenvía el atraso silenciado. No afecta la bandeja, los permisos del dispositivo ni envíos ya reservados. | Misma migración, `apps/web/src/app/(player)/profile/page.tsx` y `_components/ProfileSections.tsx` |
+| NOTIF-10 | **Avisos personales** muestra los últimos 20 avisos propios del admin y sus pendientes, sin mezclar recibos de difusión. Una suscripción Realtime para ambos tamaños, lectura confirmada y rutas fijas para depósitos y retiros. | `apps/web/src/app/(admin)/admin/layout.tsx`, `components/admin/admin-inbox.tsx`, `components/admin/shell/top-bar.tsx` |
+
+**Validación.** Se reprodujo la entrega de avisos vencidos y el falso envío del primer mensaje. `supabase/rehearsal/rehearse.py` integra `20261214135829_push_delivery_preferences.test.sql` y `20261214135834_support_atomic_ticket.test.sql`; se adaptó `20261214133855_player_notification_events.test.sql` al alta por RPC. Ensayo SQL completo y restauración aprobados. Web: 253 suites, 2.732 pruebas; TypeScript sin errores, lint con dos avisos previos. Motor: 5 pruebas simuladas del dispatcher y OneSignal. Chromium con componentes aislados y datos simulados a 375 y 1280 px: preferencias al recargar, enlace a depósitos y contador tras leer. No equivale a una sesión autenticada contra Supabase.
+
+**Antes de publicar:** coordinar migración y web porque el cliente anterior inserta tickets directamente y la nueva política lo impide. Comprobar políticas reales de Storage y adjuntos antiguos, revisar el límite de antigüedad, verificar push entre dos cuentas y voz con dispositivos. Siguen pendientes observabilidad del dispatcher, alertas operativas y cola heredada. **NO-GO**.
+
+## 16. Observabilidad, NOTIF-11, BUG-01 y correcciones de revisión — 2026-12-14
+
+**Estado: implementado y validado en local sobre `fix/beta-privacidad-perfiles` (base `111f31d`). Sin commit, migración remota, envío real ni despliegue.**
+
+| ID / Hallazgo | Causa y cambio | Archivos principales |
+|---|---|---|
+| NOTIF-08 / OPS-09 | El dispatcher podía reservar avisos sin credenciales OneSignal y no había supervisión independiente. Se suspenden reservas sin configuración válida, `monitor_notification_delivery()` vigila cada minuto y agrupa alertas críticas hacia la bandeja admin (excluidas de `notification_outbox` para no realimentar fallos), y `AlertService.signalCritical` envía señal mínima opcional a `OPS_ALERT_WEBHOOK_URL` sin datos privados. | `supabase/migrations/20261214144134_notification_health.sql`, `apps/game-server/src/services/notification-dispatcher.ts`, `AlertService.ts`, `onesignal.ts`, `.env.example` |
+| NOTIF-11 | Ruta heredada VAPID/BullMQ en paralelo a OneSignal. Se retiran `push-notifications.ts` y `push.worker.ts` (y sus tests), conservando la cola del ledger. | `apps/game-server/src/index.ts`, `services/socket.ts` |
+| BUG-01 / BUG-04 | Sin botón uniforme ni cuotas dedicadas de beta. «Reportar bug» en dashboard, lobby y mesa activa envía `beta_bug` solo con origen fijo y texto voluntario; la migración aplica cuota 3/10 min por cuenta con bloqueo transaccional, reintento idempotente y rechazo de referencias adicionales. Filtro «Solo bugs de beta» (`/admin/consultas?beta=1`). | `supabase/migrations/20261214144932_beta_bug_report_limits.sql`, `apps/web/src/components/player/bug-report.tsx`, `components/game/game-header.tsx`, `app/actions/support.ts`, `app/actions/admin-issues.ts`, `app/(admin)/admin/consultas/page.tsx` |
+| Review (bloqueante) · Socket.IO AAL2 | `/support` validaba rol admin pero no exigía MFA AAL2 como RLS y las acciones web. `SupabaseService.getSocketIdentity` lee el claim `aal` únicamente tras validar el token en Supabase Auth y comprobar `sub`; `/support` y `canAccessSupportTicket` exigen `aal === 'aal2'` para `admin`. | `apps/game-server/src/services/SupabaseService.ts`, `apps/game-server/src/services/socket.ts` |
+| Review (bloqueante) · Mute en voz | Reintentar LiveKit reactivaba `audio={true}` aunque el jugador hubiera silenciado su micrófono. Se conserva `isSelfMuted` entre desconexiones y reintentos (`audio={!isAdminMuted && !isSelfMuted}`). | `apps/web/src/components/VoiceChat.tsx` |
+| Review (major) · Push al entrar a mesa | `OneSignalPushOptIn` cerraba sesión de OneSignal al desmontar, desvinculando el push al navegar a `/play/[id]`. Se mantiene el vínculo al desmontar y solo se desvincula al cambiar de cuenta o cerrar sesión explícitamente. | `apps/web/src/components/OneSignalPushOptIn.tsx` |
+| Review (major) · Cierre de sesión bloqueado | Un `client.login()` pendiente retenía `logoutOneSignalUser()` en la cola de identidad. El cierre de sesión ya no espera un `login()` en curso y el `login()` tardío desvincula al resolverse si ocurrió un logout. | `apps/web/src/components/OneSignalPushOptIn.tsx` |
+| Review (major) · Adjuntos en chat | `SupportChat` descartaba `attachments` del historial y no ofrecía descarga. Ahora muestra adjuntos persistidos (y recarga ante `support:attachment-added`) y abre cada archivo con URL firmada (`getSupportAttachmentUrl`) en vista admin y jugador. | `apps/web/src/components/SupportChat.tsx` |
+| Review (major) · Huérfanos en Storage | Si fallaba `register_support_attachment`, el archivo quedaba huérfano en `support-attachments`. Se limpia en best-effort con `createAdminClient().storage.from('support-attachments').remove([storagePath])` sin relajar las políticas RLS de `storage.objects`. | `apps/web/src/app/actions/support.ts` |
+
+**Validación local (2026-12-14):**
+- **SQL (`rehearse.py --restore-drill`):** 12 migraciones aplicadas sobre el esquema local de referencia (`20261204000000`), 27 archivos de prueba SQL aprobados (incluidos `notification_health` y `beta_bug_report_limits`, ajustando en este último el snapshot MVCC de la cuenta 2) y simulacro `pg_dump -Fc` / `pg_restore` verificado.
+- **Web:** 253 suites, 2.740 pruebas aprobadas (0 omitidas); TypeScript sin errores; `eslint` sin errores (los 2 avisos previos en `jest.config.mjs` y `middleware.ts`).
+- **Motor:** TypeScript sin errores; Vitest: 47 archivos aprobados, 1 omitido (1.774 pruebas aprobadas, 1.873 omitidas, 0 fallos; las omitidas previas no cuentan como verificadas).
+
+**Pendientes:** commitear y abrir PR en GitHub (con permiso del usuario) para revisión CodeRabbit en nube; validar en remoto con dump actualizado y pruebas en dos dispositivos reales (push, lectura, voz y webhook); definir bloqueadores de producto pendientes (SEG-06/economía demo, AUTH-01..04, UX-01..03). **NO-GO**.
+
+## 17. Acceso sin fricción móvil/escritorio (UX-01, UX-02, UX-03 y UX-13) — 2026-12-14
+
+**Estado: implementado y validado en local sobre `fix/beta-privacidad-perfiles` (base `111f31d`). Sin commit ni despliegue.**
+
+| ID | Causa y cambio | Archivos principales |
+|---|---|---|
+| UX-01 | Safari en iOS exigía instalar la PWA (`mandatory: env.isIOS`) y tener `PushManager`, impidiendo entrar a la mesa. Ahora `app` y `push` son opcionales también en iOS: se puede jugar directo desde Safari y la instalación queda como recomendación opcional para avisos push. | `apps/web/src/lib/browser-requirements.ts`, `apps/web/src/components/game/RequirementsGate.tsx` |
+| UX-02 | Rechazar o no disponer de micrófono, WebRTC, audio, notificaciones o push bloqueaba la mesa. Solo quedan como obligatorios los cuatro requisitos técnicos indispensables: `https`, `browser` (no in-app), `websocket` y `storage`. `RequirementsGate` etiqueta los opcionales y no muestra el botón de permisos cuando solo falta un requisito técnico indispensable. | Mismos archivos |
+| UX-03 | `play/[id]/page.tsx` conectaba a Colyseus antes de montar `RequirementsGate`, y `Lobby.tsx` creaba salas o navegaba sin comprobar el entorno, pudiendo reservar asientos bloqueados. Ahora `RequirementsGate` envuelve `GameRoomSession` antes de ejecutar `joinRoom`, y `Lobby.tsx` comprueba `getBlockingBrowserRequirements()` antes de crear sala o navegar a `/play/[id]`. | `apps/web/src/app/play/[id]/page.tsx`, `apps/web/src/components/game/Lobby.tsx` |
+| UX-13 | Los umbrales declarados de núcleos/memoria/heap bloqueaban dispositivos modestos. Pasan a advertencia no bloqueante (`mandatory: false`). | `apps/web/src/lib/browser-requirements.ts` |
+
+**Validación local:** pruebas unitarias e integración simulada en `browser-requirements.test.ts`, `RequirementsGate.test.tsx`, `useRequirementCheck.test.tsx`, `Lobby.test.tsx` y `play/[id]/__tests__/page.test.tsx` (149/149); suite web completa (253 suites, 2.745 pruebas aprobadas, 0 omitidas), `eslint` (0 errores, 2 avisos previos) y `tsc --noEmit` sin errores. **Pendiente:** validar en teléfonos físicos (Safari iOS sin instalar, Android Chrome con micrófono y avisos rechazados, y navegador interno de Instagram/Facebook). Sigue el **NO-GO** (quedan abiertos `AUTH-01..04`, `ECO-01..06` / `SEG-06` y `OPS-01..03`).
+
+## 18. Apertura controlada, alta completa, Turnstile fail-closed y reenvío OTP (AUTH-01, AUTH-02, AUTH-04 y AUTH-05) — 2026-12-14
+
+**Estado: implementado y validado en local sobre `fix/beta-privacidad-perfiles` (base `111f31d`). Sin commit, migración remota ni despliegue.**
+
+| ID | Causa y cambio | Archivos principales |
+|---|---|---|
+| AUTH-01 | Sin interruptor explícito server-side de apertura beta. Se crea `beta-registration.ts` controlado por `BETA_REGISTRATION_MODE` (`open`, `closed` o `invite_only` con `BETA_INVITE_CODES` comparados en tiempo constante; cualquier valor inválido falla cerrado) y se exige en `registerPlayer`, `completeGoogleRegistration` y reenvío de registro. | `apps/web/src/lib/security/beta-registration.ts`, `apps/web/src/app/(auth)/auth-actions.ts`, `.env.example` |
+| AUTH-02 | `handle_new_user()` omitía `full_name` y `avatar_url`, provocando redirección al formulario de completar perfil tras el OTP. La migración `20261214153000_complete_player_signup_profile.sql` persiste `username`, `full_name` y `avatar_url` en el alta (forzando `role='player'`) y completa campos faltantes en `sync_my_auth_profile()`; `registerPlayer` garantiza avatar por defecto `'as-oros'`. | `supabase/migrations/20261214153000_complete_player_signup_profile.sql`, `supabase/tests/20261214153000_complete_player_signup_profile.test.sql`, `supabase/rehearsal/rehearse.py`, `apps/web/src/app/(auth)/auth-actions.ts` |
+| AUTH-04 | `verifyTurnstile` devolvía éxito si faltaba `TURNSTILE_SECRET_KEY` y no acotaba errores HTTP/red. En `NODE_ENV=production` ahora falla cerrado sin secreto y en todos los entornos aplica timeout de 8 s y captura fallos HTTP/red/JSON devolviendo error seguro. Pendiente confirmar Redis distribuido en Vercel (OPS-01) antes de endurecer el fallback de `enforceRateLimiting`. | `apps/web/src/lib/security/turnstile.ts` |
+| AUTH-05 | «Reintentar envío» en las pantallas de verificación OTP no ejecutaba ninguna acción y no permitía corregir el número. Se añade la acción `resendOtp` (validación E.164, `shouldCreateUser: false`, cuota por IP y espera de 60 s por teléfono) y el componente `OtpResendControl` (temporizador de 60 s, avisos accesibles y enlace «Cambiar número») en las cuatro pantallas de verificación. | `apps/web/src/app/(auth)/auth-actions.ts`, `apps/web/src/components/auth/OtpResendControl.tsx`, páginas `verify` de registro, login, dispositivo y recuperación |
+
+**Validación local:**
+- **SQL (`rehearse.py --restore-drill`):** 13 migraciones aplicadas sobre el esquema local `20261204000000`, 28/28 pruebas SQL aprobadas (incluida `20261214153000_complete_player_signup_profile.test.sql`) y simulacro `pg_dump -Fc` / `pg_restore` verificado.
+- **Web:** 255 suites, 2.755 pruebas aprobadas (0 omitidas); `eslint` sin errores (2 avisos previos) y `tsc --noEmit` sin errores.
+
+**Pendientes:** probar alta completa end-to-end contra Supabase Auth + proveedor SMS real (AUTH-03), validar `TURNSTILE_SECRET_KEY` y Redis distribuido en Vercel (OPS-01), y decidir arquitectura/parámetros de economía demo (`ECO-01..06` / `SEG-06`). Sigue el **NO-GO**.
