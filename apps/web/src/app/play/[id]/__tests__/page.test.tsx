@@ -204,6 +204,7 @@ describe('GameRoomPage', () => {
     await flushJoinDelay()
     emitState({ phase: 'APUESTA_4_CARTAS', adminPaused: true })
     expect(screen.getByTestId('board').closest('[inert]')).not.toBeNull()
+    expect(screen.getByText(/Mesa en pausa por moderación/)).toHaveClass('pointer-events-none')
     const voice = screen.getByTestId('voice-chat')
     expect(voice.closest('[inert]')).toBeNull()
     emitState({ phase: 'APUESTA_4_CARTAS', adminPaused: false })

@@ -22,6 +22,16 @@ const getChipButton = (label: string) => screen.getAllByRole('button', { name: l
 describe('CreateTableModal', () => {
   const refresh = jest.fn()
 
+  it('mantiene el foco mientras se edita el pique personalizado', () => {
+    render(<CreateTableModal />)
+    fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Personalizada' }))
+    const field = screen.getByRole('spinbutton', { name: /otro pique mínimo/i })
+    field.focus()
+    fireEvent.change(field, { target: { value: '15000' } })
+    expect(field).toHaveFocus()
+  })
+
   it('edita una mesa común sin modificar su economía', async () => {
     render(<CreateTableModal table={{ id: 't1', name: 'Actual', table_category: 'common', max_players: 5 }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Editar Actual' }))

@@ -15,7 +15,8 @@ export function PlayerControls({ gameId, playerId }: { gameId: string, playerId:
     
     setLoading(true);
     try {
-      await kickPlayer(gameId, playerId);
+      const result = await kickPlayer(gameId, playerId);
+      if (result?.warning) alert(result.warning);
       router.refresh();
     } catch (e: any) {
       alert("Error al expulsar: " + e.message);

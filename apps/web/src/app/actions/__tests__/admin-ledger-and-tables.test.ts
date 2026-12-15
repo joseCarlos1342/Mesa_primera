@@ -222,6 +222,19 @@ describe('admin table actions', () => {
     expect(update).toHaveBeenCalledWith({ is_active: false }, { count: 'exact' })
   })
 
+  it('actualiza la vista y distingue una operación aplicada si falla la auditoría', async () => {
+    const eq = jest.fn().mockResolvedValue({ error: null, count: 1 })
+    const update = jest.fn().mockReturnValue({ eq })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], tables: [{ update }] }))
+    jest.mocked(logAdminAction).mockRejectedValueOnce(new Error('sin acuse'))
+    await expect(toggleTableActive('t1', true)).resolves.toEqual({
+      success: true, warning: expect.stringContaining('No repitas'),
+    })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(revalidatePath).toHaveBeenCalledWith('/admin/tables')
+    expect(revalidatePath).toHaveBeenCalledWith('/lobby')
+  })
+
   it('updates custom table parameters', async () => {
     const single = jest.fn().mockResolvedValue({ data: { id: 't1', table_category: 'custom', is_active: true }, error: null })
     const eqFetch = jest.fn().mockReturnValue({ single })

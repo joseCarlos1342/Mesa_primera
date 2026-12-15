@@ -15,7 +15,8 @@ export function TableControls({ gameId, currentStatus }: { gameId: string, curre
     
     setLoading(true);
     try {
-      await setGameStatus(gameId, newStatus);
+      const result = await setGameStatus(gameId, newStatus);
+      if (result?.warning) alert(result.warning);
       router.refresh(); // Refresh the page to reflect new data
     } catch (e: any) {
       alert("Error al cambiar estado: " + e.message);

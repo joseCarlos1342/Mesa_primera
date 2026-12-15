@@ -24,7 +24,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
   const [isLoading, setIsLoading] = useState(false)
   const [result, setResult] = useState<AdjustResult | null>(null)
   const [isMounted, setIsMounted] = useState(false)
-  const operation = useRef<{ key: string; id: string } | null>(null)
+  const pendingOperations = useRef(new Map<string, string>())
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -49,11 +49,14 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
     try {
       const delta = isAdd ? parsedAmount : -parsedAmount
       const key = JSON.stringify([userId, delta, reason.trim()])
-      if (operation.current?.key !== key) operation.current = { key, id: crypto.randomUUID() }
-      await adjustUserBalance(userId, delta, reason.trim(), operation.current.id)
+      // Un error de red puede llegar después de que la base confirme el asiento.
+      // Conservar cada referencia aunque se intente otro ajuste mientras tanto.
+      const operationId = pendingOperations.current.get(key) ?? crypto.randomUUID()
+      pendingOperations.current.set(key, operationId)
+      await adjustUserBalance(userId, delta, reason.trim(), operationId)
+      pendingOperations.current.delete(key)
       setResult({ type: 'success', message: `Ajuste de ${isAdd ? '+' : '-'}${formatCurrency(parsedAmount)} aplicado correctamente` })
       setTimeout(() => {
-        operation.current = null
         setIsOpen(false)
         setAmount('')
         setReason('')

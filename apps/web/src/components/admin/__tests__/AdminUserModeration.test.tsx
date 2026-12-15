@@ -85,6 +85,27 @@ describe('admin user moderation controls', () => {
     expect(await screen.findByText(/Ajuste de \+.*2.500 aplicado correctamente/)).toBeInTheDocument()
   })
 
+  it('reutiliza el identificador sin confirmar aunque se intente otro ajuste entre medias', async () => {
+    mockAdjustUserBalance.mockRejectedValueOnce(new Error('Sin respuesta'))
+      .mockRejectedValueOnce(new Error('Motivo inválido'))
+    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000' } })
+    const send = (value: string) => {
+      fireEvent.change(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42'), { target: { value } })
+      fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
+    }
+    send('Corrección')
+    await screen.findByText('Sin respuesta')
+    send('Motivo alternativo')
+    await screen.findByText('Motivo inválido')
+    send('Corrección')
+    await screen.findByText(/aplicado correctamente/)
+    const [first, other, retry] = mockAdjustUserBalance.mock.calls
+    expect(first[3]).not.toBe(other[3])
+    expect(retry[3]).toBe(first[3])
+  })
+
   it('debita saldo y muestra error de ajuste', async () => {
     mockAdjustUserBalance.mockRejectedValueOnce(new Error('Saldo insuficiente'))
     render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
