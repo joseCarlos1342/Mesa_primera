@@ -1777,4 +1777,6 @@ La validación de juego sigue la identidad del asiento y mantiene el nivel reser
 
 **TDD y ensayo.** Se reprodujeron el uso incorrecto de la ruta local en la demo y la aceptación de un destino ajeno antes de corregirlos. Pasaron las pruebas de web, motor e infraestructura, TypeScript, lint, compilación y comprobación del artefacto. Se validó Compose contra su esquema. En el [ensayo HTTPS](../testing/TESTING.md#redis-entre-la-web-y-el-motor), Redis real aplicó las ACL, dos de seis intentos simultáneos pasaron con límite dos y un permiso solo se consumió una vez. Se comprobaron supervisión, voz, cambio de sesión, caída y rechazo de repeticiones. Access se simuló localmente.
 
+**Compatibilidad.** CodeRabbit señaló que la carga global de certificados del ensayo requería Node 24.5. Se reprodujo el fallo simulando la ausencia de esa función en Node 24.22.2. Ahora la prueba confía en el certificado efímero solo en la conexión de loopback. Pasaron el ensayo directo, el de HTTPS y el de compatibilidad.
+
 **Pendiente. NO-GO.** OPS-01 requiere confirmar disponibilidad y coste del servicio de acceso, tratamiento de datos, imágenes y credenciales independientes, despliegue autorizado y prueba real de las dos aplicaciones con el túnel, incluida carga y reversión. No se crearon recursos remotos, no se instalaron dependencias ni se modificó la configuración activa.

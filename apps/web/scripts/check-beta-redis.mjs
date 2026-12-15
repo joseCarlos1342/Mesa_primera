@@ -1,12 +1,12 @@
 // Desde la raíz: pnpm --filter game-server exec tsx ../web/scripts/check-beta-redis.mjs
 // Usa el tsx del motor y clientes reales. No carga archivos de entorno ni reutiliza Redis.
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rmdir, readFile, unlink } from 'node:fs/promises'
-import { createServer as createHttpsServer } from 'node:https'
-import { setDefaultCACertificates } from 'node:tls'
+import { createServer as createHttpsServer, request } from 'node:https'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -94,8 +94,8 @@ async function exercise() {
   }
 }
 
-// La prueba sustituye únicamente la resolución del origen y la comprobación
-// de Access. El cliente realiza un POST TLS real con una CA de vida efímera.
+// Adaptador de prueba para loopback. La CA efímera solo se admite en esta
+// conexión. No se altera la confianza TLS del proceso ni se siguen redirecciones.
 async function exerciseBridge() {
   const { createBridge } = await import('../../game-server/src/services/beta-bridge.ts')
   const { redis: game, createRedisSubscriber } = await import('../../game-server/src/services/redis.ts')
@@ -111,7 +111,6 @@ async function exerciseBridge() {
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
     '-addext','subjectAltName=IP:127.0.0.1','-keyout',keyPath,'-out',certPath], { stdio: 'ignore' })
   const cert = await readFile(certPath, 'utf8')
-  setDefaultCACertificates([cert])
   const edge = createHttpsServer({ cert, key: await readFile(keyPath) }, (req, res) => {
     if (req.headers['cf-access-client-id'] !== 'prueba.access' || req.headers['cf-access-client-secret'] !== access) {
       res.writeHead(403).end()
@@ -130,7 +129,20 @@ async function exerciseBridge() {
     let replay
     globalThis.fetch = (url, init) => {
       assert.equal(url, origin + '/v1/coordination')
-      replay = () => originalFetch(local, init)
+      replay = () => new Promise((resolve, reject) => {
+        const req = request(local, {
+          ca: cert, method: init.method, headers: init.headers, signal: init.signal,
+        }, res => {
+          const chunks = []
+          res.on('data', chunk => chunks.push(chunk))
+          res.on('error', reject)
+          res.on('end', () => resolve(new Response(Buffer.concat(chunks), {
+            status: res.statusCode, headers: res.headers,
+          })))
+        })
+        req.on('error', reject)
+        req.end(init.body)
+      })
       return replay()
     }
     delete env.REDIS_URL
