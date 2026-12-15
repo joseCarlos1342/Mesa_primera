@@ -113,6 +113,7 @@ function mockSupabase(overrides: {
   }
 
   ;(createServerClient as jest.Mock).mockImplementation((_url, _key, { cookies }) => {
+    if (profileError) cookies.setAll([{ name: 'sb-token', value: 'renovada', options: { path: '/', httpOnly: true } }])
     supabase.auth.signOut.mockImplementation(async () => {
       cookies.setAll([{ name: 'sb-token', value: '', options: { path: '/', maxAge: 0 } }])
       return {}
@@ -395,6 +396,7 @@ describe('middleware – profile completeness enforcement', () => {
     const supabase = mockSupabase({ user: { id: 'u' }, profileError: true })
     const res = await updateSession(makeRequest('/dashboard', { session_device_id: 'active' }))
     expect(res.status).toBe(503)
+    expect(res.cookies.set).toHaveBeenCalledWith(expect.objectContaining({ name: 'sb-token', value: 'renovada', httpOnly: true }))
     expect(supabase.auth.signOut).not.toHaveBeenCalled()
     expect(supabase.from).toHaveBeenCalledTimes(1)
   })

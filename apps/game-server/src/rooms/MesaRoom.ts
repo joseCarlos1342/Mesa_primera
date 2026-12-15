@@ -155,6 +155,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public get isDisposedForJoin(): boolean { return this.roomDisposed; }
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private leaseRequest?: AbortController;
+  private leaseStoppedFor?: string;
   private recoveryRosterGeneration = 0;
   private recoveryRosterInFlight?: Promise<void>;
   public recoveryRosterUserIds: string[] = [];
@@ -680,8 +681,15 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.disconnect();
   }
 
+  private stopResumedLease(gameId: string) {
+    this.leaseStoppedFor = gameId;
+    clearTimeout(this.leaseTimer);
+    this.leaseRequest?.abort();
+  }
+
   private async renewResumedLease(identity: {gameId: string; recoveredRoomId: string; ownerId: string; fence: number}): Promise<boolean> {
     const current = () => !this.roomDisposed && !this.discardRecoveryReplacementWithoutRefund
+      && identity.gameId !== this.leaseStoppedFor
       && !this.financialReviewLocked && identity.gameId === this.currentGameId && this.state.phase !== 'LOBBY';
     if (!current()) return false;
     const request = new AbortController();
@@ -1028,6 +1036,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.pendingPiqueSettlement = null; // La base ya concilió ese pique, incluso si se perdió el acuse.
     this.piqueSettlementInFlight = undefined;
     this.financialLockState = false;
+    this.stopResumedLease(gameId);
     this.closedGameId = gameId;
     this.recoveryGameSessionReady = false;
     this.resetRoomState({ refundedByLedger: true });
@@ -2291,7 +2300,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         if (includePique) { this.state.piquePot = 0; this.piqueStaked.clear(); }
         this.state.players.forEach(p => { p.totalMainBet = 0; p.roundBet = 0; });
         this.state.lastAction = includePique ? `${solo.nickname} gana el pozo` : `${solo.nickname} recupera su apuesta`;
-      })) return;
+      }, { closesHand: true })) return;
     }
     if (!this.apuesta4CleanupPending || this.roomDisposed || this.currentGameId !== gameId
         || this.financialReviewLocked || this.recoveryLocked) return;
@@ -2603,7 +2612,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
   private async confirmPotAward(
     player: Player, payout: number, rake: number, operationId: string, apply?: () => void,
-    observation?: { onReceipt: () => void; withTableContext: boolean; resolveRecipient?: () => Player | undefined },
+    observation?: { onReceipt?: () => void; withTableContext?: boolean; resolveRecipient?: () => Player | undefined; closesHand?: boolean },
   ): Promise<boolean> {
     if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed) return false;
     if (!player.supabaseUserId) { apply?.(); return true; }
@@ -2621,12 +2630,16 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         const receipt = await SupabaseService.awardPot(player.supabaseUserId, payout, rake, gameId, undefined,
           { ...context, operationId, requireReceipt: true });
         confirmed = receipt?.success === true;
-        if (confirmed) observation?.onReceipt();
+        if (confirmed) observation?.onReceipt?.();
       } catch {
         // Un transporte roto no equivale a un rechazo ni habilita otro premio.
       }
       if (this.hasPendingHandCancellation() || this.financialReviewLocked || this.recoveryLocked || this.roomDisposed
           || this.currentGameId !== gameId) return false;
+      if (confirmed && observation?.closesHand && this.needsHandClose) {
+        if (!await this.confirmHandClose(gameId) || this.hasPendingHandCancellation()
+            || this.financialReviewLocked || this.recoveryLocked || this.roomDisposed) return false;
+      }
       const recipient = observation?.resolveRecipient ? observation.resolveRecipient()
         : phase === 'GUERRA_LATERAL' ? this.resolveDeclarationLateralPlayer(player)
           : this.state.players.get(player.id) === player ? player : undefined;
@@ -2649,6 +2662,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   private async confirmHandClose(gameId: string): Promise<boolean> {
+    if (gameId !== this.currentGameId) return false;
+    // Al cerrar, la base deja de renovar el permiso aunque el acuse aún esté en tránsito.
+    this.stopResumedLease(gameId);
     const ok = await SupabaseService.finishGameSession(gameId).catch(() => false);
     if (gameId !== this.currentGameId) return false;
     if (!ok) {

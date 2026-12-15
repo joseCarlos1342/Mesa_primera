@@ -283,9 +283,10 @@ function GameRoomSession() {
 
   // Todas las vías de recuperación esperan estado y cartas en la misma sala.
   useEffect(() => {
-    if (!room || !isReconnecting || syncExpired) return
+    const connection = connectionRef.current
+    if (!room || !connection || !isReconnecting || syncExpired) return
     const timer = window.setTimeout(() => {
-      if (connectionRef.current?.signal.aborted) return
+      if (connection.signal.aborted || connectionRef.current !== connection) return
       room.send('request-resync')
       setSyncExpired(true)
     }, 5_000)
@@ -721,6 +722,8 @@ function GameRoomSession() {
         if (room?.roomId === result.recoveredRoomId) {
           room.send('request-resync')
         } else {
+          setRoom(null)
+          setMyCards('')
           setAttempt({ recovered: result })
         }
       }

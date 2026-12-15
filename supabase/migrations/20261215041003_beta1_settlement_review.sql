@@ -9,8 +9,15 @@ BEGIN
   IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
     RAISE EXCEPTION 'El cierre requiere una lectura actualizada' USING ERRCODE='55000';
   END IF;
-  IF (SELECT coalesce(sum(CASE type WHEN 'bet' THEN amount_cents::numeric ELSE -amount_cents::numeric END),0)
-      FROM public.ledger WHERE game_id=NEW.id AND type IN ('bet','refund','win'))<>0 THEN
+  -- El pozo debe cuadrar y nadie puede recuperar más que su aporte propio.
+  IF (SELECT coalesce(sum(net),0)<>0 OR coalesce(bool_or(refunds>bets),false)
+      FROM (
+        SELECT coalesce(sum(amount_cents::numeric) FILTER (WHERE type='bet'),0) AS bets,
+               coalesce(sum(amount_cents::numeric) FILTER (WHERE type='refund'),0) AS refunds,
+               sum(CASE type WHEN 'bet' THEN amount_cents::numeric ELSE -amount_cents::numeric END) AS net
+          FROM public.ledger WHERE game_id=NEW.id AND type IN ('bet','refund','win')
+          GROUP BY user_id
+      ) AS contributions) THEN
     -- Al vencer la recuperación, expire_game_recovery_incident congela la mano
     -- para revisión. No simular un reembolso ni ocultar el descuadre al conciliar.
     IF NOT EXISTS (SELECT FROM public.game_recovery_incidents i
@@ -151,7 +158,8 @@ BEGIN
            count(*) FILTER (WHERE w.currency IS DISTINCT FROM 'DEMO'
              OR w.balance_cents IS DISTINCT FROM coalesce(b.net,0)
              OR w.balance_cents IS DISTINCT FROM coalesce(b.last_balance,0)
-             OR b.welcomes<>1) AS bad_accounts,
+             -- Una cuenta sin movimientos puede esperar el primer OTP con saldo cero.
+             OR (b.user_id IS NOT NULL AND b.welcomes<>1)) AS bad_accounts,
            coalesce(sum(w.balance_cents),0) AS wallets
       FROM accounts a LEFT JOIN public.wallets w ON w.user_id=a.id
       LEFT JOIN balances b ON b.user_id=a.id

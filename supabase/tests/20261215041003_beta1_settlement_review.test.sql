@@ -16,6 +16,17 @@ DO $$ DECLARE
   g uuid:='91000000-0000-4000-8000-000000000011';
   reason text; r jsonb;
 BEGIN
+  -- El total cuadra, pero se devolvió a una cuenta que no aportó.
+  BEGIN
+    r:=public.process_ledger_entry(b,100000,'bet','debit',g,NULL,NULL,'apuesta-de-b');
+    IF r->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Falta la apuesta de B'; END IF;
+    r:=public.process_ledger_entry(a,100000,'refund','credit',g,NULL,NULL,'devolucion-a-a');
+    IF r->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Falta el reembolso a A'; END IF;
+    UPDATE public.games SET status='finished' WHERE id=g;
+    RAISE EXCEPTION 'Se aceptó una devolución sin aporte propio';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Liquidación de mano incompleta' THEN RAISE; END IF;
+  END;
   FOREACH reason IN ARRAY ARRAY['banda_pending_payout','banda_payout'] LOOP
     BEGIN
       PERFORM public.process_ledger_entry(b,100000,'bet','debit',g,NULL,NULL,'sin-recibo');

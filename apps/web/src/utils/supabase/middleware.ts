@@ -111,10 +111,12 @@ export async function updateSession(
     // La sesión única requiere last_device_id. Si falla la consulta, no
     // admitir al usuario sin verificar el dispositivo ni invalidar su sesión.
     if (profileError) {
-      return new NextResponse('No pudimos comprobar tu sesión. Inténtalo de nuevo.', {
+      const unavailable = new NextResponse('No pudimos comprobar tu sesión. Inténtalo de nuevo.', {
         status: 503,
         headers: { 'cache-control': 'no-store' },
       })
+      for (const cookie of supabaseResponse.cookies.getAll()) unavailable.cookies.set(cookie)
+      return unavailable
     }
     const role = profile?.role ?? 'player'
     const lastDeviceId = profile?.last_device_id

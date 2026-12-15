@@ -79,9 +79,11 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
       try {
         while (active) {
           const atStart = version;
-          const { data } = await listAllTickets();
-          if (!active || !data) return;
+          const result = await listAllTickets().catch(() => null);
+          if (!active) return;
           if (atStart !== version) continue;
+          if (!result?.data) return;
+          const { data } = result;
           setTickets(previous => {
             const closed = new Set(previous.filter(row => row.status === 'finalized').map(row => row.id));
             const fresh = new Map(data.map(row => [row.id, {
@@ -93,8 +95,6 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
           });
           return;
         }
-      } catch {
-        // Mantener la última lectura confirmada hasta recuperar la conexión.
       } finally {
         syncing = false;
       }

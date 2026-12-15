@@ -389,6 +389,18 @@ describe('SupportConversationList', () => {
     expect(screen.queryByText(/Antiguo/)).not.toBeInTheDocument()
   })
 
+  it.each([true, false])('conserva la reconexión pendiente si falla la primera lectura (rechazo %s)', async rejected => {
+    const pending = Promise.withResolvers<{ error: string }>()
+    jest.mocked(listAllTickets).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ data: [ticket({ id: 'alta', last_message_preview: 'Tras reconectar' })] })
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    socket.trigger('connect', undefined)
+    socket.trigger('connect', undefined)
+    await act(async () => rejected ? pending.reject(new Error('red')) : pending.resolve({ error: 'red' }))
+    expect(screen.getByText(/Tras reconectar/)).toBeInTheDocument()
+    expect(listAllTickets).toHaveBeenCalledTimes(2)
+  })
+
   it('si se pierde la consulta de alta recarga las filas autorizadas de la bandeja', async () => {
     jest.mocked(listAllTickets).mockRejectedValueOnce(new Error('red'))
       .mockResolvedValueOnce({ data: [ticket({ id: 'reintento', last_message_preview: 'Recuperado' })] })

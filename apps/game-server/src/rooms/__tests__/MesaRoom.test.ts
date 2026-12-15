@@ -5626,6 +5626,44 @@ describe('MesaRoom via Colyseus Testing', () => {
       const won = Math.max(0, pot - staked);
       return won === 0 ? 0 : Math.ceil(won / 2000) * 100;
     };
+    it('cierre confirmado ignora una renovación tardía y deja de solicitar permisos', async () => {
+      const { internalRoom } = await createMesaTestContext(colyseus, { tableId: 'beta-lease-close', playerCount: 2 });
+      const room = internalRoom as MesaRoom;
+      onTestFinished(() => room.clock.clear());
+      room.currentGameId = 'beta-close-' + room.roomId;
+      room.state.phase = 'SHOWDOWN_WAIT';
+      const identity = { gameId: room.currentGameId, ownerId: 'owner', recoveredRoomId: room.roomId, fence: 1 };
+      const renew = vi.mocked(SupabaseService.renewResumedGameLease).mockClear();
+      let reply!: (value: boolean) => void;
+      renew.mockReturnValueOnce(new Promise<boolean>(resolve => { reply = resolve; }));
+      const renewing = room['renewResumedLease'](identity);
+      expect(await room['confirmHandClose'](identity.gameId)).toBe(true);
+      reply(false);
+      await renewing;
+      expect(room.financialReviewLocked).toBe(false);
+      await room['renewResumedLease'](identity);
+      expect(renew).toHaveBeenCalledTimes(1);
+    });
+
+    it('exige cierre confirmado antes de mostrar el pago sin oponentes', async () => {
+      const { internalRoom, ids } = await createMesaTestContext(colyseus, { tableId: 'beta-solo-close', playerCount: 2 });
+      const room = internalRoom as MesaRoom;
+      onTestFinished(() => room.clock.clear());
+      room.currentGameId = 'beta-close-' + room.roomId;
+      room['recoveryGameSessionReady'] = true;
+      room.state.phase = 'APUESTA_4_CARTAS';
+      const player = room.state.players.get(ids[0])!;
+      player.supabaseUserId = 'solo';
+      player.totalMainBet = room.state.pot = 500000;
+      const before = player.chips;
+      vi.mocked(SupabaseService.awardPot).mockResolvedValueOnce({ success: true });
+      vi.mocked(SupabaseService.finishGameSession).mockResolvedValueOnce(false);
+      await room.finishApuesta4WithoutOpponents([player], 'solo');
+      expect(room.financialReviewLocked).toBe(true);
+      expect(room.state.pot).toBe(500000);
+      expect(player.chips).toBe(before);
+    });
+
     it.each([true, false])('cierre confirmado antes de volver al lobby sin replay (%s)', async approved => {
       const { internalRoom, ids } = await createMesaTestContext(colyseus, {
         tableId: 'beta-close-' + approved, playerCount: 2,

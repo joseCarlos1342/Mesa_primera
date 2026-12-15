@@ -1191,6 +1191,28 @@ describe('GameRoomPage', () => {
     expect(mockResolveRecoveredRoom).toHaveBeenCalledTimes(4)
   })
 
+  it('no solicita cartas a la sala anterior mientras conecta su reemplazo', async () => {
+    const current = { status: 'recovery_pending' as const, recoveredRoomId: 'mapped-456', deadline: new Date(Date.now() + 1_000).toISOString() }
+    sessionStorage.setItem('reconnectionToken_room-123', 'old-token')
+    mockReconnect.mockRejectedValueOnce({ code: 522 })
+    mockResolveRecoveredRoom.mockResolvedValueOnce(current)
+      .mockResolvedValueOnce({ ...current, status: 'resumed', recoveredRoomId: 'mapped-789' })
+    mockJoinById.mockResolvedValueOnce(makeRoom({ roomId: 'mapped-456' }) as never)
+      .mockReturnValueOnce(new Promise<never>(() => {}))
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    await act(async () => jest.advanceTimersByTimeAsync(1_000))
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar estado' }))
+    expect(await screen.findByText(/La mesa se reanudó/)).toBeVisible()
+    await flushJoinDelay()
+    expect(mockJoinById).toHaveBeenLastCalledWith('mapped-789', expect.anything())
+    expect(leave).toHaveBeenCalledWith(false)
+    send.mockClear()
+    await act(async () => jest.advanceTimersByTimeAsync(5_500))
+    expect(send).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Reintentar sincronización' })).toBeNull()
+  })
+
   it.each([true, false])('mantiene el tablero bloqueado y permite reintentar si faltan cartas (con token · %s)', async withToken => {
     if (withToken) {
       sessionStorage.setItem('reconnectionToken_room-123', 'old-token')
