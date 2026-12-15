@@ -43,3 +43,6 @@ next-env.d.ts
 
 # MapLibre worker (copiado desde node_modules en dev/build)
 /public/maplibre/
+
+# Copias de los PNG con hash de contenido, generadas antes de dev/build
+/public/icons/pwa/

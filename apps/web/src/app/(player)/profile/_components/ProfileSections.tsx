@@ -1,12 +1,16 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createClient } from '@/utils/supabase/client';
-import { BookOpen, Camera, ChevronRight, FileText, Fingerprint, MessageCircle } from 'lucide-react';
+import { BookOpen, Camera, ChevronRight, FileText, Fingerprint, MessageCircle, Smartphone } from 'lucide-react';
 import { PlayerAvatar } from '@/components/player/PlayerAvatar';
+import { PlayerSheet } from '@/components/player/PlayerSheet';
 import { Section, mutedText, playerTextLink } from '@/components/player/PlayerUI';
+import { getInstalledPlatform } from '@/lib/pwa/installed-platform';
 import type { PlayerStats } from '@/app/actions/stats';
+import manifest from '../../../../../public/manifest.json';
 
 /* ── Identidad ─────────────────────────────────────────────── */
 
@@ -219,6 +223,51 @@ function HelpRow({ icon: Icon, label, href, onClick }: { readonly icon: typeof B
   );
 }
 
+const androidIcon = manifest.icons.find((icon) => icon.purpose === 'maskable');
+
+function AndroidIconHelp() {
+  const [installed, setInstalled] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    setInstalled(getInstalledPlatform() === 'android');
+  }, []);
+
+  if (!installed || !androidIcon) return null;
+
+  return (
+    <li>
+      <HelpRow icon={Smartphone} label="Ícono de la aplicación" onClick={() => setOpen(true)} />
+      <PlayerSheet open={open} onClose={() => setOpen(false)} title="Ícono de la aplicación">
+        <div className="flex items-center gap-4">
+          <Image
+            src={androidIcon.src}
+            alt="Ícono actual de 4 Ases"
+            width={80}
+            height={80}
+            unoptimized
+            className="size-20 shrink-0 rounded-full"
+          />
+          <p className="text-lg">Este es el ícono actual de 4 Ases. Chrome puede tardar en cambiarlo.</p>
+        </div>
+        <h3 className="mt-5 text-lg font-semibold">¿Todavía ves el anterior?</h3>
+        <ol className="mt-2 list-decimal space-y-2 pl-6 text-lg marker:text-brand-gold">
+          <li>Conecta el celular al cargador y a una red Wi-Fi.</li>
+          <li>Abre 4 Ases desde la pantalla de inicio. Si Chrome te pide confirmar el cambio, revisa el ícono y acepta si lo reconoces.</li>
+          <li>Cierra 4 Ases desde las aplicaciones recientes para que Chrome pueda actualizarla.</li>
+        </ol>
+        <details className="mt-3 text-lg">
+          <summary className={`${playerTextLink} cursor-pointer`}>Solicitar una revisión en Chrome</summary>
+          <p>
+            Escribe <strong>chrome://webapks</strong> en la barra de direcciones de Chrome.
+            Busca <strong>4 Ases</strong> y toca <strong>Update</strong> si aparece.
+            Después, abre y cierra la app de nuevo.
+          </p>
+        </details>
+      </PlayerSheet>
+    </li>
+  );
+}
+
 export function ProfileHelp() {
   return (
     <Section id="perfil-ayuda" title="Ayuda">
@@ -226,6 +275,7 @@ export function ProfileHelp() {
         <li>
           <HelpRow icon={MessageCircle} label="Hablar con soporte" onClick={() => window.dispatchEvent(new CustomEvent('open-support-chat'))} />
         </li>
+        <AndroidIconHelp />
         <li>
           <HelpRow icon={BookOpen} label="Reglas del juego" href="/rules" />
         </li>

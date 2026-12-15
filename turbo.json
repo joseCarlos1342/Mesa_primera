@@ -36,7 +36,15 @@
         "BETA_INVITE_CODES"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": [".next/**", "!.next/cache/**"]
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**",
+        "public/icons/pwa/**",
+        "public/sw.js",
+        "public/worker-*.js",
+        "public/workbox-*.js",
+        "public/maplibre/*.mjs"
+      ]
     },
     "lint": {
       "dependsOn": ["^lint"]

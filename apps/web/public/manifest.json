@@ -11,15 +11,15 @@
   "theme_color": "#0a2a1f",
   "categories": ["games", "entertainment"],
   "icons": [
-    { "src": "/icons/favicon-16.png?v=4c003625", "sizes": "16x16", "type": "image/png" },
-    { "src": "/icons/favicon-32.png?v=4c003625", "sizes": "32x32", "type": "image/png" },
-    { "src": "/icons/favicon-48.png?v=4c003625", "sizes": "48x48", "type": "image/png" },
-    { "src": "/icons/favicon-96.png?v=4c003625", "sizes": "96x96", "type": "image/png" },
-    { "src": "/icons/favicon-144.png?v=4c003625", "sizes": "144x144", "type": "image/png" },
-    { "src": "/icons/apple-touch-icon-180.png?v=4c003625", "sizes": "180x180", "type": "image/png" },
-    { "src": "/icons/icon-192.png?v=4c003625", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-384.png?v=4c003625", "sizes": "384x384", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-512.png?v=4c003625", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/maskable-icon-512.png?v=4c003625", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icons/pwa/favicon-16.4a9412b02cf0e5de.png", "sizes": "16x16", "type": "image/png" },
+    { "src": "/icons/pwa/favicon-32.98d57b81411faaf6.png", "sizes": "32x32", "type": "image/png" },
+    { "src": "/icons/pwa/favicon-48.7daa7e004bf66cba.png", "sizes": "48x48", "type": "image/png" },
+    { "src": "/icons/pwa/favicon-96.e2d4bb5b2957187e.png", "sizes": "96x96", "type": "image/png" },
+    { "src": "/icons/pwa/favicon-144.166d6e89fd3a34aa.png", "sizes": "144x144", "type": "image/png" },
+    { "src": "/icons/pwa/apple-touch-icon-180.44abc4680f2f2dc9.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/icons/pwa/icon-192.2071c3efa89f74b7.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/pwa/icon-384.47461ad76ccb019b.png", "sizes": "384x384", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/pwa/icon-512.4aae672b595a68e5.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/pwa/maskable-icon-512.2a4b2293cde4b7b2.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
