@@ -137,6 +137,7 @@ END $migration$;
 
 -- Una difusión tiene un único instante, un único conjunto de destinatarios y una
 -- sola confirmación. Un fallo al escribir la última entrega revierte todo el envío.
+REVOKE INSERT ON public.broadcast_messages, public.broadcast_deliveries FROM PUBLIC, anon, authenticated;
 CREATE FUNCTION public.admin_send_broadcast(p_type text,p_title text,p_body text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE

@@ -123,11 +123,11 @@ export function AuditFilters() {
         </div>
         <div>
           <label htmlFor="audit-from" className={label}>Desde</label>
-          <Input id="audit-from" type="date" value={currentDateFrom} onChange={(e) => applyFilters({ dateFrom: e.target.value ? `${e.target.value}T00:00:00Z` : '' })} />
+          <Input id="audit-from" type="date" value={currentDateFrom.slice(0, 10)} onChange={(e) => applyFilters({ dateFrom: e.target.value })} />
         </div>
         <div>
           <label htmlFor="audit-to" className={label}>Hasta</label>
-          <Input id="audit-to" type="date" value={currentDateTo} onChange={(e) => applyFilters({ dateTo: e.target.value ? `${e.target.value}T23:59:59Z` : '' })} />
+          <Input id="audit-to" type="date" value={currentDateTo.slice(0, 10)} onChange={(e) => applyFilters({ dateTo: e.target.value })} />
         </div>
       </div>
 

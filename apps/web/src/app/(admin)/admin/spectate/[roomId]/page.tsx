@@ -29,7 +29,7 @@ export default function SpectatePage() {
     piquePot: 0,
   });
   const [moderationBlocked, setModerationBlocked] = useState(false);
-  const [voiceError, setVoiceError] = useState('');
+  const [moderationError, setModerationError] = useState('');
 
   useEffect(() => {
     if (!roomId) return;
@@ -59,8 +59,8 @@ export default function SpectatePage() {
           setGameState(summary);
           setLoading(false);
         });
-        joinedRoom.onMessage('admin:mute-failed', () => setVoiceError('No se pudo silenciar al jugador.'));
-        joinedRoom.onMessage('admin:unmute-failed', () => setVoiceError('No se pudo confirmar la reactivación de la voz.'));
+        joinedRoom.onMessage('admin:mute-failed', () => setModerationError('No se pudo silenciar al jugador.'));
+        joinedRoom.onMessage('admin:unmute-failed', () => setModerationError('No se pudo confirmar la reactivación de la voz.'));
         joinedRoom.onError((code, message) => {
           if (disposed) return;
           setLoading(false);
@@ -72,6 +72,7 @@ export default function SpectatePage() {
         });
         joinedRoom.onMessage('admin:moderation-blocked', (data: { reason?: string }) => {
           if (data?.reason === 'active_hand_requires_manual_review') setModerationBlocked(true);
+          if (data?.reason === 'close_not_confirmed') setModerationError('No se confirmó el cierre de la sala. Actualiza el listado de mesas.');
         });
         joinedRoom.onMessage('admin:unmuted', (data: { playerId: string }) => {
           setMutedPlayerIds((current) => {
@@ -114,7 +115,7 @@ export default function SpectatePage() {
 
   function handleMute(playerId: string) {
     if (!room) return;
-    setVoiceError('');
+    setModerationError('');
     room.send(mutedPlayerIds.has(playerId) ? 'admin:unmute' : 'admin:mute', { playerId, reason: 'Moderación de voz' });
   }
 
@@ -185,7 +186,7 @@ export default function SpectatePage() {
         </p>
       </div>
 
-      {voiceError && <p role="alert" className="text-adm-danger">{voiceError}</p>}
+      {moderationError && <p role="alert" className="text-adm-danger">{moderationError}</p>}
 
       {moderationBlocked && (
         <div role="alert" className="flex items-start gap-3 rounded-xl border border-adm-warning/30 bg-adm-warning/10 px-4 py-3">

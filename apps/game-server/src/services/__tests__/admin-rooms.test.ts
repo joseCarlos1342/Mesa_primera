@@ -33,6 +33,13 @@ describe('control interno de salas', () => {
     expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, rooms: [] })
   })
 
+  it('mantiene las salas disponibles si una desaparece y avisa si fallan todas', async () => {
+    query.mockResolvedValueOnce([{ roomId: 'visible' }, { roomId: 'cerrada' }])
+    call.mockResolvedValueOnce({ id: 'visible' }).mockRejectedValue(new Error('no disponible'))
+    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, rooms: [{ id: 'visible' }] })
+    expect((await request({ action: 'list' })).status).toHaveBeenCalledWith(503)
+  })
+
   it('valida la orden y exige confirmación de la sala original', async () => {
     const command = { action: 'kick', roomId: 'visible', gameId: 'g1' }
     expect((await request(command)).status).toHaveBeenCalledWith(400)

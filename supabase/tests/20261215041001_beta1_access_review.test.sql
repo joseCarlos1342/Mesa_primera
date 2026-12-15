@@ -79,8 +79,7 @@ DO $$ DECLARE peer uuid := '41000000-0000-4000-8000-000000000002'; b uuid; deliv
     INSERT INTO public.notifications(user_id,type,title,body) VALUES(peer,'promo','T','B');
     RAISE EXCEPTION 'Se admitió un mensaje individual sin RPC';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-  INSERT INTO public.broadcast_messages(admin_id,type,title,body)
-    VALUES(auth.uid(),'promo','T','B') RETURNING id INTO b;
+  b := (public.admin_send_broadcast('promo','T','B')->>'broadcastId')::uuid;
   BEGIN
     INSERT INTO public.notifications(user_id,type,title,body,broadcast_id) VALUES(peer,'promo','T','Otro',b);
     RAISE EXCEPTION 'Una difusión permitió enviar contenido distinto';
@@ -90,8 +89,7 @@ DO $$ DECLARE peer uuid := '41000000-0000-4000-8000-000000000002'; b uuid; deliv
       VALUES(peer,'promo','T','B',b,'{"url":"enlace"}');
     RAISE EXCEPTION 'Una difusión permitió adjuntar datos individuales';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-  INSERT INTO public.notifications(user_id,type,title,body,broadcast_id)
-    VALUES(peer,'promo','T','B',b) RETURNING id INTO delivery;
+  SELECT notification_id INTO delivery FROM public.broadcast_deliveries WHERE broadcast_id=b AND user_id=peer;
   IF delivery IS NULL OR public.notify_user(peer,'admin_message','T','B') IS NULL
     THEN RAISE EXCEPTION 'No se confirmó la difusión o el aviso individual'; END IF;
 END $$;

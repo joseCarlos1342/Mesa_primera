@@ -98,5 +98,7 @@ it('aísla la sesión de servicio de las cookies de la petición', async () => {
   await createAdminClient({ isolated: true })
   const [, , options] = (createServerClient as jest.Mock).mock.calls[0]
   expect(options.cookies.getAll()).toEqual([])
-  expect(options.cookies.setAll([])).toBeUndefined()
+  cookieStore.set.mockClear()
+  expect(options.cookies.setAll([{ name: 'sb', value: 'nueva', options: {} }])).toBeUndefined()
+  expect(cookieStore.set).not.toHaveBeenCalled()
 })

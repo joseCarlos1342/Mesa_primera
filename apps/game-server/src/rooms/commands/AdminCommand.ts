@@ -256,9 +256,12 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
   }
 }
 
-export function handleDeleteRoom(room: MesaRoom, _client: Client, _message: DeleteRoomPayload): void {
-  const r: RoomCtx = room;
-  if (!r.spectators.has(_client.sessionId)) return;
-
-  void r.adminControl(r.currentGameId, "close");
+export async function handleDeleteRoom(room: MesaRoom, client: Client, _message: DeleteRoomPayload): Promise<void> {
+  if (!room.spectators.has(client.sessionId)) return;
+  try {
+    if (await room.adminControl(room.currentGameId, "close")) return;
+  } catch {
+    // Una desconexión sin confirmar tampoco acredita el cierre.
+  }
+  client.send("admin:moderation-blocked", { reason: "close_not_confirmed" });
 }

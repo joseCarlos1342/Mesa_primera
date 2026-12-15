@@ -65,16 +65,19 @@ BEGIN
    RAISE EXCEPTION 'Se bloqueó al administrador' USING ERRCODE='22023';
  EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL; END;
  PERFORM public.set_player_ban(p,true,'Prueba de bloqueo');
- IF NOT (SELECT is_banned FROM public.profiles WHERE id=p) THEN RAISE EXCEPTION 'Sin bloqueo'; END IF;
+ IF (SELECT is_banned FROM public.profiles WHERE id=p) IS DISTINCT FROM true THEN RAISE EXCEPTION 'Sin bloqueo'; END IF;
  PERFORM public.set_player_ban(p,false,NULL);
- IF (SELECT is_banned FROM public.profiles WHERE id=p) THEN RAISE EXCEPTION 'Sin desbloqueo'; END IF;
+ IF (SELECT is_banned FROM public.profiles WHERE id=p) IS DISTINCT FROM false THEN RAISE EXCEPTION 'Sin desbloqueo'; END IF;
  IF has_table_privilege('authenticated','public.game_replays','SELECT') THEN RAISE EXCEPTION 'Lectura directa de repeticiones'; END IF;
  PERFORM public.get_admin_replays_summary();
  PERFORM public.get_admin_ledger_summary();
  PERFORM public.list_admin_recovery_incidents_v2();
  IF has_function_privilege('authenticated','public.internal_get_admin_ledger_summary()','EXECUTE')
  THEN RAISE EXCEPTION 'Control MFA evitable'; END IF;
- IF (public.admin_send_broadcast('promo','Título','Mensaje')->>'audienceCount')::int<>1
+ IF has_table_privilege('authenticated','public.broadcast_messages','INSERT')
+    OR has_table_privilege('authenticated','public.broadcast_deliveries','INSERT')
+ THEN RAISE EXCEPTION 'Se permite crear difusiones sin confirmar las entregas'; END IF;
+ IF (public.admin_send_broadcast('promo','Título','Mensaje')->>'audienceCount')::int IS DISTINCT FROM 1
  THEN RAISE EXCEPTION 'Audiencia incorrecta'; END IF;
  IF NOT EXISTS(SELECT 1 FROM public.admin_broadcast_history(50) WHERE audience_count=1 AND read_count=0)
  THEN RAISE EXCEPTION 'Historial incorrecto'; END IF;
@@ -87,10 +90,10 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.admin_audit_log WHERE admin_id=a AND action='rulebook_updated'
    AND before_state->>'content'='Primera publicación' AND after_state->>'content'='Anexo de prueba')
  THEN RAISE EXCEPTION 'Falta auditoría del anexo'; END IF;
- IF public.admin_cleanup_waiting_games()<>1 THEN RAISE EXCEPTION 'No se cerró solo la espera vacía'; END IF;
+ IF public.admin_cleanup_waiting_games() IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'No se cerró solo la espera vacía'; END IF;
  IF NOT EXISTS(SELECT 1 FROM public.admin_audit_log WHERE admin_id=a AND action='stale_games_cleanup')
  THEN RAISE EXCEPTION 'Falta auditoría de la limpieza'; END IF;
- IF public.admin_cleanup_waiting_games()<>0 THEN RAISE EXCEPTION 'Limpieza inesperada'; END IF;
+ IF public.admin_cleanup_waiting_games() IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Limpieza inesperada'; END IF;
  BEGIN
    INSERT INTO public.admin_audit_log(admin_id,action,actor_kind) VALUES(p,'prueba','admin');
    RAISE EXCEPTION 'Identidad administrativa ajena aceptada';
@@ -114,7 +117,7 @@ SET LOCAL ROLE service_role;
 DO $$
 DECLARE a uuid:='70000000-0000-4000-8100-000000000001';
 BEGIN
- IF NOT public.admin_consume_recovery_code(a,repeat('1',64)) THEN RAISE EXCEPTION 'No se consumió el código'; END IF;
- IF public.admin_consume_recovery_code(a,repeat('1',64)) THEN RAISE EXCEPTION 'Código reutilizado'; END IF;
+ IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'No se consumió el código'; END IF;
+ IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM false THEN RAISE EXCEPTION 'Código reutilizado'; END IF;
 END $$;
 ROLLBACK;

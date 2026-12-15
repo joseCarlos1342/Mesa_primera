@@ -393,7 +393,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     this.onMessage("delete-room", async (client, message) => {
       if (this.recoveryLocked || this.financialReviewLocked) return;
-      handleDeleteRoom(this, client, message);
+      await handleDeleteRoom(this, client, message);
     });
 
     this.onMessage("toggleReady", (client, message) => {
@@ -1061,7 +1061,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         return true;
       }
       if (action === "kick" && playerId) {
-        return removeModeratedPlayer(this, playerId);
+        return await removeModeratedPlayer(this, playerId);
       }
       if (action !== "close" || this.closingRefundInFlight) return false;
       if (this.state.phase !== "LOBBY" && !await this.cancelActiveHand(null, "Cierre administrativo de sala")) return false;
