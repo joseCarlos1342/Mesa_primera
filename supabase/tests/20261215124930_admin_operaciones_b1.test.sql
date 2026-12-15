@@ -52,14 +52,10 @@ BEGIN
  IF has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
     OR has_function_privilege('authenticated','public.admin_consume_recovery_code(uuid,text)','EXECUTE')
  THEN RAISE EXCEPTION 'Operaciones reservadas de recuperación expuestas'; END IF;
- PERFORM public.admin_rotate_recovery_codes(gen_random_uuid(),
-    ARRAY(SELECT repeat(n::text,64) FROM generate_series(1,8) n));
- BEGIN
-   PERFORM public.admin_rotate_recovery_codes(gen_random_uuid(),ARRAY['inválido']);
-   RAISE EXCEPTION 'Lote incompleto aceptado';
- EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
- IF (SELECT count(id) FROM public.admin_mfa_recovery_codes WHERE admin_id=a)<>8
- THEN RAISE EXCEPTION 'Se perdió el lote anterior'; END IF;
+ IF has_function_privilege('authenticated','public.admin_rotate_recovery_codes(uuid,text[])','EXECUTE')
+    OR has_function_privilege('authenticated','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
+    OR has_function_privilege('anon','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
+ THEN RAISE EXCEPTION 'Se permite sustituir los códigos sin una verificación reciente'; END IF;
  BEGIN
    PERFORM public.set_player_ban(a,true,'Prueba de rol');
    RAISE EXCEPTION 'Se bloqueó al administrador' USING ERRCODE='22023';
@@ -117,6 +113,19 @@ SET LOCAL ROLE service_role;
 DO $$
 DECLARE a uuid:='70000000-0000-4000-8100-000000000001';
 BEGIN
+ BEGIN
+   PERFORM public.admin_rotate_recovery_codes_verified('70000000-0000-4000-8100-000000000002',gen_random_uuid(),
+     ARRAY(SELECT repeat(n::text,64) FROM generate_series(1,8) n));
+   RAISE EXCEPTION 'Se sustituyeron los códigos de un jugador';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM public.admin_rotate_recovery_codes_verified(a,gen_random_uuid(),
+    ARRAY(SELECT repeat(n::text,64) FROM generate_series(1,8) n));
+ BEGIN
+   PERFORM public.admin_rotate_recovery_codes_verified(a,gen_random_uuid(),ARRAY['inválido']);
+   RAISE EXCEPTION 'Lote incompleto aceptado';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ IF (SELECT count(id) FROM public.admin_mfa_recovery_codes WHERE admin_id=a)<>8
+ THEN RAISE EXCEPTION 'Se perdió el lote anterior'; END IF;
  IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'No se consumió el código'; END IF;
  IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM false THEN RAISE EXCEPTION 'Código reutilizado'; END IF;
 END $$;

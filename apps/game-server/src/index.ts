@@ -12,6 +12,7 @@ import { setDraining } from "./runtime-state";
 import { ledgerQueue, ledgerQueueEvents, ledgerWorker } from "./workers";
 import { CrashRecoveryService } from "./services/CrashRecoveryService";
 import { installCrashProcessHandlers } from "./services/CrashProcessHandlers";
+import { startVoiceRemovals } from "./services/voice-removals";
 import { startNotificationDispatcher } from "./services/notification-dispatcher";
 import { ReplayFileService } from "./services/ReplayFileService";
 
@@ -24,6 +25,7 @@ if (typeof WebSocket === "undefined") {
 let socketHttpServer: HTTPServer | null = null;
 let socketIo: SocketIOServer | null = null;
 let shuttingDown = false;
+let stopVoiceRemovals: (() => void) | undefined;
 let stopNotificationDispatcher: (() => void) | null = null;
 let stopBetaVoiceCleanup: (() => void) | null = null;
 const crashRecoveryService = new CrashRecoveryService();
@@ -43,6 +45,7 @@ listen(app, 2567).then(async () => {
     startIntegrityCron();
     startAntiCollusionCron();
     stopBetaVoiceCleanup = startBetaVoiceCleanup();
+    stopVoiceRemovals = startVoiceRemovals();
     stopNotificationDispatcher = startNotificationDispatcher();
 
     // Start Socket.IO for chat and notifications
@@ -63,6 +66,7 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
     console.log(`[shutdown] Recibido ${signal}, iniciando apagado limpio...`);
     setDraining(true);
     crashRecoveryService.stop();
+    stopVoiceRemovals?.();
     stopBetaVoiceCleanup?.();
 
     const forceExitTimer = setTimeout(() => {

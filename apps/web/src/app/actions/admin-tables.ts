@@ -4,6 +4,7 @@ import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { z } from "zod";
+import { isLocalSupabase } from "@/lib/security/beta-target";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
 import { BETA_HAND_LIMIT_CENTS, BETA_PIQUE_LIMIT_ERROR, TABLE_AMOUNT_STEP_CENTS } from "@/config/table-presets";
@@ -147,7 +148,7 @@ async function engineRequest(command: Record<string, string>) {
   const secret = process.env.INTERNAL_API_SECRET;
   if (!origin || !secret) throw new Error("Motor de mesas no configurado.");
   const endpoint = new URL("/api/internal/admin/rooms", origin);
-  const local = (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_SUPABASE_URL === "http://127.0.0.1:54321")
+  const local = (process.env.NODE_ENV !== "production" || isLocalSupabase(process.env.NEXT_PUBLIC_SUPABASE_URL))
     && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
   if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) {
     throw new Error("El motor de mesas requiere HTTPS fuera del entorno local.");

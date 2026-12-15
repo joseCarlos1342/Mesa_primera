@@ -823,13 +823,16 @@ describe('Admin Security Actions', () => {
 
   it('rota el lote completo con hashes después de comprobar el TOTP', async () => {
     const rpc = jest.fn().mockResolvedValue({ error: null })
-    const supabase = buildAdminSupabase({ rpc })
+    const supabase = buildAdminSupabase()
+    jest.mocked(createAdminClient).mockResolvedValue({ rpc } as unknown as Awaited<ReturnType<typeof createAdminClient>>)
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
     const formData = new FormData()
     formData.set('code', '123456')
     const result = await rotateAdminRecoveryCodes(null, formData)
     expect(supabase.auth.mfa.verify).toHaveBeenCalled()
-    expect(rpc).toHaveBeenCalledWith('admin_rotate_recovery_codes', {
+    expect(createAdminClient).toHaveBeenCalledWith({ isolated: true })
+    expect(rpc).toHaveBeenCalledWith('admin_rotate_recovery_codes_verified', {
+      p_admin_id: 'admin-123',
       p_batch: expect.any(String), p_hashes: ['hash:ABCD-EFGH-JKLM', 'hash:NPQR-STUV-WXYZ'],
     })
     expect(result.recoveryCodes).toEqual(['ABCD-EFGH-JKLM', 'NPQR-STUV-WXYZ'])

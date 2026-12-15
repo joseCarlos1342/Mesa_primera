@@ -34,7 +34,8 @@ BETA_ONLY = {'20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_rese
              '20261215015122_beta1_campaign_close.sql', '20261215031711_beta1_support_limits.sql',
              '20261215041001_beta1_access_review.sql', '20261215041002_beta1_storage_quota.sql',
              '20261215041003_beta1_settlement_review.sql',
-             '20261215124930_admin_operaciones_b1.sql', '20261215155113_admin_room_commands_b1.sql'}
+             '20261215124930_admin_operaciones_b1.sql', '20261215155113_admin_room_commands_b1.sql',
+             '20261215165301_admin_recovery_b1.sql'}
 REAL_FIXTURES = {
     'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
     'hand_cancel_races', 'hand_cancel_pique', 'ledger_append_only',
@@ -361,11 +362,14 @@ def main() -> None:
         if query(legacy, 'admin_previous').strip() != 't':
             sys.exit('La copia previa no admite el contrato anterior del panel')
         # Las mismas migraciones deben poder aplicarse a la copia recuperada.
-        for name in ('20261215124930_admin_operaciones_b1.sql','20261215155113_admin_room_commands_b1.sql'):
+        for name in ('20261215124930_admin_operaciones_b1.sql','20261215155113_admin_room_commands_b1.sql',
+                     '20261215165301_admin_recovery_b1.sql'):
             run(f'reaplicación de {name}', (MIGRATIONS / name).read_text(), 'admin_previous')
         if query("""SELECT to_regprocedure('public.admin_issue_room_command(jsonb)') IS NOT NULL
                      AND NOT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
                      AND NOT has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+                     AND NOT has_function_privilege('authenticated','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
+                     AND has_function_privilege('service_role','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
                      AND NOT has_function_privilege('authenticated','public.admin_claim_room_command(uuid,jsonb)','EXECUTE')""", 'admin_previous').strip() != 't':
             sys.exit('No se recuperaron los permisos de la edición nueva')
         print('OK reversión previa a escrituras y reaplicación del panel', flush=True)

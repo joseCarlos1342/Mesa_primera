@@ -20,6 +20,12 @@ vi.mock("livekit-server-sdk", () => ({
   },
 }));
 
+import { redis } from "../redis";
+import { retryVoiceRemovals } from "../voice-removals";
+vi.mock("../redis", () => ({
+  redis: { eval: vi.fn(), zrem: vi.fn().mockResolvedValue(1) },
+}));
+
 import { LiveKitModerationService } from "../LiveKitModerationService";
 
 describe("LiveKitModerationService", () => {
@@ -43,6 +49,23 @@ describe("LiveKitModerationService", () => {
     await expect(LiveKitModerationService.muteParticipant("mesa", "persona")).resolves.toBe(false);
     await expect(LiveKitModerationService.unmuteParticipant("mesa", "persona")).resolves.toBe(false);
     expect(RoomServiceClient).not.toHaveBeenCalled();
+  });
+
+  it("recupera solo el asiento expulsado y conserva los pendientes al fallar LiveKit", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000001";
+    const entry = JSON.stringify(["mesa", seat]);
+    vi.mocked(redis.eval).mockResolvedValue([entry]);
+    removeParticipant.mockRejectedValueOnce(new Error("offline"));
+    await retryVoiceRemovals();
+    expect(removeParticipant).toHaveBeenCalledWith("mesa", seat);
+    expect(redis.zrem).not.toHaveBeenCalled();
+    await retryVoiceRemovals();
+    expect(redis.zrem).toHaveBeenCalledWith(expect.stringContaining("voice-removals"), entry);
+  });
+
+  it("un asiento ya ausente confirma el retiro sin volver a expulsar", async () => {
+    removeParticipant.mockRejectedValueOnce(Object.assign(new Error("missing"), { status: 404, code: "not_found" }));
+    await expect(LiveKitModerationService.removeParticipant("mesa", "asiento")).resolves.toBe(true);
   });
 
   it("expulsa al participante de LiveKit al salir definitivamente de la room", async () => {

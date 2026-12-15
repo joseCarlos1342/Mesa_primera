@@ -5,7 +5,7 @@ import { handleDeleteRoom, handleAdminBan, handleAdminKick, handleAdminMute, han
 import { redis } from '../../../services/redis';
 
 vi.mock('../../../services/redis', () => ({
-  redis: { setex: vi.fn().mockResolvedValue('OK'), del: vi.fn().mockResolvedValue(1), call: vi.fn() },
+  redis: { zadd: vi.fn().mockResolvedValue(1), setex: vi.fn().mockResolvedValue('OK'), del: vi.fn().mockResolvedValue(1), call: vi.fn() },
 }));
 
 type AdminRoom = Parameters<typeof handleAdminKick>[0];
@@ -91,6 +91,26 @@ describe('AdminCommand moderation guards', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
+  it.each([kick, ban])('retira la voz creada al reconectar durante la cancelación', async (moderate) => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
+    r.state.phase = 'PIQUE';
+    const pending = Promise.withResolvers<boolean>();
+    r.cancelActiveHand.mockReturnValueOnce(pending.promise);
+    const removal = moderate(r, admin, { playerId: 'p1' });
+    const next = { ...r.state.players.get('p1')!, id: 'new', connected: true };
+    r.state.players.delete('p1');
+    r.state.players.set('new', next);
+    const voice = resolveVoiceAuthorization([next], [], next.supabaseUserId);
+    pending.resolve(true);
+    await removal;
+    expect(r.removePlayer).toHaveBeenCalledWith('new');
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
+  });
+
   it('la retirada tardía de voz solo afecta al asiento expulsado y se avisa del fallo', async () => {
     const r = room();
     const admin = client('admin-session');
@@ -110,6 +130,8 @@ describe('AdminCommand moderation guards', () => {
     expect(remove.mock.calls[1]).toEqual(remove.mock.calls[0]);
     expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
     expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'voice_not_confirmed' });
+    expect(redis.zadd).toHaveBeenCalledWith(expect.stringContaining('voice-removals'), 'NX', expect.any(Number),
+      JSON.stringify(['room-1', remove.mock.calls[0][1]]));
   });
 
   it('informa al supervisor si el motor no confirma el cierre', async () => {

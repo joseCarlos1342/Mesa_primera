@@ -154,6 +154,18 @@ describe('admin table actions', () => {
       else process.env.GAME_SERVER_URL = origin
     })
 
+    it.each(['localhost', '127.0.0.1'])('acepta Supabase local en %s con la compilación de producción', async host => {
+      const env = jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: 'http://' + host + ':54321' })
+      try {
+        ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+        send.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, rooms: [] }) })
+        await expect(getActiveGames()).resolves.toEqual([])
+      } finally {
+        env.restore()
+      }
+    })
+
     it('exige HTTPS para el motor fuera del entorno local', async () => {
       process.env.GAME_SERVER_URL = 'http://motor.example.com'
       ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))

@@ -704,6 +704,12 @@ La web consulta la lista y envía órdenes por `POST /api/internal/admin/rooms`.
 
 El acceso por WebSocket exige una reserva confirmada en Redis. La supervisión recibe un esquema vacío, sin actualizaciones de juego ni retransmisiones de jugadas. El mensaje `admin:overview` contiene únicamente presencia y estado general. Las órdenes de moderación de voz tienen confirmación independiente.
 
+El permiso de sala admite 60 emisiones por administrador y minuto en PostgreSQL, incluso si se solicita fuera de la web. Repetir un acuse idéntico devuelve la confirmación original. Una segunda revocación de sanción conserva la fecha y el autor de la primera.
+
+Si la retirada de voz queda pendiente, el motor conserva en Redis la sala y la identidad aleatoria del asiento en `mesa:b1:voice-removals`. Consulta la cola cada 15 segundos. Los reintentos se reservan durante un minuto y se eliminan al confirmar la retirada o la ausencia en LiveKit. La auditoría conserva el resultado inicial. Si Redis también falla, revisar el aviso del motor y comprobar la sala en LiveKit. No repetir la expulsión de la cuenta.
+
+**Cambio de versión de voz.** Antes de habilitar la emisión por asiento, detener la emisión de tokens anteriores y drenar las mesas. Esperar a que caduque el último token anterior y comprobar en LiveKit que no queden participantes de esa versión. La expiración del token no cierra conexiones abiertas. Si queda alguna, posponer el cambio. Habilitar la nueva web y el motor juntos. Aplicar la misma comprobación para revertir.
+
 ## 9. Tabla de Trazabilidad Funcional
 
 Relación de operaciones con las tablas y registros que utilizan. B1 utiliza fichas de demostración. Los módulos incluyen las respuestas de bloqueo para ajustes, compensaciones y pagos. Las operaciones financieras descritas para estable quedan fuera de esta edición.

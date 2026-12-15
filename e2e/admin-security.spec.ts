@@ -27,7 +27,7 @@ test.describe('Admin Password Recovery', () => {
     await page.goto(`${BASE}/login/admin/recovery`);
 
     // Page title and form elements are visible
-    await expect(page.locator('text=Restablecer acceso')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Restablecer acceso', exact: true })).toBeVisible();
     await expect(page.locator('input[name="email"]')).toBeVisible();
 
     // Recovery flow no longer renders a back-to-login link in this screen
@@ -246,7 +246,7 @@ test.describe('Middleware Route Access', () => {
   test('/login/admin/recovery is publicly accessible', async ({ page }) => {
     const response = await page.goto(`${BASE}/login/admin/recovery`);
     expect(response?.status()).toBeLessThan(400);
-    await expect(page.locator('text=Restablecer acceso')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Restablecer acceso', exact: true })).toBeVisible();
   });
 
   test('/login/admin/password is publicly accessible', async ({ page }) => {
@@ -280,7 +280,7 @@ test.describe('Admin Security Navigation', () => {
 
     await page.click('a[href="/login/admin/recovery"]');
     await page.waitForURL(/\/login\/admin\/recovery/);
-    await expect(page.locator('text=Restablecer acceso')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Restablecer acceso', exact: true })).toBeVisible();
     await expect(page.locator('a[href="/login/admin"]')).toHaveCount(0);
   });
 
