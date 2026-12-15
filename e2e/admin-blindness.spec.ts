@@ -24,7 +24,8 @@ test.use({
 
 test('el espectador recibe el resumen de una sala real sin cartas ni revelaciones', async ({ page }) => {
   await page.goto('/admin/tables')
-  const link = page.locator('a[href^="/admin/spectate/"]').first()
+  const occupied = page.locator('p').filter({ hasText: /Jugadores\s+[1-9]\d*\// }).first()
+  const link = occupied.locator('../..').getByRole('link', { name: 'Supervisar' })
   await expect(link, 'Se necesita una sala sintética en vivo').toBeVisible()
   const route = await link.getAttribute('href')
   if (!route) throw new Error('Falta el enlace de supervisión')
