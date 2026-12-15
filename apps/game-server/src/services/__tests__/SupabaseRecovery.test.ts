@@ -58,7 +58,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
     players: ['s1', 's2'].map((id, i) => ({
       sessionId: id, publicState: {
         id, nickname: '', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false,
-        isAllIn: false, passedWithJuego: false, chips: 100, roundBet: 0, turnOrder: i + 1, cardCount: 1, revealedCards: '',
+        isAllIn: false, passedWithJuego: false, chips: 100, handBetCents: 0, roundBet: 0, turnOrder: i + 1, cardCount: 1, revealedCards: '',
       },
       serverState: { cards: i ? '01-O' : '02-C', deviceId: '', pendingDiscardCards: [], supabaseUserId: users[i],
         totalMainBet: 0, declaredJuego: false, declinedGuerraJuegoBet: false },

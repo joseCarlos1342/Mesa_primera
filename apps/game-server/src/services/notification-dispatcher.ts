@@ -124,6 +124,7 @@ export async function dispatchPendingNotifications(
 }
 
 export function startNotificationDispatcher(client = createDispatcherClient()): () => void {
+  const pushEnabled = Boolean(process.env.MESA_BETA_ONESIGNAL_APP_ID);
   const reported = new Map<keyof typeof issues, number>();
   const report = (code: keyof typeof issues) => {
     const now = Date.now();
@@ -140,6 +141,7 @@ export function startNotificationDispatcher(client = createDispatcherClient()): 
   let started: number | undefined;
   const tick = async () => {
     if (!client) return report('database');
+    if (!pushEnabled) return;
     if (!isOneSignalConfigured()) return report('configuration');
     if (started !== undefined) {
       if (Date.now() - started >= 180_000) report('timeout');
@@ -165,6 +167,7 @@ export function startNotificationDispatcher(client = createDispatcherClient()): 
         .abortSignal(AbortSignal.timeout(10_000));
       if (error || !data || typeof data.critical !== 'boolean') return report('monitor');
       if (data.critical) AlertService.signalCritical('critical');
+      if (!pushEnabled) return;
       if (data.delivery === 'failed' || data.delivery === 'stalled') report(data.delivery);
       else if (data.delivery !== 'ok') report('monitor');
     } catch {

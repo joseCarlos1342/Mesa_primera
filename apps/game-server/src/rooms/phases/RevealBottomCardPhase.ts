@@ -18,7 +18,6 @@ export const revealBottomCardPhase: IGamePhase = {
     r.clearTurnTimer();
     if (r.deck.length > 0) {
       r.state.bottomCard = r.deck.shift()!;
-      console.log(`[MesaRoom] Carta revelada del fondo: ${r.state.bottomCard}`);
     }
     r.state.phase = "REVELAR_CARTA";
 

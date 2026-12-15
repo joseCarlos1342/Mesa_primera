@@ -14,10 +14,12 @@ import * as PiqueVotingCommand from '../commands/PiqueVotingCommand';
 import * as PlayerActionCommand from '../commands/PlayerActionCommand';
 import * as RoomLifecycleCommand from '../commands/RoomLifecycleCommand';
 import * as ShowdownCommand from '../commands/ShowdownCommand';
+import { handleLookupPlayer } from '../commands/LookupCommand';
 import * as TransferCommand from '../commands/TransferCommand';
 import * as AdminCommand from '../commands/AdminCommand';
 import { handleConnectionJoin, handleConnectionLeave } from '../core/ConnectionManager';
 import { transferDealParticipant } from '../core/DealParticipants';
+import { trackBetaSeat } from '../core/TableSeats';
 import { setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { createDeck } from '../core/DeckManager';
 
@@ -82,13 +84,17 @@ vi.mock('../../services/SupabaseService', () => {
       settlePiqueRestart: vi.fn(defaultSettle),
       // Por defecto el ledger confirma el snapshot de recovery.
       verifyRecoveryFinancials: vi.fn(async (gameId: string) => ({ verified: true, gameId, digest: 'test-digest', mismatches: [] })),
+      transferBetaTable: vi.fn(),
       transferFromTable: vi.fn().mockResolvedValue({ success: true, recipientName: 'Test' }),
       getExternalWalletMovements: vi.fn().mockResolvedValue([]),
       lookupUserByPhone: vi.fn().mockResolvedValue({ success: true, userId: 'u-found', name: 'Found User' }),
       saveReplay: vi.fn().mockResolvedValue(undefined),
-      createGameSession: vi.fn().mockResolvedValue(undefined),
+      createGameSession: vi.fn().mockResolvedValue(true),
       validateSupervisionToken: vi.fn().mockResolvedValue({ valid: true, adminId: 'admin-1' }),
        validateRecoveryIdentity: vi.fn().mockResolvedValue(true),
+       canJoinBeta: vi.fn().mockResolvedValue(true),
+       isBetaCampaignActive: vi.fn().mockResolvedValue(true),
+       renewTableSeats: vi.fn().mockResolvedValue(true),
        checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
        resolveRecoveryIncident: vi.fn().mockResolvedValue({ success: true, updated: true }),
        confirmRecoveryResumed: vi.fn().mockResolvedValue(false),
@@ -1114,6 +1120,29 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(room.autoDispose).toBe(true);
       expect(SupabaseService.awardPot).not.toHaveBeenCalled();
       inventory();
+    });
+
+    it('Beta 1 tope conserva pique devuelto y banda exigible en el siguiente reparto', async () => {
+      const { room, players, winner } = await settlement(4, 500_000);
+      winner.handBetCents = 10_000_000;
+      players[1].handBetCents = 9_500_000;
+      const before = players[1].chips;
+      await room.restartPique();
+      expect(room.state.phase).toBe('BARAJANDO');
+      expect(players.map(p => p.handBetCents)).toEqual([10_000_000, 9_700_000, 200_000, 200_000]);
+      expect(players[1].chips).toBe(before - 200_000);
+      expect(players.map(p => p.isWaiting)).toEqual([true, true, false, false]);
+      expect(room.state.activeManoId).toBe(players[2].id);
+    });
+
+    it('Beta 1 tope no crea deuda por encima del cupo de banda', async () => {
+      const { room, players } = await settlement(3, 500_000);
+      players[1].handBetCents = 9_900_000;
+      const before = players[1].chips;
+      await room.restartPique();
+      expect(SupabaseService.settlePiqueRestart).not.toHaveBeenCalled();
+      expect(players[1].chips).toBe(before);
+      expect(room.financialReviewLocked).toBe(true);
     });
 
     it('un acuse con deuda distinta no habilita otro reparto ni modifica saldos', async () => {
@@ -2181,7 +2210,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(room.state.currentMaxBet).toBe(900_000);
       expect(room.state.piquePot).toBe(900_000);
       expect(room.state.turnPlayerId).toBe(ids[1]);
-      expect(room.state.lastAction).toContain('va $9,000');
+      expect(room.state.lastAction).toContain('va 9.000 fichas');
     });
 
     it('rejects a non-Mano undercall when the player can still cover the fixed pique', async () => {
@@ -2374,6 +2403,7 @@ describe('MesaRoom via Colyseus Testing', () => {
     async function setupGuerraJuego() {
       const room = await colyseus.createRoom<any>('mesa_primera', { tableId: `test-gj-${Date.now()}` });
       const internalRoom = colyseus.getRoomById(room.roomId) as any;
+      onTestFinished(() => internalRoom.clock.clear());
 
       const c1 = await colyseus.connectTo(room, { userId: 'gj-u1', username: 'Mano', avatarUrl: '', chips: 10_000_000 });
       const c2 = await colyseus.connectTo(room, { userId: 'gj-u2', username: 'Player2', avatarUrl: '', chips: 10_000_000 });
@@ -2934,7 +2964,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       });
       expect(checkpointPlayer).toMatchObject({
         serverState: { totalMainBet: 1_000_000 },
-        publicState: { chips: player.chips, roundBet: 1_000_000 },
+        publicState: { chips: player.chips, handBetCents: 1_000_000, roundBet: 1_000_000 },
       });
     });
 
@@ -3463,6 +3493,95 @@ describe('MesaRoom via Colyseus Testing', () => {
       return ctx;
     }
 
+    it('Beta 1 tope conserva su lateral aunque le queden fichas en la billetera', async () => {
+      const { room, players, declare } = await prepareH2(0, true);
+      players[0].chips = 1_590_000_000;
+      players[0].handBetCents = 10_000_000;
+      expect(room.needsLateralDeclarationRoster()).toBe(true);
+      declare(2, false);
+      expect(room.financialReviewLocked).toBe(false);
+      expect(room.state.phase).toBe('GUERRA_LATERAL');
+      expect(room.state.reservedMainPot).toBe(300_000);
+    });
+
+    it('Beta 1 tope mantiene el derecho al pique integrado cuando se agota antes de apostar al principal', async () => {
+      const { room, players, ids, setHands, declare } = await prepare(3);
+      const [short] = players;
+      Object.assign(short, { handBetCents: 10_000_000, totalMainBet: 0, roundBet: 0, isAllIn: true });
+      for (const p of players) room.piqueStaked.set(p.id, 500_000);
+      room.recordEvent({ event: 'pique_added_to_main_pot', piquePot: 1_500_000 }, { checkpoint: false });
+      room.state.pot = 2_500_000;
+      expect(room.calculateSidePots(players)).toEqual([
+        { amount: 1_500_000, eligiblePlayerIds: ids },
+        { amount: 1_000_000, eligiblePlayerIds: ids.slice(1) },
+      ]);
+      expect(room.mainPotLevels()).toEqual([0, 500_000]);
+      // Si solo compiten los dos declarantes con aporte al principal, el
+      // pique se integra en el primer nivel y no altera la base de comisión.
+      expect(room.calculateSidePots(players.slice(1))).toEqual([
+        { amount: 2_500_000, eligiblePlayerIds: ids.slice(1) },
+      ]);
+      expect(room.mainPotLevels(players.slice(1))).toEqual([500_000]);
+
+      setHands(['1-O,2-O,3-O,4-O', '5-C,6-C,7-C,1-B', '3-C,4-C,2-B,1-E']);
+      seedPiqueSession(room);
+      room.startPhaseDeclararJuego();
+      declare(0, true);
+      declare(1, false);
+      declare(2, false);
+      expect(room.financialReviewLocked).toBe(false);
+      expect(room.state.phase).toBe('GUERRA_LATERAL');
+      expect(room.state.reservedMainPot).toBe(1_500_000);
+    });
+
+    it('Beta 1 tope una devolución de apuesta no igualada no permite otra subida', async () => {
+      const { room, players } = await prepare(3);
+      Object.assign(players[0], { handBetCents: 10_000_000, totalMainBet: 800_000, roundBet: 800_000, isAllIn: true });
+      room.state.pot = 1_800_000;
+      expect(await room.refundUncalledBet()).toBe(300_000);
+      expect(players[0]).toMatchObject({ handBetCents: 10_000_000, isAllIn: true, totalMainBet: 500_000 });
+    });
+
+    it('Beta 1 tope solo renueva el presupuesto al abrir una mano nueva', async () => {
+      const { room, players } = await prepare(3);
+      for (const player of players) player.handBetCents = 10_000_000;
+      vi.spyOn(room, 'startPhase1Sorteo').mockImplementation(() => {});
+      room.startNewGame();
+      expect(players.map(p => p.handBetCents)).toEqual([0, 0, 0]);
+    });
+
+    it('Beta 1 tope no publica una apuesta de validación sin identidad confirmada', async () => {
+      const { room, players, ids } = await prepare(3);
+      players[0].supabaseUserId = '';
+      room.state.phase = 'JUEGO_VALIDACION';
+      const before = players[0].chips;
+      await room['collectValidationCallerContributions']([{ playerId: ids[0], amount: 500_000 }]);
+      expect(players[0].chips).toBe(before);
+      expect(room.financialReviewLocked).toBe(true);
+    });
+
+    it('Beta 1 tope impide crear una mesa cuyo mínimo exceda el límite', async () => {
+      const room = new MesaRoom();
+      await expect(room.onCreate({ minPique: 10_000_001 })).rejects.toThrow('pique');
+    });
+
+    it('Beta 1 tope valida el importe voluntario y acepta el resto en validación de juego', async () => {
+      const { room, players, ids } = await prepare(3);
+      const [player] = players;
+      player.handBetCents = 9_900_000;
+      room.state.phase = 'JUEGO_VALIDACION';
+      room.juegoValidationPendingIds = new Set(ids);
+      const client = room.clientMap.get(ids[0])!;
+      ShowdownCommand.handleJuegoValidationResponse(room, client, { action: 'call', amount: 600_000 });
+      expect(room.juegoValidationPendingIds.has(ids[0])).toBe(true);
+      ShowdownCommand.handleJuegoValidationResponse(room, client, { action: 'call', amount: 100_000 });
+      expect(room.juegoValidationResponses.get(ids[0])).toEqual({ action: 'call', amount: 100_000 });
+      const before = player.chips;
+      await room['collectValidationCallerContributions']([{ playerId: ids[0], amount: 500_000 }]);
+      expect(player).toMatchObject({ isAllIn: true, chips: before - 100_000, handBetCents: 10_000_000 });
+      expect(SupabaseService.recordBet).toHaveBeenCalledWith(player.supabaseUserId, 100_000, room.currentGameId, undefined, expect.anything());
+    });
+
     it('H2 lateral: Mano puede igualar tras elegir mostrar y la ronda sigue por 600', async () => {
       const { room, players, ids, act, inventory } = await prepareH2();
       expect(room.state.phase).toBe('GUERRA_LATERAL');
@@ -3685,12 +3804,15 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
 
     it('H2 revisión: no debita una igualada cuyo lateral excedería el bruto admitido por el ledger', async () => {
-      const { room, ids, act } = await prepareH2(0, false, 1_000_000_000);
+      // Situar el lateral histórico cerca de int32 para que la subida sea
+      // válida en la demo y solo la igualada supere el bruto del ledger.
+      const { room, ids, act } = await prepareH2(0, false, 1_070_000_000);
       await act(1, 'paso');
-      await act(2, 'voy', 100_000_000);
+      await act(2, 'voy', 5_000_000);
+      expect(room.state.turnPlayerId).toBe(ids[1]);
       await act(1, 'igualar');
       expect(room.state.turnPlayerId).toBe(ids[1]);
-      expect(room.state.pot).toBe(2_100_100_000);
+      expect(room.state.pot).toBe(2_145_100_000);
       expect(SupabaseService.recordBet).toHaveBeenCalledTimes(1);
       expect(SupabaseService.awardPot).not.toHaveBeenCalled();
     });
@@ -3911,7 +4033,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       inventory();
     });
 
-    it('H2: el resto con juego espera sin reloj y solo un canto manual revela las cuatro cartas', async () => {
+    it.each(['saldo', 'cupo'])('H2: el resto con juego espera sin reloj y solo un canto manual revela las cuatro cartas (%s)', async motivo => {
       const { room, players, ids, declare, inventory, setHands } = await prepare(3);
       setHands(['1-O,2-O,3-O,4-O', '5-C,6-C,7-C,1-B', '3-C,4-C,2-B,1-E']);
       const contributions = [100_000, 300_000, 300_000];
@@ -3919,7 +4041,8 @@ describe('MesaRoom via Colyseus Testing', () => {
         p.totalMainBet = contributions[index];
         p.roundBet = 0;
       });
-      players[0].chips = 0;
+      players[0].chips = motivo === 'saldo' ? 0 : 500_000_000;
+      players[0].handBetCents = motivo === 'cupo' ? 10_000_000 : 100_000;
       players[0].isAllIn = true;
       room.state.pot = 700_000;
       const client = room.clientMap.get(ids[0])!;
@@ -7247,6 +7370,36 @@ describe('MesaRoom via Colyseus Testing', () => {
   // ───────────────────────────────────────────────────────────
 
   describe('Countdown lifecycle', () => {
+    it.each(['pausa', 'cancelación', 'transferencia', 'activa'])('al repartir verifica la campaña una sola vez ante %s', async reason => {
+      const { room, internalRoom, players } = await createMesaTestContext(colyseus, {
+        tableId: 'beta-countdown', playerCount: 3,
+      });
+      players.forEach(p => { p.connected = true; p.isWaiting = false; p.isReady = true; });
+      const start = vi.spyOn(internalRoom, 'startNewGame').mockImplementation(() => {});
+      let finish!: (value: boolean) => void;
+      const check = vi.mocked(SupabaseService.isBetaCampaignActive).mockClear()
+        .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      let tick!: () => void;
+      vi.spyOn(internalRoom.clock, 'setInterval').mockImplementation((fn: unknown) => {
+        tick = fn as () => void;
+        return { clear: vi.fn() };
+      });
+      internalRoom.checkStartCountdown();
+      for (let i = 0; i < 7; i++) tick();
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(start).not.toHaveBeenCalled();
+      if (reason === 'cancelación') internalRoom.stopCountdown();
+      if (reason === 'transferencia') internalRoom.transfersInFlight = 1;
+      finish(reason !== 'pausa');
+      await new Promise(resolve => setImmediate(resolve));
+      expect(start).toHaveBeenCalledTimes(reason === 'activa' ? 1 : 0);
+      expect(room.state.countdown).toBe(reason === 'transferencia' ? 1 : -1);
+      if (reason === 'pausa') {
+        expect(players.every(p => !p.isReady)).toBe(true);
+        expect(room.state.lastAction).toContain('Beta 1');
+      }
+    });
+
     it('checkStartCountdown starts when all active players are ready', async () => {
       const { room, internalRoom, ids, players } = await createMesaTestContext(colyseus, {
         tableId: 'test-countdown-start',
@@ -8908,7 +9061,50 @@ describe('MesaRoom via Colyseus Testing', () => {
   // lookup-player handler
   // ───────────────────────────────────────────────────────────
 
-  describe('lookup-player', () => {
+  it('Beta 1 envía fichas entre sesiones activas sin exponer los identificadores privados', async () => {
+    const { room, clients, players } = await createMesaTestContext(colyseus, { tableId: 'beta-envio', playerCount: 2 });
+    players.forEach((player, i) => {
+      trackBetaSeat(room, player.supabaseUserId, 'plaza-' + i);
+      setWalletCursor(room, player.supabaseUserId, i + 1);
+    });
+    const rpc = vi.mocked(SupabaseService.transferBetaTable).mockResolvedValueOnce({
+      success: true, idempotent: false,
+      sender: { balanceCents: 5_000_000, cursor: 3 }, recipient: { balanceCents: 15_000_000, cursor: 4 },
+    });
+    const operationId = '11111111-1111-4111-8111-111111111111';
+    const answers: unknown[] = [];
+    clients[0].onMessage('beta-transfer-result', (reply: unknown) => answers.push(reply));
+    clients[0].send('beta-transfer', { operationId, amountCents: 5_000_000, recipientSessionId: players[1].id });
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    expect(answers[0]).toEqual({ success: true, operationId, amountCents: 5_000_000, senderBalanceAfter: 5_000_000 });
+    expect(rpc).toHaveBeenCalledWith(expect.objectContaining({
+      senderId: players[0].supabaseUserId, recipientId: players[1].supabaseUserId,
+      senderLease: 'plaza-0', recipientLease: 'plaza-1', recipientAlias: players[1].nickname,
+    }));
+    expect(players.map(p => p.chips)).toEqual([5_000_000, 15_000_000]);
+  });
+
+  it('Beta 1 bloquea las consultas de teléfono y transferencias de clientes antiguos', async () => {
+    const { clients, players } = await createMesaTestContext(colyseus, { tableId: 'beta-legacy', playerCount: 2 });
+    const answers: unknown[] = [];
+    const lookup = vi.mocked(SupabaseService.lookupUserByPhone).mockClear();
+    const transfer = vi.mocked(SupabaseService.transferFromTable).mockClear();
+    clients[0].onMessage('lookup-result', (reply: unknown) => answers.push(reply));
+    clients[0].onMessage('transfer-result', (reply: unknown) => answers.push(reply));
+    clients[0].send('lookup-player', { phone: '3000000000' });
+    clients[0].send('transfer', {
+      operationId: '11111111-1111-4111-8111-111111111111',
+      recipientUserId: '00000000-0000-4000-8000-0000000000c2', amountCents: 500_000,
+    });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    for (const reply of answers) expect(reply).toMatchObject({ success: false, error: expect.stringContaining('Beta 1') });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(transfer).not.toHaveBeenCalled();
+    expect(players.map(p => p.chips)).toEqual([10_000_000, 10_000_000]);
+  });
+
+  // Conservar la regresión de los comandos históricos sin exponerlos por el socket demo.
+  describe('lookup-player (comando interno)', () => {
     it('returns lookup result for valid phone', async () => {
       const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-1' });
 
@@ -8919,7 +9115,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       let lookupResult: any = null;
       p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
 
-      p1.send('lookup-player', { phone: '3001234567' });
+      await handleLookupPlayer(room, room.clientMap.get(p1.sessionId), { phone: '3001234567' });
       await new Promise(r => setTimeout(r, 200));
 
       expect(lookupResult).not.toBeNull();
@@ -8937,7 +9133,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       let lookupResult: any = null;
       p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
 
-      p1.send('lookup-player', {});
+      await handleLookupPlayer(room, room.clientMap.get(p1.sessionId), {});
       await new Promise(r => setTimeout(r, 200));
 
       expect(lookupResult).not.toBeNull();
@@ -8955,7 +9151,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       let lookupResult: any = null;
       p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
 
-      p1.send('lookup-player', { phone: 12345 });
+      await handleLookupPlayer(room, room.clientMap.get(p1.sessionId), { phone: 12345 as never });
       await new Promise(r => setTimeout(r, 200));
 
       expect(lookupResult).not.toBeNull();
@@ -8974,7 +9170,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       let lookupResult: any = null;
       p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
 
-      p1.send('lookup-player', { phone: '3001234567' });
+      await handleLookupPlayer(room, room.clientMap.get(p1.sessionId), { phone: '3001234567' });
       await new Promise(r => setTimeout(r, 200));
 
       expect(lookupResult).not.toBeNull();
@@ -9004,7 +9200,7 @@ describe('MesaRoom via Colyseus Testing', () => {
   // transfer handler
   // ───────────────────────────────────────────────────────────
 
-  describe('transfer handler', () => {
+  describe('transfer handler (comando interno)', () => {
     const OP = '11111111-1111-4111-8111-111111111111';
     const UID_SENDER = '00000000-0000-4000-8000-0000000000c1';
     const UID_RECIPIENT = '00000000-0000-4000-8000-0000000000c2';
@@ -9034,7 +9230,7 @@ describe('MesaRoom via Colyseus Testing', () => {
         ? [{ sequence: 11, type: 'transfer', direction: 'debit', amount_cents: 500_000 }]
         : [{ sequence: 21, type: 'transfer', direction: 'credit', amount_cents: 500_000 }]);
 
-      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 500_000 });
+      await TransferCommand.handleTransfer(room, room.clientMap.get(p1.sessionId), { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 500_000 });
       await new Promise(r => setTimeout(r, 300));
 
       expect(SupabaseService.transferFromTable).toHaveBeenCalledWith(expect.objectContaining({
@@ -9047,13 +9243,13 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
 
     it('rechaza montos fuera de las reglas y datos inválidos sin llamar a la base', async () => {
-      const { p1, results } = await twoPlayers('test-tx-2');
+      const { room, p1, results } = await twoPlayers('test-tx-2');
       vi.mocked(SupabaseService.transferFromTable).mockClear();
 
-      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 5000 });
-      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 99_000_000 });
-      p1.send('transfer', { operationId: OP, recipientUserId: UID_SENDER, amountCents: 100_000 });
-      p1.send('transfer', { recipientUserId: null, amountCents: 'not-a-number' });
+      await TransferCommand.handleTransfer(room, room.clientMap.get(p1.sessionId), { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 5000 });
+      await TransferCommand.handleTransfer(room, room.clientMap.get(p1.sessionId), { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 99_000_000 });
+      await TransferCommand.handleTransfer(room, room.clientMap.get(p1.sessionId), { operationId: OP, recipientUserId: UID_SENDER, amountCents: 100_000 });
+      await TransferCommand.handleTransfer(room, room.clientMap.get(p1.sessionId), { recipientUserId: null, amountCents: 'not-a-number' });
       await new Promise(r => setTimeout(r, 300));
 
       expect(results.map(r => r.error)).toEqual([
@@ -9068,15 +9264,15 @@ describe('MesaRoom via Colyseus Testing', () => {
     it('rechaza a un jugador sin cuenta', async () => {
       const { room, p1, results } = await twoPlayers('test-tx-6');
       room.state.players.get(p1.sessionId).supabaseUserId = '';
-      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 100_000 });
+      await TransferCommand.handleTransfer(room, room.clientMap.get(p1.sessionId), { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 100_000 });
       await new Promise(r => setTimeout(r, 200));
       expect(results.at(-1)).toMatchObject({ success: false, error: 'Jugador no válido' });
     });
 
     it('devuelve error reintentable si la base falla y no mueve fichas', async () => {
-      const { p1, sender, results } = await twoPlayers('test-tx-7');
+      const { room, p1, sender, results } = await twoPlayers('test-tx-7');
       vi.mocked(SupabaseService.transferFromTable).mockRejectedValueOnce(new Error('DB error'));
-      p1.send('transfer', { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 100_000 });
+      await TransferCommand.handleTransfer(room, room.clientMap.get(p1.sessionId), { operationId: OP, recipientUserId: UID_RECIPIENT, amountCents: 100_000 });
       await new Promise(r => setTimeout(r, 300));
       expect(results.at(-1)).toMatchObject({ success: false, error: 'Error interno al procesar la transferencia', retryable: true });
       expect(sender.chips).toBe(10_000_000);
@@ -9382,6 +9578,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       await new Promise(r => setTimeout(r, 200));
 
       expect(insufficientMsg).not.toBeNull();
+      expect(insufficientMsg.message).toContain('5.000 fichas');
+      expect(insufficientMsg.message).toContain('Sal de la mesa');
       expect(insufficientMsg.required).toBe(500_000);
       expect(insufficientMsg.current).toBe(100_000);
       expect(room.state.players.get(p1.sessionId).isReady).toBe(false);
@@ -14668,13 +14866,13 @@ describe('MesaRoom via Colyseus Testing', () => {
       internalRoom.state.phase = 'GUERRA';
       const msg = { operationId: '33333333-3333-4333-8333-333333333333', recipientUserId: '00000000-0000-4000-8000-0000000000d2', amountCents: 200_000 };
 
-      clients[0].send('transfer', msg);
+      await TransferCommand.handleTransfer(internalRoom, internalRoom.clientMap.get(clients[0].sessionId), msg);
       await new Promise(r => setTimeout(r, 200));
       expect(results.at(-1)).toMatchObject({ success: false, error: 'Podrás transferir cuando termine la mano' });
       expect(SupabaseService.transferFromTable).not.toHaveBeenCalled();
 
       players[0].isWaiting = true;
-      clients[0].send('transfer', msg);
+      await TransferCommand.handleTransfer(internalRoom, internalRoom.clientMap.get(clients[0].sessionId), msg);
       await new Promise(r => setTimeout(r, 200));
       expect(SupabaseService.transferFromTable).toHaveBeenCalledTimes(1);
       expect(results.at(-1)).toMatchObject({ success: true, operationId: msg.operationId });
@@ -18757,8 +18955,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       version: 1,
       gameState: { phase: 'APUESTA_4_CARTAS', dealerId: 'old-a', activeManoId: 'old-a', pot: 2_000_000, piquePot: 1_000_000, turnPlayerId: 'old-a', minPlayers: 2, maxPlayers: 7, countdown: -1, lastSeed: '', lastAction: '', showdownTimer: 0, currentMaxBet: 0, highestBetPlayerId: '', isFirstGame: false, bottomCard: '', minPique: 500000, proposedPique: 0, proposedPiqueBy: '', piqueVotesFor: 0, piqueVotesAgainst: 0, piqueVotersTotal: 0 },
       players: [
-        { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 8_300_000, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-O', deviceId: 'd-a', supabaseUserId: 'user-a', pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
-        { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 8_300_000, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-C', deviceId: 'd-b', supabaseUserId: 'user-b', pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
+        { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, handBetCents: 1_700_000, chips: 8_300_000, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-O', deviceId: 'd-a', supabaseUserId: 'user-a', pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
+        { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, handBetCents: 1_700_000, chips: 8_300_000, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-C', deviceId: 'd-b', supabaseUserId: 'user-b', pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
       ],
       deck: ['03-O'], seatOrder: ['old-a', 'old-b'], currentGameId: gameId, rosterUserIds: ['user-a', 'user-b'],
       runtime: {
@@ -18771,6 +18969,12 @@ describe('MesaRoom via Colyseus Testing', () => {
         pendingPasoJuegoPhase: '', phaseBeforePiqueReveal: '',
         piqueRoundNo: 2, piqueContributions: [['old-a', 500_000], ['old-b', 500_000]], pendingPiqueSettlement: null,
       },
+    });
+
+    it.each([undefined, -1, 10_000_001, 0.1])('Beta 1 tope rechaza el presupuesto de recuperación inválido %s', async spent => {
+      const snapshot = snapshotFor('game-budget');
+      Object.assign(snapshot.players[0].publicState, { handBetCents: spent });
+      expect(() => new MesaRoom().restoreFromRecoverySnapshot(snapshot)).toThrow('Snapshot de recuperación inválido');
     });
 
     it('hereda la versión 7 sin habilitar la escritura de checkpoints', async () => {
@@ -18855,8 +19059,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(verify).toHaveBeenCalledWith('game-verifica', {
         potCents: 3_000_000,
         players: [
-          { userId: 'user-a', chips: 8_300_000, contributedCents: 1_500_000 },
-          { userId: 'user-b', chips: 8_300_000, contributedCents: 1_500_000 },
+          { userId: 'user-a', chips: 8_300_000, contributedCents: 1_500_000, handBetCents: 1_700_000 },
+          { userId: 'user-b', chips: 8_300_000, contributedCents: 1_500_000, handBetCents: 1_700_000 },
         ],
       });
       expect(room.state.phase).toBe('APUESTA_4_CARTAS');
@@ -18916,7 +19120,7 @@ describe('MesaRoom via Colyseus Testing', () => {
             publicState: {
               id: 'old-session-a', nickname: 'Ana', avatarUrl: 'ana', isFolded: false,
               hasActed: true, isReady: true, isWaiting: false, isAllIn: false,
-              passedWithJuego: false, chips: 8_500_000, roundBet: 500_000,
+              passedWithJuego: false, chips: 8_500_000, handBetCents: 1_500_000, roundBet: 500_000,
               turnOrder: 1, cardCount: 4, revealedCards: '',
             },
             serverState: {
@@ -18930,7 +19134,7 @@ describe('MesaRoom via Colyseus Testing', () => {
             publicState: {
               id: 'old-session-b', nickname: 'Beto', avatarUrl: 'beto', isFolded: false,
               hasActed: false, isReady: true, isWaiting: false, isAllIn: false,
-              passedWithJuego: false, chips: 7_500_000, roundBet: 500_000,
+              passedWithJuego: false, chips: 7_500_000, handBetCents: 2_500_000, roundBet: 500_000,
               turnOrder: 2, cardCount: 4, revealedCards: '',
             },
             serverState: {
@@ -19010,8 +19214,8 @@ describe('MesaRoom via Colyseus Testing', () => {
           version: 1,
           gameState: { phase: 'APUESTA_4_CARTAS', dealerId: 'old-a', activeManoId: 'old-a', pot: 0, piquePot: 0, turnPlayerId: 'old-a', minPlayers: 2, maxPlayers: 7, countdown: -1, lastSeed: '', lastAction: '', showdownTimer: 0, currentMaxBet: 0, highestBetPlayerId: '', isFirstGame: false, bottomCard: '', minPique: 500000, proposedPique: 0, proposedPiqueBy: '', piqueVotesFor: 0, piqueVotesAgainst: 0, piqueVotersTotal: 0 },
           players: [
-            { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: 'ana', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-O', deviceId: 'device-a', supabaseUserId: 'user-a', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
-            { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: 'beto', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-C', deviceId: 'device-b', supabaseUserId: 'user-b', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
+            { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: 'ana', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, handBetCents: 0, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-O', deviceId: 'device-a', supabaseUserId: 'user-a', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
+            { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: 'beto', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, handBetCents: 0, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-C', deviceId: 'device-b', supabaseUserId: 'user-b', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
           ],
           deck: ['03-O'], seatOrder: ['old-a', 'old-b'], currentGameId: 'recovered-game-lock', rosterUserIds: ['user-a', 'user-b'],
           runtime: {
@@ -19043,8 +19247,8 @@ describe('MesaRoom via Colyseus Testing', () => {
         version: 1,
         gameState: { phase: 'APUESTA_4_CARTAS', dealerId: 'old-a', activeManoId: 'old-a', pot: 0, piquePot: 0, turnPlayerId: 'old-a', minPlayers: 2, maxPlayers: 7, countdown: -1, lastSeed: '', lastAction: '', showdownTimer: 0, currentMaxBet: 0, highestBetPlayerId: '', isFirstGame: false, bottomCard: '', minPique: 500000, proposedPique: 0, proposedPiqueBy: '', piqueVotesFor: 0, piqueVotesAgainst: 0, piqueVotersTotal: 0 },
         players: [
-          { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: 'ana', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-O', deviceId: 'device-a', supabaseUserId: 'user-a', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
-          { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: 'beto', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-C', deviceId: 'device-b', supabaseUserId: 'user-b', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
+          { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: 'ana', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, handBetCents: 0, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-O', deviceId: 'device-a', supabaseUserId: 'user-a', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
+          { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: 'beto', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 1, handBetCents: 0, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: '01-C', deviceId: 'device-b', supabaseUserId: 'user-b', pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
         ],
         deck: ['03-O'], seatOrder: ['old-a', 'old-b'], currentGameId: 'recovered-game-guard', rosterUserIds: ['user-a', 'user-b'],
         runtime: { apuesta4OriginalManoId: 'old-a', pasoPendienteIds: [], currentTimeline: [], rngCounter: 0, juegoCallers: [], pendingPiqueWinnerId: '', pendingPiqueWinnerIds: [], pendingPiqueContestantIds: [], pendingPiqueContinuation: 'DESCARTE', pendingPiqueReopenCallers: [], pendingLlevoJuegoPlayerId: '', piqueVoters: [], piqueProposerId: '', piquePassPlayerIds: [], piquePreBetPasserIds: [], piqueReopenActive: false, piqueReopenPendingIds: [], dealerRotatedThisGame: false, piqueRestartCount: 0, piqueFoldCount: [], forcedShowdownRevealWinnerId: '', pendingPasoJuegoPlayerId: '', pendingPasoJuegoPhase: '', phaseBeforePiqueReveal: '' },
@@ -19123,7 +19327,7 @@ describe('MesaRoom via Colyseus Testing', () => {
           publicState: {
             id: sessionId, nickname: sessionId, avatarUrl: '', isFolded: false, hasActed: false,
             isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false,
-            chips: 5_000_000, roundBet: index * 500_000, turnOrder: index + 1, cardCount: 4,
+            chips: 5_000_000, handBetCents: 500_000, roundBet: index * 500_000, turnOrder: index + 1, cardCount: 4,
             revealedCards: index === 0 ? '07-O,06-O' : '',
           },
           serverState: {

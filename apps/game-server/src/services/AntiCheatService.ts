@@ -90,7 +90,7 @@ export class AntiCheatService {
 
       return { allowed: true };
     } catch (err) {
-      console.error('[AntiCheat] Redis error in checkRateLimit:', err);
+      console.error('[AntiCheat] Redis error in checkRateLimit.');
       return { allowed: true }; // Fail open — don't block gameplay
     }
   }
@@ -101,12 +101,7 @@ export class AntiCheatService {
    * Critical signals are escalated to AlertService.
    */
   static recordSignal(signal: AntiCheatSignal): void {
-    const prefix = signal.severity === 'critical' ? '🚨' : signal.severity === 'warning' ? '⚠️' : 'ℹ️';
-    console.warn(
-      `${prefix} [AntiCheat] [${signal.signal_type}] player=${signal.player_id} msg=${signal.message_type}` +
-      (signal.phase ? ` phase=${signal.phase}` : '') +
-      (signal.evidence ? ` evidence=${JSON.stringify(signal.evidence)}` : ''),
-    );
+    console.warn(JSON.stringify({ event: 'anti_cheat', signal: signal.signal_type, level: signal.severity }));
 
     if (supabase) {
       supabase
@@ -123,7 +118,7 @@ export class AntiCheatService {
           evidence: signal.evidence || {},
         })
         .then(({ error }: { error: any }) => {
-          if (error) console.error('[AntiCheat] Failed to persist signal:', error.message);
+          if (error) console.error('[AntiCheat] Failed to persist signal.');
         });
     }
 

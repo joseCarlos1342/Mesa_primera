@@ -9,6 +9,26 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
+## v4.8.0-beta.1 · 2026-12-14 · solo en la rama demo, sin publicar
+
+**MINOR, E-018.** `MesaRoom` y `SorteoPhase` esperan la apertura confirmada antes del reparto. La migración `20261215015122_beta1_campaign_close.sql` rechaza cargos anticipados, operaciones tardías y reaperturas de manos terminadas. Conserva la recuperación de recibos y el cobro completo de deudas previas. Se probaron confirmaciones demoradas, cierre concurrente y liquidación de la última mano en PostgreSQL local.
+
+## v4.7.0-beta.1 · 2026-12-14 · solo en la rama demo, sin publicar
+
+**MINOR, E-021.** `GameState`, `hand-budget`, `MesaRoom` y los comandos de apuesta, votación y declaración aplican el máximo acumulado de 100.000 fichas por jugador y mano. `ShowdownPhase` distingue el pique integrado de los niveles adicionales. `ConnectionManager`, `RecoverySnapshot` y `SupabaseService` conservan y verifican el cupo por identidad. Se probaron reinicios, reconexión, apuestas simultáneas, cobro de banda y recuperación con PostgreSQL local. La migración `20261214234803_beta1_hand_limit.sql` es exclusiva de la demo.
+
+## v4.6.0-beta.1 · 2026-12-14 · solo en la rama demo, sin publicar
+
+**MINOR, E-020.** `MesaRoom`, `BetaTransferCommand`, `TableSeats`, `WalletSync` y `SupabaseService` permiten un envío de prueba entre dos jugadores de la misma sala de espera. El recibo de la base confirma los dos saldos. Pruebas locales de pérdida de acuse, cambio de transporte, cupo compartido con la billetera y bloqueo del reparto mientras persiste una operación incierta.
+
+## v4.5.0-beta.1 · 2026-12-14 · solo en la rama demo, sin publicar
+
+**MINOR, E-019.** `ConnectionManager`, `SupabaseService`, `TableSeats` y `MesaRoom` coordinan la admisión con la recarga única. Se cierran los mensajes de pago heredados y se expresan los importes en fichas. Pruebas locales de concurrencia SQL, reingreso, baja tardía, reintento de recarga y entrada posterior con 32.000.000 de fichas. Se mantiene la regla de cierre de E-018.
+
+## v4.4.0-beta.1 · 2026-12-14 · solo en la rama demo, sin publicar
+
+**MINOR, E-018.** `SupabaseService`, `ConnectionManager` y `MesaRoom` comprueban la campaña para plazas nuevas y antes del reparto. Se conserva la recuperación de un asiento por identidad. Se ensayaron el cierre contable de una mano previa en SQL y el reingreso durante una pausa con una sala y PostgreSQL local. El reglamento de la versión estable permanece igual. Falta probar la experiencia completa con navegador y servicios de beta.
+
 ## v4.3.0 (candidato, listo para despliegue) — Endurecimiento completo de QA (41/41) y cierre H9
 
 **Tipo**: MINOR (endurecimiento de motor, UI de mesa, transferencias seguras y reloj de respaldo; sin cambio de reglas ni del mínimo inicial).

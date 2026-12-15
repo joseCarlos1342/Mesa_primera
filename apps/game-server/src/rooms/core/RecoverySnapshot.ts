@@ -1,3 +1,4 @@
+import { HAND_LIMIT_CENTS } from './hand-budget';
 import type { PendingPiqueSettlement, RecoverySnapshotV1 } from '../MesaRoom';
 import { isRecoverableGamePhase } from '../../services/RecoveryPolicy';
 
@@ -17,6 +18,8 @@ export function isRecoverySnapshotV1(snapshot: unknown): snapshot is RecoverySna
     && hasRecoveryRuntime(value.runtime)
     && value.players.length === value.rosterUserIds.length
     && value.players.every((player) => Boolean(player?.sessionId)
+      && Number.isSafeInteger(player.publicState?.handBetCents)
+      && player.publicState.handBetCents >= 0 && player.publicState.handBetCents <= HAND_LIMIT_CENTS
       && Boolean(player.serverState?.supabaseUserId)
       && Array.isArray(player.serverState.pendingDiscardCards))
     && new Set(value.players.map((player) => player.sessionId)).size === value.players.length

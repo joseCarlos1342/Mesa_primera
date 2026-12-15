@@ -1,18 +1,58 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { isOneSignalConfigured, sendOneSignalPush } from '../onesignal';
 
 describe('OneSignal provider', () => {
+  const appId = '0c6b753e-61ba-47f5-9c9b-fa44272b45af';
+  beforeEach(() => {
+    vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
+    vi.stubEnv('APP_URL', 'https://beta.example.org');
+    vi.stubEnv('MESA_BETA_WEB_ORIGIN', 'https://beta.example.org');
+    vi.stubEnv('MESA_BETA_ONESIGNAL_APP_ID', appId);
+    vi.stubEnv('ONESIGNAL_APP_ID', appId);
+    vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', undefined);
+    vi.stubEnv('ONESIGNAL_REST_API_KEY', 'secret');
+  });
+
+  it.each([
+    ['MESA_BETA_TARGET', 'local'], ['MESA_BETA_TARGET', undefined],
+    ['MESA_BETA_ONESIGNAL_APP_ID', undefined], ['ONESIGNAL_APP_ID', 'otro'],
+    ['MESA_BETA_WEB_ORIGIN', undefined], ['APP_URL', 'https://ajeno.example.org'],
+  ])('bloquea el envío si cambia %s', async (name, value) => {
+    vi.stubEnv(name, value);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no enviar'));
+    expect(isOneSignalConfigured()).toBe(false);
+    await expect(sendOneSignalPush('user-1', { title: 'Hola', body: 'Mensaje' })).rejects.toMatchObject({ retryable: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['https://primerariveradalos4ases.com', 'https://www.primerariveradalos4ases.com',
+    'https://mesa-primera-web.vercel.app', 'http://beta.example.org', 'https://beta.example.org/login',
+    'https://example.org@beta.example.org', 'https://127.0.0.1'])('rechaza origen no dedicado %#', origin => {
+    vi.stubEnv('MESA_BETA_WEB_ORIGIN', origin);
+    vi.stubEnv('APP_URL', origin);
+    expect(isOneSignalConfigured()).toBe(false);
+  });
+
+  it.each(['//ajeno.example', '/\\\\ajeno.example', '/\\najeno.example', 'https://ajeno.example'])
+    ('descarta una ruta no interna %#', async url => {
+      const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 'ok' }));
+      await sendOneSignalPush('user-1', { title: 'Hola', body: 'Mensaje', data: { url, kind: 'help' } });
+      const body = JSON.parse(String(request.mock.calls[0][1]?.body));
+      expect(body.url).toBeUndefined();
+      expect(body.data).toEqual({ kind: 'help' });
+    });
+
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
   it('detecta configuración ausente, vacía o contradictoria antes de reservar', () => {
-    vi.stubEnv('ONESIGNAL_APP_ID', 'a');
+    vi.stubEnv('ONESIGNAL_APP_ID', appId);
     vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', 'b');
     vi.stubEnv('ONESIGNAL_REST_API_KEY', 'test');
     expect(isOneSignalConfigured()).toBe(false);
-    vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', 'a');
+    vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', appId);
     expect(isOneSignalConfigured()).toBe(true);
     vi.stubEnv('ONESIGNAL_REST_API_KEY', '  ');
     expect(isOneSignalConfigured()).toBe(false);
@@ -27,8 +67,6 @@ describe('OneSignal provider', () => {
   });
 
   it('sends an external-id targeted push and returns provider id', async () => {
-    vi.stubEnv('ONESIGNAL_APP_ID', 'app-1');
-    vi.stubEnv('ONESIGNAL_REST_API_KEY', 'secret');
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
       JSON.stringify({ id: 'message-1' }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -41,7 +79,7 @@ describe('OneSignal provider', () => {
     }, 'idempotency-1')).resolves.toBe('message-1');
 
     expect(fetchMock).toHaveBeenCalledWith('https://api.onesignal.com/notifications', expect.objectContaining({
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: expect.objectContaining({ Authorization: 'Key secret' }),
       body: expect.stringContaining('"external_id":["user-1"]'),
     }));
@@ -50,19 +88,23 @@ describe('OneSignal provider', () => {
       url?: string;
       data?: { url?: string };
     };
-    expect(requestBody.url).toBe('https://primerariveradalos4ases.com/wallet');
+    expect(requestBody.url).toBe('https://beta.example.org/wallet');
     expect(requestBody.data?.url).toBe('/wallet');
   });
 
-  it('turns provider errors into retryable errors', async () => {
-    vi.stubEnv('ONESIGNAL_APP_ID', 'app-1');
-    vi.stubEnv('ONESIGNAL_REST_API_KEY', 'secret');
+  it('no lleva mensajes de red privados a la cola de reintentos', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('dato privado'));
+    await expect(sendOneSignalPush('user-1', { title: 'Hola', body: 'Mensaje' }))
+      .rejects.toMatchObject({ retryable: true, message: 'OneSignal request failed' });
+  });
+
+  it('no guarda el contenido del proveedor al rechazar una notificación', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
       JSON.stringify({ errors: ['invalid target'] }),
       { status: 400 },
     ));
 
     await expect(sendOneSignalPush('user-1', { title: 'Hola', body: 'Mensaje' }))
-      .rejects.toThrow('OneSignal rejected notification: ["invalid target"]');
+      .rejects.toMatchObject({ retryable: false, message: 'OneSignal rejected notification: HTTP 400' });
   });
 });

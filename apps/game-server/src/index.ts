@@ -1,9 +1,12 @@
 import { listen } from "@colyseus/tools";
+// Colyseus carga el entorno. Validarlo antes de importar salas y workers.
+import "./services/beta-target";
 import type { Server as HTTPServer } from "http";
 import type { Server as SocketIOServer } from "socket.io";
 import app from "./app.config";
 import { startIntegrityCron } from "./cron/integrityCheck";
 import { startAntiCollusionCron } from "./cron/antiCollusion";
+import { startBetaVoiceCleanup } from "./cron/beta-voice-cleanup";
 import { initializeSocketIOServer } from "./services/socket";
 import { setDraining } from "./runtime-state";
 import { ledgerQueue, ledgerQueueEvents, ledgerWorker } from "./workers";
@@ -22,6 +25,7 @@ let socketHttpServer: HTTPServer | null = null;
 let socketIo: SocketIOServer | null = null;
 let shuttingDown = false;
 let stopNotificationDispatcher: (() => void) | null = null;
+let stopBetaVoiceCleanup: (() => void) | null = null;
 const crashRecoveryService = new CrashRecoveryService();
 
 listen(app, 2567).then(async () => {
@@ -38,6 +42,7 @@ listen(app, 2567).then(async () => {
     // Iniciar tareas en segundo plano (CronJobs sin costo adicional)
     startIntegrityCron();
     startAntiCollusionCron();
+    stopBetaVoiceCleanup = startBetaVoiceCleanup();
     stopNotificationDispatcher = startNotificationDispatcher();
 
     // Start Socket.IO for chat and notifications
@@ -58,6 +63,7 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
     console.log(`[shutdown] Recibido ${signal}, iniciando apagado limpio...`);
     setDraining(true);
     crashRecoveryService.stop();
+    stopBetaVoiceCleanup?.();
 
     const forceExitTimer = setTimeout(() => {
         console.error("[shutdown] Timeout de 30s alcanzado, forzando exit(1)");

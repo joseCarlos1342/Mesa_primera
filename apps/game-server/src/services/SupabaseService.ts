@@ -18,14 +18,12 @@ if (!supabaseKey) {
     supabase = createClient(supabaseUrl, supabaseKey, {
       auth: { autoRefreshToken: false, persistSession: false }
     });
-    console.log(`[SupabaseService] Initialized with ${process.env.SUPABASE_SERVICE_ROLE_KEY ? 'service_role' : 'anon'} key → ${supabaseUrl}`);
   } catch (err) {
-    console.error('[SupabaseService] Failed to init Supabase client', err);
+    console.error('[SupabaseService] Failed to init Supabase client.');
   }
 }
 
-/** Cached table ID to avoid refetching on every saveReplay/createGameSession call */
-let cachedTableId: string | null = null;
+const catalogFields = 'id,name,is_active,game_type,table_category,max_players,min_entry_cents,min_pique_cents,disabled_chips';
 const FOUR_CARD_LEDGER_TIMEOUT_MS = 10_000;
 
 function matchesLedgerMovement(receipt: unknown, expectedDelta: number): boolean {
@@ -68,7 +66,7 @@ export type BandaDebtCollectionResult =
 
 export interface RecoveryFinancialExpectation {
   potCents: number;
-  players: { userId: string; chips: number; contributedCents: number }[];
+  players: { userId: string; chips: number; contributedCents: number; handBetCents: number }[];
 }
 
 export interface RecoveryFinancialEvidence {
@@ -162,6 +160,22 @@ export interface WalletSnapshot {
   cursor: number;
 }
 
+export interface BetaTransferRequest {
+  operationId: string;
+  senderId: string;
+  recipientId: string;
+  recipientAlias: string;
+  senderLease: string;
+  recipientLease: string;
+  roomId: string;
+  amountCents: number;
+  minEntry: number;
+}
+
+type BetaTransferResult =
+  | { success: true; idempotent: boolean; sender: WalletSnapshot; recipient: WalletSnapshot }
+  | { success: false; error: string; retryable: boolean };
+
 export interface WalletMovement {
   sequence: number;
   type: string;
@@ -176,30 +190,12 @@ export interface SupportMessageEvent {
   message: string;
   timestamp: string;
   from: 'admin' | 'player';
-  userId: string;
 }
 
 export interface SupportTicketEventState {
   status: 'pending' | 'attended' | 'finalized';
   closedByRole: 'admin' | 'player' | null;
   lastMessageFrom: 'admin' | 'player';
-}
-
-async function getOrCreateTableId(tableName: string): Promise<string> {
-  if (cachedTableId) return cachedTableId;
-  const { data: table } = await supabase.from('tables').select('id').limit(1).single();
-  if (table) {
-    cachedTableId = table.id;
-    return table.id;
-  }
-  const { data: newTable, error: tableErr } = await supabase
-    .from('tables')
-    .insert({ name: tableName, game_type: 'Mesa' })
-    .select()
-    .single();
-  if (tableErr || !newTable) throw new Error(`Could not create default table: ${tableErr?.message}`);
-  cachedTableId = newTable.id;
-  return newTable.id;
 }
 
 export interface TransferFromTableResult {
@@ -212,7 +208,62 @@ export interface TransferFromTableResult {
   senderBalanceAfter?: number;
 }
 
+function betaTarget() {
+  const target = process.env.MESA_BETA_TARGET ?? (process.env.NODE_ENV !== 'production' ? 'local' : undefined);
+  return target === 'local' || target === 'beta1-demo' ? target : null;
+}
+
 export class SupabaseService {
+  static async getBetaTable(tableName: string): Promise<unknown> {
+    if (!supabase) return null;
+    try {
+      const { data, error } = await supabase.from('tables').select(catalogFields)
+        .eq('name', tableName).eq('is_active', true)
+        .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+      return error ? null : data;
+    } catch {
+      return null;
+    }
+  }
+
+  static async getRecoveryTable(gameId: string): Promise<unknown> {
+    if (!supabase) return null;
+    try {
+      const { data, error } = await supabase.from('games').select(`tables(${catalogFields})`)
+        .eq('id', gameId).abortSignal(AbortSignal.timeout(5_000)).single();
+      return error ? null : data?.tables;
+    } catch {
+      return null;
+    }
+  }
+
+  static async isBetaCampaignActive(): Promise<boolean> {
+    if (!supabase) return false;
+    const target = betaTarget();
+    if (!target) return false;
+    try {
+      const { data, error } = await supabase.rpc('beta_campaign_active', { p_target: target })
+        .abortSignal(AbortSignal.timeout(5_000));
+      return !error && data === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Solo para asientos nuevos. Una sesión recuperada conserva su mano aun en pausa. */
+  static async canJoinBeta(userId: string): Promise<boolean> {
+    if (!userId || !await this.isBetaCampaignActive()) return false;
+    try {
+      const { data, error } = await supabase.from('ledger').select('id')
+        .eq('user_id', userId).eq('type', 'demo_welcome')
+        .eq('reference_id', 'beta1:welcome:' + userId)
+        .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+      return !error && typeof data?.id === 'string' && data.id.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Indica si el jugador tiene una recarga enviada que el admin aún no resolvió.
    * Devuelve null si no se pudo consultar: la sala no debe tratarlo como "no hay".
@@ -284,22 +335,77 @@ export class SupabaseService {
       && typeof row.type === 'string') as unknown as WalletMovement[];
   }
 
-  /** Registra o renueva los asientos de una sala (heartbeat). */
-  static async upsertTableSeats(roomId: string, userIds: string[]): Promise<boolean> {
-    if (!supabaseKey || userIds.length === 0) return false;
-    const now = new Date().toISOString();
-    const { error } = await supabase
-      .from('table_seats')
-      .upsert(userIds.map((userId) => ({ user_id: userId, room_id: roomId, last_seen_at: now })), { onConflict: 'user_id' });
-    return !error;
+  /** El cliente nunca aporta la identidad, la sala ni las reservas privadas de la mesa. */
+  static async transferBetaTable(input: BetaTransferRequest): Promise<BetaTransferResult> {
+    const target = betaTarget();
+    if (!supabase || !target) return { success: false, error: 'Envío no disponible', retryable: false };
+    const uncertain = { success: false, error: 'No pudimos confirmar el envío.', retryable: true } as const;
+    try {
+      const { data, error } = await supabase.rpc('transfer_beta_table', {
+        p_operation_id: input.operationId, p_target: target, p_room_id: input.roomId,
+        p_sender_id: input.senderId, p_recipient_id: input.recipientId,
+        p_recipient_alias: input.recipientAlias,
+        p_sender_lease: input.senderLease, p_recipient_lease: input.recipientLease,
+        p_amount_cents: input.amountCents, p_min_entry: input.minEntry,
+      }).abortSignal(AbortSignal.timeout(5_000));
+      if (error) {
+        const known = ['Envío ya utilizado', 'Saldo insuficiente', 'Envío no disponible', 'Solicitud inválida', 'Operación en conflicto'];
+        return known.includes(error.message) ? { success: false, error: error.message, retryable: false } : uncertain;
+      }
+      if (data?.success !== true || typeof data.idempotent !== 'boolean'
+        || data.operation_id !== input.operationId || data.amount_cents !== input.amountCents
+        || data.sender_id !== input.senderId || data.recipient_id !== input.recipientId
+        || !Number.isSafeInteger(data.sender_balance_after) || data.sender_balance_after < input.minEntry
+        || !Number.isSafeInteger(data.recipient_balance_after) || data.recipient_balance_after < input.amountCents
+        || !Number.isSafeInteger(data.sender_cursor) || data.sender_cursor <= 0
+        || !Number.isSafeInteger(data.recipient_cursor) || data.recipient_cursor <= 0
+        || data.sender_cursor === data.recipient_cursor) return uncertain;
+      return {
+        success: true, idempotent: data.idempotent,
+        sender: { balanceCents: data.sender_balance_after, cursor: data.sender_cursor },
+        recipient: { balanceCents: data.recipient_balance_after, cursor: data.recipient_cursor },
+      };
+    } catch {
+      return uncertain;
+    }
+  }
+
+  /** El saldo de entrada y el cursor se confirman en la misma transacción que la plaza. */
+  static async reserveBetaSeat(userId: string, roomId: string, minEntry: number, leaseId: string): Promise<WalletSnapshot | null> {
+    const target = betaTarget();
+    if (!supabase || !target || !Number.isSafeInteger(minEntry) || minEntry <= 0) return null;
+    try {
+      const { data, error } = await supabase.rpc('reserve_beta_seat', {
+        p_user_id: userId, p_room_id: roomId, p_target: target, p_min_entry: minEntry, p_lease_id: leaseId,
+      }).abortSignal(AbortSignal.timeout(5_000));
+      if (error || !data || data.user_id !== userId || data.room_id !== roomId || data.lease_id !== leaseId
+        || !Number.isSafeInteger(data.balance_cents) || data.balance_cents < minEntry
+        || !Number.isSafeInteger(data.cursor) || data.cursor <= 0) return null;
+      return { balanceCents: data.balance_cents, cursor: data.cursor };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Solo confirma reservas vigentes de esta sala. Nunca crea ni recupera una plaza perdida. */
+  static async renewTableSeats(roomId: string, userIds: string[]): Promise<boolean> {
+    if (!supabase || userIds.length === 0) return false;
+    try {
+      const { data, error } = await supabase.rpc('renew_beta_seats', { p_room_id: roomId, p_user_ids: userIds })
+        .abortSignal(AbortSignal.timeout(5_000));
+      return !error && data === true;
+    } catch {
+      return false;
+    }
   }
 
   /** Libera asientos de esta sala; no toca un asiento que ya pertenece a otra. */
-  static async releaseTableSeats(roomId: string, userIds?: string[]): Promise<boolean> {
+  static async releaseTableSeats(roomId: string, userIds?: string[], leaseId?: string): Promise<boolean> {
     if (!supabaseKey) return false;
     if (userIds && userIds.length === 0) return true;
     let query = supabase.from('table_seats').delete().eq('room_id', roomId);
     if (userIds) query = query.in('user_id', userIds);
+    if (leaseId) query = query.eq('beta_lease_id', leaseId);
     const { error } = await query;
     return !error;
   }
@@ -349,7 +455,7 @@ export class SupabaseService {
 
       return { userId, role: profile.role, ...SupabaseService.readVerifiedJwtClaims(accessToken, userId) };
     } catch (error) {
-      console.error('[SupabaseService] Error validating Socket.IO identity:', error);
+      console.error('[SupabaseService] Error validating Socket.IO identity.');
       return null;
     }
   }
@@ -362,7 +468,7 @@ export class SupabaseService {
       .from('support_tickets')
       .select('user_id')
       .eq('id', ticketId)
-      .single();
+      .abortSignal(AbortSignal.timeout(5_000)).single();
 
     return !error && data?.user_id === identity.userId;
   }
@@ -374,7 +480,7 @@ export class SupabaseService {
       .from('support_tickets')
       .select('status, closed_by_role, last_message_from')
       .eq('id', ticketId)
-      .single();
+      .abortSignal(AbortSignal.timeout(5_000)).single();
     if (error || !data) return null;
 
     return {
@@ -396,11 +502,12 @@ export class SupabaseService {
       .select('id, ticket_id, message, created_at, from_admin, user_id')
       .eq('id', messageId)
       .eq('ticket_id', ticketId)
-      .single();
+      .abortSignal(AbortSignal.timeout(5_000)).single();
     if (error || !data) return null;
 
     const expectedFromAdmin = identity.role === 'admin';
-    if (Boolean(data.from_admin) !== expectedFromAdmin) return null;
+    if (data.from_admin !== expectedFromAdmin || data.id !== messageId || data.ticket_id !== ticketId
+        || typeof data.message !== 'string' || typeof data.created_at !== 'string') return null;
     if (!expectedFromAdmin && data.user_id !== identity.userId) return null;
 
     return {
@@ -409,8 +516,15 @@ export class SupabaseService {
       message: data.message,
       timestamp: data.created_at,
       from: expectedFromAdmin ? 'admin' : 'player',
-      userId: identity.userId,
     };
+  }
+
+  static async ownsSupportAttachment(attachmentId: string, ticketId: string, userId: string): Promise<boolean> {
+    if (!supabase) return false;
+    const { data, error } = await supabase.from('support_attachments').select('id')
+      .eq('id', attachmentId).eq('ticket_id', ticketId).eq('uploaded_by', userId)
+      .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+    return !error && data?.id === attachmentId;
   }
 
   static async claimRecoverySuccessor(request: RecoverySuccessorInput): Promise<PreparedRecoverySuccessor | null> {
@@ -569,7 +683,7 @@ export class SupabaseService {
         recoveredRoomId: checkpoint.recovered_room_id ?? undefined,
       }));
     } catch (error) {
-      console.error("[SupabaseService] Error loading recovery checkpoints:", error);
+      console.error("[SupabaseService] Error loading recovery checkpoints.");
       throw error;
     }
   }
@@ -594,7 +708,7 @@ export class SupabaseService {
       if (data?.success !== true) throw new Error("mapping incierto: respuesta no reconocida");
       return { success: true };
     } catch (error) {
-      console.error("[SupabaseService] Mapping de recovery con resultado incierto:", (error as Error)?.message);
+      console.error("[SupabaseService] Mapping de recovery con resultado incierto.");
       throw error;
     }
   }
@@ -618,7 +732,7 @@ export class SupabaseService {
         fence: typeof data?.fence === "number" ? data.fence : undefined,
       };
     } catch (error) {
-      console.error("[SupabaseService] Claim de recovery con resultado incierto:", (error as Error)?.message);
+      console.error("[SupabaseService] Claim de recovery con resultado incierto.");
       throw error;
     }
   }
@@ -653,7 +767,7 @@ export class SupabaseService {
       if (data?.error) return { renewed: false, error: String(data.error) };
       return { renewed: data?.renewed === true };
     } catch (error) {
-      console.error("[SupabaseService] Error renewing recovered room mapping lease:", error);
+      console.error("[SupabaseService] Error renewing recovered room mapping lease.");
       return { renewed: false, error: String(error) };
     }
   }
@@ -676,7 +790,7 @@ export class SupabaseService {
         : undefined;
       return { success: true, recoveryDeadlineAt };
     } catch (error) {
-      console.error("[SupabaseService] Error creating recovery incident:", error);
+      console.error("[SupabaseService] Error creating recovery incident.");
       return { success: false, error: String(error) };
     }
   }
@@ -700,7 +814,7 @@ export class SupabaseService {
       if (data?.error) return { success: false, error: String(data.error) };
       return { success: true, status: data?.status };
     } catch (error) {
-      console.error("[SupabaseService] Error expiring recovery incident:", error);
+      console.error("[SupabaseService] Error expiring recovery incident.");
       return { success: false, error: String(error) };
     }
   }
@@ -724,7 +838,7 @@ export class SupabaseService {
       }
       return { success: true, refunds };
     } catch (error) {
-      console.error("[SupabaseService] Error deriving recovery refunds:", error);
+      console.error("[SupabaseService] Error deriving recovery refunds.");
       return { success: false, error: String(error) };
     }
   }
@@ -744,7 +858,7 @@ export class SupabaseService {
       if (data?.updated === true) result.updated = true;
       return result;
     } catch (error) {
-      console.error("[SupabaseService] Error marking recovery incident for manual review:", error);
+      console.error("[SupabaseService] Error marking recovery incident for manual review.");
       return { success: false, error: String(error) };
     }
   }
@@ -829,7 +943,7 @@ export class SupabaseService {
       if (data?.success !== true || data.saved !== true) return { success: false, error: "checkpoint_not_confirmed" };
       return { success: true };
     } catch (error) {
-      console.error("[SupabaseService] Error saving recovery checkpoint:", error);
+      console.error("[SupabaseService] Error saving recovery checkpoint.");
       return { success: false, error: String(error) };
     }
   }
@@ -882,10 +996,9 @@ export class SupabaseService {
         return { success: false, error: 'Acuse incompleto del premio' };
       }
 
-      console.log(`[SupabaseService] Pot awarded via RPC: winner=${userId}, payout=${payout}, rake=${rake}, balance_after=${data?.balance_after}`);
       return { success: true, balance_after: data?.balance_after };
     } catch (e) {
-      console.error(`[SupabaseService] ⚠️ CRITICAL: Failed to persist pot award — winner=${userId}, payout=${payout}, rake=${rake}, game=${gameId}:`, e);
+      console.error('[SupabaseService] CRITICAL: Failed to persist pot award.');
       return { success: false, error: String(e) };
     }
   }
@@ -928,7 +1041,7 @@ export class SupabaseService {
 
       if (error) throw error;
       if (data?.error) {
-        console.warn(`[SupabaseService] Bet rejected: ${data.error}`);
+        console.warn(`[SupabaseService] Bet rejected.`);
         if (durable && data.error === 'La referencia ya pertenece a otra operación') {
           return { success: false, error: data.error, requiresReview: true };
         }
@@ -940,7 +1053,7 @@ export class SupabaseService {
 
       return { success: true, balance_after: data?.balance_after };
     } catch (e) {
-      console.error('[SupabaseService] Error recording bet:', e);
+      console.error('[SupabaseService] Error recording bet.');
       if (durable) return { success: false, error: String(e), uncertain: true };
       return { success: false, error: String(e), isBalanceError: false };
     }
@@ -976,7 +1089,6 @@ export class SupabaseService {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
 
-      console.log(`[SupabaseService] Banda transferred atomically: winner=${winnerId}, total=${data?.total_banda}, payout=${data?.payout}, rake=${data?.rake}`);
       return {
         success: true,
         totalBanda: data?.total_banda,
@@ -984,7 +1096,7 @@ export class SupabaseService {
         rake: data?.rake
       };
     } catch (e) {
-      console.error('[SupabaseService] transfer_pique_banda failed; no non-atomic fallback will be attempted:', e);
+      console.error('[SupabaseService] transfer_pique_banda failed; no non-atomic fallback will be attempted.');
       return { success: false, error: String(e) };
     }
   }
@@ -1075,7 +1187,7 @@ export class SupabaseService {
       p_game_id: gameId,
       p_expected: {
         pot_cents: expected.potCents,
-        players: expected.players.map((p) => ({ user_id: p.userId, chips: p.chips, contributed_cents: p.contributedCents })),
+        players: expected.players.map((p) => ({ user_id: p.userId, chips: p.chips, contributed_cents: p.contributedCents, hand_bet_cents: p.handBetCents })),
       },
     });
     if (error) throw new Error(`verificación de recovery incierta: ${error.message}`);
@@ -1146,7 +1258,7 @@ export class SupabaseService {
           });
       }
     } catch (e) {
-      console.error('[SupabaseService] Error updating stats:', e);
+      console.error('[SupabaseService] Error updating stats.');
     }
   }
 
@@ -1196,14 +1308,10 @@ export class SupabaseService {
     }
 
     try {
-      const tableId = await getOrCreateTableId(tableName || 'Default Table');
-
-      // Upsert game record (necesario para INNER JOIN en admin replays)
-      const { error: gameErr } = await supabase.from('games').upsert(
-        { id: gameId, table_id: tableId, status: 'finished' }
-      );
+      // La apertura ya vinculó la mano a su mesa. El replay solo la cierra.
+      const { error: gameErr } = await supabase.from('games').update({ status: 'finished' }).eq('id', gameId);
       if (gameErr) {
-        console.error(`[SupabaseService] games upsert failed (non-fatal):`, gameErr.message);
+        console.error(`[SupabaseService] games update failed (non-fatal).`);
       }
 
       // Insertar la grabación
@@ -1229,28 +1337,26 @@ export class SupabaseService {
           .from('game_replay_frames')
           .upsert({ game_id: gameId, version: REPLAY_VERSION, frames });
         if (framesErr) {
-          console.error(`[SupabaseService] replay frames save failed (non-fatal, fs=${fileSaved}):`, framesErr.message);
+          console.error(`[SupabaseService] replay frames save failed (non-fatal, fs=${fileSaved}).`);
         }
       }
 
-      console.log(`[SupabaseService] Replay saved: game=${gameId}, room=${roomId || 'unknown'}, fs=${fileSaved}`);
     } catch (e: any) {
-      console.error(`[SupabaseService] Supabase replay save failed (filesystem ${fileSaved ? 'has backup' : 'ALSO FAILED'}):`, e?.message || e);
+      console.error(`[SupabaseService] Supabase replay save failed (filesystem ${fileSaved ? 'has backup' : 'ALSO FAILED'}).`);
     }
   }
 
   /**
    * Initializes a game session with 'in_progress' status in the database.
    */
-  static async createGameSession(gameId: string, tableName: string): Promise<boolean> {
-    if (!supabaseKey) return true;
+  static async createGameSession(gameId: string, tableId: string | undefined): Promise<boolean> {
+    if (!supabase || !tableId) return false;
     try {
-      const tableId = await getOrCreateTableId(tableName);
       const { error: gameErr } = await supabase.from('games').upsert({ id: gameId, table_id: tableId, status: 'in_progress' });
       if (gameErr) throw gameErr;
       return true;
     } catch (e) {
-      console.error('[SupabaseService] Error creating game session:', e);
+      console.error('[SupabaseService] Error creating game session.');
       return false;
     }
   }
@@ -1300,7 +1406,7 @@ export class SupabaseService {
       }
       console.error('[SupabaseService] Cancelación de mano sin confirmación reconocible');
     } catch (e) {
-      console.error('[SupabaseService] Error cancelando la mano:', e);
+      console.error('[SupabaseService] Error cancelando la mano.');
     }
     return { status: 'uncertain' };
   }
@@ -1335,17 +1441,16 @@ export class SupabaseService {
 
       if (error) throw error;
       if (data?.error) {
-        console.warn(`[SupabaseService] Refund failed: ${data.error}`);
+        console.warn(`[SupabaseService] Refund failed.`);
         return { success: false, error: data.error };
       }
       if (meta?.requireReceipt && !matchesLedgerMovement(data, amount)) {
         return { success: false, error: 'Acuse incompleto de la devolución' };
       }
 
-      console.log(`[SupabaseService] Refund issued: user=${userId}, amount=${amount}, balance_after=${data?.balance_after}`);
       return { success: true, balance_after: data?.balance_after };
     } catch (e) {
-      console.error('[SupabaseService] Error refunding player:', e);
+      console.error('[SupabaseService] Error refunding player.');
       return { success: false, error: String(e) };
     }
   }
@@ -1372,7 +1477,7 @@ export class SupabaseService {
         p_amount_cents: input.amountCents,
       });
       if (error) {
-        console.error('[SupabaseService] transfer_from_table falló:', error.message);
+        console.error('[SupabaseService] transfer_from_table falló.');
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
       if (typeof data?.error === 'string') return { success: false, error: data.error, retryable: false };
@@ -1386,7 +1491,7 @@ export class SupabaseService {
         senderBalanceAfter: typeof data.sender_balance_after === 'number' ? data.sender_balance_after : undefined,
       };
     } catch (e) {
-      console.error('[SupabaseService] transfer_from_table falló:', (e as Error)?.message);
+      console.error('[SupabaseService] transfer_from_table falló.');
       return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
     }
   }
@@ -1427,7 +1532,7 @@ export class SupabaseService {
         avatar_url: data.avatar_url ?? null,
       };
     } catch (e) {
-      console.error('[SupabaseService] Error looking up user by phone:', e);
+      console.error('[SupabaseService] Error looking up user by phone.');
       return { success: false, error: String(e) };
     }
   }
@@ -1452,7 +1557,7 @@ export class SupabaseService {
 
       return { valid: true, adminId: payload.adminId };
     } catch (e) {
-      console.error('[SupabaseService] Error validating supervision token:', e);
+      console.error('[SupabaseService] Error validating supervision token.');
       return { valid: false };
     }
   }
@@ -1490,7 +1595,7 @@ export class SupabaseService {
       }
       return { blocked: false };
     } catch (e) {
-      console.error('[SupabaseService] Error checking table access (fail-closed):', e);
+      console.error('[SupabaseService] Error checking table access (fail-closed).');
       return unavailable;
     }
   }

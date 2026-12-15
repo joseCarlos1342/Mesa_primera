@@ -4,7 +4,7 @@ import { EventEmitter } from 'events';
 vi.mock('../../../services/SupabaseService', () => ({
   SupabaseService: {
     getExternalWalletMovements: vi.fn(),
-    upsertTableSeats: vi.fn().mockResolvedValue(true),
+    renewTableSeats: vi.fn().mockResolvedValue(true),
     releaseTableSeats: vi.fn().mockResolvedValue(true),
   },
 }));
@@ -31,7 +31,7 @@ import {
 import {
   TABLE_SEAT_HEARTBEAT_MS,
   heartbeatTableSeats,
-  registerTableSeat,
+  trackBetaSeat, verifyBetaSeats,
   releaseAllTableSeats,
   releaseTableSeat,
   startTableSeatHeartbeat,
@@ -249,13 +249,12 @@ describe('TableSeats', () => {
       s2: { nickname: 'Anon', supabaseUserId: '', chips: 0 },
     });
 
-    await registerTableSeat(room, USER_A);
-    await registerTableSeat(room, '');
-    expect(SupabaseService.upsertTableSeats).toHaveBeenCalledTimes(1);
-    expect(SupabaseService.upsertTableSeats).toHaveBeenCalledWith('sala-1', [USER_A]);
+    trackBetaSeat(room, USER_A, 'lease');
+    expect(await verifyBetaSeats(room)).toBe(true);
+    expect(SupabaseService.renewTableSeats).toHaveBeenCalledExactlyOnceWith('sala-1', [USER_A]);
 
     await heartbeatTableSeats(room);
-    expect(SupabaseService.upsertTableSeats).toHaveBeenLastCalledWith('sala-1', [USER_A]);
+    expect(SupabaseService.renewTableSeats).toHaveBeenLastCalledWith('sala-1', [USER_A]);
 
     // Sigue sentado con otra sesión: no se libera.
     await releaseTableSeat(room, USER_A);
@@ -264,10 +263,10 @@ describe('TableSeats', () => {
     room.state.players.delete('s1');
     await releaseTableSeat(room, USER_A);
     await releaseTableSeat(room, '');
-    expect(SupabaseService.releaseTableSeats).toHaveBeenCalledWith('sala-1', [USER_A]);
+    expect(SupabaseService.releaseTableSeats).toHaveBeenCalledWith('sala-1', [USER_A], 'lease');
 
     await heartbeatTableSeats(room);
-    expect(SupabaseService.upsertTableSeats).toHaveBeenCalledTimes(2);
+    expect(SupabaseService.renewTableSeats).toHaveBeenCalledTimes(2);
 
     await releaseAllTableSeats(room);
     expect(SupabaseService.releaseTableSeats).toHaveBeenLastCalledWith('sala-1');
@@ -279,11 +278,11 @@ describe('TableSeats', () => {
     expect(room.clock.setInterval).toHaveBeenCalledWith(expect.any(Function), TABLE_SEAT_HEARTBEAT_MS);
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.mocked(SupabaseService.upsertTableSeats).mockRejectedValueOnce(new Error('db caída'));
+    vi.mocked(SupabaseService.renewTableSeats).mockRejectedValueOnce(new Error('db caída'));
     const tick = room.clock.setInterval.mock.calls[0][0] as () => void;
     tick();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(warn).toHaveBeenCalledWith('[TableSeats] heartbeat falló:', 'db caída');
+    expect(warn).toHaveBeenCalledWith('[TableSeats] heartbeat falló.');
     warn.mockRestore();
   });
 });

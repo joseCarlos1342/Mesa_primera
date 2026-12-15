@@ -3,14 +3,20 @@ import { Room, type Client } from 'colyseus';
 import type { MesaRoom } from '../MesaRoom';
 import { cancelPendingPlayerReconnection, handleConnectionJoin, handleConnectionLeave } from '../core/ConnectionManager';
 import { Player } from '../../schemas/GameState';
-import { syncPlayerWallet } from '../core/WalletSync';
+import { releaseTableSeat, verifyBetaSeats } from '../core/TableSeats';
+import { setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
 import { handleAdminKick, handleSanctionKick } from '../commands/AdminCommand';
 import { SupabaseService } from '../../services/SupabaseService';
 import { checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
 
-vi.mock('../../services/SupabaseService', () => ({ SupabaseService: { checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }), upsertTableSeats: vi.fn(), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn() } }));
+vi.mock('../../services/SupabaseService', () => ({ SupabaseService: {
+  canJoinBeta: vi.fn().mockResolvedValue(true), isBetaCampaignActive: vi.fn().mockResolvedValue(true),
+  checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
+  reserveBetaSeat: vi.fn(), getWalletSnapshot: vi.fn(), releaseTableSeats: vi.fn(),
+  renewTableSeats: vi.fn().mockResolvedValue(true), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn(),
+} }));
 vi.mock('../core/WalletSync', { spy: true });
 vi.mock('../../services/redis', () => ({ redis: { get: vi.fn(), call: vi.fn() } }));
 vi.mock('../../services/LiveKitModerationService', () => ({ LiveKitModerationService: { muteParticipant: vi.fn(), unmuteParticipant: vi.fn(), removeParticipant: vi.fn() } }));
@@ -61,6 +67,84 @@ describe('ConnectionManager reconexión', () => {
     }
     return { data, room, client, rejoin, timeouts };
   }
+
+  it.each(['confirmada', 'denegada', 'bloqueada'])('reserva de asiento %s con lectura atómica', async outcome => {
+    const { room, client } = waitingTable();
+    room.state.players.clear();
+    const reserve = vi.mocked(SupabaseService.reserveBetaSeat).mockClear();
+    const release = vi.mocked(SupabaseService.releaseTableSeats).mockClear();
+    reserve.mockImplementationOnce(async () => {
+      expect(room.state.players.size).toBe(0);
+      if (outcome === 'bloqueada') room.financialReviewLocked = true;
+      return outcome === 'denegada' ? null : { balanceCents: 3_200_000_000, cursor: 2 };
+    });
+    vi.stubEnv('VITEST', undefined);
+    vi.stubEnv('NODE_ENV', 'development');
+    try {
+      const joining = handleConnectionJoin(room, client('new'), { userId: 'user', chips: 9 });
+      if (outcome === 'confirmada') {
+        await joining;
+        expect(room.state.players.get('new')?.chips).toBe(3_200_000_000);
+        vi.mocked(SupabaseService.renewTableSeats).mockResolvedValueOnce(false);
+        await expect(verifyBetaSeats(room)).resolves.toBe(false);
+        room.state.players.delete('new');
+        await releaseTableSeat(room, 'user');
+      } else {
+        await expect(joining).rejects.toThrow(/Beta 1|revisión financiera/);
+        expect(room.state.players.size).toBe(0);
+      }
+      expect(SupabaseService.getWalletSnapshot).not.toHaveBeenCalled();
+      expect(reserve).toHaveBeenCalledExactlyOnceWith('user', 'room-1', 5_000_000, expect.any(String));
+      if (outcome !== 'denegada') {
+        expect(release).toHaveBeenCalledWith('room-1', ['user'], reserve.mock.calls[0][3]);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('no pisa una transferencia confirmada durante la lectura del reingreso', async () => {
+    const { room, client } = waitingTable();
+    const p = room.state.players.get('p2')!;
+    p.connected = false;
+    vi.stubEnv('VITEST', undefined);
+    vi.stubEnv('NODE_ENV', 'development');
+    try {
+      vi.mocked(SupabaseService.getWalletSnapshot).mockImplementationOnce(async () => {
+        p.chips = 7_000_000;
+        setWalletCursor(room, p.supabaseUserId, 12);
+        return { balanceCents: 8_000_000, cursor: 11 };
+      });
+      await handleConnectionJoin(room, client('nueva'), { userId: p.supabaseUserId });
+      expect(room.state.players.get('nueva')?.chips).toBe(7_000_000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('deniega asientos nuevos en pausa aunque coincida el dispositivo y permite recuperar el propio', async () => {
+    const { room, client, rejoin } = waitingTable();
+    const gate = vi.mocked(SupabaseService.canJoinBeta).mockClear().mockResolvedValueOnce(false);
+    room.state.players.get('p2')!.deviceId = 'same';
+    await expect(handleConnectionJoin(room, client('new'), {
+      userId: 'other', deviceId: 'same', chips: 5000,
+    })).rejects.toThrow('Beta 1');
+    await rejoin('p2');
+    expect(gate).toHaveBeenCalledExactlyOnceWith('other');
+    expect(room.state.players.size).toBe(3);
+    expect(room.state.players.has('new')).toBe(false);
+  });
+
+  it('no abre otra plaza si vence el asiento durante la comprobación de acceso', async () => {
+    const { room, client } = waitingTable();
+    vi.mocked(SupabaseService.checkTableAccess).mockImplementationOnce(async () => {
+      room.state.players.delete('p2');
+      return { blocked: false };
+    });
+    await expect(handleConnectionJoin(room, client('next'), { userId: 'user-p2', chips: 6_000_000 }))
+      .rejects.toThrow('El asiento ya no está disponible');
+    expect(room.state.players.has('next')).toBe(false);
+  });
 
   it('conserva el saldo en espera y el plazo original incluso tras dos cambios de sesión', async () => {
     const { room, data, rejoin, timeouts } = waitingTable();
@@ -272,11 +356,13 @@ describe('ConnectionManager reconexión', () => {
   it('conserva las últimas cartas conocidas al remapear la sesión autenticada', async () => {
     const { data, room } = setup();
     const ghost = Object.assign(new Player(), { id: 'p1', nickname: 'Ana', connected: false, supabaseUserId: 'user-1' });
+    ghost.handBetCents = 9_700_000;
     data.state.players.set('p1', ghost);
     const cards = new Map([['p1', '1-O,2-O'], ['p2', '3-C']]);
     Object.assign(data, { snapshotBuilder: { lastKnownCards: cards }, unlockRecoveryWhenRosterReturns: vi.fn() });
     const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
     await handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 10_000_000 });
+    expect(room.state.players.get('p3')?.handBetCents).toBe(9_700_000);
     expect(cards.get('p3')).toBe('1-O,2-O');
     expect(cards.has('p1')).toBe(false);
     expect(cards.get('p2')).toBe('3-C');
@@ -623,13 +709,13 @@ describe('ConnectionManager reconexión', () => {
     Object.assign(data, { seatOrder });
     data.mutedPlayerIds.add('user-1');
     let resume!: (value: string) => void;
-    vi.mocked(redis.get).mockReturnValueOnce(new Promise((resolve) => { resume = resolve; }) as ReturnType<typeof redis.get>);
+    vi.mocked(redis.get).mockClear().mockReturnValueOnce(new Promise((resolve) => { resume = resolve; }) as ReturnType<typeof redis.get>);
     const oldRedisUrl = process.env.REDIS_URL;
     process.env.REDIS_URL = 'redis://test';
     try {
       const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
       const joining = handleConnectionJoin(room, joined, { userId: 'user-1', nickname: 'Ana', chips: 6_000_000 });
-      await vi.waitFor(() => expect(resume).toBeDefined());
+      await vi.waitFor(() => expect(redis.get).toHaveBeenCalledWith('voice-muted:room-1:user-1'));
       data.state.players.delete('p3');
       const replacement = { id: 'p3', nickname: 'Otra', connected: true, cards: '', supabaseUserId: 'user-2' };
       const replacementClient = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;

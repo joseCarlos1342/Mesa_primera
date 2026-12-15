@@ -1,75 +1,74 @@
 import { defineServer, defineRoom, LobbyRoom, matchMaker } from "colyseus";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import cors from "cors";
+import { Server, type IncomingMessage, type ServerResponse } from "node:http";
 import express from "express";
-import { MesaRoom } from "./rooms/MesaRoom";
+import { BetaMesaRoom } from "./rooms/BetaMesaRoom";
 import { ReplayFileService } from "./services/ReplayFileService";
 import { emitBroadcastToClients } from "./services/socket";
-import { isDraining } from "./runtime-state";
+import { allowedOrigin, requestBudget } from "./services/engine-access";
 import { isInternalRequest } from "./services/internal-api";
-import { getRecoveryHealth, recoveryMetrics } from "./services/RecoveryObservability";
+import { liveness, readiness } from "./services/engine-health";
 import { createLiveKitAuthorizationHandler } from "./services/LiveKitAuthorizationService";
+
+// Colyseus instala su propio prependListener('request') antes de Express y
+// responde OPTIONS directamente. Rechazar aquí impide que llegue a cualquiera
+// de los dos enrutadores, incluso para POST simples sin preflight.
+class EngineHttpServer extends Server {
+  private readonly operations = requestBudget(60);
+  private readonly matchmaking = requestBudget(120);
+
+  override emit(event: string, ...args: unknown[]): boolean {
+    if (event === 'request') {
+      const [req, res] = args as [IncomingMessage, ServerResponse];
+      const budget = req.url?.startsWith('/matchmake/') ? this.matchmaking : this.operations;
+      if (!allowedOrigin(req.headers.origin)) {
+        res.writeHead(403).end();
+        return true;
+      }
+      if (!budget(req)) {
+        res.writeHead(429, { 'Retry-After': '60' }).end();
+        return true;
+      }
+    }
+    return super.emit(event, ...args);
+  }
+}
+
+// Colyseus agrega estas cabeceras globalmente, también a las rutas de Express.
+Reflect.deleteProperty(matchMaker.controller.DEFAULT_CORS_HEADERS, 'Access-Control-Allow-Origin');
+matchMaker.controller.getCorsHeaders = (headers) => {
+    const origin = headers.get('origin');
+    const result: Record<string, string> = { Vary: 'Origin' };
+    if (origin && allowedOrigin(origin)) result['Access-Control-Allow-Origin'] = origin;
+    return result;
+};
+
+const allowUpgrade = requestBudget(60);
 
 export default defineServer({
     transport: new WebSocketTransport({
+        server: new EngineHttpServer(),
+        verifyClient: ({ req }: { req: IncomingMessage }, accept: (ok: boolean, code?: number) => void) => {
+            if (!allowedOrigin(req.headers.origin)) return accept(false, 403);
+            if (!allowUpgrade(req)) return accept(false, 429);
+            accept(true);
+        },
         pingInterval: 5000,
         pingMaxRetries: 3,
     }),
 
     rooms: {
         "lobby": defineRoom(LobbyRoom),
-        "mesa": defineRoom(MesaRoom).enableRealtimeListing(),
+        "mesa": defineRoom(BetaMesaRoom).enableRealtimeListing(),
     },
 
     express: (app) => {
         // Iniciar job de limpieza de replays antiguos (>7 días)
         ReplayFileService.startCleanupJob();
 
-        app.use(cors({
-            origin: (origin, callback) => callback(null, true),
-            credentials: true
-        }));
-        app.use(express.json());
-
-        app.get("/health", async (req, res) => {
-            const draining = isDraining();
-            let activeRooms = 0;
-            let activePlayers = 0;
-            let activeGames = 0;
-            let roomCountersReliable = true;
-            try {
-                const rooms = await matchMaker.query({ name: "mesa" });
-                activeRooms = rooms.length;
-                for (const r of rooms) {
-                    const meta: any = r.metadata || {};
-                    const ap = typeof meta.activePlayers === "number"
-                        ? meta.activePlayers
-                        : (typeof r.clients === "number" ? r.clients : 0);
-                    activePlayers += ap;
-                    if (ap > 0) activeGames += 1;
-                }
-            } catch (err) {
-                // Si matchMaker no está listo aún, devolvemos contadores en cero
-                // pero no fallamos el endpoint para no romper healthchecks.
-                console.warn("[/health] matchMaker.query failed:", (err as Error).message);
-                roomCountersReliable = false;
-            }
-
-            res.status(draining ? 503 : 200).json({
-                status: draining ? "draining" : "ok",
-                version: "0.18.9",
-                timestamp: new Date().toISOString(),
-                draining,
-                activeRooms,
-                activePlayers,
-                activeGames,
-                roomCountersReliable,
-                recovery: {
-                    ...getRecoveryHealth(),
-                    metrics: recoveryMetrics.snapshot(),
-                },
-            });
-        });
+        app.use(express.json({ limit: '32kb' }));
+        app.get("/live", liveness);
+        app.get(["/health", "/ready"], readiness);
 
         // ── Replay API: el archivo crudo solo es accesible entre servicios ──
 

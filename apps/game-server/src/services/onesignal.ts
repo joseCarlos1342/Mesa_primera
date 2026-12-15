@@ -1,6 +1,7 @@
+import { betaWebOrigin, validPushId } from './beta-integrations';
+
 type OneSignalNotification = {
   id?: string;
-  errors?: unknown;
 };
 
 type PushPayload = {
@@ -20,15 +21,15 @@ export class OneSignalDeliveryError extends Error {
 }
 
 const ONE_SIGNAL_API_URL = 'https://api.onesignal.com/notifications';
-const PUBLIC_APP_URL = 'https://primerariveradalos4ases.com';
 
 function internalPath(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return undefined;
+  if (value.includes('\\') || /[\x00-\x1f\x7f]/.test(value)) return undefined;
   return value;
 }
 
 function getOneSignalConfig() {
-  const appId = (process.env.ONESIGNAL_APP_ID || process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID)?.trim();
+  const appId = process.env.ONESIGNAL_APP_ID;
   const apiKey = process.env.ONESIGNAL_REST_API_KEY?.trim();
 
   if (process.env.ONESIGNAL_APP_ID && process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
@@ -40,7 +41,11 @@ function getOneSignalConfig() {
     throw new OneSignalDeliveryError('OneSignal is not configured: ONESIGNAL_APP_ID and ONESIGNAL_REST_API_KEY are required', false);
   }
 
-  return { appId, apiKey };
+  const origin = betaWebOrigin();
+  if (process.env.MESA_BETA_TARGET !== 'beta1-demo' || !origin || !validPushId(appId)) {
+    throw new OneSignalDeliveryError('Destino de notificaciones incompatible con Beta 1', false);
+  }
+  return { appId, apiKey, origin };
 }
 
 export function isOneSignalConfigured(): boolean {
@@ -53,9 +58,9 @@ export function isOneSignalConfigured(): boolean {
 }
 
 export async function sendOneSignalPush(userId: string, payload: PushPayload, idempotencyKey?: string): Promise<string> {
-  const { appId, apiKey } = getOneSignalConfig();
+  const { appId, apiKey, origin } = getOneSignalConfig();
   const safePath = internalPath(payload.data?.url);
-  const safeUrl = safePath ? `${PUBLIC_APP_URL}${safePath}` : undefined;
+  const safeUrl = safePath ? `${origin}${safePath}` : undefined;
   const safeData = payload.data
     ? Object.fromEntries(Object.entries(payload.data).filter(([key, value]) => key !== 'url' || safePath === value))
     : undefined;
@@ -63,6 +68,7 @@ export async function sendOneSignalPush(userId: string, payload: PushPayload, id
   try {
     response = await fetch(ONE_SIGNAL_API_URL, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         Authorization: `Key ${apiKey}`,
         'Content-Type': 'application/json',
@@ -79,18 +85,14 @@ export async function sendOneSignalPush(userId: string, payload: PushPayload, id
         idempotency_key: idempotencyKey,
       }),
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Network error';
-    throw new OneSignalDeliveryError(`OneSignal request failed: ${message}`, true);
+  } catch {
+    throw new OneSignalDeliveryError('OneSignal request failed', true);
   }
 
   const responseBody = (await response.json().catch(() => ({}))) as OneSignalNotification;
   if (!response.ok) {
-    const detail = typeof responseBody.errors === 'string'
-      ? responseBody.errors
-      : responseBody.errors ? JSON.stringify(responseBody.errors) : `HTTP ${response.status}`;
     throw new OneSignalDeliveryError(
-      `OneSignal rejected notification: ${detail}`,
+      `OneSignal rejected notification: HTTP ${response.status}`,
       response.status === 429 || response.status >= 500,
     );
   }

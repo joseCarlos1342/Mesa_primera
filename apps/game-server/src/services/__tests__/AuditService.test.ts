@@ -13,6 +13,7 @@ describe('AuditService', () => {
   });
 
   it('skips audit writes when service role key is not configured', async () => {
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', undefined);
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const createClient = vi.fn();
     vi.doMock('@supabase/supabase-js', () => ({ createClient }));

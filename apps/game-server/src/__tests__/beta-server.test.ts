@@ -1,0 +1,248 @@
+import { EventEmitter, once } from 'node:events';
+import { request } from 'node:http';
+import { initializeSocketIOServer } from '../services/socket';
+import type { AddressInfo } from 'node:net';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { matchMaker, type Client } from 'colyseus';
+import app from '../app.config';
+import type { MesaRoom } from '../rooms/MesaRoom';
+import { recoveryPermit } from '../services/RecoveryPolicy';
+import { SupabaseService } from '../services/SupabaseService';
+import { setDraining, setEngineReady } from '../runtime-state';
+import { markRecoveryDegraded, resetRecoveryHealth } from '../services/RecoveryObservability';
+
+vi.mock('../services/SupabaseService', () => ({
+  SupabaseService: {
+    validateRecoveryIdentity: vi.fn(async () => true),
+    checkTableAccess: vi.fn(async () => ({ blocked: false })),
+    canJoinBeta: vi.fn(async () => true),
+    getBetaTable: vi.fn(async (name: string) => catalogRow(name)),
+    getRecoveryTable: vi.fn(async () => catalogRow('Mesa 1')),
+    releaseTableSeats: vi.fn(async () => true),
+  },
+}));
+vi.mock('../services/redis', () => ({
+  redis: {},
+  createRedisSubscriber: () => Object.assign(new EventEmitter(), {
+    subscribe: vi.fn(async () => {}), unsubscribe: vi.fn(async () => {}), disconnect: vi.fn(),
+  }),
+}));
+vi.mock('../services/ReplayFileService', () => ({
+  ReplayFileService: { startCleanupJob: vi.fn(), list: vi.fn(() => []) },
+}));
+
+const version = 'af'.repeat(20);
+const origin = 'https://beta.example.org';
+const options = { tableName: 'Mesa 1', userId: 'jugador', accessToken: 'prueba' };
+function catalogRow(name: string) {
+  return {
+    id: '00000000-0000-4000-8000-00000000000' + name.slice(-1),
+    name, is_active: true, game_type: 'primera_28', table_category: 'custom',
+    max_players: 4, min_entry_cents: 6_000_000, min_pique_cents: 1_000_000, disabled_chips: [200_000],
+  };
+}
+let base: string;
+beforeAll(async () => {
+  await app.listen(0, '127.0.0.1');
+  base = 'http://127.0.0.1:' + (app.transport.server!.address() as AddressInfo).port;
+});
+beforeEach(() => {
+  setEngineReady(true);
+  vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
+  vi.stubEnv('APP_URL', origin);
+  vi.stubEnv('MESA_BETA_WEB_ORIGIN', origin);
+  vi.stubEnv('MESA_ENGINE_VERSION', version);
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.unstubAllEnvs();
+  resetRecoveryHealth();
+  setDraining(false);
+  for (const room of await matchMaker.query({ name: 'mesa' })) await matchMaker.getLocalRoomById(room.roomId)?.disconnect();
+});
+afterAll(() => app.gracefullyShutdown(false));
+
+describe('admisión por la sala registrada en el motor', () => {
+  it('toma la capacidad y los montos exclusivamente del catálogo activo', async () => {
+    const created = await matchMaker.createRoom('mesa', {
+      ...options, maxPlayers: 7, minEntry: 1, minPique: 1, disabledChips: [], isCustom: false,
+    });
+    const room = matchMaker.getLocalRoomById(created.roomId) as MesaRoom;
+    expect(room.maxClients).toBe(4);
+    expect(room.state.maxPlayers).toBe(4);
+    expect(room.state.minPique).toBe(1_000_000);
+    expect(room.metadata).toMatchObject({
+      tableName: 'Mesa 1', maxPlayers: 4, minEntry: 6_000_000, minPique: 1_000_000, disabledChips: [200_000], isCustom: true,
+    });
+  });
+
+  it('rechaza espectadores, suplantación, campaña inactiva y recuperación recibida por la red', async () => {
+    for (const patch of [{ spectator: true }, { userId: '' }, { tableName: '  ' }, { recoveryContext: {} }, { recovery: {} }]) {
+      await expect(matchMaker.createRoom('mesa', { ...options, ...patch })).rejects.toThrow();
+    }
+    vi.mocked(SupabaseService.validateRecoveryIdentity).mockResolvedValueOnce(false);
+    await expect(matchMaker.createRoom('mesa', options)).rejects.toThrow();
+    vi.mocked(SupabaseService.canJoinBeta).mockResolvedValueOnce(false);
+    await expect(matchMaker.createRoom('mesa', options)).rejects.toThrow();
+    expect(SupabaseService.getBetaTable).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null, { is_active: false }, { name: 'Mesa 3' }, { game_type: 'otro' }, { table_category: 'otra' },
+    { max_players: 2 }, { max_players: 8 }, { max_players: 3.5 }, { min_entry_cents: '2000000' },
+    { min_pique_cents: 0 }, { min_entry_cents: 500_000 }, { min_entry_cents: 6_000_001 },
+    { min_pique_cents: 10_100_000, min_entry_cents: 11_000_000 }, { disabled_chips: [0] },
+    { disabled_chips: [100_000, 100_000] }, { disabled_chips: [100_000, 200_000, 500_000, 1e6, 2e6, 5e6] },
+    { table_category: 'common' },
+  ])('rechaza configuración ausente o inválida %#', async patch => {
+    vi.mocked(SupabaseService.getBetaTable).mockResolvedValueOnce(patch && { ...catalogRow('Mesa 1'), ...patch });
+    await expect(matchMaker.createRoom('mesa', options)).rejects.toThrow(/mesa/i);
+    expect(await matchMaker.query({ name: 'mesa' })).toHaveLength(0);
+  });
+
+  it('da prioridad a recuperaciones internas durante el arranque y libera el cupo de las fallidas', async () => {
+    setEngineReady(false);
+    await expect(matchMaker.createRoom('mesa', options)).rejects.toThrow(/mesa/i);
+    const recovery = { currentGameId: 'partida' };
+    await expect(matchMaker.createRoom('mesa', { ...options, recovery, recoveryPermit: 'falso' })).rejects.toThrow();
+    expect(SupabaseService.getRecoveryTable).not.toHaveBeenCalled();
+    await expect(matchMaker.createRoom('mesa', { recovery, recoveryPermit })).rejects.toThrow(/snapshot/i);
+    expect(SupabaseService.getRecoveryTable).toHaveBeenCalledWith('partida');
+    setEngineReady(true);
+    await expect(matchMaker.createRoom('mesa', options)).resolves.toMatchObject({ name: 'mesa' });
+  });
+
+  it('reserva cinco plazas concurrentes, evita duplicados y libera al cerrar', async () => {
+    const create = (n: number) => matchMaker.createRoom('mesa', { ...options, tableName: 'Mesa ' + n });
+    const [first, duplicate] = await Promise.allSettled([create(1), create(1)]);
+    expect(first.status).toBe('fulfilled');
+    expect(duplicate.status).toBe('rejected');
+    const results = await Promise.allSettled([2, 3, 4, 5, 6].map(create));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(4);
+    await expect(create(7)).rejects.toThrow(/capacidad completa/i);
+    if (first.status === 'fulfilled') await matchMaker.getLocalRoomById(first.value.roomId)?.disconnect();
+    await expect(create(7)).resolves.toMatchObject({ name: 'mesa' });
+  });
+});
+
+describe('frontera HTTP y Colyseus', () => {
+  it.each(['/health', '/matchmake/create/mesa', '/api/replays'])('rechaza origen ajeno antes de procesar %s', async path => {
+    for (const method of ['OPTIONS', path.startsWith('/matchmake') ? 'POST' : 'GET']) {
+      const response = await fetch(base + path, { method, headers: { origin: origin + '.externo.test' } });
+      expect(response.status).toBe(403);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+    }
+  });
+  it('autoriza exclusivamente el origen confirmado y permite llamadas internas autenticadas sin Origin', async () => {
+    const preflight = await fetch(base + '/matchmake/create/mesa', { method: 'OPTIONS', headers: { origin } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe(origin);
+    vi.stubEnv('APP_URL', 'https://otro.example.org');
+    expect((await fetch(base + '/health', { headers: { origin } })).status).toBe(403);
+    vi.stubEnv('INTERNAL_API_SECRET', 'prueba-local');
+    expect((await fetch(base + '/api/replays')).status).toBe(403);
+    const internal = await fetch(base + '/api/replays', { headers: { 'x-internal-secret': 'prueba-local' } });
+    expect(internal.status).toBe(200);
+    expect(internal.headers.has('access-control-allow-origin')).toBe(false);
+  });
+  it('publica la versión del despliegue y distingue proceso vivo de preparación para tráfico', async () => {
+    for (const path of ['/health', '/ready']) {
+      const response = await fetch(base + path);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ status: 'ok', version: version, roomCountersReliable: true });
+    }
+    setEngineReady(false);
+    expect((await fetch(base + '/ready')).status).toBe(503);
+    setEngineReady(true);
+    setDraining(true);
+    expect((await fetch(base + '/live')).status).toBe(200);
+    expect((await fetch(base + '/ready')).status).toBe(503);
+    setDraining(false);
+    markRecoveryDegraded('checkpoint_load_failed');
+    expect((await fetch(base + '/health')).status).toBe(503);
+    resetRecoveryHealth();
+    vi.stubEnv('MESA_ENGINE_VERSION', undefined);
+    expect((await fetch(base + '/ready')).status).toBe(503);
+  });
+  it('mantiene una sala con asientos en gracia en el bloqueo de despliegue', async () => {
+    vi.spyOn(matchMaker.driver, 'query').mockResolvedValueOnce([{
+      clients: 0, metadata: { activePlayers: 0, totalReservedSeats: 2 },
+    }] as never);
+    const response = await fetch(base + '/health');
+    expect(await response.json()).toMatchObject({ activeGames: 1, activePlayers: 0, roomCountersReliable: true });
+  });
+  it('no da luz verde si los contadores no son fiables', async () => {
+    vi.spyOn(matchMaker.driver, 'query').mockRejectedValueOnce(new Error('desconectado'));
+    const response = await fetch(base + '/health');
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ roomCountersReliable: false });
+  });
+});
+
+function upgrade(url: string, origin: string) {
+  return new Promise<number | undefined>((resolve, reject) => {
+    const req = request(url, { headers: {
+      origin, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13',
+      'sec-websocket-key': Buffer.alloc(16).toString('base64'),
+    } });
+    req.on('response', res => { res.resume(); resolve(res.statusCode); });
+    req.on('upgrade', (res, socket) => { socket.destroy(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('conexiones y límites', () => {
+  it('deniega el upgrade de Colyseus con origen no autorizado', async () => {
+    expect(await upgrade(base + '/prueba', 'null')).toBe(403);
+  });
+
+  it('valida el origen del sondeo y el WebSocket de Socket.IO', async () => {
+    vi.stubEnv('SOCKET_PORT', '0');
+    const { io, httpServer } = initializeSocketIOServer();
+    try {
+      if (!httpServer.listening) await once(httpServer, 'listening');
+      const url = 'http://127.0.0.1:' + (httpServer.address() as AddressInfo).port + '/socket.io/?EIO=4&transport=';
+      // Engine.IO devuelve 400 al rechazar el upgrade y 403 para polling.
+      expect(await upgrade(url + 'websocket', 'https://externo.example.org')).toBe(400);
+      expect(await upgrade(url + 'websocket', origin)).toBe(101);
+      expect((await fetch(url + 'polling', { headers: { origin: 'null' } })).status).toBe(403);
+      const allowed = await fetch(url + 'polling', { headers: { origin } });
+      expect(allowed.status).toBe(200);
+      expect(allowed.headers.get('access-control-allow-origin')).toBe(origin);
+    } finally {
+      await io.close();
+    }
+  });
+
+  it('limita solicitudes operativas por origen de red sin bloquear otras direcciones', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const get = (address: string) => fetch(base + '/health', { headers: { 'x-forwarded-for': address } });
+    for (let i = 0; i < 60; i++) expect((await get('192.0.2.10')).status).toBe(200);
+    expect((await get('192.0.2.99, 192.0.2.10')).status).toBe(429);
+    expect((await get('192.0.2.11')).status).toBe(200);
+  });
+});
+
+describe('privacidad de la partida', () => {
+  it('mantiene la semilla en el servidor y no registra datos del jugador ni contenido recibido', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const created = await matchMaker.createRoom('mesa', options);
+    const room = matchMaker.getLocalRoomById(created.roomId) as MesaRoom;
+    await room.onJoin({ sessionId: 'sesion-privada', send: vi.fn() } as unknown as Client, {
+      userId: 'id-privado', deviceId: 'equipo-privado', nickname: 'ApodoPrivado', chips: 8_000_000,
+    });
+    room.redisSub?.emit('message', 'session_kick', 'error-privado');
+    vi.spyOn(room, 'startPhase1Sorteo').mockImplementation(() => {});
+    room.startNewGame();
+    expect(room.state.lastSeed).toHaveLength(32);
+    expect(room.state.toJSON()).not.toHaveProperty('lastSeed');
+    const lines = JSON.stringify([log.mock.calls, info.mock.calls, warn.mock.calls]);
+    expect(lines).not.toMatch(/sesion-privada|id-privado|equipo-privado|ApodoPrivado|error-privado/);
+    expect(lines).not.toContain(room.state.lastSeed);
+    expect(lines).toContain('room_created');
+  });
+});

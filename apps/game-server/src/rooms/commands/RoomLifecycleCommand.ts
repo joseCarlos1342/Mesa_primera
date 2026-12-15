@@ -1,3 +1,4 @@
+import { insufficientChips } from "../core/format-chips";
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { sendDeclarationOption } from "../phases/DeclararJuegoPhase";
@@ -31,15 +32,10 @@ export function handleToggleReady(room: MesaRoom, client: Client, message: Toggl
 
   // Bloquear "Listo" si el saldo es menor al pique mínimo
   if (message.isReady && player.chips < r.state.minPique) {
-    const formatted = new Intl.NumberFormat("es-CO", {
-      style: "currency",
-      currency: "COP",
-      maximumFractionDigits: 0,
-    }).format(r.state.minPique / 100);
     client.send("insufficient-balance", {
       required: r.state.minPique,
       current: player.chips,
-      message: `Tu saldo es insuficiente para el pique mínimo (${formatted}). Recarga tu cuenta para seguir jugando.`,
+      message: insufficientChips(r.state.minPique),
     });
     return;
   }
@@ -51,8 +47,6 @@ export function handleToggleReady(room: MesaRoom, client: Client, message: Toggl
 
 export function handleAbandon(room: MesaRoom, client: Client): void {
   const r: RoomCtx = room;
-  const player = r.state.players.get(client.sessionId);
-  console.log(`[MesaRoom] Abandono voluntario de ${player?.nickname || client.sessionId}`);
   r.removePlayer(client.sessionId);
 }
 
@@ -64,7 +58,6 @@ export function handleRequestResync(room: MesaRoom, client: Client): void {
   // Mantener clientMap actualizado: tras reconnect el transport cambia
   r.clientMap.set(client.sessionId, client);
   if (player.cards) {
-    console.log(`[MesaRoom] Resync cartas privadas → ${player.nickname}`);
     // Enviar directamente por el client live (no depender de clientMap lookup)
     const cards = player.cards.split(",").filter(Boolean);
     client.send("private-cards", cards);

@@ -1,9 +1,9 @@
 import { RoomServiceClient } from "livekit-server-sdk";
 
-function liveKitHttpUrl(): string | null {
-  const value = process.env.LIVEKIT_URL?.trim();
-  if (!value) return null;
-  return value.replace(/^wss:/, "https:").replace(/^ws:/, "http:");
+import { betaVoiceOrigin } from "./beta-integrations";
+
+function liveKitHttpUrl(): string | undefined {
+  return betaVoiceOrigin()?.replace(/^wss:/, "https:");
 }
 
 export class LiveKitModerationService {
@@ -42,7 +42,7 @@ export class LiveKitModerationService {
       });
       return true;
     } catch (error) {
-      console.error("[LiveKitModerationService] Error silencing participante:", error);
+      console.error("[LiveKitModerationService] Error silencing participante:", error instanceof Error ? error.name : "unknown");
       return false;
     }
   }

@@ -2,12 +2,34 @@ import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
 
-/**
- * TableSeats — mantiene `public.table_seats` para que la base bloquee retiros
- * de jugadores sentados. Un jugador desconectado dentro de la gracia de 60 s
- * sigue sentado. La base considera libre un asiento sin heartbeat en 2 min,
- * así que si el servidor cae los retiros se liberan solos.
- */
+// La reserva se mantiene al cambiar de transporte durante la gracia de 60 s.
+// Su identificador privado protege una plaza nueva ante una baja tardía.
+const leases = new WeakMap<MesaRoom, Map<string, string>>();
+
+export function trackBetaSeat(room: MesaRoom, userId: string, leaseId: string): void {
+  let seats = leases.get(room);
+  if (!seats) {
+    seats = new Map();
+    leases.set(room, seats);
+  }
+  seats.set(userId, leaseId);
+}
+
+export function betaSeatLease(room: MesaRoom, userId: string): string | undefined {
+  return leases.get(room)?.get(userId);
+}
+
+export function hasBetaSeat(room: MesaRoom, userId: string): boolean {
+  return leases.get(room)?.has(userId) ?? false;
+}
+
+export async function verifyBetaSeats(room: MesaRoom): Promise<boolean> {
+  const seats = leases.get(room);
+  // Un roster restaurado tampoco autoriza otra mano sin confirmación de la base.
+  const ids = seatedUserIds(room);
+  if (seats && !ids.every(id => seats.has(id))) return false;
+  return SupabaseService.renewTableSeats(room.roomId, ids);
+}
 
 export const TABLE_SEAT_HEARTBEAT_MS = 30_000;
 
@@ -21,26 +43,25 @@ async function safely(label: string, operation: () => Promise<unknown>): Promise
   try {
     await operation();
   } catch (err) {
-    console.warn(`[TableSeats] ${label} falló:`, (err as Error)?.message);
+    console.warn(`[TableSeats] ${label} falló.`);
   }
-}
-
-export function registerTableSeat(room: MesaRoom, userId: string): Promise<void> {
-  if (!userId) return Promise.resolve();
-  return safely("registrar asiento", () => SupabaseService.upsertTableSeats(room.roomId, [userId]));
 }
 
 export function heartbeatTableSeats(room: MesaRoom): Promise<void> {
   const userIds = seatedUserIds(room);
   if (userIds.length === 0) return Promise.resolve();
-  return safely("heartbeat", () => SupabaseService.upsertTableSeats(room.roomId, userIds));
+  return safely("heartbeat", () => SupabaseService.renewTableSeats(room.roomId, userIds));
 }
 
 export function releaseTableSeat(room: MesaRoom, userId: string): Promise<void> {
   if (!userId) return Promise.resolve();
   // Si el mismo usuario sigue en la sala con otra sesión, conserva el asiento.
   if (seatedUserIds(room).includes(userId)) return Promise.resolve();
-  return safely("liberar asiento", () => SupabaseService.releaseTableSeats(room.roomId, [userId]));
+  const leaseId = leases.get(room)?.get(userId);
+  leases.get(room)?.delete(userId);
+  return safely("liberar asiento", () => leaseId
+    ? SupabaseService.releaseTableSeats(room.roomId, [userId], leaseId)
+    : SupabaseService.releaseTableSeats(room.roomId, [userId]));
 }
 
 export function releaseAllTableSeats(room: MesaRoom): Promise<void> {

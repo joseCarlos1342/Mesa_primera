@@ -1,3 +1,4 @@
+import { onTestFinished } from 'vitest';
 import type { ColyseusTestServer } from '@colyseus/testing';
 import { createServer } from 'node:net';
 import type { MesaRoom } from '../MesaRoom';
@@ -37,6 +38,10 @@ export async function createMesaTestContext(
   const ids = Array.from(room.state.players.keys()) as string[];
   const players = ids.map((id) => room.state.players.get(id)!);
   const internalRoom = colyseus.getRoomById(room.roomId) as any;
+
+  // Colyseus conserva las salas hasta afterAll. Un turno de una prueba
+  // anterior no debe disparar pagos durante el caso siguiente.
+  onTestFinished(() => internalRoom.clock.clear());
 
   return {
     room,

@@ -1,3 +1,4 @@
+import { handleBrokeChoice } from '../core/WaitingRoom';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { ColyseusTestServer, boot } from '@colyseus/testing';
 import { MesaRoom } from '../MesaRoom';
@@ -25,6 +26,9 @@ vi.mock('../../services/SupabaseService', () => ({
     hasPendingDepositRequest: vi.fn().mockResolvedValue(false),
     collectPiqueBandaDebts: vi.fn().mockResolvedValue({ status: 'confirmed', idempotent: false, collected: [], remainingCents: 0 }),
     getExternalWalletMovements: vi.fn().mockResolvedValue([]),
+    canJoinBeta: vi.fn().mockResolvedValue(true),
+    isBetaCampaignActive: vi.fn().mockResolvedValue(true),
+    renewTableSeats: vi.fn().mockResolvedValue(true),
     checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
     createGameSession: vi.fn().mockResolvedValue(true),
     recordBet: vi.fn().mockResolvedValue({ success: true }),
@@ -128,10 +132,23 @@ describe('Sala de espera: jugador sin saldo', () => {
     } finally { MesaRoom.WAITING_ROOM_TIMEOUTS_MS = delays; }
   });
 
+  it('Beta 1 rechaza la espera por un depósito antiguo sin consultar solicitudes reales', async () => {
+    const { room, clients, players } = await brokeTable('beta-sin-deposito');
+    const pending = vi.mocked(SupabaseService.hasPendingDepositRequest).mockClear();
+    const rejected = vi.fn();
+    clients[2].onMessage('recharge-not-found', rejected);
+    clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+    await vi.waitFor(() => expect(rejected).toHaveBeenCalled());
+    expect(pending).not.toHaveBeenCalled();
+    expect(players[2].lobbyStatus).toBe('broke_choosing');
+    expect(room.state.rechargeWaitVoting).toBe(false);
+  });
+
+  // La red de Beta 1 no admite depósitos. Probar aparte la máquina de estados histórica.
   it('recarga enviada: queda como espectador sin votación y los activos votan esperar', async () => {
     const { room, internalRoom, ids, players, clients } = await brokeTable('broke-recarga-esperar');
     vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(true);
-    clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+    await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
     await vi.waitFor(() => expect(players[2].lobbyStatus).toBe('recharge_pending'));
     expect(room.state.rechargeWaitVoting).toBe(true);
     expect(room.state.rechargeWaitTargetIds).toBe(ids[2]);
@@ -156,7 +173,7 @@ describe('Sala de espera: jugador sin saldo', () => {
   it('gana no esperar: arranca sin el jugador, que sigue como espectador', async () => {
     const { room, internalRoom, players, clients } = await brokeTable('broke-recarga-no-esperar');
     vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(true);
-    clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+    await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
     await vi.waitFor(() => expect(room.state.rechargeWaitVoting).toBe(true));
     for (const i of [0, 1, 3]) clients[i].send('toggleReady', { isReady: true });
     clients[0].send('recharge-wait-vote', { choice: 'wait', minutes: 10 });
@@ -176,7 +193,7 @@ describe('Sala de espera: jugador sin saldo', () => {
     try {
       const { room, internalRoom, clients } = await brokeTable('broke-recarga-revotar');
       vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(true);
-      clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+      await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
       await vi.waitFor(() => expect(room.state.rechargeWaitVoting).toBe(true));
       for (const i of [0, 1, 3]) clients[i].send('recharge-wait-vote', { choice: 'wait', minutes: 5 });
       await vi.waitFor(() => expect(room.state.rechargeWaitUntil).toBeGreaterThan(0));
@@ -191,10 +208,10 @@ describe('Sala de espera: jugador sin saldo', () => {
   });
 
   it('no acepta "recarga enviada" si no hay solicitud pendiente o no se puede verificar', async () => {
-    const { players, clients } = await brokeTable('broke-recarga-falsa');
+    const { internalRoom, players, clients } = await brokeTable('broke-recarga-falsa');
     for (const answer of [false, null]) {
       vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValueOnce(answer as never);
-      clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+      await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
       await new Promise(r => setTimeout(r, 30));
       expect(players[2].lobbyStatus).toBe('broke_choosing');
     }
@@ -203,7 +220,7 @@ describe('Sala de espera: jugador sin saldo', () => {
   it('acreditada la recarga, vuelve a jugar sin votación y se cierra la espera', async () => {
     const { room, internalRoom, ids, players, clients } = await brokeTable('broke-recarga-aprobada');
     vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(true);
-    clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+    await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
     await vi.waitFor(() => expect(room.state.rechargeWaitVoting).toBe(true));
     players[2].chips = 1_000_000;
     await internalRoom.onPlayerChipsChanged(ids[2]);
@@ -217,7 +234,7 @@ describe('Sala de espera: jugador sin saldo', () => {
   it('recarga rechazada por el admin: vuelve a sus opciones; si ya era espectador aprobado, sigue espectando', async () => {
     const { room, internalRoom, ids, players, clients } = await brokeTable('broke-recarga-rechazada');
     vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(true);
-    clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+    await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
     await vi.waitFor(() => expect(players[2].lobbyStatus).toBe('recharge_pending'));
     vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(false);
     await internalRoom.checkPendingRecharges();
@@ -226,7 +243,7 @@ describe('Sala de espera: jugador sin saldo', () => {
 
     internalRoom.waitingRoom.spectatorApproved.add(ids[2]);
     vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(true);
-    clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+    await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
     await vi.waitFor(() => expect(players[2].lobbyStatus).toBe('recharge_pending'));
     vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValue(false);
     await internalRoom.checkPendingRecharges();
@@ -268,7 +285,7 @@ describe('Sala de espera: jugador sin saldo', () => {
       const collect = vi.mocked(SupabaseService.collectPiqueBandaDebts);
       collect.mockClear().mockReturnValueOnce(confirm.promise);
       vi.mocked(SupabaseService.hasPendingDepositRequest).mockResolvedValueOnce(true);
-      clients[2].send('broke-choice', { choice: 'recharge_submitted' });
+      await handleBrokeChoice(internalRoom, internalRoom.clientMap.get(clients[2].sessionId), { choice: 'recharge_submitted' });
       await vi.waitFor(() => expect(room.state.rechargeWaitVoting).toBe(true));
       clients[0].send('recharge-wait-vote', { choice: 'wait', minutes: 5 });
       clients[1].send('recharge-wait-vote', { choice: 'no_wait' });

@@ -19,7 +19,6 @@ export const reemplazoDescartePhase: IGamePhase = {
     if (r.financialReviewLocked || r.recoveryLocked) return;
     const generation = startDealGeneration(r);
     r.state.phase = "COMPLETAR_DESCARTE";
-    console.log(`[MesaRoom] Repartiendo reemplazos por bloque desde el fondo del mazo...`);
 
     // Ordered by seatOrder starting from activeManoId
     const manoSeatIdx = r.seatOrder.indexOf(r.state.activeManoId);

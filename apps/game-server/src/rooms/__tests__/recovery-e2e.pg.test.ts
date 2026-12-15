@@ -30,8 +30,9 @@ import { registerDeal } from '../core/DealParticipants';
 import { handleAbandon, handleRequestResync } from '../commands/RoomLifecycleCommand';
 import { handleAdminBan, handleAdminKick } from '../commands/AdminCommand';
 import { handleTransfer } from '../commands/TransferCommand';
+import { handleBetaTransfer } from '../commands/BetaTransferCommand';
 import { handleWalletCreditMessage, setWalletCursor, syncAllSeatedWallets, syncPlayerWallet } from '../core/WalletSync';
-import { registerTableSeat } from '../core/TableSeats';
+import { releaseTableSeat, verifyBetaSeats } from '../core/TableSeats';
 
 const enabled = process.env.RECOVERY_E2E === '1';
 
@@ -113,13 +114,18 @@ async function postgrest(req: Request): Promise<Response> {
   if (route.startsWith('POST /rest/v1/rpc/')) {
     const name = u.pathname.slice('/rest/v1/rpc/'.length);
     const args = JSON.parse((await req.text()) || '{}');
+    // La copia histórica conserva el contrato anterior de la RPC. La copia de
+    // Beta 1 recibe y verifica el payload completo, incluido el compromiso bruto.
+    if (name === 'verify_game_recovery_financials' && process.env.PGDATABASE !== 'beta_economy') {
+      for (const player of args.p_expected.players) delete player.hand_bet_cents;
+    }
     calls.push({ name, args });
     const execute = () => Response.json(invoke(name, args));
     const respond = name === 'award_pot'
       ? awardResponse
       : name === 'process_ledger_entry'
         ? ledgerResponse
-        : name === 'transfer_from_table'
+        : name === 'transfer_from_table' || name === 'transfer_beta_table'
           ? transferResponse
           : undefined;
     return respond ? respond(args, execute) : execute();
@@ -127,6 +133,14 @@ async function postgrest(req: Request): Promise<Response> {
   if (route === 'GET /rest/v1/ledger') {
     const uid = u.searchParams.get('user_id') ?? ''; assert.match(uid, /^eq\.[0-9a-f-]{36}$/);
     const userId = uid.slice(3);
+    if (u.searchParams.get('select') === 'id') {
+      assert.equal(u.searchParams.get('type'), 'eq.demo_welcome');
+      assert.equal(u.searchParams.get('reference_id'), 'eq.beta1:welcome:' + userId);
+      const result = json(`select coalesce(jsonb_agg(jsonb_build_object('id',id)), '[]')
+        from public.ledger where user_id=:'uid' and type='demo_welcome' and reference_id='beta1:welcome:'||:'uid'`,
+      { uid: userId }, true);
+      return Response.json(result);
+    }
     const seqParam = u.searchParams.get('sequence');
     const afterSeq = seqParam ? Number(seqParam.replace(/^gt\./, '')) : -1;
     const typeParam = u.searchParams.get('type');
@@ -167,17 +181,21 @@ async function postgrest(req: Request): Promise<Response> {
     const row = sql(`select to_jsonb(x) from (select role from public.profiles where id=:'id') x`, { id: id.slice(3) }, true);
     return row ? Response.json(JSON.parse(row)) : Response.json({ code: 'PGRST116' }, { status: 406 });
   }
-  if (route === 'POST /rest/v1/table_seats' && u.searchParams.get('on_conflict') === 'user_id') {
-    sql(`insert into public.table_seats(user_id,room_id,last_seen_at) select user_id,room_id,last_seen_at from jsonb_populate_recordset(null::public.table_seats,:'p'::jsonb)
-      on conflict(user_id) do update set room_id=excluded.room_id,last_seen_at=excluded.last_seen_at`, { p: await req.text() }, true);
-    return new Response(null, { status: 201 });
-  }
   if (route === 'DELETE /rest/v1/table_seats') {
     const room = u.searchParams.get('room_id') ?? ''; assert.ok(room.startsWith('eq.'));
     const users = u.searchParams.get('user_id');
     const ids = users ? users.replace(/^in\.\(|\)$/g, '').split(',').filter(Boolean) : null;
     ids?.forEach(id => assert.match(id, /^[0-9a-f-]{36}$/));
-    sql(`delete from public.table_seats where room_id=:'r'${ids ? ` and user_id = any(:'ids'::uuid[])` : ''}`, { r: room.slice(3), ...(ids ? { ids: '{' + ids.join(',') + '}' } : {}) }, true);
+    const lease = u.searchParams.get('beta_lease_id');
+    const params: Record<string, string> = { room: room.slice(3) };
+    const conditions = [`room_id=:'room'`];
+    if (ids) { params.ids = pgArray(ids); conditions.push(`user_id = any(:'ids'::uuid[])`); }
+    if (lease) {
+      assert.match(lease, /^eq\.[0-9a-f-]{36}$/);
+      params.lease = lease.slice(3);
+      conditions.push(`beta_lease_id=:'lease'`);
+    }
+    sql(`delete from public.table_seats where ${conditions.join(' and ')}`, params, true);
     return new Response(null, { status: 204 });
   }
   if (route === 'POST /rest/v1/server_alerts') {
@@ -213,9 +231,9 @@ const snapshot = () => ({
   version: 1,
   gameState: { phase: 'APUESTA_4_CARTAS', dealerId: 'old-a', activeManoId: 'old-a', pot: 2_000_000, piquePot: 1_000_000, turnPlayerId: 'old-a', minPlayers: 2, maxPlayers: 7, countdown: -1, lastSeed: '', lastAction: '', showdownTimer: 0, currentMaxBet: 0, highestBetPlayerId: '', isFirstGame: false, bottomCard: '', minPique: 500000, proposedPique: 0, proposedPiqueBy: '', piqueVotesFor: 0, piqueVotesAgainst: 0, piqueVotersTotal: 0 },
   players: [
-    { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 8_300_000, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: HAND_A, deviceId: 'd-a', supabaseUserId: a, pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
-    { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 8_850_000, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: HAND_B, deviceId: 'd-b', supabaseUserId: b, pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
-    { sessionId: 'old-c', publicState: { id: 'old-c', nickname: 'P3', avatarUrl: '', isFolded: true, hasActed: false, isReady: true, isWaiting: true, isAllIn: false, passedWithJuego: false, chips: 0, roundBet: 0, turnOrder: 3, cardCount: 0, revealedCards: '' }, serverState: { cards: '', deviceId: 'd-c', supabaseUserId: p3, pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
+    { sessionId: 'old-a', publicState: { id: 'old-a', nickname: 'Ana', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 8_300_000, handBetCents: 1_500_000, roundBet: 0, turnOrder: 1, cardCount: 4, revealedCards: '' }, serverState: { cards: HAND_A, deviceId: 'd-a', supabaseUserId: a, pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
+    { sessionId: 'old-b', publicState: { id: 'old-b', nickname: 'Beto', avatarUrl: '', isFolded: false, hasActed: false, isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: 8_850_000, handBetCents: 1_500_000, roundBet: 0, turnOrder: 2, cardCount: 4, revealedCards: '' }, serverState: { cards: HAND_B, deviceId: 'd-b', supabaseUserId: b, pendingDiscardCards: [], totalMainBet: 1_000_000, declaredJuego: null, declinedGuerraJuegoBet: false } },
+    { sessionId: 'old-c', publicState: { id: 'old-c', nickname: 'P3', avatarUrl: '', isFolded: true, hasActed: false, isReady: true, isWaiting: true, isAllIn: false, passedWithJuego: false, chips: 0, handBetCents: 0, roundBet: 0, turnOrder: 3, cardCount: 0, revealedCards: '' }, serverState: { cards: '', deviceId: 'd-c', supabaseUserId: p3, pendingDiscardCards: [], totalMainBet: 0, declaredJuego: null, declinedGuerraJuegoBet: false } },
   ],
   deck: ['03-O'], seatOrder: ['old-a', 'old-b', 'old-c'], currentGameId: g, rosterUserIds: [a, b, p3],
   runtime: {
@@ -2553,6 +2571,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
         const f = await setup(main, pique);
         const { room, players, game } = f;
         onTestFinished(() => cleanup(room));
+        vi.spyOn(SupabaseService, 'canJoinBeta').mockResolvedValue(true);
         vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
         if (n === 2) room.state.isFirstGame = false;
         room.autoDispose = false;
@@ -2625,6 +2644,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
         const f = await setup(Array<number>(n).fill(100_000));
         const { room, players, game } = f;
         onTestFinished(() => cleanup(room));
+        vi.spyOn(SupabaseService, 'canJoinBeta').mockResolvedValue(true);
         vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
         if (n === 2) room.state.isFirstGame = false;
         room.state.phase = 'GUERRA';
@@ -2656,6 +2676,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       const f = await setup([100_000, 100_000, 100_000]);
       const { room, players, game } = f;
       onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'canJoinBeta').mockResolvedValue(true);
       vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
       room.state.phase = 'GUERRA';
 
@@ -2804,6 +2825,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       const f = await setup([100_000, 100_000, 100_000]);
       const { room, players, game } = f;
       onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'canJoinBeta').mockResolvedValue(true);
       vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
       vi.spyOn(SupabaseService, 'validateSupervisionToken').mockResolvedValue({ valid: true, adminId: randomUUID() });
 
@@ -2854,6 +2876,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       const f = await setup([0, 0, 0]);
       const { room, players } = f;
       onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'canJoinBeta').mockResolvedValue(true);
       vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
       room.state.phase = 'GUERRA';
       players.forEach(p => { p.isFolded = true; });
@@ -2873,6 +2896,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
         const f = await setup(Array<number>(n).fill(100_000));
         const { room, players } = f;
         onTestFinished(() => cleanup(room));
+        vi.spyOn(SupabaseService, 'canJoinBeta').mockResolvedValue(true);
         vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
         vi.spyOn(SupabaseService, 'validateSupervisionToken').mockResolvedValue({ valid: true, adminId: randomUUID() });
         if (n === 2) room.state.isFirstGame = false;
@@ -3095,6 +3119,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       const f = await setup([200_000, 200_000, 200_000]);
       const { room, players, game } = f;
       onTestFinished(() => cleanup(room));
+      vi.spyOn(SupabaseService, 'canJoinBeta').mockResolvedValue(true);
       vi.spyOn(SupabaseService, 'checkTableAccess').mockResolvedValue({ blocked: false });
       room.state.phase = 'GUERRA';
       const admin = addAdmin(room);
@@ -3259,7 +3284,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
           sessionId: p.id,
           publicState: {
             id: p.id, nickname: p.nickname, avatarUrl: '', connected: true, isFolded: i === 0, hasActed: i === 0,
-            isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: p.chips, roundBet: 0,
+            isReady: true, isWaiting: false, isAllIn: false, passedWithJuego: false, chips: p.chips, handBetCents: 100_000, roundBet: 0,
             turnOrder: i + 1, cardCount: i === 0 ? 0 : 2, revealedCards: i === 0 ? '1-O,2-O' : '',
           },
           serverState: {
@@ -3413,6 +3438,9 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       vi.spyOn(SupabaseService, 'updatePlayerStats').mockResolvedValue(undefined);
       vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
       vi.spyOn(room, 'metadata', 'get').mockReturnValue(undefined);
+      // La matriz histórica se ejecuta sin la campaña del clon demo.
+      vi.spyOn(SupabaseService, 'isBetaCampaignActive').mockResolvedValue(true);
+      vi.spyOn(SupabaseService, 'renewTableSeats').mockResolvedValue(true);
       const players: Player[] = [];
       const stubs: ReturnType<typeof clientStub>[] = [];
       for (let i = 0; i < n; i++) {
@@ -3426,7 +3454,8 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
         room.seatOrder.push(sid);
         room.clientMap.set(sid, st.client);
         setWalletCursor(room, users[i], seqOf(users[i]));
-        await registerTableSeat(room, users[i]);
+        // El esquema común de la matriz histórica no tiene la RPC de reserva demo.
+        sql(`insert into public.table_seats(user_id,room_id) values(:'u',:'room')`, { u: users[i], room: room.roomId }, true);
         players.push(p);
         stubs.push(st);
       }
@@ -3652,7 +3681,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       expect([players[0].chips, players[1].chips]).toEqual([800_000, 1_200_000]);
       expect([balance(users[0]), balance(users[1])]).toEqual([800_000, 1_200_000]);
       tickSecond();
-      expect(startSpy).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
     });
 
     it.each([2, 3, 4, 5, 6, 7])('ID-35 crédito externo durante mano + aviso Redis duplicado + respaldo al volver/reconectar sin duplicar juegos (N=%i)', async (n) => {
@@ -3840,8 +3869,196 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
 
       // Al completarse los 5 ticks sí arranca la mano con los saldos conciliados.
       for (let i = 0; i < 5; i++) tickSecond();
-      expect(startSpy).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
     });
+  });
+});
+
+describe.skipIf(!enabled)('E2E campaña demo (PostgreSQL real)', () => {
+  it('exige destino y bienvenida, conserva la mano en pausa y concilia al vencer la campaña', async () => {
+    assert.match(process.env.PGHOST ?? '', /mesa-recovery-e2e-/);
+    vi.stubEnv('PGDATABASE', 'beta_economy');
+    vi.stubEnv('MESA_BETA_TARGET', 'local');
+    // Recorrer la verificación de identidad y la carga del saldo de una conexión normal.
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('VITEST', undefined);
+    const room = new MesaRoom();
+    onTestFinished(() => {
+      room.clock.clear();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      calls.length = 0;
+    });
+    room.setState(new GameState());
+    room.roomId = randomUUID();
+    Object.defineProperty(room, 'metadata', { value: {} });
+    vi.spyOn(room, 'updateLobbyMetadata').mockImplementation(() => {});
+    const client = (sessionId: string) => ({ sessionId, send: vi.fn() } as unknown as Client);
+    const options = { userId: a, accessToken: issueToken(a), chips: 1 };
+    assert.equal(sql(`select inet_server_addr() is null and current_setting('listen_addresses')=''`), 't');
+    sql(`alter table auth.users add column if not exists phone_confirmed_at timestamptz;
+      alter table auth.users add column if not exists encrypted_password text;
+      grant usage on schema auth to authenticated;
+      create trigger beta_signup after insert on auth.users for each row execute function public.handle_new_user();
+      insert into auth.users(id,phone,phone_confirmed_at,encrypted_password) values(:'uid','573001234561',now(),'prueba');
+      insert into public.beta_campaign(target,enabled,starts_at,ends_at)
+        values('local',true,now()-interval '1 hour',now()+interval '30 days')`, { uid: a });
+    await expect(SupabaseService.isBetaCampaignActive()).resolves.toBe(true);
+    await expect(room.onJoin(client('old'), options)).rejects.toThrow('Beta 1');
+    sql(`set role authenticated;
+      set request.jwt.claims = :'claims';
+      select public.sync_my_auth_profile(true);
+      select public.claim_beta_credit('welcome')`, { claims: JSON.stringify({ sub: a, role: 'authenticated' }) });
+    vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
+    await expect(SupabaseService.canJoinBeta(a)).resolves.toBe(false);
+    vi.stubEnv('MESA_BETA_TARGET', 'local');
+    const first = client('first');
+    await expect(room.onAuth(first, options)).resolves.toBe(true);
+    await room.onJoin(first, options);
+    const player = room.state.players.get('first')!;
+    expect(player.chips).toBe(1_600_000_000);
+    expect(await verifyBetaSeats(room)).toBe(true);
+    expect(sql(`select room_id from public.table_seats where user_id=:'uid'`, { uid: a })).toBe(room.roomId);
+    expect(calls.some(c => c.name === 'reserve_beta_seat')).toBe(true);
+    expect(sql(`select count(*) from public.ledger where user_id=:'uid'`, { uid: a })).toBe('1');
+    room.state.phase = 'PIQUE';
+    player.connected = false;
+    player.cards = '1-O,2-O';
+    sql('update public.beta_campaign set enabled=false');
+    await expect(SupabaseService.isBetaCampaignActive()).resolves.toBe(false);
+    await expect(room.onJoin(client('new'), { userId: b, chips: 10_000_000 })).rejects.toThrow('Beta 1');
+    const back = client('back');
+    await expect(room.onAuth(back, options)).resolves.toBe(true);
+    await room.onJoin(back, options);
+    expect(room.state.players.size).toBe(1);
+    expect(room.state.players.get('back')).toMatchObject({ cards: '1-O,2-O', chips: 1_600_000_000 });
+    expect(back.send).toHaveBeenCalledWith('private-cards', ['1-O', '2-O']);
+    await syncPlayerWallet(room, a);
+    // Una salida antigua no libera la reserva que ya cambió de transporte.
+    await expect(SupabaseService.releaseTableSeats(room.roomId, [a], randomUUID())).resolves.toBe(true);
+    expect(sql(`select public.is_user_seated(:'uid')`, { uid: a })).toBe('t');
+
+    room.state.players.delete('back');
+    await releaseTableSeat(room, a);
+    expect(sql(`select public.is_user_seated(:'uid')`, { uid: a })).toBe('f');
+    sql(`update public.beta_campaign set enabled=true;
+      set role authenticated;
+      set request.jwt.claims = :'claims';
+      select public.claim_beta_credit('recharge',:'op');
+      select public.claim_beta_credit('recharge',:'op')`,
+    { claims: JSON.stringify({ sub: a, role: 'authenticated' }), op: randomUUID() });
+    const next = new MesaRoom();
+    next.setState(new GameState());
+    next.roomId = randomUUID();
+    Object.defineProperty(next, 'metadata', { value: {} });
+    vi.spyOn(next, 'updateLobbyMetadata').mockImplementation(() => {});
+    onTestFinished(() => { next.clock.clear(); });
+    const seated = client('next');
+    await expect(next.onAuth(seated, options)).resolves.toBe(true);
+    await next.onJoin(seated, options);
+    expect(next.state.players.get('next')?.chips).toBe(3_200_000_000);
+    expect(sql(`select count(*) from public.ledger where user_id=:'uid'`, { uid: a })).toBe('2');
+
+    // La recarga no consume el envío. El acuse se pierde después del COMMIT.
+    sql(`insert into auth.users(id,phone,phone_confirmed_at,encrypted_password) values(:'uid','573001234562',now(),'prueba');
+      update public.profiles set username='Beatriz' where id=:'uid';
+      set role authenticated;
+      set request.jwt.claims = :'claims';
+      select public.sync_my_auth_profile(true);
+      select public.claim_beta_credit('welcome')`, { uid: b, claims: JSON.stringify({ sub: b, role: 'authenticated' }) });
+    const recipient = client('recipient');
+    const recipientOptions = { userId: b, nickname: 'Beatriz', accessToken: issueToken(b), chips: 1 };
+    await expect(next.onAuth(recipient, recipientOptions)).resolves.toBe(true);
+    await next.onJoin(recipient, recipientOptions);
+    const operationId = randomUUID();
+    const request = { operationId, recipientSessionId: recipient.sessionId, amountCents: 5_000_000 };
+    let beforeAck: number[] = [];
+    transferResponse = async (_args, execute) => {
+      execute();
+      transferResponse = undefined;
+      beforeAck = [next.state.players.get('next')!.chips, next.state.players.get('recipient')!.chips];
+      return Response.json({ message: 'acuse perdido' }, { status: 500 });
+    };
+    onTestFinished(() => { transferResponse = undefined; });
+    await handleBetaTransfer(next, seated, request);
+    expect(beforeAck).toEqual([3_200_000_000, 1_600_000_000]);
+    expect(seated.send).toHaveBeenCalledWith('beta-transfer-result', {
+      operationId, amountCents: 5_000_000, senderBalanceAfter: 3_195_000_000, success: true,
+    });
+    expect(calls.filter(c => c.name === 'transfer_beta_table').map(c => c.args.p_operation_id))
+      .toEqual([operationId, operationId]);
+    await handleBetaTransfer(next, seated, request);
+    expect(next.state.players.get('next')?.chips).toBe(3_195_000_000);
+    expect(next.state.players.get('recipient')?.chips).toBe(1_605_000_000);
+    expect(sql(`select count(*) from public.ledger where type='demo_transfer' and user_id in (:'a',:'b')`, { a, b })).toBe('2');
+    expect(sql(`select sum(balance_cents) from public.wallets where user_id in (:'a',:'b')`, { a, b })).toBe('4800000000');
+
+    // Una misma mano consume el cupo entre fases aun con más de 31 millones de fichas.
+    const game = randomUUID(), table = randomUUID();
+    sql(`insert into public.tables(id,name,game_type,table_category,max_players) values(:'table','Tope beta','primera','custom',3);
+      insert into public.games(id,table_id,status) values(:'game',:'table','in_progress')`, { game, table });
+    next.currentGameId = game;
+    next.state.phase = 'PIQUE';
+    next.state.activeManoId = next.state.turnPlayerId = seated.sessionId;
+    next.seatOrder = [seated.sessionId, recipient.sessionId];
+    next.piqueRoundNo = 1;
+    vi.spyOn(next, 'advanceTurnPhase2').mockImplementation(() => {});
+    vi.spyOn(next, 'advanceTurnBetting').mockResolvedValue(undefined);
+    const actor = next.state.players.get(seated.sessionId)!;
+    await handlePlayerAction(next, seated, { action: 'voy', amount: 500_000 });
+    expect(actor.handBetCents).toBe(500_000);
+    next.state.phase = 'APUESTA_4_CARTAS';
+    next.state.currentMaxBet = 0;
+    actor.hasActed = false;
+    const debits = () => calls.filter(c => c.name === 'process_ledger_entry' && c.args.p_game_id === game);
+    await handlePlayerAction(next, seated, { action: 'voy', amount: 9_500_001 });
+    expect(debits()).toHaveLength(1);
+    await handlePlayerAction(next, seated, { action: 'resto' });
+    expect(debits().map(c => c.args.p_amount_cents)).toEqual([500_000, 9_500_000]);
+    expect(actor).toMatchObject({ handBetCents: 10_000_000, chips: 3_185_000_000, isAllIn: true });
+    await expect(SupabaseService.recordBet(a, 1, game, undefined, { phase: 'GUERRA', operationId: randomUUID() }))
+      .resolves.toMatchObject({ success: false, error: expect.stringContaining('100.000') });
+    const evidence = (handBetCents: number) => SupabaseService.verifyRecoveryFinancials(game, {
+      potCents: 10_000_000,
+      players: [
+        { userId: a, chips: actor.chips, contributedCents: 10_000_000, handBetCents },
+        { userId: b, chips: 1_605_000_000, contributedCents: 0, handBetCents: 0 },
+      ],
+    });
+    await expect(evidence(10_000_000)).resolves.toMatchObject({ verified: true });
+    await expect(evidence(0)).resolves.toMatchObject({ verified: false, errorCode: 'hand_limit_mismatch' });
+
+    // El vencimiento corta nuevas altas, pero deja liquidar la última mano.
+    sql("update public.beta_campaign set ends_at=now()-interval '1 minute'");
+    await expect(SupabaseService.isBetaCampaignActive()).resolves.toBe(false);
+    await expect(SupabaseService.recordBet(b, 9_000_000, game, undefined,
+      { phase: 'APUESTA_4_CARTAS', operationId: 'igualar' }))
+      .resolves.toMatchObject({ success: true, balance_after: 1_596_000_000 });
+    const refund = () => SupabaseService.refundPlayer(a, 1_000_000, game,
+      { operationId: 'exceso', reason: 'Aporte sin cubrir', requireReceipt: true });
+    const award = () => SupabaseService.awardPot(a, 17_550_000, 450_000, game, undefined,
+      { operationId: 'pozo-final', requireReceipt: true });
+    const reimbursed = await refund();
+    expect(reimbursed).toMatchObject({ success: true, balance_after: 3_186_000_000 });
+    const paid = await award();
+    expect(paid).toMatchObject({ success: true, balance_after: 3_203_550_000 });
+    sql("update public.games set status='finished' where id=:'game'", { game }, true);
+    next.state.players.clear();
+    await releaseTableSeat(next, a);
+    await releaseTableSeat(next, b);
+    expect(sql('select count(*) from public.table_seats')).toBe('0');
+    // Acuses perdidos tras el cierre. El recibo original no crea un movimiento.
+    await expect(refund()).resolves.toEqual(reimbursed);
+    await expect(award()).resolves.toEqual(paid);
+    await expect(SupabaseService.recordBet(b, 100_000, game, undefined,
+      { phase: 'APUESTA_4_CARTAS', operationId: 'tardia' })).resolves.toMatchObject({ success: false });
+    expect(json(`set request.jwt.claims='{"role":"service_role"}'; select public.beta_reconcile_ledger()`, {}, true))
+      .toEqual({
+        accounts: 2, checked: 2, ledger_entries: 11, checked_entries: 11,
+        invalid_accounts: 0, invalid_entries: 0, invalid_credits: 0, invalid_transfers: 0, invalid_games: 0,
+        wallet_cents: 4_799_550_000, ledger_cents: 4_799_550_000, difference_cents: 0,
+      });
+    expect(unexpected).toEqual([]);
   });
 });
 

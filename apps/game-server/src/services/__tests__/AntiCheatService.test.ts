@@ -157,7 +157,7 @@ describe('AntiCheatService', () => {
       );
     });
 
-    it('logs signal to console', () => {
+    it('registra la señal sin incluir identidad ni evidencia', () => {
       AntiCheatService.recordSignal({
         signal_type: 'server_override',
         severity: 'info',
@@ -165,11 +165,12 @@ describe('AntiCheatService', () => {
         player_id: 'player-2',
         session_id: 'session-2',
         message_type: 'declarar-juego',
+        evidence: { request: 'dato-privado' },
       });
 
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[AntiCheat]'),
-      );
+      const diagnostic = JSON.stringify(consoleWarnSpy.mock.calls);
+      expect(diagnostic).toContain('server_override');
+      expect(diagnostic).not.toMatch(/player-2|session-2|dato-privado/);
     });
 
     it('includes evidence in persisted record', () => {

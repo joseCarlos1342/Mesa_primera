@@ -1,6 +1,7 @@
 import type { Client } from 'colyseus';
 import { describe, expect, it, vi } from 'vitest';
 import { GameState, Player } from '../../../schemas/GameState';
+import { AlertService } from '../../../services/AlertService';
 import { SupabaseService } from '../../../services/SupabaseService';
 import { MesaRoom } from '../../MesaRoom';
 import { evaluateHand, resolveHandWinners } from '../../combinations';
@@ -12,8 +13,13 @@ import { handleTransfer } from '../../commands/TransferCommand';
 import { handleConnectionLeave } from '../../core/ConnectionManager';
 
 vi.mock('../../../services/redis', () => ({ redis: {} }));
+vi.mock('../../../services/AlertService', () => ({
+  AlertService: { recoveryManualReview: vi.fn().mockResolvedValue(undefined) },
+}));
 vi.mock('../../../services/SupabaseService', () => ({
   SupabaseService: {
+    isBetaCampaignActive: vi.fn().mockResolvedValue(true),
+    renewTableSeats: vi.fn().mockResolvedValue(true),
     createGameSession: vi.fn().mockResolvedValue(true),
     saveRecoveryCheckpoint: vi.fn().mockResolvedValue({ success: true }),
     releaseTableSeats: vi.fn().mockResolvedValue(undefined),
@@ -60,7 +66,7 @@ function expectInventarioCompleto(room: MesaRoom) {
 }
 
 describe('QA Lote 1: entrada al chico', () => {
-  it.each([2, 3, 4, 5, 6, 7])('aplica mínimo, unanimidad y un solo arranque con %i asientos', count => {
+  it.each([2, 3, 4, 5, 6, 7])('aplica mínimo, unanimidad y un solo arranque con %i asientos', async count => {
     const { room, players, clients, tick, start, readyAll } = lobby(count);
     if (count === 2) {
       readyAll();
@@ -86,8 +92,8 @@ describe('QA Lote 1: entrada al chico', () => {
     for (let i = 0; i < 4; i++) tick.mock.calls[1][0]();
     expect(room.state.countdown).toBe(1);
     expect(start).not.toHaveBeenCalled();
-    tick.mock.calls[1][0]();
-    tick.mock.calls[1][0]();
+    await tick.mock.calls[1][0]();
+    await tick.mock.calls[1][0]();
     expect(start).toHaveBeenCalledTimes(1);
     expect(room.state.phase).toBe(count === 2 ? 'BARAJANDO' : 'STARTING');
     expect(players.every(p => p.cards === '')).toBe(true);
@@ -107,6 +113,82 @@ describe('QA Lote 1: entrada al chico', () => {
     expectNoMoneyMoved(room, players, players.map(() => 1_000_000));
   });
 
+  it('impide iniciar una mano nueva si el servidor ya no controla todos los asientos', async () => {
+    const { room, players, tick, start, readyAll } = lobby(3);
+    readyAll();
+    vi.mocked(SupabaseService.renewTableSeats).mockResolvedValueOnce(false);
+    for (let i = 0; i < 5; i++) await tick.mock.calls[0][0]();
+    expect(start).not.toHaveBeenCalled();
+    expect(room.state.countdown).toBe(-1);
+    expect(players.every(player => !player.isReady)).toBe(true);
+  });
+
+  it.each([
+    { primera: true, resultado: 'rechazo' },
+    { primera: false, resultado: 'rechazo' },
+    { primera: true, resultado: 'error' },
+    { primera: false, resultado: 'error' },
+    { primera: true, resultado: 'confirmada' },
+    { primera: false, resultado: 'confirmada' },
+  ])('espera el alta de la mano antes de repartir (primera=$primera, $resultado)', async ({ primera, resultado }) => {
+    const { room, players, tick, readyAll } = lobby(3);
+    room.state.isFirstGame = primera;
+    const creation = Promise.withResolvers<boolean>();
+    vi.mocked(SupabaseService.createGameSession).mockReturnValueOnce(creation.promise);
+    const timeout = vi.spyOn(room.clock, 'setTimeout');
+    readyAll();
+    for (let i = 0; i < 5; i++) await tick.mock.calls[0][0]();
+    if (primera) timeout.mock.calls[0][0](); // La campaña estaba abierta al comenzar la intro.
+    expect(SupabaseService.createGameSession).toHaveBeenCalledTimes(1);
+    const shuffle = timeout.mock.calls.find(([, ms]) => ms === 12_000)![0];
+    const deal = shuffle();
+    expect(room.state.phase).toBe('BARAJANDO');
+    expect(tick).toHaveBeenCalledTimes(1); // Aún no hay intervalo de reparto.
+    if (resultado === 'error') creation.reject(new Error('Sin respuesta'));
+    else creation.resolve(resultado === 'confirmada');
+    await deal;
+    await shuffle(); // Un temporizador antiguo no puede reanudar la mano.
+    if (resultado === 'confirmada') {
+      expect(room.state.phase).toBe(primera ? 'SORTEO_MANO' : 'PIQUE_DEAL');
+      expect(tick).toHaveBeenCalledTimes(2);
+      expect(AlertService.recoveryManualReview).not.toHaveBeenCalled();
+    } else {
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.isFirstGame).toBe(primera);
+      expect(players.every(p => !p.isReady)).toBe(true);
+      expect(tick).toHaveBeenCalledTimes(1);
+      expect(room.broadcast).toHaveBeenCalledWith('error', { message: expect.stringContaining('Beta 1') });
+      expect(AlertService.recoveryManualReview).toHaveBeenCalledExactlyOnceWith(room.currentGameId, room.roomId);
+    }
+    expect(players.every(p => !p.cards && !p.cardCount)).toBe(true);
+    expectNoMoneyMoved(room, players, players.map(() => 1_000_000));
+    room.clock.clear();
+  });
+
+  it('sale del barajado si la base no contesta y descarta un éxito tardío', async () => {
+    vi.useFakeTimers();
+    const { room, players, tick, readyAll } = lobby(3);
+    try {
+      const opening = Promise.withResolvers<boolean>();
+      vi.mocked(SupabaseService.createGameSession).mockReturnValueOnce(opening.promise);
+      room.state.isFirstGame = false;
+      readyAll();
+      for (let i = 0; i < 5; i++) await tick.mock.calls[0][0]();
+      expect(room.state.phase).toBe('BARAJANDO');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(room.state.phase).toBe('LOBBY');
+      opening.resolve(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(room.state.phase).toBe('LOBBY');
+      expect(AlertService.recoveryManualReview).toHaveBeenCalledTimes(1);
+      expect(SupabaseService.saveRecoveryCheckpoint).not.toHaveBeenCalled();
+      expectNoMoneyMoved(room, players, players.map(() => 1_000_000));
+    } finally {
+      room.clock.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('no arranca si el saldo cae entre el último tick y el comienzo', () => {
     const { room, players, tick, start, readyAll } = lobby(3);
     readyAll();
@@ -121,7 +203,7 @@ describe('QA Lote 1: entrada al chico', () => {
     expectNoMoneyMoved(room, players, [1_000_000, 1_000_000, balanceAfterExternalMovement]);
   });
 
-  it('no aplica un empate ni un voto duplicado y descarta la propuesta al arrancar', () => {
+  it('no aplica un empate ni un voto duplicado y descarta la propuesta al arrancar', async () => {
     const { room, players, clients, tick, start, readyAll } = lobby(3);
     handleProposePique(room, clients[0], { amount: 750_000 });
     handleVotePique(room, clients[1], { approve: true });
@@ -130,7 +212,7 @@ describe('QA Lote 1: entrada al chico', () => {
     expect([room.state.piqueVotesFor, room.state.piqueVotesAgainst]).toEqual([1, 1]);
     expect([room.state.minPique, room.state.proposedPique]).toEqual([500_000, 750_000]);
     readyAll();
-    for (let i = 0; i < 6; i++) tick.mock.calls[0][0]();
+    for (let i = 0; i < 6; i++) await tick.mock.calls[0][0]();
     expect(start).toHaveBeenCalledTimes(1);
     expect([room.state.minPique, room.state.proposedPique]).toEqual([500_000, 0]);
     expect(room.deck).toEqual([]);
@@ -167,7 +249,7 @@ describe('QA Lote 1: entrada al chico', () => {
     readyAll();
     players[3].connected = false;
     room.checkStartCountdown();
-    for (let i = 0; i < 5; i++) tick.mock.calls[0][0]();
+    for (let i = 0; i < 5; i++) await tick.mock.calls[0][0]();
     expect(start).toHaveBeenCalledTimes(1);
     expect(room.state.phase).toBe(isFirstGame ? 'STARTING' : 'BARAJANDO');
     expect(room.recoveryRosterUserIds).toEqual(players.slice(0, 3).map(p => p.supabaseUserId));
@@ -175,13 +257,13 @@ describe('QA Lote 1: entrada al chico', () => {
     expect(players[3].cards).toBe('');
     if (isFirstGame) {
       timeouts.mock.calls[0][0](); // intro, crea sesión
-      timeouts.mock.calls[1][0](); // barajado inicial
+      await timeouts.mock.calls[1][0](); // barajado inicial y confirmación de la partida
       tick.mock.calls[1][0](); // primer Oro en el primer asiento elegible
       tick.mock.calls[1][0]();
       timeouts.mock.calls[2][0](); // nuevo mazo para pique
     }
     const index = isFirstGame ? 3 : 0;
-    timeouts.mock.calls[index][0]();
+    await timeouts.mock.calls[index][0]();
     for (let i = 0; i < 4; i++) tick.mock.calls[isFirstGame ? 2 : 1][0]();
     timeouts.mock.calls[index + 1][0](); // entra PIQUE
     await vi.mocked(SupabaseService.createGameSession).mock.results[0].value;
@@ -208,7 +290,7 @@ describe('QA Lote 1: entrada al chico', () => {
     vi.spyOn(room, 'allowReconnection').mockReturnValue(reconnection as ReturnType<MesaRoom['allowReconnection']>);
     readyAll();
     const grace = handleConnectionLeave(room, clients[3], 1006);
-    for (let i = 0; i < 5; i++) tick.mock.calls[0][0]();
+    for (let i = 0; i < 5; i++) await tick.mock.calls[0][0]();
     expect(room.state.phase).toBe('STARTING');
     expect(players[3].isWaiting).toBe(true);
     handleAbandon(room, clients[1]);
@@ -232,7 +314,7 @@ describe('QA Lote 1: sorteo, rotación y oráculo de evaluación', () => {
     { count, winnerSeat: 0 }, { count, winnerSeat: count - 1 },
   ]);
 
-  it.each(sorteos)('reparte sin perder cartas: $count asientos y Oro en asiento $winnerSeat (base 0)', ({ count, winnerSeat }) => {
+  it.each(sorteos)('reparte sin perder cartas: $count asientos y Oro en asiento $winnerSeat (base 0)', async ({ count, winnerSeat }) => {
     const { room, players, tick, readyAll } = lobby(count);
     const timeout = vi.spyOn(room.clock, 'setTimeout');
     const suitDraws = createDeck().filter(card => !card.endsWith('-O'));
@@ -241,9 +323,9 @@ describe('QA Lote 1: sorteo, rotación y oráculo de evaluación', () => {
       room.deck = [...room.deck.filter(card => !draws.includes(card)), ...draws.slice().reverse()];
     }).mockImplementationOnce(() => {});
     readyAll();
-    for (let i = 0; i < 5; i++) tick.mock.calls[0][0]();
+    for (let i = 0; i < 5; i++) await tick.mock.calls[0][0]();
     timeout.mock.calls[0][0](); // STARTING → BARAJANDO
-    timeout.mock.calls[1][0](); // BARAJANDO → SORTEO_MANO
+    await timeout.mock.calls[1][0](); // BARAJANDO → SORTEO_MANO
     expectInventarioCompleto(room);
     const sorteoTick = tick.mock.calls[1][0];
     for (const card of draws) {

@@ -1,3 +1,5 @@
+import { HAND_LIMIT_CENTS } from "../core/hand-budget";
+import { formatChips } from "../core/format-chips";
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
@@ -27,7 +29,7 @@ export function handleProposePique(room: MesaRoom, client: Client, message: Prop
   if (r.state.proposedPique > 0) return; // Ya hay una propuesta activa
 
   const amount = message.amount;
-  if (typeof amount !== "number" || amount < 500_000 || amount > 50_000_000) return;
+  if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 500_000 || amount > HAND_LIMIT_CENTS) return;
   if (amount === r.state.minPique) return; // No tiene sentido proponer el mismo valor
 
   r.piqueProposerId = client.sessionId;
@@ -42,8 +44,7 @@ export function handleProposePique(room: MesaRoom, client: Client, message: Prop
     .filter((p: Player) => p.connected && !p.isWaiting && p.id !== client.sessionId);
   r.state.piqueVotersTotal = voters.length;
 
-  r.state.lastAction = `${player.nickname} propone Pique Fijo de $${(amount / 100).toLocaleString()}`;
-  console.log(`[MesaRoom] ${player.nickname} propone pique fijo: $${amount / 100}`);
+  r.state.lastAction = `${player.nickname} propone Pique Fijo de ${formatChips(amount)}`;
 
   // Si es el único jugador, auto-aprobar
   if (voters.length === 0) {

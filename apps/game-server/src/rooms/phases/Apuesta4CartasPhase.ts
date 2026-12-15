@@ -21,7 +21,6 @@ export const apuesta4CartasPhase: IGamePhase = {
     r.apuesta4OriginalManoId = r.state.activeManoId;
     r.pendingPasoJuegoPlayerId = "";
     r.pendingPasoJuegoPhase = "";
-    console.log(`[MesaRoom] Iniciando APUESTA_4_CARTAS: ronda de apuestas con 4 cartas`);
     r.pasoPendienteIds.clear();
     r.state.players.forEach((p: Player) => { p.hasActed = false; p.roundBet = 0; p.declinedApuesta4Bet = false; });
     r.state.currentMaxBet = 0;

@@ -15,8 +15,8 @@ export function setupSessionKickListener(room: MesaRoom): void {
   const r: RoomCtx = room;
   try {
     r.redisSub = createRedisSubscriber();
-    r.redisSub.subscribe("session_kick", WALLET_CREDIT_CHANNEL).catch((err: Error) => {
-      console.warn("[MesaRoom] Redis subscribe failed:", err.message);
+    r.redisSub.subscribe("session_kick", WALLET_CREDIT_CHANNEL).catch(() => {
+      console.warn("[MesaRoom] Redis subscribe failed.");
     });
 
     r.redisSub.on("message", (channel: string, message: string) => {
@@ -28,18 +28,18 @@ export function setupSessionKickListener(room: MesaRoom): void {
       try {
         const { userId, deviceId } = JSON.parse(message);
         handleSessionKick(room, userId, deviceId);
-      } catch (e) {
-        console.warn("[MesaRoom] Invalid session_kick payload:", message);
+      } catch {
+        console.warn("[MesaRoom] Invalid session_kick payload.");
       }
     });
 
-    r.redisSub.on("error", (err: Error) => {
+    r.redisSub.on("error", () => {
       if (process.env.NODE_ENV === "development") {
-        console.warn("[MesaRoom] Redis sub error:", err.message);
+        console.warn("[MesaRoom] Redis sub error.");
       }
     });
-  } catch (e) {
-    console.warn("[MesaRoom] Could not setup session kick listener:", (e as Error).message);
+  } catch {
+    console.warn("[MesaRoom] Could not setup session kick listener.");
   }
 }
 
@@ -51,10 +51,6 @@ export function handleSessionKick(room: MesaRoom, userId: string, newDeviceId: s
       (player as Player).supabaseUserId === userId &&
       (player as Player).deviceId !== newDeviceId
     ) {
-      console.log(
-        `[RECONNECT:SESSION_KICK] ${(player as Player).nickname} (session: ${sessionId}) — replaced by device ${newDeviceId}`
-      );
-
       const targetClient = r.clientMap.get(sessionId) || r.clients.find((c: any) => c.sessionId === sessionId);
       if (targetClient) {
         targetClient.send("ForceLogout", {

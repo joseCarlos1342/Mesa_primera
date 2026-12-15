@@ -1,0 +1,88 @@
+import { recordRoomEvent } from '../services/RoomObservability';
+import { MesaRoom } from './MesaRoom';
+import { HAND_LIMIT_CENTS } from './core/hand-budget';
+import { MIN_BALANCE_CENTS } from './core/constants';
+import { SupabaseService } from '../services/SupabaseService';
+import { recoveryPermit } from '../services/RecoveryPolicy';
+import { isDraining, isEngineReady } from '../runtime-state';
+
+const denoms = [100_000, 200_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
+const invalidTable = 'Mesa no disponible. Actualiza el lobby.';
+
+function readCatalogRow(row: unknown, expectedName?: string) {
+  if (!row || typeof row !== 'object') throw new Error(invalidTable);
+  const {
+    id, name, is_active, game_type, table_category, max_players: maxPlayers,
+    min_entry_cents: minEntry, min_pique_cents: minPique, disabled_chips: disabledChips,
+  } = row as Record<string, unknown>;
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+      || typeof name !== 'string' || !name.trim() || name.length > 80
+      || (expectedName !== undefined && (name !== expectedName || is_active !== true))
+      || (game_type !== 'primera_28' && game_type !== 'primera')
+      || (table_category !== 'common' && table_category !== 'custom')
+      || typeof maxPlayers !== 'number' || !Number.isInteger(maxPlayers) || maxPlayers < 3 || maxPlayers > 7
+      || typeof minPique !== 'number' || !Number.isSafeInteger(minPique) || minPique <= 0 || minPique > HAND_LIMIT_CENTS
+      || typeof minEntry !== 'number' || !Number.isSafeInteger(minEntry) || minEntry < minPique
+      || minPique % 100_000 !== 0 || minEntry % 100_000 !== 0
+      || !Array.isArray(disabledChips) || disabledChips.length >= denoms.length
+      || new Set(disabledChips).size !== disabledChips.length || !disabledChips.every(chip => denoms.includes(chip))
+      || (table_category === 'common' && (minEntry !== MIN_BALANCE_CENTS || minPique !== 500_000 || disabledChips.length))) {
+    throw new Error(invalidTable);
+  }
+  return { id, tableName: name, maxPlayers, minEntry, minPique, disabledChips, isCustom: table_category === 'custom' };
+}
+
+async function authorizeCreation(options: Record<string, unknown>) {
+  const { tableName, userId, accessToken, recovery, recoveryContext } = options;
+  // Una sustitución interna puede rescatar la mano aunque la mesa se haya
+  // desactivado. La autorización no viaja en JSON ni la concede el cliente.
+  if (options.recoveryPermit === recoveryPermit && recovery && typeof recovery === 'object'
+      && 'currentGameId' in recovery && typeof recovery.currentGameId === 'string') {
+    const table = readCatalogRow(await SupabaseService.getRecoveryTable(recovery.currentGameId));
+    return { ...table, recovery, recoveryContext };
+  }
+  if (!isEngineReady() || isDraining()) throw new Error(invalidTable);
+  if (recovery !== undefined || recoveryContext !== undefined || options.spectator
+      || typeof tableName !== 'string' || !tableName.trim() || tableName.length > 80
+      || typeof userId !== 'string' || !userId || typeof accessToken !== 'string' || !accessToken
+      || !await SupabaseService.validateRecoveryIdentity(accessToken, userId)
+      || !await SupabaseService.canJoinBeta(userId)) throw new Error('Acceso denegado a la mesa de Beta 1.');
+  return readCatalogRow(await SupabaseService.getBetaTable(tableName), tableName);
+}
+
+// Beta 1 despliega un único proceso de Colyseus. Comprobar y reservar sin
+// await entre ambos pasos incluye las altas concurrentes aún no publicadas.
+const openTables = new Set<string>();
+export class BetaMesaRoom extends MesaRoom {
+  private admissionClosed = false;
+
+  override async onCreate(options: Record<string, unknown>) {
+    const config = await authorizeCreation(options);
+    if (isDraining() || this.admissionClosed) throw new Error(invalidTable);
+    if (openTables.has(config.id)) throw new Error('Esta mesa ya está abierta. Actualiza el lobby.');
+    if (openTables.size >= 5) throw new Error('Capacidad completa. Ya hay cinco mesas abiertas. Únete a una mesa disponible.');
+    openTables.add(config.id);
+    this.catalogTableId = config.id;
+    this.maxClients = config.maxPlayers;
+    try {
+      await super.onCreate(config);
+      recordRoomEvent(this, 'room_created');
+    } catch (error) {
+      this.releaseSlot();
+      throw error;
+    }
+  }
+
+  private releaseSlot() {
+    if (this.catalogTableId) openTables.delete(this.catalogTableId);
+    this.catalogTableId = undefined;
+  }
+
+  override onDispose() {
+    this.admissionClosed = true;
+    if (this.catalogTableId && this.state) recordRoomEvent(this, 'room_disposed');
+    this.releaseSlot();
+    // Colyseus también descarta las solicitudes rechazadas antes de crear estado.
+    if (this.state) return super.onDispose();
+  }
+}

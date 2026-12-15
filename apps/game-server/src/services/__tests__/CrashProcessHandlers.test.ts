@@ -12,6 +12,8 @@ describe("installCrashProcessHandlers", () => {
     const starts = vi.fn();
     const stopDispatcher = vi.fn();
     const startDispatcher = vi.fn(() => stopDispatcher);
+    const stopVoiceCleanup = vi.fn();
+    const startVoiceCleanup = vi.fn(() => stopVoiceCleanup);
     const loadWebPush = vi.fn(() => ({ default: { setVapidDetails: vi.fn() } }));
     vi.doMock('web-push', loadWebPush);
     const queues: string[] = [];
@@ -29,6 +31,7 @@ describe("installCrashProcessHandlers", () => {
     vi.doMock('../../app.config', () => ({ default: {} }));
     vi.doMock('../../cron/integrityCheck', () => ({ startIntegrityCron: starts }));
     vi.doMock('../../cron/antiCollusion', () => ({ startAntiCollusionCron: starts }));
+    vi.doMock('../../cron/beta-voice-cleanup', () => ({ startBetaVoiceCleanup: startVoiceCleanup }));
     vi.doMock('../socket', async (importOriginal) => ({
       ...await importOriginal<typeof import('../socket')>(),
       initializeSocketIOServer: starts.mockReturnValue({}),
@@ -41,6 +44,9 @@ describe("installCrashProcessHandlers", () => {
     vi.doMock('../notification-dispatcher', () => ({ startNotificationDispatcher: startDispatcher }));
     vi.doMock('../ReplayFileService', () => ({ ReplayFileService: { stopCleanupJob: vi.fn() } }));
     try {
+      vi.stubEnv('MESA_BETA_TARGET', 'local');
+      vi.stubEnv('SUPABASE_URL', 'http://localhost:54321');
+      vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost:54321');
       await import('../../index');
       await vi.waitFor(() => expect(listeners.has('SIGTERM')).toBe(true));
       if (!early) {
@@ -55,9 +61,12 @@ describe("installCrashProcessHandlers", () => {
         expect(startDispatcher).not.toHaveBeenCalled();
       }
       expect(stopDispatcher).toHaveBeenCalledTimes(early ? 0 : 1);
+      expect(startVoiceCleanup).toHaveBeenCalledTimes(early ? 0 : 1);
+      expect(stopVoiceCleanup).toHaveBeenCalledTimes(early ? 0 : 1);
       expect(loadWebPush).not.toHaveBeenCalled();
       expect(queues).not.toContain('push-notifications');
     } finally {
+      vi.unstubAllEnvs();
       on.mockRestore(); exit.mockRestore(); vi.doUnmock('@colyseus/tools'); vi.resetModules();
     }
   });

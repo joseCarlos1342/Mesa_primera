@@ -116,7 +116,7 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
     // Aviso para cualquier otra mesa donde esté sentado el receptor (solo el userId).
     void Promise.resolve()
       .then(() => redis.publish(WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: recipientUserId })))
-      .catch((err: Error) => console.warn("[TransferCommand] No se pudo publicar wallet_credit:", err?.message));
+      .catch(() => console.warn("[TransferCommand] No se pudo publicar wallet_credit."));
 
     reply({
       success: true,
@@ -133,17 +133,8 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
         newBalance: room.state.players.get(recipientSessionId)?.chips ?? 0,
       });
     }
-
-    console.log(JSON.stringify({
-      event: "table_transfer",
-      roomId: room.roomId,
-      phase: room.state.phase,
-      operationId,
-      amountCents,
-      idempotent: result.idempotent === true,
-    }));
-  } catch (e) {
-    console.error("[TransferCommand] Error inesperado:", (e as Error)?.message);
+  } catch {
+    console.error("[TransferCommand] Error inesperado.");
     reply({
       success: false,
       error: "Error interno al procesar la transferencia",

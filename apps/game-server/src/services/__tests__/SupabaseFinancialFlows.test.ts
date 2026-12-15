@@ -121,12 +121,12 @@ describe("SupabaseService: pique, banda pendiente, recargas y recovery", () => {
   });
 
   describe("verifyRecoveryFinancials", () => {
-    const expected = { potCents: 3_000_000, players: [{ userId: "a", chips: 8_300_000, contributedCents: 1_500_000 }] };
+    const expected = { potCents: 3_000_000, players: [{ userId: "a", chips: 8_300_000, contributedCents: 1_500_000, handBetCents: 2_000_000 }] };
     it("envía el snapshot y devuelve la evidencia", async () => {
       mockRpc.mockResolvedValue({ data: { verified: true, digest: "d", mismatches: [] }, error: null });
       await expect(SupabaseService.verifyRecoveryFinancials("g", expected)).resolves.toEqual({ verified: true, gameId: "g", digest: "d", mismatches: [], errorCode: undefined });
       expect(mockRpc).toHaveBeenCalledWith("verify_game_recovery_financials", {
-        p_game_id: "g", p_expected: { pot_cents: 3_000_000, players: [{ user_id: "a", chips: 8_300_000, contributed_cents: 1_500_000 }] },
+        p_game_id: "g", p_expected: { pot_cents: 3_000_000, players: [{ user_id: "a", chips: 8_300_000, contributed_cents: 1_500_000, hand_bet_cents: 2_000_000 }] },
       });
     });
     it("una discrepancia es verificación negativa, no error", async () => {

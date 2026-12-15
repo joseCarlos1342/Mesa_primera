@@ -105,6 +105,12 @@ describe('SupabaseService — Extended Coverage', () => {
       });
     });
 
+    it('no imprime la identidad, el saldo ni el texto del error RPC', async () => {
+      mockRpc.mockRejectedValueOnce(new Error('secreto-de-prueba'));
+      await SupabaseService.awardPot('jugador-privado', 95000, 5000, 'game-1');
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toMatch(/secreto-de-prueba|jugador-privado|95000/);
+    });
+
     it('recordBet writes a debit ledger entry with phase metadata', async () => {
       vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
       mockRpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue({
@@ -411,7 +417,6 @@ describe('SupabaseService — Extended Coverage', () => {
 
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining('Error updating stats'),
-        expect.any(Error),
       );
     });
   });
@@ -464,6 +469,34 @@ describe('SupabaseService — Extended Coverage', () => {
     });
   });
 
+  describe('catálogo de mesas de Beta 1', () => {
+    it('busca por nombre exacto, actividad y fila única, sin aceptar errores junto al resultado', async () => {
+      const row = { id: 'mesa-a' };
+      const query = {
+        select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), abortSignal: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValueOnce({ data: row, error: null })
+          .mockResolvedValueOnce({ data: row, error: {} }).mockRejectedValueOnce(new Error('offline')),
+      };
+      mockFrom.mockReturnValue(query);
+      await expect(SupabaseService.getBetaTable('Norte')).resolves.toEqual(row);
+      expect(query.eq).toHaveBeenCalledWith('name', 'Norte');
+      expect(query.eq).toHaveBeenCalledWith('is_active', true);
+      await expect(SupabaseService.getBetaTable('Norte')).resolves.toBeNull();
+      await expect(SupabaseService.getBetaTable('Norte')).resolves.toBeNull();
+    });
+
+    it('guarda cada partida en su mesa autorizada y nunca crea una por defecto', async () => {
+      const upsert = vi.fn().mockResolvedValue({ error: null });
+      mockFrom.mockReturnValue({ upsert });
+      await expect(SupabaseService.createGameSession('g1', 'mesa-a')).resolves.toBe(true);
+      await expect(SupabaseService.createGameSession('g2', 'mesa-b')).resolves.toBe(true);
+      await expect(SupabaseService.createGameSession('g3', undefined)).resolves.toBe(false);
+      expect(upsert).toHaveBeenNthCalledWith(1, { id: 'g1', table_id: 'mesa-a', status: 'in_progress' });
+      expect(upsert).toHaveBeenNthCalledWith(2, { id: 'g2', table_id: 'mesa-b', status: 'in_progress' });
+      expect(mockFrom).not.toHaveBeenCalledWith('tables');
+    });
+  });
+
   // ── saveReplay ────────────────────────────────────────────
 
   describe('saveReplay', () => {
@@ -471,21 +504,14 @@ describe('SupabaseService — Extended Coverage', () => {
       mockReplayFileSave.mockReturnValue(true);
       mockReplayGetMonthDir.mockReturnValue('2026-04');
 
-      // Mock supabase for games upsert + game_replays insert
-      const mockUpsert = vi.fn().mockResolvedValue({ error: null });
+      // Mock supabase for games update + game_replays insert
+      const update = vi.fn().mockReturnThis();
+      const eq = vi.fn().mockResolvedValue({ error: null });
       const mockInsert = vi.fn().mockResolvedValue({ error: null });
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
 
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            single: mockSelectSingle,
-          };
-        }
         if (table === 'games') {
-          return { upsert: mockUpsert };
+          return { update, eq };
         }
         if (table === 'game_replays') {
           return { insert: mockInsert };
@@ -499,6 +525,8 @@ describe('SupabaseService — Extended Coverage', () => {
       );
 
       expect(mockReplayFileSave).toHaveBeenCalled();
+      expect(update).toHaveBeenCalledWith({ status: 'finished' });
+      expect(eq).toHaveBeenCalledWith('id', 'game-1');
       expect(mockInsert).toHaveBeenCalledWith(
         expect.objectContaining({
           game_id: 'game-1',
@@ -510,12 +538,8 @@ describe('SupabaseService — Extended Coverage', () => {
     it('logs CRITICAL when filesystem save fails', async () => {
       mockReplayFileSave.mockReturnValue(false);
 
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
-        }
-        return { upsert: vi.fn().mockResolvedValue({ error: null }), insert: vi.fn().mockResolvedValue({ error: null }) };
+        return { update: vi.fn().mockReturnThis(), eq: vi.fn().mockResolvedValue({ error: null }), insert: vi.fn().mockResolvedValue({ error: null }) };
       });
 
       await SupabaseService.saveReplay('game-2', 'seed-2', [], []);
@@ -529,13 +553,9 @@ describe('SupabaseService — Extended Coverage', () => {
       mockReplayFileSave.mockReturnValue(true);
       mockReplayGetMonthDir.mockReturnValue('2026-04');
 
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
-        }
         if (table === 'games') {
-          return { upsert: vi.fn().mockResolvedValue({ error: null }) };
+          return { update: vi.fn().mockReturnThis(), eq: vi.fn().mockResolvedValue({ error: null }) };
         }
         if (table === 'game_replays') {
           return { insert: vi.fn().mockResolvedValue({ error: { message: 'duplicate replay' } }) };
@@ -548,8 +568,8 @@ describe('SupabaseService — Extended Coverage', () => {
 
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining('replay save failed'),
-        expect.stringContaining('duplicate replay'),
       );
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('duplicate replay');
     });
   });
 
@@ -558,19 +578,15 @@ describe('SupabaseService — Extended Coverage', () => {
   describe('createGameSession', () => {
     it('upserts a game row with in_progress status', async () => {
       const mockUpsert = vi.fn().mockResolvedValue({ error: null });
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
 
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
-        }
         if (table === 'games') {
           return { upsert: mockUpsert };
         }
         return {};
       });
 
-      await SupabaseService.createGameSession('game-new', 'Table Alpha');
+      await SupabaseService.createGameSession('game-new', 'table-1');
 
       expect(mockUpsert).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -582,24 +598,16 @@ describe('SupabaseService — Extended Coverage', () => {
 
     it('handles error without throwing', async () => {
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            single: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
-          };
-        }
         if (table === 'games') {
           return { upsert: vi.fn().mockResolvedValue({ error: { message: 'constraint violation' } }) };
         }
         return {};
       });
 
-      await SupabaseService.createGameSession('game-err', 'Table');
+      await SupabaseService.createGameSession('game-err', 'table-1');
 
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining('Error creating game session'),
-        expect.anything(),
       );
     });
   });
@@ -681,21 +689,15 @@ describe('SupabaseService — Extended Coverage', () => {
 
   describe('financial and access helpers', () => {
     it('creates a game session with in_progress status', async () => {
-      const tableQuery = {
-        select: vi.fn().mockReturnThis(),
-        limit: vi.fn().mockReturnThis(),
-        single: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
-      };
       const gameQuery = {
         upsert: vi.fn().mockResolvedValue({ error: null }),
       };
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') return tableQuery;
         if (table === 'games') return gameQuery;
         throw new Error(`Unexpected table: ${table}`);
       });
 
-      await SupabaseService.createGameSession('game-1', 'Mesa Principal');
+      await SupabaseService.createGameSession('game-1', 'table-1');
 
       expect(mockFrom).toHaveBeenCalledWith('games');
       expect(gameQuery.upsert).toHaveBeenCalledWith({ id: 'game-1', table_id: expect.any(String), status: 'in_progress' });
@@ -932,6 +934,37 @@ describe('SupabaseService.getSocketIdentity y AAL2 en soporte', () => {
       .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: null });
   });
 
+  it('solo confirma adjuntos guardados del ticket y usuario indicados', async () => {
+    const query = {
+      select: vi.fn().mockReturnThis(), abortSignal: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValueOnce({ data: { id: 'a1' }, error: null })
+        .mockResolvedValueOnce({ data: { id: 'a1' }, error: {} }).mockResolvedValueOnce({ data: null, error: null }),
+    };
+    mockFrom.mockReturnValue(query);
+    await expect(SupabaseService.ownsSupportAttachment('a1', 't1', 'p1')).resolves.toBe(true);
+    expect(mockFrom).toHaveBeenCalledWith('support_attachments');
+    expect(query.eq.mock.calls).toEqual([['id', 'a1'], ['ticket_id', 't1'], ['uploaded_by', 'p1']]);
+    await expect(SupabaseService.ownsSupportAttachment('a1', 't1', 'p1')).resolves.toBe(false);
+    await expect(SupabaseService.ownsSupportAttachment('a1', 't1', 'p1')).resolves.toBe(false);
+  });
+
+  it('publica solo mensajes del autor verificado y nunca su UUID', async () => {
+    const row = { id: 'm1', ticket_id: 't1', user_id: 'p1', from_admin: false, message: 'Texto', created_at: 'hora' };
+    const query = {
+      select: vi.fn().mockReturnThis(), abortSignal: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({ data: row, error: null }),
+    };
+    mockFrom.mockReturnValue(query);
+    const actor = { role: 'player' as const, userId: 'p1' };
+    await expect(SupabaseService.getSupportMessageEvent('m1', 't1', actor)).resolves.toEqual({
+      ticketId: 't1', messageId: 'm1', from: 'player', message: 'Texto', timestamp: 'hora',
+    });
+    for (const patch of [{ user_id: 'p2' }, { from_admin: null }, { from_admin: true }, { message: {} }, { ticket_id: 'otro' }]) {
+      query.single.mockResolvedValueOnce({ data: { ...row, ...patch }, error: null });
+      await expect(SupabaseService.getSupportMessageEvent('m1', 't1', actor)).resolves.toBeNull();
+    }
+  });
+
   it('exige AAL2 para acceso admin en canAccessSupportTicket', async () => {
     await expect(SupabaseService.canAccessSupportTicket('t1', { userId: 'admin-1', role: 'admin', aal: 'aal1' }))
       .resolves.toBe(false);
@@ -939,5 +972,40 @@ describe('SupabaseService.getSocketIdentity y AAL2 en soporte', () => {
       .resolves.toBe(false);
     await expect(SupabaseService.canAccessSupportTicket('t1', { userId: 'admin-1', role: 'admin', aal: 'aal2' }))
       .resolves.toBe(true);
+  });
+});
+
+describe('Campaña de Beta 1', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    [true, null, true], [false, null, false], ['true', null, false], [true, {}, false],
+  ])('exige confirmación literal de la campaña %j con error %j', async (data, error, active) => {
+    vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
+    const abortSignal = vi.fn().mockResolvedValue({ data, error });
+    mockRpc.mockReturnValueOnce({ abortSignal });
+    expect(await SupabaseService.isBetaCampaignActive()).toBe(active);
+    expect(mockRpc).toHaveBeenLastCalledWith('beta_campaign_active', { p_target: 'beta1-demo' });
+    expect(abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal));
+  });
+
+  it('deniega el ingreso si la consulta falla y no continúa al ledger', async () => {
+    mockRpc.mockImplementationOnce(() => { throw new Error('timeout'); });
+    mockFrom.mockClear();
+    expect(await SupabaseService.canJoinBeta('player')).toBe(false);
+    expect(mockFrom).not.toHaveBeenCalled();
+  });
+
+  it.each([[null, false], [{ id: 'entry' }, true]])('comprueba la bienvenida del jugador %j', async (data, allowed) => {
+    vi.stubEnv('MESA_BETA_TARGET', 'local');
+    mockRpc.mockReturnValueOnce({ abortSignal: vi.fn().mockResolvedValue({ data: true, error: null }) });
+    const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+      abortSignal: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data, error: null }) };
+    mockFrom.mockReturnValueOnce(query);
+    expect(await SupabaseService.canJoinBeta('player')).toBe(allowed);
+    expect(mockRpc).toHaveBeenLastCalledWith('beta_campaign_active', { p_target: 'local' });
+    expect(mockFrom).toHaveBeenLastCalledWith('ledger');
+    expect(query.eq).toHaveBeenCalledWith('user_id', 'player');
+    expect(query.eq).toHaveBeenCalledWith('type', 'demo_welcome');
   });
 });

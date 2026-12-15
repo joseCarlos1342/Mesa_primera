@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createClient } from '@supabase/supabase-js';
 
@@ -46,6 +47,15 @@ describe('AlertService', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
     const payload = { severity: 'critical' as const, category: 'private-id', title: 'privado', message: 'privado' };
     try {
+      vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
+      vi.stubEnv('OPS_ALERT_WEBHOOK_URL', 'https://example.invalid/hook');
+      vi.stubEnv('MESA_BETA_ALERT_WEBHOOK_SHA256', '');
+      AlertService.emit(payload);
+      expect(fetchMock).not.toHaveBeenCalled();
+      vi.stubEnv('MESA_BETA_ALERT_WEBHOOK_SHA256', createHash('sha256').update('https://example.invalid/hook').digest('hex'));
+      vi.stubEnv('OPS_ALERT_WEBHOOK_URL', 'https://example.invalid/otro');
+      AlertService.emit(payload);
+      expect(fetchMock).not.toHaveBeenCalled();
       vi.stubEnv('OPS_ALERT_WEBHOOK_URL', 'http://example.invalid/private');
       AlertService.emit(payload);
       expect(fetchMock).not.toHaveBeenCalled();
@@ -64,7 +74,7 @@ describe('AlertService', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('url-privada');
     } finally {
-      vi.stubEnv('OPS_ALERT_WEBHOOK_URL', '');
+      vi.unstubAllEnvs();
       fetchMock.mockRestore();
     }
   });
@@ -82,7 +92,7 @@ describe('AlertService', () => {
   // ── emit() ──────────────────────────────────────────────
 
   describe('emit', () => {
-    it('logs a warning with the alert prefix and title', () => {
+    it('registra la gravedad sin publicar el mensaje de la alerta', () => {
       AlertService.emit({
         severity: 'critical',
         category: 'settlement',
@@ -93,9 +103,7 @@ describe('AlertService', () => {
       expect(consoleWarnSpy).toHaveBeenCalledWith(
         expect.stringContaining('[ServerAlert]'),
       );
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Test alert'),
-      );
+      expect(JSON.stringify(consoleWarnSpy.mock.calls)).not.toMatch(/Test alert|Details here/);
     });
 
     it('uses 🚨 prefix for critical severity', () => {
@@ -193,8 +201,8 @@ describe('AlertService', () => {
 
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining('[AlertService]'),
-        expect.stringContaining('insert failed'),
       );
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('insert failed');
     });
   });
 
@@ -361,7 +369,6 @@ describe('AlertService', () => {
       expect(mockInsertAsync).toHaveBeenCalledTimes(1);
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining('Failed to persist alert after retries'),
-        expect.any(String),
       );
     });
 
@@ -377,8 +384,8 @@ describe('AlertService', () => {
       expect(mockInsertAsync).toHaveBeenCalledTimes(3);
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining('Failed to persist alert after retries'),
-        'persistent failure',
       );
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('persistent failure');
     });
 
     it('uses ℹ️ prefix for async info severity', async () => {
@@ -420,8 +427,8 @@ describe('AlertService', () => {
           title: 'No key async',
         });
 
-        expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining('No key sync'));
-        expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining('No key async'));
+        expect(consoleWarnSpy).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(consoleWarnSpy.mock.calls)).not.toContain('No key');
         expect(mockFrom).not.toHaveBeenCalled();
         expect(mockInsert).not.toHaveBeenCalled();
         expect(mockInsertAsync).not.toHaveBeenCalled();

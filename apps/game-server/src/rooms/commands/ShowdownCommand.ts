@@ -1,3 +1,4 @@
+import { availableBet, remainingHandBudget } from "../core/hand-budget";
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
@@ -108,7 +109,7 @@ export function handleDeclararJuego(room: MesaRoom, client: Client, message: Dec
 
   const hand = evaluateHand(player.cards);
   const tiene = hand.type !== 'NINGUNA';
-  const manualAllIn = player.isAllIn && player.chips === 0 && tiene;
+  const manualAllIn = player.isAllIn && availableBet(player) === 0 && tiene;
   if (manualAllIn && message?.tiene !== true) return;
   r.clearTurnTimer();
 
@@ -119,10 +120,8 @@ export function handleDeclararJuego(room: MesaRoom, client: Client, message: Dec
 
   if (tiene) {
     r.state.lastAction = `${player.nickname} declara: ¡Tengo ${hand.type}!`;
-    console.log(`[MesaRoom] ${player.nickname} declara tener juego (${hand.type}, ${hand.points} pts)`);
   } else {
     r.state.lastAction = `${player.nickname} declara: No tengo juego`;
-    console.log(`[MesaRoom] ${player.nickname} declara no tener juego`);
   }
 
   r.advanceTurnDeclarar();
@@ -227,7 +226,6 @@ export function handleLlevoJuego(room: MesaRoom, client: Client): void {
   player.hasActed = true;
   player.revealedCards = player.cards;
   r.state.lastAction = `¡${player.nickname} lleva juego!`;
-  console.log(`[MesaRoom] ${player.nickname} declara Llevo Juego en DESCARTE`);
 
   r.recordEvent({ event: 'action', phase: 'DESCARTE', player: client.sessionId, action: 'llevo-juego', time: Date.now(), rng_state: r.getRngState() });
 
@@ -294,7 +292,6 @@ export function handlePasoJuegoResponse(room: MesaRoom, client: Client, message:
       player.isFolded = true;
       player.revealedCards = player.cards;
       r.state.lastAction = `¡${player.nickname} lleva juego!`;
-      console.log(`[MesaRoom] ${player.nickname} lleva juego en APUESTA_4_CARTAS — sale del pozo principal, pique diferido`);
 
       r.broadcast("pique-fold-reveal", {
         playerId: client.sessionId,
@@ -311,7 +308,6 @@ export function handlePasoJuegoResponse(room: MesaRoom, client: Client, message:
       // Otras fases: revelar cartas, resolver pique inmediatamente via PIQUE_REVEAL
       player.revealedCards = player.cards;
       r.state.lastAction = `¡${player.nickname} lleva juego!`;
-      console.log(`[MesaRoom] ${player.nickname} lleva juego inmediatamente en ${resolvePhase}`);
 
       r.pendingLlevoJuegoPlayerId = client.sessionId;
       r.phaseBeforePiqueReveal = resolvePhase;
@@ -331,7 +327,6 @@ export function handlePasoJuegoResponse(room: MesaRoom, client: Client, message:
     player.isFolded = true;
     player.hasActed = true;
     r.state.lastAction = `${player.nickname} no lleva juego — se bota`;
-    console.log(`[MesaRoom] ${player.nickname} no lleva juego — fold inmediato en ${resolvePhase}`);
 
     const wasMano = player.id === r.state.activeManoId;
     r.collectPlayerCards(client.sessionId, resolvePhase === 'APUESTA_4_CARTAS' && wasMano && r.seatOrder.length === 7);
@@ -366,14 +361,18 @@ export function handleJuegoValidationResponse(room: MesaRoom, client: Client, me
   // Validar monto mínimo para "call"
   if (action === 'call') {
     const betAmount = amount ?? r.state.minPique;
-    if (!Number.isSafeInteger(betAmount) || betAmount < r.state.minPique) return; // No puede apostar menos del mínimo
+    const player = r.state.players.get(playerId);
+    if (!player || player.isAllIn || availableBet(player) <= 0 || !Number.isSafeInteger(betAmount)
+        || betAmount < Math.min(r.state.minPique, availableBet(player))
+        || (betAmount > remainingHandBudget(player) && betAmount !== r.state.minPique)) {
+      client.send('error', { message: 'Revisa el mínimo y las fichas disponibles para esta mano.' });
+      return;
+    }
   }
 
   // Guardar respuesta
   r.juegoValidationResponses.set(playerId, { action: action!, amount });
   r.juegoValidationPendingIds.delete(playerId);
-
-  console.log(`[MesaRoom] JUEGO_VALIDACION: ${r.state.players.get(playerId)?.nickname} → ${action}${amount ? ` $${amount}` : ''}`);
 
   // Si todos respondieron → resolver
   if (r.juegoValidationPendingIds.size === 0) {

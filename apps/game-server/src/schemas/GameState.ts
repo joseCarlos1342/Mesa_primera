@@ -14,6 +14,8 @@ export class Player extends Schema {
   /** Jugador que pasó con juego en APUESTA_4_CARTAS — reclamará el pique en DESCARTE. */
   @type("boolean") passedWithJuego: boolean = false;
   @type("number") chips: number = 0;
+  /** Débitos brutos de la mano demo, incluidos pique y banda. Se conserva entre fases. */
+  @type("uint32") handBetCents: number = 0;
   /** Apuesta del jugador en la ronda de apuestas actual (se resetea por fase). */
   @type("uint32") roundBet: number = 0;
   /** Posición de turno relativa a La Mano: 1 = La Mano, 2 = siguiente, etc. 0 = aún no asignado. */
@@ -69,7 +71,8 @@ export class GameState extends Schema {
   @type("uint8") minPlayers: number = 3;
   @type("uint8") maxPlayers: number = 7;
   @type("number") countdown: number = -1; // -1 significa inactivo
-  @type("string") lastSeed: string = ""; // Seed del RNG para auditoría
+  // Solo para recuperación y auditoría del servidor. No sincronizar con clientes.
+  lastSeed: string = "";
   @type("string") lastAction: string = ""; // Para mostrar mensajes como "Dario va $5.000 para Pique" en UI
   @type("uint8") showdownTimer: number = 0; // Temporizador para Mostrar/No Mostrar cartas
   @type("uint32") currentMaxBet: number = 0; // Apuesta más alta en la fase actual

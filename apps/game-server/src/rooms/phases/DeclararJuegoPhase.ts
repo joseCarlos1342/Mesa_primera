@@ -40,7 +40,6 @@ export const declararJuegoPhase: IGamePhase = {
     }
 
     r.state.phase = "DECLARAR_JUEGO";
-    console.log(`[MesaRoom] Iniciando Declaración de Juego`);
     r.state.players.forEach((p: Player) => { p.hasActed = false; p.declaredJuego = null; });
 
     // Send each player their valid option via private message

@@ -1,3 +1,5 @@
+import { availableBet, commitBet, HAND_LIMIT_CENTS, remainingHandBudget } from "../core/hand-budget";
+import { formatChips } from "../core/format-chips";
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { evaluateHand } from "../combinations";
@@ -26,10 +28,19 @@ export function validateDroppedCards(hand: string, droppedCards: unknown): dropp
 }
 
 export function validateBetAmount(amount: unknown): amount is number {
-  return typeof amount === 'number' && Number.isFinite(amount) && Number.isInteger(amount) && amount > 0;
+  return typeof amount === 'number' && Number.isSafeInteger(amount) && amount > 0;
+}
+
+/** Una subida voluntaria nunca se convierte en un resto sin confirmación. */
+function exceedsHandLimit(client: Client, player: Player, amount: number): boolean {
+  const remaining = remainingHandBudget(player);
+  if (amount <= remaining) return false;
+  client.send("error", { message: `El límite por mano es de ${formatChips(HAND_LIMIT_CENTS)}. Te quedan ${formatChips(remaining)} para apostar.` });
+  return true;
 }
 
 export async function handlePlayerAction(room: MesaRoom, client: Client, message: any): Promise<void> {
+  if (!message || typeof message.action !== 'string') return;
   const phase = room.state.phase;
   const game = room.currentGameId;
   const turn = room.state.turnPlayerId;
@@ -87,17 +98,18 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
 async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, amount?: number): Promise<boolean> {
   const price = room.state.currentMaxBet || room.state.minPique;
   const maySetPrice = !room.state.currentMaxBet && player.id === room.state.activeManoId;
-  const actualBet = Math.min(amount ?? price, player.chips);
-  if (actualBet > MAX_LEDGER_ENTRY_CENTS) {
-    client.send("error", { message: "El importe de la apuesta excede el máximo permitido" });
-    return false;
-  }
+  const requested = amount ?? price;
+  if (maySetPrice && exceedsHandLimit(client, player, requested)) return false;
+  const available = availableBet(player);
+  const actualBet = Math.min(requested, available);
   if (maySetPrice && actualBet > 0 && actualBet < price) {
-    client.send("error", { message: `El pique mínimo es $${(price / 100).toLocaleString()}` });
+    client.send("error", { message: `El pique mínimo es ${formatChips(price)}` });
     return false;
   }
-  if (!maySetPrice && (actualBet > price || (actualBet > 0 && actualBet < price && actualBet !== player.chips))) {
-    client.send("error", { message: `Debes apostar $${(price / 100).toLocaleString()} (lo que picó La Mano)` });
+  // Al igualar, el cliente puede indicar el precio entero o el resto exacto.
+  // Recortar primero una sobreoferta haría parecer válida una cifra distinta.
+  if (!maySetPrice && requested !== price && requested !== Math.min(price, available)) {
+    client.send("error", { message: `Debes apostar ${formatChips(price)} (lo que picó La Mano)` });
     return false;
   }
 
@@ -105,7 +117,7 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
   let insufficient = false;
   let actor = player;
   const userId = player.supabaseUserId;
-  if (actualBet > 0 && userId) {
+  if (actualBet > 0) {
     const gameId = room.currentGameId;
     const roundNo = room.piqueRoundNo;
     const meta = { roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
@@ -125,7 +137,7 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
     if (uncertain && actingSeat() && !room.financialReviewLocked && !room.recoveryLocked) result = await submit();
     if (room.hasPendingHandCancellation()) return false;
     const current = actingSeat();
-    if (result.requiresReview || (uncertain && !result.success) || (result.success && (!current || actualBet > current.chips))) {
+    if (result.requiresReview || (uncertain && !result.success) || (result.success && (!current || actualBet > availableBet(current)))) {
       if (room.currentGameId === gameId && !room.financialReviewLocked) room.lockForFinancialReview('Mesa bloqueada: no se pudo conciliar la apuesta de pique.');
       void AlertService.recoveryManualReview(gameId, room.roomId).catch(() => undefined);
       return false;
@@ -148,12 +160,11 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
     if (actor.id === room.state.activeManoId) room.transferMano();
   } else {
     if (!room.state.currentMaxBet) room.state.currentMaxBet = maySetPrice ? actualBet : price;
-    actor.chips -= actualBet;
-    actor.isAllIn = actor.chips === 0;
+    commitBet(actor, actualBet);
     room.state.piquePot += actualBet;
     room.piqueContributions.set(actor.id, actualBet);
     room.piqueStaked.set(actor.id, (room.piqueStaked.get(actor.id) ?? 0) + actualBet);
-    room.state.lastAction = `${actor.nickname} va $${(actualBet / 100).toLocaleString()} para Pique`;
+    room.state.lastAction = `${actor.nickname} va ${formatChips(actualBet)} para Pique`;
   }
   return true;
 }
@@ -164,13 +175,16 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
   const actor = r.state.players.get(client.sessionId);
   if (!actor) return;
+  if (['voy', 'igualar', 'resto'].includes(message.action) && !actor.supabaseUserId?.trim()) {
+    client.send('error', { message: 'No pudimos verificar tu cuenta para apostar.' });
+    return;
+  }
   let player = actor;
 
   if (r.state.phase === "PIQUE") {
     const { action } = message; // "voy" o "paso"
 
     if (action !== "paso" && action !== "voy") {
-      console.log(`[MesaRoom] Acción inválida '${action}' de ${player.nickname} en fase PIQUE. Rechazada.`);
       return;
     }
     if (message.amount !== undefined && !validateBetAmount(message.amount)) {
@@ -179,8 +193,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
     }
 
     // Guard contra doble procesamiento (race condition con async handler)
-    if (player.hasActed) {
-      console.warn(`[MesaRoom] ${player.nickname} ya actuó en esta ronda de PIQUE. Ignorando duplicado.`);
+    if (player.hasActed || player.isAllIn || remainingHandBudget(player) === 0) {
       return;
     }
 
@@ -293,9 +306,9 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       || r.state.phase === "GUERRA_JUEGO" || r.state.phase === "GUERRA_LATERAL") {
     const { action, amount } = message;
     const phase = r.state.phase;
-    if (phase === 'APUESTA_4_CARTAS' && (r.pendingPasoJuegoPlayerId || player.declinedApuesta4Bet)) return;
-    if (phase !== 'APUESTA_4_CARTAS' && (!player.connected || player.isWaiting || player.isFolded || player.isAllIn
-        || r.pendingPasoJuegoPlayerId
+    if (player.isAllIn || remainingHandBudget(player) === 0 || r.pendingPasoJuegoPlayerId) return;
+    if (phase === 'APUESTA_4_CARTAS' && player.declinedApuesta4Bet) return;
+    if (phase !== 'APUESTA_4_CARTAS' && (!player.connected || player.isWaiting || player.isFolded
         || (phase === 'GUERRA_JUEGO' && (player.declaredJuego !== true || player.declinedGuerraJuegoBet))
         || (phase === 'GUERRA_LATERAL' && (!r.isDeclarationLateralContender(player) || player.declinedGuerraJuegoBet)))) return;
     const advanceNext = () => r.advanceTurnBetting(
@@ -304,16 +317,17 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
     );
 
     if (!["paso", "voy", "igualar", "resto"].includes(action)) {
-      console.log(`[MesaRoom] Acción inválida '${action}' de ${player.nickname} en fase ${phase}. Rechazada.`);
       return;
     }
     if (action === 'voy' && !validateBetAmount(amount)) {
       client.send('error', { message: 'El importe de la apuesta no es válido' });
       return;
     }
-    if (action === 'voy' && player.chips > 0
-        && player.roundBet + Math.min(amount, player.chips) <= r.state.currentMaxBet) {
-      client.send("error", { message: `La apuesta debe superar $${(r.state.currentMaxBet / 100).toLocaleString()}` });
+    if (action === 'voy' && exceedsHandLimit(client, player, amount)) return;
+    const available = availableBet(player);
+    if (action === 'voy' && available > 0
+        && player.roundBet + Math.min(amount, available) <= r.state.currentMaxBet) {
+      client.send("error", { message: `La apuesta debe superar ${formatChips(r.state.currentMaxBet)}` });
       return;
     }
 
@@ -323,7 +337,6 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         client.send('error', { message: 'La apuesta supera el límite del pozo lateral.' });
         return 'stop';
       }
-      if (!player.supabaseUserId) return 'applied';
       const gameId = r.currentGameId;
       const lateralDecision = r.state.lateralDecision;
       const operationId = `bet-${gameId}-${player.id}-${phase}-${kind}${r.currentTimeline.length}`;
@@ -340,7 +353,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       if (r.hasPendingHandCancellation() || r.financialReviewLocked || r.recoveryLocked || r.currentGameId !== gameId) return 'stop';
       const current = phase === 'GUERRA_LATERAL' ? r.resolveDeclarationLateralPlayer(player) : r.state.players.get(player.id) === player ? player : undefined;
       if (!result || result.uncertain || result.requiresReview || (result.success
-          && (r.state.phase !== phase || !current || r.state.turnPlayerId !== current.id || current.chips < cents
+          && (r.state.phase !== phase || !current || r.state.turnPlayerId !== current.id || availableBet(current) < cents
             || (phase === 'GUERRA_LATERAL' && r.state.lateralDecision !== lateralDecision)))) {
         r.lockForFinancialReview('Mesa bloqueada: no se pudo conciliar la apuesta.');
         void AlertService.recoveryManualReview(gameId, r.roomId).catch(() => undefined);
@@ -371,7 +384,6 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         player.hasActed = true;
         player.declinedGuerraJuegoBet = true;
         r.state.lastAction = `${player.nickname} pasa (no iguala)`;
-        console.log(`[MesaRoom] ${player.nickname} declina apuesta extra en GUERRA_JUEGO — sigue al showdown`);
       } else {
         // Hay apuesta activa y no hemos igualado
 
@@ -383,7 +395,6 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
           client.send('paso-juego-choice', { hasJuego: true, handType: hand.type });
           r.state.lastAction = `${player.nickname} decide si lleva juego...`;
           if (phase === 'APUESTA_4_CARTAS') r.startTurnTimer();
-          console.log(`[MesaRoom] ${player.nickname} paso definitivo con juego (${hand.type}) en ${phase} — esperando decisión inmediata`);
           // NO llamar advanceNext() — turn queda en este jugador hasta que responda
           return;
         } else {
@@ -404,12 +415,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
     } else if (action === "voy") {
       r.pasoPendienteIds.delete(client.sessionId);
-      const betIncrement = amount || 0;
-      if (betIncrement <= 0) {
-        console.log(`[MesaRoom] ${player.nickname} intentó IR con monto inválido.`);
-        return;
-      }
-      const actualBet = Math.min(betIncrement, player.chips);
+      const actualBet = Math.min(amount, available);
       if (actualBet <= 0) {
         player.isFolded = true;
         player.hasActed = true;
@@ -430,15 +436,14 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         await advanceNext();
         return;
       }
-      player.chips -= actualBet;
-      player.isAllIn = player.chips === 0;
+      commitBet(player, actualBet);
       player.roundBet += actualBet;
       player.totalMainBet += actualBet;
       r.state.pot += actualBet;
       r.state.currentMaxBet = player.roundBet;
       r.state.highestBetPlayerId = player.id;
       player.hasActed = true;
-      r.state.lastAction = `${player.nickname} va $${(actualBet / 100).toLocaleString()}`;
+      r.state.lastAction = `${player.nickname} va ${formatChips(actualBet)}`;
       r.persistRecoveryCheckpoint();
       if (phase !== 'GUERRA_LATERAL') r.markDisconnectedAsImplicitAllIn();
       await advanceNext();
@@ -451,7 +456,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         await advanceNext();
         return;
       }
-      const actualCall = Math.min(callAmount, player.chips);
+      const actualCall = Math.min(callAmount, available);
       if (actualCall <= 0) {
         player.isFolded = true;
         player.hasActed = true;
@@ -472,16 +477,15 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         await advanceNext();
         return;
       }
-      player.chips -= actualCall;
-      player.isAllIn = player.chips === 0;
+      commitBet(player, actualCall);
       player.roundBet += actualCall;
       player.totalMainBet += actualCall;
       r.state.pot += actualCall;
       if (actualCall < callAmount) {
         // Couldn't fully call → implicit all-in
-        r.state.lastAction = `${player.nickname} iguala parcial $${(actualCall / 100).toLocaleString()} (resto)`;
+        r.state.lastAction = `${player.nickname} iguala parcial ${formatChips(actualCall)} (resto)`;
       } else {
-        r.state.lastAction = `${player.nickname} iguala $${(actualCall / 100).toLocaleString()}`;
+        r.state.lastAction = `${player.nickname} iguala ${formatChips(actualCall)}`;
       }
       player.hasActed = true;
       r.persistRecoveryCheckpoint();
@@ -489,7 +493,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
     } else if (action === "resto") {
       r.pasoPendienteIds.delete(client.sessionId);
-      const allInAmount = player.chips;
+      const allInAmount = available;
       if (allInAmount <= 0) {
         player.isFolded = true;
         player.hasActed = true;
@@ -510,17 +514,16 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         await advanceNext();
         return;
       }
-      player.chips -= allInAmount;
+      commitBet(player, allInAmount);
       player.roundBet += allInAmount;
       player.totalMainBet += allInAmount;
       r.state.pot += allInAmount;
-      player.isAllIn = true;
       if (player.roundBet > r.state.currentMaxBet) {
         r.state.currentMaxBet = player.roundBet;
         r.state.highestBetPlayerId = player.id;
       }
       player.hasActed = true;
-      r.state.lastAction = `${player.nickname} va RESTO $${(allInAmount / 100).toLocaleString()}`;
+      r.state.lastAction = `${player.nickname} va RESTO ${formatChips(allInAmount)}`;
       r.persistRecoveryCheckpoint();
       if (phase !== 'GUERRA_LATERAL') r.markDisconnectedAsImplicitAllIn();
       await advanceNext();

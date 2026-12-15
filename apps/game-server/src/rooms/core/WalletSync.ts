@@ -50,6 +50,10 @@ export function setWalletCursor(room: MesaRoom, userId: string, cursor: number):
   stateOf(room).cursors.set(userId, cursor);
 }
 
+export function getWalletCursor(room: MesaRoom, userId: string): number | undefined {
+  return stateOf(room).cursors.get(userId);
+}
+
 export function hasWalletCursor(room: MesaRoom, userId: string): boolean {
   return stateOf(room).cursors.has(userId);
 }
@@ -74,7 +78,7 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
   try {
     rows = await SupabaseService.getExternalWalletMovements(userId, startCursor);
   } catch (err) {
-    console.warn(`[WalletSync] No se pudo leer el ledger de ${userId}:`, (err as Error)?.message);
+    console.warn('[WalletSync] Falló la lectura del ledger.');
     return 0;
   }
   if (!rows || rows.length === 0) return 0;
@@ -108,9 +112,8 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
   const before = player.chips;
   player.chips = Math.max(0, before + delta);
   if (before + delta < 0) {
-    console.warn(`[WalletSync] Ajuste negativo de ${player.nickname} supera las fichas libres en mesa; se dejan en 0.`);
+    console.warn('[WalletSync] El ajuste supera las fichas libres de la mesa.');
   }
-  console.log(`[WalletSync] ${player.nickname}: ${before} → ${player.chips} (delta ${delta}, fase ${room.state.phase})`);
 
   room.clientMap.get(sessionId)?.send("wallet-updated", { deltaCents: delta, chips: player.chips });
   // Una recarga acreditada puede sacar al jugador del flujo sin saldo.

@@ -1,3 +1,4 @@
+import { betaAlertEndpoint } from './beta-integrations';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321';
@@ -38,16 +39,14 @@ export class AlertService {
 
   // No espera a Supabase ni a OneSignal. Nunca reenviar títulos, contexto o IDs.
   static signalCritical(event: 'notifications' | 'critical'): void {
-    const endpoint = process.env.OPS_ALERT_WEBHOOK_URL?.trim();
+    const endpoint = betaAlertEndpoint();
     if (!endpoint) return;
     const now = Date.now();
     const previous = AlertService.lastSignal.get(event);
     if (previous !== undefined && now - previous < 300_000) return;
     try {
-      const url = new URL(endpoint);
-      if (url.protocol !== 'https:' || url.username || url.password || url.hash) return;
       AlertService.lastSignal.set(event, now);
-      void fetch(url.href, {
+      void fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
         signal: AbortSignal.timeout(3_000),
@@ -68,7 +67,7 @@ export class AlertService {
   static emit(payload: AlertPayload): void {
     if (payload.severity === 'critical') AlertService.signalCritical(payload.category === 'notifications' ? 'notifications' : 'critical');
     const prefix = payload.severity === 'critical' ? '🚨' : payload.severity === 'warning' ? '⚠️' : 'ℹ️';
-    console.warn(`${prefix} [ServerAlert] [${payload.category}] ${payload.title}${payload.message ? ': ' + payload.message : ''}`);
+    console.warn(`${prefix} [ServerAlert] ${payload.severity}`);
 
     if (!supabase) return;
 
@@ -85,7 +84,7 @@ export class AlertService {
         player_id: payload.player_id || null,
       })
       .then(({ error }: { error: any }) => {
-        if (error) console.error('[AlertService] Failed to persist alert:', error.message);
+        if (error) console.error('[AlertService] Failed to persist alert.');
       });
   }
 
@@ -96,12 +95,11 @@ export class AlertService {
   static async emitAsync(payload: AlertPayload): Promise<void> {
     if (payload.severity === 'critical') AlertService.signalCritical(payload.category === 'notifications' ? 'notifications' : 'critical');
     const prefix = payload.severity === 'critical' ? '🚨' : payload.severity === 'warning' ? '⚠️' : 'ℹ️';
-    console.warn(`${prefix} [ServerAlert] [${payload.category}] ${payload.title}${payload.message ? ': ' + payload.message : ''}`);
+    console.warn(`${prefix} [ServerAlert] ${payload.severity}`);
 
     if (!supabase) return;
 
     const maxAttempts = payload.severity === 'critical' ? 1 + AlertService.MAX_RETRIES : 1;
-    let lastError: any = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const alert = {
@@ -121,13 +119,12 @@ export class AlertService {
 
       if (!error) return;
 
-      lastError = error;
       if (attempt < maxAttempts) {
         await new Promise(resolve => setTimeout(resolve, 200 * attempt));
       }
     }
 
-    console.error('[AlertService] Failed to persist alert after retries:', lastError?.message);
+    console.error('[AlertService] Failed to persist alert after retries.');
   }
 
   // ── Convenience helpers ──

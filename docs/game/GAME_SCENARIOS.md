@@ -24,8 +24,44 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Sin publicar |
 | E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Sin publicar |
 | E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Sin publicar |
+| E-018 | Apertura de mano en Beta 1 | Confirmación antes del reparto y cierre sin interrumpir liquidaciones | Validado en local, solo demo | 4.8.0-beta.1 |
+| E-019 | Entrada y recarga en Beta 1 | Saldo confirmado al reservar una plaza | Validado en local, solo demo | 4.5.0-beta.1 |
+| E-020 | LOBBY de Beta 1 | Envío de fichas con cupo compartido | Validado en local, solo demo | 4.6.0-beta.1 |
+| E-021 | Mano completa de Beta 1 | Máximo acumulado de 100.000 fichas por jugador | Validado en local, solo demo | 4.7.0-beta.1 |
 
 ---
+
+## E-021. Límite por jugador durante una mano de la demo
+
+En `beta1-demo` cada jugador puede comprometer hasta **100.000 fichas** entre el primer pique y el cierre de un mismo `game_id`. El pozo puede superar esa cifra. Se suman los piques, la banda exigible aunque quede pendiente, las igualaciones, las subidas y el resto en todas las fases. Las devoluciones y los premios modifican el saldo disponible sin renovar el cupo. Solo una mano nueva lo restablece.
+
+- Tras comprometer 80.000 fichas, con saldo suficiente, quedan 20.000. Una subida de 21.000 se rechaza y se conserva el turno. «Resto» compromete como máximo 20.000. Si quedan 8.000 en la billetera, compromete 8.000.
+- Al alcanzar el tope se conserva el derecho al descarte, a declarar juego y a disputar los pozos correspondientes. Si todo el aporte fue al pique y este se integra al principal, el jugador disputa ese importe. Las aportaciones adicionales de los demás forman un nivel separado. Se mantienen los límites de resolución automática de los laterales.
+- Si se reinicia el pique, quien ya no pueda cubrir el mínimo espera la siguiente mano. Una sesión nueva por reconexión mantiene el consumo anterior. La recuperación tras una caída requiere verificar el saldo, el aporte neto y el compromiso bruto con el ledger. Las capturas antiguas sin contador requieren revisión.
+
+Pruebas en `hand-budget.test.ts`, `HandBudgetActions.test.ts`, `MesaRoom.test.ts`, `ConnectionManagerReconnection.test.ts`, `recovery-e2e.pg.test.ts` y `supabase/tests/20261214234803_beta1_hand_limit*`.
+
+## E-020. Envío único en la sala de espera
+
+En `beta1-demo`, el evento `beta-transfer` solo se admite en LOBBY sin cuenta atrás, con ambos jugadores activos, conectados y con reserva vigente en la misma sala. El receptor se selecciona por sesión. El motor toma las identidades de los asientos y la base valida el apodo público de destino. No participan espectadores, jugadores desconectados, manos en recuperación ni saldos en liquidación. El cupo se comparte con la billetera según el [protocolo demo](../finance/transferencias-protocolo.md).
+
+El reparto espera a que termine la operación. Si se pierde el acuse, el motor vuelve a pedir el mismo recibo una vez. Si persiste la incertidumbre, no reparte hasta confirmar la operación o liberar ambas reservas. Solo aplica saldos confirmados a las reservas correspondientes y descarta secuencias contables antiguas. La gracia por reconexión sigue siendo de 60 segundos. Pruebas en `BetaTransferCommand.test.ts`, `recovery-e2e.pg.test.ts` y `supabase/tests/20261214231006_beta1_demo_transfer*`.
+
+## E-019. Reserva de asiento y recarga demo
+
+En `beta1-demo`, la reserva de plaza y la recarga se ordenan mediante el mismo bloqueo por jugador en PostgreSQL. Si la recarga entra primero, la mesa recibe el saldo ya acreditado y la secuencia del último movimiento. Si entra primero la reserva, se rechaza la recarga sin gastar el cupo. Un saldo sin conciliar, una mano pendiente de recuperación o una reserva vigente en otra mesa impiden la entrada.
+
+El motor renueva las plazas cada 30 segundos y comprueba su vigencia antes del reparto. Una reserva que pasa dos minutos sin renovación caduca. El jugador conserva sus 60 segundos de gracia de reconexión. Una salida individual tardía con el identificador anterior no libera la nueva reserva. Los mensajes antiguos de depósito y transferencia no inician operaciones. Ver las pruebas SQL `20261214212401_beta1_reserve_seat*` y la prueba de campaña de `recovery-e2e.pg.test.ts`.
+
+## E-018. Fin de campaña demo
+
+En `beta1-demo`, una campaña ausente, deshabilitada o fuera de plazo impide crear una mano en curso o reabrir una terminada. Una mano que ya estaba en curso puede continuar y liquidarse, incluido el cobro de comisión. Una ampliación conserva los cupos consumidos. Ensayo en `supabase/tests/20261214205130_beta1_demo_economy.test.sql` con un pique de 5.000 fichas, 4.750 netas y 250 de comisión. En la sala, `ConnectionManager` exige una campaña activa para el destino configurado y la bienvenida del jugador antes de admitir un asiento nuevo. Puede recuperar una plaza por identidad verificada durante los 60 segundos de gracia. Si desaparece la plaza mientras se consulta el acceso, debe volver a solicitar la entrada.
+
+Al terminar la cuenta atrás, `MesaRoom` espera la confirmación de campaña y vuelve a comprobar jugadores, saldo y operaciones pendientes. Si la campaña no se confirma, cancela el inicio, quita el estado de listo y avisa a la sala. Una respuesta tardía de una cuenta cancelada carece de efecto. La base vuelve a controlar la apertura al crear la partida. Pruebas en `MesaRoom.test.ts`, `SorteoStartingLeave.test.ts`, `ConnectionManagerReconnection.test.ts` y el caso de campaña de `recovery-e2e.pg.test.ts`.
+
+El barajado de 12 segundos puede coincidir con la creación de la partida. Antes de repartir, tanto el primer sorteo como el pique de las manos siguientes esperan a que PostgreSQL confirme el alta. Si se rechaza, falla o pasan 15 segundos desde la solicitud, el motor vuelve al lobby, conserva la referencia para revisión e ignora las respuestas tardías. El límite afecta a la apertura y mantiene los 60 segundos de reconexión.
+
+Una partida en espera o sin estado válido no admite movimientos de juego. Al vencimiento, una mano ya iniciada puede terminar. Una vez liquidada no se reabre al ampliar la campaña. Se pueden recuperar recibos previos y cobrar deudas de banda ya reservadas con débito, crédito y recibo atómicos. Ver `supabase/tests/20261215015122_beta1_campaign_close{,_races}.test.sql`.
 
 ## E-017: Aporte real y cierre confirmado en cuatro cartas
 

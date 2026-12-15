@@ -18,6 +18,7 @@ function player(overrides: Record<string, any> = {}) {
     nickname: 'P1',
     cards: '1O,2O,3O,4O',
     chips: 1000,
+    handBetCents: 0,
     connected: true,
     isFolded: false,
     hasActed: false,
@@ -83,7 +84,7 @@ function room(overrides: Record<string, any> = {}) {
 }
 
 function client(sessionId = 'p1') {
-  return { sessionId } as any;
+  return { sessionId, send: vi.fn() } as any;
 }
 
 describe('ShowdownCommand branch behavior', () => {

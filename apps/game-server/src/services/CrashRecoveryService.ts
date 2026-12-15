@@ -2,7 +2,7 @@ import { matchMaker } from "colyseus";
 import { createHash, randomUUID } from "node:crypto";
 import { AlertService } from "./AlertService";
 import type { LoadedSuccessorDiscard, PreparedRecoverySuccessor, RecoveredDiscardCommand, RecoveredReplacementsCommand, RecoverySuccessorInput, SuccessorCheck } from "./RecoverySuccessor";
-import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "./RecoveryPolicy";
+import { isRecoverableGamePhase, recoveryPermit, stableJson, type RecoveryRoomContext } from "./RecoveryPolicy";
 import { IncompleteRecoveryBatch, bindLeaseRenewal, bindRecoveryExpiration, bindReplacementLifecycle, continueIncident, coordinateDeadline, coordinateExpiration, coordinateGuardedExpiration, coordinateLeaseAttempt, createDeferredReviewCleanup, discardTrackedReplacement, runReplacementLifecycle, type ReplacementQuarantine } from "./RecoveryCoordination";
 import {
   markRecoveryDegraded,
@@ -120,7 +120,7 @@ const defaultDependencies: CrashRecoveryDependencies = {
   saveRecoveredRoomMapping: (input) => SupabaseService.saveRecoveredRoomMapping(input),
   renewRecoveredRoomMappingLease: (input) => SupabaseService.renewRecoveredRoomMappingLease(input),
   async createReplacementRoom(options) {
-    const reservation = await matchMaker.create("mesa", options);
+    const reservation = await matchMaker.create("mesa", { ...options, recoveryPermit });
     return { roomId: reservation.roomId };
   },
   async disposeReplacementRoom(roomId) {

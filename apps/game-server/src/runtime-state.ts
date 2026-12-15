@@ -12,3 +12,14 @@ export function setDraining(value: boolean): void {
 export function isDraining(): boolean {
   return draining;
 }
+
+// El puerto HTTP se abre antes de restaurar las manos e iniciar Socket.IO.
+let ready = false;
+
+export function setEngineReady(value: boolean): void {
+  ready = value;
+}
+
+export function isEngineReady(): boolean {
+  return ready;
+}

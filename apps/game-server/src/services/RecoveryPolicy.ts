@@ -76,3 +76,6 @@ export function decideGameRecovery(input: GameRecoveryInput): GameRecoveryResult
     missingUserIds,
   };
 }
+
+// La copia superficial de opciones de Colyseus conserva este valor solo en el proceso.
+export const recoveryPermit = Symbol("recuperación interna");

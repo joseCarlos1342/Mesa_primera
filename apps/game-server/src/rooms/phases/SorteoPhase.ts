@@ -27,23 +27,22 @@ export const sorteoPhase: IGamePhase = {
       if (player && !player.isFolded && !player.isWaiting) orderedPlayers.push(player);
     }
     const participants = registerDeal(r, 'STARTING', orderedPlayers);
-    console.log(`[MesaRoom] Fase STARTING: mostrando intro animación...`);
 
     r.clock.setTimeout(() => {
       if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'STARTING') return;
       r.state.phase = "BARAJANDO";
       opts?.afterIntro?.();
       updateDealPhase(r, participants, 'BARAJANDO');
-      console.log(`[MesaRoom] Barajando para Sorteo Mano...`);
 
       r.createDeck();
       r.shuffleDeck();
 
-      r.clock.setTimeout(() => {
-        if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
+      r.clock.setTimeout(async () => {
+        const opening = r.pendingGameCreation;
+        if (opening) await opening;
+        if (!isDealGeneration(r, generation) || r.isDisposedForJoin || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
         r.state.phase = "SORTEO_MANO";
         updateDealPhase(r, participants, 'SORTEO_MANO');
-        console.log(`[MesaRoom] Fase 1: Sorteo de La Mano buscando un Oro...`);
 
         let manoParticipant: DealParticipant | undefined;
 
@@ -149,7 +148,6 @@ export const piquePhase: IGamePhase = {
     const skipAnte = opts?.skipAnte === true;
 
     r.state.phase = "BARAJANDO";
-    console.log(`[MesaRoom] Barajando para el Pique...`);
 
     r.piquePassPlayerIds.clear();
     r.piquePreBetPasserIds.clear();
@@ -170,7 +168,6 @@ export const piquePhase: IGamePhase = {
 
     const dealerPlayer = r.state.players.get(r.state.activeManoId);
     if (dealerPlayer && (!dealerPlayer.connected || dealerPlayer.isWaiting)) {
-      console.log(`[MesaRoom] startPhase2Pique: dealer ${dealerPlayer.nickname} no está disponible, transfiriendo mano activa...`);
       r.transferMano();
     }
 
@@ -190,11 +187,12 @@ export const piquePhase: IGamePhase = {
     }
     const participants = registerDeal(r, 'BARAJANDO', orderedPlayers);
 
-    r.clock.setTimeout(() => {
-      if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
+    r.clock.setTimeout(async () => {
+      const opening = r.pendingGameCreation;
+      if (opening) await opening;
+      if (!isDealGeneration(r, generation) || r.isDisposedForJoin || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
       r.state.phase = "PIQUE_DEAL";
       updateDealPhase(r, participants, 'PIQUE_DEAL');
-      console.log(`[MesaRoom] Repartiendo 2 cartas de pique por jugador...`);
 
       let currentPlayerIndex = 0;
       let finished = false;

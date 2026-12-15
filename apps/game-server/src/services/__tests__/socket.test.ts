@@ -5,11 +5,13 @@ const {
   canAccessSupportTicket,
   getSupportMessageEvent,
   getSupportTicketEventState,
+  ownsSupportAttachment,
 } = vi.hoisted(() => ({
   getSocketIdentity: vi.fn(),
   canAccessSupportTicket: vi.fn(),
   getSupportMessageEvent: vi.fn(),
   getSupportTicketEventState: vi.fn(),
+  ownsSupportAttachment: vi.fn(),
 }));
 
 vi.mock('../SupabaseService', () => ({
@@ -18,6 +20,7 @@ vi.mock('../SupabaseService', () => ({
     canAccessSupportTicket,
     getSupportMessageEvent,
     getSupportTicketEventState,
+    ownsSupportAttachment,
   },
 }));
 
@@ -140,7 +143,7 @@ describe('socket service', () => {
     const attendedTicketId = '22222222-2222-4222-8222-222222222222';
     const finalizedTicketId = '33333333-3333-4333-8333-333333333333';
     getSupportMessageEvent.mockResolvedValue({
-      messageId: 'm1',
+      messageId: '44444444-4444-4444-8444-444444444444',
       ticketId,
       message: 'Hola',
       timestamp: 'now',
@@ -158,6 +161,7 @@ describe('socket service', () => {
     const supportHandlers: Record<string, (...args: any[]) => void> = {};
     const supportSocket = {
       id: 'socket-1',
+      request: { headers: {}, socket: { remoteAddress: '127.0.0.1' } },
       data: { identity },
       connected: true,
       disconnect: vi.fn(),
@@ -192,10 +196,11 @@ describe('socket service', () => {
     expect(supportSocket.join).not.toHaveBeenCalledWith(`ticket:${finalizedTicketId}`);
     expect(supportSocket.join).toHaveBeenLastCalledWith(`ticket:${ticketId}`);
     await supportHandlers['support:ticket-created']({ ticketId, userId: 'forged-user', username: 'Ana', preview: 'Hola' });
-    await supportHandlers['support:message-created']({ ticketId, messageId: 'm1', message: 'forged', from: 'player', userId: 'forged-user', timestamp: 'now' });
-    await supportHandlers['support:ticket-attended']({ ticketId: attendedTicketId });
+    await supportHandlers['support:message-created']({ ticketId, messageId: '44444444-4444-4444-8444-444444444444', message: 'forged', from: 'player', userId: 'forged-user', timestamp: 'now' });
+    await supportHandlers['support:ticket-attended']({ ticketId: attendedTicketId, injected: 'privado' });
     await supportHandlers['support:ticket-finalized']({ ticketId: finalizedTicketId, closedByRole: 'player' });
-    await supportHandlers['support:attachment-added']({ ticketId, fileName: 'proof.png', mimeType: 'image/png' });
+    ownsSupportAttachment.mockResolvedValueOnce(true);
+    await supportHandlers['support:attachment-added']({ ticketId, attachmentId: attendedTicketId, fileName: 'proof.png', mimeType: 'image/png' });
     expect(expiredReader.disconnect).toHaveBeenCalled();
 
     expect(supportSocket.join).toHaveBeenCalledWith(`ticket:${ticketId}`);
@@ -203,7 +208,11 @@ describe('socket service', () => {
     expect(namespaces['/support'].emit).not.toHaveBeenCalledWith('support:ticket-created', expect.anything());
     expect(expiredReader.emit).not.toHaveBeenCalled();
     expect(admin.emit.mock.calls.filter(([event]) => event === 'support:message-created')).toHaveLength(1);
-    expect(player.emit).toHaveBeenCalledWith('support:message-created', expect.objectContaining({ message: 'Hola' }));
+    expect(player.emit).toHaveBeenCalledWith('support:message-created', {
+      ticketId, messageId: '44444444-4444-4444-8444-444444444444', from: 'admin', message: 'Hola', timestamp: 'now',
+    });
+    expect(admin.emit).toHaveBeenCalledWith('support:ticket-attended', { ticketId: attendedTicketId });
+    expect(player.emit).toHaveBeenCalledWith('support:attachment-added', { ticketId });
 
     const notificationHandlers: Record<string, (...args: any[]) => void> = {};
     const notificationSocket = {
@@ -300,5 +309,113 @@ describe('socket service', () => {
       await authMiddleware({ handshake: { auth: { accessToken: 'tok-p' } }, data: {} }, playerNext);
       expect(playerNext).toHaveBeenCalledWith();
     }
+  });
+});
+
+describe('cuota de señales de soporte en Beta 1', () => {
+  const ticketId = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const messageId = 'bbbbbbbb-1111-4111-8111-111111111111';
+  const emit = vi.fn();
+  type Handler = (input: unknown) => Promise<void>;
+  let connect: (id: string) => Record<string, Handler>;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    vi.useFakeTimers({ now: 100_000 });
+    canAccessSupportTicket.mockResolvedValue(true);
+    getSupportTicketEventState.mockResolvedValue({ status: 'pending', lastMessageFrom: 'player' });
+    getSupportMessageEvent.mockResolvedValue({ ticketId, messageId, from: 'player', message: 'Texto real', timestamp: 'now' });
+    const receiver = { data: { identity: { role: 'admin', aal: 'aal2', exp: 900 } }, emit };
+    const on = vi.fn();
+    const support = {
+      use: vi.fn(), on,
+      sockets: new Map([['destino', receiver]]),
+      adapter: { rooms: new Map([['support:admins', new Set(['destino'])], ['ticket:' + ticketId, new Set(['destino'])]]) },
+    };
+    vi.doMock('http', () => ({ createServer: () => ({ listen: vi.fn() }) }));
+    vi.doMock('socket.io', () => ({
+      Server: class {
+        of(name: string) { return name === '/support' ? support : { use: vi.fn(), on: vi.fn() }; }
+      },
+    }));
+    const { initializeSocketIOServer } = await import('../socket');
+    initializeSocketIOServer();
+    connect = (userId: string) => {
+      const handlers: Record<string, Handler> = {};
+      on.mock.calls[0][1]({
+        id: 'emisor', connected: true, join: vi.fn(), leave: vi.fn(),
+        request: { headers: {}, socket: { remoteAddress: '192.0.2.7' } },
+        data: { identity: { userId, role: 'player', exp: 900 } },
+        on: (name: string, handler: Handler) => { handlers[name] = handler; },
+      });
+      return handlers;
+    };
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('deduplica antes de ir a la base, incluso entre sockets y con UUID en mayúsculas', async () => {
+    const send = connect('a')['support:message-created'];
+    const other = connect('a')['support:message-created'];
+    await Promise.all(Array.from({ length: 50 }, () => send({ ticketId, messageId })));
+    await other({ ticketId, messageId: messageId.toUpperCase() });
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(1);
+    expect(getSupportMessageEvent).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('permite reintentar un aviso sin confirmar y descarta ids inválidos', async () => {
+    const send = connect('a')['support:message-created'];
+    await send({ ticketId, messageId: 'inválido' });
+    expect(canAccessSupportTicket).not.toHaveBeenCalled();
+    getSupportMessageEvent.mockRejectedValueOnce(new Error('error privado')).mockResolvedValueOnce(null);
+    await send({ ticketId, messageId });
+    await send({ ticketId, messageId });
+    expect(emit).not.toHaveBeenCalled();
+    await connect('a')['support:message-created']({ ticketId, messageId });
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('limita las consultas por actor y operación durante un minuto sin bloquear la salida', async () => {
+    for (let n = 0; n < 40; n++) {
+      const h = connect('a');
+      await h['support:join'](ticketId);
+      await h['support:leave'](ticketId);
+    }
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(30);
+    await connect('b')['support:join'](ticketId);
+    await connect('a')['support:ticket-created']({ ticketId, username: 'inventado', preview: 'privado' });
+    expect(emit).toHaveBeenCalledWith('support:ticket-created', { ticketId });
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(32);
+    vi.advanceTimersByTime(60_000);
+    await connect('a')['support:join'](ticketId);
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(33);
+  });
+
+  it('comparte el límite por IP entre varias cuentas y lo renueva al cambiar de minuto', async () => {
+    for (let i = 0; i < 11; i++) {
+      const join = connect('usuario-' + i)['support:join'];
+      for (let n = 0; n < 30; n++) await join(ticketId);
+    }
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(300);
+    vi.advanceTimersByTime(60_000);
+    await connect('usuario-1')['support:join'](ticketId);
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(301);
+  });
+
+  it('confirma el adjunto y su autor y evita duplicar la descarga al reintentar', async () => {
+    ownsSupportAttachment.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const send = connect('a')['support:attachment-added'];
+    const event = { ticketId, attachmentId: messageId, storagePath: 'privada' };
+    await send(event);
+    expect(emit).not.toHaveBeenCalled();
+    await send(event);
+    await send(event);
+    expect(ownsSupportAttachment).toHaveBeenCalledWith(messageId, ticketId, 'a');
+    expect(emit).toHaveBeenCalledExactlyOnceWith('support:attachment-added', { ticketId });
   });
 });

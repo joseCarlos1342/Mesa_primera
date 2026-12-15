@@ -30,7 +30,7 @@ export const showdownPhase: IGamePhase = {
     const sidePots = r.calculateSidePots(activePlayers);
     if (!r.ensureShowdownPotsHaveEligiblePlayers(sidePots)) return;
     const manoId = r.state.activeManoId || r.state.dealerId;
-    const levels = r.mainPotLevels();
+    const levels = r.mainPotLevels(activePlayers);
     const plans = [];
     const grossByWinner = new Map<string, number>();
     for (const [index, pot] of sidePots.entries()) {
@@ -48,7 +48,6 @@ export const showdownPhase: IGamePhase = {
       plans.push({ winnerIds: awards.map(award => award.winnerId), awards });
     }
     r.state.phase = "SHOWDOWN";
-    console.log(`[MesaRoom] Iniciando Fase 6: Showdown`);
 
     if (activePlayers.length === 0) {
       r.state.pot = 0;
@@ -62,7 +61,6 @@ export const showdownPhase: IGamePhase = {
     if (activePlayers.length === 1) {
       const winner = activePlayers[0];
       if (r.forcedShowdownRevealWinnerId === winner.id) {
-        console.log(`[MesaRoom] ${winner.nickname} debe mostrar obligatorio por juego declarado`);
         winner.revealedCards = winner.cards;
         r.state.lastAction = `¡${winner.nickname} gana con ${evaluateHand(winner.cards).type}!`;
         r.state.turnPlayerId = winner.id;
@@ -76,7 +74,6 @@ export const showdownPhase: IGamePhase = {
         // Pot=0 (apuesta devuelta) pero queda un ganador con cartas:
         // Revelar obligatoriamente su mano antes de cerrar.
         if (winner.cards) {
-          console.log(`[MesaRoom] Solo queda ${winner.nickname} con pot=0 — revelación obligatoria de mano`);
           winner.revealedCards = winner.cards;
           r.state.lastAction = `¡${winner.nickname} gana! (${evaluateHand(winner.cards).type})`;
           r.state.showdownTimer = 0;
@@ -87,7 +84,6 @@ export const showdownPhase: IGamePhase = {
           return;
         }
         // Sin cartas: nada que mostrar, cerrar directamente
-        console.log(`[MesaRoom] Solo queda ${winner.nickname} con pot=0 y sin cartas — terminando`);
         r.endHandEarlyAfterFoldOut();
         return;
       }

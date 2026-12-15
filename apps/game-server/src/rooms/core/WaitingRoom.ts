@@ -375,7 +375,7 @@ export function collectBandaDebts(room: MesaRoom, sessionId: string, operationId
     }
     // Rechazo o resultado incierto: se conserva la operación para reconciliar con la misma clave.
     room.waitingRoom.debtBlocked.add(seat.sessionId);
-    console.error(`[WaitingRoom] Cobro de banda pendiente sin confirmar (session=${seat.sessionId}, op=${op})`);
+    console.error('[WaitingRoom] Cobro de banda pendiente sin confirmar.');
     return false;
   })();
   room.waitingRoom.debtInFlight.set(sessionId, run);

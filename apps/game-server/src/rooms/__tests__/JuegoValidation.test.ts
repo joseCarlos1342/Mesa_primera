@@ -50,6 +50,9 @@ vi.mock('../../services/SupabaseService', () => ({
     saveReplay: vi.fn().mockResolvedValue(undefined),
     createGameSession: vi.fn().mockResolvedValue(undefined),
     validateSupervisionToken: vi.fn().mockResolvedValue({ valid: true, adminId: 'admin-1' }),
+    canJoinBeta: vi.fn().mockResolvedValue(true),
+    isBetaCampaignActive: vi.fn().mockResolvedValue(true),
+    renewTableSeats: vi.fn().mockResolvedValue(true),
     checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
   }
 }));

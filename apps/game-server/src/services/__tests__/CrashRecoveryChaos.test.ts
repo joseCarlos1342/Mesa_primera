@@ -36,9 +36,11 @@ vi.mock("../../services/SupabaseService", () => ({
     validateRecoveryIdentity: vi.fn((accessToken, userId) =>
       Promise.resolve(accessToken === `recovery-token-${userId}`),
     ),
+    canJoinBeta: vi.fn().mockResolvedValue(true),
+    isBetaCampaignActive: vi.fn().mockResolvedValue(true),
     checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
     resolveRecoveryIncident: vi.fn(),
-    upsertTableSeats: vi.fn().mockResolvedValue({ success: true }),
+    renewTableSeats: vi.fn().mockResolvedValue(true),
     releaseTableSeats: vi.fn().mockResolvedValue({ success: true }),
   },
 }));

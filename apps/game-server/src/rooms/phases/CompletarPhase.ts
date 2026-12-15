@@ -18,7 +18,6 @@ export const completarPhase: IGamePhase = {
     const generation = startDealGeneration(r);
     r.clearTurnTimer();
     r.state.phase = "COMPLETAR";
-    console.log(`[MesaRoom] Iniciando Fase 3: Completar`);
 
     // Collect cards from folded players back onto the top of the deck
     for (const id of r.seatOrder) {

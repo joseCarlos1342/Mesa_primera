@@ -135,7 +135,6 @@ export async function handleAdminKick(room: MesaRoom, _client: Client, message: 
   const targetId = currentSessionOf(room, requestedId, target.supabaseUserId);
   if (!targetId) return;
 
-  console.log(`[MesaRoom] Admin kick: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue retirado por el admin`;
 
   const targetClient = r.clients.find((c: Client) => c.sessionId === targetId);
@@ -159,7 +158,6 @@ export async function handleAdminMute(room: MesaRoom, _client: Client, message: 
     return;
   }
 
-  console.log(`[MesaRoom] Admin mute: ${target.nickname} (${targetId})`);
   const muteKey = target.supabaseUserId || targetId;
   r.mutedPlayerIds.add(muteKey);
   try {
@@ -239,7 +237,6 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
   const targetId = currentSessionOf(room, requestedId, target.supabaseUserId);
   if (!targetId) return;
 
-  console.log(`[MesaRoom] Admin ban: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue baneado de la mesa`;
 
   const targetClient = r.clients.find((c: Client) => c.sessionId === targetId);
@@ -251,11 +248,9 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
   }
 }
 
-export function handleDeleteRoom(room: MesaRoom, _client: Client, message: DeleteRoomPayload): void {
+export function handleDeleteRoom(room: MesaRoom, _client: Client, _message: DeleteRoomPayload): void {
   const r: RoomCtx = room;
   if (!r.spectators.has(_client.sessionId)) return;
 
-  const { adminToken } = message;
-  console.log(`[MesaRoom] Petición de eliminación de sala por: ${adminToken}`);
   r.disconnect();
 }

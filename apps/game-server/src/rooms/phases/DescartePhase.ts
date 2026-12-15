@@ -15,7 +15,6 @@ export const descartePhase: IGamePhase = {
     const r: Ctx = ctx;
     r.clearTurnTimer();
     r.state.phase = "DESCARTE";
-    console.log(`[MesaRoom] Iniciando Fase: Descarte`);
     r.pasoPendienteIds.clear();
     r.pendingPasoJuegoPlayerId = "";
     r.pendingPasoJuegoPhase = "";

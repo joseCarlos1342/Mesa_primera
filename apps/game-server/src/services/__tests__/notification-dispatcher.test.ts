@@ -16,10 +16,11 @@ vi.mock('../onesignal', () => ({
 describe('supervisión del dispatcher', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.stubEnv('MESA_BETA_ONESIGNAL_APP_ID', 'demo');
     vi.clearAllMocks();
     configured.mockReturnValue(true);
   });
-  afterEach(() => { vi.useRealTimers(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
   function monitor(delivery = 'ok', critical = false) {
     const rpc = vi.fn((name: string) => name === 'monitor_notification_delivery'
@@ -27,6 +28,18 @@ describe('supervisión del dispatcher', () => {
       : Promise.resolve({ data: [], error: null }));
     return { rpc };
   }
+
+  it('sin push voluntariamente mantiene la señal crítica sin reservar ni alertar por retraso', async () => {
+    vi.stubEnv('MESA_BETA_ONESIGNAL_APP_ID', undefined);
+    const client = monitor('stalled', true);
+    const { startNotificationDispatcher } = await import('../notification-dispatcher');
+    const stop = startNotificationDispatcher(client as never);
+    await vi.advanceTimersByTimeAsync(61_000);
+    stop();
+    expect(client.rpc.mock.calls.map(([name]) => name)).toEqual(['monitor_notification_delivery','monitor_notification_delivery']);
+    expect(external).toHaveBeenCalledWith('critical');
+    expect(alert).not.toHaveBeenCalled();
+  });
 
   it('sin credenciales no reserva filas, alerta una vez y sigue vigilando', async () => {
     configured.mockReturnValue(false);

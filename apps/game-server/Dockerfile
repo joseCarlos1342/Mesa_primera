@@ -13,7 +13,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Install dependencies for overall workspace
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/game-server ./apps/game-server/
+COPY apps/game-server/package.json ./apps/game-server/
 
 # Install dependencies
 RUN corepack enable && pnpm install --frozen-lockfile --filter game-server...
@@ -21,13 +21,16 @@ RUN corepack enable && pnpm install --frozen-lockfile --filter game-server...
 # Instalar Chromium + ffmpeg de Playwright con sus dependencias de sistema
 RUN pnpm --filter game-server exec playwright install --with-deps chromium && pnpm --filter game-server exec playwright install ffmpeg
 
-# Set working directory to the game-server package
+# Solo las fuentes del motor. El contexto excluye entornos y artefactos locales.
+COPY apps/game-server/tsconfig.json ./apps/game-server/
+COPY apps/game-server/src ./apps/game-server/src
 WORKDIR /app/apps/game-server
 # Build step
 RUN pnpm exec tsc
 
 # Crear almacenamiento persistente y ejecutar el runtime sin root.
-ENV REPLAY_DIR=/data/replays
+ENV NODE_ENV=production
+ENV REPLAY_STORAGE_DIR=/data/replays
 RUN mkdir -p /data/replays && chown -R node:node /data/replays
 
 EXPOSE 2567 2568
