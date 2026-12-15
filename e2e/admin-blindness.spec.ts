@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { ensureAdminState, REPO_ROOT } from './helpers/admin-session'
@@ -6,7 +7,7 @@ import { ensureAdminState, REPO_ROOT } from './helpers/admin-session'
 // Usar el mismo protocolo y decodificador que el cliente de la aplicación.
 const web = createRequire(path.join(REPO_ROOT, 'apps/web/package.json'))
 const sdk = createRequire(web.resolve('@colyseus/sdk'))
-const { Protocol } = web('@colyseus/sdk')
+const { Client, Protocol } = web('@colyseus/sdk')
 const { decode } = sdk('@colyseus/schema')
 const { unpack } = sdk('msgpackr')
 
@@ -22,33 +23,105 @@ test.use({
   storageState: async ({ browser, baseURL }, use) => use(await ensureAdminState(browser, baseURL)),
 })
 
-test('el espectador recibe el resumen de una sala real sin cartas ni revelaciones', async ({ page }) => {
-  await page.goto('/admin/tables')
-  const occupied = page.locator('p').filter({ hasText: /Jugadores\s+[1-9]\d*\// }).first()
-  const link = occupied.locator('../..').getByRole('link', { name: 'Supervisar' })
-  await expect(link, 'Se necesita una sala sintética en vivo').toBeVisible()
-  const route = await link.getAttribute('href')
-  if (!route) throw new Error('Falta el enlace de supervisión')
-  let summary = false
-  let forbidden = false
-  page.on('websocket', socket => {
-    socket.on('framereceived', ({ payload }) => {
-      if (typeof payload === 'string' || payload[0] !== Protocol.ROOM_DATA) return
-      const cursor = { offset: 1 }
-      if (!decode.stringCheck(payload, cursor)) return
-      const type = decode.string(payload, cursor)
-      if (type === 'admin:overview') {
-        summary = true
-        if (!visibleOverview(unpack(payload, { start: cursor.offset }))) forbidden = true
-      }
-      if (['private-cards', 'pique-fold-reveal', 'fold-return-cards'].includes(type)) forbidden = true
+type Seat = {
+  roomId: string
+  state: { phase: string }
+  connection: { isOpen: boolean }
+  onMessage(type: string, listener: (cards: unknown) => void): void
+  send(type: string, payload: object): void
+  leave(): Promise<unknown>
+}
+
+function localDeal() {
+  const raw = process.env.E2E_ADMIN_DEAL
+  if (!raw) throw new Error('Prepara una mesa y tres sesiones sintéticas locales en E2E_ADMIN_DEAL')
+  let data: unknown
+  try { data = JSON.parse(raw) } catch { throw new Error('Configuración local de reparto inválida') }
+  if (!data || typeof data !== 'object' || !('tableName' in data) || !('players' in data)
+    || typeof data.tableName !== 'string' || !data.tableName.trim() || !Array.isArray(data.players)
+    || data.players.length !== 3 || !data.players.every((p: Record<string, unknown>) =>
+      p && typeof p.userId === 'string' && p.userId && typeof p.accessToken === 'string' && p.accessToken)) {
+    throw new Error('La prueba requiere una mesa y tres sesiones locales válidas')
+  }
+  return data as { tableName: string; players: { userId: string; accessToken: string }[] }
+}
+
+test('el espectador solo recibe resúmenes durante el reparto de una mano', async ({ page, baseURL, context }) => {
+  test.setTimeout(210_000)
+  const endpoint = process.env.E2E_GAME_SERVER_URL ?? 'http://127.0.0.1:2567'
+  for (const target of [baseURL, endpoint]) {
+    if (!target || !['localhost', '127.0.0.1'].includes(new URL(target).hostname)) {
+      throw new Error('El reparto sintético solo se ejecuta en local')
+    }
+  }
+  const { tableName, players } = localDeal()
+  const seats: Seat[] = []
+  const dealt = new Set<Seat>()
+  try {
+    for (const { userId, accessToken } of players) {
+      const client = new Client(endpoint)
+      const options = { tableName, userId, accessToken, deviceId: randomUUID(), nickname: `QA ${seats.length + 1}` }
+      const seat: Seat = seats.length
+        ? await client.joinById(seats[0].roomId, options)
+        : await client.create('mesa', options)
+      seats.push(seat)
+      seat.onMessage('private-cards', cards => {
+        if (Array.isArray(cards) && cards.length === 2) dealt.add(seat)
+        else dealt.delete(seat)
+      })
+      seat.onMessage('*', () => {})
+    }
+
+    const roomId = seats[0].roomId
+    const route = `/admin/spectate/${roomId}`
+    const phases = new Set<string>()
+    let forbidden = false
+    page.on('websocket', socket => {
+      if (!new URL(socket.url()).pathname.endsWith('/' + roomId)) return
+      socket.on('framereceived', ({ payload }) => {
+        if (typeof payload === 'string') return
+        if (payload[0] === Protocol.ROOM_STATE_PATCH || payload[0] === Protocol.ROOM_DATA_BYTES) forbidden = true
+        if (payload[0] !== Protocol.ROOM_DATA) return
+        const cursor = { offset: 1 }
+        const type = decode.stringCheck(payload, cursor) ? decode.string(payload, cursor) : null
+        const summary = type ? unpack(payload, { start: cursor.offset }) : null
+        if (type === 'spectator:joined' && summary?.roomId === roomId && Object.keys(summary).length === 1) return
+        if (type === 'admin:moderation-state' && Array.isArray(summary?.mutedPlayerIds)
+          && !summary.mutedPlayerIds.length && Object.keys(summary).length === 1) return
+        if (type !== 'admin:overview') {
+          forbidden = true
+          return
+        }
+        if (!visibleOverview(summary) || summary.players.length !== seats.length) forbidden = true
+        else phases.add(summary.phase)
+      })
     })
-  })
-  await page.goto(route)
-  await expect(page.getByRole('heading', { name: /modo espectador/i })).toBeVisible()
-  await expect.poll(() => summary).toBe(true)
-  expect(forbidden).toBe(false)
-  const metrics = page.getByText('Fase', { exact: true }).locator('../..')
-  await expect(metrics.getByText('Jugadores', { exact: true })).toBeVisible()
-  await expect(metrics.getByText(/^(Pozo|Última Acción)$/i)).toHaveCount(0)
+    await page.goto('/admin/tables')
+    await page.locator(`a[href="${route}"]`).click()
+    await expect(page.getByRole('heading', { name: /modo espectador/i })).toBeVisible()
+    await expect.poll(() => phases.has('LOBBY')).toBe(true)
+    for (const seat of seats) seat.send('toggleReady', { isReady: true })
+    // El sorteo inicial también reparte cartas, hasta que aparece el primer oro.
+    await expect.poll(() => seats.every(seat => seat.state.phase === 'PIQUE' && dealt.has(seat)),
+      { timeout: 150_000 }).toBe(true)
+    await expect(page.getByText('EN JUEGO', { exact: true })).toBeVisible()
+    expect(phases.has('EN JUEGO')).toBe(true)
+
+    // Una pausa posterior al reparto confirma que seguimos observando el mismo canal.
+    const panel = await context.newPage()
+    await panel.goto('/admin/tables')
+    const controls = panel.locator(`a[href="${route}"]`).locator('..')
+    await controls.getByRole('button', { name: 'Pausar', exact: true }).click()
+    await expect.poll(() => phases.has('PAUSA')).toBe(true)
+    const metrics = page.getByText('Fase', { exact: true }).locator('../..')
+    await expect(metrics.getByText('Jugadores', { exact: true })).toBeVisible()
+    await expect(metrics.getByText(/^(Pozo|Última Acción)$/i)).toHaveCount(0)
+    panel.once('dialog', dialog => dialog.accept())
+    await expect(controls.getByRole('button', { name: 'Reanudar', exact: true })).toBeVisible()
+    await controls.getByRole('button', { name: 'Cerrar sala' }).click()
+    await expect(controls).toHaveCount(0)
+    expect(forbidden).toBe(false)
+  } finally {
+    await Promise.allSettled(seats.filter(seat => seat.connection.isOpen).map(seat => seat.leave()))
+  }
 })

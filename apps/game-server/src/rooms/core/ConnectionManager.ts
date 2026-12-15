@@ -122,7 +122,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     r.spectators.set(client.sessionId, client);
     r.spectatorAdminIds.set(client.sessionId, adminId);
     // Spectators do NOT get a Player schema entry and NEVER receive private cards (Admin Blindness)
-    client.send("spectator:joined", { roomId: r.roomId, phase: r.state.phase });
+    client.send("spectator:joined", { roomId: r.roomId });
     const mutedPlayerIds = Array.from(r.state.players.values())
       .filter((player) => r.mutedPlayerIds.has(player.supabaseUserId || player.id))
       .map((player) => player.id);

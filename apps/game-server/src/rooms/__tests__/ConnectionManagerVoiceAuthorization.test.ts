@@ -24,7 +24,7 @@ describe('ConnectionManager spectator voice authorization', () => {
       roomId: 'room-1',
       spectators: new Map(),
       spectatorAdminIds: new Map(),
-      state: { phase: 'LOBBY', players: new Map() },
+      state: { phase: 'PIQUE', players: new Map() },
       broadcast: vi.fn(),
     };
     const room = roomData as unknown as MesaRoom;
@@ -35,6 +35,7 @@ describe('ConnectionManager spectator voice authorization', () => {
       supervisionToken: 'token-1',
     });
 
+    expect(client.send).toHaveBeenCalledWith('spectator:joined', { roomId: 'room-1' });
     expect(roomData.spectatorAdminIds.get('session-1')).toBe('admin-1');
   });
 
