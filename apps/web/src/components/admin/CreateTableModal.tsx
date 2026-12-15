@@ -229,161 +229,163 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
           ))}
         </div>}
 
-        <form id="create-table-form" noValidate onSubmit={handleSubmit} className="space-y-5">
-          <div className="space-y-1.5">
-            <label htmlFor="create-table-name" className={labelClass}>Nombre de la mesa</label>
-            <input
-              id="create-table-name"
-              type="text"
-              required
-              placeholder={isCommon ? "Ej: Mesa #3" : "Ej: Mesa VIP"}
-              className={cn(controlClasses, "h-10 px-3")}
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-            />
-          </div>
-
-          <fieldset className="space-y-1.5">
-            <legend className={labelClass}>Máx. jugadores</legend>
-            <div className="grid grid-cols-5 gap-2">
-              {[3, 4, 5, 6, 7].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  aria-pressed={formData.max_players === n}
-                  onClick={() => setFormData({ ...formData, max_players: n })}
-                  className={cn(chip(formData.max_players === n), "font-mono tabular-nums")}
-                >
-                  {n}
-                </button>
-              ))}
+        <form id="create-table-form" noValidate onSubmit={handleSubmit}>
+          <fieldset disabled={loading} className="min-w-0 space-y-5">
+            <div className="space-y-1.5">
+              <label htmlFor="create-table-name" className={labelClass}>Nombre de la mesa</label>
+              <input
+                id="create-table-name"
+                type="text"
+                required
+                placeholder={isCommon ? "Ej: Mesa #3" : "Ej: Mesa VIP"}
+                className={cn(controlClasses, "h-10 px-3")}
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              />
             </div>
-          </fieldset>
 
-          {isCommon && (
-            <div className="flex items-start gap-3 rounded-[6px] border border-adm-line bg-adm-surface-2 p-3">
-              <Info className="mt-0.5 size-4 shrink-0 text-adm-fg-muted" aria-hidden />
-              <p className="text-[13px] leading-relaxed text-adm-fg-muted">
-                Mesa común: saldo mínimo de entrada <span className="font-mono text-adm-fg">50.000 fichas</span>, pique{" "}
-                <span className="font-mono text-adm-fg">5.000 fichas</span> y todas las fichas habilitadas.
-              </p>
-            </div>
-          )}
+            <fieldset className="space-y-1.5">
+              <legend className={labelClass}>Máx. jugadores</legend>
+              <div className="grid grid-cols-5 gap-2">
+                {[3, 4, 5, 6, 7].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={formData.max_players === n}
+                    onClick={() => setFormData({ ...formData, max_players: n })}
+                    className={cn(chip(formData.max_players === n), "font-mono tabular-nums")}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
 
-          {!isCommon && (
-            <>
-              <fieldset className="space-y-2">
-                <legend className={labelClass}>Saldo mínimo para ingresar</legend>
-                <div className="flex flex-wrap gap-2">
-                  {DEFAULT_ENTRY_PRESETS.map((p) => (
-                    <button
-                      key={p.valueCents}
-                      type="button"
-                      aria-pressed={!customEntryChips && formData.min_entry_cents === p.valueCents}
-                      onClick={() => selectPreset("entry", p.valueCents)}
-                      className={chip(!customEntryChips && formData.min_entry_cents === p.valueCents)}
-                    >
-                      {formatNumber(p.valueCents / UNITS_PER_CHIP)}
-                    </button>
-                  ))}
-                </div>
-                <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-entry-chips">
-                  Otro saldo mínimo (fichas)
-                </label>
-                <input
-                  id="custom-min-entry-chips"
-                  ref={entryInputRef}
-                  name="custom-min-entry-chips"
-                  type="number"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  min={CHIP_STEP}
-                  step={CHIP_STEP}
-                  value={customEntryChips}
-                  onChange={(event) => updateCustomAmount("entry", event.currentTarget.value)}
-                  aria-describedby={financialErrors.entry ? "custom-min-entry-error" : "custom-min-entry-help"}
-                  aria-invalid={Boolean(financialErrors.entry)}
-                  placeholder="Ej: 750000"
-                  className={cn(controlClasses, "h-10 px-3 font-mono tabular-nums")}
-                />
-                <p id="custom-min-entry-help" className="text-[12px] text-adm-fg-muted">
-                  Usa múltiplos de 1.000 fichas. Valor actual de {formatAdminChips(customEntryChips ? Number(customEntryChips) * UNITS_PER_CHIP : formData.min_entry_cents)}.
+            {isCommon && (
+              <div className="flex items-start gap-3 rounded-[6px] border border-adm-line bg-adm-surface-2 p-3">
+                <Info className="mt-0.5 size-4 shrink-0 text-adm-fg-muted" aria-hidden />
+                <p className="text-[13px] leading-relaxed text-adm-fg-muted">
+                  Mesa común: saldo mínimo de entrada <span className="font-mono text-adm-fg">50.000 fichas</span>, pique{" "}
+                  <span className="font-mono text-adm-fg">5.000 fichas</span> y todas las fichas habilitadas.
                 </p>
-                {financialErrors.entry && <p id="custom-min-entry-error" role="alert" className="text-[12px] text-adm-danger">{financialErrors.entry}</p>}
-              </fieldset>
+              </div>
+            )}
 
-              <fieldset className="space-y-2">
-                <legend className={labelClass}>Pique mínimo</legend>
-                <div className="flex flex-wrap gap-2">
-                  {DEFAULT_PIQUE_PRESETS.map((p) => (
-                    <button
-                      key={p.valueCents}
-                      type="button"
-                      aria-pressed={!customPiqueChips && formData.min_pique_cents === p.valueCents}
-                      onClick={() => selectPreset("pique", p.valueCents)}
-                      className={chip(!customPiqueChips && formData.min_pique_cents === p.valueCents)}
-                    >
-                      {formatNumber(p.valueCents / UNITS_PER_CHIP)}
-                    </button>
-                  ))}
-                </div>
-                <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-pique-chips">
-                  Otro pique mínimo (fichas)
-                </label>
-                <input
-                  id="custom-min-pique-chips"
-                  ref={piqueInputRef}
-                  name="custom-min-pique-chips"
-                  type="number"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  min={CHIP_STEP}
-                  step={CHIP_STEP}
-                  max={BETA_HAND_LIMIT_CENTS / UNITS_PER_CHIP}
-                  value={customPiqueChips}
-                  onChange={(event) => updateCustomAmount("pique", event.currentTarget.value)}
-                  aria-describedby={financialErrors.pique ? "custom-min-pique-error" : "custom-min-pique-help"}
-                  aria-invalid={Boolean(financialErrors.pique)}
-                  placeholder="Ej: 15000"
-                  className={cn(controlClasses, "h-10 px-3 font-mono tabular-nums")}
-                />
-                <p id="custom-min-pique-help" className="text-[12px] text-adm-fg-muted">
-                  Usa múltiplos de 1.000 hasta 100.000 fichas. Valor actual de {formatAdminChips(customPiqueChips ? Number(customPiqueChips) * UNITS_PER_CHIP : formData.min_pique_cents)}.
-                </p>
-                {financialErrors.pique && <p id="custom-min-pique-error" role="alert" className="text-[12px] text-adm-danger">{financialErrors.pique}</p>}
-              </fieldset>
-
-              <fieldset className="space-y-2">
-                <legend className={labelClass}>
-                  Fichas habilitadas <span className="font-mono text-adm-fg-muted">({enabledChipCount}/{CHIP_DENOMS.length})</span>
-                </legend>
-                <div className="grid grid-cols-3 gap-2">
-                  {CHIP_DENOMS.map((denom) => {
-                    const isDisabled = formData.disabled_chips.includes(denom);
-                    return (
+            {!isCommon && (
+              <>
+                <fieldset className="space-y-2">
+                  <legend className={labelClass}>Saldo mínimo para ingresar</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {DEFAULT_ENTRY_PRESETS.map((p) => (
                       <button
-                        key={denom}
+                        key={p.valueCents}
                         type="button"
-                        aria-pressed={!isDisabled}
-                        onClick={() => toggleChip(denom)}
-                        disabled={!isDisabled && enabledChipCount <= 1}
-                        className={cn(chip(!isDisabled), "font-mono", isDisabled && "line-through", "disabled:cursor-not-allowed disabled:opacity-50")}
+                        aria-pressed={!customEntryChips && formData.min_entry_cents === p.valueCents}
+                        onClick={() => selectPreset("entry", p.valueCents)}
+                        className={chip(!customEntryChips && formData.min_entry_cents === p.valueCents)}
                       >
-                        {formatNumber(denom / UNITS_PER_CHIP)}
+                        {formatNumber(p.valueCents / UNITS_PER_CHIP)}
                       </button>
-                    );
-                  })}
-                </div>
-                {enabledChipCount <= 1 && <p className="text-[12px] text-adm-warning">Debe haber al menos 1 ficha habilitada.</p>}
-              </fieldset>
-            </>
-          )}
+                    ))}
+                  </div>
+                  <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-entry-chips">
+                    Otro saldo mínimo (fichas)
+                  </label>
+                  <input
+                    id="custom-min-entry-chips"
+                    ref={entryInputRef}
+                    name="custom-min-entry-chips"
+                    type="number"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    min={CHIP_STEP}
+                    step={CHIP_STEP}
+                    value={customEntryChips}
+                    onChange={(event) => updateCustomAmount("entry", event.currentTarget.value)}
+                    aria-describedby={financialErrors.entry ? "custom-min-entry-error" : "custom-min-entry-help"}
+                    aria-invalid={Boolean(financialErrors.entry)}
+                    placeholder="Ej: 750000"
+                    className={cn(controlClasses, "h-10 px-3 font-mono tabular-nums")}
+                  />
+                  <p id="custom-min-entry-help" className="text-[12px] text-adm-fg-muted">
+                    Usa múltiplos de 1.000 fichas. Valor actual de {formatAdminChips(customEntryChips ? Number(customEntryChips) * UNITS_PER_CHIP : formData.min_entry_cents)}.
+                  </p>
+                  {financialErrors.entry && <p id="custom-min-entry-error" role="alert" className="text-[12px] text-adm-danger">{financialErrors.entry}</p>}
+                </fieldset>
 
-          {submitError && (
-            <p role="alert" className="rounded-[6px] border border-adm-danger/30 bg-adm-danger/10 px-3 py-2.5 text-[13px] text-adm-fg">
-              {submitError}
-            </p>
-          )}
+                <fieldset className="space-y-2">
+                  <legend className={labelClass}>Pique mínimo</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {DEFAULT_PIQUE_PRESETS.map((p) => (
+                      <button
+                        key={p.valueCents}
+                        type="button"
+                        aria-pressed={!customPiqueChips && formData.min_pique_cents === p.valueCents}
+                        onClick={() => selectPreset("pique", p.valueCents)}
+                        className={chip(!customPiqueChips && formData.min_pique_cents === p.valueCents)}
+                      >
+                        {formatNumber(p.valueCents / UNITS_PER_CHIP)}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-pique-chips">
+                    Otro pique mínimo (fichas)
+                  </label>
+                  <input
+                    id="custom-min-pique-chips"
+                    ref={piqueInputRef}
+                    name="custom-min-pique-chips"
+                    type="number"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    min={CHIP_STEP}
+                    step={CHIP_STEP}
+                    max={BETA_HAND_LIMIT_CENTS / UNITS_PER_CHIP}
+                    value={customPiqueChips}
+                    onChange={(event) => updateCustomAmount("pique", event.currentTarget.value)}
+                    aria-describedby={financialErrors.pique ? "custom-min-pique-error" : "custom-min-pique-help"}
+                    aria-invalid={Boolean(financialErrors.pique)}
+                    placeholder="Ej: 15000"
+                    className={cn(controlClasses, "h-10 px-3 font-mono tabular-nums")}
+                  />
+                  <p id="custom-min-pique-help" className="text-[12px] text-adm-fg-muted">
+                    Usa múltiplos de 1.000 hasta 100.000 fichas. Valor actual de {formatAdminChips(customPiqueChips ? Number(customPiqueChips) * UNITS_PER_CHIP : formData.min_pique_cents)}.
+                  </p>
+                  {financialErrors.pique && <p id="custom-min-pique-error" role="alert" className="text-[12px] text-adm-danger">{financialErrors.pique}</p>}
+                </fieldset>
+
+                <fieldset className="space-y-2">
+                  <legend className={labelClass}>
+                    Fichas habilitadas <span className="font-mono text-adm-fg-muted">({enabledChipCount}/{CHIP_DENOMS.length})</span>
+                  </legend>
+                  <div className="grid grid-cols-3 gap-2">
+                    {CHIP_DENOMS.map((denom) => {
+                      const isDisabled = formData.disabled_chips.includes(denom);
+                      return (
+                        <button
+                          key={denom}
+                          type="button"
+                          aria-pressed={!isDisabled}
+                          onClick={() => toggleChip(denom)}
+                          disabled={!isDisabled && enabledChipCount <= 1}
+                          className={cn(chip(!isDisabled), "font-mono", isDisabled && "line-through", "disabled:cursor-not-allowed disabled:opacity-50")}
+                        >
+                          {formatNumber(denom / UNITS_PER_CHIP)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {enabledChipCount <= 1 && <p className="text-[12px] text-adm-warning">Debe haber al menos 1 ficha habilitada.</p>}
+                </fieldset>
+              </>
+            )}
+
+            {submitError && (
+              <p role="alert" className="rounded-[6px] border border-adm-danger/30 bg-adm-danger/10 px-3 py-2.5 text-[13px] text-adm-fg">
+                {submitError}
+              </p>
+            )}
+          </fieldset>
         </form>
       </AdminSheet>
     </>

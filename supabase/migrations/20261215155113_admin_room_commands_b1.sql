@@ -44,7 +44,15 @@ BEGIN
     RAISE EXCEPTION 'Orden no válida' USING ERRCODE='22023';
   END IF;
   -- La auditoría sobrevive a la limpieza de los permisos.
-  DELETE FROM public.admin_room_commands WHERE expires_at < clock_timestamp()-interval '1 day';
+  -- Un resultado perdido queda pendiente de conciliación, nunca como éxito.
+  WITH expired AS (
+    DELETE FROM public.admin_room_commands WHERE expires_at < clock_timestamp()-interval '1 day'
+    RETURNING id,admin_id,command,claimed_at
+  )
+  INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,context,target_type,target_id,details)
+    SELECT admin_id,'admin','room_command_unconfirmed','tables','room',command->>'roomId',
+      command||jsonb_build_object('commandId',id,'outcome','unconfirmed')
+      FROM expired WHERE claimed_at IS NOT NULL;
   INSERT INTO public.admin_room_commands(admin_id,command) VALUES(auth.uid(),p_command) RETURNING id INTO v_id;
   RETURN v_id;
 END $$;
@@ -132,4 +140,59 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.admin_resolve_server_alert(uuid) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.admin_resolve_server_alert(uuid) TO authenticated;
+CREATE OR REPLACE FUNCTION public.admin_cleanup_waiting_games() RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE n integer; candidates uuid[];
+BEGIN
+  IF public.is_admin() IS NOT TRUE OR auth.jwt()->>'aal' IS DISTINCT FROM 'aal2' THEN
+    RAISE EXCEPTION 'Se requiere administrador con MFA' USING ERRCODE='42501';
+  END IF;
+  -- La liquidación de pique toma FOR SHARE sobre games. Releer las evidencias
+  -- en otra sentencia una vez que tenemos los bloqueos de las esperas elegibles.
+  SELECT array_agg(candidate.id) INTO candidates FROM (
+    SELECT id FROM public.games
+    WHERE status='waiting' AND started_at IS NULL AND created_at<now()-interval '2 hours'
+    ORDER BY id FOR UPDATE SKIP LOCKED
+  ) candidate;
+  UPDATE public.games g SET status='finished', finished_at=now()
+  WHERE g.id=ANY(candidates) AND g.status='waiting' AND g.started_at IS NULL AND g.created_at<now()-interval '2 hours'
+    AND NOT EXISTS(SELECT FROM public.game_participants p WHERE p.game_id=g.id)
+    AND NOT EXISTS(SELECT FROM public.ledger l WHERE l.game_id=g.id)
+    AND NOT EXISTS(SELECT FROM public.game_recovery_incidents i WHERE i.game_id=g.id)
+    AND NOT EXISTS(SELECT FROM public.game_recovery_checkpoints c WHERE c.game_id=g.id);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n>0 THEN
+    INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,context,target_type,target_id,details)
+    VALUES(auth.uid(),'admin','stale_games_cleanup','tables','system','games',jsonb_build_object('cleaned',n));
+  END IF;
+  RETURN n;
+END $$;
+
+-- Registrar la sanción en la misma transacción evita que un fallo de auditoría
+-- deje vigente una sanción que el operador crea necesario volver a enviar.
+CREATE FUNCTION public.audit_admin_sanction() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE actor uuid; event_name text; detail jsonb;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    actor:=NEW.applied_by;
+    event_name:='sanction_created';
+    detail:=jsonb_build_object('reason',NEW.reason,'expires_at',NEW.expires_at,'source_room_id',NEW.source_room_id);
+  ELSE
+    IF NEW.revoked_at IS NULL OR OLD.revoked_at IS NOT NULL THEN RETURN NEW; END IF;
+    actor:=NEW.revoked_by;
+    event_name:='sanction_revoked';
+    detail:='{}'::jsonb;
+  END IF;
+  IF auth.uid() IS NOT NULL AND actor IS DISTINCT FROM auth.uid() THEN
+    RAISE EXCEPTION 'El autor de la sanción no coincide con la sesión' USING ERRCODE='42501';
+  END IF;
+  INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,context,target_type,target_id,details)
+    VALUES(actor,'admin',event_name,'security','user',NEW.user_id::text,
+      detail||jsonb_build_object('sanction_id',NEW.id,'sanction_type',NEW.sanction_type));
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.audit_admin_sanction() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER audit_admin_sanction AFTER INSERT OR UPDATE OF revoked_at ON public.user_sanctions
+  FOR EACH ROW EXECUTE FUNCTION public.audit_admin_sanction();
 COMMIT;

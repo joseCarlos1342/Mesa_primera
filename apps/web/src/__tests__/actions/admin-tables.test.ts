@@ -35,7 +35,7 @@ function buildMockSupabase(overrides: Record<string, unknown> = {}) {
   // Default resolution for awaiting any point of the chain
   const defaultResolve = { data: null, error: null, count: 1 };
 
-  const methodNames = ['select', 'eq', 'neq', 'in', 'gte', 'lt', 'order', 'limit', 'update', 'delete', 'insert'];
+  const methodNames = ['select', 'eq', 'match', 'neq', 'in', 'gte', 'lt', 'order', 'limit', 'update', 'delete', 'insert'];
   for (const name of methodNames) {
     chainable[name] = jest.fn().mockReturnValue(chainable);
   }
@@ -324,7 +324,7 @@ describe('Admin Tables Server Actions', () => {
       // single() called: 1st for role check, 2nd for table fetch
       chain.single
         .mockResolvedValueOnce({ data: { role: 'admin' }, error: null })
-        .mockResolvedValueOnce({ data: { id: 't2', table_category: 'custom', is_active: true }, error: null });
+        .mockResolvedValueOnce({ data: { id: 't2', table_category: 'custom', is_active: true, min_entry_cents: 20000000, min_pique_cents: 1000000 }, error: null });
 
       const result = await updateTable('t2', {
         name: 'VIP Updated',
@@ -332,6 +332,17 @@ describe('Admin Tables Server Actions', () => {
       });
 
       expect(result).toEqual({ success: true });
+
+      expect(chain.match).toHaveBeenCalledWith({ min_entry_cents: 20000000, min_pique_cents: 1000000 });
+    });
+
+    it('pide recargar si otro administrador modificó los límites antes de confirmar', async () => {
+      chain.single
+        .mockResolvedValueOnce({ data: { role: 'admin' }, error: null })
+        .mockResolvedValueOnce({ data: { id: 't2', table_category: 'custom', min_entry_cents: 20000000, min_pique_cents: 1000000 }, error: null })
+        .mockResolvedValueOnce({ data: null, error: { code: 'PGRST116' } });
+      await expect(updateTable('t2', { min_entry_cents: 30000000 })).rejects.toThrow('La mesa cambió');
+      expect(revalidatePath).not.toHaveBeenCalled();
     });
 
     it('impide editar el pique por encima del límite por jugador de la beta', async () => {

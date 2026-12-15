@@ -96,7 +96,7 @@ describe('AdminCommand moderation guards', () => {
     const admin = client('admin-session');
     const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
     const reply = Promise.withResolvers<boolean>();
-    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockReturnValueOnce(reply.promise);
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockReturnValueOnce(reply.promise).mockResolvedValueOnce(false);
     const first = Object.assign(r.state.players.get('p1')!, { connected: true });
     const voice = resolveVoiceAuthorization([first], [], first.supabaseUserId);
     const removal = kick(r, admin, { playerId: 'p1' });
@@ -106,6 +106,8 @@ describe('AdminCommand moderation guards', () => {
     reply.resolve(false);
     await removal;
     expect(voice).not.toEqual(admitted);
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(remove.mock.calls[1]).toEqual(remove.mock.calls[0]);
     expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
     expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'voice_not_confirmed' });
   });

@@ -7,6 +7,12 @@ import { isInternalRequest } from "./internal-api";
 const identifier = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
+async function recordOutcome(ticket: string, outcome: Parameters<typeof SupabaseService.finishRoomCommand>[1]) {
+  // El primer registro consume el permiso. Repetir el acuse nunca repite la orden.
+  if (await SupabaseService.finishRoomCommand(ticket, outcome)) return true;
+  return SupabaseService.finishRoomCommand(ticket, outcome);
+}
+
 export const adminRooms: RequestHandler = async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (!isInternalRequest(req.headers["x-internal-secret"], process.env.INTERNAL_API_SECRET)) {
@@ -50,10 +56,10 @@ export const adminRooms: RequestHandler = async (req, res) => {
     const voicePending = result === "voice_pending";
     const ok = result === true || voicePending;
     const outcome = voicePending ? "voice_pending" : ok ? "applied" : "rejected";
-    const auditPending = !await SupabaseService.finishRoomCommand(ticket, outcome);
+    const auditPending = !await recordOutcome(ticket, outcome);
     res.status(ok ? 200 : 409).json({ ok, voicePending, auditPending });
   } catch {
-    if (claimed) await SupabaseService.finishRoomCommand(ticket, "unconfirmed");
+    if (claimed) await recordOutcome(ticket, "unconfirmed");
     res.status(503).json({ ok: false });
   }
 };

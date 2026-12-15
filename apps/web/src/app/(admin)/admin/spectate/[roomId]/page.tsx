@@ -25,8 +25,6 @@ export default function SpectatePage() {
   const [gameState, setGameState] = useState({
     players: [] as { id: string; nickname: string; connected: boolean }[],
     phase: 'LOBBY',
-    pot: 0,
-    piquePot: 0,
   });
   const [moderationBlocked, setModerationBlocked] = useState(false);
   const [moderationError, setModerationError] = useState('');
@@ -140,7 +138,7 @@ export default function SpectatePage() {
     );
   }
 
-  const { players, phase, pot, piquePot } = gameState;
+  const { players, phase } = gameState;
 
   return (
     <div className="space-y-6 pb-24">
@@ -167,10 +165,6 @@ export default function SpectatePage() {
           <div className="min-w-0 rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
             <p className="text-xs font-medium text-adm-fg-muted">Fase</p>
             <p className="mt-1 font-mono text-[15px] tabular-nums text-adm-fg">{phase}</p>
-          </div>
-          <div className="min-w-0 rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
-            <p className="text-xs font-medium text-adm-fg-muted">Pozo</p>
-            <p className="mt-1 font-mono text-[15px] tabular-nums text-adm-fg">${pot + piquePot}</p>
           </div>
           <div className="min-w-0 rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
             <p className="text-xs font-medium text-adm-fg-muted">Jugadores</p>

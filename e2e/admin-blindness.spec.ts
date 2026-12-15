@@ -16,7 +16,10 @@ test('el espectador recibe el resumen de una sala real sin cartas ni revelacione
   page.on('websocket', socket => {
     socket.on('framereceived', ({ payload }) => {
       const frame = payload.toString()
-      if (frame.includes('admin:overview')) summary = true
+      if (frame.includes('admin:overview')) {
+        summary = true
+        if (/cards|bottomCard|lastAction|supabaseUserId|piquePot|main_pot_cents|pique_pot_cents|\bpot\b/i.test(frame)) forbidden = true
+      }
       if (/private-cards|pique-fold-reveal|fold-return-cards/.test(frame)) forbidden = true
     })
   })
@@ -24,5 +27,6 @@ test('el espectador recibe el resumen de una sala real sin cartas ni revelacione
   await expect(page.getByRole('heading', { name: /modo espectador/i })).toBeVisible()
   await expect.poll(() => summary).toBe(true)
   expect(forbidden).toBe(false)
+  await expect(page.getByText('Pozo', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Última Acción')).toHaveCount(0)
 })

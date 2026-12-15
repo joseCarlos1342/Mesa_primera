@@ -77,7 +77,7 @@ async function getRequestOrigin() {
 
 async function getAuthenticatedAdmin(
   supabase: SupabaseServerClient,
-  options: { requireAal2?: boolean } = {},
+  options: { requireAal2?: boolean; passwordResetTotp?: FormDataEntryValue | null } = {},
 ): Promise<AuthenticatedAdmin | AdminSecurityActionState> {
   const { data: userData, error: userError } = await supabase.auth.getUser()
 
@@ -109,7 +109,17 @@ async function getAuthenticatedAdmin(
     if (aalError || !aalData) {
       return { error: 'No se pudo verificar la autenticación multifactor.' }
     }
-    if (aalData.currentLevel !== 'aal2') {
+    // El enlace de recuperación inicia una sesión de primer factor.
+    if (aalData.currentLevel === 'aal1' && options.passwordResetTotp !== undefined) {
+      const otp = adminTotpVerificationSchema.safeParse({ code: options.passwordResetTotp })
+      if (!otp.success) return { fieldErrors: flattenZodErrors(otp.error) }
+      const verification = await verifyCurrentTotpCode(supabase, otp.data.code)
+      if ('error' in verification) return verification
+      const elevated = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+      if (elevated.error || elevated.data?.currentLevel !== 'aal2') {
+        return { error: 'Se requiere autenticación multifactor.' }
+      }
+    } else if (aalData.currentLevel !== 'aal2') {
       return { error: 'Se requiere autenticación multifactor.' }
     }
   } catch {
@@ -248,7 +258,7 @@ export async function completeAdminPasswordReset(
   }
 
   const supabase = await createClient()
-  const admin = await getAuthenticatedAdmin(supabase)
+  const admin = await getAuthenticatedAdmin(supabase, { passwordResetTotp: formData.get('code') })
 
   if (!hasAuthenticatedAdmin(admin)) {
     return admin

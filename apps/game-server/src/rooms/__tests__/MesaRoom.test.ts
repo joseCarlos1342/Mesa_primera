@@ -7361,11 +7361,12 @@ describe('MesaRoom via Colyseus Testing', () => {
       room.broadcast('pique-fold-reveal', { cards: ['privada-posterior'] });
       room.state.pot = 123;
       await vi.waitFor(() => expect(p1.state.bottomCard).toBe('privada-posterior'));
-      await vi.waitFor(() => expect(overview).toHaveBeenCalledWith(expect.objectContaining({ pot: 123 })));
+      await vi.waitFor(() => expect(overview).toHaveBeenCalled());
+      expect(admin.state.pot).toBeFalsy();
       expect(admin.state.bottomCard).toBeFalsy();
       expect(admin.state.lastAction).toBeFalsy();
       for (const [summary] of overview.mock.calls) {
-        expect(Object.keys(summary).sort()).toEqual(['phase', 'piquePot', 'players', 'pot']);
+        expect(Object.keys(summary).sort()).toEqual(['phase', 'players']);
         expect(summary.players).toEqual([{
           id: expect.any(String), nickname: expect.any(String), connected: expect.any(Boolean),
         }]);
@@ -19808,7 +19809,9 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[0].cards = 'privado';
       const timer = internalRoom.clock.setTimeout(() => {}, 5000);
       const snapshot = internalRoom.adminOverview();
-      expect(snapshot).toMatchObject({ main_pot_cents: 300_000, status: 'playing' });
+      expect(snapshot).toMatchObject({ status: 'playing' });
+      expect(snapshot).not.toHaveProperty('main_pot_cents');
+      expect(snapshot).not.toHaveProperty('pique_pot_cents');
       expect(JSON.stringify(snapshot)).not.toContain('privado');
       expect(snapshot.players[0]).not.toHaveProperty('roundBet');
       await expect(internalRoom.adminControl('obsoleta', 'pause')).resolves.toBe(false);
@@ -19896,9 +19899,42 @@ describe('MesaRoom via Colyseus Testing', () => {
       stop.mockRestore();
     });
 
-    it('control administrativo no cancela ni reembolsa un showdown con premio publicado', async () => {
+    it('control administrativo espera el alta de la partida sin bloquear ni cancelar premios en vuelo', async () => {
+      const { room, internalRoom } = await activeHand('admin-pago-en-vuelo');
+      room.state.phase = 'BARAJANDO';
+      internalRoom.recoveryGameCreation = Promise.resolve();
+      internalRoom.recoveryGameSessionReady = false;
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      expect(internalRoom.financialReviewLocked).toBe(false);
+      internalRoom.recoveryGameSessionReady = true;
+      room.state.phase = 'APUESTA_4_CARTAS';
+      internalRoom.closingAwardsInFlight = true;
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(false);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      internalRoom.closingAwardsInFlight = false;
+    });
+
+    it('control administrativo difiere el relevo si vence la gracia durante la pausa', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-gracia');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first, next] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(advance).toHaveBeenCalledExactlyOnceWith(next);
+      advance.mockRestore();
+    });
+
+    it.each(['SHOWDOWN', 'APUESTA_4_CARTAS'] as const)('control administrativo no cancela ni reembolsa un premio en %s', async (phase) => {
       const { room, internalRoom } = await activeHand('admin-cierre-premiado');
-      room.state.phase = 'SHOWDOWN';
+      room.state.phase = phase;
       internalRoom.earlyAwardsPublished = true;
       const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
       vi.mocked(SupabaseService.refundPlayer).mockClear();

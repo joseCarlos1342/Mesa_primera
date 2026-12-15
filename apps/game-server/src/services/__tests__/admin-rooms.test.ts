@@ -41,11 +41,20 @@ describe('control interno de salas', () => {
   it('conserva el resultado aplicado aunque falle el registro final o la voz', async () => {
     const command = { action: 'kick', roomId: 'visible', gameId: 'g1', playerId: 'p1' }
     call.mockResolvedValueOnce('voice_pending').mockRejectedValueOnce(new Error())
-    finish.mockResolvedValueOnce(false)
+    finish.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
     expect((await request(command)).json).toHaveBeenCalledWith({ ok: true, voicePending: true, auditPending: true })
     expect(finish).toHaveBeenCalledWith(ticket, 'voice_pending')
     expect((await request(command)).status).toHaveBeenCalledWith(503)
     expect(finish).toHaveBeenLastCalledWith(ticket, 'unconfirmed')
+  })
+
+  it('reintenta el acuse sin repetir la orden de cierre', async () => {
+    call.mockResolvedValueOnce(true)
+    finish.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const result = await request({ action: 'close', roomId: 'visible', gameId: 'g1' })
+    expect(result.json).toHaveBeenCalledWith({ ok: true, voicePending: false, auditPending: false })
+    expect(finish.mock.calls).toEqual([[ticket, 'applied'], [ticket, 'applied']])
+    expect(call).toHaveBeenCalledTimes(1)
   })
 
   it('solo lista los resúmenes públicos confirmados', async () => {

@@ -53,7 +53,7 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
     reopened: room.piqueReopenActive, turn: room.state.turnPlayerId,
   } : null;
   const operation = room.actionQueue.then(async () => {
-    if (room.recoveryLocked || room.financialReviewLocked) return;
+    if (room.state.adminPaused || room.recoveryLocked || room.financialReviewLocked) return;
     if (room.state.phase === 'GUERRA_LATERAL' && phase !== room.state.phase) return;
     if (lateralDecision !== null && (!lateralDecision || message?.lateralDecision !== lateralDecision
         || room.state.lateralDecision !== lateralDecision)) return;

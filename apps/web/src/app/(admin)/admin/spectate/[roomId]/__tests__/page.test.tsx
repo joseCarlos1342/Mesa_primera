@@ -113,7 +113,7 @@ describe('SpectatePage', () => {
 
     expect(await screen.findByRole('heading', { name: /modo espectador/i })).toBeInTheDocument()
     expect(screen.getByText('EN JUEGO')).toBeInTheDocument()
-    expect(screen.getByText('$1250')).toBeInTheDocument()
+    expect(screen.queryByText('$1250')).not.toBeInTheDocument()
     expect(screen.queryByText('Ana subió la apuesta')).not.toBeInTheDocument()
     expect(screen.getByText(/Admin Blindness activo/)).toBeInTheDocument()
     expect(screen.getByText('Ana')).toBeInTheDocument()
@@ -179,7 +179,7 @@ describe('SpectatePage', () => {
     })
 
     expect(screen.getByText('LOBBY')).toBeInTheDocument()
-    expect(screen.getByText('$1000')).toBeInTheDocument()
+    expect(screen.queryByText('$1000')).not.toBeInTheDocument()
     expect(screen.queryByText('Ana subió la apuesta')).not.toBeInTheDocument()
     expect(screen.queryByText('MANO')).not.toBeInTheDocument()
   })

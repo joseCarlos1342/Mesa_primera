@@ -108,13 +108,7 @@ describe('admin sanctions actions', () => {
       expires_at: null,
       metadata: {},
     })
-    expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'sanction_created', 'user', 'user-1', {
-      sanction_id: 'sanction-1',
-      sanction_type: 'game_suspension',
-      reason: 'Abandono reiterado',
-      expires_at: null,
-      source_room_id: null,
-    })
+    expect(logAdminAction).not.toHaveBeenCalled()
     expect(revalidatePath).toHaveBeenCalledWith('/admin/users')
   })
 
@@ -151,10 +145,7 @@ describe('admin sanctions actions', () => {
 
     expect(update).toHaveBeenCalledWith({ revoked_at: '2026-06-08T12:00:00.000Z', revoked_by: 'admin-1' })
     expect(eq).toHaveBeenCalledWith('id', 'sanction-1')
-    expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'sanction_revoked', 'user', 'user-1', {
-      sanction_id: 'sanction-1',
-      sanction_type: 'full_suspension',
-    })
+    expect(logAdminAction).not.toHaveBeenCalled()
     expect(revalidatePath).toHaveBeenCalledWith('/admin/users')
     jest.useRealTimers()
   })

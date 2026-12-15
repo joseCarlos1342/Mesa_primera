@@ -45,6 +45,7 @@ describe('CreateTableModal', () => {
     expect(updateTable).toHaveBeenCalledWith('t2', { name: 'Premium' })
     fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' }).at(-1)!)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Premium')).toBeDisabled()
     pending.resolve({ success: true })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })

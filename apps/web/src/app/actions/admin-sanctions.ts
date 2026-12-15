@@ -4,7 +4,6 @@ import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
-import { logAdminAction } from "./admin-audit";
 
 // ─── Types ──────────────────────────────────────────────
 
@@ -68,13 +67,7 @@ export async function createSanction(
 
   if (error) throw new Error(error.message);
 
-  await logAdminAction(adminId, "sanction_created", "user", userId, {
-    sanction_id: data.id,
-    sanction_type: sanctionType,
-    reason: reason.trim(),
-    expires_at: expiresAt || null,
-    source_room_id: sourceRoomId || null,
-  });
+  // El trigger audit_admin_sanction confirmó la auditoría en la misma transacción.
 
   revalidatePath("/admin/users");
   return { success: true, sanction: data as SanctionRecord };
@@ -101,10 +94,7 @@ export async function revokeSanction(
 
   if (error) throw new Error(error.message);
 
-  await logAdminAction(adminId, "sanction_revoked", "user", data.user_id, {
-    sanction_id: sanctionId,
-    sanction_type: data.sanction_type,
-  });
+  // El trigger audit_admin_sanction confirmó la auditoría en la misma transacción.
 
   revalidatePath("/admin/users");
   return { success: true, sanction: data as SanctionRecord };

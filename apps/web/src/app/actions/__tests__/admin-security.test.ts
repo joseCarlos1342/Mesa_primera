@@ -257,6 +257,44 @@ describe('Admin Security Actions', () => {
     })
   })
 
+  it.each([
+    ['válido', 'aal2', true],
+    ['sin elevar la sesión', 'aal1', false],
+    ['rechazado', 'aal2', false],
+  ] as const)('recupera la contraseña con TOTP %s y exige AAL2 antes de escribir', async (estado, nivel, permite) => {
+    const supabase = buildAdminSupabase()
+    const service = buildAdminServiceSupabase()
+    const mfa = supabase.auth.mfa
+    mfa.getAuthenticatorAssuranceLevel
+      .mockResolvedValueOnce({ data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null })
+      .mockResolvedValueOnce({ data: { currentLevel: nivel, nextLevel: 'aal2' }, error: null })
+    if (estado === 'rechazado') mfa.verify.mockResolvedValueOnce({ error: { message: 'inválido' } })
+    jest.mocked(createClient).mockResolvedValue(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    jest.mocked(createAdminClient).mockResolvedValue(service as unknown as Awaited<ReturnType<typeof createAdminClient>>)
+    const form = new FormData()
+    form.set('password', 'NuevaClave123')
+    form.set('passwordConfirm', 'NuevaClave123')
+    form.set('code', '123456')
+    const result = await completeAdminPasswordReset(null, form)
+    expect(mfa.verify).toHaveBeenCalledWith({ factorId: 'totp-1', challengeId: 'challenge-1', code: '123456' })
+    expect(service.auth.admin.updateUserById).toHaveBeenCalledTimes(permite ? 1 : 0)
+    expect(result).toHaveProperty(permite ? 'success' : 'error')
+  })
+
+  it('no inicia la verificación de una sesión recuperada si falta el código de la app', async () => {
+    const supabase = buildAdminSupabase()
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({
+      data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null,
+    })
+    jest.mocked(createClient).mockResolvedValue(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    const form = new FormData()
+    form.set('password', 'NuevaClave123')
+    form.set('passwordConfirm', 'NuevaClave123')
+    await expect(completeAdminPasswordReset(null, form)).resolves.toHaveProperty('fieldErrors.code')
+    expect(supabase.auth.mfa.challenge).not.toHaveBeenCalled()
+    expect(createAdminClient).not.toHaveBeenCalled()
+  })
+
   it('updates the admin password from a recovery session and records the audit event', async () => {
     const supabase = buildAdminSupabase()
     const adminSupabase = buildAdminServiceSupabase()

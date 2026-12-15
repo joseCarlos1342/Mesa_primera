@@ -153,8 +153,9 @@ export async function removeModeratedPlayer(r: MesaRoom, requestedId: string): P
   if (targetClient) targetClient.leave(ADMIN_KICK_CLOSE_CODE, "Kicked by admin");
   const voiceId = voiceIdentity(target);
   if (voiceId && voiceId !== target.supabaseUserId) {
-    const removed = await LiveKitModerationService.removeParticipant(r.roomId, voiceId).catch(() => false);
-    if (!removed) return "voice_pending";
+    // Solo reintentar la salida de voz del asiento retirado, nunca la expulsión.
+    const removeVoice = () => LiveKitModerationService.removeParticipant(r.roomId, voiceId).catch(() => false);
+    if (!await removeVoice() && !await removeVoice()) return "voice_pending";
   }
   return true;
 }

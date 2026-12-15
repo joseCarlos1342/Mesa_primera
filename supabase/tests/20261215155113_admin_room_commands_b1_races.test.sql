@@ -119,3 +119,40 @@ DO $$ BEGIN
   IF (SELECT count(*) FROM public.admin_audit_log WHERE action='alert_resolved' AND target_id='71000000-0000-4000-8100-000000000010')<>1
     THEN RAISE EXCEPTION 'Auditoría de alerta ausente o duplicada'; END IF;
 END $$;
+
+-- Interrumpir la auditoría debe revertir también la sanción.
+CREATE FUNCTION pg_temp.refuse_sanction_log() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.action='sanction_created' THEN RAISE EXCEPTION 'auditoría interrumpida' USING ERRCODE='P7111'; END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER test_sanction_failure BEFORE INSERT ON public.admin_audit_log
+  FOR EACH ROW EXECUTE FUNCTION pg_temp.refuse_sanction_log();
+DO $$ BEGIN
+ BEGIN
+  INSERT INTO public.user_sanctions(user_id,applied_by,sanction_type,reason)
+    VALUES('71000000-0000-4000-8100-000000000002','71000000-0000-4000-8100-000000000001','game_suspension','prueba de reversión');
+  RAISE EXCEPTION 'Se confirmó una sanción sin auditoría';
+ EXCEPTION WHEN SQLSTATE 'P7111' THEN NULL; END;
+ IF EXISTS(SELECT FROM public.user_sanctions WHERE reason='prueba de reversión') THEN
+   RAISE EXCEPTION 'Quedó una sanción sin auditoría';
+ END IF;
+END $$;
+DROP TRIGGER test_sanction_failure ON public.admin_audit_log;
+SET ROLE authenticated;
+DO $$ DECLARE
+ a uuid:='71000000-0000-4000-8100-000000000001';
+ p uuid:='71000000-0000-4000-8100-000000000002';
+ sanction uuid;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',a::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+ INSERT INTO public.user_sanctions(user_id,applied_by,sanction_type,reason)
+   VALUES(p,a,'game_suspension','prueba local') RETURNING id INTO sanction;
+ UPDATE public.user_sanctions SET revoked_at=now(),revoked_by=a WHERE id=sanction;
+ IF (SELECT count(DISTINCT action) FROM public.admin_audit_log WHERE details->>'sanction_id'=sanction::text
+     AND admin_id=a AND action IN ('sanction_created','sanction_revoked'))<>2 THEN
+   RAISE EXCEPTION 'Falta auditoría de creación o revocación';
+ END IF;
+END $$;
+RESET ROLE;

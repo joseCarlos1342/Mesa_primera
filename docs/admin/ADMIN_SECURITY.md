@@ -120,6 +120,7 @@ El middleware intercepta **toda petición a `/admin/*`**, incluido el path `/`. 
 
 - La recuperación de contraseña admin ya no depende de acceso manual a Supabase: el flujo público en `/login/admin/recovery` envía un enlace firmado al correo administrativo actual.
 - El enlace solo se materializa si `/api/auth/confirm` valida el `token_hash` emitido por Supabase Auth y redirige a `/login/admin/password`.
+- Si el enlace abre una sesión de primer factor, el formulario de nueva contraseña pide el código de la app autenticadora. El servidor valida el factor ya inscrito y vuelve a exigir AAL2 antes de actualizar la contraseña.
 - El cambio de correo desde `/admin/security` exige un código TOTP vigente antes de solicitar el cambio a Supabase Auth.
 - El reseteo del factor TOTP desde `/admin/security` también exige un código TOTP vigente; no existe un bypass silencioso del segundo factor.
 - `/admin/security` puede regenerar un lote de recovery codes de un solo uso; el lote anterior se invalida en la misma operación.
@@ -290,7 +291,7 @@ aplica la misma separación mediante el primer segmento de `storage.objects.name
 
 #### Nivel 2 — Servidor de Juego (Colyseus)
 
-La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general, los dos pozos y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
+La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
 
 La sala privada de descarte recuperado no admite supervisión ni cuentas admin.
 `game_recovery_discard_actions` y `game_recovery_hand_steps` (descartes restantes
@@ -306,7 +307,7 @@ Los componentes de `TableControls` y la vista de supervisión no renderizan ning
 
 | Estado de la partida | Admin puede ver |
 |---|---|
-| En curso (`in_progress` o `waiting`) | Metadata: estado, jugadores, pote. No: cartas, acciones |
+| En curso (`in_progress` o `waiting`) | Solo estado general y asistentes. Se excluyen cartas, acciones y pozos |
 | Finalizada (`finished`) | Replay completo disponible en `/admin/replays` |
 
 En el historial de jugadores, `get_player_replay_detail` entrega las manos finales

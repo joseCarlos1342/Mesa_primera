@@ -173,15 +173,21 @@ describe('admin table actions', () => {
       await expect(setGameStatus('r1:g1', 'paused')).resolves.toMatchObject({ success: true, warning: expect.stringMatching(/auditoría/) })
     })
 
-    it('proyecta los potes y oculta los campos privados incluso ante una respuesta ampliada', async () => {
+    it('excluye los potes y los campos privados incluso ante una respuesta ampliada', async () => {
       const room = { id: 'r1', gameId: 'g1', status: 'playing', name: 'Mesa', max_players: 7,
-        min_bet_cents: 5000000, main_pot_cents: 1500000, pique_pot_cents: 300000,
+        min_bet_cents: 5000000,
         players: [{ id: 'p1', display_name: 'Ana', status: 'Conectado', seat_number: 1 }] }
       send.mockResolvedValue({ ok: true, json: async () => ({ ok: true, rooms: [{
-        ...room, lastAction: 'privada', players: [{ ...room.players[0], cards: 'privadas' }],
+        ...room, main_pot_cents: 1500000, pique_pot_cents: 300000, lastAction: 'privada', players: [{ ...room.players[0], cards: 'privadas' }],
       }] }) })
       ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
       await expect(getActiveGames()).resolves.toEqual([room])
+    })
+
+    it('conserva la advertencia si se interrumpe la lectura del acuse', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: true, json: async () => { throw new Error('corte') } })
+      await expect(setGameStatus('r1:g1', 'paused')).rejects.toThrow(/No repitas/)
     })
 
     it('reenvía órdenes a la mano correcta y audita únicamente las confirmadas', async () => {
@@ -255,14 +261,16 @@ describe('admin table actions', () => {
   })
 
   it('updates custom table parameters', async () => {
-    const single = jest.fn().mockResolvedValue({ data: { id: 't1', table_category: 'custom', is_active: true }, error: null })
+    const single = jest.fn().mockResolvedValue({ data: { id: 't1', table_category: 'custom', is_active: true, min_entry_cents: 4000000, min_pique_cents: 400000 }, error: null })
     const eqFetch = jest.fn().mockReturnValue({ single })
     const select = jest.fn().mockReturnValue({ eq: eqFetch })
-    const eqUpdate = jest.fn().mockReturnValue({ select: () => ({ single }) })
+    const match = jest.fn().mockReturnValue({ select: () => ({ single }) })
+    const eqUpdate = jest.fn().mockReturnValue({ match })
     const update = jest.fn().mockReturnValue({ eq: eqUpdate })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], tables: [{ select }, { update }] }))
 
     await expect(updateTable('t1', { min_entry_cents: 5_000_000, min_pique_cents: 500_000, disabled_chips: [100000] })).resolves.toEqual({ success: true })
+    expect(match).toHaveBeenCalledWith({ min_entry_cents: 4000000, min_pique_cents: 400000 })
     expect(update).toHaveBeenCalledWith({ min_entry_cents: 5_000_000, min_pique_cents: 500_000, disabled_chips: [100000] })
   })
 
