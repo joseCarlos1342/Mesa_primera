@@ -1,7 +1,12 @@
+import { createHash } from 'node:crypto'
 import fs from 'fs'
 import path from 'path'
 
+import withPWAInit from '@ducanh2912/next-pwa'
 import { ICON_VERSION } from '@/lib/pwa/icon-version'
+import '../../next.config'
+
+jest.mock('@ducanh2912/next-pwa', () => jest.fn(() => (config: unknown) => config))
 
 const PUBLIC = path.resolve(__dirname, '../../public')
 
@@ -35,13 +40,29 @@ describe('Iconos de la app ("los 4 Ases")', () => {
     expect(manifest.background_color).toBe('#0a0a0a')
   })
 
-  it('cada icono del manifest existe y mide lo que declara', () => {
+  it('cada PNG del manifiesto identifica el contenido y tamaño de su original', () => {
     for (const icon of readManifest().icons) {
-      const file = publicFile(icon.src)
-      expect(fs.existsSync(file)).toBe(true)
+      const match = icon.src.match(/^\/icons\/pwa\/([\w-]+)\.([a-f0-9]{16})\.png$/)
+      expect(match).not.toBeNull()
+      const file = publicFile(`/icons/${match![1]}.png`)
+      expect(createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16)).toBe(match![2])
       const [w, h] = icon.sizes.split('x').map(Number)
       expect(pngInfo(file)).toMatchObject({ width: w, height: h })
     }
+  })
+
+  it('mantiene el manifiesto fuera de la precarga y pide solo a la red esa ruta local', () => {
+    const [config] = jest.mocked(withPWAInit).mock.calls[0]
+    expect(config?.publicExcludes).toContain('!manifest.json')
+    expect(config?.extendDefaultRuntimeCaching).toBe(true)
+    const workbox = config?.workboxOptions
+    const rule = workbox && 'runtimeCaching' in workbox && workbox.runtimeCaching?.[0]
+    if (!rule || typeof rule.urlPattern !== 'function') throw new Error('Falta la regla del manifiesto')
+    expect(rule.handler).toBe('NetworkOnly')
+    const matches = rule.urlPattern as (params: { url: URL; sameOrigin: boolean }) => boolean
+    expect(matches({ url: new URL('https://app.test/manifest.json?test=1'), sameOrigin: true })).toBe(true)
+    expect(matches({ url: new URL('https://app.test/data.json'), sameOrigin: true })).toBe(false)
+    expect(matches({ url: new URL('https://otro.test/manifest.json'), sameOrigin: false })).toBe(false)
   })
 
   it('incluye un icono maskable de 512px', () => {
@@ -90,12 +111,11 @@ describe('Iconos de la app ("los 4 Ases")', () => {
     expect(manifest.start_url).toBe('/')
   })
 
-  it('todas las URLs de icono del manifest y del layout llevan la versión por contenido', () => {
+  it('el layout conserva la ruta estable del manifiesto y la versión de los favicons', () => {
     const version = fs.readFileSync(path.resolve(__dirname, '../lib/pwa/icon-version.ts'), 'utf-8').match(/'([0-9a-f]{8})'/)?.[1]
     expect(version).toBe(ICON_VERSION)
-    for (const icon of readManifest().icons) expect(icon.src).toMatch(new RegExp(`\\?v=${ICON_VERSION}$`))
-
     const layout = fs.readFileSync(path.resolve(__dirname, '../app/layout.tsx'), 'utf-8')
+    expect(layout).toContain('manifest: "/manifest.json"')
     const urls = [...layout.matchAll(/["'`](\/(?:icons\/[^"'`]+|favicon\.[a-z]+[^"'`]*))["'`]/g)].map((m) => m[1])
     for (const url of urls) expect(url).toMatch(/\?v=\$\{ICON_VERSION\}$/)
     // Un <link rel="apple-touch-icon"> manual duplicaría el de metadata y sin versión.

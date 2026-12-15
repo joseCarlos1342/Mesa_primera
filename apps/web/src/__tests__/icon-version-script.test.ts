@@ -43,6 +43,7 @@ describe('scripts/icon-version.mjs', () => {
   it('--check falla si el manifest o el módulo están desactualizados y no escribe nada', () => {
     expect(run(root, '--check')).toBe(1)
     expect(fs.existsSync(path.join(root, 'src/lib/pwa/icon-version.ts'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'public/icons/pwa'))).toBe(false)
   })
 
   it('reescribe el manifest conservando su formato y es idempotente', () => {
@@ -50,23 +51,50 @@ describe('scripts/icon-version.mjs', () => {
     const version = readVersion(root)
     const manifest = fs.readFileSync(path.join(root, 'public/manifest.json'), 'utf-8')
     expect(manifest).toBe(
-      `{ "icons": [\n  { "src": "/icons/icon-192.png?v=${version}" },\n  { "src": "/icons/icon-512.png?v=${version}" }\n] }\n`,
+      '{ "icons": [\n  { "src": "/icons/pwa/icon-192.b4f8d6a0f4e0db0d.png" },\n  { "src": "/icons/pwa/icon-512.a1e2e9c5948c2b38.png" }\n] }\n',
     )
+    expect(fs.readFileSync(path.join(root, 'public/icons/pwa/icon-192.b4f8d6a0f4e0db0d.png'), 'utf8')).toBe('png-a')
     expect(run(root, '--check')).toBe(0)
     expect(run(root)).toBe(0)
     expect(readVersion(root)).toBe(version)
+    expect(fs.readFileSync(path.join(root, 'public/manifest.json'), 'utf8')).toBe(manifest)
   })
 
-  it('cambia la versión cuando cambia un solo byte de un icono', () => {
+  it('cambia solo la URL del PNG modificado y publica los bytes nuevos', () => {
     run(root)
     const before = readVersion(root)
     fs.writeFileSync(path.join(root, 'public/icons/icon-512.png'), 'png-c')
     expect(run(root, '--check')).toBe(1)
     run(root)
     expect(readVersion(root)).not.toBe(before)
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'public/manifest.json'), 'utf8'))
+    expect(manifest.icons).toEqual([
+      { src: '/icons/pwa/icon-192.b4f8d6a0f4e0db0d.png' },
+      { src: '/icons/pwa/icon-512.f8a3a818495b87cc.png' },
+    ])
+    expect(fs.readFileSync(path.join(root, 'public', manifest.icons[1].src), 'utf8')).toBe('png-c')
   })
 
-  it('el repositorio está sincronizado (equivale al check del build)', () => {
+  it('reconstruye un PNG generado que falte aunque el manifiesto ya esté sincronizado', () => {
+    expect(run(root)).toBe(0)
+    const file = path.join(root, 'public/icons/pwa/icon-512.a1e2e9c5948c2b38.png')
+    expect(fs.existsSync(file)).toBe(true)
+    fs.unlinkSync(file)
+    expect(run(root, '--check')).toBe(0)
+    expect(fs.existsSync(file)).toBe(false)
+    expect(run(root)).toBe(0)
+    expect(fs.readFileSync(file, 'utf8')).toBe('png-b')
+  })
+
+  it('no publica un manifiesto con un PNG de origen ausente', () => {
+    fs.unlinkSync(path.join(root, 'public/icons/icon-512.png'))
+    const file = path.join(root, 'public/manifest.json')
+    const original = fs.readFileSync(file, 'utf8')
+    expect(run(root)).toBe(1)
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it('el repositorio está sincronizado sin requerir una compilación previa', () => {
     expect(run(WEB_ROOT, '--check')).toBe(0)
   })
 })
