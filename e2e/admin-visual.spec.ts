@@ -148,6 +148,10 @@ test('recorrido visual del admin', async ({ browser, baseURL }) => {
           problems.push(`[${theme}/${viewport.name}] ${route} HTTP ${response?.status()}`)
         }
 
+        if (disabled) {
+          await expect(page.getByRole('heading', { name: 'Página no encontrada' })).toBeVisible()
+        }
+
         if (response?.status() === 200 && await page.locator('[role="alert"], h1, h2')
           .filter({ hasText: /no pudimos mostrar|no se pudo cargar esta sección|algo salió mal|error al cargar/i }).count()) {
           problems.push(`[${theme}/${viewport.name}] ${route} mostró una pantalla de error`)
