@@ -8,7 +8,7 @@ import { releaseTableSeat, verifyBetaSeats } from '../core/TableSeats';
 import { getWalletCursor, setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
-import { handleAdminKick, handleSanctionKick } from '../commands/AdminCommand';
+import { handleAdminKick, handleAdminMute, handleSanctionKick } from '../commands/AdminCommand';
 import { SupabaseService } from '../../services/SupabaseService';
 import { checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
 
@@ -19,7 +19,7 @@ vi.mock('../../services/SupabaseService', () => ({ SupabaseService: {
   renewTableSeats: vi.fn().mockResolvedValue(true), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn(),
 } }));
 vi.mock('../core/WalletSync', { spy: true });
-vi.mock('../../services/redis', () => ({ redis: { get: vi.fn(), call: vi.fn() } }));
+vi.mock('../../services/redis', () => ({ redis: { get: vi.fn(), call: vi.fn(), setex: vi.fn(), zadd: vi.fn() } }));
 vi.mock('../../services/LiveKitModerationService', () => ({ LiveKitModerationService: { muteParticipant: vi.fn(), unmuteParticipant: vi.fn(), removeParticipant: vi.fn() } }));
 
 function setup() {
@@ -441,6 +441,42 @@ describe('ConnectionManager reconexión', () => {
     expect(data.state.players.has('p1')).toBe(true);
     expect(data.transferMano).not.toHaveBeenCalled();
     expect(data.removePlayer).not.toHaveBeenCalled();
+  });
+
+  it('el silencio cubre asientos anteriores cuya salida sigue sin confirmar', async () => {
+    const { data, room, oldClient, player } = setup();
+    data.state.phase = 'LOBBY';
+    const previous = resolveVoiceAuthorization([player], [], 'user-1');
+    if (!previous.authorized || previous.role !== 'player') throw new Error('Sin voz inicial');
+    const remove = vi.mocked(LiveKitModerationService.removeParticipant).mockClear()
+      .mockRejectedValueOnce(new Error('Sin respuesta')).mockResolvedValueOnce(false).mockResolvedValue(true);
+    const silence = vi.mocked(LiveKitModerationService.muteParticipant).mockClear().mockResolvedValue(true);
+    const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
+    data.spectators.set('admin', admin);
+    vi.stubEnv('REDIS_URL', 'redis://test');
+    try {
+      await handleConnectionLeave(room, oldClient, 4000);
+      expect(redis.zadd).toHaveBeenCalledWith(expect.any(String), 'NX', expect.any(Number),
+        JSON.stringify([data.roomId, previous.identity]));
+      const next = { ...player, id: 'nuevo', connected: true };
+      data.state.players.delete('p1');
+      data.state.players.set(next.id, next);
+      const current = resolveVoiceAuthorization([next], [], 'user-1');
+      if (!current.authorized || current.role !== 'player') throw new Error('Sin voz nueva');
+      expect(current.identity).not.toBe(previous.identity);
+      await handleAdminMute(room, admin, { playerId: next.id });
+      expect(silence).toHaveBeenCalledWith(data.roomId, current.identity);
+      expect(admin.send).toHaveBeenCalledWith('admin:mute-failed', { playerId: next.id });
+      vi.mocked(admin.send).mockClear();
+      await handleAdminMute(room, admin, { playerId: next.id });
+      expect(admin.send).not.toHaveBeenCalledWith('admin:mute-failed', expect.anything());
+      expect(remove).toHaveBeenCalledTimes(3);
+      expect(remove.mock.calls.every(([roomId, id]) => roomId === data.roomId && id === previous.identity)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      remove.mockReset();
+      silence.mockReset();
+    }
   });
 
   it('conserva el roster si se bloquea durante la revocación de voz de una salida consentida', async () => {

@@ -15,6 +15,36 @@ export async function scheduleVoiceRemoval(room: string, identity: string): Prom
   }
 }
 
+// Recordar los asientos en tránsito desde antes de llamar al proveedor. El
+// vínculo con la cuenta es local a la sala y nunca se copia a la cola Redis.
+type VoiceRoom = { roomId: string };
+const pending = new WeakMap<VoiceRoom, Map<string, string>>();
+
+export async function retireVoiceSeat(room: VoiceRoom, userId: string, identity: string, attempts = 1): Promise<boolean> {
+  const seats = pending.get(room) ?? new Map<string, string>();
+  if (seatId.test(identity)) {
+    seats.set(identity, userId);
+    pending.set(room, seats);
+  }
+  for (let i = 0; i < attempts; i++) {
+    try {
+      if (await LiveKitModerationService.removeParticipant(room.roomId, identity)) {
+        seats.delete(identity);
+        return true;
+      }
+    } catch { /* Reintentar solo contra la identidad original. */ }
+  }
+  if (seats.has(identity)) await scheduleVoiceRemoval(room.roomId, identity);
+  return false;
+}
+
+export async function clearPreviousVoices(room: VoiceRoom, userId: string, current: string): Promise<boolean> {
+  const previous = Array.from(pending.get(room) ?? [])
+    .filter(([id, owner]) => owner === userId && id !== current);
+  const results = await Promise.all(previous.map(([id]) => retireVoiceSeat(room, userId, id)));
+  return results.every(Boolean);
+}
+
 // Reservar por un minuto sin borrar. Otro motor puede retomar el lote tras una caída.
 const reserve = `
   local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 8)

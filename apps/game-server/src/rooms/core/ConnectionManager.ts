@@ -1,3 +1,4 @@
+import { retireVoiceSeat } from '../../services/voice-removals';
 import { transferVoiceSeat, voiceIdentity } from '../voice-authorization';
 import { recordRoomEvent } from '../../services/RoomObservability';
 import { formatChips } from "./format-chips";
@@ -66,7 +67,7 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
 
 async function revokeVoiceParticipant(room: MesaRoom, player: Player): Promise<void> {
   if (!player.supabaseUserId) return;
-  await LiveKitModerationService.removeParticipant(room.roomId, voiceIdentity(player));
+  await retireVoiceSeat(room, player.supabaseUserId, voiceIdentity(player));
 }
 
 interface MesaMetadataLike {
