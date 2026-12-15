@@ -27,6 +27,7 @@ TESTS = ROOT / 'supabase/tests'
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261215231252_admin_recovery_proof_estable.test.sql', 'recovery_proof'),
     ('20261215155114_admin_room_commands_estable_races.test.sql', 'room_commands'),
     ('20261215135700_admin_operaciones_estable.test.sql', 'admin_operaciones'),
     ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'postgres'),
@@ -225,13 +226,15 @@ def main() -> None:
             sys.exit('La copia previa no admite el contrato anterior del panel')
         # Las mismas migraciones deben poder aplicarse a la copia recuperada.
         for name in ('20261215135700_admin_operaciones_estable.sql','20261215155114_admin_room_commands_estable.sql',
-                     '20261215165302_admin_recovery_estable.sql'):
+                     '20261215165302_admin_recovery_estable.sql', '20261215231252_admin_recovery_proof_estable.sql'):
             run(f'reaplicación de {name}', (MIGRATIONS / name).read_text(), 'admin_previous')
         if query("""SELECT to_regprocedure('public.admin_issue_room_command(jsonb)') IS NOT NULL
                      AND NOT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
                      AND NOT has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
                      AND NOT has_function_privilege('authenticated','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
                      AND has_function_privilege('service_role','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
+                     AND has_function_privilege('authenticated','public.admin_approve_recovery_batch(uuid,text[])','EXECUTE')
+                     AND NOT has_table_privilege('service_role','public.admin_mfa_recovery_codes','INSERT,UPDATE,DELETE')
                      AND NOT has_function_privilege('authenticated','public.admin_claim_room_command(uuid,jsonb)','EXECUTE')
                      AND NOT has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text)','EXECUTE')
                      AND has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text,uuid)','EXECUTE')""", 'admin_previous').strip() != 't':
