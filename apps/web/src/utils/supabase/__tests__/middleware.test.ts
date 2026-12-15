@@ -15,7 +15,7 @@ jest.mock('@supabase/ssr', () => ({
 // Build a minimal NextResponse mock
 const mockRedirectHeaders = new Map<string, string>()
 const mockDeletedCookies: string[] = []
-const mockNextResponseCookies = { set: jest.fn(), delete: jest.fn((n: string) => mockDeletedCookies.push(n)) }
+const mockNextResponseCookies = { getAll: () => [], set: jest.fn(), delete: jest.fn((n: string) => mockDeletedCookies.push(n)) }
 
 jest.mock('next/server', () => {
   function MockNextResponse(body?: BodyInit | null, init?: ResponseInit) {
@@ -122,6 +122,15 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
 
   beforeAll(async () => {
     ;({ updateSession } = await import('../middleware'))
+  })
+
+  it('solo cierra la sesión desplazada y conserva el nuevo acceso administrativo', async () => {
+    const supabase = mockSupabase({
+      user: { id: 'a1' }, profile: { role: 'admin', last_device_id: 'nuevo' },
+    })
+    const res = await updateSession(makeRequest('/admin', { session_device_id: 'anterior' }))
+    expect(res.headers.get('location')).toContain('kicked=true')
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
   })
 
   it('kicks a player on dashboard when device cookie mismatches', async () => {

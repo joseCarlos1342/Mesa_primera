@@ -726,7 +726,7 @@ Supervisar la presencia y la voz sin recibir cartas, turnos ni jugadas de la man
 
 ### Qué puede hacer el admin
 
-- Ver los asistentes conectados y en reconexión, los pozos y el estado general.
+- Consultar el estado general de la mesa y quién está conectado o en reconexión.
 - Escuchar, silenciar y reactivar la voz cuando LiveKit esté disponible.
 - Solicitar la retirada de un jugador conforme a E-010. Las sanciones de cuenta se gestionan desde `/admin/users`.
 

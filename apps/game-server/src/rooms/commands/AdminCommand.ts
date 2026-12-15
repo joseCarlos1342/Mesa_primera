@@ -1,3 +1,4 @@
+import { scheduleVoiceRemoval } from "../../services/voice-removals";
 import { voiceIdentity } from "../voice-authorization";
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
@@ -101,7 +102,8 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
           return;
         }
         const sessionId = currentSessionOf(room, entry[0], proof.userId);
-        if (!sessionId) {
+        const active = sessionId ? room.state.players.get(sessionId) : undefined;
+        if (!sessionId || !active) {
           client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
           return;
         }
@@ -110,13 +112,13 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
         room.removePlayer(sessionId);
         targetClient?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
         kicked = true;
-        confirmations.set(key, { userId: proof.userId, voiceId: voiceIdentity(entry[1]), expiresAt: now + 30_000 });
+        confirmations.set(key, { userId: proof.userId, voiceId: voiceIdentity(active), expiresAt: now + 30_000 });
       } else {
         kicked = confirmations.get(key)?.userId === proof.userId;
       }
-      try {
-        voiceRemoved = await LiveKitModerationService.removeParticipant(room.roomId, confirmations.get(key)?.voiceId ?? proof.userId);
-      } catch { /* La expulsión de voz no pudo confirmarse. */ }
+      const voiceId = confirmations.get(key)?.voiceId ?? proof.userId;
+      voiceRemoved = await LiveKitModerationService.removeParticipant(room.roomId, voiceId).catch(() => false);
+      if (!voiceRemoved) await scheduleVoiceRemoval(room.roomId, voiceId);
     }
   } catch { /* No confirmar una expulsión que no se pudo verificar. */ }
   client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked, voiceRemoved });
@@ -144,6 +146,8 @@ export async function removeModeratedPlayer(r: MesaRoom, requestedId: string): P
   if (r.state.phase !== "LOBBY" && !await r.cancelActiveHand(requestedId, "Retiro administrativo del jugador")) return false;
   const targetId = currentSessionOf(r, requestedId, target.supabaseUserId);
   if (!targetId) return false;
+  const active = r.state.players.get(targetId);
+  if (!active) return false;
 
   console.log(`[MesaRoom] Admin kick: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue retirado por el admin`;
@@ -152,11 +156,14 @@ export async function removeModeratedPlayer(r: MesaRoom, requestedId: string): P
   cancelPendingPlayerReconnection(r, targetId);
   r.removePlayer(targetId);
   if (targetClient) targetClient.leave(ADMIN_KICK_CLOSE_CODE, "Kicked by admin");
-  const voiceId = voiceIdentity(target);
+  const voiceId = voiceIdentity(active);
   if (voiceId && voiceId !== target.supabaseUserId) {
     // Solo reintentar la salida de voz del asiento retirado, nunca la expulsión.
     const removeVoice = () => LiveKitModerationService.removeParticipant(r.roomId, voiceId).catch(() => false);
-    if (!await removeVoice() && !await removeVoice()) return "voice_pending";
+    if (!await removeVoice() && !await removeVoice()) {
+      await scheduleVoiceRemoval(r.roomId, voiceId);
+      return "voice_pending";
+    }
   }
   return true;
 }
@@ -252,6 +259,8 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
   if (!await ensureRemovableDuringHand(room, _client, requestedId)) return;
   const targetId = currentSessionOf(room, requestedId, target.supabaseUserId);
   if (!targetId) return;
+  const active = room.state.players.get(targetId);
+  if (!active) return;
 
   console.log(`[MesaRoom] Admin ban: ${target.nickname} (${targetId})`);
   r.state.lastAction = `${target.nickname} fue baneado de la mesa`;
@@ -261,7 +270,10 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
   r.removePlayer(targetId);
   if (targetClient) targetClient.leave(4002, "Banned by admin");
   if (target.supabaseUserId) {
-    void LiveKitModerationService.removeParticipant(r.roomId, voiceIdentity(target)).catch(() => {});
+    const voiceId = voiceIdentity(active);
+    if (!await LiveKitModerationService.removeParticipant(r.roomId, voiceId).catch(() => false)) {
+      await scheduleVoiceRemoval(r.roomId, voiceId);
+    }
   }
 }
 

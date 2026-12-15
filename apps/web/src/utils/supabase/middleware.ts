@@ -144,12 +144,12 @@ export async function updateSession(
       !isMfaSetupPage
     ) {
       // This session is stale — another device logged in
-      await supabase.auth.signOut()
+      await supabase.auth.signOut({ scope: 'local' })
       const url = request.nextUrl.clone()
       url.pathname = '/login/player'
       url.searchParams.set('kicked', 'true')
       const redirectResponse = NextResponse.redirect(url)
-      // Clear the stale cookie
+      for (const cookie of supabaseResponse.cookies.getAll()) redirectResponse.cookies.set(cookie)
       redirectResponse.cookies.delete('session_device_id')
       return redirectResponse
     }

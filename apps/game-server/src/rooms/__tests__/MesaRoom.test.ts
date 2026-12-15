@@ -86,6 +86,7 @@ vi.mock('../../services/SupabaseService', () => {
       getExternalWalletMovements: vi.fn().mockResolvedValue([]),
       lookupUserByPhone: vi.fn().mockResolvedValue({ success: true, userId: 'u-found', name: 'Found User' }),
       saveReplay: vi.fn().mockResolvedValue(undefined),
+      finishGameSession: vi.fn().mockResolvedValue(true),
       createGameSession: vi.fn().mockResolvedValue(undefined),
       validateSupervisionToken: vi.fn().mockResolvedValue({ valid: true, adminId: 'admin-1' }),
        validateRecoveryIdentity: vi.fn().mockResolvedValue(true),
@@ -19584,6 +19585,66 @@ describe('MesaRoom via Colyseus Testing', () => {
       await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
       expect(advance).toHaveBeenCalledExactlyOnceWith(next);
       advance.mockRestore();
+    });
+
+    it('control administrativo conserva el turno tras reconectar al siguiente jugador en pausa', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-sesion');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first, next] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      const player = room.state.players.get(next)!;
+      room.state.players.delete(next);
+      player.id = 'nueva-sesion';
+      room.state.players.set(player.id, player);
+      internalRoom.seatOrder[internalRoom.seatOrder.indexOf(next)] = player.id;
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(advance).toHaveBeenCalledExactlyOnceWith(player.id);
+      advance.mockRestore();
+    });
+
+    it('control administrativo descarta el turno diferido al cancelar la mano', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-cancelada');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
+      await expect(internalRoom.cancelActiveHand(null, 'Cierre administrativo de sala')).resolves.toBe(true);
+      expect(advance).not.toHaveBeenCalled();
+      expect(room.state.phase).toBe('LOBBY');
+      advance.mockRestore();
+    });
+
+    it.each([true, false])('control administrativo espera confirmación de cierre tras el premio (%s)', async (confirmed) => {
+      const { room, internalRoom } = await activeHand('admin-espera-premio');
+      room.state.phase = 'SHOWDOWN';
+      internalRoom.earlyAwardsPublished = true;
+      const approval = Promise.withResolvers<boolean>();
+      vi.mocked(SupabaseService.finishGameSession).mockReturnValueOnce(approval.promise);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      const close = internalRoom.adminControl(gameId, 'close');
+      internalRoom.cleanupRound();
+      expect(stop).not.toHaveBeenCalled();
+      expect(room.state.phase).toBe('SHOWDOWN');
+      approval.resolve(confirmed);
+      await expect(close).resolves.toBe(confirmed);
+      expect(stop).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+      expect(internalRoom.financialReviewLocked).toBe(!confirmed);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      stop.mockRestore();
     });
 
     it.each(['SHOWDOWN', 'APUESTA_4_CARTAS'] as const)('control administrativo no cancela ni reembolsa un premio en %s', async (phase) => {

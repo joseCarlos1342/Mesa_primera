@@ -123,7 +123,7 @@ El middleware intercepta **toda petición a `/admin/*`**, incluido el path `/`. 
 - Si el enlace abre una sesión de primer factor, el formulario de nueva contraseña pide el código de la app autenticadora. El servidor valida el factor ya inscrito y vuelve a exigir AAL2 antes de actualizar la contraseña.
 - El cambio de correo desde `/admin/security` exige un código TOTP vigente antes de solicitar el cambio a Supabase Auth.
 - El reseteo del factor TOTP desde `/admin/security` también exige un código TOTP vigente; no existe un bypass silencioso del segundo factor.
-- `/admin/security` puede regenerar un lote de recovery codes de un solo uso; el lote anterior se invalida en la misma operación.
+- Para regenerar los ocho códigos de un solo uso en `/admin/security`, el servidor exige un TOTP nuevo. Solo el servidor puede sustituir el lote para el administrador de la sesión. El cambio invalida el lote anterior y registra la operación en una sola transacción.
 - `/login/admin/mfa` acepta recovery codes válidos para consumir el código, desinscribir el TOTP perdido y enviar al admin a `/login/admin/mfa/setup`.
 - La revocación de sesiones puede ejecutarse desde `/admin/security` en dos alcances: cerrar otras sesiones o forzar cierre global.
 

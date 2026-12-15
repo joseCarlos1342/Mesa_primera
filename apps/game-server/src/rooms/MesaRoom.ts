@@ -911,7 +911,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (this.state.adminPaused) {
         const start = this.seatOrder.indexOf(nextSeat);
         this.deferredPiqueTurn = {
-          hand: this.adminHandId, seats: [...this.seatOrder.slice(start), ...this.seatOrder.slice(0, start)],
+          hand: this.adminHandId,
+          seats: [...this.seatOrder.slice(start), ...this.seatOrder.slice(0, start)]
+            .map(sessionId => ({ sessionId, userId: this.state.players.get(sessionId)?.supabaseUserId })),
         };
         this.clearTurnTimer();
       } else this.advanceTurnPhase2(nextSeat);
@@ -943,7 +945,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    */
   private seatHeartbeat?: (typeof this.clock.delayed)[number];
   private adminBusy = false;
-  private deferredPiqueTurn?: { hand: string; seats: string[] };
+  private deferredPiqueTurn?: { hand: string; seats: { sessionId: string; userId?: string }[] };
   private readonly pausedTimers = new Set<(typeof this.clock.delayed)[number]>();
 
   // Solo datos operativos. Nunca serializar el estado, los eventos ni los objetos Player.
@@ -1039,8 +1041,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.deferredPiqueTurn = undefined;
       if (pending && pending.hand === this.adminHandId && this.state.phase === 'PIQUE'
           && !this.financialReviewLocked && !this.recoveryLocked && !this.roomDisposed) {
-        const next = pending.seats.find(id => this.state.players.has(id));
-        if (next) this.advanceTurnPhase2(next);
+        // Una reconexión durante la pausa puede reemplazar el id de sesión.
+        const players = this.getPlayers();
+        for (const { sessionId, userId } of pending.seats) {
+          const next = userId ? players.find(player => player.supabaseUserId === userId) : this.state.players.get(sessionId);
+          if (!next) continue;
+          this.advanceTurnPhase2(next.id);
+          break;
+        }
       }
     }
   }
@@ -1063,7 +1071,21 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (this.handAwardsPublished && this.state.phase !== "LOBBY") {
         if (this.ledgerWritesInFlight || this.pendingPiqueSettlement ||
             this.apuesta4PiqueClosing || this.piqueSettlementInFlight || this.hasPendingHandCancellation()) return false;
-        // El premio ya está confirmado. Finalizar como en el cierre visual normal.
+        // El replay puede seguir guardándose. Confirmar el cierre sin repetir los premios.
+        const closingGame = this.currentGameId;
+        this.closingAwardsInFlight = true;
+        try {
+          const finished = await SupabaseService.finishGameSession(closingGame).catch(() => false);
+          if (this.roomDisposed || closingGame !== this.currentGameId) return false;
+          if (!finished) {
+            this.lockForFinancialReview('Mesa bloqueada: no se confirmó el cierre de la mano.');
+            void AlertService.recoveryManualReview(closingGame, this.roomId).catch(() => undefined);
+            return false;
+          }
+          this.recoveryGameSessionReady = false;
+        } finally {
+          this.closingAwardsInFlight = false;
+        }
         this.cleanupRound();
       } else if (this.state.phase !== "LOBBY" && !await this.cancelActiveHand(null, "Cierre administrativo de sala")) {
         return false;
@@ -1174,6 +1196,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.pendingPiqueSettlement = null; // La base ya concilió ese pique, incluso si se perdió el acuse.
     this.piqueSettlementInFlight = undefined;
     this.financialLockState = false;
+    this.deferredPiqueTurn = undefined;
     this.setAdminPause(false);
     this.resetRoomState({ refundedByLedger: true });
     this.state.lastAction = 'Mano cancelada por moderación. Se devolvieron los aportes.';

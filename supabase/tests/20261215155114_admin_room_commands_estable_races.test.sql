@@ -83,6 +83,7 @@ BEGIN
    AND admin_id='71000000-0000-4000-8100-000000000001' AND details->>'commandId'=ticket::text)
  THEN RAISE EXCEPTION 'Falta atribución antes del efecto'; END IF;
  IF NOT public.admin_finish_room_command(ticket,'voice_pending') THEN RAISE EXCEPTION 'Falta resultado'; END IF;
+ IF NOT public.admin_finish_room_command(ticket,'voice_pending') THEN RAISE EXCEPTION 'No se reconoció el resultado previo'; END IF;
  IF public.admin_finish_room_command(ticket,'applied') THEN RAISE EXCEPTION 'Resultado duplicado'; END IF;
  IF (SELECT count(*) FROM public.admin_audit_log WHERE action='player_kicked'
      AND details @> cmd AND details->>'outcome'='voice_pending')<>1
@@ -110,6 +111,11 @@ BEGIN
       VALUES(a,'admin','player_kicked','room','mesa','{}');
     RAISE EXCEPTION 'Se admitió confirmación fuera del motor';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,target_type,target_id,details)
+      VALUES(a,'admin','sanction_created','user',a::text,'{}');
+    RAISE EXCEPTION 'Se admitió una sanción sin registrar';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   first_at := public.admin_resolve_server_alert(alert);
   IF first_at IS NULL OR public.admin_resolve_server_alert(alert) IS DISTINCT FROM first_at THEN
     RAISE EXCEPTION 'No se reconcilió la alerta'; END IF;
@@ -121,6 +127,31 @@ DO $$ BEGIN
 END $$;
 
 -- Interrumpir la auditoría debe revertir también la sanción.
+-- Consumir el permiso no libera el presupuesto de emisión.
+DO $$ DECLARE
+  a uuid:='71000000-0000-4000-8100-000000000001';
+  cmd jsonb:='{"action":"list"}';
+  ticket uuid;
+BEGIN
+  IF has_table_privilege('authenticated','public.admin_room_command_limits','UPDATE')
+    OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.admin_room_command_limits'::regclass)
+  THEN RAISE EXCEPTION 'Presupuesto editable'; END IF;
+  PERFORM set_config('request.jwt.claim.sub',a::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+  UPDATE public.admin_room_command_limits SET window_start=clock_timestamp(),issued=59 WHERE admin_id=a;
+  ticket := public.admin_issue_room_command(cmd);
+  IF NOT public.admin_claim_room_command(ticket,cmd) THEN RAISE EXCEPTION 'Orden 60 rechazada'; END IF;
+  BEGIN
+    PERFORM public.admin_issue_room_command(cmd);
+    RAISE EXCEPTION 'Orden 61 admitida' USING ERRCODE='P7112';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Límite de órdenes alcanzado' THEN RAISE; END IF;
+  END;
+  UPDATE public.admin_room_command_limits SET window_start=clock_timestamp()-interval '61 seconds' WHERE admin_id=a;
+  ticket := public.admin_issue_room_command(cmd);
+  IF NOT public.admin_claim_room_command(ticket,cmd) THEN RAISE EXCEPTION 'Ventana sin renovar'; END IF;
+END $$;
+
 CREATE FUNCTION pg_temp.refuse_sanction_log() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NEW.action='sanction_created' THEN RAISE EXCEPTION 'auditoría interrumpida' USING ERRCODE='P7111'; END IF;
@@ -150,6 +181,8 @@ BEGIN
  INSERT INTO public.user_sanctions(user_id,applied_by,sanction_type,reason)
    VALUES(p,a,'game_suspension','prueba local') RETURNING id INTO sanction;
  UPDATE public.user_sanctions SET revoked_at=now(),revoked_by=a WHERE id=sanction;
+ UPDATE public.user_sanctions SET revoked_at=now()+interval '1 second',revoked_by=a WHERE id=sanction;
+ IF FOUND THEN RAISE EXCEPTION 'Se sobrescribió una revocación'; END IF;
  IF (SELECT count(DISTINCT action) FROM public.admin_audit_log WHERE details->>'sanction_id'=sanction::text
      AND admin_id=a AND action IN ('sanction_created','sanction_revoked'))<>2 THEN
    RAISE EXCEPTION 'Falta auditoría de creación o revocación';

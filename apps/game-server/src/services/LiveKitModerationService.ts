@@ -18,6 +18,9 @@ export class LiveKitModerationService {
       await roomService.removeParticipant(roomName, identity);
       return true;
     } catch (error) {
+      // La primera retirada pudo completarse aunque se perdiera su respuesta.
+      if (error instanceof Error && "status" in error && error.status === 404
+          && "code" in error && error.code === "not_found") return true;
       console.error("[LiveKitModerationService] Error expulsando participante:", error instanceof Error ? error.name : "unknown");
       return false;
     }

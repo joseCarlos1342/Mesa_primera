@@ -1238,6 +1238,19 @@ export class SupabaseService {
     }
   }
 
+  /** El cierre administrativo también admite la confirmación previa del replay. */
+  static async finishGameSession(gameId: string): Promise<boolean> {
+    if (!supabase || !gameId) return false;
+    try {
+      const { data, error } = await supabase.from('games').update({ status: 'finished' })
+        .eq('id', gameId).in('status', ['in_progress', 'finished']).select('id,status')
+        .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+      return !error && data?.id === gameId && data.status === 'finished';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Initializes a game session with 'in_progress' status in the database.
    */

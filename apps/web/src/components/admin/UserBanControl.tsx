@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Lock, Shield } from "lucide-react";
 import { Badge, CountBadge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -31,6 +31,7 @@ type UserBanControlProps = {
 export function UserBanControl({ userId, isBanned, userName, layout = 'default' }: UserBanControlProps) {
   const [loading, setLoading] = useState(false);
   const [sanctions, setSanctions] = useState<SanctionRecord[]>([]);
+  const sanctionsVersion = useRef(0)
   const [showPanel, setShowPanel] = useState(false);
   const [isMounted, setIsMounted] = useState(false)
   const [panelMode, setPanelMode] = useState<'active' | 'create'>('active')
@@ -48,9 +49,15 @@ export function UserBanControl({ userId, isBanned, userName, layout = 'default' 
   }, [])
 
   useEffect(() => {
-    if (showPanel) {
-      getActiveSanctions(userId).then(setSanctions).catch(() => setSanctions([]));
-    }
+    if (!showPanel) return
+    let active = true
+    const version = sanctionsVersion.current
+    getActiveSanctions(userId).then(items => {
+      if (active && version === sanctionsVersion.current) setSanctions(items)
+    }).catch(() => {
+      if (active && version === sanctionsVersion.current) setResult({ type: 'error', message: 'No se pudieron consultar las sanciones.' })
+    })
+    return () => { active = false }
   }, [showPanel, userId]);
 
   function openPanel(mode: 'active' | 'create') {
@@ -90,6 +97,7 @@ export function UserBanControl({ userId, isBanned, userName, layout = 'default' 
       }
 
       const { sanction } = await createSanction(input);
+      sanctionsVersion.current++
       const refreshed = await getActiveSanctions(userId).catch(() => null)
       if (refreshed) setSanctions(refreshed)
       else if (sanction) setSanctions(previous => [sanction, ...previous.filter(item => item.id !== sanction.id)])
@@ -108,6 +116,7 @@ export function UserBanControl({ userId, isBanned, userName, layout = 'default' 
     setLoading(true);
     try {
       await revokeSanction(sanctionId);
+      sanctionsVersion.current++
       setSanctions(prev => prev.filter(s => s.id !== sanctionId));
       router.refresh();
     } catch (e: any) {

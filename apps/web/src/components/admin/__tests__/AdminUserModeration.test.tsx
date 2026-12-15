@@ -181,8 +181,9 @@ describe('admin user moderation controls', () => {
 
   it('crea sancion temporal y luego muestra resultado exitoso', async () => {
     jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-25T00:00:00.000Z').getTime())
+    const initial = Promise.withResolvers<SanctionRecord[]>()
     mockGetActiveSanctions
-      .mockResolvedValueOnce([])
+      .mockReturnValueOnce(initial.promise)
       .mockResolvedValueOnce([sanction])
 
     render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} layout="mobile-split" />)
@@ -204,6 +205,8 @@ describe('admin user moderation controls', () => {
       expiresAt: '2026-07-24T00:00:00.000Z',
     })))
     expect(await screen.findByText('Sanción aplicada exitosamente')).toBeInTheDocument()
+    await act(async () => { initial.resolve([]) })
+    expect(screen.getByText(sanction.reason)).toBeInTheDocument()
     expect(refresh).toHaveBeenCalled()
   })
 

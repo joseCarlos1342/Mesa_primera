@@ -409,7 +409,9 @@ export async function rotateAdminRecoveryCodes(
   const recoveryCodes = generateAdminRecoveryCodes()
   const unconfirmed = { error: 'No se pudo confirmar el estado de los códigos. Vuelve a regenerarlos antes de usar cualquier código de recuperación.' }
   try {
-    const { error } = await supabase.rpc('admin_rotate_recovery_codes', {
+    const service = await createAdminClient({ isolated: true })
+    const { error } = await service.rpc('admin_rotate_recovery_codes_verified', {
+      p_admin_id: admin.user.id,
       p_batch: crypto.randomUUID(),
       p_hashes: recoveryCodes.map(hashAdminRecoveryCode),
     })

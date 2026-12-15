@@ -224,11 +224,14 @@ def main() -> None:
         if query(legacy, 'admin_previous').strip() != 't':
             sys.exit('La copia previa no admite el contrato anterior del panel')
         # Las mismas migraciones deben poder aplicarse a la copia recuperada.
-        for name in ('20261215135700_admin_operaciones_estable.sql','20261215155114_admin_room_commands_estable.sql'):
+        for name in ('20261215135700_admin_operaciones_estable.sql','20261215155114_admin_room_commands_estable.sql',
+                     '20261215165302_admin_recovery_estable.sql'):
             run(f'reaplicación de {name}', (MIGRATIONS / name).read_text(), 'admin_previous')
         if query("""SELECT to_regprocedure('public.admin_issue_room_command(jsonb)') IS NOT NULL
                      AND NOT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
                      AND NOT has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+                     AND NOT has_function_privilege('authenticated','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
+                     AND has_function_privilege('service_role','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
                      AND NOT has_function_privilege('authenticated','public.admin_claim_room_command(uuid,jsonb)','EXECUTE')
                      AND NOT has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text)','EXECUTE')
                      AND has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text,uuid)','EXECUTE')""", 'admin_previous').strip() != 't':

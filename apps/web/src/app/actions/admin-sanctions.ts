@@ -89,10 +89,18 @@ export async function revokeSanction(
       revoked_by: adminId,
     })
     .eq("id", sanctionId)
+    .is("revoked_at", null)
     .select()
-    .single();
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
+  if (!data) {
+    // Otra solicitud pudo confirmar la revocación antes de nuestra escritura.
+    const existing = await supabase.from("user_sanctions").select().eq("id", sanctionId).maybeSingle();
+    if (existing.error || !existing.data?.revoked_at) throw new Error("No se pudo confirmar la revocación.");
+    revalidatePath("/admin/users");
+    return { success: true, sanction: existing.data as SanctionRecord };
+  }
 
   // El trigger audit_admin_sanction confirmó la auditoría en la misma transacción.
 
