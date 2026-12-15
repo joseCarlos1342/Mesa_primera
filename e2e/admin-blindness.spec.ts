@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test as base, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -19,10 +19,6 @@ function visibleOverview(value: unknown): boolean {
       && typeof player.nickname === 'string' && typeof player.id === 'string' && typeof player.connected === 'boolean')
 }
 
-test.use({
-  storageState: async ({ browser, baseURL }, use) => use(await ensureAdminState(browser, baseURL)),
-})
-
 type Seat = {
   roomId: string
   state: { phase: string }
@@ -31,6 +27,39 @@ type Seat = {
   send(type: string, payload: object): void
   leave(): Promise<unknown>
 }
+
+async function closeRoom(panel: Page, roomId: string) {
+  const controls = panel.locator(`a[href="/admin/spectate/${roomId}"]`).locator('..')
+  panel.once('dialog', dialog => dialog.accept())
+  await controls.getByRole('button', { name: 'Cerrar sala' }).click({ timeout: 10_000 })
+  await expect(controls).toHaveCount(0)
+}
+
+const test = base.extend<{ seats: Seat[] }>({
+  // El desmontaje de la fixture dispone de su propio plazo incluso si vence el test.
+  seats: [async ({ context }, use) => {
+    const seats: Seat[] = []
+    try {
+      await use(seats)
+    } finally {
+      try {
+        if (seats.some(seat => seat.connection.isOpen)) {
+          const panel = await context.newPage()
+          await panel.goto('/admin/tables')
+          const id = seats[0].roomId
+          // Una orden pudo completarse aunque la prueba perdiera la respuesta.
+          if (await panel.locator(`a[href="/admin/spectate/${id}"]`).count()) await closeRoom(panel, id)
+        }
+      } finally {
+        await Promise.allSettled(seats.filter(seat => seat.connection.isOpen).map(seat => seat.leave()))
+      }
+    }
+  }, { timeout: 45_000 }],
+})
+
+test.use({
+  storageState: async ({ browser, baseURL }, use) => use(await ensureAdminState(browser, baseURL)),
+})
 
 function localDeal() {
   const raw = process.env.E2E_ADMIN_DEAL
@@ -46,7 +75,7 @@ function localDeal() {
   return data as { tableName: string; players: { userId: string; accessToken: string }[] }
 }
 
-test('el espectador solo recibe resúmenes durante el reparto de una mano', async ({ page, baseURL, context }) => {
+test('el espectador solo recibe resúmenes durante el reparto de una mano', async ({ page, baseURL, context, seats }) => {
   test.setTimeout(210_000)
   const endpoint = process.env.E2E_GAME_SERVER_URL ?? 'http://127.0.0.1:2567'
   for (const target of [baseURL, endpoint]) {
@@ -55,73 +84,66 @@ test('el espectador solo recibe resúmenes durante el reparto de una mano', asyn
     }
   }
   const { tableName, players } = localDeal()
-  const seats: Seat[] = []
   const dealt = new Set<Seat>()
-  try {
-    for (const { userId, accessToken } of players) {
-      const client = new Client(endpoint)
-      const options = { tableName, userId, accessToken, deviceId: randomUUID(), nickname: `QA ${seats.length + 1}` }
-      const seat: Seat = seats.length
-        ? await client.joinById(seats[0].roomId, options)
-        : await client.create('mesa', options)
-      seats.push(seat)
-      seat.onMessage('private-cards', cards => {
-        if (Array.isArray(cards) && cards.length === 2) dealt.add(seat)
-        else dealt.delete(seat)
-      })
-      seat.onMessage('*', () => {})
-    }
-
-    const roomId = seats[0].roomId
-    const route = `/admin/spectate/${roomId}`
-    const phases = new Set<string>()
-    let forbidden = false
-    page.on('websocket', socket => {
-      if (!new URL(socket.url()).pathname.endsWith('/' + roomId)) return
-      socket.on('framereceived', ({ payload }) => {
-        if (typeof payload === 'string') return
-        if (payload[0] === Protocol.ROOM_STATE_PATCH || payload[0] === Protocol.ROOM_DATA_BYTES) forbidden = true
-        if (payload[0] !== Protocol.ROOM_DATA) return
-        const cursor = { offset: 1 }
-        const type = decode.stringCheck(payload, cursor) ? decode.string(payload, cursor) : null
-        const summary = type ? unpack(payload, { start: cursor.offset }) : null
-        if (type === 'spectator:joined' && summary?.roomId === roomId && Object.keys(summary).length === 1) return
-        if (type === 'admin:moderation-state' && Array.isArray(summary?.mutedPlayerIds)
-          && !summary.mutedPlayerIds.length && Object.keys(summary).length === 1) return
-        if (type !== 'admin:overview') {
-          forbidden = true
-          return
-        }
-        if (!visibleOverview(summary) || summary.players.length !== seats.length) forbidden = true
-        else phases.add(summary.phase)
-      })
+  for (const { userId, accessToken } of players) {
+    const client = new Client(endpoint)
+    const options = { tableName, userId, accessToken, deviceId: randomUUID(), nickname: `QA ${seats.length + 1}` }
+    const seat: Seat = seats.length
+      ? await client.joinById(seats[0].roomId, options)
+      : await client.create('mesa', options)
+    seats.push(seat)
+    seat.onMessage('private-cards', cards => {
+      if (Array.isArray(cards) && cards.length === 2) dealt.add(seat)
+      else dealt.delete(seat)
     })
-    await page.goto('/admin/tables')
-    await page.locator(`a[href="${route}"]`).click()
-    await expect(page.getByRole('heading', { name: /modo espectador/i })).toBeVisible()
-    await expect.poll(() => phases.has('LOBBY')).toBe(true)
-    for (const seat of seats) seat.send('toggleReady', { isReady: true })
-    // El sorteo inicial también reparte cartas, hasta que aparece el primer oro.
-    await expect.poll(() => seats.every(seat => seat.state.phase === 'PIQUE' && dealt.has(seat)),
-      { timeout: 150_000 }).toBe(true)
-    await expect(page.getByText('EN JUEGO', { exact: true })).toBeVisible()
-    expect(phases.has('EN JUEGO')).toBe(true)
-
-    // Una pausa posterior al reparto confirma que seguimos observando el mismo canal.
-    const panel = await context.newPage()
-    await panel.goto('/admin/tables')
-    const controls = panel.locator(`a[href="${route}"]`).locator('..')
-    await controls.getByRole('button', { name: 'Pausar', exact: true }).click()
-    await expect.poll(() => phases.has('PAUSA')).toBe(true)
-    const metrics = page.getByText('Fase', { exact: true }).locator('../..')
-    await expect(metrics.getByText('Jugadores', { exact: true })).toBeVisible()
-    await expect(metrics.getByText(/^(Pozo|Última Acción)$/i)).toHaveCount(0)
-    panel.once('dialog', dialog => dialog.accept())
-    await expect(controls.getByRole('button', { name: 'Reanudar', exact: true })).toBeVisible()
-    await controls.getByRole('button', { name: 'Cerrar sala' }).click()
-    await expect(controls).toHaveCount(0)
-    expect(forbidden).toBe(false)
-  } finally {
-    await Promise.allSettled(seats.filter(seat => seat.connection.isOpen).map(seat => seat.leave()))
+    seat.onMessage('*', () => {})
   }
+
+  const roomId = seats[0].roomId
+  const route = `/admin/spectate/${roomId}`
+  const phases = new Set<string>()
+  let forbidden = false
+  page.on('websocket', socket => {
+    if (!new URL(socket.url()).pathname.endsWith('/' + roomId)) return
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload === 'string') return
+      if (payload[0] === Protocol.ROOM_STATE_PATCH || payload[0] === Protocol.ROOM_DATA_BYTES) forbidden = true
+      if (payload[0] !== Protocol.ROOM_DATA) return
+      const cursor = { offset: 1 }
+      const type = decode.stringCheck(payload, cursor) ? decode.string(payload, cursor) : null
+      const summary = type ? unpack(payload, { start: cursor.offset }) : null
+      if (type === 'spectator:joined' && summary?.roomId === roomId && Object.keys(summary).length === 1) return
+      if (type === 'admin:moderation-state' && Array.isArray(summary?.mutedPlayerIds)
+        && !summary.mutedPlayerIds.length && Object.keys(summary).length === 1) return
+      if (type !== 'admin:overview') {
+        forbidden = true
+        return
+      }
+      if (!visibleOverview(summary) || summary.players.length !== seats.length) forbidden = true
+      else phases.add(summary.phase)
+    })
+  })
+  await page.goto('/admin/tables')
+  await page.locator(`a[href="${route}"]`).click()
+  await expect(page.getByRole('heading', { name: /modo espectador/i })).toBeVisible()
+  await expect.poll(() => phases.has('LOBBY')).toBe(true)
+  for (const seat of seats) seat.send('toggleReady', { isReady: true })
+  // El sorteo inicial también reparte cartas, hasta que aparece el primer oro.
+  await expect.poll(() => seats.every(seat => seat.state.phase === 'PIQUE' && dealt.has(seat)),
+    { timeout: 150_000 }).toBe(true)
+  await expect(page.getByText('EN JUEGO', { exact: true })).toBeVisible()
+  expect(phases.has('EN JUEGO')).toBe(true)
+
+  // Una pausa posterior al reparto confirma que seguimos observando el mismo canal.
+  const panel = await context.newPage()
+  await panel.goto('/admin/tables')
+  const controls = panel.locator(`a[href="${route}"]`).locator('..')
+  await controls.getByRole('button', { name: 'Pausar', exact: true }).click()
+  await expect.poll(() => phases.has('PAUSA')).toBe(true)
+  const metrics = page.getByText('Fase', { exact: true }).locator('../..')
+  await expect(metrics.getByText('Jugadores', { exact: true })).toBeVisible()
+  await expect(metrics.getByText(/^(Pozo|Última Acción)$/i)).toHaveCount(0)
+  await expect(controls.getByRole('button', { name: 'Reanudar', exact: true })).toBeVisible()
+  await closeRoom(panel, roomId)
+  expect(forbidden).toBe(false)
 })
