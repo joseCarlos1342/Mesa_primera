@@ -4,8 +4,8 @@
 > **Rama:** `main` · **HEAD auditado:** `dc5a548` · **Motor:** `v4.3.0`
 > **Modalidad inicial:** auditoría de solo lectura. Los hallazgos históricos se conservan abajo.
 > **Corte del 2026-12-14 · NO-GO.** §25 recoge las reglas de la demo con duración revisable y sustituye las propuestas anteriores de recarga diaria y bloqueo de toda transferencia. Ver §24 para los commits locales, §23 para soporte y §19–21 para el PR #4. Ver presupuesto y criterios de revisión en §27. §28 reserva el Supabase actual para la beta y un proyecto nuevo para producción real. §29 verifica el destino de Supabase al arrancar. §30 añade controles de campaña y fichas en SQL local. §31 conecta el registro, el inicio, la billetera, el lobby y el motor con la campaña. §32 habilita la recarga única y cierra los pagos reales en la aplicación demo. §33 conecta el envío único de fichas desde billetera y sala de espera. §34 aplica el máximo acumulado de 100.000 fichas por jugador y mano. §35 adapta la portada, el acceso, las guías públicas, las reglas y las condiciones a la demo. La separación operativa sigue pendiente.
-> **Última verificación.** §§42–53 documentan el ensayo con la estructura reciente, acceso móvil, motor, dependencias, soporte y pruebas de publicación. El restablecimiento y la recarga de SMS por sí solos no habilitan la apertura.
-> **Publicación.** §40 separa la configuración local de `beta1-demo` de la de `main`. La publicación automática de la demo queda desactivada por defecto. Faltan los destinos y la verificación remota. Sigue el **NO-GO**.
+> **Última verificación.** §§54–57 documentan el recorrido local, las correcciones de la PR #4, la conciliación histórica y la revisión remota de infraestructura. El restablecimiento y la recarga de SMS por sí solos no habilitan la apertura.
+> **Publicación.** §40 separa la configuración local de `beta1-demo` de la de `main`. La publicación automática de la demo queda desactivada por defecto. §57 confirma que faltan destinos propios y la prueba conjunta de los servicios. Sigue el **NO-GO**.
 > **Servicios.** §41 aísla push, voz y alarmas externas. El ensayo local con Redis verificó comunicación entre los dos clientes y detectó un fallo en la primera escritura. OPS-01 continúa abierto hasta verificar la red privada entre Vercel y el VPS.
 > **Objetivo de aprendizaje.** §36 implementa la guía opcional de Inicio y §37 habilita los reportes de voz o texto de §26 en local. Pendientes las pruebas físicas y el despliegue.
 > **Integridad de fichas.** §38 incorpora la conciliación global en SQL, motor y panel de `beta1-demo`. OPS-08 verificado en local. §56 explica el descuadre histórico de ECO-06. Queda pendiente verificar una base de campaña limpia y conservar el histórico.
@@ -566,7 +566,7 @@ Configuración operativa:
 - [ ] Verificar esos controles con los servicios de la campaña antes de abrir el acceso.
 - [x] Separar en local la publicación de `beta1-demo` de la de `main` y ensayar el rechazo de configuraciones cruzadas (§40).
 - [x] Rechazar destinos compartidos conocidos de OneSignal y LiveKit, verificar la huella del canal de alertas y probar la comunicación con Redis local (§41).
-- [ ] Verificar en cada servicio los destinos de la demo, las credenciales, la comunicación privada con Redis y la reversión (§28, §40–41, OPS-01).
+- [ ] Verificar en cada servicio los destinos de la demo, las credenciales, la comunicación privada con Redis y la reversión (§28, §40–41, §57, OPS-01).
 - [x] Inventariar los datos y servicios que dependen del proyecto actual, incluida la landing.
 - [x] Ensayar la restauración en PostgreSQL aislado con el esquema del 6 de diciembre y datos sintéticos (§42).
 - [ ] Verificar el respaldo real restaurando identidades y archivos en un entorno aislado antes de cualquier intervención.
@@ -1752,3 +1752,17 @@ La validación de juego sigue la identidad del asiento y mantiene el nivel reser
 **Storage.** Se cruzaron las rutas registradas de incidencias, soporte y comprobantes con el catálogo y se distinguieron los avatares ajenos al contenedor. Las referencias revisadas tienen objeto. Hay archivos de más de 24 horas sin referencia en incidencias y comprobantes. Coinciden en tamaño, tipo y ETag con archivos registrados. Esos metadatos no prueban identidad de contenido ni titularidad. Conservarlos sin reasignar ni eliminar. Aplicar el [procedimiento de recuperación](../deployment/README.md#respaldo-de-beta-1) y comparar SHA-256, procedencia y permisos sobre la restauración autorizada.
 
 **Decisión.** Continúa el **NO-GO**. Se identificó la causa histórica. ECO-06 sigue abierto hasta verificar la línea base limpia con cobertura completa y cero diferencias por cuenta y globales. Falta verificar la restauración real y resolver la conservación de cada archivo. Sin descarga de archivos, copia de datos personales, cambios en la base remota ni despliegues.
+
+## 57. Infraestructura y servicios antes del corte · 2026-12-15
+
+**Decisión. NO-GO.** Se revisó la configuración remota en modo de solo lectura. La portada y la salud del motor estable respondieron por HTTPS. La [CI de 860d1f6](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49566892042) aprobó calidad y navegador y omitió la publicación del motor. La consulta del catálogo de GHCR no permitió confirmar imágenes disponibles. No se activaron servicios ni se enviaron mensajes.
+
+| Área | Evidencia | Condición para abrir |
+|---|---|---|
+| Web y DNS | El despliegue de producción revisado corresponde a `main`. No se identificó un proyecto independiente publicado para la demo. | Verificar proyecto, rama, orígenes, certificados, redirecciones de Auth y Turnstile en el dominio definitivo. |
+| Motor y Redis | El motor y Redis estables comparten su red. Faltan los recursos separados de la demo en el VPS. OPS-01 sigue abierto. | Comprobar el recorrido privado con TLS desde la web y verificar con datos sintéticos que ambos clientes ven el mismo Redis. Ensayar carga, alertas y reversión. |
+| Supabase | Hay 23 migraciones pendientes respecto a la rama. Faltan la campaña, la conciliación de la demo y el contenedor de voz. | Cumplir §53 y §56. Verificar el cierre efectivo de altas directas y proveedores durante el corte, además del bloqueo de la interfaz. Validar MFA con una cuenta de prueba. |
+| OTP | Auth muestra Twilio Verify habilitado. Las consultas de la CLI a Verify y saldo devolvieron HTTP 401 con [70051](https://www.twilio.com/docs/api/errors/70051). | Restablecer el acceso de consulta, comprobar saldo y servicio y, con autorización, probar entrega y validación de un código colombiano. La respuesta de la CLI no determina el estado de la integración de Auth. |
+| Servicios opcionales | No se acreditaron destinos independientes de OneSignal y LiveKit ni recepción externa de alertas. | Mantener apagadas las integraciones sin validar según §41. Asegurar un canal operativo de avisos y probarlo antes de abrir. |
+
+**Validación local.** Pasaron las 12 pruebas de publicación de `infra/vps/tests/test_release.py`, 71 de la web sobre publicación, destino y registro y 35 del motor sobre destino. Se comprobó la sintaxis de ambos scripts del VPS. Los resultados corresponden al código de la rama. Quedan pendientes las verificaciones en el entorno de demo del [procedimiento de publicación controlada](../deployment/vps_actualizacion_motor.md#publicación-controlada).
