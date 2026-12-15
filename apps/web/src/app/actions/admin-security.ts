@@ -397,11 +397,16 @@ export async function rotateAdminRecoveryCodes(
   }
 
   const recoveryCodes = generateAdminRecoveryCodes()
-  const { error } = await supabase.rpc('admin_rotate_recovery_codes', {
-    p_batch: crypto.randomUUID(),
-    p_hashes: recoveryCodes.map(hashAdminRecoveryCode),
-  })
-  if (error) return { error: 'No se pudieron regenerar los códigos. El lote anterior sigue vigente.' }
+  const unconfirmed = { error: 'No se pudo confirmar el estado de los códigos. Vuelve a regenerarlos antes de usar cualquier código de recuperación.' }
+  try {
+    const { error } = await supabase.rpc('admin_rotate_recovery_codes', {
+      p_batch: crypto.randomUUID(),
+      p_hashes: recoveryCodes.map(hashAdminRecoveryCode),
+    })
+    if (error) return unconfirmed
+  } catch {
+    return unconfirmed
+  }
 
   return {
     success: 'Códigos de recuperación regenerados. Guárdalos en un lugar seguro.',

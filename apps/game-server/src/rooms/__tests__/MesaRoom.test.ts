@@ -19424,6 +19424,30 @@ describe('MesaRoom via Colyseus Testing', () => {
       return ctx;
     }
 
+    it('control administrativo libera la pausa si se cancela el sorteo antes del reparto', async () => {
+      const { internalRoom, players } = await createMesaTestContext(colyseus, { tableId: 'admin-sorteo', playerCount: 3 });
+      players.forEach(p => { p.isReady = true; });
+      internalRoom.startNewGame();
+      const id = internalRoom.currentGameId;
+      expect(internalRoom.state.phase).toBe('STARTING');
+      await expect(internalRoom.adminControl(id, 'pause')).resolves.toBe(true);
+      internalRoom.cancelUnwrittenIntro(players[0]);
+      expect(internalRoom.state.phase).toBe('LOBBY');
+      expect(internalRoom.adminOverview().status).toBe('waiting');
+      await expect(internalRoom.adminControl(id, 'pause')).resolves.toBe(false);
+    });
+
+    it('control administrativo descarta una pausa si otra operación ya volvió al lobby', async () => {
+      const { internalRoom } = await activeHand('admin-pausa-finalizada');
+      const timer = internalRoom.clock.setTimeout(() => {}, 5000);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.state.phase = 'LOBBY';
+      internalRoom.onBeforePatch();
+      expect(internalRoom.state.adminPaused).toBe(false);
+      expect(timer.paused).toBe(false);
+      timer.clear();
+    });
+
     it('control administrativo pausa y reanuda los temporizadores sin publicar manos', async () => {
       const { internalRoom, players } = await activeHand('admin-pausa');
       players[0].cards = 'privado';
