@@ -2444,8 +2444,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.state.turnPlayerId = '';
     const phase = this.state.phase;
     this.clock.setTimeout(() => {
+      // Solo cleanupRound consume la evidencia del premio al confirmar el cierre.
       if (!this.apuesta4CleanupPending) return;
-      this.apuesta4CleanupPending = false;
       if (this.currentGameId === gameId && this.state.phase === phase
           && !this.financialReviewLocked && !this.recoveryLocked) this.cleanupRound();
     }, 3000);

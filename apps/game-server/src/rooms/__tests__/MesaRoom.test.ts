@@ -19683,6 +19683,29 @@ describe('MesaRoom via Colyseus Testing', () => {
       stop.mockRestore();
     });
 
+    it('control administrativo conserva el cierre pendiente cuando vence la limpieza visual del pique', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-cierre-limpieza');
+      room.state.pot = 0;
+      players.forEach(player => { player.totalMainBet = 0; });
+      internalRoom.recoveryGameSessionReady = true;
+      const timer = vi.spyOn(internalRoom.clock, 'setTimeout');
+      await internalRoom.finishApuesta4WithoutOpponents([players[0]], 'pique');
+      const cleanup = timer.mock.calls.find(([, delay]) => delay === 3000)?.[0];
+      timer.mockRestore();
+      if (typeof cleanup !== 'function') throw new Error('Falta la limpieza del pique');
+      const finished = vi.mocked(SupabaseService.finishGameSession).mockClear().mockResolvedValueOnce(false);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      cleanup();
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
+      expect(finished).toHaveBeenCalledTimes(2);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(internalRoom.financialReviewLocked).toBe(false);
+      expect(internalRoom.apuesta4CleanupPending).toBe(false);
+      stop.mockRestore();
+    });
+
     it.each([true, false])('control administrativo reintenta solo el cierre sin quitar un bloqueo ajeno (%s)', async (alsoBlocked) => {
       const { room, internalRoom } = await activeHand('admin-reintento-premiado');
       room.state.phase = 'SHOWDOWN';

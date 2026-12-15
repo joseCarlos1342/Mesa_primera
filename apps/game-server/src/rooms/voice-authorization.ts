@@ -14,8 +14,8 @@ export function rememberDepartedVoice(room: object, player: VoiceAuthorizationPl
   const recent = departed.get(room) ?? new Map<string, { identity: string; expiresAt: number }>();
   const now = Date.now();
   for (const [id, entry] of recent) if (entry.expiresAt <= now) recent.delete(id);
+  // Salir de un asiento sin voz no invalida la revocación del anterior ni renueva su plazo.
   if (identity) recent.set(player.supabaseUserId, { identity, expiresAt: now + 60_000 });
-  else recent.delete(player.supabaseUserId);
   departed.set(room, recent);
 }
 

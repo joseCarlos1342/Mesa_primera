@@ -272,12 +272,13 @@ describe('AdminCommand moderation guards', () => {
     expect(r.removePlayer).not.toHaveBeenCalled();
   });
 
-  it('revoca la voz usando la identidad verificada aunque el jugador ya no figure en el roster', async () => {
+  it.each([false, true])('revoca la voz usando la identidad verificada tras otra salida sin voz (%s)', async (rejoined) => {
     const r = room();
     const admin = client('admin-session');
     const previous = { ...r.state.players.get('p1')!, connected: true };
     const voice = resolveVoiceAuthorization([previous], [], previous.supabaseUserId);
     rememberDepartedVoice(r, previous);
+    if (rejoined) rememberDepartedVoice(r, { ...previous });
     r.state.players.clear();
     const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
     const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
