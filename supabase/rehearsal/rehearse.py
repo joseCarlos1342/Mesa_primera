@@ -91,6 +91,7 @@ SUITE = [
     ('20261215041002_beta1_storage_quota.test.sql', 'beta_storage_quota'),
     ('20261215041003_beta1_settlement_review.test.sql', 'beta_settlement_review'),
     ('20261215041003_beta1_settlement_review_races.test.sql', 'beta_settlement_review_races'),
+    ('20261215041003_beta1_preparation.test.sql', 'beta_preparation'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;

@@ -27,14 +27,69 @@ BEGIN
     EXECUTE format('SELECT EXISTS (SELECT FROM %s)',rel) INTO ocupada;
     IF ocupada THEN RAISE EXCEPTION 'Proyecto con datos anteriores' USING ERRCODE='P0422'; END IF;
   END LOOP;
+  -- Un volcado parcial puede conservar los nombres de las tablas y omitir controles.
+  -- pg_trigger.tgtype combina ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16 y TRUNCATE=32.
+  -- AFTER no añade bits. Los recibos de deudas y bandas se comprueban al confirmar.
+  IF EXISTS (
+    SELECT FROM (VALUES
+      ('auth.users','on_auth_user_created','handle_new_user',5),
+      ('public.profiles','profile_retire_phone_alias','retire_phone_alias',19),
+      ('public.profiles','beta_profile_ready','beta_welcome_on_profile_sync',17),
+      ('public.tables','guard_beta_min_pique','beta_guard_min_pique',23),
+      ('public.games','beta_guard_new_game','beta_guard_new_game',21),
+      ('public.games','keep_beta_game_finished','beta_keep_game_finished',19),
+      ('public.games','guard_beta_settlement','beta_guard_settlement',19),
+      ('public.ledger','ledger_append_only_rows','ledger_reject_mutation',27),
+      ('public.ledger','ledger_append_only_truncate','ledger_reject_mutation',34),
+      ('public.ledger','guard_beta_game_entry','beta_guard_game_entry',7),
+      ('public.ledger','guard_user_hand_limit','beta_guard_hand_limit',7),
+      ('public.pique_banda_debts','guard_pending_hand_limit','beta_guard_hand_limit',7),
+      ('public.ledger','guard_beta_debt_receipt','beta_guard_debt_receipt',5),
+      ('public.ledger','guard_beta_debt_credit','beta_guard_debt_receipt',5),
+      ('public.ledger','guard_beta_banda_credit','beta_guard_banda_credit',5),
+      ('public.table_help_requests','beta_validate_help','beta_validate_help',23),
+      ('public.table_help_requests','beta_help_quota','beta_support_quota',5),
+      ('public.issue_tickets','beta_issue_quota','beta_support_quota',5),
+      ('public.support_tickets','beta_ticket_quota','beta_support_quota',5),
+      ('public.support_messages','beta_message_quota','beta_support_quota',5),
+      ('public.support_attachments','beta_attachment_quota','beta_support_quota',5)
+    ) AS requerido(tabla,nombre,funcion,tipo)
+    WHERE NOT EXISTS (
+      SELECT FROM pg_trigger t WHERE t.tgrelid=to_regclass(requerido.tabla)
+        AND t.tgname=requerido.nombre AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')
+        AND t.tgtype=requerido.tipo
+        AND t.tginitdeferred=(requerido.tabla='public.ledger' AND requerido.tipo=5)
+        AND t.tgfoid=to_regprocedure('public.'||requerido.funcion||'()')
+    )
+  ) THEN RAISE EXCEPTION 'Faltan disparadores de la campaña' USING ERRCODE='P0423'; END IF;
+
   IF EXISTS (SELECT FROM public.feature_flags WHERE enabled OR cardinality(allowed_user_ids)>0)
-     OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='auth.users'::regclass
-        AND tgname='on_auth_user_created' AND tgenabled IN ('O','A')
-        AND tgfoid='public.handle_new_user()'::regprocedure)
      OR (SELECT count(*) FROM storage.buckets WHERE NOT public
          AND id IN ('support-attachments','deposits','issue-attachments','beta-voice'))<>4
-     OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.table_help_requests'::regclass
-         AND tgname='beta_validate_help' AND tgenabled IN ('O','A'))
+     OR NOT EXISTS (SELECT FROM storage.buckets WHERE id='beta-voice'
+         AND file_size_limit=2880044 AND allowed_mime_types=ARRAY['audio/wav'])
+     OR EXISTS (SELECT FROM pg_class WHERE oid IN ('storage.objects'::regclass,'storage.buckets'::regclass)
+         AND NOT relrowsecurity)
+     OR EXISTS (
+       -- Comparar la condición completa. Una política invertida o con OR true
+       -- también podría mencionar el contenedor o la función de cuota.
+       SELECT FROM (VALUES
+         ('objects','beta_no_deposit_files','ALL',$p$(bucket_id <> 'deposits'::text)$p$),
+         ('objects','beta_voice_private_objects','ALL',$p$(bucket_id <> 'beta-voice'::text)$p$),
+         ('buckets','beta_voice_private_bucket','ALL',$p$(id <> 'beta-voice'::text)$p$),
+         ('objects','beta_issue_files_mfa','SELECT',
+          $p$((bucket_id <> 'issue-attachments'::text) OR ( SELECT ((public.is_admin() IS FALSE) OR ((auth.jwt() ->> 'aal'::text) = 'aal2'::text))))$p$),
+         ('objects','beta_support_upload_limit','INSERT',
+          $p$CASE WHEN (bucket_id = ANY (ARRAY['support-attachments'::text, 'issue-attachments'::text])) THEN ((owner_id = (auth.uid())::text) AND public.beta_support_upload_available()) ELSE true END$p$)
+       ) AS requerida(tabla,nombre,comando,control)
+       WHERE NOT EXISTS (
+         SELECT FROM pg_policies p WHERE p.schemaname='storage' AND p.tablename=requerida.tabla
+           AND p.policyname=requerida.nombre AND p.permissive='RESTRICTIVE' AND p.cmd=requerida.comando
+           AND 'authenticated'=ANY(p.roles) AND (p.cmd<>'ALL' OR 'anon'=ANY(p.roles))
+           AND (p.cmd='INSERT' OR p.qual=requerida.control)
+           AND (p.cmd='SELECT' OR regexp_replace(btrim(p.with_check,E'\n '),E'\n *',' ','g')=requerida.control)
+       )
+     )
      OR has_table_privilege('authenticated','public.ledger','INSERT')
      OR has_table_privilege('service_role','public.wallets','UPDATE')
   THEN RAISE EXCEPTION 'Faltan controles de alta, privacidad o economía' USING ERRCODE='P0423'; END IF;
