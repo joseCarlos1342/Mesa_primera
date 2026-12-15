@@ -42,6 +42,7 @@ const baseStats: AdminDashboardStats = {
   pendingDeposits: 3,
   pendingWithdrawals: 1,
   activeGames: 4,
+  activeGamesSource: 'estimacion',
   ledgerIntegrityStatus: 'OPERATIVO',
   ledgerIntegrityDiff: 0,
   volume24h: 0,
@@ -52,7 +53,7 @@ const baseStats: AdminDashboardStats = {
   vaultBalance: 2_000_000,
   vaultTotalDeposits: 2_500_000,
   vaultTotalWithdrawals: 500_000,
-  warnings: ['Game server /matchmake/ no responde — usando fallback DB'],
+  warnings: ['El recuento de mesas es una estimación.'],
   fetchedAt: '2026-05-25T12:00:00.000Z',
 }
 
@@ -102,13 +103,20 @@ describe('AdminPage', () => {
     if (activeUsers === null) expect(tile.queryByText('0')).not.toBeInTheDocument()
   })
 
+  it('distingue la ausencia de datos de un recuento de cero mesas', async () => {
+    mockStats.mockResolvedValue({ ...baseStats, activeGames: null, activeGamesSource: 'sin_datos', warnings: [] })
+    render(await AdminPage({}))
+    expect(screen.getByRole('link', { name: /mesas en curso/i })).toHaveTextContent('—')
+    expect(screen.getByLabelText('Estado Motor de juego')).toHaveTextContent('Sin datos')
+  })
+
   it('muestra colas pendientes, salud del sistema, KPIs y tendencias', async () => {
     render(await AdminPage({ searchParams: Promise.resolve({}) }))
 
     expect(mockMetrics).toHaveBeenCalledWith(7)
     expect(screen.getByRole('heading', { level: 1, name: 'Resumen' })).toBeInTheDocument()
     expect(screen.getByText('Actualizado 2026-05-25T12:00:00.000Z')).toBeInTheDocument()
-    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('Game server')
+    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('estimación')
 
     const deposits = screen.getByRole('link', { name: /depósitos por aprobar/i })
     expect(deposits).toHaveAttribute('href', '/admin/deposits')
@@ -140,6 +148,7 @@ describe('AdminPage', () => {
       ledgerIntegrityDiff: 50,
       vaultStatus: 'DESCONOCIDO',
       warnings: [],
+      activeGamesSource: 'motor',
       fetchedAt: '',
     })
 
