@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Plus, Info, Settings2 } from "lucide-react";
 import { createTable, createCustomTable, updateTable } from "@/app/actions/admin-tables";
 import type { TableCategory } from "@/app/actions/admin-tables";
@@ -59,6 +59,7 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
     disabled_chips: table?.disabled_chips ?? [],
   };
   const [isOpen, setIsOpen] = useState(false);
+  const close = useCallback(() => setIsOpen(false), []);
   const [loading, setLoading] = useState(false);
   const [category, setCategory] = useState<TableCategory>(initialCategory);
   const [customEntryChips, setCustomEntryChips] = useState("");
@@ -135,7 +136,7 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
     setLoading(true);
     try {
       if (table) {
-        await updateTable(table.id, {
+        const result = await updateTable(table.id, {
           name: formData.name,
           max_players: formData.max_players,
           ...(category === "custom" ? {
@@ -144,6 +145,7 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
             disabled_chips: formData.disabled_chips,
           } : {}),
         });
+        if (result?.warning) alert(result.warning);
       } else if (category === "common") {
         await createTable({ name: formData.name, max_players: formData.max_players });
       } else {
@@ -193,7 +195,7 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
       </Button>}
       <AdminSheet
         open={isOpen}
-        onClose={() => setIsOpen(false)}
+        onClose={close}
         title={table ? "Editar mesa" : "Nueva mesa"}
         description="Configuración del local para Primera."
         footer={

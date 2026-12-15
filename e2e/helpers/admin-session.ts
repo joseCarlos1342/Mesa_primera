@@ -34,14 +34,18 @@ export async function loginAdmin(page: Page) {
   await expect(page).toHaveURL(/\/admin(?:\?|$)/, { timeout: 30_000 })
 }
 
+// Un archivo de otra ejecución puede pertenecer a un dispositivo ya invalidado.
+let sessionSaved = false
+
 export async function ensureAdminState(browser: Browser, { fresh = false } = {}) {
-  if (!fresh && existsSync(ADMIN_STATE_PATH)) return ADMIN_STATE_PATH
+  if (!fresh && sessionSaved && existsSync(ADMIN_STATE_PATH)) return ADMIN_STATE_PATH
   mkdirSync(path.dirname(ADMIN_STATE_PATH), { recursive: true })
   const context = await browser.newContext()
   const page = await context.newPage()
   try {
     await loginAdmin(page)
     await context.storageState({ path: ADMIN_STATE_PATH })
+    sessionSaved = true
   } finally {
     await context.close()
   }

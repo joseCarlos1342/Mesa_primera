@@ -170,16 +170,28 @@ export async function getActiveGames(): Promise<AdminGameView[]> {
   return rooms;
 }
 
+// La mutación ya fue confirmada. Un fallo posterior de auditoría no debe
+// invitar a repetir el cambio ni dejar el panel con el estado anterior.
+async function recordAppliedChange(...entry: Parameters<typeof logAdminAction>): Promise<{ success: true; warning?: string }> {
+  try {
+    await logAdminAction(...entry);
+    return { success: true };
+  } catch {
+    return { success: true, warning: "Cambio aplicado. No se confirmó el registro de auditoría. No repitas la operación." };
+  } finally {
+    revalidatePath('/admin/tables');
+    if (entry[2] === 'table') revalidatePath('/lobby');
+  }
+}
+
 async function controlRoom(target: string, action: "pause" | "resume" | "close" | "kick", playerId?: string) {
   const adminId = await ensureAdminWithAal2(await createClient());
   const [roomId, gameId] = z.tuple([roomKey, roomKey]).parse(target.split(":"));
   const command: Record<string, string> = { action, roomId, gameId };
   if (action === "kick") command.playerId = roomKey.parse(playerId);
   await engineRequest(adminId, command);
-  await logAdminAction(adminId, action === "kick" ? "player_kicked" : "game_status_changed",
+  return recordAppliedChange(adminId, action === "kick" ? "player_kicked" : "game_status_changed",
     "room", roomId, command, { context: "tables" });
-  revalidatePath("/admin/tables");
-  return { success: true };
 }
 
 export async function setGameStatus(target: string, status: "playing" | "paused" | "closed_by_admin") {
@@ -325,10 +337,7 @@ export async function updateTable(tableId: string, input: z.input<typeof tablePa
 
   if (error) throw error;
 
-  await logAdminAction(adminId, 'table_updated', 'table', tableId, { fields: Object.keys(data) }, { context: 'tables' });
-  revalidatePath('/admin/tables');
-  revalidatePath('/lobby');
-  return { success: true };
+  return recordAppliedChange(adminId, 'table_updated', 'table', tableId, { fields: Object.keys(data) }, { context: 'tables' });
 }
 
 export async function toggleTableActive(tableId: string, isActive: boolean) {
@@ -343,10 +352,7 @@ export async function toggleTableActive(tableId: string, isActive: boolean) {
   if (error) throw error;
   if (count !== 1) throw new Error('Mesa no encontrada.');
 
-  await logAdminAction(adminId, 'table_updated', 'table', tableId, { is_active: isActive }, { context: 'tables' });
-  revalidatePath('/lobby');
-  revalidatePath('/admin/tables');
-  return { success: true };
+  return recordAppliedChange(adminId, 'table_updated', 'table', tableId, { is_active: isActive }, { context: 'tables' });
 }
 
 export async function deleteTable(tableId: string) {
@@ -373,10 +379,7 @@ export async function deleteTable(tableId: string) {
   if (error) throw error;
   if (count !== 1) throw new Error('Mesa no encontrada.');
 
-  await logAdminAction(adminId, 'table_deleted', 'table', tableId, {}, { context: 'tables' });
-
-  revalidatePath('/admin/tables');
-  return { success: true };
+  return recordAppliedChange(adminId, 'table_deleted', 'table', tableId, {}, { context: 'tables' });
 }
 
 export async function cleanupStaleGames() {

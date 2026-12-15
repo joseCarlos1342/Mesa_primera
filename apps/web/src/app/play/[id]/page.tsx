@@ -854,7 +854,7 @@ function GameRoomSession() {
 
       {/* MAIN GAME AREA */}
       {gameState.adminPaused && (
-        <p role="status" className="fixed inset-0 z-[210] grid place-items-center bg-surface-felt/90 p-6 text-center text-xl font-bold text-text-premium">
+        <p role="status" className="pointer-events-none fixed inset-0 z-40 grid place-items-center bg-surface-felt/90 p-6 text-center text-xl font-bold text-text-premium">
           Mesa en pausa por moderación. Espera a que se reanude la partida.
         </p>
       )}

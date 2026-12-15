@@ -1010,11 +1010,17 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     for (const client of this.spectators.values()) client.send("admin:overview", overview);
   }
 
+  // Los reinicios de pique conservan la partida contable. Las órdenes del
+  // panel solo son válidas para el reparto que el operador vio en el listado.
+  public get adminHandId(): string {
+    return this.piqueRestartCount ? `${this.currentGameId}_${this.piqueRestartCount}` : this.currentGameId;
+  }
+
   public adminOverview() {
     if (this.recoveryContext || this.recoveryLocked || this.roomDisposed) return null;
     const { players, phase, pot, piquePot, maxPlayers, adminPaused } = this.state;
     return {
-      id: this.roomId, gameId: this.currentGameId,
+      id: this.roomId, gameId: this.adminHandId,
       name: this.metadata?.tableName || "Mesa",
       status: this.financialReviewLocked ? "review" : adminPaused ? "paused" : phase === "LOBBY" ? "waiting" : "playing",
       max_players: maxPlayers, min_bet_cents: this.metadata?.minEntry ?? MIN_BALANCE_CENTS,
@@ -1051,7 +1057,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
   public async adminControl(gameId: string, action: string, playerId?: string): Promise<boolean> {
     if (this.adminBusy || this.roomDisposed || this.recoveryLocked || this.recoveryContext ||
-        gameId !== this.currentGameId || (this.financialReviewLocked && !this.hasPendingHandCancellation())) return false;
+        gameId !== this.adminHandId || (this.financialReviewLocked && !this.hasPendingHandCancellation())) return false;
     this.adminBusy = true;
     try {
       if (action === "pause" || action === "resume") {
@@ -1064,7 +1070,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         return await removeModeratedPlayer(this, playerId);
       }
       if (action !== "close" || this.closingRefundInFlight) return false;
-      if (this.state.phase !== "LOBBY" && !await this.cancelActiveHand(null, "Cierre administrativo de sala")) return false;
+      if (this.state.phase === "SHOWDOWN" && this.handAwardsPublished) {
+        if (this.ledgerWritesInFlight || this.closingAwardsInFlight || this.pendingPiqueSettlement ||
+            this.apuesta4PiqueClosing || this.piqueSettlementInFlight || this.hasPendingHandCancellation()) return false;
+        // El premio ya está confirmado. Finalizar como en el cierre visual normal.
+        this.cleanupRound();
+      } else if (this.state.phase !== "LOBBY" && !await this.cancelActiveHand(null, "Cierre administrativo de sala")) {
+        return false;
+      }
       if (this.financialReviewLocked || this.roomDisposed || this.state.phase !== "LOBBY") return false;
       await this.disconnect();
       return true;
@@ -1098,6 +1111,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     if ((offenderSessionId !== null && !offender) || !gameId || this.roomDisposed || this.recoveryLocked || this.restoredGameId === gameId) return false;
     const retry = this.pendingHandCancellation?.gameId === gameId ? this.pendingHandCancellation : null;
     if (this.financialReviewLocked && !retry) return false;
+    // El sorteo inicial todavía no tiene fila en games. Solo se puede cancelar
+    // localmente si no existen cartas, aportes o escrituras pendientes.
+    if (this.state.phase === 'STARTING' && this.introBeforeGameCreation === gameId && !retry) {
+      const participant = this.getPlayers().find(player => activeDealContains(this, player));
+      if (!participant) return false;
+      this.cancelUnwrittenIntro(participant);
+      return this.introBeforeGameCreation === undefined;
+    }
     const pending = retry ?? { gameId, operationId: crypto.randomUUID() };
     this.pendingHandCancellation = pending;
     this.lockForFinancialReview('Mano en pausa: moderación en curso.');
@@ -1901,7 +1922,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         void AlertService.settlementFailed("pique", pending.winnerUserId, pending.gameId, `pique_settlement_uncertain op=${pending.operationId}`, this.roomId);
         return;
       }
-      await new Promise<void>(resolve => this.clock.setTimeout(resolve, delay));
+      // La pausa del reloj de juego no debe detener la conciliación del ledger.
+      // canContinue vuelve a validar la partida y el estado de la sala al despertar.
+      await new Promise<void>(resolve => setTimeout(resolve, delay));
     }
   }
 

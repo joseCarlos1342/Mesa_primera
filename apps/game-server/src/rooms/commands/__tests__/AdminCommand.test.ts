@@ -93,7 +93,7 @@ describe('AdminCommand moderation guards', () => {
   it('informa al supervisor si el motor no confirma el cierre', async () => {
     const admin = client('admin-session');
     const adminControl = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('sin confirmación'));
-    const target = { ...room(), currentGameId: 'g1', adminControl } as unknown as AdminRoom;
+    const target = { ...room(), adminHandId: 'g1', adminControl } as unknown as AdminRoom;
     await handleDeleteRoom(target, admin as unknown as Client, {});
     expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'close_not_confirmed' });
     await handleDeleteRoom(target, admin as unknown as Client, {});

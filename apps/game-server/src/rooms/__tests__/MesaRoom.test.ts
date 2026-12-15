@@ -1585,7 +1585,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(internalRoom.pendingPiqueSettlement?.operationId).toBe(calls[0].operationId);
     });
 
-    it('reintenta con la misma clave tras un resultado incierto y aplica una sola vez', async () => {
+    it.each([false, true])('reintenta con la misma clave tras un resultado incierto y aplica una sola vez (pausa: %s)', async paused => {
       const { room, internalRoom, ids, players } = await createMesaTestContext(colyseus, {
         tableId: 'banda-incierto-luego-confirmado', playerCount: 3,
       });
@@ -1596,6 +1596,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[0].chips = 9_500_000;
       players.forEach((player, i) => { player.isFolded = i !== 0; });
       internalRoom.piquePassPlayerIds = new Set([ids[1], ids[2]]);
+      if (paused) await expect(internalRoom.adminControl(internalRoom.currentGameId, 'pause')).resolves.toBe(true);
       const delays = MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS;
       MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS = [1, 1];
       const settle = vi.mocked(SupabaseService.settlePiqueRestart);
@@ -1604,7 +1605,10 @@ describe('MesaRoom via Colyseus Testing', () => {
       settle.mockResolvedValueOnce({ status: 'uncertain', error: 'socket hang up' } as never)
         .mockResolvedValueOnce({ status: 'confirmed', idempotent: true, refundCents: 500_000, bandaTotalCents: 400_000, pendingTotalCents: 0 } as never);
       try {
-        await internalRoom.restartPique();
+        const pending = internalRoom.restartPique();
+        await vi.waitFor(() => expect(settle).toHaveBeenCalledTimes(2), { timeout: 1000 });
+        if (paused) await internalRoom.adminControl(internalRoom.adminOverview().gameId, 'resume');
+        await pending;
       } finally { MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS = delays; }
       expect(settle).toHaveBeenCalledTimes(2);
       expect(settle.mock.calls[0][0].operationId).toBe(settle.mock.calls[1][0].operationId);
@@ -19809,6 +19813,41 @@ describe('MesaRoom via Colyseus Testing', () => {
       cancellation.mockRestore();
       expect(overlapping).toBe(false);
       await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+    });
+
+    it('control administrativo rechaza órdenes de un reparto anterior de la misma partida', async () => {
+      const { internalRoom } = await activeHand('admin-reparto-anterior');
+      const previous = internalRoom.adminOverview().gameId;
+      internalRoom.piqueRestartCount++;
+      await expect(internalRoom.adminControl(previous, 'close')).resolves.toBe(false);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      await expect(internalRoom.adminControl(internalRoom.adminOverview().gameId, 'pause')).resolves.toBe(true);
+    });
+
+    it('control administrativo no cancela ni reembolsa un showdown con premio publicado', async () => {
+      const { room, internalRoom } = await activeHand('admin-cierre-premiado');
+      room.state.phase = 'SHOWDOWN';
+      internalRoom.earlyAwardsPublished = true;
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.refundPlayer).mockClear();
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(SupabaseService.refundPlayer).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      stop.mockRestore();
+    });
+
+    it('control administrativo cierra un sorteo sin partida ni desembolsos pendientes', async () => {
+      const { internalRoom, players } = await createMesaTestContext(colyseus, { tableId: 'admin-cierre-intro', playerCount: 3 });
+      players.forEach(p => { p.isReady = true; });
+      internalRoom.startNewGame();
+      expect(internalRoom.state.phase).toBe('STARTING');
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.cancelActiveHand).mockReset().mockResolvedValue({ status: 'manual_review', reason: 'game_not_found' });
+      await expect(internalRoom.adminControl(internalRoom.currentGameId, 'close')).resolves.toBe(true);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      stop.mockRestore();
     });
 
     it('control administrativo cancela antes de cerrar sin imputar una infracción', async () => {

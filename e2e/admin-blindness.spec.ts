@@ -1,8 +1,11 @@
 import { test, expect } from '@playwright/test'
-import { loginAdmin } from './helpers/admin-session'
+import { ensureAdminState } from './helpers/admin-session'
+
+test.use({
+  storageState: async ({ browser }, use) => use(await ensureAdminState(browser)),
+})
 
 test('el espectador recibe el resumen de una sala real sin cartas ni revelaciones', async ({ page }) => {
-  await loginAdmin(page)
   await page.goto('/admin/tables')
   const link = page.locator('a[href^="/admin/spectate/"]').first()
   await expect(link, 'Se necesita una sala sintética en vivo').toBeVisible()
