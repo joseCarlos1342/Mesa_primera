@@ -211,6 +211,21 @@ export interface TransferFromTableResult {
 }
 
 export class SupabaseService {
+  static async claimRoomCommand(ticket: string, command: Record<string, string>): Promise<boolean> {
+    const { data, error } = await supabase.rpc('admin_claim_room_command', { p_ticket: ticket, p_command: command });
+    return error === null && data === true;
+  }
+
+  static async finishRoomCommand(ticket: string, outcome: 'applied' | 'voice_pending' | 'rejected' | 'unconfirmed'): Promise<boolean> {
+    try {
+      const { data, error } = await supabase.rpc('admin_finish_room_command', { p_ticket: ticket, p_outcome: outcome });
+      return error === null && data === true;
+    } catch {
+      return false;
+    }
+  }
+
+
   /**
    * Indica si el jugador tiene una recarga enviada que el admin aún no resolvió.
    * Devuelve null si no se pudo consultar: la sala no debe tratarlo como "no hay".
@@ -1266,7 +1281,7 @@ export class SupabaseService {
           return { status: data.status, reason: data.reason };
         }
         // Un reintento idempotente devuelve la operación original.
-        if (data.status === 'cancelled' && (data.operation_id === input.operationId || data.idempotent === true)
+        if (data.status === 'cancelled' && data.operation_id === input.operationId
             && Array.isArray(data.refunds) && Array.isArray(data.balances)) {
           const refunds = data.refunds.map((r: { user_id?: unknown; amount_cents?: unknown }) => ({ userId: r?.user_id, amountCents: r?.amount_cents }));
           const balances = data.balances.map((b: { user_id?: unknown; balance_cents?: unknown; sequence?: unknown }) =>

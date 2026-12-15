@@ -191,7 +191,7 @@ La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el 
 
 ### `admin-wallet.ts`
 
-`getPendingDeposits` admite un identificador opcional. `processTransaction(requestId, status)` exige confirmación de `process_admin_transaction` para aprobar o rechazar el pago. La operación financiera usa la referencia de la solicitud.
+`getPendingDeposits` admite un identificador opcional. `processTransaction(requestId, status)` exige confirmación de `process_admin_transaction` para aprobar o rechazar el pago. La operación financiera usa la referencia de la solicitud. El registro de la decisión forma parte de esa transacción. Un fallo al insertar la auditoría revierte también el pago.
 
 ---
 
@@ -534,7 +534,7 @@ type AdminUserView = {
 
 ### `AdminGameView` (`admin-tables.ts`)
 
-El esquema `roomOverview` valida sala, partida, nombre, estado, capacidad, entrada mínima, pozos y lista de asistentes. Cada asistente expone identificador de sesión, nombre visible, posición y estado de conexión. La aplicación descarta campos adicionales.
+El esquema `roomOverview` valida sala, partida, nombre, estado, capacidad, entrada mínima y lista de asistentes. Cada asistente expone identificador de sesión, nombre visible, posición y estado de conexión. La aplicación descarta campos adicionales.
 
 ### `AdminDisputeCase` (`types/admin-search.ts`)
 
@@ -700,9 +700,9 @@ Esta consulta usa el endpoint `/matchmake/` de Colyseus (sin autenticación espe
 
 ### 8.2 Mesas y supervisión en vivo
 
-La web consulta la lista y envía órdenes por `POST /api/internal/admin/rooms`. El destino combina `roomId:gameId` para que una orden antigua no afecte a la partida siguiente. Antes de cerrar una mano activa se confirma su cancelación según [E-010](../game/GAME_SCENARIOS.md). Si falta la confirmación, la sala permanece bloqueada para revisión.
+La web consulta la lista y envía órdenes por `POST /api/internal/admin/rooms`. El destino combina `roomId:gameId` y distingue cada reparto del lobby. La cabecera interna `x-room-ticket` identifica un permiso de un solo uso emitido para esa orden. La RPC `admin_finish_room_command` registra el resultado con el mismo identificador que la intención. Antes de cerrar una mano activa se confirma su cancelación según [E-010](../game/GAME_SCENARIOS.md). Si falta la confirmación, la sala permanece bloqueada para revisión.
 
-El acceso por WebSocket exige una reserva confirmada en Redis. La supervisión recibe un esquema vacío, sin actualizaciones de juego ni retransmisiones de jugadas. El mensaje `admin:overview` contiene únicamente presencia, estado general y pozos. Las órdenes de moderación de voz tienen confirmación independiente.
+El acceso por WebSocket exige una reserva confirmada en Redis. La supervisión recibe un esquema vacío, sin actualizaciones de juego ni retransmisiones de jugadas. El mensaje `admin:overview` contiene únicamente presencia y estado general. Las órdenes de moderación de voz tienen confirmación independiente.
 
 ## 9. Tabla de Trazabilidad Funcional
 

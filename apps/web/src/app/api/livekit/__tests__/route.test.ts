@@ -42,6 +42,7 @@ describe('POST /api/livekit', () => {
       ok: true,
       authorized: true,
       role: 'player',
+      identity: 'seat-12345678-1234-4234-8234-123456789abc',
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     mockCreateClient.mockResolvedValue({
       auth: {
@@ -84,7 +85,7 @@ describe('POST /api/livekit', () => {
     expect(response.status).toBe(200)
     expect(body).toEqual({ token: 'livekit-jwt', url: 'wss://voice.example.test' })
     expect(AccessToken).toHaveBeenCalledWith('api-key', 'api-secret', {
-      identity: 'user-auth-1',
+      identity: 'seat-12345678-1234-4234-8234-123456789abc',
       name: 'Ana Mesa',
       ttl: '5m',
     })
@@ -156,6 +157,17 @@ describe('POST /api/livekit', () => {
       body: JSON.stringify({ room: 'mesa-1' }),
     }) as any)
 
+    expect(response.status).toBe(503)
+    expect(AccessToken).not.toHaveBeenCalled()
+  })
+
+  it('rechaza la voz de un jugador sin identidad de asiento', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true, authorized: true, role: 'player',
+    }), { status: 200 }))
+    const response = await POST(new Request('https://mesa.test/api/livekit', {
+      method: 'POST', body: JSON.stringify({ room: 'mesa-1' }),
+    }) as any)
     expect(response.status).toBe(503)
     expect(AccessToken).not.toHaveBeenCalled()
   })

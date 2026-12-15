@@ -28,6 +28,7 @@ export function AuditFilters() {
   const [isExporting, setIsExporting] = useState(false)
 
   const currentAction = searchParams.get('action') ?? ''
+  const [draft, setDraft] = useState<string | null>(null)
   const currentContext = searchParams.get('context') ?? ''
   const currentDateFrom = searchParams.get('dateFrom') ?? ''
   const currentDateTo = searchParams.get('dateTo') ?? ''
@@ -49,6 +50,7 @@ export function AuditFilters() {
   }
 
   function clearFilters() {
+    setDraft(null)
     startTransition(() => {
       router.push('?')
     })
@@ -109,7 +111,9 @@ export function AuditFilters() {
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label htmlFor="audit-action" className={label}>Acción</label>
-          <Input id="audit-action" type="text" placeholder="ej: broadcast_sent" value={currentAction} onChange={(e) => applyFilters({ action: e.target.value })} className="font-mono" />
+          <Input id="audit-action" type="text" placeholder="ej: broadcast_sent" value={draft ?? currentAction}
+            onChange={(e) => { setDraft(e.target.value); applyFilters({ action: e.target.value }) }}
+            onBlur={() => setDraft(null)} className="font-mono" />
         </div>
         <div>
           <label htmlFor="audit-context" className={label}>Contexto</label>

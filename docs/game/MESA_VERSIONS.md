@@ -11,7 +11,7 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ## v4.4.0 · 2026-12-15 · propuesta local, sin publicar
 
-El control de sala valida la sala y la mano. E-010 cubre ahora el cierre sin infractor y la retirada de un jugador. La pausa conserva los temporizadores de juego. El espectador recibe un resumen independiente por `admin:overview`. Se requiere desplegar juntos el motor y el panel compatibles.
+El control distingue la sala, el reparto y el lobby. El motor valida el destino y el recibo de cada reintento. Una nueva admisión tiene su propia identidad de voz. E-010 cubre ahora el cierre sin infractor y la retirada de un jugador. La pausa conserva los temporizadores de juego. El espectador recibe un resumen independiente por `admin:overview`. Se requiere desplegar juntos el motor y el panel compatibles.
 
 ## v4.3.0 (candidato, listo para despliegue) — Endurecimiento completo de QA (41/41) y cierre H9
 

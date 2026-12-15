@@ -130,8 +130,6 @@ const roomOverview = z.object({
   status: z.enum(["waiting", "playing", "paused", "review"]),
   max_players: z.number().int().positive(),
   min_bet_cents: z.number().int().nonnegative(),
-  main_pot_cents: z.number().int().nonnegative(),
-  pique_pot_cents: z.number().int().nonnegative(),
   players: z.array(z.object({
     id: roomKey, display_name: z.string(), seat_number: z.number().int().positive(), status: z.string(),
   })),
@@ -139,30 +137,37 @@ const roomOverview = z.object({
 
 export type AdminGameView = z.infer<typeof roomOverview>;
 
-async function engineRequest(adminId: string, command: Record<string, string>) {
+async function engineRequest(command: Record<string, string>) {
+  const supabase = await createClient();
+  const adminId = await ensureAdminWithAal2(supabase);
   const origin = process.env.GAME_SERVER_URL;
   const secret = process.env.INTERNAL_API_SECRET;
   if (!origin || !secret) throw new Error("Motor de mesas no configurado.");
   const endpoint = new URL("/api/internal/admin/rooms", origin);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
+  const local = (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_SUPABASE_URL === "http://127.0.0.1:54321")
+    && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
   if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) {
     throw new Error("El motor de mesas requiere HTTPS fuera del entorno local.");
   }
   const { checkDistributedRateLimit } = await import("@/utils/redis");
   const budget = await checkDistributedRateLimit(`admin-rooms:${adminId}`, 60, 60);
   if (!budget.success) throw new Error("No se puede procesar la solicitud en este momento.");
+  const { data: ticket, error } = await supabase.rpc('admin_issue_room_command', { p_command: command });
+  if (error || !z.uuid().safeParse(ticket).success) throw new Error("No se pudo autorizar la operación de mesa.");
   const response = await fetch(endpoint, {
     method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(35_000),
-    headers: { "Content-Type": "application/json", "x-internal-secret": secret },
+    headers: { "Content-Type": "application/json", "x-internal-secret": secret, "x-room-ticket": ticket },
     body: JSON.stringify(command),
-  });
-  if (!response.ok) throw new Error("Operación no confirmada. Actualiza la sala y revisa las alertas.");
-  return z.object({ ok: z.literal(true), rooms: z.array(roomOverview).optional() }).parse(await response.json());
+  }).catch(() => null);
+  const receipt = response?.ok ? await response.json().catch(() => null) : null;
+  const result = z.object({ ok: z.literal(true), rooms: z.array(roomOverview).optional(),
+    voicePending: z.boolean().optional(), auditPending: z.boolean().optional() }).safeParse(receipt);
+  if (!result.success) throw new Error("Operación no confirmada. No repitas la orden sin revisar la sala y la auditoría.");
+  return result.data;
 }
 
 export async function getActiveGames(): Promise<AdminGameView[]> {
-  const adminId = await ensureAdminWithAal2(await createClient());
-  const { rooms } = await engineRequest(adminId, { action: "list" });
+  const { rooms } = await engineRequest({ action: "list" });
   if (!rooms) throw new Error("No se recibió la lista de salas.");
   return rooms;
 }
@@ -182,13 +187,17 @@ async function recordAppliedChange(...entry: Parameters<typeof logAdminAction>):
 }
 
 async function controlRoom(target: string, action: "pause" | "resume" | "close" | "kick", playerId?: string) {
-  const adminId = await ensureAdminWithAal2(await createClient());
   const [roomId, gameId] = z.tuple([roomKey, roomKey]).parse(target.split(":"));
   const command: Record<string, string> = { action, roomId, gameId };
   if (action === "kick") command.playerId = roomKey.parse(playerId);
-  await engineRequest(adminId, command);
-  return recordAppliedChange(adminId, action === "kick" ? "player_kicked" : "game_status_changed",
-    "room", roomId, command, { context: "tables" });
+  const result = await engineRequest(command);
+  revalidatePath('/admin/tables');
+  const notices = [];
+  if (result.voicePending) notices.push("No se confirmó la desconexión de voz.");
+  if (result.auditPending) notices.push("El resultado final está pendiente de auditoría.");
+  return notices.length
+    ? { success: true, warning: `Cambio aplicado. ${notices.join(" ")} No repitas la orden.` }
+    : { success: true };
 }
 
 export async function setGameStatus(target: string, status: "playing" | "paused" | "closed_by_admin") {
@@ -327,11 +336,13 @@ export async function updateTable(tableId: string, input: z.input<typeof tablePa
     }
   }
 
-  const { error } = await supabase
-    .from("tables")
-    .update(data)
-    .eq("id", tableId).select("id").single();
-
+  let update = supabase.from("tables").update(data).eq("id", tableId);
+  if (isUpdatingFinancials) {
+    // Ambos límites forman una sola condición, aunque el operador solo cambie uno.
+    update = update.match({ min_entry_cents: table.min_entry_cents, min_pique_cents: table.min_pique_cents });
+  }
+  const { error } = await update.select("id").single();
+  if (error?.code === "PGRST116") throw new Error("La mesa cambió. Recarga sus datos y vuelve a revisar los límites.");
   if (error) throw error;
 
   return recordAppliedChange(adminId, 'table_updated', 'table', tableId, { fields: Object.keys(data) }, { context: 'tables' });

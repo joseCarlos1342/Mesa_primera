@@ -119,15 +119,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
     }
 
-    let authorization: { ok?: unknown; authorized?: unknown; role?: unknown };
+    let authorization: { ok?: unknown; authorized?: unknown; role?: unknown; identity?: unknown };
     try {
-      authorization = await authorizationResponse.json() as { ok?: unknown; authorized?: unknown; role?: unknown };
+      authorization = await authorizationResponse.json() as { ok?: unknown; authorized?: unknown; role?: unknown; identity?: unknown };
     } catch {
       return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
     }
     const hasValidRole = authorization.role === 'player' || authorization.role === 'admin_spectator';
     if (authorization.ok !== true || authorization.authorized !== true || !hasValidRole) {
       return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
+    }
+
+    const identity = authorization.role === 'player' ? authorization.identity : user.id;
+    if (typeof identity !== 'string' || (authorization.role === 'player' && !/^seat-[a-f0-9-]{36}$/.test(identity))) {
+      return NextResponse.json({ error: 'Falta confirmar el asiento de voz.' }, { status: 503 });
     }
 
     let isMuted = false;
@@ -139,7 +144,7 @@ export async function POST(request: NextRequest) {
     }
 
     const at = new AccessToken(apiKey, apiSecret, {
-      identity: user.id,
+      identity,
       name: participantName,
       // TTL set to 2 hours
       ttl: '5m',

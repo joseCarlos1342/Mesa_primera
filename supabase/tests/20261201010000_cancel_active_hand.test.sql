@@ -50,7 +50,11 @@ DO $$ DECLARE i record; r jsonb; again jsonb; bal jsonb; BEGIN
      IS DISTINCT FROM bal THEN RAISE EXCEPTION 'Saldos del recibo: %', r->'balances'; END IF;
 
   -- Reintento: mismo recibo, sin nuevos movimientos.
-  again := public.cancel_active_hand(i.g, gen_random_uuid(), i.b, 'Reintento');
+  IF public.cancel_active_hand(i.g, i.op, NULL, 'Expulsión administrativa')->>'reason' IS DISTINCT FROM 'operation_conflict'
+     OR public.cancel_active_hand(i.g, i.op, i.b, 'Otra causa')->>'reason' IS DISTINCT FROM 'operation_conflict'
+     OR public.cancel_active_hand(i.g, gen_random_uuid(), i.b, 'Expulsión administrativa')->>'reason' IS DISTINCT FROM 'operation_conflict'
+     THEN RAISE EXCEPTION 'Se mezclaron órdenes de cancelación'; END IF;
+  again := public.cancel_active_hand(i.g, i.op, i.b, 'Expulsión administrativa');
   IF again->>'status' <> 'cancelled' OR again->'refunds' IS DISTINCT FROM r->'refunds'
      OR (again->>'operation_id')::uuid <> i.op OR again->>'idempotent' <> 'true'
      OR (SELECT count(*) FROM public.ledger WHERE game_id = i.g AND reference_id LIKE 'hand-cancel:%') <> 2 THEN

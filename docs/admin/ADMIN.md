@@ -252,7 +252,7 @@ Visión operativa de todas las mesas y salas activas, con herramientas para gest
 
 #### Sobre mesas en vivo
 
-- Consultar las salas del motor con su estado general, asistentes y pozos.
+- Consultar las salas del motor con su estado general y sus asistentes.
 - **Pausar / reanudar** una sala activa (sin eliminarla ni afectar el estado de las apuestas).
 - Retirar a un jugador o cerrar una sala según [E-010](../game/GAME_SCENARIOS.md). El motor debe confirmar la cancelación antes de cerrar una mano activa.
 - Archivar esperas vacías de más de dos horas sin inicio, jugadores, asientos contables ni datos de recuperación.
@@ -285,7 +285,7 @@ El historial lista solo incidentes `cancelled_crash`, `manual_review` o `closed`
 #### Limitaciones explícitas de la vista
 
 > [!IMPORTANT]
-> El control de mesas muestra **metadata de juego** (estado, jugadores conectados, montos del pote) pero **no el contenido activo de las manos**. El admin puede ver cuántos jugadores hay y cuánto hay en juego, pero no sus cartas ni las acciones que se están ejecutando.
+> El panel muestra el estado general de la mesa y quién está conectado. Las cartas, las acciones y los importes de los pozos se mantienen ocultos durante la partida.
 
 ### Denominaciones de fichas
 

@@ -55,6 +55,20 @@ describe('AdminAuditPage', () => {
     expect(revalidate).toBe(0)
   })
 
+  it('permite enlazar una expulsión parcial con su orden incluso en la tarjeta móvil', async () => {
+    mockGetAuditLog.mockResolvedValue([{
+      id: 'receipt', created_at: '2026-12-15T12:00:00Z', admin_id: 'actor', actor_kind: 'admin',
+      actor_label: null, action: 'player_kicked', target_type: 'room', target_id: 'mesa',
+      details: { action: 'kick', gameId: 'mano', roomId: 'mesa', playerId: 'jugador', commandId: 'orden-1', outcome: 'voice_pending' },
+      context: 'tables', before_state: null, after_state: null, ip_address: null,
+    }])
+    render(await AdminAuditPage({}))
+    expect(screen.getAllByText('Jugador retirado').length).toBeGreaterThan(0)
+    const card = screen.getByTestId('audit-card-receipt')
+    expect(card).toHaveTextContent('orden-1')
+    expect(card).toHaveTextContent('Voz sin confirmar')
+  })
+
   it('lista auditoria con acciones conocidas, sistema, objetivo y detalles truncados', async () => {
     mockGetAuditLog.mockResolvedValue([
       {

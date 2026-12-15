@@ -37,13 +37,13 @@ export async function loginAdmin(page: Page) {
 // Un archivo de otra ejecución puede pertenecer a un dispositivo ya invalidado.
 let sessionSaved = false
 
-export async function ensureAdminState(browser: Browser, { fresh = false } = {}) {
+export async function ensureAdminState(browser: Browser, baseURL: string | undefined, { fresh = false } = {}) {
+  if (!baseURL) throw new Error('Configura la URL de Playwright para la sesión administrativa')
   if (!fresh && sessionSaved && existsSync(ADMIN_STATE_PATH)) return ADMIN_STATE_PATH
   mkdirSync(path.dirname(ADMIN_STATE_PATH), { recursive: true })
-  const context = await browser.newContext()
-  const page = await context.newPage()
+  const context = await browser.newContext({ baseURL })
   try {
-    await loginAdmin(page)
+    await loginAdmin(await context.newPage())
     await context.storageState({ path: ADMIN_STATE_PATH })
     sessionSaved = true
   } finally {

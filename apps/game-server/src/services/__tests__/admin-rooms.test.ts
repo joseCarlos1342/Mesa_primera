@@ -6,10 +6,13 @@ import { adminRooms } from '../admin-rooms'
 const { query, call } = vi.hoisted(() => ({ query: vi.fn(), call: vi.fn() }))
 vi.mock('colyseus', () => ({ matchMaker: { query, remoteRoomCall: call } }))
 
+const { claim, finish } = vi.hoisted(() => ({ claim: vi.fn(), finish: vi.fn() }))
+vi.mock('../SupabaseService', () => ({ SupabaseService: { claimRoomCommand: claim, finishRoomCommand: finish } }))
+const ticket = randomUUID()
 const secret = randomUUID()
 async function request(body: object, header: string = secret) {
   const res = { set: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() }
-  await adminRooms({ headers: { 'x-internal-secret': header }, body } as Request, res as unknown as Response, vi.fn())
+  await adminRooms({ headers: { 'x-internal-secret': header, 'x-room-ticket': ticket }, body } as Request, res as unknown as Response, vi.fn())
   expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store')
   return res
 }
@@ -17,6 +20,8 @@ async function request(body: object, header: string = secret) {
 describe('control interno de salas', () => {
   beforeEach(() => {
     vi.stubEnv('INTERNAL_API_SECRET', secret)
+    claim.mockResolvedValue(true)
+    finish.mockResolvedValue(true)
     query.mockResolvedValue([{ roomId: 'visible' }, { roomId: 'rescate', private: true }])
   })
   afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks() })
@@ -24,6 +29,32 @@ describe('control interno de salas', () => {
   it('exige autenticación interna antes de consultar el motor', async () => {
     expect((await request({ action: 'list' }, '')).status).toHaveBeenCalledWith(403)
     expect(query).not.toHaveBeenCalled()
+  })
+
+  it('no basta el secreto interno sin una autorización específica del administrador', async () => {
+    claim.mockResolvedValueOnce(false)
+    expect((await request({ action: 'list' })).status).toHaveBeenCalledWith(403)
+    expect(claim).toHaveBeenCalledWith(ticket, { action: 'list' })
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('conserva el resultado aplicado aunque falle el registro final o la voz', async () => {
+    const command = { action: 'kick', roomId: 'visible', gameId: 'g1', playerId: 'p1' }
+    call.mockResolvedValueOnce('voice_pending').mockRejectedValueOnce(new Error())
+    finish.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
+    expect((await request(command)).json).toHaveBeenCalledWith({ ok: true, voicePending: true, auditPending: true })
+    expect(finish).toHaveBeenCalledWith(ticket, 'voice_pending')
+    expect((await request(command)).status).toHaveBeenCalledWith(503)
+    expect(finish).toHaveBeenLastCalledWith(ticket, 'unconfirmed')
+  })
+
+  it('reintenta el acuse sin repetir la orden de cierre', async () => {
+    call.mockResolvedValueOnce(true)
+    finish.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const result = await request({ action: 'close', roomId: 'visible', gameId: 'g1' })
+    expect(result.json).toHaveBeenCalledWith({ ok: true, voicePending: false, auditPending: false })
+    expect(finish.mock.calls).toEqual([[ticket, 'applied'], [ticket, 'applied']])
+    expect(call).toHaveBeenCalledTimes(1)
   })
 
   it('solo lista los resúmenes públicos confirmados', async () => {

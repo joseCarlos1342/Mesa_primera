@@ -32,13 +32,39 @@ describe('CreateTableModal', () => {
     expect(field).toHaveFocus()
   })
 
+  it('solo envía las modificaciones de la mesa y conserva el diálogo mientras guarda', async () => {
+    const pending = Promise.withResolvers<{ success: true }>()
+    ;(updateTable as jest.Mock).mockReturnValueOnce(pending.promise)
+    const table = { id: 't2', name: 'VIP', table_category: 'custom' as const, max_players: 5,
+      min_entry_cents: 5_000_000, min_pique_cents: 500_000, disabled_chips: [100_000] }
+    const view = render(<CreateTableModal table={table} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar VIP' }))
+    fireEvent.change(screen.getByDisplayValue('VIP'), { target: { value: 'Premium' } })
+    view.rerender(<CreateTableModal table={{ ...table, min_entry_cents: 10_000_000, max_players: 6 }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+    expect(updateTable).toHaveBeenCalledWith('t2', { name: 'Premium' })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' }).at(-1)!)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Premium')).toBeDisabled()
+    pending.resolve({ success: true })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('guarda el cambio de pique sin volver a escribir el saldo mínimo', async () => {
+    render(<CreateTableModal table={{ id: 't3', name: 'VIP', table_category: 'custom', max_players: 5 }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar VIP' }))
+    fireEvent.change(screen.getByRole('spinbutton', { name: /otro pique mínimo/i }), { target: { value: '10000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+    await waitFor(() => expect(updateTable).toHaveBeenCalledWith('t3', { min_pique_cents: 1_000_000 }))
+  })
+
   it('edita una mesa común sin modificar su economía', async () => {
     render(<CreateTableModal table={{ id: 't1', name: 'Actual', table_category: 'common', max_players: 5 }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Editar Actual' }))
     const name = screen.getByDisplayValue('Actual')
     fireEvent.change(name, { target: { value: 'Nueva' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
-    await waitFor(() => expect(updateTable).toHaveBeenCalledWith('t1', { name: 'Nueva', max_players: 5 }))
+    await waitFor(() => expect(updateTable).toHaveBeenCalledWith('t1', { name: 'Nueva' }))
     expect(mockCreateTable).not.toHaveBeenCalled()
   })
 

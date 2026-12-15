@@ -89,9 +89,10 @@ export function UserBanControl({ userId, isBanned, userName, layout = 'default' 
         expiresAt,
       }
 
-      await createSanction(input);
-      const refreshedSanctions = await getActiveSanctions(userId)
-      setSanctions(refreshedSanctions)
+      const { sanction } = await createSanction(input);
+      const refreshed = await getActiveSanctions(userId).catch(() => null)
+      if (refreshed) setSanctions(refreshed)
+      else if (sanction) setSanctions(previous => [sanction, ...previous.filter(item => item.id !== sanction.id)])
       setPanelMode('active')
       setResult({ type: 'success', message: 'Sanción aplicada exitosamente' })
       router.refresh();

@@ -1,4 +1,5 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import { ensureAdminState } from './helpers/admin-session';
 import { requireE2EAdminCredentials } from './credentials';
 
 /**
@@ -16,24 +17,6 @@ import { requireE2EAdminCredentials } from './credentials';
  */
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3000';
-
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                           */
-/* ------------------------------------------------------------------ */
-
-async function loginAsAdmin(page: Page) {
-  const { email, password } = requireE2EAdminCredentials();
-  await page.goto(`${BASE}/login/admin`);
-  await page.fill('input[name="email"]', email);
-  await page.fill('input[name="password"]', password);
-  await page.click('button[type="submit"]');
-  // Admin login should redirect to MFA page or admin dashboard
-  await page.waitForURL(/\/admin(?:\/|$)/, { timeout: 15_000 });
-}
-
-/* ------------------------------------------------------------------ */
-/*  1. Password Recovery Request Flow                                 */
-/* ------------------------------------------------------------------ */
 
 test.describe('Admin Password Recovery', () => {
   test.beforeAll(() => {
@@ -91,17 +74,10 @@ test.describe('Admin Password Reset Page', () => {
     await expect(page.locator('button[type="submit"]')).toBeVisible();
   });
 
-  test('password reset shows validation errors for mismatched passwords', async ({ page }) => {
-    await page.goto(`${BASE}/login/admin/password`);
-
-    await page.fill('input[name="password"]', 'NewStrongP4ss!');
-    await page.fill('input[name="passwordConfirm"]', 'DifferentPassword!');
-    await page.click('button[type="submit"]');
-
-    // Should show some error (either field-level or server-level)
-    await page.waitForTimeout(2_000);
-    const hasError = await page.locator('[class*="red"]').isVisible().catch(() => false);
-    expect(hasError).toBe(true);
+  test('bloquea el cambio sin una sesión de recuperación', async ({ page }) => {
+    await page.goto('/login/admin/password');
+    await expect(page.getByRole('alert').filter({ hasText: 'expiró' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Actualizar contraseña' })).toBeDisabled();
   });
 
   test('password reset page no longer renders a back link to admin login', async ({ page }) => {
@@ -126,7 +102,7 @@ test.describe('Admin MFA Page', () => {
     await expect(totpInput).toBeVisible();
 
     // Recovery code section
-    await expect(page.locator('text=Recuperación')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '¿Perdiste tu app autenticadora?' })).toBeVisible();
     const recoveryInput = page.locator('input[placeholder="ABCD-EFGH-IJKL"]');
     await expect(recoveryInput).toBeVisible();
   });
@@ -157,7 +133,7 @@ test.describe('Admin MFA Page', () => {
     await expect(recoveryInput).toHaveValue('ABCD-EFGH-JKLM');
   });
 
-  test('TOTP form shows error for invalid code', async ({ page }) => {
+  test('TOTP rechaza el código sin una sesión iniciada', async ({ page }) => {
     await page.goto(`${BASE}/login/admin/mfa`);
 
     const totpInput = page.locator('input[maxlength="6"]').first();
@@ -167,23 +143,19 @@ test.describe('Admin MFA Page', () => {
     await verifyButton.click();
 
     // Should show an error (no valid session or wrong code)
-    await page.waitForTimeout(3_000);
-    const hasError = await page.locator('[class*="red"]').isVisible().catch(() => false);
-    expect(hasError).toBe(true);
+    await expect(page.getByRole('alert').filter({ hasText: 'Sesión inválida' })).toBeVisible();
   });
 
-  test('recovery code form shows error for invalid code', async ({ page }) => {
+  test('recovery code rechaza el código sin una sesión iniciada', async ({ page }) => {
     await page.goto(`${BASE}/login/admin/mfa`);
 
     const recoveryInput = page.locator('input[placeholder="ABCD-EFGH-IJKL"]');
     await recoveryInput.fill('XXXX-YYYY-ZZZZ');
 
-    const redeemButton = page.locator('button:has-text("Usar recovery code")');
+    const redeemButton = page.getByRole('button', { name: 'Usar código de recuperación' });
     await redeemButton.click();
 
-    await page.waitForTimeout(3_000);
-    const hasError = await page.locator('[class*="red"]').isVisible().catch(() => false);
-    expect(hasError).toBe(true);
+    await expect(page.getByRole('alert').filter({ hasText: 'Sesión inválida' })).toBeVisible();
   });
 });
 
@@ -200,38 +172,28 @@ test.describe('Admin Security Panel', () => {
     expect(page.url()).toMatch(/\/login/);
   });
 
-  test('admin dashboard has security section link', async ({ page }) => {
-    // Just verify the admin page structure includes the security link
-    const response = await page.goto(`${BASE}/admin`);
-
-    // If redirected to login, that's expected for unauthenticated
-    if (page.url().includes('/login')) {
-      // Try to login first
-      await loginAsAdmin(page);
-    }
-
-    // After login (may be on MFA page), check what we can reach
-    if (page.url().includes('/admin') && !page.url().includes('/login')) {
-      const securityLink = page.locator('a[href="/admin/security"]');
-      const linkVisible = await securityLink.isVisible().catch(() => false);
-      expect(linkVisible).toBe(true);
-    }
-  });
 });
 
-/* ------------------------------------------------------------------ */
-/*  5. Security Panel Sections (smoke test with mocked auth)          */
-/* ------------------------------------------------------------------ */
+test.describe('Seguridad con segundo factor verificado', () => {
+  test.use({
+    storageState: async ({ browser, baseURL }, use) => use(await ensureAdminState(browser, baseURL)),
+  });
 
-test.describe('Admin Security Panel Structure', () => {
-  test.beforeAll(() => {
-    requireE2EAdminCredentials();
+  test('el panel enlaza la sección de seguridad', async ({ page }) => {
+    await page.goto('/admin');
+    await expect(page.locator('a[href="/admin/security"]:visible').first()).toBeVisible();
+  });
+
+  test('rechaza contraseñas distintas y muestra la entrada de segundo factor', async ({ page }) => {
+    await page.goto('/login/admin/password');
+    await expect(page.getByLabel('Código de la app autenticadora')).toBeVisible();
+    await page.fill('input[name="password"]', 'NuevaClave123');
+    await page.fill('input[name="passwordConfirm"]', 'OtraClave456');
+    await page.getByRole('button', { name: 'Actualizar contraseña' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Las contraseñas no coinciden' })).toBeVisible();
   });
 
   test('panel renders all 5 security sections', async ({ page }) => {
-    // This test requires a fully authenticated admin session with AAL2
-    // It will be skipped in CI until proper test fixtures are available
-
     await page.goto(`${BASE}/admin/security`);
 
     // Email change section
@@ -269,7 +231,7 @@ test.describe('Admin Security Panel Structure', () => {
   test('session management shows both revoke options', async ({ page }) => {
     await page.goto(`${BASE}/admin/security`);
 
-    await expect(page.locator('text=Otras sesiones')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Otras sesiones' })).toBeVisible();
     await expect(page.locator('text=Cierre total')).toBeVisible();
     await expect(page.locator('button:has-text("Revocar otras")')).toBeVisible();
     await expect(page.locator('button:has-text("Cerrar todo")')).toBeVisible();
@@ -314,7 +276,7 @@ test.describe('Middleware Route Access', () => {
 test.describe('Admin Security Navigation', () => {
   test('admin login navigates to recovery screen without a back link', async ({ page }) => {
     await page.goto(`${BASE}/login/admin`);
-    await expect(page.locator('text=Admin')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Admin', exact: true })).toBeVisible();
 
     await page.click('a[href="/login/admin/recovery"]');
     await page.waitForURL(/\/login\/admin\/recovery/);

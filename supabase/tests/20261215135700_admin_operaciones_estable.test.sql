@@ -28,6 +28,16 @@ INSERT INTO public.deposit_requests(id,user_id,amount_cents,status)
  VALUES ('70000000-0000-4000-8100-000000000011','70000000-0000-4000-8100-000000000002',5000000,'pending');
 INSERT INTO public.withdrawal_requests(id,user_id,amount_cents,status)
  VALUES ('70000000-0000-4000-8100-000000000012','70000000-0000-4000-8100-000000000002',1000000,'pending');
+INSERT INTO public.deposit_requests(id,user_id,amount_cents,status)
+ VALUES ('70000000-0000-4000-8100-000000000014','70000000-0000-4000-8100-000000000002',1000000,'pending');
+CREATE FUNCTION pg_temp.fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.target_id='70000000-0000-4000-8100-000000000014' AND NEW.action='transaction_approved' THEN
+   RAISE EXCEPTION 'Auditoría interrumpida' USING ERRCODE='P7001';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER fail_audit BEFORE INSERT ON public.admin_audit_log FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_audit();
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE a uuid:='70000000-0000-4000-8100-000000000001'; p uuid:='70000000-0000-4000-8100-000000000002';
@@ -73,12 +83,22 @@ BEGIN
  IF (SELECT is_banned FROM public.profiles WHERE id=p) IS DISTINCT FROM false THEN RAISE EXCEPTION 'Sin desbloqueo'; END IF;
  IF has_table_privilege('authenticated','public.game_replays','SELECT') THEN RAISE EXCEPTION 'Lectura directa de repeticiones'; END IF;
  PERFORM public.get_admin_replays_summary();
+ BEGIN
+   PERFORM public.process_admin_transaction('70000000-0000-4000-8100-000000000014','completed');
+   RAISE EXCEPTION 'No se revirtió el pago al interrumpir la auditoría';
+ EXCEPTION WHEN SQLSTATE 'P7001' THEN NULL; END;
+ IF public.process_admin_transaction('70000000-0000-4000-8100-000000000014','failed')->>'success' IS DISTINCT FROM 'true'
+ THEN RAISE EXCEPTION 'Rechazo sin confirmar'; END IF;
  IF public.process_admin_transaction('70000000-0000-4000-8100-000000000011','completed')->>'success' IS DISTINCT FROM 'true'
  THEN RAISE EXCEPTION 'Depósito no confirmado'; END IF;
  IF public.process_admin_transaction('70000000-0000-4000-8100-000000000011','completed')->>'error' IS NULL
  THEN RAISE EXCEPTION 'Doble aprobación de depósito'; END IF;
  IF public.process_admin_transaction('70000000-0000-4000-8100-000000000012','completed')->>'success' IS DISTINCT FROM 'true'
  THEN RAISE EXCEPTION 'Retiro no confirmado'; END IF;
+ IF (SELECT count(*) FROM public.admin_audit_log WHERE action='transaction_approved' AND admin_id=a)<>2
+   OR (SELECT count(*) FROM public.admin_audit_log WHERE action='transaction_rejected' AND admin_id=a)<>1
+   OR has_function_privilege('authenticated','public.process_admin_transaction_core(uuid,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'El pago no se auditó exactamente una vez'; END IF;
  IF (SELECT balance_cents FROM public.wallets WHERE user_id=p) IS DISTINCT FROM 4000000
  THEN RAISE EXCEPTION 'Saldo inesperado'; END IF;
  PERFORM public.admin_adjust_user_balance(p,100000,'Prueba','70000000-0000-4000-8100-000000000013');

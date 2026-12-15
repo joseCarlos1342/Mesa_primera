@@ -1,3 +1,4 @@
+import { resolveVoiceAuthorization } from '../voice-authorization';
 import { describe, expect, it, vi } from 'vitest';
 import { Room, type Client } from 'colyseus';
 import type { MesaRoom } from '../MesaRoom';
@@ -364,6 +365,8 @@ describe('ConnectionManager reconexión', () => {
   });
   it.each(['kick', 'sanción'])('cancela la reserva real al retirar por %s, sin restaurar ni enviar cartas', async (kind) => {
     const { data, room, oldClient, pending, player } = setup();
+    const voice = resolveVoiceAuthorization([player], [], 'user-1');
+    if (!voice.authorized || voice.role !== 'player') throw new Error('Asiento de voz no autorizado');
     // La retirada directa solo es segura en lobby; durante mano se rechaza.
     data.state.phase = 'LOBBY';
     const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
@@ -384,7 +387,7 @@ describe('ConnectionManager reconexión', () => {
     expect(data.state.players.has('p1')).toBe(false);
     expect(player.connected).toBe(false);
     expect(oldClient.send).not.toHaveBeenCalled();
-    expect(LiveKitModerationService.removeParticipant).toHaveBeenCalledWith('room-1', 'user-1');
+    expect(LiveKitModerationService.removeParticipant).toHaveBeenCalledWith('room-1', voice.identity);
   });
 
   it.each(['kick', 'sanción'])('invalida el token reservado de Colyseus al retirar por %s', async (kind) => {

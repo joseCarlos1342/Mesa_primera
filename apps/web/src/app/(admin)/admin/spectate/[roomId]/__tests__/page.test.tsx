@@ -113,7 +113,7 @@ describe('SpectatePage', () => {
 
     expect(await screen.findByRole('heading', { name: /modo espectador/i })).toBeInTheDocument()
     expect(screen.getByText('EN JUEGO')).toBeInTheDocument()
-    expect(screen.getByText('$1250')).toBeInTheDocument()
+    expect(screen.queryByText('$1250')).not.toBeInTheDocument()
     expect(screen.queryByText('Ana subió la apuesta')).not.toBeInTheDocument()
     expect(screen.getByText(/Admin Blindness activo/)).toBeInTheDocument()
     expect(screen.getByText('Ana')).toBeInTheDocument()
@@ -179,7 +179,7 @@ describe('SpectatePage', () => {
     })
 
     expect(screen.getByText('LOBBY')).toBeInTheDocument()
-    expect(screen.getByText('$1000')).toBeInTheDocument()
+    expect(screen.queryByText('$1000')).not.toBeInTheDocument()
     expect(screen.queryByText('Ana subió la apuesta')).not.toBeInTheDocument()
     expect(screen.queryByText('MANO')).not.toBeInTheDocument()
   })
@@ -204,6 +204,8 @@ describe('SpectatePage', () => {
     render(<SpectatePage />)
     await waitFor(() => expect(stateHandler).toBeDefined())
     emitState()
+    act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'voice_not_confirmed' }) })
+    expect(screen.getByText(/no se confirmó la desconexión de voz/i)).toBeInTheDocument()
     act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'close_not_confirmed' }) })
     expect(screen.getByText(/No se confirmó el cierre/)).toBeInTheDocument()
   })

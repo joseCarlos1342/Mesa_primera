@@ -108,7 +108,7 @@ export default function AdminPasswordResetPage() {
     <AdminAuthShell
       icon={ShieldCheck}
       title="Definir nueva clave"
-      description="Este paso requiere que hayas llegado desde el enlace enviado por correo. La sesión temporal quedará asociada al cambio de contraseña."
+      description="Si llegaste desde el enlace del correo, ingresa también el código de seis dígitos de tu app autenticadora."
     >
       {recoverySessionError ? <AdminAlert>{recoverySessionError}</AdminAlert> : null}
       {state?.error ? <AdminAlert>{state.error}</AdminAlert> : null}
@@ -133,6 +133,18 @@ export default function AdminPasswordResetPage() {
           required
           placeholder="••••••••"
           error={state?.fieldErrors?.passwordConfirm}
+        />
+
+        <AdminField
+          label="Código de la app autenticadora"
+          name="code"
+          type="text"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={6}
+          pattern="[0-9]{6}"
+          placeholder="000000"
+          error={state?.fieldErrors?.code}
         />
 
         <AdminButton type="submit" disabled={recoverySessionStatus !== 'ready'} pending={isPending}>

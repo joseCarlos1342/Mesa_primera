@@ -97,31 +97,11 @@ describe('Admin Wallet Server Actions', () => {
       });
     });
 
-    it('logs admin action on successful transaction approval', async () => {
-      mockSupabase.rpc.mockResolvedValue({ data: { success: true }, error: null });
-      await processTransaction('req-1', 'completed');
-
-      expect(logAdminAction).toHaveBeenCalledWith(
-        'admin-1',
-        'transaction_approved',
-        'transaction_request',
-        'req-1',
-        expect.objectContaining({ status: 'completed' }),
-      );
-    });
-
-    it('logs rejection action when status is failed', async () => {
-      mockSupabase.rpc.mockResolvedValue({ data: { success: true }, error: null });
-      await processTransaction('req-1', 'failed');
-
-      expect(logAdminAction).toHaveBeenCalledWith(
-        'admin-1',
-        'transaction_rejected',
-        'transaction_request',
-        'req-1',
-        expect.objectContaining({ status: 'failed' }),
-      );
-    });
+    it.each(['completed', 'failed'] as const)('deja la auditoría en la transacción de la base (%s)', async status => {
+      mockSupabase.rpc.mockResolvedValue({ data: { success: true }, error: null })
+      await expect(processTransaction('req-1', status)).resolves.toEqual({ success: true })
+      expect(logAdminAction).not.toHaveBeenCalled()
+    })
 
     it('revalidates admin and wallet paths on success', async () => {
       mockSupabase.rpc.mockResolvedValue({ data: { success: true }, error: null });

@@ -3,14 +3,12 @@
 import { ensureAdminWithAal2 } from './admin-guard'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { logAdminAction } from './admin-audit'
 
 export async function processTransaction(requestId: string, status: 'completed' | 'failed') {
   const supabase = await createClient()
 
-  let adminId: string
   try {
-    adminId = await ensureAdminWithAal2(supabase)
+    await ensureAdminWithAal2(supabase)
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'Acceso denegado' }
   }
@@ -30,13 +28,7 @@ export async function processTransaction(requestId: string, status: 'completed' 
 
   if (data?.success !== true) return { error: 'La base no confirmó la operación' }
 
-  // Registrar en audit log
-  const actionType = status === 'completed' ? 'transaction_approved' : 'transaction_rejected'
-  await logAdminAction(adminId, actionType, 'transaction_request', requestId, {
-    status,
-    result: data,
-  })
-
+  // El recibo de PostgreSQL ya incluye la auditoría de la decisión.
   revalidatePath('/admin/deposits');
   revalidatePath('/admin/withdrawals');
   revalidatePath('/wallet');

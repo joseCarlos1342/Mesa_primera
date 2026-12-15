@@ -65,7 +65,11 @@ La migración `20261215135700_admin_operaciones_estable.sql` restringe la lectur
 
 El middleware exige el segundo factor del administrador en `/api/admin/recovery/export` y `/api/livekit`. La confirmación de correo llega a su manejador incluso con una sesión iniciada. Las rutas del panel y del acceso administrativo omiten los componentes de métricas de navegación.
 
-Las consultas administrativas del motor usan el canal interno del servidor. El navegador no recibe la credencial de ese canal. Una sala en recuperación queda excluida de la supervisión. El motor valida la mano vigente antes de ejecutar cada orden del panel de mesas.
+Las consultas administrativas del motor usan el canal interno del servidor. La web solicita a PostgreSQL un permiso por orden mediante `admin_issue_room_command`. La función exige rol administrativo y AAL2. El motor necesita tanto la credencial interna como ese permiso de 30 segundos. Solo el motor puede consumirlo mediante `admin_claim_room_command`, que comprueba el rol vigente, coteja todos los campos y registra la intención en la misma transacción. La consulta de salas consume su permiso sin registrar el contenido de la sala. El navegador no recibe la credencial de ese canal. Una sala en recuperación queda excluida de la supervisión. El motor valida la mano vigente antes de ejecutar cada orden del panel de mesas.
+
+Cada cambio de mesa se vincula al operador mediante `commandId`. La auditoría registra la apertura y el resultado por separado. Una orden iniciada sin confirmación requiere consultar la sala y los registros antes de repetirla. Si LiveKit no confirmó la desconexión, el panel informa de la retirada del asiento y del estado pendiente de voz. La identidad de voz es aleatoria por asiento y se conserva durante la reconexión. La autorización de una entrada posterior genera una identidad distinta.
+
+La resolución de una alerta y su auditoría se confirman en una transacción. Si otro operador ya la resolvió, se devuelve la fecha registrada y se conserva al autor original.
 
 ### Proveedor y método
 
@@ -116,6 +120,7 @@ El middleware intercepta **toda petición a `/admin/*`**, incluido el path `/`. 
 
 - La recuperación de contraseña admin ya no depende de acceso manual a Supabase: el flujo público en `/login/admin/recovery` envía un enlace firmado al correo administrativo actual.
 - El enlace solo se materializa si `/api/auth/confirm` valida el `token_hash` emitido por Supabase Auth y redirige a `/login/admin/password`.
+- Si el enlace abre una sesión de primer factor, el formulario de nueva contraseña pide el código de la app autenticadora. El servidor valida el factor ya inscrito y vuelve a exigir AAL2 antes de actualizar la contraseña.
 - El cambio de correo desde `/admin/security` exige un código TOTP vigente antes de solicitar el cambio a Supabase Auth.
 - El reseteo del factor TOTP desde `/admin/security` también exige un código TOTP vigente; no existe un bypass silencioso del segundo factor.
 - `/admin/security` puede regenerar un lote de recovery codes de un solo uso; el lote anterior se invalida en la misma operación.
@@ -266,7 +271,7 @@ aplica la misma separación mediante el primer segmento de `storage.objects.name
 
 #### Nivel 2 — Servidor de Juego (Colyseus)
 
-La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general, los dos pozos y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
+La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
 
 La sala privada de descarte recuperado no admite supervisión ni cuentas admin.
 `game_recovery_discard_actions` y `game_recovery_hand_steps` (descartes restantes
@@ -282,7 +287,7 @@ Los componentes de `TableControls` y la vista de supervisión no renderizan ning
 
 | Estado de la partida | Admin puede ver |
 |---|---|
-| En curso (`in_progress` o `waiting`) | Metadata: estado, jugadores, pote. No: cartas, acciones |
+| En curso (`in_progress` o `waiting`) | Solo estado general y asistentes. Se excluyen cartas, acciones y pozos |
 | Finalizada (`finished`) | Replay completo disponible en `/admin/replays` |
 
 En el historial de jugadores, `get_player_replay_detail` entrega las manos finales

@@ -97,7 +97,7 @@ test.describe.configure({ mode: 'serial' })
 test.setTimeout(20 * 60_000)
 
 test('recorrido visual del admin', async ({ browser, baseURL }) => {
-  const statePath = await ensureAdminState(browser, { fresh: true })
+  const statePath = await ensureAdminState(browser, baseURL, { fresh: true })
   const host = new URL(baseURL ?? 'http://127.0.0.1:3000').hostname
   const problems: string[] = []
 
@@ -147,7 +147,8 @@ test('recorrido visual del admin', async ({ browser, baseURL }) => {
           problems.push(`[${theme}/${viewport.name}] ${route} HTTP ${response?.status()}`)
         }
 
-        if (response?.status() === 200 && await page.getByText(/no pudimos mostrar|algo salió mal|error al cargar/i).count()) {
+        if (response?.status() === 200 && await page.locator('[role="alert"], h1, h2')
+          .filter({ hasText: /no pudimos mostrar|no se pudo cargar esta sección|algo salió mal|error al cargar/i }).count()) {
           problems.push(`[${theme}/${viewport.name}] ${route} mostró una pantalla de error`)
         }
         const overflow = await page.evaluate(() => ({

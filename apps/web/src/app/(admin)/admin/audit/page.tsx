@@ -12,6 +12,12 @@ export const revalidate = 0;
 const ACTION_CONFIG: Record<string, { label: string; tone: Tone; icon: any }> = {
   deposit_approved:      { label: 'Depósito Aprobado',     tone: 'success', icon: CreditCard },
   deposit_rejected:      { label: 'Depósito Rechazado',    tone: 'danger', icon: CreditCard },
+  room_command_started: { label: 'Orden de mesa iniciada', tone: 'neutral', icon: UserCog },
+  room_command_unconfirmed: { label: 'Orden sin confirmar', tone: 'warning', icon: UserCog },
+  room_command_rejected: { label: 'Orden rechazada', tone: 'danger', icon: UserCog },
+  game_status_changed: { label: 'Estado de sala actualizado', tone: 'accent', icon: UserCog },
+  player_kicked: { label: 'Jugador retirado', tone: 'warning', icon: UserCog },
+  alert_resolved: { label: 'Alerta resuelta', tone: 'success', icon: UserCog },
   transaction_approved:  { label: 'Transacción Aprobada',  tone: 'success', icon: CreditCard },
   transaction_rejected:  { label: 'Transacción Rechazada', tone: 'danger', icon: CreditCard },
   withdrawal_approved:   { label: 'Retiro Aprobado',       tone: 'warning', icon: CreditCard },
@@ -108,16 +114,18 @@ export default async function AdminAuditPage({ searchParams }: { searchParams?: 
   const details = (entry: (typeof entries)[number]) => {
     const values = entry.details || {};
     const keys = Object.keys(values);
+    const roomCommand = entry.target_type === 'room' && typeof values.commandId === 'string';
+    const limit = roomCommand ? 6 : 4;
     if (keys.length === 0) return <span className="text-[12px] text-adm-fg-subtle">Sin detalles</span>;
     return (
       <dl className="space-y-0.5 text-[12px]">
-        {Object.entries(values).slice(0, 4).map(([key, val]) => (
+        {Object.entries(values).slice(0, limit).map(([key, val]) => (
           <div key={key} className="flex gap-2">
             <dt className="shrink-0 text-adm-fg-muted">{key.replace(/_/g, ' ')}:</dt>
-            <dd className="break-all font-mono text-adm-fg">{typeof val === 'object' ? JSON.stringify(val) : String(val)}</dd>
+            <dd className="break-all font-mono text-adm-fg">{key === 'outcome' && val === 'voice_pending' ? 'Voz sin confirmar' : typeof val === 'object' ? JSON.stringify(val) : String(val)}</dd>
           </div>
         ))}
-        {keys.length > 4 && <p className="text-adm-fg-subtle">+{keys.length - 4} más...</p>}
+        {keys.length > limit && <p className="text-adm-fg-subtle">+{keys.length - limit} más...</p>}
       </dl>
     );
   };

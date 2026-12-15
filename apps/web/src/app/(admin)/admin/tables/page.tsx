@@ -81,17 +81,9 @@ export default async function AdminTablesPage() {
                     <TableControls gameId={`${game.id}:${game.gameId}`} currentStatus={game.status} />
                   </div>
 
-                  <dl className="grid grid-cols-3 divide-x divide-adm-line border-b border-adm-line">
-                    {[
-                      ["Pote principal", game.main_pot_cents],
-                      ["Pote pique", game.pique_pot_cents],
-                      ["Entrada mín.", game.min_bet_cents],
-                    ].map(([label, cents]) => (
-                      <div key={label as string} className="min-w-0 px-4 py-3">
-                        <dt className="truncate text-[12px] text-adm-fg-muted">{label}</dt>
-                        <dd className="mt-1 truncate font-mono text-[15px] tabular-nums text-adm-fg">{formatCurrency(cents as number)}</dd>
-                      </div>
-                    ))}
+                  <dl className="border-b border-adm-line px-4 py-3">
+                    <dt className="text-[12px] text-adm-fg-muted">Entrada mín.</dt>
+                    <dd className="mt-1 font-mono text-[15px] tabular-nums text-adm-fg">{formatCurrency(game.min_bet_cents)}</dd>
                   </dl>
 
                   <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-3">
