@@ -3,6 +3,15 @@ export type TableAmountPreset = {
   label: string;
 };
 
+export const BETA_HAND_LIMIT_CENTS = 10_000_000;
+export const BETA_PIQUE_LIMIT_ERROR = 'El pique mínimo no puede superar las 100.000 fichas por mano de Beta 1.';
+
+/** El motor conserva los aportes de la mano incluso después de un reinicio del pique. */
+export function remainingHandLimit(handBetCents: number) {
+  if (!Number.isSafeInteger(handBetCents) || handBetCents < 0) return 0;
+  return Math.max(0, BETA_HAND_LIMIT_CENTS - handBetCents);
+}
+
 export const COP_CENTS = 100;
 export const TABLE_AMOUNT_STEP_COP = 1_000;
 export const TABLE_AMOUNT_STEP_CENTS = TABLE_AMOUNT_STEP_COP * COP_CENTS;

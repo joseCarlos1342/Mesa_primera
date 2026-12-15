@@ -1,9 +1,8 @@
 import { Ban, ShieldAlert, Smartphone, Users } from "lucide-react";
 import Link from "next/link";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import { UserBanControl } from "@/components/admin/UserBanControl";
 import { UserMessageControl } from "@/components/admin/UserMessageControl";
-import { UserBalanceControl } from "@/components/admin/UserBalanceControl";
 import { UserSearch } from "@/components/admin/UserSearch";
 import { getUsersList } from "@/app/actions/admin-users";
 import { ResponsiveDataView, type ColumnDef } from "@/components/admin/ResponsiveDataView";
@@ -143,7 +142,7 @@ export default async function AdminUsersPage(props: PageProps) {
       key: "balance",
       header: "Saldo",
       align: "right",
-      render: (user) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-fg">{formatCurrency(user.balance_cents)}</span>,
+      render: (user) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-fg">{formatAdminChips(user.balance_cents)}</span>,
     },
     {
       key: "activity",
@@ -167,7 +166,6 @@ export default async function AdminUsersPage(props: PageProps) {
           {user.role !== 'admin' && (
             <>
               <UserMessageControl userId={user.id} userName={user.username || user.display_name} />
-              <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} />
               <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} />
             </>
           )}
@@ -191,7 +189,7 @@ export default async function AdminUsersPage(props: PageProps) {
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-3">
               <Identity user={user} />
-              <p className="shrink-0 font-mono text-[15px] tabular-nums text-adm-fg">{formatCurrency(user.balance_cents)}</p>
+              <p className="shrink-0 font-mono text-[15px] tabular-nums text-adm-fg">{formatAdminChips(user.balance_cents)}</p>
             </div>
             <div className="flex items-center justify-between gap-3">
               <Status user={user} />
@@ -201,11 +199,10 @@ export default async function AdminUsersPage(props: PageProps) {
               Ver historial financiero
             </Link>
             {user.role !== 'admin' && (
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-3 grid">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="col-span-2 grid">
                   <UserMessageControl userId={user.id} userName={user.username || user.display_name} />
                 </div>
-                <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} layout="mobile-split" />
                 <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} layout="mobile-split" />
               </div>
             )}

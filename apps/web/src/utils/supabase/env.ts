@@ -7,6 +7,8 @@
  * riesgo cuando el proyecto Supabase deshabilita las legacy API keys.
  */
 
+import { betaTargetError } from '@/lib/security/beta-target'
+
 const SUPABASE_PUBLIC_KEY_NAMES = [
   'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
   'NEXT_PUBLIC_SUPABASE_ANON_KEY',
@@ -77,6 +79,9 @@ export function getPublicSupabaseEnv() {
     throw new Error(buildMissingEnvMessage(missing))
   }
 
+  const targetError = betaTargetError(url)
+  if (targetError) throw new Error(targetError)
+
   return {
     url: url as string,
     anonKey: anonKey as string,
@@ -99,12 +104,13 @@ export function getAdminSupabaseEnv() {
 
 export function getSupabaseEnvErrorMessage(includeServiceRole = false) {
   const missing: string[] = []
-  if (!getEnvValue('NEXT_PUBLIC_SUPABASE_URL')) missing.push('NEXT_PUBLIC_SUPABASE_URL')
+  const url = getEnvValue('NEXT_PUBLIC_SUPABASE_URL')
+  if (!url) missing.push('NEXT_PUBLIC_SUPABASE_URL')
   if (!resolveFirst(SUPABASE_PUBLIC_KEY_NAMES)) missing.push(SUPABASE_PUBLIC_KEY_NAMES[0])
   if (includeServiceRole && !resolveFirst(SUPABASE_SECRET_KEY_NAMES)) {
     missing.push(SUPABASE_SECRET_KEY_NAMES[0])
   }
 
-  if (missing.length === 0) return null
+  if (missing.length === 0) return betaTargetError(url)
   return buildMissingEnvMessage(missing)
 }

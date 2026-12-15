@@ -80,7 +80,7 @@ describe('AdminReplaysPage', () => {
     expect(mockGetAdminReplaysSummary).toHaveBeenCalledWith()
     expect(screen.getByText(/Últimas 100 partidas visibles.*500 partidas con replay/i)).toBeInTheDocument()
     expect(screen.getByText('500')).toBeInTheDocument()
-    expect(screen.getByText(/\$\s*125\.000/)).toBeInTheDocument()
+    expect(screen.getByText(/125\.000 fichas/)).toBeInTheDocument()
     expect(screen.getByText('80')).toBeInTheDocument()
     expect(screen.getAllByText('Ana')).toHaveLength(4)
     expect(screen.getAllByRole('link', { name: /ver/i })[0]).toHaveAttribute('href', '/admin/replays/game-1')

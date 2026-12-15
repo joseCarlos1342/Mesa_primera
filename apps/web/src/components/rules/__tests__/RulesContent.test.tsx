@@ -42,11 +42,14 @@ afterEach(() => {
 describe('/rules', () => {
   it('mantiene la metadata pública y canónica', () => {
     expect(metadata.title).toContain('Reglas del Juego')
+    expect(metadata.title).not.toMatch(/Primera Riverada/i)
+    expect(metadata.description).toMatch(/beta 1.*fichas de prueba/i)
+    expect(metadata.openGraph?.description).toMatch(/beta 1.*fichas de prueba/i)
     expect(metadata.alternates?.canonical).toBe('/rules')
     expect(metadata.robots).toEqual({ index: true, follow: true })
   })
 
-  it('enseña la baraja, las manos, el paso a paso, el desempate y el dinero con lenguaje sencillo', () => {
+  it('enseña la baraja, las manos, el paso a paso, el desempate y las fichas con lenguaje sencillo', () => {
     render(<PublicRulesPage />)
 
     expect(screen.getByRole('heading', { level: 1, name: /reglas de la primera/i })).toBeInTheDocument()
@@ -72,15 +75,33 @@ describe('/rules', () => {
     expect(within(tie).getByText(/55 \+ 1 por ser la mano =/i)).toHaveTextContent('56')
     expect(within(tie).getByText(/56 contra 56: empate exacto/i)).toBeInTheDocument()
 
-    const money = screen.getByRole('heading', { level: 2, name: /tiempo y dinero/i }).closest('section')!
-    expect(within(money).getByText(/120 segundos/)).toBeInTheDocument()
-    expect(within(money).getByText(/60 segundos para volver/)).toBeInTheDocument()
-    expect(within(money).getByText(/\$5\.000 de rake y \$95\.000/)).toBeInTheDocument()
+    const chips = screen.getByRole('heading', { level: 2, name: /tiempo y fichas/i }).closest('section')!
+    expect(within(chips).getByText(/120 segundos/)).toBeInTheDocument()
+    expect(within(chips).getByText(/60 segundos para volver/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /ver los límites de la beta/i })).toHaveAttribute('href', `#${chips.id}`)
+    expect(chips).toHaveTextContent('16.000.000')
+    expect(chips).toHaveTextContent('50.000')
+    expect(chips).toHaveTextContent('100.000')
+    expect(chips).toHaveTextContent(/pozo de 100\.000 fichas.*aportaste 50\.000.*2\.500.*97\.500/i)
 
     expect(screen.getByRole('link', { name: /crear cuenta gratis/i })).toHaveAttribute('href', '/register/player')
     expect(screen.getByRole('link', { name: /volver al inicio/i })).toHaveAttribute('href', '/')
     const reglamento = screen.getByRole('heading', { level: 2, name: /reglamento completo/i }).closest('section')!
     expect(within(reglamento).getByRole('link', { name: /términos y condiciones/i })).toHaveAttribute('href', '/terms')
+  })
+
+  it('enseña el cupo acumulado y la banda en la demo sin instrucciones monetarias', () => {
+    const { container } = render(<PublicRulesPage />)
+    expect(container.querySelector('main')).not.toHaveTextContent(/\$\d|\bCOP\b|pesos? colombianos|centavos?|medios de pago|titularidad|apostar todo lo que tienes/i)
+    expect(container.querySelector('details#participacion')).toHaveTextContent(/100\.000 fichas.*mano.*pique.*banda.*subidas/i)
+    expect(container.querySelector('details#banda')).toHaveTextContent(/si todos pasan, nadie paga la banda/i)
+    expect(HAND_TIMELINE.find(step => step.id === 'paso-pique')?.text).toMatch(/si todos pasan, nadie paga la banda/i)
+    expect(container.querySelector('details#banda')).toHaveTextContent(/pendiente.*cupo/i)
+    expect(container.querySelector('details#banda')).toHaveTextContent(/2\.000 fichas.*5\.000 fichas/i)
+    expect(container.querySelector('details#all-in')).toHaveTextContent(/80\.000.*20\.000/i)
+    expect(container.querySelector('details#tiempos')).toHaveTextContent(/reconexión.*cupo/i)
+    expect(container.querySelector('details#responsabilidad')).toHaveTextContent(/sin valor monetario/i)
+    expect(OFFICIAL_RULEBOOK_VERSION).toContain('beta')
   })
 
   it('incluye el texto oficial completo de los 27 capítulos aunque estén plegados', () => {
@@ -243,6 +264,6 @@ describe('RulebookAccordion', () => {
     render(<RulebookAccordion />)
     const glossary = screen.getByRole('heading', { level: 4, name: /glosario/i }).closest('details')!
     expect(within(glossary).getByText('Rake:')).toBeInTheDocument()
-    expect(within(glossary).getByText(/comisión del 5% sobre el pozo adjudicado/)).toBeInTheDocument()
+    expect(within(glossary).getByText(/comisión del 5% sobre lo ganado/)).toBeInTheDocument()
   })
 })

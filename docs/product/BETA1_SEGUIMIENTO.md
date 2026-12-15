@@ -3,7 +3,13 @@
 > **Fecha de la auditoría:** 2026-12-13
 > **Rama:** `main` · **HEAD auditado:** `dc5a548` · **Motor:** `v4.3.0`
 > **Modalidad inicial:** auditoría de solo lectura. Los hallazgos históricos se conservan abajo.
-> **Corte del 2026-12-14 · NO-GO.** Ver §24 para los commits locales del bloque B, §23 para las correcciones de soporte y §19–21 para el PR #4. §22 contiene la propuesta económica pendiente de decisión. La matriz y el checklist conservan su contexto histórico.
+> **Corte del 2026-12-14 · NO-GO.** §25 recoge las reglas de la demo con duración revisable y sustituye las propuestas anteriores de recarga diaria y bloqueo de toda transferencia. Ver §24 para los commits locales, §23 para soporte y §19–21 para el PR #4. Ver presupuesto y criterios de revisión en §27. §28 reserva el Supabase actual para la beta y un proyecto nuevo para producción real. §29 verifica el destino de Supabase al arrancar. §30 añade controles de campaña y fichas en SQL local. §31 conecta el registro, el inicio, la billetera, el lobby y el motor con la campaña. §32 habilita la recarga única y cierra los pagos reales en la aplicación demo. §33 conecta el envío único de fichas desde billetera y sala de espera. §34 aplica el máximo acumulado de 100.000 fichas por jugador y mano. §35 adapta la portada, el acceso, las guías públicas, las reglas y las condiciones a la demo. La separación operativa sigue pendiente.
+> **Última verificación.** §§42–48 documentan el ensayo con la estructura reciente, acceso móvil, motor, dependencias, soporte y pruebas de publicación. El restablecimiento y la recarga de SMS por sí solos no habilitan la apertura.
+> **Publicación.** §40 separa la configuración local de `beta1-demo` de la de `main`. La publicación automática de la demo queda desactivada por defecto. Faltan los destinos y la verificación remota. Sigue el **NO-GO**.
+> **Servicios.** §41 aísla push, voz y alarmas externas. El ensayo local con Redis verificó comunicación entre los dos clientes y detectó un fallo en la primera escritura. OPS-01 continúa abierto hasta verificar la red privada entre Vercel y el VPS.
+> **Objetivo de aprendizaje.** §36 implementa la guía opcional de Inicio y §37 habilita los reportes de voz o texto de §26 en local. Pendientes las pruebas físicas y el despliegue.
+> **Integridad de fichas.** §38 incorpora la conciliación global en SQL, motor y panel de `beta1-demo`. OPS-08 verificado en local. ECO-06 sigue abierto hasta verificar el histórico y la base limpia de la campaña.
+> **Ciclo de campaña.** §39 verifica apertura, vencimiento, liquidación y restauración con fichas sintéticas en local. Quedan pendientes el respaldo real, la preparación del proyecto y la comprobación en destino.
 > **Estado:** seguridad, notificaciones, soporte, reporte de bugs beta, correcciones de revisión, puerta de acceso móvil/escritorio (UX-01/02/03/13) y controles de alta/OTP (AUTH-01/02/04/05) validados en local. Los encargos de §9 y §10 son históricos. Ver §11–§18 para las entregas, diagnóstico remoto de solo lectura, correcciones locales y pendientes. Sin despliegues.
 
 ### Registro de avances · 2026-12-13
@@ -170,7 +176,7 @@ No hay evidencia suficiente para garantizar los dos minutos. Criterio de aceptac
 | ECO-05 | **P0** | Mensajes comerciales | `W/components/landing/sections/PromoSection.tsx:30`; `W/components/landing/tutorialCatalog.ts:93-94`; `apps/web/public/promo/mesa-promo.es.vtt:62-66`; `W/app/(legal)/terms/page.tsx:126-130` | La landing y promociones prometen recargas y retiros reales. | Adaptar textos, vídeos, subtítulos, tutoriales y condiciones al modo demo. |
 | ECO-06 | **P0** | Datos históricos | `docs/deployment/README.md:97`; `M/20261204000000_ledger_append_only_trigger.sql:21-31` | Existe un descuadre histórico documentado de −1.000.000 centavos. Puede contaminar métricas y alertas. | Establecer una base demo limpia y reconciliada sin alterar el histórico del ledger. |
 | ECO-07 | **P1** | Mínimos de entrada | `G/rooms/core/ConnectionManager.ts:357-362`; `W/components/game/Lobby.tsx:296-307,323-329` | Un saldo demasiado bajo deja al jugador fuera de las mesas comunes. | Configurar saldo y recarga compatibles con las mesas disponibles. |
-| ECO-08 | **P1** | Transferencias P2P | `M/20261205000000_safe_player_transfers.sql:16-28,108-110,159-168`; `W/app/play/[id]/page.tsx:809-814` | Aunque está apagada por defecto, quedan accesos y componentes en el producto. | Mantenerla desactivada y ocultar las entradas de billetera y mesa. |
+| ECO-08 | **P1** | Transferencias P2P | `M/20261205000000_safe_player_transfers.sql:16-28,108-110,159-168`; `W/app/play/[id]/page.tsx:809-814` | Los límites existentes son diarios y no cubren toda la campaña. | Mantener bloqueadas las transferencias reales y habilitar un solo envío demo limitado por jugador en toda la beta (§25). |
 | ECO-09 | **P1** | Ajustes administrativos | `W/app/actions/admin-users.ts:95`; `M/20260919010000_strix_security_hardening.sql:106-133` | Repartir saldo inicial mediante ajustes manuales puede duplicar acreditaciones ante reintentos. | Usar una operación propia de beta con referencia única. |
 | ECO-10 | **P2** | Bonos mensuales | `M/20260412200000_bonus_system.sql:26-48`; `M/20260528003000_fix_bonus_claim_alert_schema.sql:27-100`; `P/stats/_components/stats-dashboard.tsx:131` | Puede confundir recompensas de prueba con premios económicos reales. | Ocultar o adaptar el sistema de bonos al modo demo. |
 
@@ -202,13 +208,15 @@ Valores configurables. Ni el nivel más alto cubre el mínimo de entrada común.
 
 | Alternativa | Aislamiento | Complejidad | Recomendación |
 |---|---|---|---|
-| Proyecto Supabase exclusivo para beta | Muy alto | Media | **Preferida** |
+| Proyecto Supabase actual exclusivo para beta y otro nuevo para producción real | Muy alto | Media | **Elegida (§28)** |
 | Separar billeteras y ledger por dominio demo/real en la misma BD | Alto si es integral | Alta | Si se necesita convivencia |
 | Usar la billetera actual y ocultar retiros | Insuficiente | Baja | Descartar |
 
 Un entorno separado permite reutilizar el motor y las RPC financieras sin cambios extensos en apuestas, premios, pique o liquidaciones. Cambiar de proyecto Supabase exige adaptar la CSP: en producción el origen está fijado en `W/lib/security/csp.ts:6,32-38`.
 
 #### Propuesta económica inicial
+
+Propuesta histórica. Para esta campaña prevalecen §25 y §27.
 
 | Parámetro | Recomendación |
 |---|---|
@@ -237,7 +245,7 @@ Son propuestas, no configuración existente. La acreditación debe cumplir: usua
 | `/wallet/history` | Mantener con movimientos demo |
 | Lobby | Sustituir mensajes de depósito por recarga demo |
 | Mesa sin saldo | Eliminar espera por comprobante; ofrecer recarga demo según reglas |
-| Transferencias | Ocultar y bloquear |
+| Transferencias | Mostrar un envío demo limitado y bloquear operaciones reales (§25) |
 | Estadísticas y bonos | Identificar su carácter ficticio |
 | Panel admin | Desactivar aprobaciones financieras reales |
 | Soporte | Retirar categorías de depósitos y retiros si no aplican |
@@ -514,9 +522,13 @@ No encontré marcadores `TODO`, `FIXME` o `HACK` críticos explícitos en las pr
 
 ### Fase 0 — Decisiones de producto
 
-- [ ] Confirmar que las fichas nunca serán convertibles a dinero real.
-- [ ] Elegir aislamiento económico.
-- [ ] Definir saldo inicial y recarga.
+- [x] Tomar 30 días como referencia revisable según incidencias y estudio de jugadores (§27).
+- [x] Definir un máximo de 100.000 fichas por jugador y mano, un envío de hasta 50.000 y una recarga automática a solicitud por el importe inicial durante toda la campaña (§25).
+- [x] Fijar un máximo de dos minutos por nota de voz (§26).
+- [x] Confirmar que las fichas nunca serán convertibles a dinero real.
+- [x] Reservar el proyecto Supabase actual para la beta y uno nuevo para producción real (§28).
+- [x] Adoptar para el piloto 16.000.000 de bienvenida, recarga igual, pique de 5.000 y entrada de 50.000 fichas (§27).
+- [ ] Definir fechas y criterios para cerrar o ampliar la beta.
 - [ ] Definir registro abierto, progresivo o por invitación.
 - [ ] Decidir métodos de autenticación.
 - [ ] Decidir si LiveKit estará activo.
@@ -525,42 +537,60 @@ No encontré marcadores `TODO`, `FIXME` o `HACK` críticos explícitos en las pr
 
 ### Fase 1 — Seguridad, privacidad y economía
 
+Las marcas en los apartados de código y migraciones de las fases 1 a 4 acreditan implementación local. La apertura pública exige además las comprobaciones operativas y de aceptación.
+
 Código y migraciones:
 
 - [x] Corregir la lectura indiscriminada de perfiles (SEG-01, local).
 - [x] Limitar actualización de campos sensibles (SEG-02, local).
-- [ ] Endurecer políticas de soporte y solicitudes.
+- [x] Endurecer políticas de soporte y solicitudes (local, §47).
 - [x] Exigir AAL2 en supervisión, difusiones y ajustes de soporte (SEG-03/04, local).
 - [x] Validar el rol de jugador en asientos ordinarios y recuperados (SEG-05, local).
 - [x] Retirar acceso directo de clientes y políticas heredadas de replays (SEG-07, local).
-- [ ] Implementar modo beta autoritativo.
-- [ ] Bloquear depósitos, retiros, aprobaciones y transferencias.
-- [ ] Implementar acreditación y recarga demo idempotentes.
-- [ ] Añadir pruebas SQL de permisos, concurrencia y doble acreditación.
-- [ ] Actualizar Next.js a una versión corregida.
+- [x] Implementar modo beta autoritativo.
+- [x] Retirar a los roles API los permisos de escritura financiera directa y las RPC de depósitos, retiros, aprobaciones y transferencias reales (SQL local, §30).
+- [x] Cerrar las rutas de pago reales en la web, las acciones de servidor y el motor (local, §32).
+- [ ] Verificar los permisos sobre comprobantes en Storage real.
+- [x] Emitir bienvenida automática al sincronizar el perfil apto y recarga única idempotente por RPC (SQL local, §30).
+- [x] Conectar el reintento de bienvenida al entrar, la confirmación de recarga y los recibos en la web (local, §31–32).
+- [x] Ordenar recarga y admisión a mesa bajo el mismo bloqueo y probar ambos órdenes en PostgreSQL local (§32).
+- [x] Implementar el único envío demo de hasta 50.000 fichas compartido entre mesa y billetera (local, §33).
+- [x] Limitar el riesgo acumulado por jugador y mano, también tras subidas, reinicios y reconexión (local, §34).
+- [x] Probar en SQL permisos, concurrencia y doble acreditación de bienvenida y recarga (§30).
+- [x] Actualizar Next.js a una versión corregida.
 
 Configuración operativa:
 
-- [ ] Preparar el entorno económico aislado.
-- [ ] Comprobar respaldo y restauración.
-- [ ] Establecer una línea base de integridad sin descuadres.
-- [ ] Confirmar `transfers_enabled = false`.
+- [x] Rechazar en web y motor una URL de Supabase ajena al destino seleccionado y comprobar el artefacto web compilado (local, §29).
+- [x] Comprobar en la base el destino y la campaña para la admisión, el inicio de mano y la emisión de fichas (local, §30–32).
+- [ ] Verificar esos controles con los servicios de la campaña antes de abrir el acceso.
+- [x] Separar en local la publicación de `beta1-demo` de la de `main` y ensayar el rechazo de configuraciones cruzadas (§40).
+- [x] Rechazar destinos compartidos conocidos de OneSignal y LiveKit, verificar la huella del canal de alertas y probar la comunicación con Redis local (§41).
+- [ ] Verificar en cada servicio los destinos de la demo, las credenciales, la comunicación privada con Redis y la reversión (§28, §40–41, OPS-01).
+- [x] Inventariar los datos y servicios que dependen del proyecto actual, incluida la landing.
+- [x] Ensayar la restauración en PostgreSQL aislado con el esquema del 6 de diciembre y datos sintéticos (§42).
+- [ ] Verificar el respaldo real restaurando identidades y archivos en un entorno aislado antes de cualquier intervención.
+- [x] Ensayar en local una campaña limpia desde saldo cero hasta el cierre y restaurar la copia con movimientos (§39).
+- [ ] Preparar el entorno beta antes de admitir jugadores y comprobar su respaldo real.
+- [ ] Establecer una línea base de integridad sin descuadres en el proyecto de la beta (ECO-06).
+- [x] Verificar que las transferencias reales sigan bloqueadas y que el envío demo esté limitado en SQL (local, §33).
+- [ ] Repetir la comprobación en el proyecto de la beta antes de abrir.
 - [ ] Verificar que Vercel y el motor usan el mismo entorno de beta.
-- [ ] Ajustar CSP y orígenes autorizados.
+- [x] Ajustar CSP y orígenes autorizados.
 
 ### Fase 2 — Autenticación y embudo
 
 Código:
 
-- [ ] Persistir de forma consistente nombre, avatar, teléfono, username y PIN.
-- [ ] Implementar reenvío OTP.
+- [x] Persistir de forma consistente nombre, avatar, teléfono, username y PIN.
+- [x] Implementar reenvío OTP.
 - [ ] Corregir errores de campo no mostrados.
-- [ ] Hacer Turnstile obligatorio en producción.
-- [ ] Aplicar cuotas distribuidas en operaciones sensibles.
-- [ ] Corregir o retirar temporalmente Google y passkeys problemáticos.
-- [ ] Unificar comprobaciones de dispositivo y sanciones.
-- [ ] Añadir condiciones de participación, edad y aceptación.
-- [ ] Incorporar interruptor de apertura y cierre del registro.
+- [x] Hacer Turnstile obligatorio en producción.
+- [x] Aplicar cuotas distribuidas en operaciones sensibles.
+- [x] Corregir o retirar temporalmente Google y passkeys problemáticos.
+- [x] Unificar comprobaciones de dispositivo y sanciones.
+- [x] Añadir condiciones de participación, edad y aceptación.
+- [x] Incorporar interruptor de apertura y cierre del registro.
 
 Vercel, Supabase y proveedores:
 
@@ -570,21 +600,22 @@ Vercel, Supabase y proveedores:
 - [ ] Confirmar configuración de Google OAuth si se habilita.
 - [ ] Confirmar Turnstile y dominios autorizados.
 - [ ] Validar correo transaccional para recuperación administrativa y flujos de email.
-- [ ] Confirmar Redis distribuido y conectividad segura.
+- [ ] Confirmar Redis distribuido y conectividad segura desde los servicios desplegados (OPS-01, ensayo local en §41).
 
 ### Fase 3 — Experiencia demo
 
 Código y contenido:
 
-- [ ] Eliminar promociones de depósitos y retiros.
-- [ ] Adaptar landing, subtítulos, tutoriales y condiciones.
-- [ ] Mostrar saldo demo en dashboard, lobby, mesa e historial.
-- [ ] Sustituir «Depositar» por «Recargar fichas demo».
-- [ ] Hacer opcionales micrófono, notificaciones y PWA.
-- [ ] Mover la validación de requisitos antes de reservar asiento.
-- [ ] Permitir jugar sin voz.
-- [ ] Corregir mensajes de saldo cero producidos por errores.
-- [ ] Incorporar salida y recuperación ante errores de orientación o conexión.
+- [x] Retirar de la web demo las promociones de depósitos y retiros, incluidos los archivos públicos (local, §35).
+- [x] Adaptar la portada, los subtítulos de registro, los tutoriales públicos y las condiciones (local, §35).
+- [x] Explicar las restricciones en la bienvenida y en cada acción. Indicar cuánto se puede apostar todavía y qué operaciones únicas quedan (local, §32–35).
+- [x] Mostrar saldo demo en dashboard, lobby y mesa, y saldo al confirmar en cada recibo del historial (local).
+- [x] Sustituir «Depositar» por «Recargar fichas demo».
+- [x] Hacer opcionales micrófono, notificaciones y PWA.
+- [x] Mover la validación de requisitos antes de reservar asiento.
+- [x] Permitir jugar sin voz.
+- [x] Corregir mensajes de saldo cero producidos por errores.
+- [x] Incorporar salida y recuperación ante errores de orientación o conexión.
 
 Proveedores:
 
@@ -596,22 +627,23 @@ Proveedores:
 
 Código y migraciones:
 
-- [ ] Implementar «Reportar bug» desde dashboard, lobby y mesa.
-- [ ] Permitir reportar desde errores de acceso y requisitos bloqueados.
-- [ ] Reutilizar consultas estructuradas.
-- [ ] Incorporar categorías, referencia de incidente y contexto permitido.
-- [ ] Establecer límites de frecuencia y deduplicación.
+- [x] Implementar «Reportar bug» por texto desde dashboard, lobby y mesa (local, §16 y §19).
+- [x] Permitir un reporte solo por voz, con escucha previa, alternativa escrita y reproducción privada en la bandeja de beta (local, §37).
+- [x] Permitir reportar desde errores de acceso y requisitos bloqueados.
+- [x] Reutilizar consultas estructuradas.
+- [x] Incorporar categorías, referencia de incidente y contexto permitido.
+- [x] Establecer límites de frecuencia y deduplicación.
 - [ ] Garantizar Admin Blindness en todos los canales.
-- [ ] Corregir conciliaciones incompletas presentadas como exitosas.
-- [ ] Incorporar límite autoritativo de mesas simultáneas.
+- [x] Corregir conciliaciones incompletas presentadas como exitosas (local, §38).
+- [x] Incorporar límite autoritativo de mesas simultáneas.
 
 Operación:
 
 - [ ] Asignar responsable de revisión de reportes.
 - [ ] Configurar alertas independientes de Supabase.
 - [ ] Monitorizar motor, Redis, VPS y servicio de préstamos.
-- [ ] Definir protocolo de pausa y reapertura.
-- [ ] Ensayar contingencia E-008.
+- [x] Definir protocolo de pausa y reapertura (guía del motor en docs/deployment).
+- [x] Ensayar contingencia E-008 (PostgreSQL y motor locales, §48).
 - [ ] Ensayar rollback del motor y web.
 
 ### Fase 5 — Prueba de aceptación
@@ -625,6 +657,10 @@ No repetiría toda la campaña 41/41; haría una campaña específica de product
 | SMS o proveedor caído | Mensaje claro y salida funcional |
 | Cuenta nueva | Recibe exactamente una acreditación demo |
 | Doble envío o recarga simultánea | No duplica saldo |
+| Recarga demo | El jugador confirma, el sistema acredita el importe inicial y muestra el recibo. Una segunda operación se rechaza durante toda la beta. |
+| Transferencia demo | Aceptar hasta 50.000 fichas y rechazar cualquier exceso sin consumir el cupo. Solo un envío exitoso por jugador, incluso desde mesa y billetera a la vez. |
+| Apuestas limitadas | Con 80.000 fichas comprometidas quedan 20.000. Las subidas, el resto y la reconexión respetan el máximo acumulado de 100.000 por jugador y mano. |
+| Comprensión de las reglas | El jugador identifica sin ayuda el límite restante y cuándo se consume cada cupo. Una ampliación mantiene los usos anteriores. |
 | Depósito y retiro | Imposibles en modo demo, incluidas operaciones directas |
 | Safari iPhone | Puede jugar sin instalar PWA ni conceder micrófono |
 | Chrome Android | Puede jugar rechazando notificaciones |
@@ -632,7 +668,7 @@ No repetiría toda la campaña 41/41; haría una campaña específica de product
 | LiveKit no disponible | La partida continúa |
 | Cambio de red | Recuperación dentro de los 60 s cuando corresponda |
 | Tres jugadores reales | Completan una mano y ven saldo e historial correctos |
-| Reporte de bug | Dos clics, recepción administrativa y sin cartas privadas |
+| Reporte de bug | Acceso directo, envío de texto o voz de hasta 120 segundos, referencia única y recepción administrativa sin exponer una mano activa |
 | Privacidad entre jugadores | Ningún acceso a teléfonos o datos privados ajenos |
 | Admin AAL1 | Operaciones sensibles denegadas |
 | Caída del motor | Contingencia operativa sin duplicación de movimientos |
@@ -641,13 +677,13 @@ No repetiría toda la campaña 41/41; haría una campaña específica de product
 
 ---
 
-## 6. Decisiones de producto pendientes
+## 6. Decisiones de producto y propuestas pendientes
 
 | Nº | Decisión | Opciones | Recomendación |
 |---|---|---|---|
-| 1 | Aislamiento del saldo demo | Proyecto Supabase separado / misma BD con economía separada | Proyecto separado |
-| 2 | Saldo inicial | 100.000 / 250.000 / 500.000 / 1.000.000 fichas | 500.000 fichas |
-| 3 | Recarga | Sin límite / diaria / semanal / manual | 250.000 cada 24 h si está por debajo del mínimo |
+| 1 | Aislamiento del saldo demo | Proyecto actual para beta | Producción real en un proyecto independiente (§28) |
+| 2 | Saldo inicial | 16.000.000 de fichas | Evaluar su duración en el piloto (§27) |
+| 3 | Recarga | Una recarga exitosa por jugador durante la campaña | Aprobación automática por el importe de bienvenida |
 | 4 | Registro | Abierto / invitación / abierto con cupo | Abierto progresivamente con cupo |
 | 5 | Identidad | Teléfono + PIN / Google / email / combinación | Teléfono + PIN si SMS está validado y presupuestado |
 | 6 | Google OAuth | Activo / desactivado temporalmente | Desactivar hasta corregir vinculación y alta |
@@ -655,14 +691,14 @@ No repetiría toda la campaña 41/41; haría una campaña específica de product
 | 8 | Voz LiveKit | Obligatoria / opcional / desactivada | Opcional y activada por el jugador |
 | 9 | OneSignal | Obligatorio / opcional / desactivado | Opcional |
 | 10 | Instalación PWA | Obligatoria / recomendada | Recomendada |
-| 11 | Transferencias | Activas / piloto limitado / desactivadas | Desactivadas |
+| 11 | Transferencias | Un envío demo por jugador en toda la campaña | Hasta 50.000 fichas, cupo compartido entre mesa y billetera |
 | 12 | Bonos mensuales | Mantener / adaptar / ocultar | Ocultar inicialmente |
 | 13 | Rake | Mantener / eliminar | Mantener para medir la economía demo |
 | 14 | Acceso geográfico | Colombia / internacional | Colombia inicialmente (formulario `+57`) |
 | 15 | Capacidad inicial | 3 / 5 / 10 mesas | 5 mesas, hasta 35 jugadores simultáneos |
 | 16 | Cuentas al terminar | Conservar / eliminar / migrar identidad | Conservar identidad con consentimiento y reiniciar economía demo |
 | 17 | Estadísticas | Permanentes / reinicio al cerrar beta | Separadas y reiniciables |
-| 18 | Reportes | Chat / sistema estructurado / plataforma externa | Consultas estructuradas existentes |
+| 18 | Reportes | Texto o nota de voz de hasta dos minutos | Reutilizar consultas estructuradas (§26) |
 | 19 | Adjuntos de partida | Permitidos / restringidos / desactivados | Desactivados inicialmente |
 | 20 | Caída completa | Recovery automático / contingencia manual demo | Contingencia demo con E-008 cerrado |
 
@@ -684,7 +720,7 @@ Mesa Primera está en un punto adecuado para cambiar el foco de desarrollo. El m
 ### Puede esperar
 
 - Recuperación financiera automática integral E-008.
-- Transferencias entre jugadores.
+- Transferencias de dinero real entre jugadores. El ensayo con fichas demo se incluye en §25.
 - Dominio económico de dinero real.
 - Escalado horizontal.
 - Bonificaciones comerciales.
@@ -1177,7 +1213,7 @@ Antes del cierre, fijar estas regresiones con TDD, corregir y volver a validar. 
 
 ## 22. ECO-01–06 y SEG-06 · propuesta P0 del 2026-12-14
 
-**Pendiente de aprobación.** Solo análisis y documentación. Ningún entorno creado ni parámetro activado.
+Propuesta histórica. Prevalecen §25–28 para las reglas, los importes y los proyectos de destino. Se mantiene el bloqueo de dinero real. Ningún entorno creado ni parámetro activado.
 
 ### Aislamiento y bloqueo antes de emitir fichas
 
@@ -1242,3 +1278,383 @@ Referencias consultadas mediante ctx7 y documentación oficial de Supabase sobre
 **Validación local.** Los ocho mensajes pasaron `commitlint`. En cada commit de código y pruebas, el hook ejecutó las suites completas sobre el árbol de trabajo con los cambios acumulados. Pasaron 255 suites web (2.799 pruebas) y 47 archivos del motor (1.775 pruebas, tres trabajadores). Se mantienen un archivo y 1.873 pruebas omitidas del motor. TypeScript web y motor sin errores, ESLint web con los dos avisos de §23 y `git diff --check` correcto. Ensayo SQL repetido sobre el esquema local `20261204000000` con 14 migraciones, 29 pruebas y restauración `pg_dump` / `pg_restore` correctas. Sin migraciones adicionales en este bloque.
 
 **Publicación pendiente.** Sin push, revisión remota de la nueva serie, resolución de hilos, migraciones en producción ni despliegues. El Quality Gate del PR #4 requiere verificación tras publicar con autorización independiente. Siguen pendientes las pruebas reales de §23 y las decisiones de §22. **NO-GO para Beta 1 abierta.**
+
+## 25. Demo de duración revisable · reglas y rama de trabajo · 2026-12-14
+
+**Objetivo.** Que los créditos duren y que cada jugador pueda probar la recarga y la transferencia sin enviar ni recibir dinero real. Este apartado prevalece sobre las propuestas anteriores de §3.2, §6 y §22.
+
+| Decisión del usuario | Aplicación propuesta |
+|---|---|
+| Duración estimada de 30 días | Una ventana común con fechas por definir. Revisar según §27 y comunicar cambios sin reiniciar cupos. Al cierre, bloquear nuevas operaciones y manos, terminar las ya iniciadas y conciliar. |
+| Créditos iniciales y apuestas limitadas | Una bienvenida por jugador verificado. Tope acumulado de 100.000 fichas por jugador y mano completa, sin renovarlo por subida, fase, reinicio del pique ni reconexión. |
+| Una recarga por el mismo importe inicial | El jugador abre «Recargar fichas demo», revisa el importe fijo y confirma. El sistema aprueba y acredita automáticamente, muestra el recibo y registra el historial. Sin comprobante, datos bancarios, dinero ni aprobación humana. |
+| Una transferencia de importe limitado | Un único envío exitoso de hasta 50.000 fichas por jugador durante la campaña, compartido entre billetera y mesa. Recibir no consume el envío propio. Proponer envío entre jugadores verificados, fuera de una mano activa y sin dejar al emisor por debajo del mínimo de entrada. |
+
+**Parámetros del piloto.** Bienvenida de 16.000.000 de fichas, una recarga de 16.000.000, pique de 5.000 y entrada mínima de 50.000 (§27). Sigue en propuesta el envío desde 1.000 en múltiplos de 1.000 y permitir recargar sin esperar a agotar el saldo.
+
+**Controles que deben probarse antes de habilitar la demo.**
+
+- Las 100.000 fichas limitan el riesgo total de cada jugador durante una mano. El pozo puede ser mayor. Revisar `G/rooms/MesaRoom.ts`, `PlayerActionCommand.ts`, `PiqueVotingCommand.ts`, `ShowdownCommand.ts` y las RPC. Incluir pique, banda, pozo principal y rondas adicionales. «Resto» solo podría comprometer el presupuesto restante. Definir cómo continuar si se alcanza el tope sin invalidar igualaciones, devoluciones ni elegibilidad para pozos. Conservar los 60 s de gracia.
+- Conservar cerrados los pagos y las transferencias reales. El interruptor actual y los límites diarios de `20261205000000_safe_player_transfers.sql` no bastan. Exigir en SQL unicidad por campaña, jugador y tipo de operación. Reintentos idénticos recuperan el recibo, fallos sin efecto no consumen cupo y solicitudes simultáneas producen un solo movimiento de negocio. Validar ambos saldos y asientos de la transferencia en la misma transacción. Sin escrituras directas sobre saldos.
+- TDD pendiente para los topes en todas las fases, envíos simultáneos desde mesa y billetera, doble recarga, respuesta perdida, rechazo por saldo, vencimiento de campaña y conciliación final. Sin cambios en Admin Blindness.
+
+**Separación de versiones.** La rama local `beta1-demo` parte de `32e0ba9` para conservar los ocho commits del bloque B. `fix/beta-privacidad-perfiles` permanece en ese commit y `main` en `674c301`. Mantener la versión estable en `main` e incorporar a la demo las correcciones comunes revisadas. Evitar fusionar en bloque las reglas temporales en la estable. La rama separa código, pero también se necesita aislar los datos, las credenciales y las colas. Ver la asignación de proyectos y los controles pendientes en §28.
+
+**Estado local.** Solo rama y documentación. Se revisaron el diff y las referencias de Git. Sin implementación económica, migraciones, commit, push ni despliegue. La campaña aún no ha comenzado. **NO-GO para apertura pública.**
+
+## 26. Beta de aprendizaje y reportes por voz · 2026-12-14
+
+**Objetivo del usuario.** Durante la beta, los jugadores podrán familiarizarse con la plataforma y explicar con detalle los problemas que encuentren sin tener que escribir. Propuesta exclusiva de `beta1-demo`. Ver la implementación local del recorrido en §36 y de la voz en §37.
+
+**Recorrido propuesto.** En Inicio, ofrecer «Conoce Mesa Primera» con pasos opcionales que se puedan retomar. Enseñar a entrar a una mesa, jugar una mano, consultar el historial, probar la recarga y la transferencia y pedir ayuda. Abrir una explicación o practicar con un ejemplo nunca consume los cupos únicos de §25. Antes de confirmar una operación demo, avisar que solo se puede realizar una vez.
+
+**Experiencia del jugador.** Sustituir «Reportar bug» por «Contar un problema». Ofrecer «Grabar audio» y «Escribir». Preguntar «¿Qué intentabas hacer y qué pasó?». El usuario aprobó un máximo de dos minutos por nota. Proponer envío sin título ni texto obligatorio. Un toque inicia, otro detiene. Mostrar tiempo, escuchar, volver a grabar, descartar y enviar explícitamente. Si falla la red, mantener el borrador en memoria y permitir reintentar. Mostrar referencia solo cuando se confirme el envío. Permitir distinguir «Algo falló», «No entendí cómo hacerlo» y «Tengo una sugerencia» sin exigir que el jugador diagnostique el problema.
+
+**Privacidad en mesa.** Ofrecer «Marcar para contar después» durante el juego. Recordar el reporte al salir de la mesa y permitir grabar fuera de la sesión de voz. No pausar la partida, capturar el canal LiveKit ni enviar cartas, capturas, estado activo o identificadores de partida al admin. Solicitar permiso solo al pulsar grabar, indicar quién escuchará la nota y advertir que no se incluyan datos privados. Liberar el micrófono al terminar, cancelar o abandonar. Mantener el texto si se deniega el permiso.
+
+**Punto de partida y límites.** Antes de §37, `W/components/player/bug-report.tsx` exigía texto y usaba `W/app/actions/support.ts`. La migración `20261214144932_beta_bug_report_limits.sql` agrupa mensajes idénticos durante diez minutos. Distinguir cada grabación con una referencia de operación estable para que dos notas diferentes no se fusionen y un reintento no cree dos casos. Conservar el límite de tres reportes por cuenta cada diez minutos. Los adjuntos actuales de `W/app/actions/admin-issues.ts` admiten imágenes. Proponer almacenamiento privado de audio, validación de formato, duración y tamaño, acceso por titular o admin AAL2, reproducción bajo demanda en `/admin/consultas?beta=1`, limpieza de archivos huérfanos y plazo de conservación explícito. Sin transcripción externa por defecto.
+
+**Validación propuesta en este bloque de planificación.** TDD para permiso denegado, interrupciones, notas distintas, reintentos, autorización y separación de LiveKit. Probar en Safari iOS sin PWA, Chrome Android y escritorio. Ver resultados y pendientes en §37.
+
+## 27. Alineación con la beta de aprendizaje y presupuesto · 2026-12-14
+
+**Decisión de producto.** El objetivo de §7 sigue vigente. Aprender a usar la plataforma y recoger problemas incluye detectar dónde se confunden los jugadores aunque el sistema funcione. El usuario pidió explicar los límites de §25 y revisar la duración según los reportes y el estudio de los participantes. Los 30 días son una estimación inicial. El tope actualizado sustituye la hipótesis anterior de 25.000 por mano.
+
+**Mensaje propuesto para la bienvenida.**
+
+> Juega con fichas de prueba sin valor en dinero. Puedes apostar hasta 100.000 fichas en total por mano, contando el pique y las subidas. Durante toda la beta puedes enviar fichas una sola vez, hasta 50.000, y solicitar una recarga gratuita por el mismo importe que recibiste al empezar. Se acredita automáticamente al confirmar. Estos límites te ayudan a practicar durante más tiempo. Si algo falla o te resulta confuso, puedes escribirnos o grabar un audio de hasta dos minutos.
+
+Mostrar en mesa «Llevas 80.000 de 100.000. Puedes aportar 20.000 más» si hay saldo suficiente. Antes de enviar o recargar, mostrar el importe y advertir que se usará el único cupo de esa operación. Después, indicar «Usado» y enlazar el recibo. Explicar la duración estimada y avisar si cambia.
+
+**Estimación para el piloto.** Escenarios hipotéticos sin datos de consumo de jugadores. Se cuentan dos abonos iguales, una transferencia saliente de 50.000 y una reserva de 50.000 para la entrada común de §3.2. Verificar esta última en las mesas demo. La pérdida neta incluye los resultados de las manos y las comisiones aplicables. El saldo inicial mínimo estimado es (días × manos diarias × pérdida neta media por mano + 100.000) / 2.
+
+| Días | Manos diarias | Pérdida neta media por mano | Saldo inicial mínimo con una recarga igual |
+|---:|---:|---:|---:|
+| 30 | 10 | 25.000 | 3.800.000 |
+| 30 | 20 | 25.000 | 7.550.000 |
+| 30 | 10 | 100.000 | 15.050.000 |
+| 45 | 10 | 100.000 | 22.550.000 |
+
+Probar **16.000.000 iniciales y una recarga de 16.000.000** si se desea cubrir diez manos diarias durante 30 días incluso perdiendo el máximo en todas. Quedan 319 manos al máximo tras transferencia y reserva, frente a 79 con la propuesta anterior de 4.000.000 por abono. No se garantiza una duración individual. Antes de habilitar, probar los importes en unidades internas, incluidos ambos abonos juntos (3.200.000.000 unidades a escala 100), premios y recepción de transferencias.
+
+**Seguimiento propuesto.** Revisar semanalmente en el piloto de tres mesas las manos por día activo, pérdidas netas, uso de recarga, jugadores sin saldo suficiente para volver a entrar, pasos del tutorial abandonados y problemas recurrentes por gravedad. Usar datos agregados de manos cerradas y comentarios voluntarios. Ante fallos graves de saldo o privacidad, pausar y revisar de inmediato. Proponer el cierre cuando los jugadores completen los flujos principales sin ayuda y se hayan corregido y comprobado los bloqueos. Ampliar si falta participación o evidencia para validar correcciones. Comunicar la decisión sin renovar los cupos ni convertir fichas en dinero.
+
+**Estado local.** Solo se actualizó `docs/product/BETA1_SEGUIMIENTO.md`. Se comprobaron los cálculos y el diff local. No hay implementación de estas reglas, pruebas funcionales nuevas, migraciones ni cambios en producción. Se mantiene el **NO-GO**.
+
+## 28. Separación de la beta y la versión estable · 2026-12-14
+
+**Decisión.** José quiere mantener fuera de `main` las funciones temporales de aprendizaje y aprovechar las mejoras que surjan de los reportes. Destinar el Supabase actual a Beta 1 y crear otro proyecto para el juego real durante la beta o después de cerrarla. La duración estimada de 30 días no activa ningún cambio automático.
+
+| Destino | Código | Datos |
+|---|---|---|
+| Beta 1 | `beta1-demo` con tutorial de bienvenida, límites, créditos, recarga automática, reportes de voz y seguimiento del piloto | Proyecto actual `mesa-primera`, cuando esté preparado y verificado para uso exclusivo de la beta |
+| Versión estable | `main` con correcciones comunes revisadas y funciones permanentes aprobadas | Proyecto nuevo, con esquema estable validado y datos iniciales mínimos, antes de habilitar el juego real |
+
+**Flujo de cambios.** La rama demo ya existe localmente en `32e0ba9`. Comparte con `fix/beta-privacidad-perfiles` 17 commits posteriores a `main` (`674c301`), incluidos cambios de seguridad, registro beta y reportes. Antes de integrar el PR #4, revisar su alcance y separar los cambios de uso común de los temporales. Mantener las correcciones comunes en cambios pequeños con pruebas, revisarlas para la estable y llevarlas también a la demo. Para fallos encontrados en la beta, reproducirlos en la estable y trasladar la corrección si corresponde. Revisar dependencias SQL y evitar fusionar toda la rama demo o copiar su esquema a producción.
+
+**Orden recomendado para el lanzamiento.**
+
+1. Tratar el Supabase actual como producción mientras siga en servicio. Antes de abrir inscripciones, identificar dependencias de la landing, cuentas, Auth, Storage, soporte, procesos pendientes y el descuadre histórico de §3.2. Definir qué conservar y cómo volver atrás. La elección del proyecto no autoriza borrar datos.
+2. Comprobar respaldo y restauración aislada, incluidos los archivos necesarios. Ensayar localmente una campaña limpia con el esquema validado, políticas, permisos y configuración mínima. Las migraciones antiguas por sí solas no reconstruyen el esquema. Preservar el ledger histórico y comprobar la conciliación de la demo. Si el aislamiento no se puede garantizar, mantener cerrada la inscripción.
+3. Programar la preparación del proyecto **antes del primer registro de beta**, con autorización específica para las operaciones remotas. Si se publica antes la web, mantener cerrados registro y juego hasta completar la verificación. Un restablecimiento posterior pondría en riesgo cuentas, reportes y fichas de participantes.
+4. Verificar por separado la publicación de web y motor, credenciales, Auth, almacenamiento, colas, notificaciones y copias. El flujo local `.github/workflows/main.yml` publica la imagen del motor solo en pushes a `main`. Falta definir la publicación de la demo sin usar esa etiqueta ni apuntar a servicios de la estable. Ensayar el rechazo de configuraciones cruzadas y validar alta, saldo, partida y reporte antes de abrir el piloto.
+5. Preparar el proyecto real de forma independiente. Incorporar las mejoras revisadas y conclusiones agregadas del piloto. No trasladar fichas, movimientos, audios, sesiones ni datos personales por defecto. Definir aparte el tratamiento de las cuentas y la conservación de los reportes. Conciliar y cerrar la campaña según §22.
+
+**Verificación local.** Se revisaron ramas, historial, diferencias y flujo de publicación versionado. Único archivo modificado en este paso, `docs/product/BETA1_SEGUIMIENTO.md`. Sin cambios funcionales, migraciones, commits, push ni accesos remotos. No se ha restablecido ninguna base. Continúa el **NO-GO**.
+
+## 29. Rama beta1-demo y comprobación del destino de Supabase · 2026-12-14
+
+**Alcance.** Rama local renombrada a `beta1-demo` a petición de José. Conserva `32e0ba9` y los cambios de seguimiento. `main` sigue en `674c301`. Primer avance de ECO-02. La configuración permitía construir clientes para otro proyecto y arrancar las colas del motor con una URL diferente de la que usaban otros servicios.
+
+**Implementación local.** En `.env.example` y `turbo.json` se declara `MESA_BETA_TARGET`. El valor `local` admite solo Supabase local en el puerto 54321 sobre HTTP con `127.0.0.1` o `localhost`. En desarrollo y pruebas también se acepta la URL local sin indicador. La nube exige `beta1-demo` y el origen HTTPS exacto reservado en §28. Las URL no llevan barra final. La web exige `NEXT_PUBLIC_SUPABASE_URL` y el motor `SUPABASE_URL`. Si se declaran ambas deben coincidir. No habilitar la nube mientras el proyecto actual siga sin preparar.
+
+- Web en `W/instrumentation.ts`, `W/lib/security/{beta-target,csp}.ts` y `W/utils/supabase/env.ts`. Comprobar servidor, URL inyectada en el navegador y compilación. La primera versión con un alias de `process.env` pasó Jest pero Webpack sustituyó ambas lecturas por una constante. Se reprodujo con el artefacto generado y se corrigió con lectura dinámica. `apps/web/scripts/check-beta-target.mjs` y `.github/workflows/main.yml` añaden la regresión al ensayo local de CI.
+- Motor en `G/index.ts` y `G/services/beta-target.ts`. Tras cargar la configuración de Colyseus y antes de importar salas, cron y workers, rechazar configuraciones incompatibles. El error no muestra las URL ni las claves.
+
+**Evidencia local.** TDD en `W/utils/supabase/__tests__/env.test.ts`, `W/__tests__/lib/{beta-target,csp}.test.ts` y `G/services/__tests__/beta-target.test.ts`. Web completa con 256 suites y 2.814 pruebas aprobadas. Motor con 21 pruebas aprobadas de arranque y notificaciones. TypeScript correcto en ambas aplicaciones. Lint web sin errores y con dos avisos previos. Compilación aislada con valores de prueba, 59 páginas y cuatro comprobaciones del artefacto correctas. El primer intento de compilación se detuvo por la alerta de Next.js 16.4.2 (SEG-12). Pasó al repetirlo, sigue pendiente la actualización. La web compilada devolvió HTTP 200 en local y HTTP 500 al cambiar de origen tras compilar. El proceso puede seguir escuchando con esa respuesta. Comprobar la respuesta HTTP al verificar disponibilidad. El motor compilado rechazó dos URL locales distintas antes de cargar las salas.
+
+**Pendiente.** La validación de URL no certifica qué campaña está activa en SQL ni que web y motor desplegados compartan destino. Falta vincular el modo y la campaña en la base, bloquear operaciones reales, aislar las colas y comprobar la configuración conjunta antes de habilitar el piloto. Sin migraciones, cambios de dependencias, commit, push, despliegue ni operaciones sobre Supabase remoto. No se ejecutó CI remoto. **NO-GO**.
+
+## 30. Economía demo en PostgreSQL · 2026-12-14 · solo local
+
+**Motivo y alcance.** El esquema del ensayo conservaba privilegios de escritura directa sobre las tablas financieras y la RPC genérica admitía movimientos ajenos al juego. La protección de URL de §29 no controlaba las operaciones dentro de la base. Avance de ECO-01–04, ECO-08–10 y SEG-06 en `beta1-demo`. No aplicar la migración a una base de dinero real. La campaña se crea sin fila activa y sin fecha de lanzamiento.
+
+**Migración** `supabase/migrations/20261214205130_beta1_demo_economy.sql`.
+
+- La configuración de Beta 1 queda protegida por RLS sin acceso directo desde la API. `beta_campaign_active` devuelve al servidor si el destino solicitado tiene campaña activa. El control de inicio rechaza manos nuevas cuando falta la configuración, la campaña está pausada o venció. Una mano previa conserva la liquidación. La ampliación mantiene los cupos.
+- Se retiran los permisos de escritura de los roles API, incluido `service_role`, en billeteras, ledger, transacciones, solicitudes y transferencias. Se cierran las funciones de depósitos, retiros, ajustes, compensaciones, bono y envío real. La política restrictiva del bucket de depósitos se ensayó con Storage simulado. No protege frente a una carga privilegiada con `service_role`.
+- La sincronización de teléfono confirmado y PIN en un perfil apto durante la campaña solicita automáticamente la bienvenida. La RPC financiera `claim_beta_credit` deduce el jugador de la sesión y fija 16.000.000 de fichas por abono. La recarga requiere una referencia UUID. Solo se admite un abono de cada tipo por jugador en toda Beta 1. El recibo conserva el saldo de ese momento. El saldo actual se consulta en la billetera. Una billetera heredada o descuadrada no recibe fichas.
+- Los dos abonos suman 3.200.000.000 de unidades internas, comprobados con `bigint`. La RPC conserva el bloqueo por jugador, el asiento inmutable y la actualización de la billetera en la misma transacción. Se conserva la firma de `process_ledger_entry` para juego y se retira el acceso API a la implementación interna anterior. La prueba de cierre incluye apuesta, reintento, saldo insuficiente, premio y comisión.
+
+**TDD y pruebas.** Fallos iniciales reproducidos por privilegios de escritura y apertura fuera de plazo. En `supabase/tests/20261214205130_beta1_demo_economy.test.sql` se prueban también permisos, identidad, pausa, vencimiento, ampliación y reversión completa si la billetera no confirma. En `20261214205130_beta1_demo_economy_races.test.sql` se espera el bloqueo real entre dos conexiones `dblink`. Los reintentos simultáneos devuelven el mismo recibo. De dos identificadores distintos para la recarga solo uno obtiene el abono. Se adaptó la preparación de la mano de `20261213185901_replay_rpc_only.test.sql` sin cambiar las comprobaciones de privacidad.
+
+**Validación local.** `supabase/rehearsal/rehearse.py` aplicó 15 migraciones sobre el esquema local desde `20261204000000`. Pasaron 31 archivos SQL, 17 con los contratos financieros anteriores y 14 con los controles de beta. El simulacro de `pg_dump` y `pg_restore` reprodujo el contenido migrado. `supabase/rehearsal/recovery_e2e.py --recovery-only` validó aparte el caso de caída y reingreso de tres clientes sobre el esquema común con depósitos simulados. Se filtraron los otros 1.872 casos. La variante demo se comprobó por SQL, no con clientes de juego. Ver `docs/testing/TESTING.md`, `docs/admin/ADMIN_SECURITY.md` y E-018 en `docs/game/GAME_SCENARIOS.md` y `MESA_VERSIONS.md`.
+
+**Pendiente antes de abrir.** Conectar la consulta de destino y campaña desde web y motor, recuperar la bienvenida en accesos posteriores, cerrar las rutas reales, mostrar fichas y recibos, coordinar recarga con la reserva simultánea de asiento, habilitar transferencia demo y límite de 100.000 por mano. Verificar conciliación global, servicios y respaldo antes de preparar el proyecto actual. No se han modificado datos remotos, hecho commit ni push, ni desplegado código. **NO-GO**.
+
+## 31. Campaña en la web y el motor · 2026-12-14 · solo local
+
+**ECO-01, ECO-02 y E-018.** La rama `beta1-demo` comprobaba el origen de Supabase pero aún podía ofrecer mesas con la campaña cerrada. Si faltaba la billetera, la web intentaba crear una de saldo cero en COP. Tampoco se recuperaba la bienvenida al volver después de completar el PIN sin campaña. Se reutilizan las RPC de §30. Sin migración adicional.
+
+- **Web.** `W/lib/security/beta-campaign.ts` consulta el destino con un cliente de servidor sin cookies. Solo la sesión verificada del jugador solicita su bienvenida de 16.000.000 de fichas. `W/app/(auth)/auth-actions.ts` controla las solicitudes de registro por teléfono, la finalización de registro de Google y el reenvío del código de alta. Inicio de sesión, recuperación y soporte conservan su acceso. Este control en la aplicación no configura por sí solo las altas directas de Supabase Auth.
+- **Acceso y saldo.** `W/app/(player)/{dashboard,lobby}/page.tsx`, `W/components/dashboard/PlayerDashboard.tsx`, `W/app/actions/wallet.ts` y `W/components/player/transactions.tsx`. El inicio y el lobby explican el bloqueo y permiten reintentar. Se descarta un reintento antiguo si el servidor ya comunicó una pausa. La web lee el saldo actual de la billetera DEMO y reconoce ambos tipos de abono en el historial. Un error de consulta no crea una billetera ni presenta el saldo histórico del recibo como actual.
+- **Motor.** `G/services/SupabaseService.ts`, `G/rooms/core/ConnectionManager.ts` y `G/rooms/MesaRoom.ts`. Para una plaza nueva se exige campaña activa y bienvenida registrada. El reingreso por identidad conserva el asiento durante la gracia de 60 segundos. Si desaparece durante la consulta se rechaza el reingreso. Al vencer la cuenta atrás se vuelve a consultar la campaña y se revalidan participantes, saldo y operaciones en curso antes de iniciar. Ver E-018 en `docs/game/GAME_SCENARIOS.md`, `MESA_VERSIONS.md` y las rutas en `docs/product/ROUTES.md`.
+- **Ensayo con PostgreSQL.** `supabase/rehearsal/recovery_e2e.py --recovery-only` con el esquema local desde `20261204000000` aplicó las 15 migraciones, pasó el contrato SQL de la demo y los dos casos seleccionados de `G/rooms/__tests__/recovery-e2e.pg.test.ts`. Se filtraron 1.872 casos. En el clon demo se probó una sala con clientes simulados, destino cruzado, bienvenida única, saldo tomado del ledger pese a la cifra enviada por el cliente y recuperación de cartas tras la pausa. En el esquema común pasó la recuperación tras caída con tres clientes WebSocket. Ver `docs/testing/TESTING.md`.
+
+**TDD y validación local.** Antes de implementar los controles fallaron los casos de admisión y cuenta atrás del motor, alta, lobby y billetera de la web. Se reprodujo también una respuesta obsoleta en el inicio. Se ajustaron las pruebas de arranque, moderación de voz y sorteo para usar el destino local y esperar las consultas asíncronas. La suite completa del motor pasó con 48 archivos, 1.801 pruebas aprobadas y 1.874 omitidas. Después se comprobó por separado la expiración durante el reingreso en las 44 pruebas de `ConnectionManagerReconnection.test.ts`. Web con 257 suites y 2.836 pruebas aprobadas. TypeScript correcto en ambas aplicaciones, lint web sin errores y con dos avisos previos. Compilación web aislada con 59 páginas, comprobaciones del destino correctas y clave sintética ausente de los archivos estáticos. Next.js 16.4.2 volvió a detener la compilación por seguridad y permitió repetirla. Sigue pendiente actualizarlo (SEG-12). `git diff --check` correcto.
+
+**Siguiente bloque.** Adaptar la billetera y los controles de jugador y administrador a fichas, retirar los accesos a pagos reales y coordinar la recarga única con la reserva de asiento. Los textos y enlaces anteriores aún son visibles. Después quedan la transferencia demo, el límite acumulado de 100.000 por jugador y mano, la guía y los reportes de voz. Antes de abrir, probar Auth, las sesiones de navegador y los servicios conjuntos de la campaña. Sin cambios de dependencias, commit, push, migraciones remotas ni despliegue. **NO-GO**.
+
+## 32. Billetera de fichas, recarga y reserva de plaza · 2026-12-14 · solo local
+
+**ECO-01/03/04/08/09, SEG-06 y E-019.** En `beta1-demo` todavía se ofrecían operaciones reales y el motor podía leer el saldo antes de registrar el asiento. Una recarga simultánea podía dejar al jugador con una cifra anterior en la mesa. Se cierra esa ventana y se conecta la emisión de §30 a la billetera. La transferencia demo sigue pendiente.
+
+- **Jugador.** `W/app/(player)/wallet`, `W/app/actions/wallet.ts`, `W/components/wallet`, `W/lib/beta-credits.ts` y las vistas de inicio, mesa, soporte y repeticiones. La bienvenida y la única recarga son de 16.000.000 de fichas cada una. Se permite guardar la recarga o confirmarla aunque todavía haya saldo, fuera de la mesa y sin mano pendiente. El sistema la acredita automáticamente. Se reutiliza la referencia del intento al reintentar y se valida el recibo antes de mostrar éxito. El historial conserva ambos abonos con hora de Colombia y referencia para soporte. El saldo actual se consulta aparte.
+- **Controles.** La acción web limita a cinco intentos por jugador y 30 por IP por minuto y se detiene si falla Redis. La base impone el cupo por cuenta incluso ante llamadas directas. Los enlaces antiguos de depósito y retiro redirigen sin iniciar pagos. `W/app/(admin)/admin` y `W/app/actions/admin-*` retiran los controles de aprobación, ajuste y compensación y conservan la auditoría con AAL2. `G/rooms/MesaRoom.ts` corta la búsqueda para transferencias, el envío y el aviso antiguo de depósito por socket. Ver `ROUTES.md` y `ADMIN_SECURITY.md`.
+- **Reserva.** `supabase/migrations/20261214212401_beta1_reserve_seat.sql`, `G/services/SupabaseService.ts`, `G/rooms/core/{ConnectionManager,TableSeats}.ts` y `MesaRoom.ts`. La reserva obtiene saldo conciliado y secuencia contable bajo el mismo bloqueo que la recarga. Se verifica antes de repartir. Se conservan 60 segundos de reconexión. Una reserva confirmada en la base cuya respuesta se pierda puede impedir la entrada o la recarga hasta dos minutos. Ver E-019 en `GAME_SCENARIOS.md` y `MESA_VERSIONS.md`.
+
+**TDD y validación local.** Se reprodujeron fallos de recarga, accesos heredados, reserva simultánea y presentación de importes antes de corregirlos. Las pruebas de flujos reales retirados en la rama demo se sustituyeron por pruebas de bloqueo y de fichas.
+
+- Web con 252 suites y 2.680 pruebas aprobadas. La medición previa al último caso de repetición cubrió 2.679 pruebas, 99,45 % de líneas, 93,73 % de ramas y 98,68 % de funciones. Motor con 48 archivos aprobados, uno omitido, 1.816 pruebas aprobadas y 1.874 omitidas. Tras los últimos ajustes pasaron 349 pruebas seleccionadas del motor. TypeScript correcto en ambas aplicaciones, lint web sin errores y con dos avisos previos. Compilación aislada de 60 páginas con destino local verificado y sin clave sintética en los archivos públicos. Next.js 16.4.2 volvió a mostrar el aviso de seguridad antes de permitir la compilación al repetirla (SEG-12).
+- Navegador local con datos simulados a 320 y 360 píxeles. Se corrigieron el desbordamiento del saldo y la diferencia entre servidor y navegador al presentar la hora. Queda probar el recorrido completo con Auth, Redis, Storage y sesiones reales.
+- PostgreSQL local con el esquema disponible desde `20261204000000`. `rehearse.py --restore-drill` aplicó 16 migraciones, pasó 33 archivos SQL, incluidos los dos `20261214212401_beta1_reserve_seat*`, y verificó la restauración. `recovery_e2e.py --recovery-only` pasó dos casos y filtró 1.872. En la demo se verificaron una baja tardía y la entrada con 32.000.000 tras reintentar la recarga sin gastar fichas. Ver `docs/testing/TESTING.md` para el alcance de las simulaciones.
+
+**Siguiente bloque.** Un único envío demo por jugador de hasta 50.000 fichas en toda la campaña, con el mismo cupo en billetera y mesa. Después quedan el máximo acumulado de 100.000 por jugador y mano, los textos públicos, la guía y los reportes de voz de hasta dos minutos. Siguen pendientes la conciliación global, el ensayo con servicios conjuntos y la separación operativa. Sin intervención en Supabase remoto, cambios de dependencias, commit, push ni despliegue. **NO-GO**.
+
+## 33. Envío único de fichas desde billetera o mesa · 2026-12-14 · solo local
+
+**ECO-08, SEG-06 y E-020.** El mecanismo anterior usaba límites diarios y búsqueda por teléfono. En §32 se había bloqueado el envío en la aplicación. La RPC de búsqueda aún conservaba permisos directos. En `beta1-demo` se cierran esos permisos y se incorpora el [protocolo de envío demo](../finance/transferencias-protocolo.md). Las RPC de dinero siguen cerradas.
+
+**Regla del piloto.** Un envío exitoso por jugador durante toda la campaña, incluso si se amplía. Recibir no consume el cupo. Se aplican los parámetros propuestos en §25, de 1.000 a 50.000 fichas en múltiplos de 1.000 y conservando 50.000 o el mínimo de la sala si es mayor. Hay que confirmar el destinatario y la cantidad antes de enviar.
+
+- **Web.** `W/app/actions/{transfer,wallet}.ts`, `W/lib/beta-credits.ts`, `W/components/wallet/{TransferModal,WalletContent}.tsx`, `W/components/game/WaitingRoom.tsx` y `W/app/play/[id]/page.tsx`. En billetera se exige el apodo exacto y ambas cuentas fuera de mesa. En la sala de espera se selecciona a otro jugador conectado antes de la cuenta atrás. El reintento conserva el identificador de operación mientras siga montada la pantalla. Tras recargar la página se puede comprobar el historial. La acción web admite cinco intentos de envío por jugador y 30 por IP al minuto, con Redis obligatorio. La consulta de cupo y la de alias tienen límites separados.
+- **Historial y auditoría.** `W/components/player/transactions.tsx`, `W/components/dashboard/PlayerDashboard.tsx` y `W/components/admin/LedgerFilters.tsx`. Se distinguen envíos y entradas. La lectura por secuencia evita perder la recarga o el débito propio cuando llegan muchos ingresos. El inicio calcula el estado de recarga con todos los recibos antes de mostrar los tres más recientes.
+- **Motor.** `G/rooms/{MesaRoom,commands/BetaTransferCommand,core/TableSeats,core/WalletSync}.ts` y `G/services/SupabaseService.ts`. Evento exclusivo `beta-transfer`, máximo de cinco solicitudes por plaza y minuto. Solo se aplican saldos confirmados para las reservas vigentes. Si se pierde el acuse, se repite una vez la misma operación. Si sigue sin confirmarse, se suspende el reparto hasta confirmar el envío o liberar ambas plazas. Ver E-020 en `GAME_SCENARIOS.md` y `MESA_VERSIONS.md`.
+- **PostgreSQL.** `supabase/migrations/20261214231006_beta1_demo_transfer.sql` y `supabase/rehearsal/rehearse.py`. Las dos RPC comparten un índice único de débito y el mismo orden de bloqueo por cuenta. Comprueban identidad, bienvenida, campaña, reservas, conciliación y saldo mínimo. Se valida el apodo público del destinatario en mesa y se prioriza la coincidencia exacta en la búsqueda. Los dos asientos, los saldos derivados y el recibo de `player_transfers` se confirman juntos. La billetera del emisor no recibe el saldo del destinatario.
+
+**TDD y validación local.** Se observaron los fallos antes de implementar los contratos de envío, la hoja compartida, los controles de identidad, los límites y el historial. Se reprodujeron un fallo tras debitar, la pérdida del acuse, la desaparición de una coincidencia exacta entre más de diez apodos y el acceso directo a la búsqueda por teléfono.
+
+- 253 suites web con 2.738 pruebas aprobadas. Cobertura del 99,45 % de líneas, 93,80 % de ramas y 98,70 % de funciones. Motor con 49 archivos aprobados, uno omitido, 1.865 pruebas aprobadas y 1.874 omitidas. Tras completar los ajustes de apodo y frecuencia se verificaron por separado las 34 pruebas de `BetaTransferCommand.test.ts`. TypeScript correcto en ambas aplicaciones. Lint web sin errores con los dos avisos previos. Build aislado con 60 páginas, comprobación de destino y ausencia de la clave sintética en los archivos públicos. Next.js 16.4.2 volvió a exigir repetir la compilación por el aviso de seguridad (SEG-12).
+- `rehearse.py --restore-drill` desde el esquema local `20261204000000` aplicó 17 migraciones y pasó 35 archivos SQL y la restauración. Las pruebas `20261214231006_beta1_demo_transfer*` incluyen cuatro carreras con `dblink`. Pasaron los dos casos seleccionados de `recovery_e2e.py --recovery-only`. Tras perder el acuse y repetir el envío de 50.000, el saldo conjunto se mantuvo en 48.000.000 de fichas, repartidas en 31.950.000 y 16.050.000. PostgreSQL real local con Auth, transporte de PostgREST y Redis simulados en demo.
+- Comprobación visual de la billetera a 320 × 640 y de la sala a 844 × 390 con datos simulados. Pendiente la prueba conjunta en dos dispositivos con los servicios de la campaña. `git diff --check` correcto.
+
+**Siguiente bloque.** Límite acumulado de 100.000 fichas por jugador y mano, incluyendo subidas, fases, reinicios de pique y reconexión. Quedan los textos públicos, la guía, los reportes por voz, la conciliación global y la separación operativa. Sin cambios de dependencias, commit, push, intervención en servicios remotos ni despliegue. **NO-GO**.
+
+## 34. Máximo de 100.000 fichas por jugador y mano · 2026-12-14 · solo local
+
+**Causa y criterio de cómputo.** El saldo de la billetera, la apuesta de la ronda y los aportes netos al pozo no permiten reconstruir cuánto se ha arriesgado tras una devolución. En `beta1-demo` se acumula el importe bruto por jugador y `game_id`, incluida la banda pendiente de cobro. El tope equivale a 10.000.000 de unidades internas. Premios, devoluciones, nuevas fases, reinicios del pique y reconexiones conservan el consumo. Se renueva al comenzar otra mano. Ver E-021 en [escenarios](../game/GAME_SCENARIOS.md) y [motor 4.7.0-beta.1](../game/MESA_VERSIONS.md).
+
+- **Motor.** `G/schemas/GameState.ts`, `G/rooms/core/hand-budget.ts`, `G/rooms/MesaRoom.ts`, los comandos `PlayerActionCommand`, `PiqueVotingCommand` y `ShowdownCommand`, y `phases/ShowdownPhase.ts`. Las subidas excesivas conservan el turno. «Resto» e igualaciones parciales usan el menor importe entre saldo y cupo. Agotar el cupo conserva descarte, declaración y derechos sobre los pozos. Si el pique se integra al principal, los niveles de aporte y la comisión distinguen a quienes todavía pueden disputarlo. Si otro reparto de pique exige más del cupo disponible, el jugador espera la siguiente mano.
+- **Recuperación.** `G/rooms/core/{ConnectionManager,RecoverySnapshot}.ts` y `G/services/SupabaseService.ts`. El contador viaja con la identidad durante el cambio de sesión. La gracia se mantiene en 60 segundos. Se exige un contador válido en la captura y se contrasta con el ledger. Las capturas anteriores sin este dato requieren revisión.
+- **PostgreSQL.** `supabase/migrations/20261214234803_beta1_hand_limit.sql` y `supabase/rehearsal/rehearse.py`. El bloqueo por cuenta serializa apuestas y reservas de banda. El cobro posterior sustituye la deuda una sola vez y exige su recibo. Los reintentos idénticos recuperan el asiento original. Se limita también el pique de mesas nuevas o modificadas. El ensayo anterior de envíos simula el consumo en 160 manos independientes.
+- **Interfaz.** `W/components/game/{Board,ActionControls,WaitingRoom}.tsx`, `W/config/table-presets.ts`, `W/components/admin/CreateTableModal.tsx` y `W/app/actions/admin-tables.ts`. La sala anuncia el máximo. La mesa distingue el cupo del saldo, descarta selecciones desactualizadas y explica la espera por cupo insuficiente. Se impide configurar o proponer un pique superior al máximo.
+
+**TDD y validación local.** Se reprodujeron antes de corregirlos el exceso entre fases, la pérdida de cupo consumido al reconectar, el cálculo de comisión con un jugador que solo aportó al pique y el mensaje de espera sin explicación. Pruebas en `hand-budget.test.ts`, `HandBudgetActions.test.ts`, `MesaRoom.test.ts`, `ConnectionManagerReconnection.test.ts`, las suites de servicio, mesa web y creación de mesas, y los dos archivos SQL `20261214234803_beta1_hand_limit*`.
+
+- En `recovery_e2e.py --recovery-only` pasaron los dos casos seleccionados. Con 31.950.000 fichas disponibles, el motor aceptó 5.000 de pique, rechazó una subida de 95.000,01 antes de invocar la RPC y confirmó 95.000 de resto. PostgreSQL rechazó otra centésima y detectó el contador manipulado. En el clon de campaña se prueba el contrato completo. El adaptador de la copia histórica conserva la firma anterior. Ver [entorno y alcance](../testing/TESTING.md).
+- Vista local con datos simulados a 667 × 375 y 844 × 390. La sala requiere desplazamiento vertical en la pantalla menor. Falta verificar con dos dispositivos y los servicios reales de la beta.
+- `rehearse.py --restore-drill` con el esquema local y corte `20261204000000` aplicó 18 migraciones y pasó 37 archivos SQL. Las tres carreras nuevas con `dblink` cubren dos subidas, un reintento idéntico y una banda con deuda frente a otra apuesta. La restauración con `pg_dump` y `pg_restore` reprodujo el contenido.
+- Web con 253 suites y 2.755 pruebas aprobadas. Cobertura del 99,45 % de líneas, 93,86 % de ramas y 98,70 % de funciones. TypeScript correcto en web y motor. Lint web sin errores y con los dos avisos previos. Compilación aislada de 60 páginas, destino local verificado y clave sintética ausente de los archivos públicos. Next.js 16.4.2 requirió repetir la compilación por el aviso de seguridad SEG-12, que sigue abierto.
+- En la suite completa, una prueba histórica de límite contable intentaba subir 1.000.000 de fichas. Se acercó el pozo inicial ficticio al máximo de enteros de 32 bits y se comprobó que la subida de 50.000 se acepta y la igualación excesiva se rechaza. En otra prueba, el reloj de una mesa anterior de Guerra de Juego venció durante el reparto de un empate. Se aíslan los relojes al terminar cada caso en `MesaRoom.test.ts` y `mesa-room-test-helpers.ts`. Se mantuvo la exigencia de exactamente dos pagos.
+- Motor con 51 archivos aprobados y uno omitido, 1.922 pruebas aprobadas y 1.874 omitidas. La matriz completa de integración con PostgreSQL queda para CI. `git diff --check` correcto y revisión de espacios en los archivos nuevos.
+
+**Siguiente bloque.** Actualizar los textos públicos, las reglas y la explicación de los límites de la beta. Siguen pendientes la guía opcional, los reportes de voz de hasta dos minutos, la conciliación global, SEG-12 y la separación operativa. Sin cambios en `main`, dependencias, commit, push, servicios remotos ni despliegue. **NO-GO para apertura pública**.
+
+## 35. Explicación pública de Beta 1 y retirada de promociones de dinero · 2026-12-14 · solo local
+
+**ECO-05.** La portada y la ayuda todavía enseñaban a pagar por Nequi, subir comprobantes y retirar dinero. Las grabaciones de instalación, acceso y amigos también mostraban controles de la billetera antigua. Sustituir solo el texto de los subtítulos habría dejado las instrucciones de pago en pantalla.
+
+- **Reglas de participación.** `W/components/beta-limits.tsx` reúne la bienvenida de 16.000.000 de fichas, el máximo de 100.000 por jugador y mano, una recarga automática del mismo importe y un envío de 1.000 a 50.000, con reserva y condiciones de mesa. Se explica que las fichas carecen de valor monetario y que la campaña común de 30 días puede cambiar sin renovar los cupos. Se conserva el reporte de texto. No se anuncia la grabación de audio.
+- **Portada y acceso.** `W/components/landing/{public-content,sections/*}`, `W/app/{page,layout}.tsx`, `apps/web/public/manifest.json`, `W/components/auth/AuthShell.tsx`, `W/app/(auth)/{login,register}/player` y `W/components/dashboard/PlayerDashboard.tsx`. Las preguntas visibles y los datos estructurados usan la misma fuente. La promoción se sustituye por el resumen en `/#promo`. El alta y el acceso enlazan el resumen. Quien completa el perfil de Google puede leerlo sin abandonar el formulario. Inicio enlaza los límites del reglamento.
+- **Ayuda pública.** `W/components/landing/tutorialCatalog.ts`, `sections/TutorialsSection.tsx` y `apps/web/public/tutorials/register-1.vtt`. Se mantiene el vídeo subtitulado de registro. Siete guías escritas cubren instalación opcional, inicio de sesión, primera partida, recarga, envío, menú de mesa y amigos. Los 32 archivos incompatibles se trasladan a `apps/web/archivo-multimedia/` conservando su contenido. Incluir ambos lados del traslado al preparar el commit. Antes de publicar, comprobar que ningún proceso de generación o caché del despliegue anterior vuelva a servirlos.
+- **Reglamento y condiciones.** `W/lib/official-rulebook.ts`, `W/components/rules/{RulesContent,rulesGuide}`, `W/components/game/RulesModal.tsx`, `W/app/{rules,security-policy}` y `W/app/(legal)/{terms,privacy}`. La variante del reglamento 4.0.0-beta.1 explica el pique, la banda y el resto. El ejemplo de comisión descuenta el 5 % de lo ganado después de restar el aporte del ganador. Se distingue el cierre de la campaña de una solicitud de eliminación de cuenta. Pendientes la decisión operativa de conservación de datos y revisión de los textos antes de abrir.
+
+**TDD y revisión local.** Los casos iniciales detectaron mensajes, recursos y rutas de la economía anterior, discrepancias de reglas y falta de explicación en los accesos. Se verifican las cantidades, la navegación con teclado, el funcionamiento de las guías, el contenido del catálogo, los subtítulos, las condiciones y el acceso desde Inicio. La revisión visual detectó el nombre del club duplicado en los títulos de registro, acceso y reglas y un salto de línea en «Beta 1» que se corrigieron.
+
+- Suite web completa con 253 suites y 2.763 pruebas aprobadas. Cobertura del 99,46 % de líneas, 93,87 % de ramas y 98,70 % de funciones antes del último ajuste de estilos del selector de avatares. Tras el ajuste se repitieron las cuatro pruebas del selector y la suite web completa. TypeScript correcto. Lint sin errores y dos avisos previos en Jest y el middleware de Supabase. `git diff --check` correcto. Sin cambios de motor ni de SQL en este bloque.
+- Compilación aislada con configuración sintética, 60 páginas, verificación del destino local y clave de prueba ausente de los archivos públicos. Next.js 16.4.2 requirió repetir el comando por el aviso SEG-12. Se verificaron respuestas HTTP 200 para portada, acceso, registro, reglas, condiciones y privacidad. Las 32 URL retiradas devolvieron 404 y las copias se compararon byte a byte con Git. Los tres recursos del vídeo de registro respondieron correctamente.
+- Navegador local a 320 × 640, 390 × 844 y 1280 × 800 en distintos tramos del recorrido. Se comprobó el salto a límites, la guía de envío y la carga del vídeo con subtítulos. A 320 px las descripciones ocultas de `W/components/auth/avatar-selector.tsx` provocaban un ancho de 346 px en el registro. Se limitó su ancho a la columna y se verificaron 320 px con cuatro y con ocho avatares. Sin conexión a Turnstile, envío de formularios ni SMS en esta prueba.
+
+**Siguiente bloque.** Guía opcional dentro de la aplicación según §26, con pasos que el jugador pueda retomar. Siguen pendientes los reportes de voz de hasta dos minutos, las pruebas físicas, la conciliación global, la separación operativa y SEG-12. Sin cambios en `main`, instalaciones, commit, push, operaciones en servicios de la campaña ni despliegue. **NO-GO para apertura pública**.
+
+## 36. Conoce Mesa Primera · 2026-12-14 · solo local
+
+**Motivo.** Las guías públicas de §35 explicaban la beta, pero dentro de la aplicación faltaba un espacio para practicar y volver al mismo paso. En `beta1-demo`, `W/components/dashboard/PlayerDashboard.tsx` ofrece «Conoce Mesa Primera» en Inicio cuando se ha cargado la bienvenida. La guía se abre a petición del jugador.
+
+- **Práctica.** `W/components/dashboard/beta-guide.tsx` usa la hoja del jugador para entrar a una mesa de ejemplo, calcular el cupo restante de la mano, consultar un recibo, simular una recarga y un envío y leer un ejemplo de reporte. Las confirmaciones explican el uso único de cada operación. Se puede saltar cualquier ejercicio, volver atrás y repasar la guía completa. Los ejemplos funcionan con saldo cero y cupos agotados. No crean asientos, reservas ni reportes.
+- **Avance.** Se guarda en `localStorage` solo el paso o la marca de finalización. La clave usa el identificador de bienvenida, único por jugador y campaña. El progreso se limita a ese navegador y se pierde al borrar sus datos. Si el almacenamiento falla, se avisa que el avance solo se conserva mientras se permanezca en Inicio. Las respuestas se descartan al salir del paso.
+- **TDD.** `W/components/dashboard/__tests__/beta-guide.test.tsx` reprodujo primero la falta de acceso y después la pérdida de foco al desaparecer el botón de un ejercicio. Las 25 pruebas de Inicio y la guía pasaron, incluidas las de cambio de cuenta, acceso denegado, almacenamiento bloqueado, datos inválidos, cierre con Escape y ausencia de llamadas a acciones de billetera y soporte.
+- **Navegador local.** Inicio con datos ficticios en una copia aislada, a 320 × 640, 390 × 844 y 1280 × 800. Se ajustó el acceso de cuatro a dos líneas a 320 px. Se comprobó que recargar permite retomar el paso 5 o repasar tras finalizar y que Escape devuelve el foco al acceso. Quedan pendientes los dispositivos físicos y la sesión con datos reales de prueba.
+- **Validación web.** 254 suites y 2.771 pruebas aprobadas. Cobertura del 99,46 % de líneas, 93,88 % de ramas y 98,71 % de funciones. TypeScript y `git diff --check` correctos. Lint sin errores y dos avisos previos en Jest y el middleware de Supabase. La compilación aislada generó 60 páginas tras repetir el comando por el aviso SEG-12 de Next.js 16.4.2. Se verificaron el destino local y la ausencia de la clave sintética en los archivos públicos.
+
+**Siguiente bloque.** Reportes por voz de hasta dos minutos con alternativa de texto según §26. Siguen pendientes la conciliación global, la separación operativa y SEG-12. El bloque no modifica el motor, SQL ni `main`. Sin instalaciones, commit, push, operaciones sobre servicios de la campaña ni despliegue. **NO-GO para apertura pública**.
+
+## 37. Contar un problema por voz o texto · 2026-12-14 · solo local
+
+**Motivo.** El formulario exigía escribir y la deduplicación por contenido podía fusionar notas distintas. La experiencia se limita a `beta1-demo`. Se mantiene el envío de texto y se admite una nota de hasta dos minutos sin título ni descripción obligatoria.
+
+- **Jugador.** `W/components/player/bug-report.tsx`, `W/hooks/use-beta-recorder.ts`, `apps/web/public/beta-recorder.mjs` y `W/lib/beta-report.ts`. En Inicio y Lobby se elige entre un fallo, una duda o una sugerencia. Solo «Grabar audio» pide permiso. Se puede detener, escuchar, repetir, descartar o enviar. El micrófono se libera al detener, cerrar, ocultar la página, salir o sufrir una interrupción. Con permiso denegado sigue disponible el texto. Si se pierde la respuesta, se puede reintentar la misma grabación mientras se permanezca en esa pantalla. El borrador solo vive en memoria.
+- **Mesa.** `W/app/play/[id]/page.tsx`, `W/components/game/{game-header,Lobby}.tsx` y `W/components/dashboard/PlayerDashboard.tsx`. Durante la partida se puede escribir o «Marcar para contar después». Solo se guarda una marca por jugador en `sessionStorage` de esa pestaña. Al volver al lobby se puede quitar o enviar el reporte con origen Mesa. No se detiene el juego ni se abre el micrófono de reportes en la mesa. El formulario no consulta LiveKit, cartas ni estado de la partida.
+- **Envío.** `W/app/actions/beta-voice.ts` verifica sesión y perfil, aplica límites de intentos por cuenta e IP y comprueba la estructura completa del WAV PCM16 mono de 12 kHz. Máximo de 2.880.044 bytes incluidos 44 de cabecera. Cada intento usa una ruta distinta sin sobrescribir. La RPC de servicio comprueba el objeto, toma el mismo bloqueo que el texto y registra caso, mensaje y metadatos en una transacción. Mantiene tres reportes por cuenta en diez minutos. El identificador de operación y la huella SHA-256 permiten reconocer el reintento. Se retiran las copias sobrantes y se difiere la limpieza si se desconoce el resultado de la transacción.
+- **Escucha privada.** `W/components/{beta-voice-player,SupportChat}.tsx`, `W/app/(admin)/admin/consultas` y `W/lib/security/csp.ts`. El titular puede escuchar desde «Mis reclamos». El administrador necesita AAL2 y abre el detalle en `/admin/consultas?beta=1`. La descarga se solicita al pulsar el botón. No se transcribe ni se publica el audio. Se actualizaron la guía de Inicio, la portada, los tutoriales, la política de privacidad, las condiciones y `docs/admin/ADMIN_SECURITY.md`.
+- **Conservación propuesta.** La migración `20261215010755_beta1_voice_reports.sql` bloquea la escucha a los 30 días desde el envío, independientemente de la duración de la campaña. `G/cron/beta-voice-cleanup.ts` y `G/index.ts` ejecutan la limpieza al arrancar y cada hora, en hasta diez lotes de 100 objetos. Incluye archivos sin caso pasadas dos horas. Si falla Storage, se reintenta en el siguiente ciclo. El historial del caso y sus metadatos permanecen. Revisar el plazo y dimensionar almacenamiento y transferencia antes de la apertura.
+
+**Validación local y TDD.** Las pruebas iniciales reprodujeron la falta de controles de audio, la posibilidad de simular la etiqueta de voz con texto y la pérdida de confirmación si fallaba la limpieza de un reintento. También se corrigió el límite de texto al cambiar de motivo. Se probaron permisos tardíos o denegados, interrupciones, reintentos, manipulación de cabecera, autorización, recordatorios y reproducción desde el historial.
+
+- `supabase/rehearsal/rehearse.py` con el esquema local `20261204000000`, 19 migraciones, 39 pruebas SQL y restauración. Las pruebas `20261215010755_beta1_voice_reports` y `_races` incluyen dos intentos simultáneos y una carrera entre texto y voz por el último cupo. En Docker temporal con Auth, PostgREST y Storage locales se comprobó el archivo de 120 segundos byte a byte, el recibo único, el titular, la denegación a terceros y a admin AAL1, el acceso con TOTP y AAL2, el bloqueo de acceso directo al bucket, la caducidad y la eliminación. Se retiró el proyecto temporal.
+- Chromium local con micrófono sintético y una copia de la web con sesión y almacenamiento simulados. En 390 × 844 se verificaron la vista previa, repetir, el corte automático a 119,98 s, el envío y la reproducción posterior mediante las acciones de servidor. En 320 × 640 se movieron el temporizador y «Detener» al pie fijo para que no quedaran parcialmente ocultos. Se volvió a probar grabar y detener a ese ancho.
+- Redis local en un socket temporal reprodujo el rechazo del primer envío al ejecutar simultáneamente los límites de usuario e IP con la conexión todavía cerrada. `W/utils/redis.ts` espera una única conexión inicial compartida sin activar la cola ni aceptar operaciones si falla Redis. Se repitió la prueba real con ambos límites correctos. Pasaron 128 pruebas relacionadas con el control distribuido, voz, LiveKit, billetera y transferencias.
+- Suite web completa con 258 suites y 2.837 pruebas aprobadas. Antes de las dos últimas pruebas de arranque de Redis se midió un 99,47 % de líneas, 94,05 % de ramas y 98,73 % de funciones en toda la web. Tras el ajuste se repitió la suite completa y se midió el módulo de Redis con 100 % de líneas y funciones y 95,83 % de ramas.
+- Motor con 26 pruebas de limpieza, arranque y cierre aprobadas. TypeScript correcto en motor y web. Lint web sin errores, con los dos avisos previos en Jest y el middleware de Supabase. Compilación aislada con 60 páginas, destino local verificado y clave sintética ausente de los artefactos públicos. Fue necesario repetir el comando por el aviso de seguridad SEG-12 de Next.js 16.4.2.
+
+**Pendientes.** Probar con micrófonos físicos en Safari iOS sin PWA, Chrome Android y escritorio, incluida la transición desde una mesa con voz. Falta probar la aplicación completa con Auth, Redis y Storage juntos. Siguiente bloque propuesto, conciliación global de fichas (ECO-06). Siguen pendientes SEG-12 y la separación operativa. Sin cambios en `main`, instalaciones, commits, push, operaciones en la campaña remota ni despliegue. **NO-GO para apertura pública**.
+
+## 38. Conciliación global de fichas demo · 2026-12-14 · solo local
+
+**Causa y alcance.** El cron comparaba dos consultas que podían leer saldos de instantes diferentes. La cola podía omitir errores y dar por revisada una billetera cuya consulta había fallado. Dos descuadres opuestos podían cancelarse en el total. El panel también podía presentar sumas parciales. Se reprodujeron estos fallos antes de implementar los controles de OPS-08 y ECO-06 en `beta1-demo`.
+
+- **Base de datos.** `supabase/migrations/20261215013358_beta1_ledger_reconciliation.sql` añade `beta_reconcile_ledger()`. Una sola lectura calcula la diferencia entre el neto del libro mayor y el saldo de las billeteras e indica cuántas cuentas y asientos se revisaron. Verifica la cadena de saldos por secuencia, moneda, duplicados, huérfanos, bienvenida y recarga de 16.000.000 de fichas, además de los dos asientos de cada envío y su recibo. En cada mano comprueba aportes, devoluciones, premios brutos y recibos de comisión. Se permite un pozo pendiente en una mano abierta. Al terminarla, los aportes deben igualar las devoluciones y los premios brutos. La consulta no modifica saldos ni genera ajustes.
+- **Motor.** `G/services/ledger-reconciliation.ts`, `G/cron/integrityCheck.ts` y `G/workers/index.ts` comparten la comprobación. El cron consulta cada hora sin depender de Redis. Si la revisión queda incompleta, intenta programar un reintento a los 60 segundos. BullMQ falla ante cualquier informe incompleto o descuadre. El motor emite alertas críticas con datos agregados y agrupa las repeticiones por causa y hora UTC en `server_alerts`.
+- **Administración.** `W/app/actions/admin-dashboard.ts` y `W/app/(admin)/admin/page.tsx` exigen admin con AAL2 para la consulta. La base también comprueba el permiso. El panel reserva **Operativo** para cobertura total, diferencia cero y ninguna anomalía. El panel marca **Crítico** si hay un centavo de diferencia o una anomalía con neto cero. Un error, una respuesta inválida o una lectura parcial dan **Incompleto** con los saldos sin verificar ocultos. Los agregados históricos de volumen y comisión se muestran como no disponibles si faltan las métricas. Ver [seguridad administrativa](../admin/ADMIN_SECURITY.md).
+
+**TDD y comprobaciones locales.**
+
+- `supabase/tests/20261215013358_beta1_ledger_reconciliation{,_races}.test.sql`, registradas en `supabase/rehearsal/rehearse.py`. Se probaron 1.004 cuentas, recarga idempotente, transferencia, liquidación de tres jugadores con y sin comisión, cierre prematuro, comisión sin premio, recibo huérfano, cadena rota, duplicados y descuadres compensados. Dos conexiones comprobaron que una recarga confirmada durante la lectura solo aparece en el informe siguiente. Desde el esquema local de referencia `20261204000000` pasaron 20 migraciones, 41 pruebas SQL y restauración con `pg_dump` y `pg_restore`.
+- PostgREST local con JWT sintéticos devolvió HTTP 200 al motor y al admin AAL2, 403 al jugador AAL2 y al admin AAL1, y 401 sin sesión. Se verificaron los 12 campos agregados. El motor conectado a PostgREST guardó una única alerta ante dos detecciones del mismo recibo sin asientos. Redis y BullMQ se probaron por separado con respuestas HTTP simuladas. En una prueba puntual con 100.006 asientos sintéticos, 5.000 manos y 1.004 cuentas, dos lecturas locales tardaron 244 y 229 ms. Se prepararon los datos en dos lotes con estadísticas actualizadas tras agotar 30 s en la inserción inicial. Los tiempos miden solo la lectura en este equipo.
+- `G/cron/__tests__/integrityCheck.test.ts` y pruebas de alertas y recuperación, 67 aprobadas. Suite del motor con 52 archivos aprobados, uno omitido, 1.973 pruebas aprobadas y 1.874 omitidas. Se repitió sin clave de servicio tras interferir una clave sintética con una prueba de ausencia de configuración.
+- `W/__tests__/actions/admin-dashboard{,-support-count}.test.ts` y `W/app/(admin)/admin/__tests__/page.test.tsx`, 54 pruebas aprobadas. Panel verificado con datos simulados en Chromium a 320 × 640 y 1280 × 800. En la primera ejecución web fallaron dos pruebas mientras se modificaba la PWA en paralelo. Al repetirla pasaron las 258 suites y 2.875 pruebas, con 99,39 % de líneas, 94,10 % de ramas y 98,67 % de funciones.
+- TypeScript correcto en ambas aplicaciones. Lint web sin errores, con los dos avisos previos en Jest y el middleware de Supabase. Compilación aislada de 60 páginas con destino local y sin la clave sintética en archivos públicos. Se repitió por el aviso de seguridad de Next.js 16.4.2 (SEG-12). `git diff --check` correcto.
+
+**Pendientes y publicación.** Los −1.000.000 centavos documentados en §22 siguen sin medición actual. Investigar el histórico en una copia restaurada y autorizada. Conservarlo intacto y verificar una base exclusiva de la campaña antes de abrir. La migración retira al cliente las dos consultas de totales antiguas. Coordinar su aplicación antes del motor y el panel nuevos con el acceso cerrado. Verificar sesiones reales, alertas, tiempos y cobertura en el destino autorizado. Sigue pendiente SEG-12. Se propone ensayar en local la apertura y el cierre de una campaña limpia según §28. Sin cambios en `main`, versiones de dependencias, commits, push, servicios remotos ni despliegue. **NO-GO para apertura pública**.
+
+## 39. Ensayo de apertura, cierre y restauración · 2026-12-14 · solo local
+
+**Objetivo.** Verificar el ciclo completo de las fichas sobre una base limpia de `beta1-demo` sin modificar el proyecto actual. El ensayo anterior restauraba una copia del esquema migrado tomada antes de las pruebas. El caso de integración de la demo dejaba una mano con fichas en el pozo.
+
+**Fallos reproducidos y correcciones con TDD.**
+
+- El motor podía comenzar a repartir mientras seguía esperando el alta de la partida. En `G/rooms/MesaRoom.ts` y `G/rooms/phases/SorteoPhase.ts` el sorteo inicial y los piques siguientes esperan confirmación. Se eligió un límite de 15 segundos desde la solicitud, que incluye los 12 de barajado. Si falla o vence, vuelve al lobby sin repartir ni mover fichas. Un éxito tardío no reanuda el reparto. El contrato actual devuelve el mismo valor ante denegación y respuesta incierta. Ambos casos generan un aviso para revisar la referencia de partida. No se presupone que la base haya descartado la solicitud. La gracia de reconexión sigue en 60 segundos.
+- Se reprodujeron apuestas antes de iniciar una mano y después de liquidarla, la reapertura de una mano terminada al ampliar la campaña y un abono de banda sin débito. La migración exclusiva `20261215015122_beta1_campaign_close.sql` verifica el estado con bloqueo de fila y conserva los recibos de reintentos. Tras la liquidación solo admite cobros de banda ya reservados, con ambos movimientos enlazados al mismo recibo. Las anomalías de la prueba de §38 se preparan antes de marcar la mano como terminada.
+- `supabase/rehearsal/rehearse.py` mantiene la restauración original y añade la del clon con la campaña finalizada. `supabase/tests/fixtures/beta_archive.sql` verifica el cierre en una función temporal sin acceso desde la API. Exige campaña desactivada, conciliación completa, manos terminadas y ausencia de plazas, deudas, revisiones, reembolsos, alertas de integridad pendientes y operaciones de dinero real. Un saldo global correcto por sí solo permitía pasar por alto deudas pendientes.
+
+**Resultados locales.**
+
+| Ensayo | Emisión | Comisión | Saldo final | Diferencia |
+|---|---:|---:|---:|---:|
+| SQL, tres jugadores, 17 asientos | 64.000.000 fichas | 1.000 fichas | 63.999.000 fichas | 0 |
+| Motor con PostgreSQL, dos jugadores, 11 asientos | 48.000.000 fichas | 4.500 fichas | 47.995.500 fichas | 0 |
+
+- `supabase/tests/20261215015122_beta1_campaign_close{,_races}.test.sql` parte de cero, simula una ventana inicial de 30 días y cambia las fechas para probar el vencimiento y la ampliación. Se verificaron bienvenida, recarga y envío únicos, bloqueo de operaciones nuevas, última mano, recibos y deuda de banda. Diez repeticiones con dos conexiones confirmaron la contención real al cerrar frente a una recarga, una apertura y una apuesta. Sobre el esquema local de referencia `20261204000000` pasaron 21 migraciones, 43 pruebas SQL y dos restauraciones. Se compararon todas las tablas de `public` y la secuencia del libro mayor. La copia cerrada volvió a conciliar y el esquema común permaneció separado.
+- En `G/rooms/__tests__/recovery-e2e.pg.test.ts`, el segundo jugador completó el aporte tras vencer el plazo. Se devolvió el exceso, se pagó el pozo, se liberaron ambas reservas y se recuperaron los recibos sin duplicarlos. `recovery_e2e.py --recovery-only` pasó los dos casos seleccionados, con 1.872 filtrados. PostgreSQL y las RPC son reales. En la demo se simularon los clientes, Auth, el transporte de PostgREST y Redis.
+- `G/rooms/phases/__tests__/SorteoStartingLeave.test.ts` cubre apertura inicial y siguiente, éxito demorado, rechazo, error, espera agotada y respuesta tardía. En `G/rooms/__tests__/MesaRoom.test.ts` se ajustó el doble de creación para devolver la confirmación booleana. Suite completa del motor con 52 archivos aprobados, uno omitido, 1.980 pruebas aprobadas y 1.874 omitidas. TypeScript del motor y `git diff --check` correctos. Se actualizó E-018 en [escenarios](../game/GAME_SCENARIOS.md), [versiones](../game/MESA_VERSIONS.md) y el [procedimiento de ensayo](../testing/TESTING.md).
+
+**Pendientes.** El ensayo no mide el histórico de −1.000.000 centavos ni acredita la restauración del proyecto remoto, sus identidades o sus archivos. Sigue pendiente comprobar el respaldo real, el estado limpio y los servicios del destino con autorización. Coordinar la migración con el motor antes de abrir la campaña. Como bloque siguiente se propone separar y probar en local los flujos de publicación de `beta1-demo` y `main` según §28. SEG-12 sigue abierto. Sin cambio de dependencias, commits, push, operaciones remotas ni despliegues. **NO-GO para apertura pública**.
+
+## 40. Separar la publicación de la beta y la versión estable · 2026-12-14 · solo local
+
+**Causa y alcance.** La rama demo heredaba el flujo que publicaba el motor estable al terminar calidad, sin esperar las pruebas de navegador. El instalador escribía las mismas rutas del VPS y el motor podía utilizar la instancia Redis de otro entorno aunque el destino de Supabase fuera correcto. Los cambios permanecen en `beta1-demo`, sin modificar el flujo de `main`. Durante el trabajo, `main` avanzó por separado a `be418e2` con un cambio de iconos. Se conservó ese trabajo.
+
+**Cambios y decisiones técnicas.**
+
+- `.github/workflows/main.yml` limita la escritura de paquetes al trabajo de publicación y espera calidad y navegador. Exige un envío a la rama exacta, sin borrado, y la variable `MESA_PUBLISH_BETA1_DEMO=true`. Se reservan el paquete `mesa-game-server-beta1-demo`, etiquetas de beta y caché independiente. Se registra el digest. Los PR y las ejecuciones manuales solo comprueban. `db-suites.yml` conserva su alcance previo.
+- `apps/web/vercel.json` desactiva los despliegues automáticos por Git desde esta configuración. `apps/web/next.config.ts`, `W/instrumentation.ts` y `W/lib/security/{beta-publication,csp}.ts` comprueban la rama, el proyecto Vercel esperado, Supabase y el origen HTTPS del motor. Las URL públicas y privadas deben coincidir. `turbo.json` incorpora la identidad del destino a la caché y `apps/web/scripts/check-beta-target.mjs` comprueba el artefacto. Se documentan los valores en `.env.example` y `README.md`.
+- `G/services/beta-target.ts` comprueba que ioredis y BullMQ apunten a `mesa-beta1-redis:6380` con la misma contraseña antes de cargar salas y colas. `.dockerignore` y `apps/game-server/Dockerfile` limitan el contexto de construcción y usan la variable correcta de grabaciones.
+- `infra/vps/{install.sh,deploy.env.example,mesa-deploy.sh}` y `infra/vps/systemd/mesa-deploy.{service,timer}` reservan unidades, configuración, red, contenedor, grabaciones y puertos de loopback 2667 y 2668. El actualizador verifica las imágenes de origen y destino, prueba la configuración sin red y arranca por ID. Ante fallo de arranque o de salud intenta recuperar la imagen previa de la beta. Procedimiento y límites en [la guía del VPS](../deployment/vps_actualizacion_motor.md#beta-1), `docs/deployment/README.md` y `docs/testing/TESTING.md`.
+
+**Validaciones locales.**
+
+- TDD en `W/__tests__/beta-publication.test.ts`, `G/services/__tests__/beta-target.test.ts` e `infra/vps/tests/test_release.py`. Antes del cambio fallaron 34 casos web, ocho de Redis y las comprobaciones del flujo y del instalador. Al cierre pasaron 76 pruebas web relacionadas, 22 del destino del motor y 12 de publicación. La simulación sustituyó Docker y HTTP. Incluyó rama incorrecta, etiquetas cruzadas, primera instalación, jugadores activos, arranque fallido y reversión.
+- El módulo compilado del motor aceptó la configuración sintética de la demo y rechazó cinco mezclas de destinos. Se comprobó la decodificación de la contraseña con ioredis sin conectar. Pasaron `bash -n`, dos ejecuciones del instalador en rutas temporales conservando los archivos de prueba y `systemd-analyze verify` con el ejecutable temporal. Sin instalar servicios en el equipo.
+- Compilación web aislada de 60 páginas con claves sintéticas. El cargador de Next rechazó `main` y aceptó metadatos válidos de la demo. Se comprobó el artefacto local y la ausencia de la clave privada de prueba en los archivos públicos. Playwright descubrió 68 pruebas en 19 archivos y pasaron las 11 de portada y acceso administrativo que ejecuta CI. Dos compilaciones se interrumpieron por SEG-12 y sus reintentos pasaron sin cambiar dependencias. El aviso de Next.js 16.4.2 sigue abierto.
+- Web con 259 suites y 2.911 pruebas aprobadas. Cobertura del 99,47 % de líneas, 94,10 % de ramas y 98,74 % de funciones. Motor con 52 archivos aprobados, uno omitido, 1.988 pruebas aprobadas y 1.874 omitidas. Cobertura del 94,70 % de líneas, 87,92 % de ramas y 90,64 % de funciones. TypeScript sin errores en ambas aplicaciones. ESLint web conserva dos avisos en Jest y el middleware de Supabase. Diseño sin errores ni advertencias. `git diff --check` correcto.
+
+**Pendientes.** Los ensayos no acreditan el CI remoto, una imagen construida por Docker, las rutas DNS, TLS, Caddy ni el aislamiento real de los datos. Falta verificar los proyectos y los permisos en cada plataforma. El archivo de Vercel de esta rama no controla otras ramas ni impide subir manualmente artefactos. El acceso desde Vercel a Redis privado sigue pendiente (OPS-01). `G/services/onesignal.ts` aún genera enlaces al dominio estable. Mantener apagados los envíos externos hasta verificar los destinos y las credenciales. Sigue pendiente actualizar Next.js con autorización (SEG-12).
+
+**Siguiente bloque propuesto.** §41, aislar los destinos de notificaciones, voz y alertas de la demo y ensayar la comunicación entre web y motor con Redis local para OPS-01. Sin migraciones en §40, instalación de dependencias, commits, push, operaciones sobre servicios remotos ni despliegues. **NO-GO para apertura pública.**
+
+## 41. Notificaciones, voz, alertas y Redis de la demo · 2026-12-14 · solo local
+
+**Causa.** Los enlaces de OneSignal apuntaban al dominio estable y la plantilla conservaba el identificador de esa aplicación. La política de seguridad del navegador incluía el proyecto LiveKit anterior, la moderación aceptaba el destino configurado sin cotejarlo y las alarmas podían ir a otro canal HTTPS. Con Redis real se reprodujo otro problema. La primera escritura de la web podía fallar antes de que terminara la conexión del cliente.
+
+**Correcciones con TDD en `beta1-demo`.**
+
+- En `G/services/{beta-target,beta-integrations,onesignal,notification-dispatcher}.ts` se valida la configuración antes de cargar salas y colas. El motor genera enlaces al origen web propio de la demo y descarta rutas externas o ambiguas. Los reintentos no guardan el contenido de los errores del proveedor. Con push desactivado conserva la señal de incidentes críticos sin reservar envíos ni generar avisos de retraso por la pausa voluntaria.
+- En `G/services/{LiveKitModerationService,AlertService}.ts` y `W/app/api/livekit/route.ts` se comprueban los destinos de voz y de autorización. Las peticiones internas de voz y las de push rechazan redirecciones. La señal externa exige comprobar la huella SHA-256 del webhook completo, incluida la ruta. Las alertas internas siguen disponibles sin webhook.
+- En `apps/web/next.config.ts`, `W/lib/security/{beta-publication,csp}.ts`, `apps/web/scripts/check-beta-target.mjs` y `turbo.json` se comprueban la configuración de la web, la aplicación de push compilada y el origen de voz que permite el navegador. La compilación local conserva su worker sin importar el SDK de OneSignal. Los destinos opcionales quedan apagados en `.env.example`. Las referencias deben proceder de los proyectos de prueba verificados por separado. Ver [integraciones de la demo](../deployment/vps_actualizacion_motor.md#integraciones-de-la-demo).
+- La web publicada exige una conexión Redis autenticada con TLS al destino esperado. En modo local web y motor rechazan direcciones externas. En `W/utils/redis.ts` los comandos simultáneos esperan la misma primera conexión y fallan sin reenviarse si no se establece. El [ensayo de Redis](../testing/TESTING.md#redis-entre-la-web-y-el-motor) usa `apps/web/scripts/check-beta-redis.mjs` con los clientes de ambas aplicaciones y una instancia Redis 8.0.6 desechable. Se verificaron caducidad, un único consumo entre dos lecturas simultáneas, silencio por sala, reactivación, recepción y baja de `session_kick`.
+
+**Resultados locales.**
+
+- Se reprodujeron fallos en los tests de los servicios del motor, las comprobaciones de publicación, la política de seguridad, la ruta de LiveKit y la apertura de Redis. La prueba del artefacto detectó además que una lectura estática del ID de push no veía el cambio tras compilar. Se corrigió contrastando el valor en ejecución.
+- Web con 259 suites y 2.944 pruebas aprobadas. Cobertura del 99,47 % de líneas, 94,13 % de ramas y 98,74 % de funciones. Motor con 52 archivos aprobados, uno omitido, 2.018 pruebas aprobadas y 1.874 omitidas. Cobertura del 94,70 % de líneas, 87,99 % de ramas y 90,68 % de funciones. Tras añadir cinco casos de configuración del motor se repitieron los seis archivos afectados y pasaron las 98 pruebas. Se verificó el arranque del motor compilado con una configuración válida y seis rechazadas.
+- TypeScript correcto en ambas aplicaciones. ESLint web sin errores, con dos avisos previos en Jest y el middleware de Supabase. Diseño y `git diff --check` correctos. El cargador de Next aceptó una configuración sintética completa. Compilación aislada de 60 páginas, sin clave privada sintética en los archivos públicos. Un intento se interrumpió por SEG-12 y el reintento pasó con las mismas dependencias. Playwright descubrió 68 casos en 19 archivos y pasaron los 11 de CI. Se repitieron las 12 pruebas de publicación y reversión.
+
+**Pendientes.** OPS-01 sigue abierto. El ensayo usó clientes reales en el mismo proceso de prueba y Redis local. Falta comprobar la red privada, el certificado, los permisos y la misma instancia desde Vercel y el VPS. OneSignal, LiveKit y el webhook se probaron con respuestas simuladas. Quedan pendientes configurar y comprobar los proyectos propios, revisar la cola antes de habilitar envíos y validar con dispositivos físicos. SEG-12 requiere autorización para actualizar Next.js. Sin migraciones, cambios de dependencias, envíos reales, operaciones sobre servicios remotos, despliegues, commits ni push. **NO-GO para apertura pública.**
+
+**Siguiente bloque propuesto.** §42, inventario local de las dependencias de la landing y de los servicios que todavía usan el Supabase actual. Precisar qué debe conservarse y cómo verificar el respaldo y la restauración antes de preparar el proyecto exclusivo de la beta.
+
+## 42. Inventario y restauración antes del corte · 2026-12-14
+
+**Causa.** Un recuento idéntico de filas ocultaba cambios de identidad, rutas, políticas, publicaciones y estado de secuencias. El volcado de estructura omite datos iniciales y objetos gestionados. El [procedimiento de respaldo](../deployment/README.md#respaldo-de-beta-1) cubre la portada y las sesiones anteriores, las dos ramas, Auth, Storage, Realtime, colas, alertas, replays y el corte de escritores. Incluye las condiciones para aplazar la intervención. Se conserva el histórico sin ajustes directos.
+
+**Cambios y validación local.** En `supabase/rehearsal/{rehearse.py,test_rehearse.py}` se comparan huellas del esquema, filas y secuencias antes y después de migrar y al restaurar la campaña cerrada. Seis pruebas unitarias. Un control válido y cinco alteraciones independientes en Auth, Storage, secuencias, políticas y publicación. Las cinco pasaban inadvertidas y ahora se rechazan. El esquema local anterior (20261204000000) pasó 21 migraciones, 43 pruebas SQL y tres restauraciones.
+
+**Lectura remota autorizada.** El catálogo de Supabase confirma la versión 20261206000000, 59 tablas públicas con RLS, 138 políticas públicas, el disparador de alta activo y siete tablas Realtime (mensajes directos, amistades, notificaciones, alertas, soporte, ayuda y billeteras). `ledger` no forma parte de esa publicación. Revisar la actualización del panel sin ampliar la exposición. Avatares públicos, tres contenedores privados para comprobantes y adjuntos, 14 políticas de objetos y sin `beta-voice`. No se consultaron filas de jugadores ni se copiaron datos personales. No se cambió la configuración remota.
+
+**Ensayo actualizado.** La copia de solo estructura reprodujo un fallo de transferencias históricas. Las dos pruebas `supabase/tests/2026120500000*` preparan su interruptor en clones aislados. Pasaron las 19 migraciones pendientes, las 43 pruebas SQL y tres restauraciones. Tras migrar quedaron 63 tablas con RLS, 120 políticas públicas y siete tablas Realtime. Auth y Storage se simulan en ese ensayo. El disparador del clon de cierre pertenece al caso de prueba. `recovery_e2e.py --recovery-only` pasó dos casos, dejando fuera los otros 1.872. El esquema reciente es temporal. No se sustituyeron los secretos ni la versión asociada al esquema de CI.
+
+**Prueba con servicios locales.** El arranque de Docker con el esquema reciente dejaba cero disparadores de alta, cero mesas y solo un contenedor. `local_supabase.sh` repone el disparador y los tres contenedores privados del ensayo. `beta_local.py` verifica con dos cuentas sintéticas y Auth, REST y Storage locales la bienvenida, recarga y transferencia con reintentos, la denegación de un segundo uso y de importes excesivos, el acceso a adjuntos propios y ajenos, el bloqueo de comprobantes y la privacidad de un WAV. Se cerró el clon con cinco asientos contables, 48.000.000 de fichas y diferencia cero. Sin SMS. No se probaron objetos históricos.
+
+**Estado.** Sin migración nueva en este bloque. La restauración real con roles, archivos y servicios, el descuadre histórico y la preparación de una base limpia siguen pendientes. El propietario se reserva el restablecimiento. **NO-GO**.
+
+## 43. Acceso de jugadores · 2026-12-14 · local
+
+**Motivo y cambio.** El reenvío podía usar el número de otro flujo y una sesión bastaba para iniciar el cambio de clave. En `W/app/(auth)/{auth-actions,player-challenges}.ts`, formularios, middleware y utilidades de Redis, la verificación exige una referencia aleatoria por navegador, con cookie HttpOnly, flujo, caducidad de diez minutos y consumo único. El permiso de PIN se vincula al usuario. Hay cuotas por IP y por teléfono, sin continuar si Redis falla. Las URL no contienen el número. Verificar sanciones y dispositivo antes de conceder confianza. Se mantienen MFA administrativo y bloqueo local.
+
+La demo usa teléfono y PIN. Se retiran el alta con Google y las passkeys del jugador. El callback de Google responde 410. La recuperación administrativa sigue disponible. El registro exige declaración de mayoría de edad y aceptación de condiciones, guardadas como metadatos. No equivale a verificación documental. Registro cerrado por defecto en producción y en `.env.example`. El guion de registro se adaptó sin grabar ni enviar mensajes.
+
+**Verificación.** Las 12 pruebas nuevas fallaron antes de implementar el cambio. Pasaron 44 suites con 463 pruebas focalizadas, TypeScript y la revisión de sintaxis del guion. Sin migraciones en este bloque. Comprobar también las altas directas de Auth, Google desactivado en el proveedor, recuperación real de cuenta, Redis con GETDEL, Turnstile y OTP del piloto. La interfaz no controla por sí sola el proveedor.
+
+## 44. Orientación, cupos y recuperación móvil · 2026-12-14 · local
+
+**Causa.** El lobby podía reservar antes de llegar a la mesa y el SDK podía competir con los reintentos de la página. `W/components/game/{Lobby,ReconnectOverlay}.tsx`, `W/app/play/[id]/{page.tsx,reconnect-seat.ts}` y mensajes de búsqueda de mesa posponen la reserva en vertical, permiten salir, mantienen controles en una mano y conservan la referencia y el vencimiento al recargar. Tras los 60 segundos del servidor se consulta la situación. Sin recuperación autorizada se ofrece volver al lobby o reportar, sin reservar automáticamente. Se retiran acciones administrativas de la interfaz del jugador.
+
+**Verificación.** Once fallos iniciales. Ocho suites con 205 pruebas aprobadas, incluidos giro, reconexión, respuestas tardías y caducidad. Cobertura focal del 99,87 % de líneas. Sin migraciones. Queda probar la pérdida de red y el giro en Safari iOS sin instalar la PWA y en Android.
+
+## 45. Admisión y estado del motor · 2026-12-14 · local
+
+**Causa.** Los parámetros del cliente no garantizaban una mesa válida y el instalador podía aceptar una respuesta de otra revisión. `G/rooms/BetaMesaRoom.ts` valida identidad, elegibilidad y catálogo activo único. Reserva como máximo cinco mesas por proceso, incluidas altas concurrentes. Usa la configuración y el identificador reales, libera cupo al fallar y da prioridad a las recuperaciones internas. `G/services/{engine-access,engine-health}.ts` y `G/app.config.ts` restringen orígenes y frecuencia de solicitudes y conexiones. Se retiró la semilla de la sincronización de clientes y se redujeron datos sensibles en registros del motor.
+
+`/live` informa del proceso. `/health` y `/ready` devuelven 503 ante drenaje, arranque incompleto, recuperación degradada, contadores inciertos o configuración incompleta. Las reservas también impiden una sustitución. `infra/vps/mesa-deploy.sh` obtiene `MESA_ENGINE_VERSION` de la revisión verificada de cada imagen. Exige el SHA correcto al arrancar y al revertir.
+
+**Verificación.** 26 fallos de integración y dos de persistencia al comenzar. Pasaron 241 pruebas focalizadas tras las últimas correcciones del motor y 12 pruebas del instalador, incluido el rechazo de una revisión distinta. TypeScript correcto. No se cambió el plazo de reconexión ni se abrió la recuperación financiera automática E-008. Se mantiene un único proceso de juego. La prueba de admisión local no mide carga sostenida ni interferencia con otro servicio del VPS.
+
+## 46. Dependencias y compilación · 2026-12-14 · local
+
+**SEG-12 y SEG-13.** Con la actualización autorizada, `apps/web/package.json`, `packages/eslint-config/package.json`, `pnpm-workspace.yaml` y `pnpm-lock.yaml` pasan Next.js y el complemento de ESLint de 16.4.2 a 16.4.6. Se retiró la dependencia directa de minimatch sin uso. Se fijaron versiones compatibles de body-parser, engine.io, ws, terser y serialize-javascript. La instalación congelada sin red fue reproducible. `pnpm audit --prod` bajó de 17 avisos (4 altos, 11 medios y 2 bajos) a 2, ninguno de Next.js. Siguen abiertos glob 7.2.3 por workbox-build (medio, salto mayor incompatible) y elliptic por la cadena de @colyseus/auth (bajo, sin parche disponible en la consulta).
+
+`apps/web/next.config.ts` deja de publicar mapas del navegador. Falló primero el control de `W/__tests__/beta-publication.test.ts` y después pasaron las 64 pruebas. Compilación aislada de 58 rutas con Webpack, sin mapas públicos ni marcadores secretos de prueba en los recursos del cliente. Se corrigieron los avisos de lint de `apps/web/jest.config.mjs` y `turbo.json`. En `G/services/__tests__/AuditService.test.ts` se aísla explícitamente el caso sin clave del entorno sintético del hook. Un fallo inicial, después 3 de 3. Sin migración. Véanse la [guía de actualización](https://nextjs.org/docs/app/guides/upgrading/version-16) y la [configuración de mapas](https://nextjs.org/docs/app/api-reference/config/next-config-js/productionBrowserSourceMaps).
+
+## 47. Soporte y preparación de campaña · 2026-12-14 · local
+
+**BUG-03 a BUG-07.** Se reprodujeron la petición de ayuda sin asiento, la falta de cuota en consultas anteriores y el acceso administrativo con un solo factor. `M/20261215031711_beta1_support_limits.sql` es exclusiva de la demo. Exige asiento propio con actividad reciente, petición pendiente de hasta 500 caracteres y unicidad. Si hay duplicados previos, detener la migración y revisarlos. Restringe consultas, mensajes, ajustes y adjuntos al titular o a administración con AAL2 según la operación. Se permiten tres altas por diez minutos en cada categoría de ayuda, ticket y consulta anterior, 30 mensajes por minuto y diez adjuntos por diez minutos. Repetir la misma operación confirmada conserva su resultado.
+
+`W/app/actions/support.ts` añade cuotas en Redis por usuario e IP y rechaza el intento si no puede verificarlas. `G/services/{socket,support-signals}.ts` valida al emisor, limita la frecuencia y descarta avisos repetidos. `W/components/admin/SupportConversationList.tsx` recupera por identificador y descarta respuestas tardías. `W/components/SupportChat.tsx` admite sugerencias con texto de hasta 2.000 caracteres y conserva el audio opcional de hasta dos minutos. `W/components/auth/access-help.tsx` permite copiar el correo de ayuda antes de iniciar sesión. No envía mensajes automáticamente.
+
+**Preparación sin apertura.** `supabase/snippets/prepare_beta1.sql` crea una función temporal para el operador. Comprueba el destino, fecha, RLS, dependencias y ausencia de identidades, movimientos y archivos. Rechaza repetir la preparación. Configura tres mesas comunes de siete plazas, entrada de 50.000 y pique de 5.000, con campaña desactivada de 720 horas. No borra datos. El restablecimiento queda reservado al propietario.
+
+**Evidencia.** Pasaron 110 pruebas del panel y acciones, 244 en 15 suites de interfaz y 241 del motor en los grupos focalizados. Con `rehearse.py` pasaron 44 pruebas SQL y tres restauraciones por cada base inicial, tanto desde 20261204000000 (22 migraciones) como desde la estructura 20261206000000 (20). `beta_local.py` comprobó preparación, rechazos y el circuito de §42 con Auth, REST y Storage locales, dos cuentas ficticias, 48.000.000 de fichas y diferencia cero. Falta comprobar los objetos históricos en el servicio real.
+
+## 48. Verificación del candidato y disponibilidad · 2026-12-14
+
+**Validación local.** En `beta1-demo` pasaron TypeScript en ambos proyectos, lint y diseño web, comprobación del diff y de sintaxis de shell y las 12 pruebas del instalador. Se reconstruyeron los tipos generados de Next.js tras detectar rutas retiradas. Jest aprobó 2.935 pruebas en 255 suites. La cobertura web fue del 99,56 % de líneas, 94,43 % de ramas y 98,94 % de funciones. Vitest aprobó 2.065 pruebas en 53 archivos, con 1.874 casos opcionales omitidos. Cobertura del motor del 94,81 % de líneas, 88,55 % de ramas y 90,75 % de funciones. Playwright enumeró 68 pruebas en 19 archivos y se ejecutaron las 11 de humo de CI.
+
+**Contingencia.** Tras la migración de §47, `recovery_e2e.py --recovery-only` con esquema 20261206000000 pasó los dos casos seleccionados de PostgreSQL y Colyseus. Los otros 1.872 no se ejecutaron. En E-008 el motor deriva a revisión manual y se impiden nuevos movimientos. Se conserva la gracia de 60 segundos. El ejercicio no sustituye una prueba de caída y restauración con las dependencias desplegadas.
+
+**Lectura remota sin cambios.** El proyecto web existente de Vercel apunta a `apps/web`. No se observaron nombres de configuración `MESA_BETA_`. Se encontraron nombres de Redis y Turnstile, sin demostrar conectividad ni dominios. El motor estable respondió a salud. En el VPS no se observó motor de beta activo. No se identificaron destinos dedicados de OneSignal o LiveKit. La consulta de solo lectura de Twilio Verify devolvió [70051](https://www.twilio.com/docs/api/errors/70051) con HTTP 401. Revisar la autorización de la CLI. No permite inferir si hay saldo ni si se entrega el OTP. No se enviaron mensajes.
+
+**Antes de abrir. NO-GO.** Explicar el descuadre histórico de ECO-06. Restaurar una copia real aislada con identidades, archivos y dependencias gestionadas antes de cualquier restablecimiento. Verificar la nueva línea base y el destino de cada servicio. Probar Redis privado, OTP colombiano, Turnstile, recuperación, MFA de administración, alertas independientes, servicios opcionales activados, actualización de PWA y el protocolo de pausa y reversión. Completar la prueba en teléfonos físicos, con tres jugadores y carga sostenida junto al otro servicio del VPS. La campaña y el registro deben permanecer cerrados hasta el visto bueno.
+
+**Cinco manos simultáneas.** Con el motor compilado, Redis, SDK de Colyseus y Supabase en local se amplió el catálogo de prueba a seis mesas. Quince jugadores sintéticos ocuparon cinco mesas de tres, se rechazó crear una sexta y una reconexión rotó la referencia. Los primeros guiones cerraban conexiones durante el reparto o sin resolver la elección «Llevo juego» y provocaban revisión manual. Se corrigió el simulador para esperar al final y responder a la elección. Desde un clon limpio se liquidaron cinco de cinco manos, sin alertas ni plazas residuales. La conciliación comprobó 16 cuentas y 51 asientos (16 bienvenidas, 20 apuestas, cinco premios, cinco devoluciones y cinco comisiones), sin operaciones inválidas ni diferencia de saldo. No se relajó el bloqueo de una salida durante una operación pendiente. Es una prueba funcional y no mide la capacidad del VPS.
+
+**Control de versiones.** Los commits `24a6c2c`, `8aac3ba` y `1389e6b` pasaron los hooks completos. El lote web incluye plantillas públicas, guías y el control de publicación. La rama `beta1-demo` mantiene desactivados el despliegue Git en `apps/web/vercel.json` y la publicación de la imagen sin habilitación expresa en `.github/workflows/main.yml`. Validar CI y revisión sobre la revisión exacta publicada en GitHub. No se modificó `main` ni se aplicaron migraciones remotas.

@@ -39,8 +39,8 @@ describe('DeviceVerifyPage', () => {
 
     expect(screen.getByText(/dispositivo nuevo/i)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Verifica tu identidad', level: 1 })).toBeInTheDocument()
-    expect(screen.getByText('3005556677')).toBeInTheDocument()
-    expect(container.querySelector('input[name="phone"]')).toHaveValue('3005556677')
+    expect(screen.queryByText('3005556677')).not.toBeInTheDocument()
+    expect(container.querySelector('input[name="phone"]')).toBeNull()
     expect(container.querySelector('input[name="flow"]')).toHaveValue('device-verify')
     expect(screen.getByText(/recordado por 30 días/i)).toBeInTheDocument()
   })

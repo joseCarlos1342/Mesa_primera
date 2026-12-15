@@ -1,5 +1,5 @@
 import { getAdminReplayDetail } from "@/app/actions/replays";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import { Film, Shield } from "lucide-react";
 import { ReplayController } from "@/components/replay/ReplayController";
 import { ResponsiveDataView } from "@/components/admin/ResponsiveDataView";
@@ -74,8 +74,8 @@ export default async function AdminReplayDetailPage({ params }: { params: Promis
           value={players.length}
           hint={players.map((p) => p.nickname).join(', ')}
         />
-        <KpiTile label="Bote total" value={formatCurrency(pot.totalPot || 0)} hint={`Principal ${formatCurrency(pot.mainPot || 0)} · Pique ${formatCurrency(pot.piquePot || 0)}`} />
-        <KpiTile label="Rake" value={formatCurrency(pot.rake || 0)} hint={`Pot ${formatCurrency(pot.potRake || 0)} · Pique ${formatCurrency(pot.piqueRake || 0)}`} />
+        <KpiTile label="Bote total" value={formatAdminChips(pot.totalPot || 0)} hint={`Principal ${formatAdminChips(pot.mainPot || 0)} · Pique ${formatAdminChips(pot.piquePot || 0)}`} />
+        <KpiTile label="Rake" value={formatAdminChips(pot.rake || 0)} hint={`Pot ${formatAdminChips(pot.potRake || 0)} · Pique ${formatAdminChips(pot.piqueRake || 0)}`} />
         <KpiTile label="Eventos" value={timeline.length} hint={`Seed ${replay.rng_seed?.substring(0, 16)}...`} />
       </div>
 
@@ -127,15 +127,15 @@ export default async function AdminReplayDetailPage({ params }: { params: Promis
             key: "debit",
             header: "Débito",
             align: "right",
-            render: (entry) => <span className="font-mono tabular-nums text-adm-danger">{entry.direction === 'debit' ? formatCurrency(entry.amount_cents) : ''}</span>,
+            render: (entry) => <span className="font-mono tabular-nums text-adm-danger">{entry.direction === 'debit' ? formatAdminChips(entry.amount_cents) : ''}</span>,
           },
           {
             key: "credit",
             header: "Crédito",
             align: "right",
-            render: (entry) => <span className="font-mono tabular-nums text-adm-success">{entry.direction === 'credit' ? formatCurrency(entry.amount_cents) : ''}</span>,
+            render: (entry) => <span className="font-mono tabular-nums text-adm-success">{entry.direction === 'credit' ? formatAdminChips(entry.amount_cents) : ''}</span>,
           },
-          { key: "balance", header: "Saldo", align: "right", render: (entry) => <span className="font-mono tabular-nums text-adm-fg-muted">{formatCurrency(entry.balance_after_cents)}</span> },
+          { key: "balance", header: "Saldo", align: "right", render: (entry) => <span className="font-mono tabular-nums text-adm-fg-muted">{formatAdminChips(entry.balance_after_cents)}</span> },
         ]}
         data={ledger}
         keyExtractor={(entry) => entry.id}
@@ -156,9 +156,9 @@ export default async function AdminReplayDetailPage({ params }: { params: Promis
             </div>
             <div className="shrink-0 text-right font-mono tabular-nums">
               <p className={entry.direction === 'credit' ? 'text-adm-success' : 'text-adm-danger'}>
-                {entry.direction === 'credit' ? '+' : '-'}{formatCurrency(entry.amount_cents)}
+                {entry.direction === 'credit' ? '+' : '-'}{formatAdminChips(entry.amount_cents)}
               </p>
-              <p className="text-[12px] text-adm-fg-muted">Saldo {formatCurrency(entry.balance_after_cents)}</p>
+              <p className="text-[12px] text-adm-fg-muted">Saldo {formatAdminChips(entry.balance_after_cents)}</p>
             </div>
           </div>
         )}

@@ -1,19 +1,13 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/navigation'
-import { UserBalanceControl } from '../UserBalanceControl'
 import { UserBanControl } from '../UserBanControl'
 import { UserMessageControl } from '../UserMessageControl'
 import { sendPlayerNotice } from '@/app/actions/admin-broadcast'
 jest.mock('@/app/actions/admin-broadcast', () => ({ sendPlayerNotice: jest.fn() }))
-import { adjustUserBalance } from '@/app/actions/admin-users'
 import { createSanction, getActiveSanctions, revokeSanction, type SanctionRecord } from '@/app/actions/admin-sanctions'
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
-}))
-
-jest.mock('@/app/actions/admin-users', () => ({
-  adjustUserBalance: jest.fn(),
 }))
 
 jest.mock('@/app/actions/admin-sanctions', () => ({
@@ -23,7 +17,6 @@ jest.mock('@/app/actions/admin-sanctions', () => ({
 }))
 
 const mockUseRouter = useRouter as jest.MockedFunction<typeof useRouter>
-const mockAdjustUserBalance = adjustUserBalance as jest.MockedFunction<typeof adjustUserBalance>
 const mockCreateSanction = createSanction as jest.MockedFunction<typeof createSanction>
 const mockGetActiveSanctions = getActiveSanctions as jest.MockedFunction<typeof getActiveSanctions>
 const mockRevokeSanction = revokeSanction as jest.MockedFunction<typeof revokeSanction>
@@ -64,7 +57,6 @@ describe('admin user moderation controls', () => {
     jest.useRealTimers()
     window.confirm = jest.fn(() => true)
     mockUseRouter.mockReturnValue({ refresh } as unknown as ReturnType<typeof useRouter>)
-    mockAdjustUserBalance.mockResolvedValue({ success: true, balance_after: 200000 })
     mockCreateSanction.mockResolvedValue({ success: true, sanction })
     mockGetActiveSanctions.mockResolvedValue([sanction])
     mockRevokeSanction.mockResolvedValue({ success: true, sanction })
@@ -74,86 +66,6 @@ describe('admin user moderation controls', () => {
     jest.useRealTimers()
     jest.restoreAllMocks()
     document.body.style.overflow = ''
-  })
-
-  it('abre ajuste de saldo, valida monto/motivo y acredita con ledger action', async () => {
-    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} layout="mobile-split" />)
-
-    fireEvent.click(screen.getByRole('button', { name: /saldo/i }))
-
-    expect(await screen.findByText('Ajustar Saldo')).toBeInTheDocument()
-    expect(screen.getByText('Ana')).toBeInTheDocument()
-    expect(document.body.style.overflow).toBe('hidden')
-
-    fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
-    expect(screen.getByText('Ingresa un monto válido mayor a $0')).toBeInTheDocument()
-
-    fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '2500' } })
-    fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
-    expect(screen.getByText('El motivo del ajuste es obligatorio')).toBeInTheDocument()
-
-    fireEvent.change(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42'), {
-      target: { value: 'Correccion soporte' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
-
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 250000, 'Correccion soporte'))
-    expect(await screen.findByText(/Ajuste de \+.*2.500 aplicado correctamente/)).toBeInTheDocument()
-  })
-
-  it('debita saldo y muestra error de ajuste', async () => {
-    mockAdjustUserBalance.mockRejectedValueOnce(new Error('Saldo insuficiente'))
-    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
-
-    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
-    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000' } })
-    fireEvent.change(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42'), {
-      target: { value: 'Debito manual' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /restar/i }))
-
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', -100000, 'Debito manual'))
-    expect(screen.getByText('Saldo insuficiente')).toBeInTheDocument()
-  })
-
-  it('cierra automaticamente tras ajuste exitoso y limpia el formulario', async () => {
-    jest.useFakeTimers()
-    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
-
-    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
-    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1500' } })
-    fireEvent.change(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42'), {
-      target: { value: 'Bono manual autorizado' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
-
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 150000, 'Bono manual autorizado'))
-    expect(await screen.findByText(/Ajuste de \+.*1.500 aplicado correctamente/)).toBeInTheDocument()
-
-    act(() => {
-      jest.advanceTimersByTime(1500)
-    })
-
-    expect(screen.queryByText('Ajustar Saldo')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
-    expect(await screen.findByPlaceholderText('0')).toHaveValue(null)
-    expect(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42')).toHaveValue('')
-  })
-
-  it('permite cerrar manualmente el ajuste y resetear errores visibles', async () => {
-    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
-
-    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
-    fireEvent.click(await screen.findByRole('button', { name: /sumar/i }))
-    expect(screen.getByText('Ingresa un monto válido mayor a $0')).toBeInTheDocument()
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' })[0])
-    expect(screen.queryByText('Ingresa un monto válido mayor a $0')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
-    expect(await screen.findByText('Ajustar Saldo')).toBeInTheDocument()
-    expect(screen.queryByText('Ingresa un monto válido mayor a $0')).not.toBeInTheDocument()
   })
 
   it('lista sanciones activas y permite revocar una sancion', async () => {

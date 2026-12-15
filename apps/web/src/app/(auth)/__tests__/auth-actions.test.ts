@@ -1,3 +1,4 @@
+import { limitAttempts } from '../player-challenges'
 import { loginAdmin, loginWithPhone, redeemAdminRecoveryCode, registerAdmin, registerPlayer, verifyAdminTotp, checkPhoneHasPin } from '../auth-actions'
 import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
@@ -10,6 +11,14 @@ jest.mock('@/lib/admin-recovery-codes', () => ({
 
 jest.mock('@/app/actions/admin-audit', () => ({
   logAdminAction: jest.fn(),
+}))
+
+jest.mock('../player-challenges', () => ({
+  limitAttempts: jest.fn().mockResolvedValue(null),
+  beginSms: jest.fn().mockResolvedValue({ confirm: jest.fn() }),
+  currentSms: jest.fn().mockResolvedValue({ phone: '+573000000000', consume: async () => true }),
+  allowPin: jest.fn().mockResolvedValue(true),
+  consumePin: jest.fn().mockResolvedValue(true),
 }))
 
 jest.mock('@/lib/security/turnstile', () => ({
@@ -41,11 +50,14 @@ jest.mock('../auth-actions-helpers', () => ({
   enforceSessionPolicy: jest.fn().mockResolvedValue(undefined),
 }))
 
+jest.mock('@/lib/security/beta-campaign', () => ({
+  betaCampaignError: jest.fn().mockResolvedValue(null),
+}))
+
 describe('Auth Actions', () => {
   const TEST_PHONE_LOCAL = '3000000000'
   const TEST_PHONE_E164 = '+573000000000'
-  const TEST_PHONE_QUERY = '%2B573000000000'
-  let mockSignInWithOtp: ReturnType<typeof jest.fn>;
+    let mockSignInWithOtp: ReturnType<typeof jest.fn>;
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -68,15 +80,14 @@ describe('Auth Actions', () => {
 
   describe('registerPlayer', () => {
     it('bloquea registro antes de Supabase cuando el rate limit está agotado', async () => {
-      ;(enforceRateLimiting as jest.Mock).mockResolvedValueOnce({
-        success: false,
-        error: 'Demasiados intentos de registro.',
-      })
+      jest.mocked(limitAttempts).mockResolvedValueOnce('Demasiados intentos de registro.')
       const formData = new FormData()
       formData.append('phone', TEST_PHONE_LOCAL)
       formData.append('fullName', 'Jose Carlos')
       formData.append('nickname', 'Chepe')
       formData.append('avatarId', 'as-oros')
+      formData.append('adult', 'on')
+      formData.append('terms', 'on')
 
       await expect(registerPlayer({}, formData)).resolves.toEqual({ error: 'Demasiados intentos de registro.' })
       expect(createClient).not.toHaveBeenCalled()
@@ -88,6 +99,8 @@ describe('Auth Actions', () => {
       formData.append('fullName', 'Jose Carlos')
       formData.append('nickname', 'Chepe')
       formData.append('avatarId', 'as-oros')
+      formData.append('adult', 'on')
+      formData.append('terms', 'on')
 
       try {
         await registerPlayer({}, formData)
@@ -103,11 +116,13 @@ describe('Auth Actions', () => {
             full_name: 'Jose Carlos',
             username: 'Chepe',
             avatar_url: 'as-oros',
-            role: 'player'
+            role: 'player',
+            beta1_adult_confirmed: true,
+            beta1_terms_accepted_at: expect.any(String),
           },
         },
       })
-      expect(redirect).toHaveBeenCalledWith(`/register/player/verify?phone=${TEST_PHONE_QUERY}`)
+      expect(redirect).toHaveBeenCalledWith('/register/player/verify')
     })
   })
 
@@ -128,7 +143,7 @@ describe('Auth Actions', () => {
           shouldCreateUser: false
         }
       })
-      expect(redirect).toHaveBeenCalledWith(`/login/player/verify?phone=${TEST_PHONE_QUERY}&flow=login-set-pin`)
+      expect(redirect).toHaveBeenCalledWith('/login/player/verify')
     })
 
     it('debe devolver un error si signInWithOtp falla', async () => {
@@ -141,7 +156,8 @@ describe('Auth Actions', () => {
 
       const result = await loginWithPhone({}, formData)
 
-      expect(result).toEqual({ error: 'Error de prueba de SMS' })
+      expect(result).toEqual({ error: expect.stringContaining('No pudimos enviar') })
+      expect(console.error).not.toHaveBeenCalled()
       expect(redirect).not.toHaveBeenCalled()
     })
 
@@ -207,7 +223,7 @@ describe('Auth Actions', () => {
   })
 
   describe('checkPhoneHasPin', () => {
-    it('devuelve null y usa String(e) cuando createClient lanza un valor no-Error', async () => {
+    it('devuelve null sin filtrar detalles cuando createClient lanza un valor no-Error', async () => {
       const consoleErrSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
       ;(createClient as any).mockImplementationOnce(() => {
         throw 'boom from createClient'
@@ -216,10 +232,7 @@ describe('Auth Actions', () => {
       const result = await checkPhoneHasPin(TEST_PHONE_LOCAL)
 
       expect(result).toBeNull()
-      expect(consoleErrSpy).toHaveBeenCalledWith(
-        '[AUTH_ERROR] checkPhoneHasPin excepción: %s',
-        'boom from createClient',
-      )
+      expect(consoleErrSpy).not.toHaveBeenCalled()
     })
   })
 
@@ -612,7 +625,7 @@ describe('Auth Actions', () => {
 
       const result = await loginAdmin(null, formData)
 
-      expect(result).toEqual({ error: 'Invalid login credentials' })
+      expect(result).toEqual({ error: 'Correo o contraseña incorrectos.' })
       expect(redirect).not.toHaveBeenCalled()
     })
 

@@ -208,6 +208,10 @@ $$ LANGUAGE plpgsql SECURITY DEFINER STABLE;
 
 ## 4. Políticas RLS por Tabla
 
+### Soporte en Beta 1
+
+La migración `20261215031711_beta1_support_limits.sql` exige AAL2 al administrador para consultas, mensajes, adjuntos y ajustes de incidencias, lectura de sus imágenes y atención de solicitudes de mesa. La actualización se limita a estado, fecha de resolución y notas. El servidor fija la identidad y la hora del cierre. La política de jugador se limita a solicitudes propias. Para crear una debe existir un asiento vigente en esa mesa. La función de validación no devuelve datos del asiento. La referencia del socket se resuelve con la sesión del panel sin incluir nombre ni identidad de jugador en el aviso de alta.
+
 ### Resumen de accesos del administrador
 
 | Tabla | SELECT | INSERT | UPDATE | DELETE | Observaciones |
@@ -316,6 +320,22 @@ El test E2E `e2e/admin-blindness.spec.ts` valida que el WebSocket del admin no f
 ---
 
 ## 6. Inmutabilidad Financiera
+
+### Restricciones exclusivas de Beta 1
+
+**Conciliación de fichas (§38, solo local).** En `/admin`, la acción `getAdminDashboardStats` comprueba rol y AAL2. La RPC de solo lectura `beta_reconcile_ledger()` vuelve a exigir ambos al consultar como usuario. También admite al motor con `service_role`. La migración `20261215013358_beta1_ledger_reconciliation.sql` retira a `authenticated` la ejecución de `get_ledger_net_balance` y `get_total_users_balance`, que permitían consultar totales sin comprobar el segundo factor.
+
+En **Salud del sistema → Libro mayor** se muestran los conteos de la revisión y, cuando se completa, los saldos agregados. El informe excluye identidades, referencias, cartas y detalles de partidas. **Incompleto** indica que faltaron datos válidos o cobertura. **Crítico** exige investigar la diferencia o las anomalías indicadas, aunque el saldo global cuadre. **Operativo** exige cobertura total, diferencia cero y ninguna anomalía. Una mano abierta puede conservar fichas en el pozo. Antes de cerrar la campaña se deben liquidar las manos y los pendientes y repetir la conciliación.
+
+**Reportes de voz (§37, solo local).** En `/admin/consultas?beta=1`, abrir el detalle de un reporte de voz ofrece la escucha bajo demanda. La acción `getBetaVoice` y la RPC `get_beta_voice_path` comprueban que la sesión sea del titular o de un administrador con AAL2. La ruta se resuelve con el JWT del solicitante. Solo después se descarga el archivo con el cliente de servicio. El navegador recibe audio sin enlaces firmados ni acceso directo al bucket privado `beta-voice`.
+
+La migración `20261215010755_beta1_voice_reports.sql` activa RLS en `beta_voice_reports`, retira el acceso directo de los roles API y restringe la creación y el listado de limpieza al rol de servicio. La escucha caduca a los 30 días del envío, incluso si la limpieza se retrasa. El motor elimina archivos por la API de Storage. El caso y sus metadatos permanecen en soporte. No se captura el canal LiveKit ni se adjuntan manos, cartas, pantallas o identificadores de partida.
+
+En la rama `beta1-demo`, la migración local `20261214205130_beta1_demo_economy.sql` retira las escrituras directas de los roles API, incluido `service_role`, sobre billeteras, ledger, solicitudes de pago, transacciones y recibos de transferencias. También retira los permisos de las RPC de pago, ajustes, bonificaciones y compensaciones, incluso para un admin con AAL2. Las consultas de auditoría siguen sujetas a sus reglas de lectura.
+
+La tabla `beta_campaign` tiene RLS sin acceso directo desde la API. El servidor puede consultar un booleano mediante `beta_campaign_active`. Solo una sesión de jugador elegible puede obtener su propio abono por `claim_beta_credit`. La función de emisión no recibe importe ni identidad y usa el mismo bloqueo por cuenta que la RPC del motor. La migración `20261214212401_beta1_reserve_seat.sql` reserva al motor las RPC de admisión y renovación e impide la inserción y actualización directa de plazas desde la API. También retira la cancelación de compensaciones por RPC.
+
+En la web demo, las rutas de depósitos y retiros administrativos devuelven 404 y las acciones de aprobación, ajuste y compensación rechazan la operación. La consulta de auditoría mantiene la verificación de rol y AAL2. La migración `20261214231006_beta1_demo_transfer.sql` cierra la consulta heredada de destinatarios por teléfono. En la billetera, la identidad del emisor procede de `auth.uid()` y el recibo excluye saldo y secuencias del destinatario. La RPC de mesa se reserva a `service_role` y el núcleo de envío queda sin permiso directo para los roles API. Un administrador con AAL2 tampoco puede enviar ni recibir fichas. Ver §30–33 del [seguimiento de beta](../product/BETA1_SEGUIMIENTO.md). Pendiente de despliegue.
 
 ### El ledger como fuente de verdad
 
@@ -436,7 +456,7 @@ Igual que el ledger, la tabla `admin_audit_log` tiene políticas que bloquean `U
 
 Además de las acciones manuales del admin, el sistema registra automáticamente:
 - Aplicación de correcciones de seguridad (migración `20260305000005`).
-- Eventos de integridad del ledger cuando la reconciliación detecta discrepancias.
+- En Beta 1, el motor envía las discrepancias y revisiones incompletas a `server_alerts`. Los avisos se agrupan por causa y hora UTC, sin atribuirlos a un administrador.
 - Eventos del game server que afectan cuentas (reembolsos automáticos, penalizaciones).
 
 ---

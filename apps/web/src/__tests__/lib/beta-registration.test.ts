@@ -11,7 +11,23 @@ describe('beta-registration (AUTH-01)', () => {
     else process.env.BETA_INVITE_CODES = originalCodes
   })
 
-  it('permite registro cuando BETA_REGISTRATION_MODE está vacío o en open', () => {
+  it('exige apertura explícita en producción', () => {
+    const env = process.env as Record<string, string | undefined>
+    const previous = env.NODE_ENV
+    try {
+      env.NODE_ENV = 'production'
+      delete process.env.BETA_REGISTRATION_MODE
+      expect(getBetaRegistrationMode()).toBe('closed')
+      process.env.BETA_REGISTRATION_MODE = '  '
+      expect(checkBetaRegistrationAccess()).toMatchObject({ allowed: false })
+      process.env.BETA_REGISTRATION_MODE = 'open'
+      expect(checkBetaRegistrationAccess()).toEqual({ allowed: true })
+    } finally {
+      env.NODE_ENV = previous
+    }
+  })
+
+  it('permite registro local cuando BETA_REGISTRATION_MODE está vacío o en open', () => {
     delete process.env.BETA_REGISTRATION_MODE
     expect(getBetaRegistrationMode()).toBe('open')
     expect(checkBetaRegistrationAccess()).toEqual({ allowed: true })

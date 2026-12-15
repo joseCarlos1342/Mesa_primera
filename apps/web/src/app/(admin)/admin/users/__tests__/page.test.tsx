@@ -12,9 +12,6 @@ jest.mock('@/components/admin/UserSearch', () => ({
   UserSearch: () => <input aria-label="Buscar usuarios" />,
 }))
 
-jest.mock('@/components/admin/UserBalanceControl', () => ({
-  UserBalanceControl: ({ userName, layout }: { userName: string; layout?: string }) => <button>Ajustar {userName} {layout ?? 'desktop'}</button>,
-}))
 
 jest.mock('@/components/admin/UserBanControl', () => ({
   UserBanControl: ({ userName, isBanned, layout }: { userName: string; isBanned: boolean; layout?: string }) => (
@@ -133,9 +130,9 @@ describe('AdminUsersPage', () => {
     expect(hasMinW0 || hasWrap || hasBreak).toBe(true)
     expect(screen.getAllByText('Sancionado')).toHaveLength(2)
     expect(screen.getAllByText('Admin')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: /Ajustar Ana Mesa desktop/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ajustar/ })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Banear Ana Mesa mobile-split/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Ajustar Admin Uno/ })).not.toBeInTheDocument()
+    expect(screen.getAllByText('1.500 fichas')).toHaveLength(2)
   })
 
   it('filtra por busqueda textual y muestra empty state', async () => {

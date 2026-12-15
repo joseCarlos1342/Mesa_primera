@@ -1,6 +1,7 @@
 "use client";
 
 import { getAvatarSvg } from "@/utils/avatars";
+import { formatChips } from "@/utils/format";
 import { User } from "lucide-react";
 
 interface LeaderboardUser {
@@ -14,8 +15,7 @@ export function LeaderboardTable({ data, category }: { data: LeaderboardUser[], 
   const getFormatForCategory = (score: number) => {
     switch (category) {
       case "top_ganadores":
-        // Format as money (assuming cents)
-        return new Intl.NumberFormat("es-VE", { style: "currency", currency: "USD" }).format(score / 100);
+        return `${formatChips(score)} fichas`;
       case "mejor_racha":
         return `${score} victorias seguidas`;
       case "maestro_primera":

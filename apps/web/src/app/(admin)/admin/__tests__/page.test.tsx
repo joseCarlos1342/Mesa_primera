@@ -33,25 +33,22 @@ jest.mock('@/components/admin/AdminStatusCard', () => ({
 const mockStats = getAdminDashboardStats as jest.MockedFunction<typeof getAdminDashboardStats>
 const mockMetrics = getAdminDashboardMetrics as jest.MockedFunction<typeof getAdminDashboardMetrics>
 
+const review = {
+  checked: 2, accounts: 2, checked_entries: 6, ledger_entries: 6,
+  invalid_accounts: 0, invalid_entries: 0, invalid_credits: 0, invalid_transfers: 0, invalid_games: 0,
+}
+
 const baseStats: AdminDashboardStats = {
   activeUsers: 12,
   totalLedgerBalance: 1_500_000,
   totalUsersBalance: 1_500_000,
-  totalRake: 245_000,
   fraudAccountsCount: 2,
-  pendingDeposits: 3,
-  pendingWithdrawals: 1,
   activeGames: 4,
   ledgerIntegrityStatus: 'OPERATIVO',
   ledgerIntegrityDiff: 0,
-  volume24h: 0,
+  ledgerReview: review,
   pendingSupport: 5,
   pendingAlerts: 6,
-  vaultStatus: 'OPERATIVO',
-  vaultCoverage: 98,
-  vaultBalance: 2_000_000,
-  vaultTotalDeposits: 2_500_000,
-  vaultTotalWithdrawals: 500_000,
   warnings: ['Game server /matchmake/ no responde — usando fallback DB'],
   fetchedAt: '2026-05-25T12:00:00.000Z',
 }
@@ -110,35 +107,62 @@ describe('AdminPage', () => {
     expect(screen.getByText('Actualizado 2026-05-25T12:00:00.000Z')).toBeInTheDocument()
     expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('Game server')
 
-    const deposits = screen.getByRole('link', { name: /depósitos por aprobar/i })
-    expect(deposits).toHaveAttribute('href', '/admin/deposits')
-    expect(deposits).toHaveTextContent('hace 30 h')
-    expect(deposits).toHaveTextContent('3')
+    expect(screen.queryByRole('link', { name: /depósitos|retiros/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /incidentes de recovery/i })).toHaveTextContent('Al día')
     expect(screen.getByRole('link', { name: /dispositivo compartido/i })).toHaveAttribute('href', '/admin/users?q=fraud')
-    expect(screen.getByText('20 elementos pendientes')).toBeInTheDocument()
+    expect(screen.getByText('16 elementos pendientes')).toBeInTheDocument()
 
-    const vault = screen.getByLabelText('Estado Bóveda')
-    expect(vault).toHaveAttribute('data-tone', 'success')
-    expect(within(vault).getByText('Operativo')).toBeInTheDocument()
-    expect(within(vault).getByText('Cobertura 98%')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Estado Bóveda')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Estado Libro mayor')).toHaveTextContent('Sin diferencias')
+    expect(screen.getByLabelText('Estado Libro mayor')).toHaveTextContent('2 de 2')
+    expect(screen.getByLabelText('Estado Libro mayor')).toHaveTextContent('6 de 6')
     expect(screen.getByLabelText('Estado Motor de juego')).toHaveAttribute('data-tone', 'warning')
 
     expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('7')
     expect(screen.getByRole('link', { name: /^rake/i })).toHaveTextContent('+100%')
     expect(screen.getByRole('link', { name: /partidas jugadas/i })).toHaveTextContent('Sin periodo previo')
-    expect(screen.getByText('1 h 35 min')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /rake diario: 2 puntos/i })).toBeInTheDocument()
+  })
+
+  it('señala fallos de integridad aunque los saldos globales coincidan', async () => {
+    mockMetrics.mockResolvedValue({ ok: false, warning: 'Métricas no disponibles' })
+    mockStats.mockResolvedValue({
+      ...baseStats,
+      fraudAccountsCount: 0, pendingSupport: 0, pendingAlerts: 0,
+      ledgerIntegrityStatus: 'CRÍTICO',
+      ledgerReview: { ...review, invalid_accounts: 2, invalid_credits: 1 },
+    })
+    render(await AdminPage({}))
+    const ledger = screen.getByLabelText('Estado Libro mayor')
+    expect(ledger).toHaveAttribute('data-tone', 'danger')
+    expect(ledger).not.toHaveTextContent('Sin diferencias')
+    expect(ledger).toHaveTextContent(/anomalías/i)
+    expect(ledger).toHaveTextContent(/cuentas con errores\s*2/i)
+    expect(ledger).toHaveTextContent(/abonos con errores\s*1/i)
+    expect(screen.queryByText('Todo al día')).toBeNull()
+  })
+
+  it.each([null, { ...review, checked: 1 }])('distingue cobertura incompleta de una conciliación a cero (%#)', async ledgerReview => {
+    mockStats.mockResolvedValue({
+      ...baseStats, ledgerReview, ledgerIntegrityStatus: 'INCOMPLETO',
+      totalUsersBalance: null, totalLedgerBalance: null, ledgerIntegrityDiff: null,
+    })
+    render(await AdminPage({}))
+    const ledger = screen.getByLabelText('Estado Libro mayor')
+    expect(ledger).toHaveAttribute('data-tone', 'warning')
+    expect(ledger).toHaveTextContent('Incompleto')
+    expect(ledger).not.toHaveTextContent('Sin diferencias')
+    expect(ledger).not.toHaveTextContent('0 fichas')
+    expect(ledger).toHaveTextContent(ledgerReview ? '1 de 2' : 'Sin datos')
+    expect(screen.getByRole('link', { name: /fichas en plataforma/i })).toHaveTextContent('No disponible')
   })
 
   it('usa 30 días cuando lo pide la URL y degrada si la RPC falla', async () => {
     mockMetrics.mockResolvedValue({ ok: false, warning: 'get_admin_dashboard_metrics no disponible' })
     mockStats.mockResolvedValue({
       ...baseStats,
-      ledgerIntegrityStatus: 'ALERTA',
+      ledgerIntegrityStatus: 'CRÍTICO',
       ledgerIntegrityDiff: 50,
-      vaultStatus: 'DESCONOCIDO',
       warnings: [],
       fetchedAt: '',
     })
@@ -147,12 +171,15 @@ describe('AdminPage', () => {
 
     expect(mockMetrics).toHaveBeenCalledWith(30)
     expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('get_admin_dashboard_metrics')
-    expect(screen.getByLabelText('Estado Bóveda')).toHaveAttribute('data-tone', 'neutral')
-    expect(screen.getByLabelText('Estado Bóveda')).toHaveTextContent('Sin lectura disponible')
-    expect(screen.getByLabelText('Estado Libro mayor')).toHaveAttribute('data-tone', 'warning')
+    expect(screen.getByLabelText('Estado Libro mayor')).toHaveAttribute('data-tone', 'danger')
+    expect(screen.getByLabelText('Estado Libro mayor')).toHaveTextContent('Diferencia 0,5 fichas')
     expect(screen.getByLabelText('Estado Motor de juego')).toHaveAttribute('data-tone', 'success')
     expect(screen.queryByText(/Actualizado/)).not.toBeInTheDocument()
     expect(screen.getByText('Sin datos para el periodo')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^rake/i })).toHaveTextContent('—')
+    expect(screen.getByText('Volumen apostado').parentElement?.parentElement).toHaveTextContent('—')
+    expect(screen.getByText('Rake histórico').parentElement?.parentElement).toHaveTextContent('—')
+    expect(screen.queryByText('últimas 24 h')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '30 días' })).toHaveAttribute('aria-current', 'true')
   })
 

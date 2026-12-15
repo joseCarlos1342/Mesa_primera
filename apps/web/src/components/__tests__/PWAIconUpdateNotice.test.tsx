@@ -2,13 +2,13 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { usePathname } from 'next/navigation'
 
 import { ICON_VERSION } from '@/lib/pwa/icon-version'
+import { getInstalledPlatform } from '@/lib/pwa/installed-platform'
 
 import {
   ICON_NOTICE_SNOOZE_KEY,
   ICON_NOTICE_SNOOZE_MS,
   ICON_VERSION_KEY,
   PWAIconUpdateNotice,
-  getInstalledPlatform,
 } from '../PWAIconUpdateNotice'
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/') }))
@@ -132,8 +132,8 @@ describe('PWAIconUpdateNotice', () => {
     expect(dialog()).not.toBeInTheDocument()
   })
 
-  it('no avisa si la versión confirmada es la actual', () => {
-    device({ ua: ANDROID, displayStandalone: true })
+  it('no avisa en iOS si la versión confirmada es la actual', () => {
+    device({ ua: IPHONE, standalone: true })
     localStorage.setItem(ICON_VERSION_KEY, ICON_VERSION)
     render(<PWAIconUpdateNotice />)
     expect(dialog()).not.toBeInTheDocument()
@@ -158,23 +158,18 @@ describe('PWAIconUpdateNotice', () => {
     expect(localStorage.getItem(ICON_NOTICE_SNOOZE_KEY)).toBeNull()
   })
 
-  it('en Android solo pide aceptar en Chrome, con un único paso alternativo y sin desinstalar', () => {
+  it.each([null, 'old00000', ICON_VERSION])('en Android instalado no interrumpe ni registra una actualización (versión %s)', (version) => {
     device({ ua: ANDROID, displayStandalone: true })
-    localStorage.setItem(ICON_VERSION_KEY, 'old00000')
+    if (version) localStorage.setItem(ICON_VERSION_KEY, version)
     render(<PWAIconUpdateNotice />)
 
-    expect(dialog()).toBeInTheDocument()
-    expect(screen.getByText(/chrome te preguntará si quieres usar el icono nuevo/i)).toBeInTheDocument()
-    const help = screen.getByText('¿No te aparece?').closest('details')!
-    expect(help).not.toHaveAttribute('open')
-    expect(within(help).getAllByRole('listitem')).toHaveLength(1)
-    expect(within(help).getByText(/revisar actualización de la app/i)).toBeInTheDocument()
-    expect(screen.queryByText(/desinstalar/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/safari/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(localStorage.getItem(ICON_VERSION_KEY)).toBe(version)
+    expect(localStorage.getItem(ICON_NOTICE_SNOOZE_KEY)).toBeNull()
   })
 
   it('"Recordar luego" pospone 7 días aunque no haya versión registrada', () => {
-    device({ ua: ANDROID, displayStandalone: true })
+    device({ ua: IPHONE, standalone: true })
     const now = Date.now()
     jest.spyOn(Date, 'now').mockReturnValue(now)
 

@@ -1,113 +1,120 @@
 'use server'
 
-import { createClient } from '@/utils/supabase/server'
-import { normalizePhone } from '@/lib/phone'
-import { redis } from '@/utils/redis'
-import { enforceRateLimiting } from '@/app/actions/anti-fraud'
+import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { prepareBetaPlayer } from '@/lib/security/beta-campaign'
+import { checkDistributedRateLimit, getClientIp } from '@/utils/redis'
+import { betaTransferAmount } from '@/lib/beta-credits'
 
-/** Canal Redis que el motor escucha para releer del ledger el saldo de un jugador sentado. */
-const WALLET_CREDIT_CHANNEL = 'wallet_credit'
+// El flujo real queda cerrado también para llamadas directas de clientes anteriores.
+const unavailable = 'Las transferencias de dinero no están disponibles en Beta 1.'
 
-const phoneSchema = z.string().min(6).max(20).regex(/^\+?[0-9\s-]+$/, 'Número de teléfono inválido')
+export async function lookupUserByPhone(_phone: string) {
+  return { error: unavailable }
+}
 
-const transferSchema = z.object({
-  operationId: z.string().uuid('Operación inválida'),
-  recipientId: z.string().uuid('ID de destinatario inválido'),
-  amountCents: z.number().int().min(100000, 'El monto mínimo es $1.000')
-    .max(50000000, 'El máximo por transferencia es $500.000')
-    .refine(v => v % 100000 === 0, 'El monto debe ser múltiplo de $1.000 COP'),
+export async function transferToPlayer(_operationId: string, _recipientId: string, _amountCents: number) {
+  return { error: unavailable }
+}
+
+const aliasSchema = z.string().trim().regex(/^[\p{L}\p{N}_]{3,20}$/u)
+const recipientSchema = z.object({ id: z.uuid(), username: aliasSchema })
+const requestSchema = z.object({ operationId: z.uuid(), recipientId: z.uuid(), amountCents: betaTransferAmount })
+const receiptSchema = z.object({
+  success: z.literal(true), idempotent: z.boolean(), sender_id: z.uuid(), recipient_id: z.uuid(),
+  operation_id: z.uuid(), amount_cents: betaTransferAmount, sender_balance_after: z.int().min(5_000_000),
 })
 
-/**
- * Busca un usuario por número de teléfono para transferencia.
- * Usa RPC SECURITY DEFINER que accede a auth.users.phone.
- */
-export async function lookupUserByPhone(phone: string) {
-  const supabase = await createClient()
-
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No autenticado' }
-
-  const parsed = phoneSchema.safeParse(phone)
-  if (!parsed.success) return { error: 'Número de teléfono inválido' }
-
-  const normalizedPhone = normalizePhone(parsed.data)
-
-  const { data, error } = await supabase.rpc('lookup_user_by_phone', {
-    p_phone: normalizedPhone,
-  })
-
-  if (error) {
-    console.error('[transfer] lookupUserByPhone error:', error)
-    return { error: 'Error al buscar usuario' }
-  }
-
-  if (!data?.found) {
-    return { error: data?.error || 'Número no registrado en la plataforma' }
-  }
-
-  return {
-    user: {
-      id: data.user_id,
-      username: data.username,
-      avatar_url: data.avatar_url,
-      level: data.level,
-    }
+async function checkAccess(action: 'lookup' | 'send' | 'status') {
+  const access = await prepareBetaPlayer()
+  if (!access.supabase) return { error: access.error }
+  try {
+    const ip = await getClientIp()
+    const prefix = 'beta1:transfer:' + action
+    const attempts = action === 'send' ? 5 : 15
+    const limits = await Promise.all([
+      checkDistributedRateLimit(prefix + ':ip:' + ip, attempts * 6, 60),
+      checkDistributedRateLimit(prefix + ':player:' + access.userId, attempts, 60),
+    ])
+    if (limits.some(limit => !limit.success)) return { error: 'Espera un minuto antes de volver a intentarlo.' }
+    return { supabase: access.supabase, userId: access.userId }
+  } catch {
+    return { error: 'Los envíos de fichas no están disponibles en este momento.' }
   }
 }
 
-/**
- * Transferencia desde la Billetera (`transfer_from_wallet`). El emisor es siempre
- * la sesión. `operationId` lo genera el cliente al confirmar y se reutiliza en
- * cada reintento: la base devuelve el mismo recibo y nunca cobra dos veces.
- * `retryable` indica un fallo transitorio que se puede reintentar.
- */
-export async function transferToPlayer(operationId: string, recipientId: string, amountCents: number) {
-  const supabase = await createClient()
+const statusError = 'No pudimos comprobar tu cupo de envío. Vuelve a intentarlo.'
 
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No autenticado' }
-
-  const parsed = transferSchema.safeParse({ operationId, recipientId, amountCents })
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message || 'Datos inválidos' }
-  }
-
-  const rl = await enforceRateLimiting('transfer_player', 10, 60)
-  if (!rl.success) return { error: rl.error }
-
-  const { data, error } = await supabase.rpc('transfer_from_wallet', {
-    p_operation_id: parsed.data.operationId,
-    p_recipient_id: parsed.data.recipientId,
-    p_amount_cents: parsed.data.amountCents,
-  })
-
-  if (error) {
-    console.error('[transfer] transfer_from_wallet error:', error.message)
-    return { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
-  }
-
-  if (data?.error) {
-    return { error: data.error as string }
-  }
-
-  if (data?.success !== true) {
-    return { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
-  }
-
-  // Si el receptor está sentado, su mesa relee el ledger (solo se envía el userId).
+export async function getBetaTransferStatus(): Promise<{ used: boolean } | { error: string }> {
+  const access = await checkAccess('status')
+  if (!access.supabase) return { error: access.error }
   try {
-    await redis.publish(WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: parsed.data.recipientId }))
-  } catch (publishError) {
-    console.warn('[transfer] No se pudo avisar a la mesa del receptor:', (publishError as Error)?.message)
+    const { data, error } = await access.supabase.from('ledger').select('id')
+      .eq('user_id', access.userId).eq('type', 'demo_transfer').eq('direction', 'debit').maybeSingle()
+    if (error || (data !== null && !z.uuid().safeParse(data?.id).success)) return { error: statusError }
+    return { used: data !== null }
+  } catch {
+    return { error: statusError }
   }
+}
 
-  return {
-    success: true,
-    operationId: data.operation_id as string,
-    senderBalanceAfter: data.sender_balance_after as number,
-    recipientName: data.recipient_name as string,
-    amountCents: data.amount_cents as number,
+export async function lookupBetaRecipient(alias: string): Promise<
+  { user: z.infer<typeof recipientSchema>; error?: never } | { error: string; user?: never }
+> {
+  const parsed = aliasSchema.safeParse(alias)
+  if (!parsed.success) return { error: 'Revisa el apodo del jugador.' }
+  const access = await checkAccess('lookup')
+  if (!access.supabase) return { error: access.error }
+  const missing = { error: 'No encontramos a otro jugador con ese apodo exacto.' }
+  try {
+    const { data, error } = await access.supabase.rpc('search_player_aliases', {
+      p_query: parsed.data,
+    }).abortSignal(AbortSignal.timeout(5_000))
+    if (error || !Array.isArray(data)) return missing
+    const match = recipientSchema.safeParse(data.find(row => row?.username === parsed.data))
+    if (!match.success || match.data.id === access.userId) return missing
+    return { user: match.data }
+  } catch {
+    return { error: 'No pudimos consultar el apodo. Vuelve a intentarlo.' }
+  }
+}
+
+const rejections = new Map([
+  ['Envío ya utilizado', 'Ya utilizaste tu único envío de Beta 1. Consulta el historial.'],
+  ['Saldo insuficiente', 'Deben quedarte al menos 50.000 fichas para jugar.'],
+  ['Envío no disponible', 'Ambos jugadores deben tener la cuenta habilitada y estar fuera de la mesa.'],
+  ['Solicitud inválida', 'Revisa la cantidad y el destinatario.'],
+  ['Operación en conflicto', 'La referencia ya existe con otros datos. Revisa el historial.'],
+])
+
+function rejected(error: string, retryable = false) {
+  return { success: false as const, error, retryable }
+}
+
+export async function sendBetaTransfer(operationId: string, recipientId: string, amountCents: number) {
+  const input = requestSchema.safeParse({ operationId, recipientId, amountCents })
+  if (!input.success) return rejected('Revisa el envío. Solo puedes enviar de 1.000 a 50.000 fichas en múltiplos de 1.000.')
+  const access = await checkAccess('send')
+  if (!access.supabase) return rejected(access.error)
+  if (access.userId === recipientId) return rejected('Elige a otro jugador.')
+  const uncertain = rejected('No pudimos confirmar el envío. Consulta el historial o reintenta la misma solicitud.', true)
+  try {
+    const { data, error } = await access.supabase.rpc('transfer_beta_wallet', {
+      p_operation_id: operationId, p_recipient_id: recipientId, p_amount_cents: amountCents,
+    }).abortSignal(AbortSignal.timeout(8_000))
+    if (error) {
+      const message = rejections.get(error.message)
+      return message ? rejected(message) : uncertain
+    }
+    const receipt = receiptSchema.safeParse(data)
+    if (!receipt.success || receipt.data.operation_id !== operationId || receipt.data.sender_id !== access.userId
+      || receipt.data.recipient_id !== recipientId || receipt.data.amount_cents !== amountCents) return uncertain
+
+    revalidatePath('/wallet')
+    revalidatePath('/wallet/history')
+    revalidatePath('/dashboard')
+    return { success: true as const, operationId, amountCents, senderBalanceAfter: receipt.data.sender_balance_after }
+  } catch {
+    return uncertain
   }
 }

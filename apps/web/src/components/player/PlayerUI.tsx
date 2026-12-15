@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { useId, type ComponentType, type ReactNode, type SVGProps, type TextareaHTMLAttributes } from 'react'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
-import { formatAmount } from '@/utils/format'
+import { formatChips } from '@/utils/format'
 import styles from './player.module.css'
 
 /* Mismos tonos que `fieldToneClass` de AuthForm (cliente); duplicado para usarlo en servidor. */
@@ -192,10 +192,10 @@ interface MoneyProps {
 export function Money({ cents, direction, className = '' }: MoneyProps) {
   const sign = direction === 'credit' ? '+' : direction === 'debit' ? '−' : ''
   const tone = direction === 'credit' ? 'text-[#5fd38d]' : 'text-text-premium'
-  const value = `${sign}$${formatAmount(Math.abs(cents ?? 0))}`
+  const value = `${sign}${formatChips(Math.abs(cents ?? 0))}`
   return (
     <span className={`font-mono tabular-nums tracking-[-0.01em] ${tone} ${className}`} data-testid="money">
-      {value}
+      {value} <span className="block text-sm font-medium sm:inline">fichas</span>
     </span>
   )
 }

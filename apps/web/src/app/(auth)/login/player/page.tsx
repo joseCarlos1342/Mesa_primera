@@ -1,20 +1,15 @@
 "use client"
 
-import { Suspense, useActionState, useEffect, useState, useTransition } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { Suspense, useRef, useActionState, useEffect, useState, useTransition } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { loginWithPin, loginWithPhone, checkPhoneHasPin } from '../../auth-actions'
-import { getPasskeyLoginOptions, verifyPasskeyLogin } from '../../passkey-actions'
 import Link from 'next/link'
-import { Fingerprint } from 'lucide-react'
 import { phoneSchema, pinSchema } from '@/lib/validations'
-import { startAuthentication } from '@simplewebauthn/browser'
-import { setAuthBypass } from '@/lib/app-lock-session'
 import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
-import { GoogleSignInButton } from '@/components/auth/google-sign-in-button'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
-import { AuthShell } from '@/components/auth/AuthShell'
+import { AuthShell, BetaWelcome } from '@/components/auth/AuthShell'
 import { CodeInput } from '@/components/auth/CodeInput'
-import { AuthAlert, AuthButton, AuthDivider, AuthField, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
+import { AuthAlert, AuthButton, AuthField, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
 
 type LoginState = { error?: string; fieldErrors?: Record<string, string> } | null
 
@@ -26,16 +21,12 @@ function PlayerLoginContent() {
   const [phoneTouched, setPhoneTouched] = useState(false)
   const [pinTouched, setPinTouched] = useState(false)
   const [phoneValue, setPhoneValue] = useState('')
+  const currentPhone = useRef('')
   const [pinValue, setPinValue] = useState('')
   const [hasPin, setHasPin] = useState<boolean | null>(null)
   const [isCheckingPin, startCheckingPin] = useTransition()
-  const [passkeyAvailable, setPasskeyAvailable] = useState(false)
-  const [passkeyLoading, setPasskeyLoading] = useState(false)
-  const [passkeyError, setPasskeyError] = useState<string | null>(null)
-  const router = useRouter()
   const searchParams = useSearchParams()
   const wasKicked = searchParams.get('kicked') === 'true'
-  const oauthError = searchParams.get('error')
 
   useEffect(() => {
     // Desvincular push ante cierre forzado por sesión única (middleware o ForceLogout).
@@ -65,39 +56,8 @@ function PlayerLoginContent() {
       // mostrar el mensaje engañoso "tu cuenta no tiene clave".
       startCheckingPin(async () => {
         const result = await checkPhoneHasPin(value)
-        setHasPin(result)
+        if (currentPhone.current === value) setHasPin(result)
       })
-      // Check if user has a trusted passkey device (in parallel)
-      getPasskeyLoginOptions(value).then(res => {
-        setPasskeyAvailable(!!res.available)
-      }).catch(() => setPasskeyAvailable(false))
-    }
-  }
-
-  async function handlePasskeyLogin() {
-    setPasskeyError(null)
-    setPasskeyLoading(true)
-    try {
-      const optionsResult = await getPasskeyLoginOptions(phoneValue)
-      if (!optionsResult.available || !optionsResult.options) {
-        setPasskeyError('No hay huella registrada para este dispositivo.')
-        return
-      }
-
-      const assertion = await startAuthentication({ optionsJSON: optionsResult.options })
-      const result = await verifyPasskeyLogin(phoneValue, assertion)
-
-      if (result.ok) {
-        setAuthBypass()
-        router.push('/')
-        return
-      }
-
-      setPasskeyError(result.error ?? 'Error en la verificación.')
-    } catch {
-      setPasskeyError('Verificación biométrica cancelada o fallida.')
-    } finally {
-      setPasskeyLoading(false)
     }
   }
 
@@ -117,14 +77,12 @@ function PlayerLoginContent() {
           Inicia <span className="italic text-brand-gold-light">sesión</span>
         </>
       }
-      lead="Escribe tu celular y tu clave de 6 dígitos para entrar a la mesa."
-      panelText="Inicia sesión en Primera Riverada los 4 Ases para acceder a tu cuenta, retomar partidas y jugar cartas online con amigos en tiempo real."
+      lead={<BetaWelcome>Escribe tu celular y tu clave de 6 dígitos.</BetaWelcome>}
     >
       <div className="space-y-4">
         {wasKicked && (
           <AuthAlert tone="notice">Se ha iniciado sesión en otro dispositivo. Tu sesión anterior ha expirado.</AuthAlert>
         )}
-        {oauthError && <AuthAlert>Error de autenticación con Google: {oauthError}</AuthAlert>}
         {state?.error && <AuthAlert>{state.error}</AuthAlert>}
       </div>
 
@@ -143,6 +101,8 @@ function PlayerLoginContent() {
           value={phoneValue}
           onChange={e => {
             const digits = e.target.value.replace(/\D/g, '')
+            currentPhone.current = digits
+            setHasPin(null)
             setPhoneValue(digits)
             if (phoneTouched) validatePhone(digits)
           }}
@@ -178,31 +138,12 @@ function PlayerLoginContent() {
           </AuthAlert>
         )}
 
-        {passkeyAvailable && phoneIsValid && (
-          <div className="space-y-3">
-            {passkeyError && <AuthAlert>{passkeyError}</AuthAlert>}
-            <AuthButton
-              variant="secondary"
-              onClick={handlePasskeyLogin}
-              disabled={isPending}
-              pending={passkeyLoading}
-              icon={<Fingerprint className="h-6 w-6" aria-hidden="true" />}
-            >
-              {passkeyLoading ? 'Verificando…' : 'Entrar con huella'}
-            </AuthButton>
-            <p className="text-center text-base text-[#bdb7a6]">o usa tu clave</p>
-          </div>
-        )}
-
-        <TurnstileWidget />
+        {!isPending && <TurnstileWidget />}
 
         <AuthButton type="submit" pending={isPending}>
           {isPending ? 'Autenticando…' : hasPin === false ? 'Enviar código SMS' : 'Entrar a jugar'}
         </AuthButton>
       </form>
-
-      <AuthDivider />
-      <GoogleSignInButton label="Ingresar con Google" />
 
       <AuthFooter>
         {hasPin !== false && (

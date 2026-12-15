@@ -24,7 +24,7 @@ const mockGetWalletData = getWalletData as jest.MockedFunction<typeof getWalletD
 const initialData = {
   wallet: { balance_cents: 125000 },
   transactions: [
-    { id: 'tx-1', type: 'deposit', status: 'completed', amount_cents: 50000, created_at: '2025-01-01T10:00:00.000Z' },
+    { id: 'tx-1', type: 'demo_welcome', status: 'completed', amount_cents: 50000, created_at: '2025-01-01T10:00:00.000Z' },
     { id: 'tx-2', type: 'win', status: 'pending', amount_cents: 80000, created_at: '2025-01-02T10:00:00.000Z' },
     { id: 'tx-3', type: 'bet', status: 'failed', amount_cents: 20000, created_at: '2025-01-03T10:00:00.000Z' },
     { id: 'tx-4', type: 'refund', status: 'completed', amount_cents: 10000, created_at: '2025-01-04T10:00:00.000Z' },
@@ -54,20 +54,21 @@ describe('PlayerDashboard', () => {
   it('renderiza saldo, accesos rápidos y últimos movimientos con datos iniciales', () => {
     render(<PlayerDashboard initialData={initialData} />)
 
-    expect(screen.getByText('Tu saldo')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Reportar bug' }))
+    expect(screen.getByText('Tus fichas demo')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ver límites de la beta' })).toHaveAttribute('href', '/rules#tiempo-y-dinero')
+    fireEvent.click(screen.getByRole('button', { name: 'Contar un problema' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('Inicio')
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
     expect(screen.getByText('1.250')).toBeInTheDocument()
     // Datos iniciales válidos: no se repite la petición.
     expect(mockGetWalletData).not.toHaveBeenCalled()
     expect(screen.getByRole('link', { name: /jugar ahora/i })).toHaveAttribute('href', '/lobby')
-    expect(screen.getByRole('link', { name: /cargar saldo/i })).toHaveAttribute('href', '/wallet/deposit')
-    expect(screen.getByRole('link', { name: /retirar/i })).toHaveAttribute('href', '/wallet/withdraw')
+    expect(screen.getByRole('link', { name: /recargar fichas demo/i })).toHaveAttribute('href', '/wallet/recharge')
+    expect(screen.queryByRole('link', { name: /retirar/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /estadísticas/i })).toHaveAttribute('href', '/stats')
     expect(screen.getByRole('link', { name: /ver todo/i })).toHaveAttribute('href', '/wallet/history')
     // Solo los 3 movimientos más recientes.
-    expect(screen.getByText('Carga de saldo')).toBeInTheDocument()
+    expect(screen.getByText('Bienvenida a Beta 1')).toBeInTheDocument()
     expect(screen.getByText('Ganancia en mesa')).toBeInTheDocument()
     expect(screen.getByText('Apuesta')).toBeInTheDocument()
     expect(screen.queryByText('Reembolso')).not.toBeInTheDocument()
@@ -95,7 +96,7 @@ describe('PlayerDashboard', () => {
   it('abre el modal de transacción al hacer click en un movimiento', () => {
     render(<PlayerDashboard initialData={initialData} />)
 
-    fireEvent.click(screen.getByText('Carga de saldo'))
+    fireEvent.click(screen.getByText('Bienvenida a Beta 1'))
 
     expect(screen.getByTestId('transaction-modal')).toHaveTextContent('open:true')
     expect(screen.getByTestId('transaction-modal')).toHaveTextContent('tx:tx-1')
@@ -108,8 +109,7 @@ describe('PlayerDashboard', () => {
     render(<PlayerDashboard initialData={{ wallet: { balance_cents: 0 }, transactions: [] }} />)
 
     expect(screen.getByText(/aún no tienes movimientos/i)).toBeInTheDocument()
-    // Hay dos accesos "Cargar saldo": el del panel y el de la acción vacía.
-    expect(screen.getAllByRole('link', { name: /cargar saldo/i }).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByRole('link', { name: /recargar fichas demo/i }).length).toBeGreaterThanOrEqual(1)
   })
 
   it('carga datos con getWalletData cuando no recibe initialData y sale del loading', async () => {
@@ -123,16 +123,45 @@ describe('PlayerDashboard', () => {
 
     await waitFor(() => {
       expect(mockGetWalletData).toHaveBeenCalledTimes(1)
-      expect(screen.getByText('Carga de saldo')).toBeInTheDocument()
+      expect(screen.getByText('Bienvenida a Beta 1')).toBeInTheDocument()
     })
   })
 
   it('trata el cero real con lista vacía como éxito', () => {
     render(<PlayerDashboard initialData={{ wallet: { balance_cents: 0 }, transactions: [] }} />)
 
-    expect(screen.getByText('Tu saldo')).toBeInTheDocument()
+    expect(screen.getByText('Tus fichas demo')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ver límites de la beta' })).toHaveAttribute('href', '/rules#tiempo-y-dinero')
     expect(screen.getByText('0')).toBeInTheDocument()
     expect(screen.getByText(/aún no tienes movimientos/i)).toBeInTheDocument()
+  })
+
+  it('descarta el reintento en vuelo si el servidor ya confirmó una pausa', async () => {
+    let finish = () => {}
+    mockGetWalletData.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(initialData as never)
+    }))
+    const { rerender } = render(<PlayerDashboard initialAccessError="Consulta fallida" />)
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    rerender(<PlayerDashboard initialAccessError="Beta 1 en pausa" />)
+    await act(async () => { finish() })
+    expect(screen.getByRole('alert')).toHaveTextContent('Beta 1 en pausa')
+    expect(screen.queryByRole('link', { name: /jugar ahora/i })).not.toBeInTheDocument()
+  })
+
+  it('explica la pausa sin repetir la consulta y permite volver a comprobar el acceso', async () => {
+    mockGetWalletData
+      .mockResolvedValueOnce({ betaAccessDenied: true, error: 'La campaña sigue en pausa.' })
+      .mockResolvedValueOnce(initialData as never)
+    render(<PlayerDashboard initialAccessError="La Beta 1 no está activa." />)
+    expect(screen.getByRole('alert')).toHaveTextContent('La Beta 1 no está activa.')
+    expect(screen.queryByRole('link', { name: /jugar ahora/i })).not.toBeInTheDocument()
+    expect(mockGetWalletData).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('La campaña sigue en pausa.')
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    expect(await screen.findByRole('link', { name: /jugar ahora/i })).toBeInTheDocument()
+    expect(mockGetWalletData).toHaveBeenCalledTimes(2)
   })
 
   it('muestra error y Reintentar si getWalletData devuelve error', async () => {
@@ -203,4 +232,13 @@ describe('PlayerDashboard', () => {
 
     expect(readWallet).not.toHaveBeenCalled()
   })
+})
+
+it('recuerda la recarga aunque haya tres envíos más recientes', () => {
+  const transactions = initialData.transactions.map((tx, i) => ({
+    ...tx, type: i === 3 ? 'demo_recharge' : 'demo_transfer', direction: 'credit',
+  }))
+  render(<PlayerDashboard initialData={{ ...initialData, transactions }} />)
+  expect(screen.getByRole('link', { name: /ver recibo de recarga/i })).toBeInTheDocument()
+  expect(screen.getAllByText('Fichas recibidas')).toHaveLength(3)
 })

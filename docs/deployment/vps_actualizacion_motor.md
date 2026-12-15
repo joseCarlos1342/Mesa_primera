@@ -1,5 +1,65 @@
 # VPS de Mesa Primera: aprovisionamiento seguro y operación
 
+## Beta 1
+
+**Decisión del 2026-12-14, ensayada en local.** La demo mueve fichas de prueba y conserva funciones temporales. Reutilizar el paquete, el temporizador o las rutas de la versión estable permitiría reemplazar el motor equivocado durante una actualización o una reversión. Por eso la rama `beta1-demo` tiene su propio instalador y exige destinos separados. El resto del documento describe la instalación existente de `main`. Usar su propio checkout para gestionarla.
+
+| Recurso | `beta1-demo` | `main` |
+|---|---|---|
+| Paquete en GHCR | `mesa-game-server-beta1-demo` | `mesa-game-server` |
+| Etiqueta móvil y por revisión | `beta1-demo` y `beta1-demo-sha-<40 hex>` | `main` y `sha-<40 hex>` |
+| Binario, servicio y temporizador | `mesa-beta1-deploy` | `mesa-deploy` |
+| Configuración y grabaciones | `/etc/mesa-beta1` y `/srv/mesa-beta1/replays` | `/etc/mesa` y `/srv/mesa/replays` |
+| Motor y red privada | `mesa-beta1-backend` y `mesa-beta1-internal` | `mesa-backend` y `mesa-internal` |
+| Redis privado | `mesa-beta1-redis:6380` | `mesa-redis:6380` |
+| Puertos del host en loopback | `2667` para juego y `2668` para Socket.IO | `2567` y `2568` |
+
+### Preparación y pausa de la beta
+
+1. Verificar el [respaldo y la lista de dependencias](README.md#respaldo-de-beta-1). Confirmar el proyecto y el corte de escritores antes de cualquier cambio. El propietario decide y realiza el restablecimiento. Mantener la portada independiente y el registro cerrado. El proyecto requiere estructura completa y servicios gestionados, con Auth y Storage. El ensayo de Docker no es un respaldo.
+2. Tras las migraciones autorizadas, antes de crear usuarios, revisar en una sesión de mantenimiento `supabase/snippets/prepare_beta1.sql`. Cargar el archivo solo crea una función temporal. En la misma sesión, `pg_temp.prepare_beta1(destino, inicio)` recibe el destino `beta1-demo` y un instante futuro acordado con zona horaria. Preparar únicamente con permiso. Rechaza datos anteriores, campaña existente, controles de acceso incompletos o fecha inválida. Inserta tres mesas comunes para siete jugadores y un plazo revisable de 720 horas con `enabled=false`. No modifica una campaña previa. La base local se prueba con `beta_local.py`.
+3. Verificar el administrador con MFA, el catálogo de tres mesas, dominio, certificados, servicio de OTP, correo de ayuda, Redis y la misma revisión en web y motor. Comprobar altas directas y proveedores deshabilitados en Auth. Revisar que la aplicación esté cerrada desde fuera. No abrir por el solo hecho de que haya llegado la fecha. Tras el GO, habilitar la campaña y luego el registro controlado con las autorizaciones correspondientes.
+4. Durante la campaña, `/live` comprueba el proceso. `/ready` y `/health` deben responder 200, con contadores fiables y `version` igual al SHA de la imagen de la demo. El instalador fija `MESA_ENGINE_VERSION` a partir de la etiqueta de revisión verificada tanto al arrancar como al revertir. Un proceso de Colyseus admite hasta cinco mesas. No multiplicar instancias sin compartir el cupo. Comprobar la carga del servicio vecino antes de ampliar.
+5. Ante caída, lecturas incoherentes, descuadre o fallos de admisión, cerrar el registro y pausar la campaña con `enabled=false`. Detener la publicación automática. Conservar evidencia sin cartas ni identificadores en informes públicos. Avisar a los afectados por el canal operativo autorizado y ofrecer ayuda desde la mesa. Permitir finalizar las manos confirmadas. En una interrupción ordinaria respetar los 60 segundos de reconexión. Tras caída completa, conservar E-008 cerrado y las incidencias en revisión manual. No forzar reemplazos, pagos, reembolsos ni reinicios de cupos.
+6. Para reabrir, exigir causa resuelta, incidencias revisadas, servicios saludables, respaldo verificable, ausencia de operaciones duplicadas y conciliación completa a cero. Conservar la misma fila de campaña y fechas salvo ampliación aprobada. Revisar cada semana uso de recargas, fichas disponibles, manos por jugador y reportes. Si se cierra definitivamente, aplicar el protocolo de archivo y no reutilizar el historial en producción real.
+
+### Reversión de la beta
+
+Registrar antes del cambio el proyecto y despliegue web anterior, la revisión completa del motor y el digest esperado. Para volver, detener el temporizador, fijar la etiqueta de la revisión aprobada en `/etc/mesa-beta1/deploy.env` y usar esa misma revisión en el comando. Mientras la etiqueta móvil siga afectada, dejar el temporizador detenido o la revisión fijada.
+
+```bash
+sudo systemctl stop mesa-beta1-deploy.timer
+sudo /usr/local/bin/mesa-beta1-deploy --image-tag "beta1-demo-sha-${REVISION_ANTERIOR:?}"
+```
+
+En Vercel, promover el despliegue anterior del proyecto beta. Si es el primer despliegue y no hay versión anterior, mantener cerrados el registro y el juego. Las correcciones de base de datos requieren una migración compensatoria. No restaurar sobre una campaña activa ni borrar su historial.
+
+### Publicación controlada
+
+1. Preparar y comprobar de forma independiente el respaldo, la restauración y el proyecto Supabase reservado en [§28 del seguimiento](../product/BETA1_SEGUIMIENTO.md#28-separación-de-la-beta-y-la-versión-estable--2026-12-14). Verificar el esquema y las migraciones aditivas con la campaña cerrada. El flujo `db-suites.yml` sigue separado y no ejecuta las pruebas SQL automáticamente al enviar cambios a esta rama.
+2. En GitHub, dejar `MESA_PUBLISH_BETA1_DEMO` sin definir hasta autorizar la publicación. Solo el valor exacto `true` y un envío a `beta1-demo` permiten publicar después de superar calidad y las pruebas de navegador. Un PR, una ejecución manual o la eliminación de la rama quedan fuera. Solo el trabajo de publicación puede escribir paquetes. Revisar las [dependencias entre trabajos](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds) y el [contexto del evento](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context). Comparar el digest de la ejecución con GHCR. Las etiquetas de canal y revisión detectan cruces accidentales y no sustituyen la verificación de procedencia.
+3. En la web, reservar un proyecto Vercel independiente con raíz `apps/web`. Esta rama desactiva los [despliegues automáticos por Git](https://vercel.com/docs/project-configuration/git-configuration#gitdeploymentenabled). Restringir también cada proyecto a su rama en la plataforma. El archivo de la demo no gobierna otras revisiones ni las cargas manuales de artefactos. Comprobar que estén disponibles las [variables de sistema de Vercel](https://vercel.com/docs/environment-variables/system-environment-variables) en compilación y arranque. Se exigen `VERCEL=1`, `VERCEL_GIT_COMMIT_REF=beta1-demo` y `VERCEL_PROJECT_ID` igual al identificador independiente registrado como `MESA_BETA_VERCEL_PROJECT_ID`. Si faltan los metadatos, detener la publicación.
+4. Usar `MESA_BETA_TARGET=beta1-demo` en web y motor. Validar por separado las credenciales de Auth, Storage, servicios auxiliares y secreto interno. Configurar `MESA_BETA_GAME_ORIGIN` con el origen HTTPS propio del motor, sin barra final. En la web deben coincidir `GAME_SERVER_URL`, `SOCKET_URL` y sus dos versiones `NEXT_PUBLIC_`. Verificar DNS y TLS. Para ese dominio Caddy debe enviar `/socket.io/*` a `127.0.0.1:2668` y el resto a `127.0.0.1:2667`. Conservar las restricciones de acceso a rutas internas.
+5. Aprovisionar una red y una instancia Redis exclusivas con volumen propio y autenticación, sin puertos públicos. En el motor definir `REDIS_HOST=mesa-beta1-redis`, `REDIS_PORT=6380`, `REDIS_PASSWORD` y `REDIS_URL` con usuario `default`, esa contraseña codificada con `encodeURIComponent` y el mismo host y puerto, sin ruta ni parámetros. Verificar desde la web una vía privada y cifrada hacia la instancia de la beta. El nombre Docker solo funciona dentro de la red privada. La conexión de Vercel sigue pendiente (OPS-01).
+6. Con autorización específica para cada operación remota, instalar desde una revisión verificada de `beta1-demo` con `sudo bash infra/vps/install.sh`. Completar `deploy.env` y `runtime.env` de la demo con propietario `root:root` y modo `600`. Usar `DEPLOY_CHANNEL=beta1-demo`, propietario de GHCR en minúsculas y acceso de solo lectura. El instalador deja el temporizador sin habilitar en la primera instalación. Verificar unidades, red, rutas y espacio antes de iniciar `mesa-beta1-deploy.service`.
+7. El actualizador valida canal y revisión de las imágenes, ejecuta la comprobación del destino sin red y arranca por ID. Con actividad o contadores inciertos debe aplazar el recambio. Evitar `--force` durante la campaña. Si fallan el arranque o la salud intenta recuperar la imagen previa de la demo y devuelve error. Revisar `journalctl -u mesa-beta1-deploy`, `/health`, Caddy, Redis y la versión real. Verificar que la instalación estable sigue intacta. Probar alta, MFA, saldo, partida y reporte antes de abrir o habilitar el temporizador.
+
+### Integraciones de la demo
+
+Comprobar los valores de referencia en los proyectos de la demo antes de cargar las credenciales. Guardar cada referencia por separado de la variable que se va a contrastar. Copiar ambas de una configuración equivocada puede ocultar un cruce de destinos. La validación local reconoce los destinos estables conocidos, pero no certifica la titularidad de una cuenta, una ruta DNS ni una clave.
+
+| Servicio | Referencia de la beta y comprobación |
+|---|---|
+| Web | En Vercel, `APP_URL` y `MESA_BETA_WEB_ORIGIN` deben indicar el mismo origen HTTPS exclusivo, sin ruta ni barra final. Configurar ambos también en el motor al activar push. Comprobar que los enlaces de los avisos abren la demo. |
+| Redis web | `MESA_BETA_REDIS_ORIGIN` contiene `rediss://host:puerto` sin credenciales. `REDIS_URL` exige el mismo destino con contraseña codificada, sin ruta, fragmento ni parámetros. Usar una vía privada con TLS que termine en el Redis de la beta, sin exponer el puerto de Redis. Comprobar desde ambas aplicaciones que se comparte la misma instancia y base. |
+| OneSignal | Reservar una [aplicación para el origen web de la demo](https://documentation.onesignal.com/docs/en/web-push-setup). Definir el mismo `MESA_BETA_ONESIGNAL_APP_ID` en ambos servidores. En web debe coincidir con `NEXT_PUBLIC_ONESIGNAL_APP_ID` y en el motor con `ONESIGNAL_APP_ID`. Solo el motor recibe `ONESIGNAL_REST_API_KEY`. Recompilar la web si cambia el identificador. |
+| LiveKit | En ambos servidores usar el mismo proyecto exclusivo con `LIVEKIT_API_KEY` y `LIVEKIT_API_SECRET`. Tanto `LIVEKIT_URL` como `MESA_BETA_LIVEKIT_URL` deben contener su origen `wss://` exacto. Verificar entrada, silencio, reconexión y salida con dos cuentas de prueba. |
+| Señal de operaciones | Solo en el motor. Contrastar `OPS_ALERT_WEBHOOK_URL` con `MESA_BETA_ALERT_WEBHOOK_SHA256`, la huella SHA-256 hexadecimal en minúsculas de la URL HTTPS completa aprobada, incluyendo ruta y parámetros sin salto de línea. No registrar la URL, la huella ni la respuesta. |
+
+Para dejar apagado un servicio opcional, retirar todas sus variables específicas en la demo y volver a validar el arranque. Sin push, el motor mantiene el seguimiento de incidentes críticos y deja de reservar envíos. Revisar la cola pendiente antes de habilitarlo. Sin LiveKit, mantener disponible el juego sin voz. Sin webhook, conservar las alertas internas. En local dejar apagadas estas integraciones externas y usar [el ensayo con Redis efímero](../testing/TESTING.md#redis-entre-la-web-y-el-motor).
+
+## Instalación estable
+
 > Estado (2026-12-13): **VPS activo y en operación** (host compartido con el
 > servicio web de préstamos `loan-web.service`, aislado de Docker y `/etc/mesa`).
 > Mesa Primera corre mediante `mesa-backend` (imagen `ghcr.io/josecarlos1342/mesa-game-server:main`,
@@ -526,6 +586,8 @@ Validar también una conexión WSS real de Colyseus y Socket.IO. No habilitar
 on-demand TLS ni exponer `/colyseus` sin autenticación.
 
 ## 11. Instalar el flujo de despliegue
+
+> Solo con los archivos de `main`. En la rama de demostración seguir [Beta 1](#beta-1).
 
 Copiar un checkout verificado a una ruta temporal o `/opt`; nunca depender de
 `/root/Mesa_primera`:

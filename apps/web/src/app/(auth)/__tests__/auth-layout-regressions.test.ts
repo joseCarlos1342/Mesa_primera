@@ -1,5 +1,7 @@
 import fs from 'fs'
 import path from 'path'
+import { metadata as login } from '../login/player/layout'
+import { metadata as register } from '../register/player/layout'
 
 const read = (relative: string) => fs.readFileSync(path.resolve(__dirname, '..', relative), 'utf-8')
 
@@ -10,8 +12,6 @@ const PLAYER_PAGES = [
   'register/player/page.tsx',
   'register/player/verify/page.tsx',
   'register/player/pin/page.tsx',
-  'register/player/biometric/page.tsx',
-  'register/player/complete/page.tsx',
   'recovery/page.tsx',
   'recovery/verify/page.tsx',
   'recovery/pin/page.tsx',
@@ -30,6 +30,12 @@ const ADMIN_PAGES = [
 const LEGACY_LOOK = /bg-slate-950|rounded-\[2\.5rem\]|backdrop-blur-2xl|border-b-4|bg-clip-text|font-black|skew-x/
 
 describe('auth layout regressions', () => {
+  it.each([login, register])('identifica la beta en búsqueda y al compartir el acceso de jugador', (metadata) => {
+    expect(metadata.title).not.toMatch(/Primera Riverada/i)
+    expect(metadata.description).toMatch(/Beta 1.*fichas de prueba/i)
+    expect(metadata.openGraph?.description).toBe(metadata.description)
+  })
+
   it.each(PLAYER_PAGES)('%s usa AuthShell de "La baraja abierta" sin el estilo anterior', (page) => {
     const source = read(page)
 
@@ -55,17 +61,8 @@ describe('auth layout regressions', () => {
     expect(source).toMatch(/'Acceder'/)
   })
 
-  it('complete profile page allows long Google emails to wrap inside the card', () => {
-    const source = read('register/player/complete/page.tsx')
-
-    expect(source).toMatch(/min-w-0/)
-    expect(source).toMatch(/break-all|break-words/)
-  })
-
-  it('player login keeps the "o" divider without the black capsule background', () => {
-    const source = read('login/player/page.tsx')
-
-    expect(source).toMatch(/<AuthDivider \/>/)
-    expect(source).not.toMatch(/bg-black\/60/)
-  })
+  it.each(['register/player/complete/page.tsx', 'register/player/biometric/page.tsx', 'google-auth.ts', 'passkey-actions.ts'])(
+    'no publica %s en la rama de demostración',
+    pathName => expect(fs.existsSync(path.resolve(__dirname, '..', pathName))).toBe(false),
+  )
 })

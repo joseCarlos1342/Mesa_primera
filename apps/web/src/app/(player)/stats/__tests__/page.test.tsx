@@ -58,10 +58,10 @@ describe('StatsPage', () => {
     expect(screen.getByTestId('stats-client')).toBeInTheDocument()
     expect(screen.getByText('Juegos: 18')).toBeInTheDocument()
     expect(screen.getByText('Ranking: 2')).toBeInTheDocument()
-    expect(screen.getByText('Bono: oro')).toBeInTheDocument()
+    expect(screen.queryByText('Bono: oro')).not.toBeInTheDocument()
     expect(getMyStats).toHaveBeenCalledTimes(1)
     expect(getLeaderboard).toHaveBeenCalledWith('total_ganadas')
-    expect(getBonusStatus).toHaveBeenCalledTimes(1)
+    expect(getBonusStatus).not.toHaveBeenCalled()
   })
 
   it('StatsData mantiene contrato con datos nulos o vacios', async () => {

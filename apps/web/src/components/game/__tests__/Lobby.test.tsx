@@ -50,41 +50,6 @@ jest.mock('@/utils/supabase/client', () => ({
   })),
 }))
 
-jest.mock('@/components/game/DepositModal', () => ({
-  DepositModal: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) => (
-    <div data-testid="deposit-modal">
-      open:{String(isOpen)}
-      {isOpen && <button type="button" onClick={onClose}>Cerrar depósito</button>}
-    </div>
-  ),
-}))
-
-jest.mock('@/components/game/CustomMesaModal', () => ({
-  CustomMesaModal: ({ isOpen, onClose, onCreateMesa, creating }: { isOpen: boolean; onClose: () => void; onCreateMesa: (options: Record<string, unknown>) => void; creating: boolean }) => (
-    <div data-testid="custom-mesa-modal">
-      open:{String(isOpen)} creating:{String(creating)}
-      {isOpen && (
-        <>
-          <button type="button" onClick={onClose}>Cerrar VIP</button>
-          <button
-            type="button"
-            onClick={() => onCreateMesa({
-              tableName: 'Mesa VIP Test',
-              maxPlayers: 4,
-              minEntry: 7000000,
-              minPique: 900000,
-              disabledChips: [1000, 2000],
-              isCustom: true,
-            })}
-          >
-            Crear VIP
-          </button>
-        </>
-      )}
-    </div>
-  ),
-}))
-
 const push = jest.fn()
 const leaveMock = jest.fn()
 const onMessageMock = jest.fn()
@@ -127,7 +92,7 @@ describe('Lobby', () => {
     eqMock.mockReturnValue({ single: singleMock })
     singleMock
       .mockResolvedValueOnce({ data: { id: 'user-1', role: 'player', username: 'Chepe', avatar_url: 'as-oros' } })
-      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+      .mockResolvedValueOnce({ data: { currency: 'DEMO', balance_cents: 6500000 } })
   })
 
   afterEach(() => {
@@ -151,7 +116,7 @@ describe('Lobby', () => {
     expect(sessionStorage.getItem('reconnectionToken_room-77')).toBeNull()
     // Al cancelar, vuelve a mostrarse el encabezado de mesas.
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Mesas' })).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'Reportar bug' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Contar un problema' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('Lobby')
   })
 
@@ -195,17 +160,12 @@ describe('Lobby', () => {
     expect(screen.getByText(/mesas en línea/i)).toBeInTheDocument()
   })
 
-  it('abre y cierra la recarga desde el saldo del jugador', async () => {
+  it('enlaza a la recarga demo y muestra el saldo en fichas', async () => {
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-
     await screen.findByText('65.000')
-    fireEvent.click(screen.getByRole('button', { name: /cargar saldo/i }))
-
-    expect(screen.getByTestId('deposit-modal')).toHaveTextContent('open:true')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar depósito' }))
-
-    expect(screen.getByTestId('deposit-modal')).toHaveTextContent('open:false')
+    expect(screen.getByText(/tu saldo/i)).toHaveTextContent('65.000 fichas')
+    expect(screen.getByRole('link', { name: 'Recargar fichas' })).toHaveAttribute('href', '/wallet/recharge')
+    expect(screen.queryByTestId('deposit-modal')).not.toBeInTheDocument()
   })
 
   it('ofrece enlace a repeticiones', async () => {
@@ -244,9 +204,7 @@ describe('Lobby', () => {
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
 
     await waitFor(() => {
-      expect(console.error).toHaveBeenCalledWith('Lobby Connection Error:', expect.any(Error))
-    })
-    await waitFor(() => {
+      expect(console.error).not.toHaveBeenCalled()
       expect(screen.getByTestId('server-status')).toHaveAttribute('data-status', 'offline')
     })
 
@@ -342,6 +300,16 @@ describe('Lobby', () => {
     expect(screen.queryByText('65.000')).not.toBeInTheDocument()
   })
 
+  it('excluye el saldo de billeteras anteriores a la demo', async () => {
+    singleMock.mockReset().mockResolvedValueOnce({ data: { id: 'user-1', role: 'player' } })
+      .mockResolvedValueOnce({ data: { currency: 'COP', balance_cents: 9_000_000 } })
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByRole('button', { name: 'Reintentar consulta de saldo' })
+    expect(screen.queryByText(/tu saldo/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Abrir mesa' })).toBeDisabled()
+    expect(screen.queryByRole('link', { name: 'Recargar fichas' })).not.toBeInTheDocument()
+  })
+
   it('sin wallet no muestra cero ni permite abrir mesa y permite reintentar sin reconectar', async () => {
     singleMock.mockReset()
     const profile = { id: 'user-1', role: 'player', username: 'Chepe', avatar_url: null }
@@ -349,13 +317,13 @@ describe('Lobby', () => {
       .mockResolvedValueOnce({ data: profile })
       .mockResolvedValueOnce({ data: null })
       .mockResolvedValueOnce({ data: profile })
-      .mockResolvedValueOnce({ data: { balance_cents: 0 } })
+      .mockResolvedValueOnce({ data: { currency: 'DEMO', balance_cents: 0 } })
 
     render(<Lobby lobbyTables={configuredTables} />)
     const retry = await screen.findByRole('button', { name: 'Reintentar consulta de saldo' })
     expect(screen.queryByText(/tu saldo/i)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Abrir mesa' })).toBeDisabled()
-    expect(screen.getByTestId('deposit-modal')).toHaveTextContent('open:false')
+    expect(screen.queryByTestId('deposit-modal')).not.toBeInTheDocument()
     fireEvent.click(retry)
     await waitFor(() => expect(screen.getByText(/tu saldo/i)).toHaveTextContent('0'))
     expect(screen.getByRole('button', { name: 'Abrir mesa' })).toBeEnabled()
@@ -376,7 +344,7 @@ describe('Lobby', () => {
     authGetUserMock.mockResolvedValueOnce({ data: { user: { id: 'user-1', user_metadata: { avatar_url: 'metadata-avatar' } } } })
     singleMock
       .mockResolvedValueOnce({ data: { id: 'user-1', role: 'player', username: 'Chepe', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+      .mockResolvedValueOnce({ data: { currency: 'DEMO', balance_cents: 6500000 } })
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
 
@@ -546,18 +514,18 @@ describe('Lobby', () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith('/play/created-room'))
   })
 
-  it('crea mesa normal desde botón admin y genera nickname/device si faltan', async () => {
+  it('crea una mesa del catálogo y genera nickname/device si faltan', async () => {
     singleMock.mockReset()
     singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: null, avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
-    setAuthSession('admin-1', 'admin-access-token')
+      .mockResolvedValueOnce({ data: { id: 'user-1', role: 'player', username: null, avatar_url: null } })
+      .mockResolvedValueOnce({ data: { currency: 'DEMO', balance_cents: 8000000 } })
+    setAuthSession('user-1', 'access-token')
     jest.spyOn(Math, 'random').mockReturnValue(0.123456)
 
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    render(<Lobby lobbyTables={configuredTables} />)
     await screen.findByText('80.000')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Nueva mesa normal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
 
     await waitFor(() => {
       expect(createMock).toHaveBeenCalledWith('mesa', expect.objectContaining({
@@ -567,156 +535,9 @@ describe('Lobby', () => {
         deviceId: expect.stringMatching(/^dev_/),
         avatarUrl: 'as-oros',
         chips: 8000000,
-        userId: 'admin-1',
-        accessToken: 'admin-access-token',
+        userId: 'user-1',
+        accessToken: 'access-token',
       }))
-      expect(push).toHaveBeenCalledWith('/play/created-room')
-    })
-  })
-
-  it('evita crear dos mesas normales con doble click', async () => {
-    let resolveCreate: ((value: { roomId: string; reconnectionToken: string }) => void) | undefined
-    createMock.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveCreate = resolve
-    }))
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
-    setAuthSession('admin-1', 'admin-access-token')
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await screen.findByText('80.000')
-    const createButton = screen.getByRole('button', { name: 'Nueva mesa normal' })
-
-    act(() => {
-      fireEvent.click(createButton)
-      fireEvent.click(createButton)
-    })
-
-    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
-    resolveCreate?.({ roomId: 'created-room', reconnectionToken: 'created-token' })
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/play/created-room'))
-  })
-
-  it('tolera conexión creada sin transport.close al abrir mesa normal', async () => {
-    const connectionClose = jest.fn()
-    createMock.mockResolvedValueOnce({
-      roomId: 'created-room',
-      reconnectionToken: 'created-token',
-      connection: { close: connectionClose },
-    })
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await screen.findByText('80.000')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Nueva mesa normal' }))
-
-    await waitFor(() => {
-      expect(connectionClose).toHaveBeenCalled()
-      expect(push).toHaveBeenCalledWith('/play/created-room')
-    })
-  })
-
-  it('muestra error si falla crear mesa normal admin', async () => {
-    createMock.mockRejectedValueOnce(new Error('create failed'))
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await screen.findByText('80.000')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Nueva mesa normal' }))
-
-    await waitFor(() => {
-      expect(console.error).toHaveBeenCalledWith('Room Creation Error:', expect.any(Error))
-      expect(screen.getByRole('alert')).toHaveTextContent(/error al crear la mesa/i)
-    })
-  })
-
-  it('muestra AuthAlert y abre depósito cuando admin intenta crear mesa normal sin saldo', async () => {
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 1000000 } })
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await screen.findByText('10.000')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Nueva mesa normal' }))
-
-    await waitFor(() => {
-      expect(screen.getByTestId('deposit-modal')).toHaveTextContent('open:true')
-      expect(screen.getByRole('alert')).toHaveTextContent(/necesitas al menos .* de saldo para entrar a una mesa nueva/i)
-      expect(createMock).not.toHaveBeenCalled()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar depósito' }))
-    expect(screen.getByTestId('deposit-modal')).toHaveTextContent('open:false')
-  })
-
-  it('crea mesa personalizada desde modal VIP admin', async () => {
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: 'avatar-admin' } })
-      .mockResolvedValueOnce({ data: { balance_cents: 9000000 } })
-    setAuthSession('admin-1', 'admin-access-token')
-    localStorage.setItem('deviceId', 'device-admin')
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await screen.findByText('90.000')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Mesa personalizada' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar VIP' }))
-    expect(screen.getByTestId('custom-mesa-modal')).toHaveTextContent('open:false')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Mesa personalizada' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Crear VIP' }))
-
-    await waitFor(() => {
-      expect(createMock).toHaveBeenCalledWith('mesa', expect.objectContaining({
-        tableName: 'Mesa VIP Test',
-        maxPlayers: 4,
-        minEntry: 7000000,
-        minPique: 900000,
-        disabledChips: [1000, 2000],
-        isCustom: true,
-        nickname: 'Admin',
-        deviceId: 'device-admin',
-        avatarUrl: 'avatar-admin',
-        accessToken: 'admin-access-token',
-      }))
-      expect(screen.getByTestId('custom-mesa-modal')).toHaveTextContent('open:false')
-      expect(push).toHaveBeenCalledWith('/play/created-room')
-    })
-  })
-
-  it('tolera conexión creada sin transport.close al crear mesa VIP', async () => {
-    const connectionClose = jest.fn()
-    createMock.mockResolvedValueOnce({
-      roomId: 'created-room',
-      reconnectionToken: 'created-token',
-      connection: { close: connectionClose },
-    })
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: 'avatar-admin' } })
-      .mockResolvedValueOnce({ data: { balance_cents: 9000000 } })
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await screen.findByText('90.000')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Mesa personalizada' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Crear VIP' }))
-
-    await waitFor(() => {
-      expect(connectionClose).toHaveBeenCalled()
       expect(push).toHaveBeenCalledWith('/play/created-room')
     })
   })
@@ -761,7 +582,7 @@ describe('Lobby', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Abrir mesa' })[0])
 
     await waitFor(() => {
-      expect(console.error).toHaveBeenCalledWith('Room Creation Error:', expect.any(Error))
+      expect(console.error).not.toHaveBeenCalled()
       expect(screen.getByRole('alert')).toHaveTextContent(/no se pudo abrir la mesa/i)
     })
     expect(screen.getAllByRole('button', { name: 'Abrir mesa' })[0]).not.toBeDisabled()
@@ -784,28 +605,32 @@ describe('Lobby', () => {
     })
   })
 
-  it('muestra el mensaje del servidor cuando el matchmaking deniega el acceso', async () => {
-    createMock.mockRejectedValueOnce(new Error('Acceso denegado: tienes una sanción activa'))
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 9000000 } })
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await screen.findByText('90.000')
-    fireEvent.click(screen.getByRole('button', { name: 'Mesa personalizada' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Crear VIP' }))
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/acceso denegado: tienes una sanción activa/i)
-    })
+  it.each<[unknown, RegExp]>([
+    [new Error('No se pudo verificar el saldo de la cuenta'), /confirmar tu saldo/i],
+    ['Sala bloqueada para revisión financiera manual', /mesa está en revisión/i],
+    [{ code: 500 }, /no se pudo abrir la mesa/i],
+  ])('clasifica el fallo de entrada sin mostrar detalles internos · %s', async (reason, expected) => {
+    createMock.mockRejectedValueOnce(reason)
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(expected))
+    expect(console.error).not.toHaveBeenCalled()
   })
 
-  it('bloquea apertura de placeholder y abre depósito si el saldo no alcanza', async () => {
+  it('muestra el mensaje del servidor cuando el matchmaking deniega el acceso', async () => {
+    createMock.mockRejectedValueOnce(new Error('Acceso denegado: tienes una sanción activa'))
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/acceso denegado.*soporte/i))
+  })
+
+  it('bloquea apertura de placeholder sin abrir depósitos si el saldo no alcanza', async () => {
     singleMock.mockReset()
     singleMock
       .mockResolvedValueOnce({ data: { id: 'user-1', role: 'player', username: 'Chepe', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 1000000 } })
+      .mockResolvedValueOnce({ data: { currency: 'DEMO', balance_cents: 1000000 } })
 
     render(
       <Lobby
@@ -822,93 +647,83 @@ describe('Lobby', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/necesitas al menos .* de saldo para entrar a mesa cara/i)
-      expect(screen.getByTestId('deposit-modal')).toHaveTextContent('open:true')
+      expect(screen.getByRole('alert')).toHaveTextContent(/necesitas al menos .* fichas para entrar a mesa cara/i)
+      expect(screen.queryByTestId('deposit-modal')).not.toBeInTheDocument()
       expect(createMock).not.toHaveBeenCalled()
     })
   })
 
-  it('permite al admin cerrar una mesa activa confirmada', async () => {
-    const deleteRoom = { send: jest.fn() }
-    joinByIdMock.mockResolvedValue(deleteRoom)
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-
-    await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
-    const roomsHandler = getHandler('rooms')
-
-    act(() => {
-      roomsHandler([
-        {
-          roomId: 'admin-room-1',
-          clients: 1,
-          maxClients: 7,
-          metadata: { tableName: 'Mesa #1', totalReservedSeats: 1 },
-        },
-      ])
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar Mesa #1' }))
-
-    // Se abre el diálogo de confirmación propio (no window.confirm).
-    expect(screen.getByText('¿Cerrar Mesa #1?')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
-
-    await waitFor(() => {
-      expect(joinByIdMock).toHaveBeenCalledWith('admin-room-1')
-      expect(deleteRoom.send).toHaveBeenCalledWith('delete-room', { adminToken: 'admin-1' })
-    })
+  it.each([
+    'Capacidad completa. Ya hay cinco mesas abiertas. Únete a una mesa disponible.',
+    'Esta mesa ya está abierta. Actualiza el lobby.',
+    'Mesa no disponible. Actualiza el lobby.',
+  ])('muestra el rechazo de catálogo en el lobby · %s', async message => {
+    createMock.mockRejectedValueOnce(new Error(message))
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(message))
+    expect(push).not.toHaveBeenCalled()
   })
 
-  it('no elimina mesa si el admin cancela confirmación', async () => {
+  it('no ofrece al administrador crear, cerrar o jugar mesas desde el lobby del jugador', async () => {
     singleMock.mockReset()
-    singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
-
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
-    const roomsHandler = getHandler('rooms')
-
-    act(() => {
-      roomsHandler([{ roomId: 'admin-room-2', clients: 1, maxClients: 7, metadata: { tableName: 'Mesa #1', totalReservedSeats: 1 } }])
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar Mesa #1' }))
-    expect(screen.getByText('¿Cerrar Mesa #1?')).toBeInTheDocument()
-
-    const cancelButtons = screen.getAllByRole('button', { name: 'Cancelar' })
-    const footerCancel = cancelButtons.find((b) => b.getAttribute('aria-label') === null) ?? cancelButtons[0]
-    fireEvent.click(footerCancel)
-
+      .mockResolvedValueOnce({ data: { currency: 'DEMO', balance_cents: 6500000 } })
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    expect(screen.queryByRole('button', { name: /nueva mesa|mesa personalizada/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Abrir mesa' })).toBeDisabled()
+    act(() => getHandler('rooms')([{ roomId: 'live', clients: 2, maxClients: 7, metadata: { tableName: 'Mesa #1' } }]))
+    expect(screen.queryByRole('button', { name: /cerrar mesa/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /entrar/i })).toBeDisabled()
+    expect(createMock).not.toHaveBeenCalled()
     expect(joinByIdMock).not.toHaveBeenCalled()
   })
 
-  it('avisa al admin si no puede eliminar mesa', async () => {
-    joinByIdMock.mockRejectedValueOnce(new Error('not found'))
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+  it('pide girar antes de reservar y permite abrir desde Safari sin instalar la app', async () => {
+    const matchMedia = window.matchMedia
+    let portrait = true
+    window.matchMedia = jest.fn((query: string) => ({
+      matches: query.includes('portrait') && portrait,
+    })) as unknown as typeof window.matchMedia
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1')
+    try {
+      render(<Lobby lobbyTables={configuredTables} />)
+      await screen.findByText('65.000')
+      fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+      expect(screen.getByRole('dialog')).toHaveTextContent(/rotación automática/i)
+      expect(createMock).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+      portrait = false
+      fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+      await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+      expect(push).toHaveBeenCalledWith('/play/created-room')
+    } finally {
+      window.matchMedia = matchMedia
+    }
+  })
 
-    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
-    await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
-    const roomsHandler = getHandler('rooms')
-
-    act(() => {
-      roomsHandler([{ roomId: 'admin-room-3', clients: 1, maxClients: 7, metadata: { tableName: 'Mesa #1', totalReservedSeats: 1 } }])
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar Mesa #1' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/no se pudo cerrar la mesa/i)
-    })
+  it('vuelve a comprobar la orientación tras identificar al jugador y antes de reservar', async () => {
+    const matchMedia = window.matchMedia
+    let portrait = false
+    window.matchMedia = jest.fn((query: string) => ({
+      matches: query.includes('portrait') && portrait,
+    })) as unknown as typeof window.matchMedia
+    try {
+      render(<Lobby lobbyTables={configuredTables} />)
+      await screen.findByText('65.000')
+      fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+      portrait = true
+      expect(await screen.findByRole('dialog')).toHaveTextContent(/rotación automática/i)
+      fireEvent.click(screen.getByTestId('sheet-backdrop'))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(createMock).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+    } finally {
+      window.matchMedia = matchMedia
+    }
   })
 
   it('bloquea antes de crear sala si el navegador es in-app (UX-03)', async () => {
@@ -935,23 +750,6 @@ describe('Lobby', () => {
     await waitFor(() => expect(screen.getByText('65.000')).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: /entrar/i }))
-
-    expect(createMock).not.toHaveBeenCalled()
-    expect(push).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert')).toHaveTextContent(/https:\/\//i)
-  })
-
-  it('bloquea creación administrativa de mesa nueva si el navegador no cumple requisitos indispensables', async () => {
-    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false })
-    singleMock.mockReset()
-    singleMock
-      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
-      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
-
-    render(<Lobby lobbyTables={configuredTables} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: /nueva mesa/i })).toBeInTheDocument())
-
-    fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))
 
     expect(createMock).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()

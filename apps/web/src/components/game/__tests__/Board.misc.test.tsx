@@ -42,7 +42,6 @@ jest.mock('../ShuffleAnimation', () => ({ ShuffleAnimation: () => <div data-test
 jest.mock('../ManoIcon', () => ({ ManoIcon: () => <div data-testid="mano-icon" /> }))
 jest.mock('@/hooks/useCardPreloader', () => ({ useCardPreloader: jest.fn() }))
 jest.mock('@/utils/handEvaluation', () => ({ evaluateHand: jest.fn(() => ({ type: 'NINGUNA', points: 0 })) }))
-jest.mock('@/utils/format', () => ({ formatCurrency: (value: number) => `$${value}` }))
 
 function createRoom() {
   let adminStatusHandler: ((msg: { active: boolean }) => void) | null = null
@@ -150,14 +149,21 @@ describe('Board misc guards and banners', () => {
     expect(screen.getByTestId('table-root').style.borderTopColor).toBe('rgb(53, 24, 15)')
   })
 
+  it('explica la espera cuando el cupo restante no cubre otro pique', () => {
+    const waiting = { ...players[0], isWaiting: true, chips: 1_600_000_000, handBetCents: 9_700_000 }
+    render(<Board room={createRoom()} phase="PIQUE" pot={0} piquePot={0} players={[waiting, players[1]]} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Te quedan 3.000 de cupo y el pique mínimo es de 5.000. Vuelves en la próxima mano.')
+    expect(screen.queryByTestId('chip-selector')).not.toBeInTheDocument()
+  })
+
   it('muestra estado waiting del jugador propio y CTA básicos del tablero', () => {
     const room = createRoom()
     const waitingPlayers = [{ ...players[0], isWaiting: true }, players[1]]
     render(<Board room={room} phase="PIQUE" pot={1000} piquePot={500} players={waitingPlayers} />)
 
     expect(screen.getByText(/esperando próxima partida/i)).toBeInTheDocument()
-    expect(screen.getByText('$1000')).toBeInTheDocument()
-    expect(screen.getByText('$500')).toBeInTheDocument()
+    expect(screen.getByText('10')).toBeInTheDocument()
+    expect(screen.getByText('5')).toBeInTheDocument()
   })
 
   it('agrupa las apuestas en un panel doble y mantiene el compartimento pique en cero', () => {
@@ -171,8 +177,8 @@ describe('Board misc guards and banners', () => {
     expect(screen.getByTestId('deck-pedestal')).toHaveClass('w-16', 'md:w-[168px]')
     expect(screen.getByTestId('deck-pedestal')).not.toHaveClass('bg-[#24120c]/95')
     expect(screen.getByTestId('bottom-card')).toHaveClass('left-[58%]', 'md:left-[58%]')
-    expect(screen.getByTestId('pot-main')).toHaveTextContent('$2400')
-    expect(screen.getByTestId('pot-pique')).toHaveTextContent('$0')
+    expect(screen.getByTestId('pot-main')).toHaveTextContent('24')
+    expect(screen.getByTestId('pot-pique')).toHaveTextContent('0')
   })
 
   it('presenta saldo, puntos y estado dentro de una consola HUD única', () => {
@@ -181,9 +187,9 @@ describe('Board misc guards and banners', () => {
 
     const hud = screen.getByTestId('player-hud')
     expect(screen.getByTestId('player-dashboard')).toHaveClass('pb-[env(safe-area-inset-bottom,0px)]')
-    expect(hud).toHaveTextContent('Saldo')
+    expect(hud).toHaveTextContent('Fichas')
     expect(hud).toHaveTextContent('Puntos')
-    expect(hud).toHaveTextContent('$10000')
+    expect(hud).toHaveTextContent('100')
   })
 
   it('usa fallback de palo para la carta inferior del mazo si el palo es desconocido', () => {
@@ -203,8 +209,7 @@ describe('Board misc guards and banners', () => {
 
     render(<Board room={room} phase="PIQUE" pot={0} piquePot={0} players={playersWithoutChips} myCards="01-O" />)
 
-    expect(screen.getAllByText('$0').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getAllByText('0').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('0').length).toBeGreaterThanOrEqual(4)
     expect(screen.getByText('2ª')).toBeInTheDocument()
   })
 
@@ -289,6 +294,31 @@ describe('Board misc guards and banners', () => {
     fireEvent.click(firstCard)
     fireEvent.click(screen.getByRole('button', { name: /limpiar selección/i }))
     expect(screen.getByTestId('selected-count')).toHaveTextContent('0')
+  })
+
+  it('distingue el saldo del límite restante y bloquea una apuesta desactualizada al reconectar', () => {
+    const room = createRoom()
+    const player = { ...players[0], chips: 1_600_000_000, handBetCents: 9_500_000 }
+    const props = { room, phase: 'PIQUE', pot: 25_000_000, piquePot: 0 }
+    const { rerender } = render(<Board {...props} players={[player, players[1]]} />)
+    expect(screen.getByTestId('player-hud')).toHaveTextContent('16.000.000')
+    expect(screen.getByText(/límite restante/i)).toHaveTextContent('5.000 de 100.000')
+    const add = screen.getByRole('button', { name: 'Agregar chip' })
+    fireEvent.click(add)
+    fireEvent.click(add)
+    expect(screen.getByTestId('chip-total')).toHaveTextContent('500000')
+    rerender(<Board {...props} players={[{...player, handBetCents: 9_800_000}, players[1]]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar apuesta' }))
+    expect(room.send).not.toHaveBeenCalled()
+    rerender(<Board {...props} players={[{ ...player, handBetCents: 10_000_000, isAllIn: true }, players[1]]} />)
+    expect(screen.getByText(/límite alcanzado/i)).toBeInTheDocument()
+    expect(screen.queryByTestId('chip-selector')).not.toBeInTheDocument()
+  })
+
+  it('oculta las fichas de subida al responder a un pique fijo', () => {
+    const room = createRoom()
+    render(<Board room={room} phase="PIQUE" pot={0} piquePot={500_000} currentMaxBet={500_000} players={players} />)
+    expect(screen.queryByTestId('chip-selector')).not.toBeInTheDocument()
   })
 
   it('suma fichas, confirma apuesta y limpia chipCounts', async () => {

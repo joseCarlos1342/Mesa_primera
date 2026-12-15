@@ -2,9 +2,9 @@ import type { Metadata } from 'next'
 import { RulesContent } from '@/components/rules/RulesContent'
 
 export const metadata: Metadata = {
-  title: 'Reglas del Juego — Primera Riverada los 4 Ases',
+  title: 'Reglas del Juego en la Beta 1',
   description:
-    'Reglamento oficial de Primera Riverada los 4 Ases: cartas, combinaciones, apuestas, pozos, desempates, rake y reconexión.',
+    'Aprende a jugar Primera en la Beta 1 con fichas de prueba. Consulta las combinaciones, el límite por mano, las reglas del pique y los desempates.',
   alternates: { canonical: '/rules' },
   robots: { index: true, follow: true },
   keywords: [
@@ -15,9 +15,9 @@ export const metadata: Metadata = {
     'reglamento primera riverada',
   ],
   openGraph: {
-    title: 'Reglas del Juego — Primera Riverada los 4 Ases',
+    title: 'Reglas del Juego en la Beta 1 — Primera Riverada los 4 Ases',
     description:
-      'Reglamento oficial de Primera Riverada: combinaciones de cuatro cartas, apuestas, pozos y juego limpio.',
+      'Conoce las reglas de la Beta 1 de Primera Riverada y practica con fichas de prueba sin valor monetario.',
     url: 'https://primerariveradalos4ases.com/rules',
     type: 'article',
     locale: 'es_CO',

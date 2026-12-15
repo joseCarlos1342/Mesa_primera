@@ -31,8 +31,8 @@ export async function enforceSessionPolicy(userId: string) {
 
   try {
     await redis.publish('session_kick', JSON.stringify({ userId, deviceId }))
-  } catch (e) {
-    // Non-critical: if Redis is down the middleware check still protects HTTP routes
-    console.warn('[SESSION_POLICY] Redis publish failed:', (e as Error).message)
+  } catch {
+    // El middleware sigue comparando la cookie con el dispositivo confirmado.
+    console.warn('[SESSION_POLICY] No se pudo avisar del cierre de la sesión anterior.')
   }
 }

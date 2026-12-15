@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/player/PlayerUI'
 export default async function WalletPage() {
   const { wallet, transactions, error } = await getWalletData()
 
-  if (error) {
+  if (error || !wallet) {
     return (
       <div className="max-w-xl">
         <PageHeader title="Billetera" />

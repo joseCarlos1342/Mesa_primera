@@ -1,16 +1,23 @@
 /** Formatos de presentación del panel admin. */
 
-export function formatCompactCurrency(cents: number) {
-  const pesos = Math.round(cents / 100)
-  if (Math.abs(pesos) < 100_000) {
-    return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(pesos)
-  }
-  return new Intl.NumberFormat('es-CO', {
-    style: 'currency',
-    currency: 'COP',
+export function adminDemoBalance(wallet: { currency: string; balance_cents: number } | null | undefined) {
+  return wallet?.currency === 'DEMO' && Number.isSafeInteger(wallet.balance_cents)
+    ? wallet.balance_cents
+    : null
+}
+
+export function formatAdminChips(cents: number | null | undefined) {
+  if (cents == null || !Number.isSafeInteger(cents)) return '—'
+  const amount = (cents / 100).toLocaleString('es-CO', { maximumFractionDigits: 2 })
+  return amount + (Math.abs(cents) === 100 ? ' ficha' : ' fichas')
+}
+
+export function formatCompactChips(cents: number) {
+  if (Math.abs(cents) < 10_000_000) return formatAdminChips(cents)
+  return (cents / 100).toLocaleString('es-CO', {
     notation: 'compact',
     maximumFractionDigits: 1,
-  }).format(pesos)
+  }) + ' fichas'
 }
 
 export function formatNumber(value: number) {

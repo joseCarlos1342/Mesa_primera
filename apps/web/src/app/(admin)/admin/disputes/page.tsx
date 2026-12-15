@@ -39,7 +39,7 @@ export default async function DisputesListPage(props: {
   const header = (
     <PageHeader
       title="Investigaciones internas"
-      description="Casos de integridad, colusión, fraude o conducta con su evidencia y compensación."
+      description="Casos de integridad, colusión, fraude o conducta con su evidencia y resolución."
       actions={<ButtonLink href="/admin/disputes/new" variant="primary" icon={<Plus aria-hidden />}>Nueva investigación</ButtonLink>}
     />
   )

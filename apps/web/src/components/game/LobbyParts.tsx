@@ -1,7 +1,7 @@
 'use client'
 
 import type { LobbyTable } from '@/app/actions/admin-tables'
-import { formatAmount } from '@/utils/format'
+import { formatChips } from '@/utils/format'
 import landing from '@/components/landing/landing.module.css'
 
 /* Piezas de presentación del lobby (sin lógica de matchmaking). */
@@ -118,8 +118,8 @@ export function LobbyTableCard({ table, busy, disabled, onPlay, onClose }: Lobby
       </div>
 
       <dl className="mt-4 grid grid-cols-3 gap-3 text-[#d9d3bf]">
-        <Fact label="Entrada" value={`$${formatAmount(table.minEntryCents)}`} />
-        <Fact label="Pique" value={`$${formatAmount(table.minPiqueCents)}`} />
+        <Fact label="Entrada" value={`${formatChips(table.minEntryCents)} fichas`} />
+        <Fact label="Pique" value={`${formatChips(table.minPiqueCents)} fichas`} />
         <Fact label="Jugadores" value={`${table.occupied}/${table.capacity}`} />
       </dl>
 

@@ -22,14 +22,6 @@ const resolutionSchema = z.object({
   outcome: z.enum(['no_action', 'warning', 'sanction']),
   notes: z.string().trim().min(10, 'Las notas de resolución deben tener al menos 10 caracteres').max(5000),
 })
-const compensationSchema = z.object({
-  userId: z.uuid('El jugador no es válido'),
-  amountCents: z.number().int().positive().refine(
-    (amount) => amount % 100000 === 0,
-    'El monto debe ser múltiplo de $1.000 COP'
-  ),
-  reason: z.string().trim().min(10, 'El motivo debe tener al menos 10 caracteres').max(500),
-})
 const investigationSchema = z.object({
   title: z.string().trim().min(1, 'El título es obligatorio').max(DISPUTE_TITLE_MAX_LENGTH, 'El título es demasiado largo'),
   description: z.string().trim().max(DISPUTE_DESCRIPTION_MAX_LENGTH, 'La descripción es demasiado larga'),
@@ -55,8 +47,6 @@ type RpcMutationResult = {
   status?: string
   assigned_to?: string
   resolution_outcome?: string
-  compensation_status?: string
-  ledger_id?: string
 }
 
 // ─── Auth ───────────────────────────────────────────────────
@@ -199,78 +189,22 @@ export async function resolveDispute(
   return { data: { id: data.id, status: data.status, resolution_outcome: data.resolution_outcome } }
 }
 
+const compensationDisabled = 'Las compensaciones están deshabilitadas en Beta 1.'
+
 export async function proposeDisputeCompensation(
-  disputeId: string,
-  input: { userId: string; amountCents: number; reason: string }
-): Promise<ActionResult<{ id: string; compensation_status: string }>> {
-  const parsed = compensationSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'Compensación inválida' }
-
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
-  const { data, error } = await supabase.rpc('propose_admin_investigation_compensation', {
-    p_case_id: disputeId,
-    p_user_id: parsed.data.userId,
-    p_amount_cents: parsed.data.amountCents,
-    p_reason: parsed.data.reason,
-  }) as { data: RpcMutationResult | null; error: { message: string } | null }
-  if (error) return { error: 'No fue posible proponer la compensación' }
-  if (!data?.success || !data.id || !data.compensation_status) {
-    return { error: data?.error || 'No fue posible proponer la compensación' }
-  }
-  await logAdminAction(adminId, 'dispute_compensation_proposed', 'dispute', disputeId, {
-    amount_cents: parsed.data.amountCents,
-    user_id: parsed.data.userId,
-  })
-  revalidatePath(`/admin/disputes/${disputeId}`)
-  return { data: { id: data.id, compensation_status: data.compensation_status } }
+  _disputeId: string,
+  _input: { userId: string; amountCents: number; reason: string }
+) {
+  return { error: compensationDisabled }
 }
 
-export async function approveDisputeCompensation(
-  disputeId: string
-): Promise<ActionResult<{ id: string; status: string; ledger_id: string }>> {
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
-  const { data, error } = await supabase.rpc('approve_admin_investigation_compensation', {
-    p_case_id: disputeId,
-  }) as { data: RpcMutationResult | null; error: { message: string } | null }
-  if (error) return { error: 'No fue posible aprobar la compensación' }
-  if (!data?.success || !data.id || !data.status || !data.ledger_id) {
-    return { error: data?.error || 'No fue posible aprobar la compensación' }
-  }
-  await logAdminAction(adminId, 'dispute_compensation_approved', 'dispute', disputeId, {
-    ledger_id: data.ledger_id,
-  })
-  revalidatePath('/admin/disputes')
-  revalidatePath(`/admin/disputes/${disputeId}`)
-  return { data: { id: data.id, status: data.status, ledger_id: data.ledger_id } }
+export async function approveDisputeCompensation(_disputeId: string) {
+  return { error: compensationDisabled }
 }
 
-export async function cancelDisputeCompensation(
-  disputeId: string,
-  reason: string
-): Promise<ActionResult<{ id: string; status: string }>> {
-  if (typeof reason !== 'string') {
-    return { error: 'El motivo de cancelación debe tener entre 10 y 500 caracteres' }
-  }
-  const trimmedReason = reason.trim()
-  if (trimmedReason.length < 10 || trimmedReason.length > 500) {
-    return { error: 'El motivo de cancelación debe tener entre 10 y 500 caracteres' }
-  }
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
-  const { data, error } = await supabase.rpc('cancel_admin_investigation_compensation', {
-    p_case_id: disputeId,
-    p_reason: trimmedReason,
-  }) as { data: RpcMutationResult | null; error: { message: string } | null }
-  if (error) return { error: 'No fue posible cancelar la compensación' }
-  if (!data?.success || !data.id || !data.status) return { error: data?.error || 'No fue posible cancelar la compensación' }
-  await logAdminAction(adminId, 'dispute_compensation_cancelled', 'dispute', disputeId)
-  revalidatePath(`/admin/disputes/${disputeId}`)
-  return { data: { id: data.id, status: data.status } }
+export async function cancelDisputeCompensation(_disputeId: string, _reason: string) {
+  return { error: compensationDisabled }
 }
-
-// ─── Dismiss Dispute ────────────────────────────────────────
 
 export async function dismissDispute(
   disputeId: string,

@@ -65,10 +65,10 @@ describe('CreateTableModal', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Personalizada' }))
     fireEvent.change(screen.getByPlaceholderText('Ej: Mesa VIP'), { target: { value: 'Mesa VIP' } })
     fireEvent.click(screen.getByRole('button', { name: '4' }))
-    fireEvent.click(screen.getByRole('button', { name: '$200K' }))
-    fireEvent.click(screen.getAllByRole('button', { name: '$20K' })[0])
-    fireEvent.click(getChipButton('$1K'))
-    fireEvent.click(getChipButton('$2K'))
+    fireEvent.click(screen.getByRole('button', { name: '200.000' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '20.000' })[0])
+    fireEvent.click(getChipButton('1.000'))
+    fireEvent.click(getChipButton('2.000'))
 
     expect(screen.getByText('(4/6)')).toBeInTheDocument()
 
@@ -97,7 +97,7 @@ describe('CreateTableModal', () => {
     expect(screen.queryByPlaceholderText('Ej: Mesa VIP')).not.toBeInTheDocument()
   })
 
-  it('convierte montos personalizados en COP a centavos al crear una mesa', async () => {
+  it('convierte montos personalizados de fichas a unidades internas al crear una mesa', async () => {
     render(<CreateTableModal />)
 
     fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))
@@ -114,6 +114,18 @@ describe('CreateTableModal', () => {
     })))
   })
 
+  it('rechaza un pique mínimo superior al tope incluso si el saldo de entrada lo cubre', () => {
+    render(<CreateTableModal />)
+    fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Personalizada' }))
+    fireEvent.change(screen.getByPlaceholderText('Ej: Mesa VIP'), { target: { value: 'Mesa Beta' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: /otro saldo mínimo/i }), { target: { value: '200000' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: /otro pique mínimo/i }), { target: { value: '101000' } })
+    fireEvent.click(screen.getByRole('button', { name: /crear mesa/i }))
+    expect(screen.getByRole('alert')).toHaveTextContent('100.000 fichas')
+    expect(mockCreateCustomTable).not.toHaveBeenCalled()
+  })
+
   it('muestra errores inline y no envía una mesa cuando el pique supera la entrada', () => {
     render(<CreateTableModal />)
 
@@ -128,7 +140,7 @@ describe('CreateTableModal', () => {
     expect(mockCreateCustomTable).not.toHaveBeenCalled()
   })
 
-  it('muestra validación inline cuando el monto personalizado no es múltiplo de $1.000 COP', () => {
+  it('muestra validación inline cuando el monto personalizado no es múltiplo de 1.000 fichas', () => {
     render(<CreateTableModal />)
 
     fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))
@@ -137,7 +149,7 @@ describe('CreateTableModal', () => {
     fireEvent.change(screen.getByRole('spinbutton', { name: /otro saldo mínimo/i }), { target: { value: '10500' } })
     fireEvent.click(screen.getByRole('button', { name: /crear mesa/i }))
 
-    expect(screen.getByText('El monto debe ser múltiplo de $1.000 COP.')).toBeInTheDocument()
+    expect(screen.getByText('El monto debe ser múltiplo de 1.000 fichas.')).toBeInTheDocument()
     expect(mockCreateCustomTable).not.toHaveBeenCalled()
   })
 
@@ -147,13 +159,13 @@ describe('CreateTableModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))
     fireEvent.click(screen.getByRole('radio', { name: 'Personalizada' }))
 
-    for (const label of ['$1K', '$2K', '$5K', '$10K', '$20K']) {
+    for (const label of ['1.000', '2.000', '5.000', '10.000', '20.000']) {
       fireEvent.click(getChipButton(label))
     }
 
     expect(screen.getByText('(1/6)')).toBeInTheDocument()
     expect(screen.getByText('Debe haber al menos 1 ficha habilitada.')).toBeInTheDocument()
-    expect(getChipButton('$50K')).toBeDisabled()
+    expect(getChipButton('50.000')).toBeDisabled()
   })
 
   it('permite volver a habilitar una ficha deshabilitada', () => {
@@ -162,10 +174,10 @@ describe('CreateTableModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))
     fireEvent.click(screen.getByRole('radio', { name: 'Personalizada' }))
 
-    fireEvent.click(getChipButton('$1K'))
+    fireEvent.click(getChipButton('1.000'))
     expect(screen.getByText('(5/6)')).toBeInTheDocument()
 
-    fireEvent.click(getChipButton('$1K'))
+    fireEvent.click(getChipButton('1.000'))
     expect(screen.getByText('(6/6)')).toBeInTheDocument()
     expect(screen.queryByText('Debe haber al menos 1 ficha habilitada.')).not.toBeInTheDocument()
   })

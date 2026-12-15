@@ -1,6 +1,6 @@
 import { getAdminRakeData } from "@/app/actions/admin-rake";
 import { getAdminDashboardMetrics } from "@/app/actions/admin-dashboard-metrics";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import { formatDayLabel } from "@/lib/admin-format";
 import { ResponsiveDataView } from "@/components/admin/ResponsiveDataView";
 import { ButtonLink } from "@/components/admin/ui/button";
@@ -39,9 +39,9 @@ export default async function GananciasPage({
       <PageHeader title="Ganancias" description="Comisión del 5% que cobra la casa al entregar cada pozo al ganador." />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <KpiTile label="Total acumulado" value={formatCurrency(stats.totalRake)} />
-        <KpiTile label="Últimas 24 h" value={formatCurrency(stats.totalRake24h)} />
-        <KpiTile label="Últimos 7 días" value={formatCurrency(stats.totalRake7d)} />
+        <KpiTile label="Total acumulado" value={formatAdminChips(stats.totalRake)} />
+        <KpiTile label="Últimas 24 h" value={formatAdminChips(stats.totalRake24h)} />
+        <KpiTile label="Últimos 7 días" value={formatAdminChips(stats.totalRake7d)} />
         <KpiTile label="Cobros" value={stats.rakeCount} hint="comisiones registradas" />
       </div>
 
@@ -83,19 +83,19 @@ export default async function GananciasPage({
             key: "net_pot",
             header: "Premio",
             align: "right",
-            render: (entry) => <span className="whitespace-nowrap font-mono tabular-nums">{formatCurrency(entry.win_amount || 0)}</span>,
+            render: (entry) => <span className="whitespace-nowrap font-mono tabular-nums">{formatAdminChips(entry.win_amount || 0)}</span>,
           },
           {
             key: "rake",
             header: "Comisión",
             align: "right",
-            render: (entry) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-success">{formatCurrency(entry.amount_cents)}</span>,
+            render: (entry) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-success">{formatAdminChips(entry.amount_cents)}</span>,
           },
           {
             key: "total_pot",
             header: "Pozo total",
             align: "right",
-            render: (entry) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-fg-muted">{formatCurrency((entry.win_amount || 0) + entry.amount_cents)}</span>,
+            render: (entry) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-fg-muted">{formatAdminChips((entry.win_amount || 0) + entry.amount_cents)}</span>,
           },
         ]}
         data={entries}
@@ -140,11 +140,11 @@ export default async function GananciasPage({
                     {day} {time}
                   </p>
                 </div>
-                <p className="shrink-0 font-mono text-[15px] tabular-nums text-adm-success">{formatCurrency(entry.amount_cents)}</p>
+                <p className="shrink-0 font-mono text-[15px] tabular-nums text-adm-success">{formatAdminChips(entry.amount_cents)}</p>
               </div>
               <p className="flex justify-between gap-3 font-mono text-[12px] tabular-nums text-adm-fg-muted">
-                <span>Premio {formatCurrency(entry.win_amount || 0)}</span>
-                <span>Pozo {formatCurrency((entry.win_amount || 0) + entry.amount_cents)}</span>
+                <span>Premio {formatAdminChips(entry.win_amount || 0)}</span>
+                <span>Pozo {formatAdminChips((entry.win_amount || 0) + entry.amount_cents)}</span>
               </p>
               {entry.game_id ? <p className="break-all font-mono text-[11px] text-adm-fg-subtle">Partida {entry.game_id}</p> : null}
             </div>

@@ -30,7 +30,7 @@ describe('GameHeader', () => {
     submit.mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce({ data: { ticket_id: 'ref-123', message_id: 'msg-1' } })
     render(<GameHeader onMenuClick={leave} />)
-    const open = screen.getByRole('button', { name: 'Reportar bug' })
+    const open = screen.getByRole('button', { name: 'Contar un problema' })
     fireEvent.click(open)
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '  No funciona el audio  ' } })
@@ -51,7 +51,7 @@ describe('GameHeader', () => {
     const submit = jest.mocked(createSupportIssue)
     submit.mockResolvedValueOnce({ data: { ticket_id: 'ok', message_id: 'm' } })
     render(<BugReport origin={origin} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Reportar bug' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Contar un problema' }))
     const input = screen.getByRole<HTMLTextAreaElement>('textbox')
     const draft = 'a'.repeat(input.maxLength)
     fireEvent.change(input, { target: { value: draft } })
@@ -66,7 +66,7 @@ describe('GameHeader', () => {
     let finish!: () => void
     submit.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ error: 'Error interno' }) }))
     render(<GameHeader />)
-    const open = screen.getByRole('button', { name: 'Reportar bug' })
+    const open = screen.getByRole('button', { name: 'Contar un problema' })
     fireEvent.click(open)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Se corta el audio' } })
     const send = screen.getByRole('button', { name: 'Enviar' })
@@ -101,23 +101,13 @@ describe('GameHeader', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Llamar al admin' }))
     expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'open-table-help' }))
 
-    openMenu()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Transferir saldo' }))
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'open-transfer-modal' }))
-
-    openMenu()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cargar saldo' }))
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'open-recharge-modal' }))
   })
 
-  it('el botón del carrito (aria-label "Cargar saldo") emite open-recharge-modal', () => {
-    const dispatchSpy = jest.spyOn(window, 'dispatchEvent')
+  it('no ofrece transferencias ni depósitos desde la mesa', () => {
     render(<GameHeader />)
-
-    // El botón del carrito está siempre visible en la cabecera (no en el menú).
-    fireEvent.click(screen.getByRole('button', { name: 'Cargar saldo' }))
-
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'open-recharge-modal' }))
+    expect(screen.queryByRole('button', { name: /cargar saldo/i })).not.toBeInTheDocument()
+    openMenu()
+    expect(screen.queryByRole('menuitem', { name: /transferir|cargar saldo/i })).not.toBeInTheDocument()
   })
 
   it('alterna el label del botón de opciones al abrir y cerrar', () => {

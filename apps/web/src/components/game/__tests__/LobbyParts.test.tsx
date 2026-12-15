@@ -209,6 +209,8 @@ describe('LobbyTableCard', () => {
       />,
     )
 
+    expect(screen.getByText('50.000 fichas')).toBeInTheDocument()
+    expect(screen.getByText('5.000 fichas')).toBeInTheDocument()
     expect(screen.getByText(/mesa personalizada · 4 fichas habilitadas/i)).toBeInTheDocument()
   })
 

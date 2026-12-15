@@ -15,7 +15,7 @@ jest.mock('@supabase/ssr', () => ({
 // Build a minimal NextResponse mock
 const mockRedirectHeaders = new Map<string, string>()
 const mockDeletedCookies: string[] = []
-const mockNextResponseCookies = { set: jest.fn(), delete: jest.fn((n: string) => mockDeletedCookies.push(n)) }
+const mockNextResponseCookies = { getAll: () => [{ name: 'sb-token', value: '', maxAge: 0 }], set: jest.fn(), delete: jest.fn((n: string) => mockDeletedCookies.push(n)) }
 
 jest.mock('next/server', () => {
   function MockNextResponse(body?: BodyInit | null, init?: ResponseInit) {
@@ -253,10 +253,10 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
   it('redirects non-admin users away from admin paths', async () => {
     mockSupabase({
       user: { id: 'u1' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: 'player', full_name: 'Player', avatar_url: 'avatar', has_pin: true },
+      profile: { role: 'player', last_device_id: 'active', phone: '+573001111111', username: 'player', full_name: 'Player', avatar_url: 'avatar', has_pin: true },
     })
 
-    const res = await updateSession(makeRequest('/admin'))
+    const res = await updateSession(makeRequest('/admin', { session_device_id: 'active' }))
 
     expect(res.headers.get('location')).toBe('http://localhost:3000/')
   })
@@ -361,159 +361,49 @@ describe('middleware – profile completeness enforcement', () => {
     ;({ updateSession } = await import('../middleware'))
   })
 
-  it('redirects a player with incomplete profile (no phone) on /dashboard to /register/player/complete', async () => {
-    mockSupabase({
-      user: { id: 'u1' },
-      profile: { role: 'player', last_device_id: null, phone: null, username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: false },
-    })
+  const player = {
+    role: 'player', last_device_id: 'active', phone: '+573001111111',
+    username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: true,
+  }
 
-    const req = makeRequest('/dashboard')
-    const res = await updateSession(req)
-
-    expect(res.headers.get('location')).toContain('/register/player/complete')
+  it.each([
+    { ...player, phone: null },
+    { ...player, username: null },
+    { ...player, last_device_id: null },
+    { ...player, has_pin: false },
+    null,
+  ])('cierra solo la sesión local si el perfil o el dispositivo están incompletos (%p)', async profile => {
+    const supabase = mockSupabase({ user: { id: 'u' }, profile })
+    const res = await updateSession(makeRequest('/dashboard', { session_device_id: 'active' }))
+    expect(res.headers.get('location')).toContain('/login/player')
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(res.cookies.set).toHaveBeenCalledWith(expect.objectContaining({ name: 'sb-token', maxAge: 0 }))
   })
 
-  it('redirects a player with incomplete profile (no username) on /dashboard to /register/player/complete', async () => {
-    mockSupabase({
-      user: { id: 'u2' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: null, full_name: 'Test', avatar_url: 'av1', has_pin: false },
-    })
-
-    const req = makeRequest('/dashboard')
-    const res = await updateSession(req)
-
-    expect(res.headers.get('location')).toContain('/register/player/complete')
+  it('la ausencia de la cookie de dispositivo no permite saltarse el cierre de sesión', async () => {
+    mockSupabase({ user: { id: 'u' }, profile: player })
+    const res = await updateSession(makeRequest('/dashboard'))
+    expect(res.headers.get('location')).toContain('/login/player')
   })
 
-  it('allows a player with incomplete profile to stay on /register/player/complete', async () => {
-    mockSupabase({
-      user: { id: 'u3' },
-      profile: { role: 'player', last_device_id: null, phone: null, username: null, full_name: null, avatar_url: null, has_pin: false },
-    })
-
-    const req = makeRequest('/register/player/complete')
-    const res = await updateSession(req)
-
-    // Should NOT redirect to /register/player/complete (already there)
-    const location = res.headers?.get('location') ?? ''
-    expect(location).not.toContain('/register/player/complete')
+  it.each(['/register/player/pin', '/recovery/pin'])('deja establecer la clave tras el SMS en %s', async path => {
+    mockSupabase({ user: { id: 'u' }, profile: { ...player, has_pin: false } })
+    const res = await updateSession(makeRequest(path, { beta_pin: 'pending', session_device_id: 'old' }))
+    expect(res.headers.get('location')).toBeUndefined()
   })
 
-  it('allows a player with incomplete profile to stay on /register/player/verify', async () => {
-    mockSupabase({
-      user: { id: 'u4' },
-      profile: { role: 'player', last_device_id: null, phone: null, username: null, full_name: null, avatar_url: null, has_pin: false },
-    })
+  it.each(['/register/player/complete', '/register/player/biometric', '/', '/login/player', '/recovery/pin'])(
+    'redirige al inicio del jugador con sesión completa en %s', async path => {
+      mockSupabase({ user: { id: 'u' }, profile: player })
+      const res = await updateSession(makeRequest(path, { session_device_id: 'active' }))
+      expect(res.headers.get('location')).toContain('/dashboard')
+    },
+  )
 
-    const req = makeRequest('/register/player/verify')
-    const res = await updateSession(req)
-
-    // Should NOT redirect away from verify page
-    const location = res.headers?.get('location') ?? ''
-    expect(location).not.toContain('/register/player/complete')
-  })
-
-  it('redirects a player with complete profile but no PIN on /dashboard to /register/player/pin', async () => {
-    mockSupabase({
-      user: { id: 'u5' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: false },
-    })
-
-    const req = makeRequest('/dashboard')
-    const res = await updateSession(req)
-
-    expect(res.headers.get('location')).toContain('/register/player/pin')
-  })
-
-  it('allows a player with complete profile but no PIN to stay on /register/player/pin', async () => {
-    mockSupabase({
-      user: { id: 'u6' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: false },
-    })
-
-    const req = makeRequest('/register/player/pin')
-    const res = await updateSession(req)
-
-    // Should NOT redirect away from PIN setup page
-    const location = res.headers?.get('location') ?? ''
-    expect(location).not.toContain('/register/player/pin')
-  })
-
-  it('allows a player with complete profile but no PIN to stay on /register/player/biometric', async () => {
-    mockSupabase({
-      user: { id: 'u7' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: false },
-    })
-
-    const req = makeRequest('/register/player/biometric')
-    const res = await updateSession(req)
-
-    // Should NOT redirect away from biometric setup page
-    const location = res.headers?.get('location') ?? ''
-    expect(location).not.toContain('/register/player/pin')
-  })
-
-  it('does NOT redirect a player with complete profile and PIN on /dashboard', async () => {
-    mockSupabase({
-      user: { id: 'u8' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: true },
-    })
-
-    const req = makeRequest('/dashboard')
-    const res = await updateSession(req)
-
-    // Should NOT redirect to complete or pin — player is fully set up
-    const location = res.headers?.get('location') ?? ''
-    expect(location).not.toContain('/register/player/complete')
-    expect(location).not.toContain('/register/player/pin')
-  })
-
-  it('redirects a complete player from root to dashboard', async () => {
-    mockSupabase({
-      user: { id: 'u8' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: true },
-    })
-
-    const res = await updateSession(makeRequest('/'))
-
-    expect(res.headers.get('location')).toContain('/dashboard')
-  })
-
-  it('redirects a complete player away from auth pages to dashboard', async () => {
-    mockSupabase({
-      user: { id: 'u8' },
-      profile: { role: 'player', last_device_id: null, phone: '+573001111111', username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: true },
-    })
-
-    const res = await updateSession(makeRequest('/login/player'))
-
-    expect(res.headers.get('location')).toContain('/dashboard')
-  })
-
-  it('redirects a player with no profile data at all to /register/player/complete', async () => {
-    mockSupabase({
-      user: { id: 'u9' },
-      profile: null,
-      profileError: true,
-    })
-
-    const req = makeRequest('/dashboard')
-    const res = await updateSession(req)
-
-    expect(res.headers.get('location')).toContain('/register/player/complete')
-  })
-
-  it('forces incomplete-profile player on root / to /register/player/complete (bypassing dashboard redirect)', async () => {
-    mockSupabase({
-      user: { id: 'u10' },
-      profile: { role: 'player', last_device_id: null, phone: null, username: 'testuser', full_name: 'Test User', avatar_url: 'avatar1', has_pin: false },
-    })
-
-    const req = makeRequest('/')
-    const res = await updateSession(req)
-
-    // Must redirect to complete, NOT to /dashboard
-    expect(res.headers.get('location')).toContain('/register/player/complete')
+  it('permite el panel con perfil y sesión confirmados', async () => {
+    mockSupabase({ user: { id: 'u' }, profile: player })
+    const res = await updateSession(makeRequest('/dashboard', { session_device_id: 'active' }))
+    expect(res.headers.get('location')).toBeUndefined()
   })
 
   it('does NOT enforce profile completeness on admin users', async () => {

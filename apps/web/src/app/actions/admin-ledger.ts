@@ -1,5 +1,6 @@
 "use server";
 
+import { adminDemoBalance } from "@/lib/admin-format";
 import { createClient } from "@/utils/supabase/server";
 
 export type AdminLedgerEntry = {
@@ -122,14 +123,14 @@ export async function getUserProfile(userId: string) {
     .eq("id", userId)
     .single();
 
-  const { data: wallet } = await supabase
+  const { data: wallet, error } = await supabase
     .from("wallets")
-    .select("balance_cents")
+    .select("balance_cents, currency")
     .eq("user_id", userId)
     .maybeSingle();
 
   return {
     ...profile,
-    balance: wallet?.balance_cents || 0
+    balance: error ? null : adminDemoBalance(wallet)
   };
 }

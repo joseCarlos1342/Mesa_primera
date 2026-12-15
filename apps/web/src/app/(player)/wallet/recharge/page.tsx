@@ -1,0 +1,25 @@
+import { getWalletData } from '@/app/actions/wallet'
+import { PageHeader } from '@/components/player/PlayerUI'
+import { RechargePanel } from '@/components/wallet/RechargePanel'
+
+export default async function RechargePage() {
+  const { wallet, transactions, error } = await getWalletData()
+  const previous = transactions?.find(tx => tx.type === 'demo_recharge')
+  return (
+    <div className="max-w-xl">
+      <PageHeader
+        title="Recarga gratuita"
+        back={{ href: '/wallet', label: 'Billetera' }}
+        lead="Las fichas de Beta 1 solo sirven para jugar durante la prueba. No tienen valor en dinero."
+      />
+      {error || !wallet || !transactions ? (
+        <p role="alert" className="text-lg text-text-premium">{error || 'No pudimos confirmar tus movimientos.'}</p>
+      ) : (
+        <RechargePanel
+          currentBalance={wallet.balance_cents}
+          previous={previous && { id: previous.id, balanceAfter: previous.balance_after_cents }}
+        />
+      )}
+    </div>
+  )
+}

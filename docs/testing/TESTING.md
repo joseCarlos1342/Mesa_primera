@@ -33,16 +33,40 @@ remoto en un PostgreSQL local y desechable (socket privado, sin TCP):
 ```bash
 pnpm exec supabase db dump --linked -f /ruta/fuera/del/repo/schema.sql
 pnpm exec supabase db dump --linked --data-only --use-copy -f /ruta/fuera/del/repo/data.sql
-python3 supabase/rehearsal/rehearse.py --schema /ruta/schema.sql --restore-drill
-python3 supabase/rehearsal/rehearse.py --schema /ruta/schema.sql --data /ruta/data.sql --restore-drill
+# Usar la última versión que contiene ESA copia. Ejemplo del 14 de diciembre.
+version=20261206000000
+python3 supabase/rehearsal/rehearse.py --schema /ruta/fuera/del/repo/schema.sql --after "$version" --restore-drill
+python3 supabase/rehearsal/rehearse.py --schema /ruta/fuera/del/repo/schema.sql --after "$version" --data /ruta/fuera/del/repo/data.sql --restore-drill
 ```
+
+Las lecturas remotas requieren permiso. La copia de datos personales requiere autorización específica adicional. Para ensayar solo con estructura, omitir las dos líneas con `data.sql`. El archivo `remote-version` acompaña al esquema usado en CI. No cambiarlo sin renovar también los fragmentos de ese esquema.
 
 Sin `--data` ejecuta además la suite SQL de recovery, ledger y RPC admin. Con
 `--data` carga solo `public` y los `id` de `auth.users`, comprueba que las
 migraciones no alteran filas existentes y que un `pg_dump`/`pg_restore` reproduce
-el resultado. Los dumps contienen datos personales: guardarlos fuera del
+el resultado. Con `--data --restore-drill` cada tabla pública debe incluir un bloque COPY completo, incluso si está vacía. Guardar las copias fuera del
 repositorio con permisos `600` y nunca commitearlos. El ensayo no reemplaza
 restaurar un backup real con Vault y roles gestionados.
+
+En `beta1-demo`, el ensayo parte del esquema previo a la campaña. `BETA_ONLY` en `supabase/rehearsal/rehearse.py` identifica las migraciones exclusivas de demo. Se crean dos variantes locales al llegar a la primera. Los casos de `REAL_FIXTURES` requieren las operaciones históricas habilitadas. El resto se ejecuta con los controles demo, incluidas las pruebas de denegación, emisión y concurrencia. El simulacro de restauración comprueba la variante demo. Al añadir migraciones exclusivas de beta, registrarlas en `BETA_ONLY`.
+
+### Apertura, cierre y restauración de Beta 1
+
+Con el esquema local y su versión correspondiente, ejecutar desde la raíz del repositorio sin acceder a Supabase remoto.
+
+```bash
+python3 -B -m unittest supabase.rehearsal.test_rehearse
+python3 supabase/rehearsal/rehearse.py --schema supabase/rehearsal/schema.sql \
+  --after "$(cat supabase/rehearsal/remote-version)" --restore-drill
+python3 supabase/rehearsal/recovery_e2e.py --schema supabase/rehearsal/schema.sql \
+  --after "$(cat supabase/rehearsal/remote-version)" --recovery-only
+```
+
+Sin `--data`, el segundo comando comprueba tres restauraciones. Se restaura la base anterior a las migraciones, la migrada y la campaña sintética de tres jugadores cerrada en el clon desechable `beta_close` por `20261215015122_beta1_campaign_close.test.sql`. Allí se prueban vencimiento y ampliación. Se comparan huellas de esquema, filas de `public`, tablas simuladas de Auth y Storage y valores de secuencias, incluido `is_called`. Debe aparecer `OK campaña restaurada y conciliada tras el cierre`. Los clones de transferencias históricas preparan su propio interruptor porque un esquema sin datos omite esa fila. Para el corte real seguir el [inventario y la verificación de respaldo](../deployment/README.md#respaldo-de-beta-1).
+
+`supabase/tests/fixtures/beta_archive.sql` define una comprobación temporal exclusiva del ensayo. Exige campaña local desactivada, saldos conciliados, cobertura completa, manos terminadas y ausencia de plazas, deudas, reembolsos, revisiones o alertas de integridad pendientes y de operaciones de dinero real. Conservar el historial y resolver cualquier pendiente antes del archivo. Esta prueba no activa ni desactiva proyectos reales. El archivo `_races.test.sql` observa bloqueos reales con dos conexiones para la recarga, la apertura y la apuesta que coinciden con el cierre.
+
+El segundo comando selecciona los dos casos de integración descritos abajo. En el de la demo, tras el vencimiento se completa la apuesta, se devuelve el exceso, se paga el pozo con comisión, se liberan las plazas y se repiten los recibos. Deben quedar 11 asientos, 47.995.500 fichas y diferencia cero. Se simulan las identidades y el transporte a PostgreSQL. No se necesita una cuenta de la campaña.
 
 ## Suites de base de datos en CI
 
@@ -65,24 +89,46 @@ gh secret set MESA_SCHEMA_DUMP_3 < /tmp/mesa-schema-ac
 Tras cada `db push` hay que refrescar el dump y `supabase/rehearsal/remote-version`.
 Los jobs nunca corren en `pull_request`: el código de un PR podría leer esos secrets.
 
+## Aislamiento de la publicación de Beta 1
+
+Desde la raíz de `beta1-demo`, ejecutar `/usr/bin/python3 -B -m unittest discover -s infra/vps/tests` con PyYAML y jq disponibles. La prueba lee el YAML del flujo, ejecuta su comprobación de rama con eventos sintéticos y ensaya el actualizador en un directorio temporal con Docker y HTTP simulados. Cubre la primera instalación, jugadores activos, imágenes cruzadas, rechazo del entorno y reversión. La guía de [publicación y reversión](../deployment/vps_actualizacion_motor.md#beta-1) describe los pasos que quedan fuera de la simulación.
+
+Las pruebas web de `beta-publication.test.ts` ejercitan la configuración de Next y el arranque. El motor prueba sus destinos en `services/__tests__/beta-target.test.ts`. Tras la compilación con las variables locales del flujo, `pnpm --filter web exec node scripts/check-beta-target.mjs` vuelve a comprobar el artefacto generado, incluido el rechazo de un entorno Vercel con rama equivocada.
+
+### Redis entre la web y el motor
+
+Ejecutar desde la raíz de `beta1-demo` con `redis-server` disponible y compatible con `GETDEL`.
+
+```bash
+pnpm --filter game-server exec tsx ../web/scripts/check-beta-redis.mjs
+```
+
+El script inicia un Redis privado de prueba en `127.0.0.1` con puerto efímero, contraseña aleatoria y persistencia desactivada. Importa los clientes de ambas aplicaciones en un proceso de prueba. Verifica la primera escritura, la caducidad, un único consumo de la autorización ante dos lecturas simultáneas, el silencio por sala, la reactivación de voz y la recepción y baja de `session_kick`. Al terminar detiene su propio proceso de Redis. La web espera la apertura de la conexión antes de emitir comandos con la [cola sin conexión desactivada en ioredis](https://github.com/redis/ioredis/wiki/Upgrading-from-v5-to-v6).
+
+Para OPS-01 sigue pendiente comprobar la vía privada y TLS entre las dos instalaciones reales. Las pruebas de OneSignal, LiveKit y alertas usan dobles de los proveedores. El ensayo tampoco abre una mesa ni envía mensajes a usuarios.
+
 ## E2E de Playwright en CI
 
 CI ejecuta solo los specs que funcionan sin backend (`e2e/landing.spec.ts` y
 `e2e/admin-auth-theme.spec.ts`) contra un servidor web con variables placeholder.
-El resto de la suite (13 specs, 62 tests) requiere Supabase, sesión o el game
-server, y se corre manualmente en QA.
+El resto se ejecuta en la QA con sus servicios y sesiones de prueba. Consultar los casos actuales con `pnpm test:e2e --list`.
 
 ## Supabase local con el esquema real
 
 Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Para tener Auth, REST y Storage locales con el esquema de producción:
 
 ```bash
-pnpm exec supabase db dump --linked -f supabase/rehearsal/schema.sql   # remoto, solo lectura, con permiso
+# MESA_SCHEMA y MESA_REMOTE_VERSION deben corresponder al mismo volcado.
+# Para un volcado nuevo autorizado, indicar la ruta privada y la versión verificada.
+export MESA_SCHEMA=/ruta/fuera/del/repo/schema.sql MESA_REMOTE_VERSION=20261206000000
 bash supabase/rehearsal/local_supabase.sh          # arranca (o resetea) en 127.0.0.1:54321-54324
+python3 -B supabase/rehearsal/beta_local.py        # solo en un clon recién creado
 bash supabase/rehearsal/local_supabase.sh stop
 ```
 
 El script arma un proyecto aparte en `~/.cache/mesa-supabase-local` con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Tras un `db push`, actualiza `remote-version` y vuelve a sacar el dump.
+
+En el clon, `local_supabase.sh` repone el disparador de alta y tres contenedores privados que el esquema no trae. `beta_local.py` exige el proyecto Docker local vacío. Carga la preparación del piloto, comprueba que no puede iniciarla dos veces, abre solo el clon y crea dos cuentas con contraseña aleatoria mediante Auth local. Usa REST y Storage reales del clon, no llama a SMS ni a otros proveedores. Verifica los límites por cuenta, adjuntos y voz, cierra en `finally` y exige una conciliación completa. Repetir en un clon nuevo. No utilizar las credenciales impresas por la CLI fuera del entorno local ni publicar su salida.
 
 ## E2E de recuperación tras una caída
 
@@ -94,7 +140,14 @@ python3 supabase/rehearsal/recovery_e2e.py --schema /ruta/schema.sql [--after 20
 ```
 
 Usa el mismo dump de esquema que `rehearse.py` (fuera del repositorio) y aplica
-encima las migraciones posteriores a `--after`. Hace falta el dump porque el
+encima las migraciones posteriores a `--after`. En la rama demo, `--recovery-only` selecciona dos casos. CI conserva la matriz completa por defecto.
+
+- La recuperación tras caída con tres clientes WebSocket usa el esquema común con depósitos simulados. Los casos históricos de acceso a mesa de la matriz usan un doble para la admisión exclusiva de beta.
+- En el clon `beta_economy` se ejecuta el contrato SQL de la demo y una prueba de `MesaRoom` con clientes simulados. Se comprueban destino cruzado, ausencia de bienvenida, abono único, saldo tomado de la base, pausa, rechazo de plazas y restitución de cartas al mismo jugador. También se comprueba que una baja tardía no libera otra reserva y que repetir una recarga deja 32.000.000 de fichas al volver a entrar sin haber jugado. Después se simula la pérdida del acuse de un envío de 50.000 fichas en la sala. Al repetirlo, las dos cuentas conservan en conjunto 48.000.000 de fichas. El ensayo SQL de `20261214231006_beta1_demo_transfer_races.test.sql` usa `dblink` y comprueba la contención entre dos solicitudes distintas, un reintento idéntico, envíos cruzados y el cambio de mesa a billetera. Las carreras entre recarga y entrada se prueban por separado con `rehearse.py` y conexiones concurrentes en `20261214212401_beta1_reserve_seat_races.test.sql`. El acceso a PostgreSQL es real. Auth, el transporte de PostgREST y Redis se simulan en local.
+
+El caso de campaña continúa con un pique de 5.000 fichas y un resto de 95.000. Comprueba que el motor rechace una subida excesiva antes de invocar la RPC y que PostgreSQL rechace un débito posterior de una centésima de ficha. La verificación financiera acepta el compromiso correcto y rechaza el contador reiniciado. Solo en la copia previa a Beta 1, el adaptador de pruebas omite `hand_bet_cents` al invocar la firma histórica de verificación. En la copia demo se envía completo. Las carreras de dos subidas, reintento y banda frente a apuesta se ejecutan en `20261214234803_beta1_hand_limit_races.test.sql`.
+
+Hace falta el dump porque el
 historial de migraciones no se reproduce desde una base vacía: por ejemplo,
 `20260330000001_replay_mesa_grouping.sql` falla con `subquery uses ungrouped
 column`, otras usan columnas que solo existen en el remoto

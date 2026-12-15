@@ -3,6 +3,7 @@ import { AlertCircle } from 'lucide-react'
 import { getAdminIssueMessages, getAdminIssueTicket } from '@/app/actions/admin-issues'
 import { IssueAdminActions } from '@/components/admin/IssueAdminActions'
 import { IssueAttachmentList } from '@/components/IssueAttachmentList'
+import { BetaVoicePlayer } from '@/components/beta-voice-player'
 import { Badge } from '@/components/admin/ui/badge'
 import { Card, CardBody, CardHeader } from '@/components/admin/ui/card'
 import { EmptyState } from '@/components/admin/ui/empty-state'
@@ -37,7 +38,7 @@ export default async function IssueTicketPage({ params }: { params: Promise<{ is
     <div className="space-y-8">
       <PageHeader
         title={`Consulta ${issue.status}`}
-        description={<span className="capitalize">{issue.category.replaceAll('_', ' ')}</span>}
+        description={<span className="capitalize">{issue.category === 'beta_bug' ? 'Reporte de Beta 1' : issue.category.replaceAll('_', ' ')}</span>}
         actions={<Badge tone={issue.status === 'open' ? 'warning' : issue.status === 'investigating' ? 'info' : 'success'} dot>{issue.status}</Badge>}
       />
 
@@ -46,6 +47,9 @@ export default async function IssueTicketPage({ params }: { params: Promise<{ is
           <CardHeader title="Descripción del jugador" />
           <CardBody>
             <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-adm-fg">{issue.description}</p>
+            {issue.category === 'beta_bug' && issue.description.startsWith('[Voz beta · ') && (
+              <BetaVoicePlayer key={issue.id} ticketId={issue.id} />
+            )}
           </CardBody>
         </Card>
         <Card>

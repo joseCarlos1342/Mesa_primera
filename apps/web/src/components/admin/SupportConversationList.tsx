@@ -8,7 +8,7 @@ import { Button } from './ui/button';
 import { cn } from '@/lib/utils';
 import { SupportChat } from '@/components/SupportChat';
 import { getAvatarSvg } from '@/utils/avatars';
-import { closeSupportTicket, type SupportTicket, type SupportTicketStatus } from '@/app/actions/support';
+import { closeSupportTicket, listAllTickets, type SupportTicket, type SupportTicketStatus } from '@/app/actions/support';
 import { useSupportSocket } from '../use-support-socket';
 
 type TicketWithUser = SupportTicket & {
@@ -59,34 +59,38 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
   const [closeError, setCloseError] = useState<string | null>(null);
   const listen = useCallback((s: Socket) => {
 
-    // New ticket created by a player
-    s.on('support:ticket-created', (data: { ticketId: string; userId: string; username: string; preview: string }) => {
-      setTickets(prev => {
-        if (prev.some(t => t.id === data.ticketId)) return prev;
-        const newTicket: TicketWithUser = {
-          id: data.ticketId,
-          user_id: data.userId,
-          status: 'pending',
-          closed_at: null,
-          closed_by: null,
-          closed_by_role: null,
-          last_message_at: new Date().toISOString(),
-          last_message_from: 'player',
-          last_message_preview: data.preview,
-          message_count: 1,
-          attachment_count: 0,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          user: { username: data.username, full_name: data.username, avatar_url: null },
-          awaitingResponse: true,
-        };
-        playNotification();
-        return [newTicket, ...prev];
-      });
+    // El socket solo anuncia la referencia. La sesión AAL2 autoriza la consulta.
+    let active = true;
+    const pending = new Set<string>();
+    const changed = new Set<string>();
+    function invalidate(id: string) {
+      if (pending.has(id)) changed.add(id);
+    }
+    s.on('support:ticket-created', async ({ ticketId }: { ticketId: string }) => {
+      if (!ticketId || pending.has(ticketId)) return;
+      pending.add(ticketId);
+      try {
+        let ticket: TicketWithUser | undefined;
+        do {
+          changed.delete(ticketId);
+          const result = await listAllTickets(undefined, ticketId);
+          ticket = result.data?.find(row => row.id === ticketId);
+        } while (active && changed.has(ticketId));
+        if (!active || !ticket) return;
+        const row = { ...ticket, awaitingResponse: ticket.status !== 'finalized' && ticket.last_message_from === 'player' };
+        setTickets(prev => prev.some(t => t.id === ticketId) ? prev : [row, ...prev]);
+        if (row.awaitingResponse) playNotification();
+      } catch {
+        // Un aviso no sustituye el historial ni permite reconstruir un ticket sin autorización.
+      } finally {
+        pending.delete(ticketId);
+        changed.delete(ticketId);
+      }
     });
 
     // New message in a ticket
     s.on('support:message-created', (data: { ticketId: string; message: string; from: 'player' | 'admin'; timestamp: string }) => {
+      invalidate(data.ticketId);
       setTickets(prev => prev.map(t => {
         if (t.id !== data.ticketId) return t;
         // CRITICAL: Never change status of finalized tickets
@@ -107,6 +111,7 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
 
     // Ticket status changed to attended
     s.on('support:ticket-attended', (data: { ticketId: string }) => {
+      invalidate(data.ticketId);
       setTickets(prev => prev.map(t =>
         t.id === data.ticketId && t.status === 'pending'
           ? { ...t, status: 'attended' as const }
@@ -116,6 +121,7 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
 
     // Ticket finalized
     s.on('support:ticket-finalized', (data: { ticketId: string; closedByRole: 'player' | 'admin' }) => {
+      invalidate(data.ticketId);
       setTickets(prev => prev.map(t =>
         t.id === data.ticketId
           ? { ...t, status: 'finalized' as const, closed_at: new Date().toISOString(), closed_by_role: data.closedByRole, awaitingResponse: false }
@@ -123,6 +129,7 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
       ));
     });
 
+    return () => { active = false; };
   }, []);
   const emitSocketEvent = useSupportSocket(adminId, listen);
 

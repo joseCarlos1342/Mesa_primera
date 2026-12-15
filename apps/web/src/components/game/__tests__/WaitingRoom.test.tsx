@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Room } from '@colyseus/sdk'
 import { WaitingRoom, type WaitingPlayer } from '../WaitingRoom'
 
@@ -34,7 +34,6 @@ const baseProps = {
   showPiqueOptions: false,
   onTogglePiqueOptions: jest.fn(),
   insufficientBalance: null,
-  onRecharge: jest.fn(),
 }
 
 describe('WaitingRoom', () => {
@@ -43,11 +42,11 @@ describe('WaitingRoom', () => {
 
     expect(screen.getByText('Sala de espera')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Sala de espera' })).toBeInTheDocument()
-    // Pique mínimo 500.000 centavos → $5.000; banda 200.000 centavos → $2.000 (minPique < 1M).
-    // El "$" es texto literal junto a la expresión, por eso comprobamos el contenido del bloque.
+    // Pique mínimo 500.000 centavos → 5.000 fichas; banda 200.000 centavos → 2.000 fichas (minPique < 1M).
     const room = screen.getByTestId('waiting-room')
-    expect(room.textContent).toContain('$5.000')
-    expect(room.textContent).toContain('$2.000')
+    expect(room).toHaveTextContent(/100.000 fichas por jugador y mano/i)
+    expect(room.textContent).toContain('5.000 fichas')
+    expect(room.textContent).toContain('2.000 fichas')
 
     const p1 = screen.getByTestId('waiting-player-p1')
     expect(within(p1).getByText('Ana')).toBeInTheDocument()
@@ -62,10 +61,10 @@ describe('WaitingRoom', () => {
 
   it('usa la banda de 500.000 cuando el pique mínimo es alto', () => {
     render(<WaitingRoom {...baseProps} room={makeRoom()} players={makePlayers()} minPique={1_000_000} />)
-    // Pique mínimo 1.000.000 centavos → $10.000; banda 500.000 centavos → $5.000 por jugador.
+    // Pique mínimo 1.000.000 centavos → 10.000 fichas; banda 500.000 centavos → 5.000 fichas por jugador.
     const room = screen.getByTestId('waiting-room')
-    expect(room.textContent).toContain('$10.000')
-    expect(room.textContent).toContain('$5.000')
+    expect(room.textContent).toContain('10.000 fichas')
+    expect(room.textContent).toContain('5.000 fichas')
   })
 
   it('pinta puestos libres hasta alcanzar el mínimo requerido', () => {
@@ -96,21 +95,19 @@ describe('WaitingRoom', () => {
     expect((notReadyRoom.send as jest.Mock)).toHaveBeenCalledWith('toggleReady', { isReady: false })
   })
 
-  it('muestra el aviso de saldo insuficiente y permite recargar', () => {
-    const onRecharge = jest.fn()
+  it('muestra el aviso de saldo insuficiente y explica cómo recargar en la billetera', () => {
     render(
       <WaitingRoom
         {...baseProps}
         room={makeRoom()}
         players={makePlayers()}
         insufficientBalance={{ message: 'Te falta saldo para el pique' }}
-        onRecharge={onRecharge}
       />,
     )
 
     expect(screen.getByText('Te falta saldo para el pique')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Cargar saldo' }))
-    expect(onRecharge).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/una sola vez/i)).toHaveTextContent(/billetera/i)
+    expect(screen.queryByRole('button', { name: /cargar saldo/i })).not.toBeInTheDocument()
     // El botón principal queda deshabilitado con "Saldo insuficiente".
     expect(screen.getByRole('button', { name: 'Saldo insuficiente' })).toBeDisabled()
     // No aparece el botón de listo mientras no hay saldo.
@@ -295,10 +292,10 @@ describe('WaitingRoom', () => {
         />,
       )
 
-      // La opción igual al pique mínimo (500.000 centavos = $5.000) queda deshabilitada.
-      expect(screen.getByRole('button', { name: '$5.000' })).toBeDisabled()
+      // La opción igual al pique mínimo (500.000 centavos = 5.000 fichas) queda deshabilitada.
+      expect(screen.getByRole('button', { name: '5.000 fichas' })).toBeDisabled()
 
-      fireEvent.click(screen.getByRole('button', { name: '$10.000' }))
+      fireEvent.click(screen.getByRole('button', { name: '10.000 fichas' }))
       expect((room.send as jest.Mock)).toHaveBeenCalledWith('propose_pique', { amount: 1_000_000 })
       expect(onTogglePiqueOptions).toHaveBeenCalledWith(false)
 
@@ -312,5 +309,99 @@ describe('WaitingRoom', () => {
     expect(screen.getByText('Sala de espera')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /estoy listo/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Proponer otro pique' })).not.toBeInTheDocument()
+  })
+})
+
+const mockStatus = jest.fn()
+jest.mock('@/app/actions/transfer', () => ({ getBetaTransferStatus: () => mockStatus() }))
+
+describe('envío en sala de espera', () => {
+  beforeEach(() => {
+    mockStatus.mockReset().mockResolvedValue({ used: false })
+  })
+
+  function showTable() {
+    const unsubscribe = jest.fn()
+    const onMessage = jest.fn(() => unsubscribe)
+    const room = { ...makeRoom(), onMessage } as unknown as Room
+    const props = { ...baseProps, room, players: makePlayers() }
+    const view = render(<WaitingRoom {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar fichas' }))
+    return { unsubscribe, room, onMessage, props, ...view }
+  }
+
+  it('exige comprobar el cupo de billetera antes de permitir un envío', async () => {
+    mockStatus.mockResolvedValueOnce({ used: true })
+    showTable()
+    expect(await screen.findByText(/ya utilizaste tu único envío/i)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
+  it.each([false, true])('bloquea si no hay respuesta de estado, excepción %s', async (throws) => {
+    if (throws) mockStatus.mockRejectedValueOnce(new Error('internal'))
+    else mockStatus.mockResolvedValueOnce({ error: 'Servicio no disponible' })
+    showTable()
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('internal')
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
+  it('descarta respuestas de otro intento y envía solo a la sesión seleccionada', async () => {
+    const { room, onMessage, unsubscribe } = showTable()
+    const select = await screen.findByRole('combobox')
+    expect(screen.queryByRole('option', { name: 'Ana' })).not.toBeInTheDocument()
+    fireEvent.change(select, { target: { value: 'p2' } })
+    fireEvent.change(screen.getByLabelText('Cantidad de fichas'), { target: { value: '10000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar envío' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(/10.000 fichas a Beto/)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar envío' }))
+    expect(room.send).toHaveBeenCalledWith('beta-transfer', {
+      recipientSessionId: 'p2', amountCents: 1_000_000, operationId: expect.any(String),
+    })
+    const { operationId } = (room.send as jest.Mock).mock.calls[0][1]
+    expect(onMessage).toHaveBeenCalledWith('beta-transfer-result', expect.any(Function))
+    const receive = (onMessage as jest.Mock).mock.calls[0][1]
+    const receipt = { success: true, amountCents: 1_000_000, senderBalanceAfter: 5_000_000 }
+    receive({ ...receipt, operationId: 'otro' })
+    expect(screen.queryByText('Envío confirmado')).not.toBeInTheDocument()
+    receive({ ...receipt, operationId })
+    expect(await screen.findByText('Envío confirmado')).toBeInTheDocument()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancela el oyente de la sala al terminar la espera de confirmación', async () => {
+    jest.useFakeTimers()
+    try {
+      const { room, unsubscribe, unmount } = showTable()
+      fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'p2' } })
+      fireEvent.change(screen.getByLabelText('Cantidad de fichas'), { target: { value: '1000' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Revisar envío' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar envío' }))
+      await act(() => jest.advanceTimersByTimeAsync(15_000))
+      expect(unsubscribe).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Revisar envío pendiente' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar envío' }))
+      const calls = (room.send as jest.Mock).mock.calls
+      expect(calls[0]).toEqual(calls[1])
+      unmount()
+      expect(unsubscribe).toHaveBeenCalledTimes(2)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('no admite destinatario ausente, su salida al confirmar ni cuenta atrás', async () => {
+    const { props, rerender, room } = showTable()
+    const select = await screen.findByRole('combobox')
+    fireEvent.change(screen.getByLabelText('Cantidad de fichas'), { target: { value: '1000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar envío' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/jugador/i)
+    fireEvent.change(select, { target: { value: 'p2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar envío' }))
+    rerender(<WaitingRoom {...props} players={makePlayers([{}, { connected: false }])} />)
+    expect(screen.queryByRole('button', { name: 'Confirmar envío' })).not.toBeInTheDocument()
+    rerender(<WaitingRoom {...props} countdown={4} />)
+    expect(screen.queryByRole('button', { name: 'Enviar fichas' })).not.toBeInTheDocument()
+    expect(room.send).not.toHaveBeenCalled()
   })
 })

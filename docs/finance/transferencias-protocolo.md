@@ -1,5 +1,15 @@
 # Protocolo de transferencias entre jugadores
 
+## Excepción de Beta 1 · 2026-12-14
+
+Solo en `beta1-demo`, el jugador dispone de un envío de prueba en toda la campaña. Enviar entre 1.000 y 50.000 fichas, en múltiplos de 1.000, debe dejar al emisor al menos 50.000 o el mínimo de su mesa si es superior. Recibir no consume el cupo. Los canales comparten el índice único de débitos `demo_transfer` de la campaña.
+
+- **Billetera.** Ambos jugadores fuera de mesa. La web muestra el apodo exacto antes de confirmar. `transfer_beta_wallet` obtiene el emisor de la sesión.
+- **Mesa.** Ambos en la misma sala de espera antes de la cuenta atrás. El servidor resuelve la sesión seleccionada y pasa a `transfer_beta_table` los identificadores privados de reserva y el apodo del destinatario. La base comprueba que corresponde a esa cuenta.
+- **Confirmación.** Las dos RPC usan `beta_transfer_internal`. Se bloquean las cuentas por orden de identificador, se concilian los saldos y se comprueba la campaña. Débito, crédito, saldos y recibo se confirman juntos. El mismo identificador de operación y los mismos datos recuperan el recibo original. Ante incertidumbre en mesa se suspende el reparto hasta confirmar el envío o liberar ambas reservas. Ver [E-020](../game/GAME_SCENARIOS.md) y [seguimiento §33](../product/BETA1_SEGUIMIENTO.md).
+
+## Protocolo de la versión estable
+
 Estado: **implementado y ensayado en local, con el interruptor apagado**. La migración `20261205000000_safe_player_transfers.sql` no está aplicada en Supabase remoto.
 Fecha: 2026-12-05.
 

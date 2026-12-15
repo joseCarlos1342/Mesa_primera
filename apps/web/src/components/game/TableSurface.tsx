@@ -1,10 +1,10 @@
-import { formatCurrency } from '@/utils/format'
+import { formatChips } from '@/utils/format'
 
 /* Superficie y centro de la mesa compartidos por la partida (`Board`) y la
    repetición (`ReplayBoard`). Un cambio aquí se ve igual en ambos lados. */
 
 export function getPotValueSizeClass(amount: number): string {
-  const visibleCharacters = formatCurrency(amount).replace(/\s/g, '').length
+  const visibleCharacters = formatChips(amount).replace(/\s/g, '').length
 
   if (visibleCharacters >= 11) return 'text-[12px] md:text-[18px]'
   if (visibleCharacters >= 9) return 'text-[14px] md:text-[20px]'
@@ -12,7 +12,7 @@ export function getPotValueSizeClass(amount: number): string {
 }
 
 function compactPotValueSizeClass(amount: number): string {
-  const visibleCharacters = formatCurrency(amount).replace(/\s/g, '').length
+  const visibleCharacters = formatChips(amount).replace(/\s/g, '').length
   if (visibleCharacters >= 11) return 'text-[10px]'
   if (visibleCharacters >= 9) return 'text-[12px]'
   return 'text-[16px]'
@@ -127,7 +127,7 @@ export function TablePots({ pot, piquePot, lateralPot, bottomCard, className = '
             <div className="pointer-events-none absolute inset-[3px] rounded-[11px] border border-[#d4af37]/20 md:rounded-[15px]" />
             <span className="relative z-10 text-[11px] font-bold uppercase leading-tight tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs md:tracking-[0.1em]">Apuesta Principal</span>
             <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${compact ? compactPotValueSizeClass(pot) : getPotValueSizeClass(pot)}`}>
-              {formatCurrency(pot)}
+              {formatChips(pot)}
             </span>
           </div>
           <div data-testid="deck-pedestal" aria-hidden="true" className={`relative h-[58px] w-16 shrink-0 pointer-events-none md:h-[94px] ${compact ? 'md:w-16' : 'md:w-[168px]'}`} />
@@ -138,7 +138,7 @@ export function TablePots({ pot, piquePot, lateralPot, bottomCard, className = '
             <div className="pointer-events-none absolute inset-[3px] rounded-[11px] border border-[#d4af37]/20 md:rounded-[15px]" />
             <span className="relative z-10 text-[11px] font-bold uppercase leading-tight tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs md:tracking-[0.1em]">{lateralPot === undefined ? 'Apuesta Pique' : 'Pozo lateral'}</span>
             <span className={`relative z-10 whitespace-nowrap font-mono font-black leading-none text-[#4ade80] drop-shadow-[0_0_8px_rgba(74,222,128,0.35)] ${compact ? compactPotValueSizeClass(secondPot) : getPotValueSizeClass(secondPot)}`}>
-              {formatCurrency(secondPot)}
+              {formatChips(secondPot)}
             </span>
           </div>
         </div>

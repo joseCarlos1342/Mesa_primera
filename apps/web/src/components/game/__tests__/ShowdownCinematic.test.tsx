@@ -1,6 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { ShowdownCinematic } from '../ShowdownCinematic'
-import { formatCurrency } from '@/utils/format'
 
 const players = [
   { id: 'a', nickname: 'Ana', revealedCards: '7-Oros,6-Oros', isFolded: false, turnOrder: 1 },
@@ -172,9 +171,9 @@ describe('ShowdownCinematic', () => {
     expect(rows[1]).toHaveTextContent('Luis')
     expect(within(list).getAllByText('Ganador')).toHaveLength(2)
     expect(screen.getByText('Pozo secundario 1')).toBeInTheDocument()
-    expect(screen.getByText(formatCurrency(60000).replace(/\s/g, ' '))).toBeInTheDocument()
-    expect(screen.getByText(formatCurrency(40000).replace(/\s/g, ' '))).toBeInTheDocument()
-    expect(screen.getAllByText(formatCurrency(20000).replace(/\s/g, ' '))).toHaveLength(2)
+    expect(screen.getByText('600 fichas')).toBeInTheDocument()
+    expect(screen.getByText('400 fichas')).toBeInTheDocument()
+    expect(screen.getAllByText('200 fichas')).toHaveLength(2)
     expect(screen.queryByText('Resultado no disponible')).not.toBeInTheDocument()
   })
 

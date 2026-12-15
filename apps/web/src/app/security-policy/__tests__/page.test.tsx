@@ -24,11 +24,11 @@ describe('/security-policy', () => {
     render(<SecurityPolicyPage />)
 
     expect(screen.getByRole('heading', { level: 1, name: 'Política de Divulgación Responsable' })).toBeInTheDocument()
-    expect(screen.getByText(/última actualización: 15 de septiembre de 2026/i)).toBeInTheDocument()
+    expect(screen.getByText(/última actualización: 14 de diciembre de 2026/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /ver security\.txt/i })).toHaveAttribute('href', '/.well-known/security.txt')
 
     const scope = screen.getByRole('heading', { level: 2, name: /alcance/i }).closest('section')!
-    expect(within(scope).getByText('Billetera digital y transacciones')).toBeInTheDocument()
+    expect(within(scope).getByText('Billetera y movimientos de fichas de prueba')).toBeInTheDocument()
     expect(within(scope).getByText(/denegación de servicio/i)).toBeInTheDocument()
     expect(within(scope).getByText(/no pruebes contra cuentas reales ni operaciones con dinero real/i)).toBeInTheDocument()
 

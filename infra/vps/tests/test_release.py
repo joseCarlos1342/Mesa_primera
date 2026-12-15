@@ -1,0 +1,208 @@
+"""Contrato local de publicación. Sin credenciales, Docker ni llamadas de red."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+VPS = Path(__file__).resolve().parents[1]
+ROOT = VPS.parents[1]
+SHA = 'a' * 40
+PACKAGE = 'ghcr.io/prueba/mesa-game-server-beta1-demo'
+TAG = 'beta1-demo-sha-' + SHA
+
+
+class Publication(unittest.TestCase):
+    def setUp(self):
+        self.ci = yaml.load((ROOT / '.github/workflows/main.yml').read_text(), Loader=yaml.BaseLoader)
+        self.job = self.ci['jobs']['publish-game-server-image']
+
+    def test_canales(self):
+        self.assertEqual(self.ci['on']['push']['branches'], ['beta1-demo'])
+        self.assertEqual(set(self.job['needs']), {'quality-gate', 'e2e-smoke'})
+        self.assertEqual(' '.join(self.job['if'].split()),
+                         "github.event_name == 'push' && github.ref == 'refs/heads/beta1-demo' && "
+                         "github.event.deleted == false && vars.MESA_PUBLISH_BETA1_DEMO == 'true'")
+        self.assertEqual(self.ci['permissions'], {'contents': 'read'})
+        self.assertEqual(self.job['permissions'], {'contents': 'read', 'packages': 'write'})
+        self.assertEqual([name for name, job in self.ci['jobs'].items()
+                          if job.get('permissions', {}).get('packages') == 'write'], ['publish-game-server-image'])
+
+    def test_imagen(self):
+        steps = self.job['steps']
+        meta = next(step['with'] for step in steps if step.get('id') == 'meta')
+        self.assertEqual(meta['images'], PACKAGE.replace('prueba', '${{ github.repository_owner }}'))
+        self.assertEqual(meta['tags'].splitlines(), ['type=raw,value=beta1-demo',
+                                                    'type=sha,format=long,prefix=beta1-demo-sha-'])
+        self.assertEqual(meta['flavor'], 'latest=false')
+        self.assertIn('io.mesaprimera.channel=beta1-demo', meta['labels'])
+        build = next(step['with'] for step in steps if step.get('uses', '').startswith('docker/build-push-action@'))
+        self.assertEqual(build['tags'], '${{ steps.meta.outputs.tags }}')
+        self.assertEqual(build['labels'], '${{ steps.meta.outputs.labels }}')
+        self.assertIn('scope=beta1-demo', build['cache-to'])
+
+    def test_rechazo_antes_del_login(self):
+        # Ejecutar solo la comprobación Bash sin secretos, nunca las acciones de publicación.
+        guard = self.job['steps'][0].get('run')
+        self.assertIsNotNone(guard)
+        valid = dict(GITHUB_REF='refs/heads/beta1-demo', GITHUB_EVENT_NAME='push',
+                     GITHUB_SHA=SHA, PUBLISH_BETA='true', DELETED='false')
+        invalid = [{'GITHUB_REF': ref} for ref in ('refs/heads/main', 'refs/heads/BETA1-DEMO',
+                   'refs/heads/beta1-demo-v2', 'refs/tags/beta1-demo', 'refs/pull/2/merge')]
+        invalid += [{'GITHUB_EVENT_NAME': event} for event in ('pull_request', 'workflow_dispatch')]
+        invalid += [{'PUBLISH_BETA': ''}, {'PUBLISH_BETA': 'TRUE'}, {'DELETED': 'true'}, {'GITHUB_SHA': 'bad'}]
+        for change in [{}, *invalid]:
+            with self.subTest(change=change):
+                result = subprocess.run(['bash', '-euc', guard], env={**valid, **change}, capture_output=True)
+                self.assertEqual(result.returncode == 0, not change)
+
+    def test_contexto_motor(self):
+        dockerfile = (ROOT / 'apps/game-server/Dockerfile').read_text()
+        self.assertNotIn('COPY apps/game-server ./', dockerfile)
+        self.assertIn('REPLAY_STORAGE_DIR=/data/replays', dockerfile)
+        patterns = (ROOT / '.dockerignore').read_text().splitlines()
+        self.assertEqual(patterns[0], '**')
+        self.assertIn('!apps/game-server/src/**/*.ts', patterns)
+        self.assertNotIn('!apps/game-server/**', patterns)
+
+
+class Actualizador(unittest.TestCase):
+    """Ejecuta el script con rutas temporales y una lista cerrada de comandos."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.trace = self.root / 'trace'
+        self.new = 'sha256:' + 'b' * 64
+        self.old = 'sha256:' + 'c' * 64
+        for command in ('bash', 'mkdir', 'flock', 'find', 'tee', 'date', 'install', 'grep',
+                        'seq', 'jq', 'rmdir', 'unlink'):
+            (self.root / command).symlink_to('/usr/bin/' + command)
+
+        self.stub('sleep', 'exit 0')
+        self.stub('stat', '[[ "$2" == "%a" ]] && echo 600 || echo root:root')
+        self.stub('docker', '''
+case "$*" in
+  "ps "*) [[ "$FIRST" == yes ]] || echo mesa-beta1-backend ;;
+  "container inspect "*) echo "$OLD" ;;
+  "image inspect "*".Id"*) echo "$NEW" ;;
+  "image inspect "*"io.mesaprimera.channel"*)
+    [[ "$*" == *"$OLD" ]] && echo "$OLD_CHANNEL" || echo "$CHANNEL" ;;
+  "image inspect "*"org.opencontainers.image.revision"*)
+    [[ "$*" == *"$OLD" ]] && echo "$OLD_REVISION" || echo "$REVISION" ;;
+  "run --rm "*) exit "$PREFLIGHT" ;;
+  "run -d "*)
+    echo "$*" > "$STATE"
+    if [[ "$*" == *"$NEW" ]]; then exit "$LAUNCH"; fi ;;
+esac
+''')
+        self.stub('curl', '''
+if [[ -f "$STATE" ]]; then
+  if grep -q "$NEW" "$STATE" && [[ "$HEALTH" != 0 ]]; then exit "$HEALTH"; fi
+  version="$OLD_REVISION"
+  if grep -q "$NEW" "$STATE"; then version="${REPORTED:-$REVISION}"; fi
+fi
+echo '{"version":"'$version'","roomCountersReliable":true,"activeRooms":1,"activeGames":0,"activePlayers":'$PLAYERS'}'
+''')
+
+    def stub(self, name, body):
+        path = self.root / name
+        path.write_text('#!/bin/bash\n' + 'echo "' + name + ' $*" >> "$TRACE"\n' + body + '\nexit 0\n')
+        path.chmod(0o700)
+
+    def deploy(self, *args, settings='', **options):
+        source = (VPS / 'mesa-deploy.sh').read_text().replace('[[ "${EUID}" -ne 0 ]]', 'false')
+        for prefix in ('/etc/mesa', '/run/mesa', '/srv/mesa', '/var/log/mesa'):
+            source = source.replace(prefix, str(self.root) + prefix)
+        config = self.root / 'etc/mesa-beta1'
+        config.mkdir(parents=True, exist_ok=True)
+        (config / 'deploy.env').write_text(
+            'DEPLOY_CHANNEL=beta1-demo\nIMAGE_TAG=beta1-demo\nGHCR_OWNER=prueba\n'
+            'GHCR_USERNAME=prueba\nGHCR_TOKEN=solo-simulacro\n' + settings)
+        (config / 'runtime.env').touch()
+        self.trace.write_text('')
+        env = dict(PATH=str(self.root), TRACE=str(self.trace), STATE=str(self.root / 'state'),
+                   NEW=self.new, OLD=self.old, CHANNEL='beta1-demo', OLD_CHANNEL='beta1-demo',
+                   REVISION=SHA, OLD_REVISION='d' * 40, PREFLIGHT='0', LAUNCH='0', PLAYERS='0', HEALTH='0', FIRST='no')
+        result = subprocess.run(['/bin/bash', '-c', source, 'actualizador', *args], cwd=self.root,
+                                env={**env, **options}, capture_output=True, text=True, timeout=8)
+        self.commands = self.trace.read_text()
+        self.assertNotIn('solo-simulacro', result.stdout + result.stderr + self.commands)
+        return result.returncode
+
+    def test_identidad_y_aislamiento(self):
+        self.assertEqual(self.deploy('--image-tag', TAG), 0)
+        self.assertIn('docker pull ' + PACKAGE + ':' + TAG, self.commands)
+        self.assertIn('--network none', self.commands)
+        self.assertIn('dist/services/beta-target.js', self.commands)
+        self.assertLess(self.commands.index('docker run --rm'), self.commands.index('docker stop'))
+        self.assertIn('docker stop --time 35 mesa-beta1-backend', self.commands)
+        self.assertIn('--network mesa-beta1-internal', self.commands)
+        self.assertIn('/srv/mesa-beta1/replays:/data/replays', self.commands)
+        self.assertIn('127.0.0.1:2667:2567', self.commands)
+        self.assertIn('127.0.0.1:2668:2568', self.commands)
+        self.assertIn('http://127.0.0.1:2667/health', self.commands)
+        self.assertEqual(self.launches(), [self.new])
+
+    def launches(self):
+        return [line.split()[-1] for line in self.commands.splitlines() if line.startswith('docker run -d ')]
+
+    def test_rechaza_destinos_ajenos_antes_del_login(self):
+        for setting in ['IMAGE_TAG=main', 'DEPLOY_CHANNEL=main', 'DEPLOY_CHANNEL=', 'GHCR_OWNER=x/y',
+                        'DOCKER_NETWORK=mesa-internal', 'CONTAINER_NAME=mesa-backend',
+                        'ENV_FILE=/etc/mesa/runtime.env', 'REPLAYS_VOLUME=/srv/mesa/replays',
+                        'HEALTH_URL=http://127.0.0.1:2567/health']:
+            with self.subTest(setting=setting):
+                self.assertNotEqual(self.deploy('--force', '--image-tag', TAG, settings=setting), 0)
+                self.assertNotIn('docker ', self.commands)
+        for tag in ['main', 'latest', 'sha-' + SHA, TAG[:-1], TAG + 'a', TAG.upper(), 'beta1-demo-extra']:
+            with self.subTest(tag=tag):
+                self.assertNotEqual(self.deploy('--force', '--image-tag=' + tag), 0)
+                self.assertNotIn('docker ', self.commands)
+
+    def test_bloqueo_antes_de_parar(self):
+        for change in [dict(CHANNEL='main'), dict(OLD_CHANNEL='main'), dict(NEW=''), dict(OLD=''),
+                       dict(REVISION='f' * 40), dict(REVISION=''), dict(PREFLIGHT='1')]:
+            with self.subTest(change=change):
+                self.assertNotEqual(self.deploy('--force', '--image-tag', TAG, **change), 0)
+                self.assertNotIn('docker stop', self.commands)
+                self.assertEqual(self.launches(), [])
+
+    def test_jugadores_activos(self):
+        self.assertEqual(self.deploy(PLAYERS='1'), 75)
+        self.assertNotIn('docker stop', self.commands)
+
+    def test_primera_vez(self):
+        self.assertEqual(self.deploy(FIRST='yes'), 0)
+        self.assertNotIn('docker stop', self.commands)
+        self.assertEqual(self.launches(), [self.new])
+
+    def test_sin_cambios(self):
+        self.assertEqual(self.deploy(OLD=self.new), 0)
+        self.assertNotIn('docker stop', self.commands)
+        self.assertEqual(self.launches(), [])
+
+    def test_reversion_por_fallo_de_arranque_o_salud(self):
+        for failure in [dict(LAUNCH='1'), dict(HEALTH='1'), dict(REPORTED='e' * 40)]:
+            with self.subTest(failure=failure):
+                self.assertEqual(self.deploy(**failure), 1)
+                self.assertEqual(self.launches(), [self.new, self.old])
+                runs = [line for line in self.commands.splitlines() if line.startswith('docker run -d ')]
+                self.assertIn('--env MESA_ENGINE_VERSION=' + SHA, runs[0])
+                self.assertIn('--env MESA_ENGINE_VERSION=' + 'd' * 40, runs[1])
+
+    def test_servicio_y_temporizador_separados(self):
+        installer = (VPS / 'install.sh').read_text()
+        service = (VPS / 'systemd/mesa-deploy.service').read_text()
+        timer = (VPS / 'systemd/mesa-deploy.timer').read_text()
+        self.assertIn('Unit=mesa-beta1-deploy.service', timer)
+        self.assertIn('ExecStart=/usr/local/bin/mesa-beta1-deploy', service)
+        self.assertIn('RuntimeDirectory=mesa-beta1-deploy', service)
+        self.assertIn('/etc/mesa-beta1/deploy.env', installer)
+        self.assertIn('/srv/mesa-beta1/replays', installer)
+        self.assertNotIn('/etc/mesa/', installer + service)
+        for ext in ('timer', 'service'):
+            self.assertIn('/etc/systemd/system/mesa-beta1-deploy.' + ext, installer)
+            self.assertNotIn('/etc/systemd/system/mesa-deploy.' + ext, installer)

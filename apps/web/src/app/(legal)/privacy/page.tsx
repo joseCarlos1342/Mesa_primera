@@ -4,7 +4,7 @@ import { Eye, Lock, Smartphone, Database, UserCheck, Trash2, Mail } from 'lucide
 
 export const metadata: Metadata = {
   title: 'Política de Privacidad',
-  description: 'Política de privacidad de Primera Riverada los 4 Ases. Conoce cómo recopilamos, usamos y protegemos tu información.',
+  description: 'Política de privacidad de la Beta 1 de Primera Riverada los 4 Ases. Cómo usamos tus datos de juego, tus movimientos de fichas de prueba y tus reportes.',
   alternates: { canonical: 'https://primerariveradalos4ases.com/privacy' },
   robots: { index: true, follow: true },
 }
@@ -25,7 +25,7 @@ export default function PrivacyPage() {
           <h1 className="font-display font-bold leading-[0.98] tracking-[-0.02em] text-text-premium [font-size:clamp(2.4rem,6vw,4.25rem)]">
             Política <span className="italic text-brand-gold-light">de Privacidad</span>
           </h1>
-          <p className="mt-4 text-lg text-[#d9d3bf]">Última actualización: 12 de abril de 2026</p>
+          <p className="mt-4 text-lg text-[#d9d3bf]">Actualizada el 14 de diciembre de 2026</p>
         </div>
       </header>
 
@@ -37,7 +37,7 @@ export default function PrivacyPage() {
           <strong className="text-text-premium">Primera Riverada los 4 Ases</strong> (&ldquo;nosotros&rdquo;, &ldquo;la plataforma&rdquo;) opera
           el sitio web <strong className="font-semibold text-text-premium">primerariveradalos4ases.com</strong> y la aplicación web
           progresiva (PWA) asociada. Esta Política de Privacidad describe cómo recopilamos, usamos, almacenamos y
-          protegemos tu información personal cuando utilizas nuestros servicios.
+          protegemos tu información personal cuando participas en la Beta 1. En esta prueba se utilizan fichas sin valor monetario.
         </p>
         <p>
           Al registrarte o usar nuestra plataforma, aceptas las prácticas descritas en esta política. Si no estás de
@@ -56,7 +56,7 @@ export default function PrivacyPage() {
           <ul className="list-none space-y-2.5">
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Nombre completo y apodo (nickname)</strong> — para identificarte dentro de las mesas de juego.</span>
+              <span><strong className="text-text-premium">Nombre y apodo</strong> — usamos tu nombre para el registro. Los demás jugadores pueden ver tu apodo en la mesa y al buscar a quién enviar fichas.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
@@ -64,7 +64,7 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Correo electrónico (Google)</strong> — cuando inicias sesión con Google, recibimos tu correo electrónico y nombre asociado a tu cuenta de Google.</span>
+              <span><strong className="text-text-premium">Correo electrónico (Google)</strong> — si el acceso con Google está disponible y lo eliges, recibimos el nombre y el correo electrónico asociados a tu cuenta.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
@@ -73,6 +73,10 @@ export default function PrivacyPage() {
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
               <span><strong className="text-text-premium">PIN de acceso</strong> — almacenado de forma segura (hasheado) para proteger tu cuenta.</span>
+            </li>
+            <li className="flex items-start gap-3">
+              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-border-gold" />
+              <span><strong className="text-text-premium">Soporte y reportes</strong> — «Contar un problema» asocia a tu cuenta el motivo, la sección (Inicio, Lobby o Mesa) y el texto o audio que decidas enviar. Fuera de la mesa puedes grabar hasta dos minutos. Pedimos permiso al pulsar «Grabar audio». Puedes escuchar, repetir o descartar la nota antes de enviarla. El chat de voz de la mesa queda fuera de la grabación. Solo tú y el personal autorizado de soporte pueden escucharla durante 30 días desde el envío. Después se bloquea el acceso y se programa su eliminación automática. La referencia del caso y el motivo se conservan en el historial de soporte. Evita compartir cartas, contraseñas, datos personales o bancarios.</span>
             </li>
           </ul>
           <h3 className="mt-6 text-lg font-semibold text-text-premium">Datos recopilados automáticamente</h3>
@@ -83,11 +87,11 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Registros de actividad</strong> — acciones dentro de las mesas de juego con fines de auditoría, fair play y sistema de replays.</span>
+              <span><strong className="text-text-premium">Registros de actividad</strong> — jugadas y resultados que permiten revisar una partida finalizada y detectar posibles irregularidades.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Transacciones financieras</strong> — depósitos, retiros y movimientos de fichas registrados en nuestro libro mayor (ledger) inmutable.</span>
+              <span><strong className="text-text-premium">Movimientos de fichas de prueba</strong> — registramos la bienvenida, la recarga, los envíos y las entradas y salidas de fichas en las partidas.</span>
             </li>
           </ul>
         </div>
@@ -112,7 +116,7 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Gestión financiera</strong> — procesar depósitos, retiros y mantener un registro auditable e inmutable de todas las transacciones.</span>
+              <span><strong className="text-text-premium">Billetera de prueba</strong> — calcular tu saldo, aplicar los límites de la beta y mostrarte el historial de tus movimientos.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
@@ -120,11 +124,11 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Replays y auditoría</strong> — almacenar grabaciones de partidas para revisión, resolución de disputas y mejora del servicio.</span>
+              <span><strong className="text-text-premium">Soporte</strong> — revisar tus reportes y las repeticiones de partidas finalizadas para resolver problemas y mejorar el juego.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Comunicación</strong> — enviarte códigos de verificación, notificaciones de la plataforma y alertas de seguridad por SMS.</span>
+              <span><strong className="text-text-premium">Comunicación</strong> — enviarte códigos por SMS, alertas de seguridad y avisos de la plataforma.</span>
             </li>
           </ul>
         </div>
@@ -148,7 +152,7 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Aplicamos políticas de <strong className="text-text-premium">Row Level Security (RLS)</strong> a nivel de base de datos para garantizar que cada jugador solo accede a sus propios datos.</span>
+              <span>Las <strong className="text-text-premium">reglas de acceso</strong> de la base de datos restringen quién puede consultar tu información privada.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
@@ -156,7 +160,7 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>El <strong className="text-text-premium">libro mayor (ledger) es inmutable</strong>: los registros financieros solo se insertan, nunca se modifican ni eliminan.</span>
+              <span>El <strong className="text-text-premium">historial de fichas</strong> conserva cada movimiento. Las correcciones se registran por separado.</span>
             </li>
           </ul>
         </div>
@@ -169,7 +173,7 @@ export default function PrivacyPage() {
           4. Servicios de Terceros
         </h2>
         <div className="space-y-3 text-lg leading-relaxed text-[#d9d3bf] md:pl-12">
-          <p>Para operar la plataforma utilizamos los siguientes servicios de terceros:</p>
+          <p>Los servicios que intervienen dependen de las funciones que utilices y de su disponibilidad durante la beta.</p>
           <ul className="list-none space-y-2.5">
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
@@ -177,11 +181,23 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span><strong className="text-text-premium">Google OAuth</strong> — inicio de sesión con cuenta de Google (solo recibimos nombre y correo electrónico).</span>
+              <span><strong className="text-text-premium">Google OAuth</strong> — acceso con tu cuenta de Google, si eliges esta opción.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
               <span><strong className="text-text-premium">Twilio Verify</strong> — envío de códigos de verificación SMS al número de celular colombiano registrado.</span>
+            </li>
+            <li className="flex items-start gap-3">
+              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-border-gold" />
+              <span><strong className="text-text-premium">Cloudflare Turnstile</strong> — comprobación contra registros automatizados.</span>
+            </li>
+            <li className="flex items-start gap-3">
+              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-border-gold" />
+              <span><strong className="text-text-premium">OneSignal</strong> — avisos en tu dispositivo si activas las notificaciones.</span>
+            </li>
+            <li className="flex items-start gap-3">
+              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-border-gold" />
+              <span><strong className="text-text-premium">LiveKit</strong> — chat de voz en las mesas. Puedes jugar sin activar el micrófono.</span>
             </li>
           </ul>
           <p>
@@ -220,7 +236,7 @@ export default function PrivacyPage() {
             </li>
           </ul>
           <p className="mt-2 text-base text-[#bdb7a6]">
-            <strong>Nota:</strong> Los registros del libro mayor financiero (ledger) no pueden eliminarse por su naturaleza inmutable y obligaciones de auditoría.
+            El registro de movimientos de fichas es inmutable y se conserva para auditoría.
           </p>
         </div>
       </section>
@@ -234,7 +250,10 @@ export default function PrivacyPage() {
         <div className="space-y-3 text-lg leading-relaxed text-[#d9d3bf] md:pl-12">
           <p>
             Conservamos tu información personal mientras tu cuenta esté activa o sea necesaria para prestarte los servicios.
-            Si solicitas la eliminación de tu cuenta:
+            Para consultar qué ocurre con tus datos al finalizar la beta, escribe al correo de contacto indicado abajo.
+          </p>
+          <p>
+            Si solicitas la eliminación de tu cuenta, se aplican estas medidas.
           </p>
           <ul className="list-none space-y-2.5">
             <li className="flex items-start gap-3">
@@ -243,11 +262,11 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Tus registros de replays serán anonimizados.</span>
+              <span>Los registros de tus repeticiones serán anonimizados.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Los registros financieros del ledger se conservarán de forma anónima por obligaciones de auditoría.</span>
+              <span>Los movimientos de fichas de prueba se conservarán de forma anónima para auditoría.</span>
             </li>
           </ul>
         </div>

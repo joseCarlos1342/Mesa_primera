@@ -1,6 +1,4 @@
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
   Bell,
   BookOpen,
   Film,
@@ -22,7 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-export type AdminNavCountKey = 'deposits' | 'withdrawals' | 'support' | 'alerts'
+export type AdminNavCountKey = 'support' | 'alerts'
 export type AdminNavCounts = Partial<Record<AdminNavCountKey, number>>
 
 export type AdminNavItem = {
@@ -55,8 +53,6 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     id: 'finanzas',
     label: 'Finanzas',
     items: [
-      { href: '/admin/deposits', label: 'Depósitos', icon: ArrowDownToLine, count: 'deposits' },
-      { href: '/admin/withdrawals', label: 'Retiros', icon: ArrowUpFromLine, count: 'withdrawals' },
       { href: '/admin/ledger', label: 'Ledger', icon: Wallet, children: [{ match: /^\/admin\/ledger\/[^/]+/, label: 'Historial del jugador' }] },
       { href: '/admin/ganancias', label: 'Ganancias', icon: TrendingUp },
       { href: '/admin/recovery', label: 'Recovery', icon: RotateCcw, children: [{ match: /^\/admin\/recovery\/[^/]+\/refunds/, label: 'Reembolsos' }] },
@@ -103,7 +99,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
 /** Pestañas fijas de la barra inferior en móvil; "Más" abre el panel con todo. */
 export const ADMIN_TABS: Array<AdminNavItem & { groupId?: string }> = [
   ADMIN_HOME,
-  { href: '/admin/deposits', label: 'Finanzas', icon: Wallet, groupId: 'finanzas', count: 'deposits' },
+  { href: '/admin/ledger', label: 'Finanzas', icon: Wallet, groupId: 'finanzas' },
   { href: '/admin/tables', label: 'Mesas', icon: LayoutGrid, match: /^\/admin\/(tables|spectate)(\/|$)/ },
   { href: '/admin/support', label: 'Soporte', icon: LifeBuoy, count: 'support' },
 ]

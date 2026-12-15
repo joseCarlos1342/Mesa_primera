@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { io } from 'socket.io-client'
 import { SupportConversationList } from '../SupportConversationList'
-import { closeSupportTicket, type SupportTicket } from '@/app/actions/support'
+import { closeSupportTicket, listAllTickets, type SupportTicket } from '@/app/actions/support'
 
 jest.mock('socket.io-client', () => ({
   io: jest.fn(),
@@ -16,7 +16,7 @@ jest.mock('@/components/SupportChat', () => ({
 }))
 
 jest.mock('@/app/actions/support', () => ({
-  closeSupportTicket: jest.fn(),
+  closeSupportTicket: jest.fn(), listAllTickets: jest.fn(),
 }))
 
 jest.mock('@/utils/avatars', () => ({
@@ -51,7 +51,7 @@ function createSocketMock() {
     disconnect: jest.fn(),
     removeAllListeners: jest.fn(() => handlers.clear()),
     trigger(event: string, payload: unknown) {
-      act(() => handlers.get(event)?.(payload as never))
+      act(() => { handlers.get(event)?.(payload as never) })
     },
   }
 }
@@ -207,8 +207,9 @@ describe('SupportConversationList', () => {
     )
     await waitFor(() => expect(mockIo).toHaveBeenCalled())
 
-    socket.trigger('support:ticket-created', { ticketId: 'ticket-new-001', userId: 'user-new', username: 'nuevo', preview: 'Hola soporte' })
-    expect(screen.getByText(/Hola soporte/)).toBeInTheDocument()
+    jest.mocked(listAllTickets).mockResolvedValueOnce({ data: [ticket({ id: 'ticket-new-001', last_message_preview: 'Hola soporte' })] })
+    socket.trigger('support:ticket-created', { ticketId: 'ticket-new-001' })
+    expect(await screen.findByText(/Hola soporte/)).toBeInTheDocument()
     expect(global.Audio).toHaveBeenCalledTimes(1)
 
     socket.trigger('support:message-created', {
@@ -237,8 +238,9 @@ describe('SupportConversationList', () => {
     render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
     await waitFor(() => expect(mockIo).toHaveBeenCalled())
 
-    expect(() => socket.trigger('support:ticket-created', { ticketId: 'audio-blocked', userId: 'user-audio', username: 'audio', preview: 'Sin sonido' })).not.toThrow()
-    expect(screen.getByText(/Sin sonido/)).toBeInTheDocument()
+    jest.mocked(listAllTickets).mockResolvedValueOnce({ data: [ticket({ id: 'audio-blocked', last_message_preview: 'Sin sonido' })] })
+    socket.trigger('support:ticket-created', { ticketId: 'audio-blocked' })
+    expect(await screen.findByText(/Sin sonido/)).toBeInTheDocument()
   })
 
   it('mantiene el ticket nuevo si Audio.play rechaza por autoplay', async () => {
@@ -247,9 +249,8 @@ describe('SupportConversationList', () => {
     render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
     await waitFor(() => expect(mockIo).toHaveBeenCalled())
 
-    socket.trigger('support:ticket-created', {
-      ticketId: 'audio-rejected', userId: 'user-audio', username: 'audio', preview: 'Continuar sin audio',
-    })
+    jest.mocked(listAllTickets).mockResolvedValueOnce({ data: [ticket({ id: 'audio-rejected', last_message_preview: 'Continuar sin audio' })] })
+    socket.trigger('support:ticket-created', { ticketId: 'audio-rejected' })
 
     expect(await screen.findByText(/Continuar sin audio/)).toBeInTheDocument()
     expect(play).toHaveBeenCalledTimes(1)
@@ -365,13 +366,26 @@ describe('SupportConversationList', () => {
     expect(screen.getByText(/Finalizado real/)).toBeInTheDocument()
   })
 
+  it('ignora la respuesta de otra sesión si se cierra sesión durante la consulta', async () => {
+    const pending = deferred<{ data: ReturnType<typeof ticket>[] }>()
+    jest.mocked(listAllTickets).mockReturnValueOnce(pending.promise)
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    socket.trigger('support:ticket-created', { ticketId: 'tarde', preview: 'No autorizado' })
+    mockAuth('SIGNED_OUT', null)
+    await act(async () => pending.resolve({ data: [ticket({ id: 'tarde', last_message_preview: 'No autorizado' })] }))
+    expect(screen.queryByText(/No autorizado/)).not.toBeInTheDocument()
+  })
+
   it('procesa nuevos tickets autenticados sin duplicarlos', async () => {
     render(<SupportConversationList adminId="admin-1" initialTickets={[ticket({ id: 'legacy-1', last_message_preview: 'Antes' })]} />)
     await waitFor(() => expect(mockIo).toHaveBeenCalled())
 
-    socket.trigger('support:ticket-created', { ticketId: 'legacy-new', userId: 'user-new', username: 'nuevo', preview: 'Primer mensaje' })
+    jest.mocked(listAllTickets).mockResolvedValueOnce({ data: [ticket({ id: 'legacy-new', last_message_preview: 'Primer mensaje' })] })
+    socket.trigger('support:ticket-created', { ticketId: 'legacy-new' })
     socket.trigger('support:ticket-created', { ticketId: 'legacy-new', userId: 'user-new', username: 'nuevo', preview: 'Duplicado' })
-    expect(screen.getByText(/Primer mensaje/)).toBeInTheDocument()
+    expect(await screen.findByText(/Primer mensaje/)).toBeInTheDocument()
+    expect(listAllTickets).toHaveBeenCalledWith(undefined, 'legacy-new')
+    expect(listAllTickets).toHaveBeenCalledTimes(1)
     expect(screen.queryByText(/Duplicado/)).not.toBeInTheDocument()
 
     expect(screen.queryByText(/Mensaje legacy actualizado/)).not.toBeInTheDocument()

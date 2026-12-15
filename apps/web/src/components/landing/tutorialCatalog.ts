@@ -1,3 +1,7 @@
+import { BETA_CREDIT_CENTS } from '@/lib/beta-credits'
+import { BETA_HAND_LIMIT_CENTS } from '@/config/table-presets'
+import { formatChips } from '@/utils/format'
+
 export type TutorialOrientation = 'portrait' | 'landscape' | 'mixed'
 export type SegmentOrientation = Exclude<TutorialOrientation, 'mixed'>
 
@@ -31,12 +35,10 @@ export interface TutorialDefinition {
   readonly platforms?: readonly { readonly throughStep: number; readonly label: string }[]
   /** Orientación de la pantalla grabada: la mesa de juego se usa en horizontal. */
   readonly orientation: TutorialOrientation
-  /** Oculto en la landing mientras la función no esté disponible para los jugadores. */
-  readonly hidden?: boolean
   readonly video: TutorialVideo
 }
 
-function video(key: string, segments: ReadonlyArray<readonly [SegmentOrientation, number]>): TutorialVideo {
+export function video(key: string, segments: ReadonlyArray<readonly [SegmentOrientation, number]>): TutorialVideo {
   return {
     poster: `/tutorials/${key}-poster.jpg`,
     duration: Math.round(segments.reduce((sum, [, d]) => sum + d, 0) * 10) / 10,
@@ -49,20 +51,26 @@ function video(key: string, segments: ReadonlyArray<readonly [SegmentOrientation
   }
 }
 
-// Los videos se regeneran con apps/web/tutorial-videos (Playwright + HyperFrames);
-// stepCount y las duraciones deben coincidir con captions/<key>.json de esa carpeta.
+interface WrittenTutorial {
+  readonly key: string
+  readonly title: string
+  readonly description: string
+  readonly orientation: TutorialOrientation
+  readonly steps: readonly string[]
+}
+
 export const TUTORIAL_CATALOG = [
   {
     key: 'install',
     title: 'Cómo instalar la app',
-    description: 'Agrega Mesa Primera a tu celular, en Android o iPhone.',
-    stepCount: 6,
-    platforms: [
-      { throughStep: 3, label: 'Android · Chrome' },
-      { throughStep: 6, label: 'iPhone · Safari' },
-    ],
+    description: 'Acceso opcional desde la pantalla de inicio.',
     orientation: 'portrait',
-    video: video('install', [['portrait', 16.4]]),
+    steps: [
+      'Abre Mesa Primera en el navegador de tu celular. También puedes jugar sin instalar la app.',
+      'En Android, abre el menú de Chrome y elige instalar la app o añadirla a la pantalla de inicio.',
+      'En iPhone, abre Compartir en Safari y elige «Añadir a pantalla de inicio».',
+      'Confirma y abre 4 Ases desde el nuevo icono.',
+    ],
   },
   {
     key: 'register',
@@ -75,76 +83,79 @@ export const TUTORIAL_CATALOG = [
   {
     key: 'login',
     title: 'Cómo iniciar sesión',
-    description: 'Entra con tu celular y tu clave de 6 dígitos.',
-    stepCount: 5,
+    description: 'Entra con tu celular y tu clave.',
     orientation: 'portrait',
-    video: video('login', [['portrait', 17.6]]),
-  },
-  {
-    key: 'wallet',
-    title: 'Cómo cargar saldo',
-    description: 'Envía por Nequi y sube el comprobante.',
-    stepCount: 5,
-    orientation: 'portrait',
-    video: video('wallet', [['portrait', 14]]),
-  },
-  {
-    key: 'withdraw',
-    title: 'Cómo retirar saldo',
-    description: 'Pide el retiro a una cuenta a tu nombre.',
-    stepCount: 5,
-    orientation: 'portrait',
-    video: video('withdraw', [['portrait', 12.8]]),
-  },
-  {
-    key: 'transfer',
-    title: 'Cómo transferir saldo',
-    description: 'Envía saldo a otro jugador por su celular.',
-    stepCount: 5,
-    orientation: 'portrait',
-    // Las transferencias están desactivadas (supabase/migrations/20261108010000_disable_unsafe_transfers.sql).
-    hidden: true,
-    video: video('transfer', [['portrait', 15.8]]),
+    steps: [
+      'Pulsa «Iniciar sesión» y escribe tu número de celular.',
+      'Escribe tu clave de 6 dígitos y pulsa «Entrar a jugar».',
+      'Si te pedimos verificar el dispositivo, escribe el código que recibas por SMS. No lo compartas.',
+    ],
   },
   {
     key: 'first-game',
     title: 'Cómo jugar tu primera partida',
-    description: 'Una mano real, del lobby al reparto del pozo.',
-    stepCount: 19,
+    description: 'Elige una mesa y conoce el límite de la mano.',
     orientation: 'mixed',
-    video: video('first-game', [['portrait', 12.6], ['landscape', 89.658]]),
+    steps: [
+      'En Inicio, pulsa «Jugar ahora» y elige una mesa. Revisa la entrada mínima y el pique.',
+      'Gira el celular en horizontal. Pulsa «Estoy listo» en la sala de espera.',
+      `En tu turno puedes ir o pasar. El pique, la banda y las subidas cuentan para el límite de ${formatChips(BETA_HAND_LIMIT_CENTS)} fichas por mano.`,
+      'Consulta el límite restante junto a tu saldo. «Resto» usa solo lo que aún puedes apostar.',
+      'Sigue los turnos para descartar y declarar tu juego. Agotar el cupo no te quita los pozos que sigues disputando.',
+    ],
+  },
+  {
+    key: 'wallet',
+    title: 'Cómo recargar fichas',
+    description: 'Prueba tu recarga gratuita fuera de la mesa.',
+    orientation: 'portrait',
+    steps: [
+      'Fuera de la mesa, abre Billetera y pulsa «Recargar fichas demo».',
+      `Puedes recibir ${formatChips(BETA_CREDIT_CENTS)} fichas adicionales una sola vez en toda la beta. Guarda la recarga hasta que la necesites.`,
+      'Confirma para que se acrediten automáticamente. Consulta el recibo en la billetera.',
+    ],
+  },
+  {
+    key: 'transfer',
+    title: 'Cómo transferir fichas',
+    description: 'Prueba un único envío a otro jugador.',
+    orientation: 'portrait',
+    steps: [
+      'Si ambos están fuera de mesa, elige «Enviar fichas» en la billetera y escribe el apodo exacto del jugador.',
+      'Si comparten sala de espera, también puedes elegir al jugador allí antes de la cuenta atrás. El cupo es el mismo.',
+      'Elige entre 1.000 y 50.000 fichas en múltiplos de 1.000. Conserva al menos 50.000 o el mínimo de la sala si es mayor.',
+      'Revisa el destinatario y la cantidad. Al confirmar usas tu único envío de la beta. Si tienes dudas, revisa tus movimientos.',
+    ],
   },
   {
     key: 'game-menu',
     title: 'Funciones del menú de mesa',
-    description: 'Reglas, ayuda del admin, audio y salir.',
-    stepCount: 5,
+    description: 'Consulta las reglas y pide ayuda.',
     orientation: 'landscape',
-    video: video('game-menu', [['landscape', 23.8]]),
+    steps: [
+      'Abre el menú de la mesa para consultar las reglas y los controles de voz.',
+      'Si necesitas ayuda durante la partida, puedes llamar al administrador.',
+      'Pulsa «Contar un problema» para escribir o marcar un recordatorio. La partida continúa. Al salir puedes grabar hasta dos minutos de audio en el lobby.',
+    ],
   },
   {
     key: 'friends',
     title: 'Amigos',
-    description: 'Agrega, escribe, invita y elimina amigos.',
-    stepCount: 7,
+    description: 'Encuentra a tus amigos e invítalos a la mesa.',
     orientation: 'portrait',
-    video: video('friends', [['portrait', 25.1]]),
+    steps: [
+      'Abre «Amigos» y toca «Agregar» para buscar a otro jugador.',
+      'Envía la solicitud y espera a que la acepte. En «Solicitudes» puedes responder las que recibas.',
+      'Selecciona a un amigo para enviarle un mensaje o invitarlo a tu mesa.',
+    ],
   },
-] as const satisfies readonly TutorialDefinition[]
+] as const satisfies readonly (TutorialDefinition | WrittenTutorial)[]
 
 export type TutorialKey = (typeof TUTORIAL_CATALOG)[number]['key']
 
-export const VISIBLE_TUTORIALS: readonly TutorialDefinition[] = TUTORIAL_CATALOG.filter(
-  (tutorial: TutorialDefinition) => !tutorial.hidden,
-)
-
-export function getTutorialDefinition(key: TutorialKey): TutorialDefinition {
+export function getTutorialDefinition(key: TutorialKey): TutorialDefinition | WrittenTutorial {
   const tutorial = TUTORIAL_CATALOG.find((item) => item.key === key)
-
-  if (!tutorial) {
-    throw new Error(`Tutorial desconocido: ${key}`)
-  }
-
+  if (!tutorial) throw new Error(`Tutorial desconocido: ${key}`)
   return tutorial
 }
 

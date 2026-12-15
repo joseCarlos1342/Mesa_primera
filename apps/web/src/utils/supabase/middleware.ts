@@ -53,7 +53,7 @@ export async function updateSession(
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, {
               ...options,
-              maxAge: 604800, // 7 days – match Supabase inactivity_timeout
+              maxAge: options.maxAge === 0 ? 0 : 604800,
             })
           )
         },
@@ -85,21 +85,18 @@ export async function updateSession(
   const isMfaSetupPage = pathname === '/login/admin/mfa/setup'
   const isAdminPasswordPage = pathname === '/login/admin/password'
   const isPinSetupPage = pathname === '/register/player/pin' || pathname === '/recovery/pin'
-  const isBiometricSetupPage = pathname === '/register/player/biometric'
-  const isGoogleCompletionPage = pathname === '/register/player/complete'
-  const isVerifyPage = pathname === '/register/player/verify'
-
   // PREVENT REDIRECT FOR STATIC FILES
   const isStaticFile = pathname.match(/\.(json|xml|txt|png|jpg|jpeg|gif|webp|svg|ico|mjs)$/)
     || /^\/(?:sw\.js|worker-[^/]+\.js|workbox-[^/]+\.js)$/.test(pathname)
-  if (isStaticFile) {
+  if (isStaticFile || isAuthCallback || isAuthConfirmApi) {
     return supabaseResponse
   }
 
   // --- Caso 1: No Autenticado ---
-  if (!user && !isAuthPage && !isPublicPage && !isPublicSeoPage && !isAuthCallback && !isAuthConfirmApi) {
+  if (!user && !isAuthPage && !isPublicPage && !isPublicSeoPage) {
     const url = request.nextUrl.clone()
     url.pathname = '/login/player'
+    url.search = ''
     return NextResponse.redirect(url)
   }
 
@@ -131,25 +128,29 @@ export async function updateSession(
       playerProfile = profile
     }
 
-    // ── Single-session policy: compare device cookie vs DB ──
-    // Exempt admin MFA pages — device cookie isn't set until MFA completes
-    const sessionDeviceCookie = request.cookies.get('session_device_id')?.value
-    if (
-      lastDeviceId &&
-      sessionDeviceCookie &&
-      sessionDeviceCookie !== lastDeviceId &&
-      !isMfaPage &&
-      !isMfaSetupPage
-    ) {
-      // This session is stale — another device logged in
-      await supabase.auth.signOut()
+    // Auth ya creó una sesión tras verificar el SMS. En ese intervalo solo
+    // se abre el formulario. La acción consume el permiso ligado al usuario en Redis.
+    const isPlayer = role !== 'admin'
+    if (isPlayer && isPinSetupPage && request.cookies.get('beta_pin')?.value) {
+      return supabaseResponse
+    }
+    const sessionDevice = request.cookies.get('session_device_id')?.value
+    const sessionDisplaced = lastDeviceId && sessionDevice && sessionDevice !== lastDeviceId
+    const invalidPlayer = isPlayer && (
+      !lastDeviceId || !sessionDevice || !playerProfile?.phone || !playerProfile.username
+      || !playerProfile.full_name || !playerProfile.avatar_url || !playerProfile.has_pin
+    )
+    if (invalidPlayer || (sessionDisplaced && (isPlayer || (!isMfaPage && !isMfaSetupPage)))) {
+      await supabase.auth.signOut({ scope: 'local' })
       const url = request.nextUrl.clone()
       url.pathname = '/login/player'
-      url.searchParams.set('kicked', 'true')
-      const redirectResponse = NextResponse.redirect(url)
-      // Clear the stale cookie
-      redirectResponse.cookies.delete('session_device_id')
-      return redirectResponse
+      url.search = ''
+      if (sessionDisplaced) url.searchParams.set('kicked', 'true')
+      const response = NextResponse.redirect(url)
+      for (const cookie of supabaseResponse.cookies.getAll()) response.cookies.set(cookie)
+      response.cookies.delete('session_device_id')
+      response.cookies.delete('beta_pin')
+      return response
     }
 
     // 1. Protección de rutas administrativas
@@ -212,61 +213,13 @@ export async function updateSession(
       return NextResponse.redirect(url)
     }
 
-    // 3. Perfil incompleto (jugadores): forzar completar registro
-    if (role !== 'admin' && playerProfile) {
-      const isProfileComplete = playerProfile.username && playerProfile.full_name && playerProfile.avatar_url && playerProfile.phone
-
-      if (!isProfileComplete && !isGoogleCompletionPage && !isVerifyPage) {
-        const url = request.nextUrl.clone()
-        url.pathname = '/register/player/complete'
-        return NextResponse.redirect(url)
-      }
-
-      if (isProfileComplete && !playerProfile.has_pin && !isPinSetupPage && !isBiometricSetupPage) {
-        const url = request.nextUrl.clone()
-        url.pathname = '/register/player/pin'
-        return NextResponse.redirect(url)
-      }
-    }
-
-    // Force players without profile data to complete registration (profile query failed entirely)
-    if (role !== 'admin' && !playerProfile && !isGoogleCompletionPage && !isVerifyPage) {
+    // 3. Una sesión completa ya no necesita las páginas de acceso.
+    if (isAuthPage || pathname === '/') {
+      if (!isPlayer && (isMfaPage || isMfaSetupPage || isAdminPasswordPage)) return supabaseResponse
       const url = request.nextUrl.clone()
-      url.pathname = '/register/player/complete'
+      url.pathname = isPlayer ? '/dashboard' : '/admin'
+      url.search = ''
       return NextResponse.redirect(url)
-    }
-
-    // 4. Redirección si está en páginas de Auth (Login/Register) o en la raíz
-    const isRootPage = pathname === '/'
-    
-    if (isAuthPage || isRootPage) {
-      if (role === 'admin') {
-        // Permitir que admins permanezcan en páginas MFA sin redirigir
-        if (isMfaPage || isMfaSetupPage || isAdminPasswordPage) {
-          return supabaseResponse
-        }
-        // Un admin logueado NO debe estar en páginas de auth genéricas o en el lobby del player
-        // Si no está ya en /admin, lo mandamos para allá
-        if (!isAdminPath || isAuthPage) {
-          const url = request.nextUrl.clone()
-          url.pathname = '/admin'
-          return NextResponse.redirect(url)
-        }
-      } else {
-        // Jugador autenticado en la raíz → redirigir al dashboard
-        if (isRootPage) {
-          const url = request.nextUrl.clone()
-          url.pathname = '/dashboard'
-          return NextResponse.redirect(url)
-        }
-        // Un jugador logueado NO debe estar en páginas de auth
-        // EXCEPTO: páginas de configuración de PIN y biometría (requieren sesión activa)
-        if (isAuthPage && !isPinSetupPage && !isBiometricSetupPage && !isGoogleCompletionPage && !isVerifyPage) {
-          const url = request.nextUrl.clone()
-          url.pathname = '/dashboard'
-          return NextResponse.redirect(url)
-        }
-      }
     }
   }
 

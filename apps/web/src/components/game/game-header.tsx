@@ -1,4 +1,4 @@
-import { Menu, ShoppingCart, LogOut, HelpCircle, X, Mic, Headphones, Maximize, Minimize, ArrowRightLeft } from 'lucide-react'
+import { Menu, LogOut, HelpCircle, X, Mic, Headphones, Maximize, Minimize } from 'lucide-react'
 import { useState, useRef, useEffect, type ComponentType, type SVGProps } from 'react'
 import { useFullscreen } from '@/hooks/useFullscreen'
 import { ConfirmDialog } from '@/components/player/ConfirmDialog'
@@ -33,7 +33,7 @@ function MenuItem({ icon: Icon, label, onSelect, tone = 'default' }: MenuItemPro
 const iconButton =
   'pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#8b6b2e]/70 bg-[#120806]/85 text-[#fdf0a6] shadow-[0_6px_14px_rgba(0,0,0,0.6)] transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light md:h-12 md:w-12 landscape:h-10 landscape:w-10 md:landscape:h-12 md:landscape:w-12'
 
-export function GameHeader({ onMenuClick }: { onMenuClick?: () => void }) {
+export function GameHeader({ onMenuClick, playerId }: { onMenuClick?: () => void, playerId?: string }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [showExitConfirm, setShowExitConfirm] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -88,8 +88,6 @@ export function GameHeader({ onMenuClick }: { onMenuClick?: () => void }) {
               <MenuItem icon={Mic} label="Audio de jugadores" onSelect={select(emit('open-player-audio-modal'))} />
               <MenuItem icon={HelpCircle} label="Reglas del juego" onSelect={select(emit('open-rules-modal'))} />
               <MenuItem icon={Headphones} label="Llamar al admin" onSelect={select(emit('open-table-help'))} />
-              <MenuItem icon={ArrowRightLeft} label="Transferir saldo" onSelect={select(emit('open-transfer-modal'))} />
-              <MenuItem icon={ShoppingCart} label="Cargar saldo" onSelect={select(emit('open-recharge-modal'))} />
               {fsSupported && (
                 <MenuItem
                   icon={isFullscreen ? Minimize : Maximize}
@@ -104,18 +102,8 @@ export function GameHeader({ onMenuClick }: { onMenuClick?: () => void }) {
         </div>
 
         <div className="absolute left-3 top-full md:left-6">
-          <BugReport origin="Mesa" />
+          <BugReport key={playerId} playerId={playerId} origin="Mesa" />
         </div>
-
-        <button
-          type="button"
-          onClick={() => window.dispatchEvent(new CustomEvent('open-recharge-modal'))}
-          aria-label="Cargar saldo"
-          title="Cargar saldo"
-          className={iconButton}
-        >
-          <ShoppingCart className="h-6 w-6" aria-hidden="true" />
-        </button>
       </header>
 
       <ConfirmDialog

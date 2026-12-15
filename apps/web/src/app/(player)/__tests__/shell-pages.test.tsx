@@ -1,20 +1,17 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import DashboardPage from '../dashboard/page'
 import LobbyPage, { dynamic, revalidate } from '../lobby/page'
 import WalletPage from '../wallet/page'
-import DepositPage from '../wallet/deposit/page'
 import LeaderboardPage from '../leaderboard/page'
 import { getWalletData } from '@/app/actions/wallet'
 import { getMyStats } from '@/app/actions/stats'
 import { getLobbyTables } from '@/app/actions/admin-tables'
 import { getLeaderboard } from '@/app/actions/social-actions'
 
-const routerPush = jest.fn()
-const searchParamsGet = jest.fn()
+import { prepareBetaPlayer } from '@/lib/security/beta-campaign'
 
-jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: routerPush }),
-  useSearchParams: () => ({ get: searchParamsGet }),
+jest.mock('@/lib/security/beta-campaign', () => ({
+  prepareBetaPlayer: jest.fn().mockResolvedValue({ userId: 'player' }),
 }))
 
 jest.mock('@/app/actions/wallet', () => ({
@@ -34,9 +31,9 @@ jest.mock('@/app/actions/social-actions', () => ({
 }))
 
 jest.mock('@/components/dashboard/PlayerDashboard', () => ({
-  PlayerDashboard: ({ initialData, stats }: { initialData: unknown; stats: unknown }) => (
+  PlayerDashboard: ({ initialData, stats, initialAccessError }: { initialData: unknown; stats: unknown; initialAccessError?: string }) => (
     <div data-testid="player-dashboard">
-      Dashboard: {initialData ? 'con datos' : 'sin datos'} Stats: {stats ? 'con stats' : 'sin stats'}
+      {initialAccessError} Dashboard: {initialData ? 'con datos' : 'sin datos'} Stats: {stats ? 'con stats' : 'sin stats'}
     </div>
   ),
 }))
@@ -50,12 +47,6 @@ jest.mock('@/components/game/Lobby', () => ({
 jest.mock('@/components/wallet/WalletContent', () => ({
   WalletContent: ({ wallet, transactions }: { wallet: { balance_cents: number }; transactions: unknown[] }) => (
     <div data-testid="wallet-content">Saldo: {wallet.balance_cents} Movimientos: {transactions.length}</div>
-  ),
-}))
-
-jest.mock('@/components/game/DepositForm', () => ({
-  DepositForm: ({ initialAmount, onSuccess }: { initialAmount: string; onSuccess: () => void }) => (
-    <button type="button" onClick={onSuccess}>Depositar {initialAmount || 'sin monto'}</button>
   ),
 }))
 
@@ -73,7 +64,6 @@ const mockGetLeaderboard = getLeaderboard as jest.MockedFunction<typeof getLeade
 describe('player shell pages', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    searchParamsGet.mockReturnValue(null)
     mockGetMyStats.mockResolvedValue(null)
   })
 
@@ -97,6 +87,12 @@ describe('player shell pages', () => {
     expect(screen.getByTestId('player-dashboard')).toHaveTextContent('sin datos')
   })
 
+  it('el inicio indica al usuario cuándo la campaña está cerrada', async () => {
+    mockGetWalletData.mockResolvedValue({ error: 'Beta 1 en pausa', betaAccessDenied: true })
+    render(await DashboardPage())
+    expect(screen.getByTestId('player-dashboard')).toHaveTextContent('Beta 1 en pausa')
+  })
+
   it('dashboard tolera que getMyStats falle', async () => {
     mockGetWalletData.mockResolvedValue({ wallet: { balance_cents: 1 }, transactions: [] } as never)
     mockGetMyStats.mockRejectedValue(new Error('boom'))
@@ -104,6 +100,15 @@ describe('player shell pages', () => {
     render(await DashboardPage())
 
     expect(screen.getByTestId('player-dashboard')).toHaveTextContent('sin stats')
+  })
+
+  it('sin confirmación de campaña el lobby ofrece reintentar sin cargar mesas ni sockets', async () => {
+    jest.mocked(prepareBetaPlayer).mockResolvedValueOnce({ error: 'La Beta 1 está en pausa.' })
+    render(await LobbyPage())
+    expect(screen.getByText('La Beta 1 está en pausa.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Volver a intentar' })).toHaveAttribute('href', '/lobby')
+    expect(mockGetLobbyTables).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('lobby')).not.toBeInTheDocument()
   })
 
   it('lobby es dinámico y entrega mesas comunes/custom al componente realtime', async () => {
@@ -165,16 +170,5 @@ describe('player shell pages', () => {
 
     expect(mockGetLeaderboard).toHaveBeenCalledWith('all-time', 'maestro_primera')
     expect(screen.getByTestId('leaderboard-table')).toHaveTextContent('maestro_primera: 0')
-  })
-
-  it('deposit precarga el monto de querystring y vuelve a wallet al completar', async () => {
-    searchParamsGet.mockReturnValue('5000')
-
-    render(<DepositPage />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Depositar 5000' }))
-
-    expect(searchParamsGet).toHaveBeenCalledWith('amount')
-    expect(routerPush).toHaveBeenCalledWith('/wallet')
   })
 })

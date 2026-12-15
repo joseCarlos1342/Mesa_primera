@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 import withPWAInit from "@ducanh2912/next-pwa";
+import { assertBetaPublication } from "./src/lib/security/beta-publication";
+
+assertBetaPublication();
 
 const publicDevHost = process.env.PUBLIC_DEV_HOST?.trim();
 
@@ -12,12 +15,22 @@ const allowedDevOrigins = [
 
 const withPWA = withPWAInit({
   dest: "public",
-  customWorkerSrc: "worker",
+  // next-pwa solo añade el SDK al encontrar el index de este directorio.
+  customWorkerSrc: process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID ? "worker" : "worker/disabled",
   disable: process.env.NODE_ENV === "development",
   register: true,
-  // El manifest debe llegar siempre de red: Chrome compara sus URLs de icono para
-  // detectar un icono nuevo en PWAs instaladas (ver scripts/icon-version.mjs).
-  publicExcludes: ["!noprecache/**/*", "!manifest.json"],
+  // Evita precargar los PNG por duplicado y servir un manifiesto anterior
+  // con la regla general NetworkFirst de los JSON.
+  publicExcludes: ["!noprecache/**/*", "!manifest.json", "!icons/pwa/**/*"],
+  extendDefaultRuntimeCaching: true,
+  workboxOptions: {
+    runtimeCaching: [
+      {
+        urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname === "/manifest.json",
+        handler: "NetworkOnly",
+      },
+    ],
+  },
 });
 
 // ---------------------------------------------------------------------------
@@ -36,10 +49,9 @@ const securityHeaders = [
     key: "Permissions-Policy",
     value: "camera=(), microphone=(self), geolocation=(), payment=()",
   },
-  {
-    key: "Access-Control-Allow-Origin",
-    value: "https://primerariveradalos4ases.com",
-  },
+  ...(process.env.MESA_BETA_TARGET === "beta1-demo" && process.env.MESA_BETA_WEB_ORIGIN
+    ? [{ key: "Access-Control-Allow-Origin", value: process.env.MESA_BETA_WEB_ORIGIN }]
+    : []),
   { key: "X-DNS-Prefetch-Control", value: "on" },
   { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
@@ -57,8 +69,10 @@ const socialImageHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Fijar también el caso desactivado para detectar cambios al arrancar.
+  env: { NEXT_PUBLIC_ONESIGNAL_APP_ID: process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID ?? "" },
   poweredByHeader: false,
-  productionBrowserSourceMaps: true,
+  productionBrowserSourceMaps: false,
   turbopack: {},
   allowedDevOrigins,
   experimental: {

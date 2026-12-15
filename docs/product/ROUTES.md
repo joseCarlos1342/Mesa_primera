@@ -13,6 +13,8 @@ Mapa de rutas reales segun `apps/web/src/app`.
 | `/security-policy` | Politica de seguridad publica | Activa |
 | `/primera-riverada-los-4-ases` | Landing SEO/campana | Activa |
 
+**Solo en la rama local `beta1-demo`.** La portada explica las fichas y las operaciones únicas en `/#promo`. Los accesos de jugador enlazan ese resumen. La finalización del perfil de Google permite desplegarlo sin salir del formulario. En Inicio, el enlace apunta a `/rules#tiempo-y-dinero`. El apartado `/#tutoriales` contiene el vídeo de registro y siete guías escritas. Los recursos anteriores con instrucciones de pagos se conservan en `apps/web/archivo-multimedia/`, fuera de `public/`.
+
 ## Auth jugador
 
 | Ruta | Descripcion | Estado |
@@ -23,8 +25,6 @@ Mapa de rutas reales segun `apps/web/src/app`.
 | `/register/player` | Registro de jugador | Activa |
 | `/register/player/verify` | Verificacion de registro | Activa |
 | `/register/player/pin` | Creacion de PIN | Activa |
-| `/register/player/biometric` | Alta de passkey/biometria | Activa |
-| `/register/player/complete` | Cierre del onboarding | Activa |
 | `/recovery` | Recuperacion de cuenta jugador | Activa |
 | `/recovery/verify` | Verificacion OTP de recuperacion | Activa |
 | `/recovery/pin` | Reasignacion de PIN | Activa |
@@ -42,15 +42,18 @@ Mapa de rutas reales segun `apps/web/src/app`.
 
 ## App jugador
 
+**Solo en la rama local `beta1-demo` (2026-12-14).** El alta por teléfono y el reenvío de códigos de registro requieren una campaña activa y el registro abierto o una invitación válida. El acceso de jugadores usa teléfono y PIN. No hay alta con Google ni passkeys. `/api/auth/callback` devuelve 410. Las pantallas de verificación no llevan el teléfono en la URL. El navegador conserva una referencia temporal de diez minutos en una cookie HttpOnly y la web valida el flujo en Redis. La ayuda sin sesión abre un borrador de correo sin incluir datos del formulario. El inicio y la billetera consultan la bienvenida antes de mostrar el saldo. El lobby comprueba el acceso antes de cargar mesas. Con la campaña en pausa se puede iniciar sesión, usar soporte y recuperar una plaza vigente desde la mesa. El motor comprueba por separado los asientos nuevos y el inicio de cada mano. La billetera muestra fichas de prueba. La recarga gratuita requiere campaña activa, salir de la mesa y resolver cualquier mano pendiente. Los recibos siguen disponibles al cerrar la campaña. Cada jugador puede enviar fichas una vez desde la billetera o la sala de espera. El cupo es común y se mantienen bloqueadas las transferencias de dinero. Ver [seguimiento §31–33](BETA1_SEGUIMIENTO.md).
+
 | Ruta | Descripcion | Estado |
 |---|---|---|
 | `/dashboard` | Home operativa del jugador | Activa |
 | `/lobby` | Lobby y listado de mesas | Activa |
-| `/play/[id]` | Mesa de juego en vivo | Activa |
-| `/wallet` | Wallet del jugador | Activa |
-| `/wallet/deposit` | Solicitud de deposito | Activa |
-| `/wallet/withdraw` | Solicitud de retiro | Activa |
-| `/wallet/history` | Historial de wallet | Activa |
+| `/play/[id]` | Mesa de juego en vivo y envío entre jugadores de la sala de espera | Activa |
+| `/wallet` | Saldo de fichas y envío por apodo exacto con ambos jugadores fuera de mesa | Activa |
+| `/wallet/recharge` | Confirmar la única recarga gratuita o consultar su recibo | Activa en demo |
+| `/wallet/deposit` | Redirige a `/wallet/recharge` sin iniciar una operación | Solo redirección en demo |
+| `/wallet/withdraw` | Vuelve a `/wallet` | Solo redirección en demo |
+| `/wallet/history` | Recibos propios de bienvenida, recarga, envíos y fichas recibidas | Activa |
 | `/profile` | Perfil y seguridad del jugador | Activa |
 | `/stats` | Estadisticas del jugador | Activa |
 | `/friends` | Sistema social de amistades | Activa |
@@ -68,8 +71,8 @@ Mapa de rutas reales segun `apps/web/src/app`.
 | `/admin/ledger` | Ledger global | Activa |
 | `/admin/ledger/[userId]` | Ledger por usuario | Activa |
 | `/admin/tables` | Control de mesas y lobby | Activa |
-| `/admin/deposits` | Revision de depositos | Activa |
-| `/admin/withdrawals` | Revision de retiros | Activa |
+| `/admin/deposits` | Revisión de depósitos | Inhabilitada en demo (404) |
+| `/admin/withdrawals` | Revisión de retiros | Inhabilitada en demo (404) |
 | `/admin/ganancias` | Rake y metricas financieras | Activa |
 | `/admin/consultas` | Busqueda global | Activa |
 | `/admin/disputes` | Investigaciones internas (URL legacy) | Activa |

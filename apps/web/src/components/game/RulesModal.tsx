@@ -1,7 +1,7 @@
 "use client"
 
 import Link from 'next/link'
-import { OFFICIAL_RULEBOOK_VERSION } from '@/lib/official-rulebook'
+import { HAND_LIMIT_EXAMPLE, OFFICIAL_RULEBOOK_VERSION } from '@/lib/official-rulebook'
 import { PlayerSheet } from '@/components/player/PlayerSheet'
 import { PlayingCard } from '@/components/landing/PlayingCard'
 import { CARD_POINTS, RANKS, TEACHING_HANDS, cardId, rankLabel } from '@/components/landing/primeraHands'
@@ -57,6 +57,21 @@ export function RulesModal({ isOpen, onClose }: RulesModalProps) {
           <strong className="font-semibold text-text-premium">Primera</strong> se juega con baraja española. El objetivo es formar la mejor combinación de 4 cartas y ganar los pozos correspondientes.
         </p>
 
+        <section aria-labelledby="reglas-beta">
+          <h3 id="reglas-beta" className={sectionTitle}>Límite de Beta 1</h3>
+          <p className="mt-2">
+            Juegas con fichas de prueba sin valor monetario. Puedes apostar hasta 100.000 fichas por jugador y mano. El pique, la banda, las subidas y las demás rondas
+            cuentan para ese límite. Un reinicio del pique, los premios, las devoluciones y la reconexión no lo renuevan.
+          </p>
+          <p className="mt-2">
+            {HAND_LIMIT_EXAMPLE}
+          </p>
+          <p className="mt-2">
+            Al agotar el cupo puedes descartar, declarar juego y disputar los pozos que cubriste.
+            Recuperas el cupo completo al empezar la siguiente mano.
+          </p>
+        </section>
+
         <section aria-labelledby="reglas-fases">
           <h3 id="reglas-fases" className={sectionTitle}>Las fases del juego</h3>
           <ol className="mt-2 divide-y divide-[#8b6b2e]/30">
@@ -110,7 +125,7 @@ export function RulesModal({ isOpen, onClose }: RulesModalProps) {
           <h3 id="reglas-desconexion" className={sectionTitle}>Reglas de desconexión</h3>
           <p className="mt-3">
             Si pierdes la conexión en medio de la partida, conservas tu asiento y estado durante exactamente{' '}
-            <strong className="font-semibold text-text-premium">60 segundos</strong>. Si regresas dentro de ese plazo, recuperas tu mano y turno; después, el servidor libera el asiento y aplica la resolución de la fase.
+            <strong className="font-semibold text-text-premium">60 segundos</strong>. Si regresas dentro de ese plazo, recuperas tu mano y turno. Después, el servidor libera el asiento y aplica la resolución de la fase.
           </p>
         </section>
 

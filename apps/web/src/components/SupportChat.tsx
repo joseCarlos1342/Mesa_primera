@@ -22,6 +22,8 @@ import { getPlayerIssueMessages, listPlayerIssueTickets, type AdminIssueTicket, 
 import { closeIssueTicket } from '@/app/actions/admin-issues';
 import { IssueAttachmentComposer } from '@/components/IssueAttachmentComposer';
 import { IssueAttachmentList } from '@/components/IssueAttachmentList';
+import { BetaVoicePlayer } from '@/components/beta-voice-player'
+import { reportUnconfirmed } from '@/lib/beta-report';
 import { useSupportSocket } from './use-support-socket';
 
 interface SupportChatProps {
@@ -58,11 +60,12 @@ interface TicketListItem {
   lastMessage?: string;
 }
 
+const suggestionPrefix = '[Sugerencia de Beta 1] ';
+
 const issueCategoryOptions: ReadonlyArray<{ value: SupportIssueCategory; label: string; description: string }> = [
-  { value: 'deposit_missing', label: 'Depósito no acreditado', description: 'Fondos enviados que aún no aparecen.' },
-  { value: 'transfer_missing', label: 'Transferencia no recibida', description: 'Una transferencia pendiente de confirmar.' },
-  { value: 'withdrawal_missing', label: 'Retiro no recibido', description: 'Fondos retirados que no llegaron a destino.' },
+  { value: 'deposit_missing', label: 'Recarga de fichas', description: 'Un problema con tu recarga gratuita de la beta.' },
   { value: 'table_error', label: 'Error en mesa o partida', description: 'Una incidencia durante el juego.' },
+  { value: 'beta_bug', label: 'Sugerencia', description: 'Propón una mejora para la plataforma.' },
   { value: 'other', label: 'Otro problema', description: 'Cuéntanos qué ocurrió.' },
 ];
 
@@ -248,33 +251,40 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     setView('chat');
   };
 
-  const isFinancialIssue = ['deposit_missing', 'transfer_missing', 'withdrawal_missing'].includes(issueCategory);
+  const isFinancialIssue = issueCategory === 'deposit_missing';
+  const isSuggestion = issueCategory === 'beta_bug';
+  const issueLimit = isSuggestion ? 2000 - suggestionPrefix.length : 5000;
+  const issueTooLong = issueMessage.length > issueLimit;
+  const canSubmitIssue = !isReportingIssue && !issueTooLong && issueMessage.trim().length > 0;
 
   const submitIssue = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (isReportingIssue || !issueMessage.trim()) return;
+    if (!canSubmitIssue) return;
+    const message = (isSuggestion ? suggestionPrefix : '') + issueMessage.trim();
     setIsReportingIssue(true);
     setIssueError(null);
     try {
-      const result = await createSupportIssue({
+      const result = await createSupportIssue(isSuggestion ? { category: 'beta_bug', message } : {
         category: issueCategory,
-        message: issueMessage.trim(),
+        message,
         transactionReference: isFinancialIssue ? issueReference.trim() || undefined : undefined,
         tableReference: issueCategory === 'table_error' ? issueTableReference.trim() || undefined : undefined,
         occurredAt: new Date().toISOString(),
       });
-      if (result.error || !result.data) {
+      if (result.error || !result.data?.ticket_id || !result.data.message_id) {
         setIssueError(result.error || 'No fue posible registrar el reclamo. Inténtalo de nuevo.');
         return;
       }
 
       const ticketId = result.data.ticket_id;
-      setSelectedIssue({ id: ticketId, user_id: userId, category: issueCategory, description: issueMessage.trim(), transaction_reference: isFinancialIssue ? issueReference.trim() || null : null, table_reference: issueCategory === 'table_error' ? issueTableReference.trim() || null : null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
-      setIssueMessages([{ id: result.data.message_id, ticket_id: ticketId, message: issueMessage.trim(), from_admin: false, created_at: new Date().toISOString() }]);
+      setSelectedIssue({ id: ticketId, user_id: userId, category: issueCategory, description: message, transaction_reference: isFinancialIssue ? issueReference.trim() || null : null, table_reference: issueCategory === 'table_error' ? issueTableReference.trim() || null : null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      setIssueMessages([{ id: result.data.message_id, ticket_id: ticketId, message, from_admin: false, created_at: new Date().toISOString() }]);
       setIssueMessage('');
       setIssueReference('');
       setIssueTableReference('');
       setView('issues');
+    } catch {
+      setIssueError(reportUnconfirmed);
     } finally {
       setIsReportingIssue(false);
     }
@@ -288,11 +298,11 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       const result = await closeSupportTicket(activeTicketId);
       if (result.error) { console.error('Error closing ticket:', result.error); return; }
       if (thread === conversation.current) setTicketStatus('finalized');
-      emitSocketEvent('support:ticket-finalized', { ticketId: activeTicketId, closedByRole: isAdmin ? 'admin' : 'player' });
+      emitSocketEvent('support:ticket-finalized', { ticketId: activeTicketId });
     } finally {
       setIsClosingTicket(false);
     }
-  }, [activeTicketId, isFinalized, emitSocketEvent, isAdmin]);
+  }, [activeTicketId, isFinalized, emitSocketEvent]);
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -328,14 +338,13 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
           // La unión inicial pudo rechazarse mientras el ticket era un borrador.
           emitSocketEvent('support:join', ticketId);
         }
-        emitSocketEvent('support:ticket-created', { ticketId, userId, username: 'Usuario', preview: trimmed.slice(0, 100) });
+        emitSocketEvent('support:ticket-created', { ticketId });
       } else {
         // Subsequent messages: use RPC
         const result = await appendSupportMessage(ticketId, trimmed);
         if (!result.data?.message_id) return;
         confirmedId = result.data.message_id;
-        const from = result.data?.from || (isAdmin ? 'admin' : 'player');
-        emitSocketEvent('support:message-created', { ticketId, messageId: result.data?.message_id, message: trimmed, from, userId, timestamp: new Date().toISOString() });
+        emitSocketEvent('support:message-created', { ticketId, messageId: confirmedId });
         // Auto-transition: if admin replies to pending, it becomes attended
         if (isAdmin && ticketStatus === 'pending') {
           if (thread === conversation.current) setTicketStatus(current => advanceStatus(current, 'attended'));
@@ -373,27 +382,26 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       const formData = new FormData();
       formData.append('file', file);
       const result = await uploadSupportAttachment(activeTicketId, formData);
-      if (result.error) {
-        console.error('Upload error:', result.error);
+      if (result.error || !result.data?.id) {
         if (thread === conversation.current) {
           setMessages(prev => [...prev, {
             id: uuidv4(),
             sender: 'Sistema',
-            text: `Error: ${result.error}`,
+            text: result.error ? `Error: ${result.error}` : 'No pudimos confirmar la subida del archivo.',
             time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             ticketId: activeTicketId,
           }]);
         }
         return;
       }
-      const uploaded = result.data!;
+      const uploaded = result.data;
       if (thread === conversation.current) {
         setAttachments(prev => prev.some(a => a.id === uploaded.id)
           ? prev
           : [...prev, { ...uploaded, file_name: uploaded.file_name || file.name }]);
         setAttachmentError(null);
       }
-      emitSocketEvent('support:attachment-added', { ticketId: activeTicketId, fileName: file.name, mimeType: file.type });
+      emitSocketEvent('support:attachment-added', { ticketId: activeTicketId, attachmentId: uploaded.id });
     } finally {
       setIsUploading(false);
     }
@@ -667,7 +675,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
               <AlertTriangle className="h-6 w-6 shrink-0 text-brand-gold-light" aria-hidden="true" />
               <span className="min-w-0 flex-1">
                 <span className="block text-lg font-semibold text-text-premium">Reportar un problema</span>
-                <span className="block text-base text-[#bdb7a6]">Cargas, transferencias, retiros o errores de mesa</span>
+                <span className="block text-base text-[#bdb7a6]">Fichas, partidas o sugerencias de mejora</span>
               </span>
               <ChevronRight className="h-5 w-5 shrink-0 text-[#c5a059]" aria-hidden="true" />
             </button>
@@ -736,7 +744,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       ) : view === 'issue' ? (
         <form onSubmit={submitIssue} className="space-y-6 pt-2">
           <fieldset>
-            <legend className="mb-3 text-base font-semibold text-text-premium">Tipo de problema</legend>
+            <legend className="mb-3 text-base font-semibold text-text-premium">Motivo del reporte</legend>
             <div className="space-y-2">
               {issueCategoryOptions.map((option) => {
                 const isSelected = issueCategory === option.value;
@@ -744,7 +752,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
                   <button
                     key={option.value}
                     type="button"
-                    onClick={() => setIssueCategory(option.value)}
+                    onClick={() => { setIssueError(null); setIssueCategory(option.value); }}
                     aria-pressed={isSelected}
                     className={`flex min-h-16 w-full items-center gap-3 rounded-lg border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${
                       isSelected ? 'border-brand-gold bg-[#0a2c20]' : 'border-[#8b6b2e]/50 hover:border-[#c5a059]'
@@ -766,7 +774,9 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
                 Referencia del movimiento
               </label>
               <input id="issue-reference" value={issueReference} onChange={(event) => setIssueReference(event.target.value)} required className={supportField} />
-              <p className="text-base text-[#bdb7a6]">La encuentras en el detalle del movimiento, en tu Billetera.</p>
+              <p className="text-base text-[#bdb7a6]">
+                La encuentras en el detalle del movimiento, en tu Billetera. Si no tienes referencia, elige «Otro problema».
+              </p>
             </div>
           ) : null}
           {issueCategory === 'table_error' ? (
@@ -779,25 +789,25 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
           ) : null}
           <div className="space-y-2">
             <label htmlFor="issue-message" className="block text-base font-semibold text-text-premium">
-              ¿Qué pasó?
+              {isSuggestion ? '¿Qué te gustaría mejorar?' : '¿Qué pasó?'}
             </label>
             <textarea
               id="issue-message"
               value={issueMessage}
               onChange={(event) => setIssueMessage(event.target.value)}
               required
-              maxLength={5000}
+              maxLength={issueLimit}
               rows={5}
               className={`${supportField} h-auto resize-none py-3 leading-relaxed`}
             />
           </div>
-          {issueError ? (
-            <p role="alert" className="text-base font-semibold text-[#f08a7e]">
-              {issueError}
+          {issueTooLong || issueError ? (
+            <p role="alert" className="text-base font-semibold text-brand-gold-light">
+              {issueTooLong ? `Acorta el mensaje a ${issueLimit} caracteres.` : issueError}
             </p>
           ) : null}
-          <button type="submit" disabled={isReportingIssue || !issueMessage.trim()} className={supportPrimary}>
-            {isReportingIssue ? 'Enviando…' : 'Enviar reporte'}
+          <button type="submit" disabled={!canSubmitIssue} className={supportPrimary}>
+            {isReportingIssue ? 'Enviando…' : isSuggestion ? 'Enviar sugerencia' : 'Enviar reporte'}
           </button>
         </form>
       ) : view === 'issues' ? (
@@ -805,10 +815,16 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
           {selectedIssue ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-lg font-semibold text-text-premium">{issueCategoryLabel(selectedIssue.category)}</p>
+                <p className="text-lg font-semibold text-text-premium">{issueCategoryLabel(selectedIssue)}</p>
                 <IssueStatusTag status={selectedIssue.status} />
               </div>
               <p className="rounded-lg border border-[#8b6b2e]/40 bg-[#0a0a0a] p-4 text-lg leading-relaxed text-[#d9d3bf] [overflow-wrap:anywhere]">{selectedIssue.description}</p>
+              {selectedIssue.category === 'beta_bug' && (
+                <p className="select-text break-all text-base text-brand-gold-light">Referencia · {selectedIssue.id}</p>
+              )}
+              {selectedIssue.category === 'beta_bug' && selectedIssue.description.startsWith('[Voz beta · ') && (
+                <BetaVoicePlayer key={selectedIssue.id} ticketId={selectedIssue.id} />
+              )}
               <IssueAttachmentList key={`${selectedIssue.id}-${attachmentVersion}`} ticketId={selectedIssue.id} />
               <ul className="space-y-3">
                 {issueMessages.map((message) => (
@@ -862,7 +878,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
                     onClick={() => setSelectedIssue(issue)}
                     className="-mx-2 flex min-h-[4.5rem] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-[#1b0d08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
                   >
-                    <span className="min-w-0 flex-1 text-lg font-semibold text-text-premium">{issueCategoryLabel(issue.category)}</span>
+                    <span className="min-w-0 flex-1 text-lg font-semibold text-text-premium">{issueCategoryLabel(issue)}</span>
                     <IssueStatusTag status={issue.status} />
                     <ChevronRight className="h-5 w-5 shrink-0 text-[#c5a059]" aria-hidden="true" />
                   </button>
@@ -946,6 +962,7 @@ function IssueStatusTag({ status }: { status: string }) {
   return <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-sm font-semibold ${look.className}`}>{look.label}</span>;
 }
 
-function issueCategoryLabel(category: string) {
+function issueCategoryLabel({ category, description }: AdminIssueTicket) {
+  if (category === 'beta_bug') return description.startsWith(suggestionPrefix) ? 'Sugerencia' : 'Reporte de Beta 1';
   return issueCategoryOptions.find((option) => option.value === category)?.label ?? category.replaceAll('_', ' ');
 }

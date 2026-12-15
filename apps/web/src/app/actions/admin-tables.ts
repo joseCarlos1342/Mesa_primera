@@ -3,7 +3,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
-import { TABLE_AMOUNT_STEP_CENTS } from "@/config/table-presets";
+import { BETA_HAND_LIMIT_CENTS, BETA_PIQUE_LIMIT_ERROR, TABLE_AMOUNT_STEP_CENTS } from "@/config/table-presets";
 
 // ── Valid chip denominations (in centavos) ──
 const VALID_CHIP_DENOMS = [100000, 200000, 500000, 1000000, 2000000, 5000000] as const;
@@ -119,11 +119,14 @@ function validateCustomTableFinancials(minEntryCents: number, minPiqueCents: num
   if (minEntryCents <= 0) {
     throw new Error("El saldo mínimo de ingreso debe ser mayor a 0.");
   }
+  if (minPiqueCents > BETA_HAND_LIMIT_CENTS) {
+    throw new Error(BETA_PIQUE_LIMIT_ERROR);
+  }
   if (minPiqueCents <= 0) {
     throw new Error("El pique mínimo debe ser mayor a 0.");
   }
   if (amounts.some((amount) => amount % TABLE_AMOUNT_STEP_CENTS !== 0)) {
-    throw new Error("Los montos deben ser múltiplos de $1.000 COP.");
+    throw new Error("Los montos deben ser múltiplos de 1.000 fichas.");
   }
   if (minEntryCents < minPiqueCents) {
     throw new Error("El saldo mínimo debe ser mayor o igual al pique mínimo.");

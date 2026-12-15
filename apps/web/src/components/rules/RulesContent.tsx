@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { BetaLimits } from '@/components/beta-limits'
 import { Clock3, Coins, RotateCcw } from 'lucide-react'
 import { PageNav } from '@/components/landing/PageNav'
 import { PlayingCard } from '@/components/landing/PlayingCard'
@@ -7,7 +8,7 @@ import { ClosingTable, LandingFooter } from '@/components/landing/sections/Closi
 import { LOCAL_LOCATION } from '@/components/landing/landingLocation'
 import { TEACHING_HANDS, cardId, handPoints, type Card } from '@/components/landing/primeraHands'
 import styles from '@/components/landing/landing.module.css'
-import { OFFICIAL_RULEBOOK_EFFECTIVE_DATE, OFFICIAL_RULEBOOK_VERSION } from '@/lib/official-rulebook'
+import { OFFICIAL_RULEBOOK_VERSION } from '@/lib/official-rulebook'
 import { HandTimeline } from './HandTimeline'
 import { RulebookAccordion } from './RulebookAccordion'
 import { KEY_FACTS, TIE_BREAK_EXAMPLE, chapterNumber } from './rulesGuide'
@@ -29,18 +30,21 @@ function Hero() {
       <div className="mx-auto grid max-w-[90rem] items-center gap-12 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <div>
           <p className={eyebrow}>
-            Reglamento oficial · versión {OFFICIAL_RULEBOOK_VERSION} · vigente desde {OFFICIAL_RULEBOOK_EFFECTIVE_DATE}
+            Reglamento oficial · versión {OFFICIAL_RULEBOOK_VERSION}
           </p>
           <h1 className="mt-4 font-display font-bold leading-[0.95] tracking-[-0.02em] text-text-premium [font-size:clamp(2.6rem,7vw,5.5rem)]">
             Reglas de la Primera
             <span className="mt-1 block italic text-brand-gold-light">fáciles de entender</span>
           </h1>
           <p className="mt-6 max-w-[40ch] text-lg leading-relaxed text-[#d9d3bf] md:text-xl">
-            Primero aprende a jugar con cartas y ejemplos. Abajo está el reglamento completo, capítulo por capítulo.
+            Practica en la Beta 1 con fichas de prueba sin valor monetario. Aprende a jugar una mano con ejemplos y consulta el reglamento completo.
           </p>
           <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2">
             <a href="#como-se-juega" className={officialLink}>
               Ver cómo se juega una mano
+            </a>
+            <a href="#tiempo-y-dinero" className={officialLink}>
+              Ver los límites de la beta
             </a>
             <a href="#reglamento" className={officialLink}>
               Ir al reglamento completo
@@ -150,7 +154,7 @@ function HowToPlay() {
         <h2 id="como-se-juega-title" className={`mt-3 ${sectionTitle}`}>
           Una mano, <span className="italic text-brand-gold-light">paso a paso</span>
         </h2>
-        <p className={`${lead} mb-14`}>Así avanza cada mano en la mesa. El servidor controla las cartas, los turnos y los pagos.</p>
+        <p className={`${lead} mb-14`}>Así avanza cada mano en la mesa. El servidor controla las cartas, los turnos y el reparto de fichas.</p>
         <HandTimeline />
       </div>
     </section>
@@ -217,20 +221,20 @@ function TieBreak() {
   )
 }
 
-const MONEY_CARDS = [
+const TABLE_NOTES = [
   {
     icon: Clock3,
     title: 'Tiempos',
-    lines: ['120 segundos para cada turno.', '30 segundos para decidir si llevas juego.', '60 segundos para volver si se cae tu conexión.'],
+    lines: ['120 segundos por turno normal.', '30 segundos para la validación simultánea de juego.', '60 segundos para volver si se cae tu conexión.'],
     ref: 'tiempos',
   },
   {
     icon: Coins,
     title: 'Rake del 5%',
     lines: [
-      'El club cobra el 5% de cada pozo que se entrega.',
-      'Pozo de $100.000: $5.000 de rake y $95.000 para quien gana.',
-      'Si hay empate, primero se descuenta el 5% y luego se divide.',
+      'La comisión se calcula solo sobre lo ganado. Recuperas tu aporte sin comisión.',
+      'Si ganas un pozo de 100.000 fichas y aportaste 50.000, la comisión es de 2.500. Recibes 97.500 fichas.',
+      'En caso de empate, la comisión se descuenta una sola vez antes de repartir.',
     ],
     ref: 'rake',
   },
@@ -238,24 +242,27 @@ const MONEY_CARDS = [
     icon: RotateCcw,
     title: 'Devoluciones',
     lines: [
-      'La apuesta que nadie iguala se te devuelve, sin comisión.',
-      'Reiniciar el pique no cobra una entrada nueva.',
+      'Recuperas sin comisión la parte de tu apuesta que nadie iguala.',
+      'Reiniciar el pique no cuesta otra entrada ni renueva el cupo.',
       'Si una mano se cancela por una falla, se devuelve lo que corresponda.',
     ],
     ref: 'economia',
   },
 ] as const
 
-function TimeAndMoney() {
+function TimeAndChips() {
   return (
     <section id="tiempo-y-dinero" aria-labelledby="tiempo-y-dinero-title" className="bg-[#0a0a0a] px-5 py-20 sm:px-8 md:py-28 lg:px-14">
       <div className="mx-auto max-w-[90rem]">
         <p className={eyebrow}>Lo que debes saber</p>
         <h2 id="tiempo-y-dinero-title" className={`mt-3 ${sectionTitle}`}>
-          Tiempo y <span className="italic text-brand-gold-light">dinero</span>
+          Tiempo y <span className="italic text-brand-gold-light">fichas</span>
         </h2>
+        <div className="mt-8 max-w-[68ch]">
+          <BetaLimits />
+        </div>
         <ul className="mt-12 grid list-none gap-0 p-0 md:grid-cols-3">
-          {MONEY_CARDS.map(({ icon: Icon, title, lines, ref }) => (
+          {TABLE_NOTES.map(({ icon: Icon, title, lines, ref }) => (
             <li
               key={title}
               className="border-t border-[#8b6b2e]/45 py-8 md:border-l md:border-t-0 md:px-8 md:py-2 md:first:border-l-0 md:first:pl-0"
@@ -311,7 +318,7 @@ export function RulesContent() {
         <HandRanking />
         <HowToPlay />
         <TieBreak />
-        <TimeAndMoney />
+        <TimeAndChips />
         <FullRulebook />
         <ClosingTable />
       </main>

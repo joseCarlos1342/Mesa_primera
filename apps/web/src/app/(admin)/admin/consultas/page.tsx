@@ -30,9 +30,9 @@ function BadgeEntity({ entity }: { entity: string }) {
 function entityLink(entity: string, id: string, targetId?: string): string {
   const query = encodeURIComponent(id)
   switch (entity) {
+    case 'deposit':
+    case 'withdrawal':
     case 'ledger': return `/admin/ledger?q=${query}`
-    case 'deposit': return `/admin/deposits?q=${query}`
-    case 'withdrawal': return `/admin/withdrawals?q=${query}`
     case 'replay': return `/admin/replays/${encodeURIComponent(targetId || id)}`
     case 'user': return `/admin/users?q=${query}`
     case 'ticket': return `/admin/support?ticket=${query}`
@@ -109,11 +109,11 @@ export default async function ConsultasPage({
           <SectionHeading
             id="claims-title"
             title="Bandeja de reclamos"
-            description={onlyBeta ? 'Reportes de bugs de la Beta 1.' : 'Tickets formales reportados desde el Centro de Ayuda.'}
+            description={onlyBeta ? 'Problemas, dudas y sugerencias de la Beta 1.' : 'Tickets formales reportados desde el Centro de Ayuda.'}
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <ButtonLink href={onlyBeta ? '/admin/consultas' : '/admin/consultas?beta=1'} size="sm">
-                  {onlyBeta ? 'Todos los reclamos' : 'Solo bugs de beta'}
+                  {onlyBeta ? 'Todos los reclamos' : 'Solo reportes de beta'}
                 </ButtonLink>
                 {archivedTotal > 0 ? <ArchiveLink total={archivedTotal} /> : null}
               </div>
@@ -129,7 +129,7 @@ export default async function ConsultasPage({
                 <Link key={issue.id} href={`/admin/consultas/${issue.id}`} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-adm-hover/60">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-[14px] font-medium capitalize text-adm-fg">{issue.category.replaceAll('_', ' ')}</span>
+                      <span className="truncate text-[14px] font-medium capitalize text-adm-fg">{issue.category === 'beta_bug' ? 'Reporte de Beta 1' : issue.category.replaceAll('_', ' ')}</span>
                       <Badge tone="warning">{issue.status}</Badge>
                     </div>
                     <p className="mt-0.5 truncate text-[13px] text-adm-fg-muted">{issue.description}</p>

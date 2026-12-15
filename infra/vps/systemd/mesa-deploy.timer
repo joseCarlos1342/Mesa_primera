@@ -1,6 +1,6 @@
 [Unit]
-Description=Mesa Primera — ventana de despliegue automático (03:00–05:00 hora del VPS)
-Documentation=https://github.com/joseCarlos1342/Mesa_primera/blob/main/docs/deployment/vps_actualizacion_motor.md
+Description=Mesa Primera Beta 1 — ventana de despliegue automático (03:00–05:00 hora del VPS)
+Documentation=https://github.com/joseCarlos1342/Mesa_primera/blob/beta1-demo/docs/deployment/vps_actualizacion_motor.md
 
 [Timer]
 # Cada 15 min entre 03:00 y 04:45 (hora local del VPS).
@@ -12,7 +12,7 @@ OnCalendar=*-*-* 03,04:00,15,30,45
 Persistent=false
 # Retrasa entre 0 y 120 segundos para no chocar con tareas del minuto exacto.
 RandomizedDelaySec=120
-Unit=mesa-deploy.service
+Unit=mesa-beta1-deploy.service
 
 [Install]
 WantedBy=timers.target

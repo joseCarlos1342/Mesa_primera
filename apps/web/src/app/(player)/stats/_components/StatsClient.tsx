@@ -7,7 +7,6 @@ import { StatsDashboard } from './stats-dashboard'
 import { Leaderboard } from './Leaderboard'
 import { useStatsTab } from './stats-tab-context'
 import { getLeaderboard, type PlayerStats, type LeaderboardEntry } from '@/app/actions/stats'
-import { type BonusStatus } from '@/app/actions/bonus'
 import { EmptyState, Skeleton, playerButton } from '@/components/player/PlayerUI'
 
 type LeaderboardCategory = 'total_ganadas' | 'mejor_racha' | 'maestro_primera'
@@ -21,10 +20,9 @@ const CATEGORIES: ReadonlyArray<{ id: LeaderboardCategory; label: string }> = [
 interface StatsClientProps {
   initialStats: PlayerStats | null
   initialLeaderboard: LeaderboardEntry[]
-  initialBonusStatus: BonusStatus | null
 }
 
-export function StatsClient({ initialStats, initialLeaderboard, initialBonusStatus }: StatsClientProps) {
+export function StatsClient({ initialStats, initialLeaderboard }: StatsClientProps) {
   const { activeTab } = useStatsTab()
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(initialLeaderboard)
   const [leaderboardCategory, setLeaderboardCategory] = useState<LeaderboardCategory>('total_ganadas')
@@ -50,7 +48,7 @@ export function StatsClient({ initialStats, initialLeaderboard, initialBonusStat
 
   if (activeTab === 'personal') {
     return initialStats ? (
-      <StatsDashboard stats={initialStats} bonusStatus={initialBonusStatus} />
+      <StatsDashboard stats={initialStats} />
     ) : (
       <EmptyState
         icon={BarChart3}

@@ -15,6 +15,10 @@ describe('LandingPage', () => {
   it('declara metadata SEO canonica para la landing publica', () => {
     expect(metadata.title).toBe('Primera Riverada los 4 Ases | Club en Neiva')
     expect(metadata.description).toContain('Neiva, Huila')
+    for (const description of [metadata.description, metadata.openGraph?.description, metadata.twitter?.description]) {
+      expect(description).toMatch(/beta 1 gratuita/i)
+      expect(description).toMatch(/fichas de prueba/i)
+    }
     expect(metadata.alternates).toEqual({ canonical: 'https://primerariveradalos4ases.com/' })
     expect(metadata.openGraph).toEqual(expect.objectContaining({
       type: 'website',

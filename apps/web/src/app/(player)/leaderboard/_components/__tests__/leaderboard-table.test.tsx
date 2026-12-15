@@ -12,7 +12,7 @@ describe('LeaderboardTable', () => {
     expect(screen.getByText('Aún no hay suficientes datos para esta categoría.')).toBeInTheDocument()
   })
 
-  it('formatea dinero y destaca el top 3 del ranking', () => {
+  it('formatea fichas con fracciones y destaca el top 3 del ranking', () => {
     render(
       <LeaderboardTable
         category="top_ganadores"
@@ -33,7 +33,7 @@ describe('LeaderboardTable', () => {
     expect(within(rows[4]).getByText('4')).toBeInTheDocument()
     expect(screen.getByText('Oro')).toHaveClass('text-lg')
     expect(screen.getByTestId('leaderboard-avatar')).toBeInTheDocument()
-    expect(screen.getByText(/123,45/)).toBeInTheDocument()
+    expect(screen.getByText('123,45 fichas')).toBeInTheDocument()
   })
 
   it('formatea categorias de racha, cantos especiales y puntuacion generica', () => {

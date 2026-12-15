@@ -10,11 +10,6 @@ import {
   type ReactNode,
 } from 'react'
 import { PwaLockScreen } from '@/components/pwa-lock-screen'
-import { startRegistration } from '@simplewebauthn/browser'
-import {
-  getPasskeyRegistrationOptions,
-  verifyPasskeyRegistration,
-} from '@/app/(auth)/passkey-actions'
 import {
   isSessionValidated,
   markSessionValidated,
@@ -236,11 +231,11 @@ export function AppLockProvider({
   // ── Enroll ──
   // IMPORTANT: Call navigator.credentials.create() IMMEDIATELY on user gesture.
   // Any async server call before it will consume the transient activation on mobile,
-  // causing NotAllowedError. Server-side passkey registration runs AFTER local enroll.
+  // causing NotAllowedError.
   const enroll = useCallback(async (): Promise<EnrollResult> => {
     isBiometricPromptActive.current = true
     try {
-      // 1. Local biometric enrollment FIRST (preserves user gesture / transient activation)
+      // Local biometric enrollment (preserves user gesture / transient activation)
       const credentialId = await enrollCredential()
       if (!credentialId) {
         return { ok: false, error: 'Tu dispositivo no completó la verificación biométrica.' }
@@ -252,25 +247,6 @@ export function AppLockProvider({
       stampActivity()
       markSessionValidated()
       setIsEnabled(true)
-
-      // 2. Try server-side passkey registration in background (for Fast Login)
-      // This doesn't need user gesture — it reuses the credential already created
-      try {
-        const serverResult = await getPasskeyRegistrationOptions()
-        if (serverResult.options) {
-          const attestation = await startRegistration({ optionsJSON: serverResult.options })
-          const deviceId = localStorage.getItem('mesa_primera_device_id') ?? crypto.randomUUID()
-          localStorage.setItem('mesa_primera_device_id', deviceId)
-          const verification = await verifyPasskeyRegistration(attestation, deviceId)
-          if (verification.ok && verification.credentialId) {
-            // Update stored credential to server-verified one
-            localStorage.setItem(CREDENTIAL_ID_KEY, verification.credentialId)
-          }
-        }
-      } catch (e) {
-        // Server passkey registration is optional — app lock already works locally
-        console.warn('[AppLock] Server-side passkey registration skipped:', e)
-      }
 
       return { ok: true }
     } catch (e: any) {

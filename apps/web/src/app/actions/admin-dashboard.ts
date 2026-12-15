@@ -2,26 +2,50 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
+import { z } from "zod";
+import { hasAal2 } from "./admin-guard";
+
+const count = z.int().nonnegative();
+const reviewCounts = z.strictObject({
+  accounts: count, checked: count,
+  ledger_entries: count, checked_entries: count,
+  invalid_accounts: count, invalid_entries: count, invalid_credits: count,
+  invalid_transfers: count, invalid_games: count,
+});
+
+const ledgerReport = reviewCounts.extend({
+  wallet_cents: count, ledger_cents: z.int(), difference_cents: z.int(),
+}).refine(report =>
+  report.checked <= report.accounts && report.checked_entries <= report.ledger_entries
+  && report.invalid_accounts <= report.accounts && report.invalid_entries <= report.ledger_entries
+  && report.invalid_credits <= report.ledger_entries
+  && report.difference_cents === report.ledger_cents - report.wallet_cents
+  && (report.accounts > 0 || (report.ledger_entries === 0 && report.wallet_cents === 0))
+  && (report.ledger_entries > 0 || report.ledger_cents === 0)
+);
+
+async function readLedgerReport(supabase: Awaited<ReturnType<typeof createClient>>) {
+  try {
+    const { data, error } = await supabase.rpc("beta_reconcile_ledger");
+    if (error) return null;
+    const parsed = ledgerReport.safeParse(data);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export type AdminDashboardStats = {
   activeUsers: number | null;
-  totalLedgerBalance: number;
-  totalUsersBalance: number;
-  totalRake: number;
+  totalLedgerBalance: number | null;
+  totalUsersBalance: number | null;
   fraudAccountsCount: number;
-  pendingDeposits: number;
-  pendingWithdrawals: number;
   activeGames: number;
-  ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO";
-  ledgerIntegrityDiff: number;
-  volume24h: number;
+  ledgerIntegrityStatus: "OPERATIVO" | "INCOMPLETO" | "CRÍTICO";
+  ledgerIntegrityDiff: number | null;
+  ledgerReview: z.infer<typeof reviewCounts> | null;
   pendingSupport: number;
   pendingAlerts: number;
-  vaultStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" | "DESCONOCIDO";
-  vaultCoverage: number;
-  vaultBalance: number;
-  vaultTotalDeposits: number;
-  vaultTotalWithdrawals: number;
   warnings: string[];
   fetchedAt: string;
 };
@@ -35,29 +59,19 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     redirect("/login");
   }
 
-  const { data: userRecord } = await supabase
+  const { data: userRecord, error: profileError } = await supabase
     .from("profiles")
     .select("role")
     .eq("id", userData.user.id)
     .single();
 
-  if (userRecord?.role !== "admin") {
+  if (profileError || userRecord?.role !== "admin") {
     redirect("/dashboard");
   }
 
+  if (!await hasAal2(supabase)) redirect("/login/admin/mfa");
+
   const warnings: string[] = [];
-
-  // Fetch pending deposits count
-  const { count: pendingDepositsCount } = await supabase
-    .from("deposit_requests")
-    .select("*", { count: "exact", head: true })
-    .eq("status", "pending");
-
-  // Fetch pending withdrawals count
-  const { count: pendingWithdrawalsCount } = await supabase
-    .from("withdrawal_requests")
-    .select("*", { count: "exact", head: true })
-    .eq("status", "pending");
 
   // Fetch active users (via RPC from auth.users)
   const { data: activeUsersCount, error: activeUsersError } = await supabase
@@ -87,59 +101,28 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     activeGamesCount = count || 0;
   }
 
-  // Financial Integrity Check
-  // 1. Sum of all user balances
-  const { data: usersData, error: usersSumError } = await supabase
-    .rpc("get_total_users_balance"); 
-
-  let totalUsersBalance = 0;
-  if (!usersSumError && usersData != null) {
-      totalUsersBalance = usersData;
-  } else {
-     warnings.push('get_total_users_balance RPC falló — usando fallback');
-     // fallback if RPC doesn't exist yet
-     const { data: allWallets } = await supabase.from("wallets").select("balance_cents");
-     totalUsersBalance = allWallets?.reduce((acc, w) => acc + (Number(w.balance_cents) || 0), 0) || 0;
-  }
-
-  // 2. Sum of all ledger credits minus debits (or just relying on users total for now until we build the full ledger sync)
-  // To verify integrity exactly, we need: SUM(amount) where direction = credit - SUM(amount) where direction = debit
-  // Let's create an RPC for this or just do a simple aggregation if supported.
-  
-  const { data: ledgerSumData, error: ledgerSumError } = await supabase
-    .rpc("get_ledger_net_balance");
-
-  let totalLedgerBalance = 0;
-  if (!ledgerSumError && ledgerSumData != null) {
-    totalLedgerBalance = ledgerSumData;
-  } else {
-    warnings.push('get_ledger_net_balance RPC falló — usando fallback');
-    // If RPC is missing, we will simulate it or fetch raw (not recommended for large tables, but okay for MVP)
-    const { data: allLedger } = await supabase.from("ledger").select("amount_cents, direction").eq("status", "completed");
-    if (allLedger) {
-       totalLedgerBalance = allLedger.reduce((acc, entry) => {
-         if (entry.direction === "credit") return acc + entry.amount_cents;
-         if (entry.direction === "debit") return acc - entry.amount_cents;
-         return acc;
-       }, 0);
+  // Un único corte de la base. Si falta cobertura, solo se muestran los contadores.
+  const report = await readLedgerReport(supabase);
+  let ledgerReview: AdminDashboardStats["ledgerReview"] = null;
+  let ledgerIntegrityStatus: AdminDashboardStats["ledgerIntegrityStatus"] = "INCOMPLETO";
+  let ledgerIntegrityDiff = null;
+  let totalUsersBalance = null;
+  let totalLedgerBalance = null;
+  if (report) {
+    const { wallet_cents, ledger_cents, difference_cents, ...counts } = report;
+    ledgerReview = counts;
+    if (counts.checked === counts.accounts && counts.checked_entries === counts.ledger_entries) {
+      totalUsersBalance = wallet_cents;
+      totalLedgerBalance = ledger_cents;
+      ledgerIntegrityDiff = difference_cents;
+      const invalid = counts.invalid_accounts || counts.invalid_entries || counts.invalid_credits
+        || counts.invalid_transfers || counts.invalid_games;
+      ledgerIntegrityStatus = difference_cents !== 0 || invalid ? "CRÍTICO" : "OPERATIVO";
     }
   }
-
-  const ledgerIntegrityDiff = totalLedgerBalance - totalUsersBalance;
-  let ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" = "OPERATIVO";
-  if (Math.abs(ledgerIntegrityDiff) > 0 && Math.abs(ledgerIntegrityDiff) <= 100) {
-      ledgerIntegrityStatus = "ALERTA";
-  } else if (Math.abs(ledgerIntegrityDiff) > 100) {
-      ledgerIntegrityStatus = "CRÍTICO";
+  if (ledgerIntegrityStatus === "INCOMPLETO") {
+    warnings.push("Conciliación incompleta. No se pudieron verificar todos los saldos y movimientos.");
   }
-
-  // Volume 24h (total amount moved in deposits + bets)
-  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const { data: recentLedger } = await supabase
-    .from("ledger")
-    .select("amount_cents")
-    .gte("created_at", yesterday.toISOString());
-  const volume24h = recentLedger?.reduce((acc, entry) => acc + (entry.amount_cents || 0), 0) || 0;
 
   // Pending support tickets visible to admins on the support board.
   const { count: pendingSupportCount } = await supabase
@@ -152,15 +135,6 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     .from('table_help_requests')
     .select('*', { count: 'exact', head: true })
     .in('status', ['pending', 'attending']);
-
-  // Total Rake (House earnings)
-  const { data: rakeData } = await supabase
-    .from("ledger")
-    .select("amount_cents")
-    .eq("type", "rake")
-    .eq("status", "completed");
-  
-  const totalRake = rakeData?.reduce((acc, entry) => acc + (entry.amount_cents || 0), 0) || 0;
 
   // Fraud Detection Count (Users sharing fingerprints)
   const { data: allDevices } = await supabase
@@ -182,50 +156,17 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     }
   });
 
-  // Vault Status (Bóveda: deposits vs withdrawals coverage)
-  let vaultCoverage = 100;
-  let vaultBalance = 0;
-  let vaultTotalDeposits = 0;
-  let vaultTotalWithdrawals = 0;
-  let vaultStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" | "DESCONOCIDO" = "OPERATIVO";
-
-  const { data: vaultData, error: vaultError } = await supabase.rpc("get_vault_status");
-  if (!vaultError && vaultData) {
-    vaultTotalDeposits = vaultData.total_deposits ?? 0;
-    vaultTotalWithdrawals = vaultData.total_withdrawals ?? 0;
-    vaultBalance = vaultData.vault_balance ?? 0;
-    vaultCoverage = vaultData.coverage ?? 100;
-  } else {
-    warnings.push('get_vault_status RPC falló — estado desconocido');
-  }
-
-  if (vaultError) {
-    vaultStatus = "DESCONOCIDO";
-  } else if (vaultCoverage >= 100) {
-    vaultStatus = "ALERTA";
-  } else {
-    vaultStatus = "CRÍTICO";
-  }
-
   return {
     activeUsers,
     totalLedgerBalance,
     totalUsersBalance,
-    totalRake,
     fraudAccountsCount: fraudUserIds.size,
-    pendingDeposits: pendingDepositsCount || 0,
-    pendingWithdrawals: pendingWithdrawalsCount || 0,
     activeGames: activeGamesCount || 0,
     ledgerIntegrityStatus,
     ledgerIntegrityDiff,
-    volume24h,
+    ledgerReview,
     pendingSupport: pendingSupportCount || 0,
     pendingAlerts: pendingAlertsCount || 0,
-    vaultStatus,
-    vaultCoverage,
-    vaultBalance,
-    vaultTotalDeposits,
-    vaultTotalWithdrawals,
     warnings,
     fetchedAt: new Date().toISOString(),
   };

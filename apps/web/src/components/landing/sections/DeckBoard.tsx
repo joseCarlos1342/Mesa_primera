@@ -162,8 +162,12 @@ export function DeckBoard({ onInstallHint }: DeckBoardProps) {
           </h1>
 
           <p className="mt-5 max-w-[34ch] text-base leading-relaxed text-[#d9d3bf] sm:text-lg md:mt-6 md:text-xl">
-            La Primera Riverada de Neiva, ahora en tu celular. Juega en tiempo real con las reglas oficiales del club o
-            visítanos en la Cra. 7.
+            Practica la Primera Riverada de Neiva en tu celular. La Beta 1 gratuita usa fichas de prueba sin valor en dinero.
+          </p>
+          <p>
+            <a href="#promo" className="inline-flex min-h-11 items-center font-semibold text-brand-gold-light underline underline-offset-4">
+              Ver límites de la beta
+            </a>
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 md:mt-9">

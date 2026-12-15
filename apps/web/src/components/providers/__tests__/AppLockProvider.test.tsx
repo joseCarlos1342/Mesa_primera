@@ -25,17 +25,6 @@ jest.mock('@/components/pwa-lock-screen', () => ({
   ),
 }))
 
-// Mock passkey server actions — not under test here
-jest.mock('@/app/(auth)/passkey-actions', () => ({
-  getPasskeyRegistrationOptions: jest.fn().mockResolvedValue({}),
-  verifyPasskeyRegistration: jest.fn().mockResolvedValue({ ok: false }),
-}))
-
-// Mock @simplewebauthn/browser
-jest.mock('@simplewebauthn/browser', () => ({
-  startRegistration: jest.fn().mockResolvedValue({}),
-}))
-
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 // We need to control what isPlatformAuthenticatorAvailable returns
@@ -82,8 +71,6 @@ afterEach(() => {
 
 // Import AFTER mocks are set up
 import { AppLockProvider, useAppLock } from '../AppLockProvider'
-import { startRegistration } from '@simplewebauthn/browser'
-import { getPasskeyRegistrationOptions, verifyPasskeyRegistration } from '@/app/(auth)/passkey-actions'
 
 // A helper consumer to inspect the context
 function LockStatus() {
@@ -346,7 +333,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       })
     })
 
-    it('enrolla localmente y persiste credencial verificada por servidor', async () => {
+    it('persiste únicamente la credencial de bloqueo local', async () => {
       const rawId = Uint8Array.from([1, 2, 3]).buffer
       Object.defineProperty(navigator, 'credentials', {
         configurable: true,
@@ -354,9 +341,6 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
           create: jest.fn().mockResolvedValue({ rawId }),
         },
       })
-      ;(getPasskeyRegistrationOptions as jest.Mock).mockResolvedValue({ options: { challenge: 'abc' } })
-      ;(startRegistration as jest.Mock).mockResolvedValue({ id: 'attestation' })
-      ;(verifyPasskeyRegistration as jest.Mock).mockResolvedValue({ ok: true, credentialId: 'server-cred' })
 
       await act(async () => {
         render(
@@ -372,7 +356,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       })
 
       expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBe('true')
-      expect(localStorage.getItem('mesa_primera_lock_credential_id')).toBe('server-cred')
+      expect(localStorage.getItem('mesa_primera_lock_credential_id')).toBe('AQID')
       expect(screen.getByTestId('enabled').textContent).toBe('true')
     })
 
@@ -508,41 +492,6 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
 
       expect(screen.getByTestId('lock-screen')).toBeInTheDocument()
       expect(screen.getByTestId('locked').textContent).toBe('true')
-    })
-
-    it('enroll continúa cuando server passkey registration falla', async () => {
-      const rawId = Uint8Array.from([1, 2, 3]).buffer
-      Object.defineProperty(navigator, 'credentials', {
-        configurable: true,
-        value: {
-          create: jest.fn().mockResolvedValue({ rawId }),
-        },
-      })
-
-      ;(getPasskeyRegistrationOptions as jest.Mock).mockRejectedValue(new Error('Server error'))
-      const consoleSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
-
-      await act(async () => {
-        render(
-          <AppLockProvider userId="test-user">
-            <LockStatus />
-            <ControlConsumer />
-          </AppLockProvider>,
-        )
-      })
-
-      await act(async () => {
-        screen.getByTestId('enroll-btn').click()
-      })
-
-      expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBe('true')
-      expect(screen.getByTestId('enabled').textContent).toBe('true')
-      expect(consoleSpy).toHaveBeenCalledWith(
-        '[AppLock] Server-side passkey registration skipped:',
-        expect.any(Error),
-      )
-
-      consoleSpy.mockRestore()
     })
 
     it('enroll retorna error cuando falla la persistencia local inesperadamente', async () => {

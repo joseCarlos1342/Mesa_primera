@@ -21,6 +21,10 @@ describe('RulesModal', () => {
     render(<RulesModal isOpen onClose={jest.fn()} />)
 
     expect(screen.getByRole('heading', { name: 'Reglamento de Primera' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toHaveTextContent(/fichas de prueba sin valor monetario/i)
+    expect(screen.getByRole('dialog')).toHaveTextContent(/80\.000.*20\.000/i)
+    expect(screen.getByRole('dialog')).toHaveTextContent(/100.000 fichas por jugador y mano/i)
+    expect(screen.getByRole('dialog')).toHaveTextContent(/pique.*banda.*subidas.*reinicio.*premios.*devoluciones/i)
     expect(screen.getByRole('heading', { name: 'Las fases del juego' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Jerarquía de manos, de mayor a menor' })).toBeInTheDocument()
     expect(screen.getByText('Valores de las cartas')).toBeInTheDocument()

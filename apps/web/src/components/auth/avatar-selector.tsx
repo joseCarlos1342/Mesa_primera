@@ -52,7 +52,7 @@ export function AvatarSelector({ onSelect, selectedId }: AvatarSelectorProps) {
 
               {/* Descripción al pasar el cursor */}
               <div
-                className={`pointer-events-none absolute -top-14 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-lg border border-[#8b6b2e]/70 bg-[#120806] px-3 py-2 text-sm text-text-premium shadow-[0_10px_24px_-8px_rgba(0,0,0,0.8)] transition-opacity duration-200 ${
+                className={`pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 w-max max-w-full -translate-x-1/2 whitespace-normal break-words group-focus-visible:opacity-100 rounded-lg border border-[#8b6b2e]/70 bg-[#120806] px-3 py-2 text-sm text-text-premium shadow-[0_10px_24px_-8px_rgba(0,0,0,0.8)] transition-opacity duration-200 ${
                   hovered === avatar.id ? 'opacity-100' : 'opacity-0'
                 }`}
               >

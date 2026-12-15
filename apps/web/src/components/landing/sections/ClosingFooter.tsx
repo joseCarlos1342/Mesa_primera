@@ -27,7 +27,7 @@ export function ClosingTable() {
           Siéntate a <span className="italic text-brand-gold-light">la mesa</span>
         </h2>
         <p className="mt-5 max-w-[40ch] text-lg leading-relaxed text-[#d9d3bf]">
-          Tu cuenta te espera con las mismas reglas que se juegan en el club.
+          Prueba la Beta 1 con fichas gratuitas y ayúdanos a mejorar el juego.
         </p>
         <Link
           href="/register/player"

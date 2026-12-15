@@ -96,11 +96,11 @@ describe('Auth pages contrast compliance', () => {
     expect(source).not.toMatch(/text-slate-500/)
   })
 
-  it('BiometricSetupPage does not use text-white/30', () => {
+  it('PlayerPinPage does not use text-white/30', () => {
     const source = fs.readFileSync(
       path.resolve(
         __dirname,
-        '../app/(auth)/register/player/biometric/page.tsx'
+        '../app/(auth)/register/player/pin/page.tsx'
       ),
       'utf-8'
     )
@@ -126,38 +126,12 @@ describe('MFA setup CLS prevention', () => {
 })
 
 // ────────────────────────────────────────────────
-// 5. Biometric page — has its own canonical
+// 5. El último paso de registro queda fuera del índice.
 // ────────────────────────────────────────────────
-describe('Biometric page metadata', () => {
-  it('exports a layout or page-level metadata with canonical for /register/player/biometric', () => {
-    const layoutPath = path.resolve(
-      __dirname,
-      '../app/(auth)/register/player/biometric/layout.tsx'
-    )
-    const pagePath = path.resolve(
-      __dirname,
-      '../app/(auth)/register/player/biometric/page.tsx'
-    )
-
-    let hasCanonical = false
-
-    // Check layout first
-    if (fs.existsSync(layoutPath)) {
-      const layoutSource = fs.readFileSync(layoutPath, 'utf-8')
-      if (layoutSource.includes('/register/player/biometric')) {
-        hasCanonical = true
-      }
-    }
-
-    // Check page export
-    if (!hasCanonical) {
-      const pageSource = fs.readFileSync(pagePath, 'utf-8')
-      if (pageSource.includes('canonical') && pageSource.includes('/register/player/biometric')) {
-        hasCanonical = true
-      }
-    }
-
-    expect(hasCanonical).toBe(true)
+describe('Metadatos del PIN', () => {
+  it('evita indexar el formulario de clave', () => {
+    const layoutPath = path.resolve(__dirname, '../app/(auth)/register/player/pin/layout.tsx')
+    expect(fs.readFileSync(layoutPath, 'utf-8')).toContain('index: false')
   })
 })
 
@@ -286,24 +260,13 @@ describe('Wallet page button accessibility', () => {
     expect(source).toMatch(/closeLabel=/)
   })
 
-  it('TransferModal provee un cierre accesible vía PlayerSheet (closeLabel)', () => {
-    const source = fs.readFileSync(
-      path.resolve(__dirname, '../components/wallet/TransferModal.tsx'),
-      'utf-8'
-    )
-    expect(source).toMatch(/PlayerSheet/)
-    expect(source).toMatch(/closeLabel=/)
+  it('la recarga ofrece confirmar y muestra el estado y los errores con nombres accesibles', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../components/wallet/RechargePanel.tsx'), 'utf-8')
+    expect(source).toContain('Confirmar recarga')
+    expect(source).toContain('role="status"')
+    expect(source).toContain('role="alert"')
   })
 
-  it('TransferModal back button has aria-label', () => {
-    const source = fs.readFileSync(
-      path.resolve(__dirname, '../components/wallet/TransferModal.tsx'),
-      'utf-8'
-    )
-    // El botón de volver (headerStart) expone aria-label; el cierre lo da closeLabel
-    expect(source).toMatch(/aria-label/)
-    expect(source).toMatch(/closeLabel=/)
-  })
 })
 
 // ────────────────────────────────────────────────
@@ -652,7 +615,7 @@ describe('Lobby page contrast compliance', () => {
 // ────────────────────────────────────────────────
 // 20. Wallet modals — ahora usan PlayerSheet (overlay, z-index y safe-area)
 // ────────────────────────────────────────────────
-describe('PlayerSheet overlay invariants (compartido por TransactionModal/TransferModal)', () => {
+describe('PlayerSheet overlay invariants (compartido por TransactionModal)', () => {
   const sheetPath = path.resolve(__dirname, '../components/player/PlayerSheet.tsx')
   let sheetSource: string
   beforeAll(() => { sheetSource = fs.readFileSync(sheetPath, 'utf-8') })
@@ -693,20 +656,5 @@ describe('TransactionModal mobile overlay & content visibility', () => {
   it('does not truncate the transaction ID with slice', () => {
     // El UUID completo debe mostrarse, no abreviarse con slice + "..."
     expect(txSource).not.toMatch(/\.slice\(.*\)\s*\+\s*['"]\.\.\.['"]/)
-  })
-})
-
-describe('TransferModal mobile overlay', () => {
-  const transferModalPath = path.resolve(__dirname, '../components/wallet/TransferModal.tsx')
-  let transferSource: string
-  beforeAll(() => { transferSource = fs.readFileSync(transferModalPath, 'utf-8') })
-
-  it('delega el overlay en PlayerSheet en lugar de un contenedor propio', () => {
-    expect(transferSource).toMatch(/PlayerSheet/)
-    expect(transferSource).not.toMatch(/fixed inset-0 z-\[\d+\]/)
-  })
-
-  it('does not use max-h-[90vh] without safe-area consideration', () => {
-    expect(transferSource).not.toMatch(/max-h-\[90vh\]/)
   })
 })

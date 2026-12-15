@@ -1,5 +1,5 @@
 import { getAdminReplaysSummary, getAllReplays } from "@/app/actions/replays";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import { Film, Trophy } from "lucide-react";
 import { ResponsiveDataView } from "@/components/admin/ResponsiveDataView";
 import { ButtonLink } from "@/components/admin/ui/button";
@@ -42,7 +42,7 @@ export default async function AdminReplaysPage() {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-4">
         <KpiTile label="Partidas con replay" value={summary?.totalGamesWithReplay ?? 'No disponible'} />
-        <KpiTile label="Rake de replays" value={summary ? formatCurrency(summary.totalReplayRakeCents) : 'No disponible'} />
+        <KpiTile label="Rake de replays" value={summary ? formatAdminChips(summary.totalReplayRakeCents) : 'No disponible'} />
         <KpiTile label="Jugadores observados" value={summary?.totalUniqueReplayPlayers ?? 'No disponible'} />
       </div>
 
@@ -61,8 +61,8 @@ export default async function AdminReplaysPage() {
               </span>
             ),
           },
-          { key: "pot", header: "Bote", align: "right", render: (r) => <span className="font-mono tabular-nums">{formatCurrency(r.total_pot)}</span> },
-          { key: "rake", header: "Rake", align: "right", render: (r) => <span className="font-mono tabular-nums text-adm-success">{formatCurrency(r.total_rake)}</span> },
+          { key: "pot", header: "Bote", align: "right", render: (r) => <span className="font-mono tabular-nums">{formatAdminChips(r.total_pot)}</span> },
+          { key: "rake", header: "Rake", align: "right", render: (r) => <span className="font-mono tabular-nums text-adm-success">{formatAdminChips(r.total_rake)}</span> },
           {
             key: "action",
             header: "",
@@ -95,8 +95,8 @@ export default async function AdminReplaysPage() {
             {players(r)}
             <div className="flex items-center justify-between gap-3 pt-1">
               <p className="flex gap-3 font-mono text-[12px] tabular-nums text-adm-fg-muted">
-                <span>Bote {formatCurrency(r.total_pot)}</span>
-                <span className="text-adm-success">Rake {formatCurrency(r.total_rake)}</span>
+                <span>Bote {formatAdminChips(r.total_pot)}</span>
+                <span className="text-adm-success">Rake {formatAdminChips(r.total_rake)}</span>
               </p>
               <ButtonLink href={`/admin/replays/${r.game_id}`} size="sm">
                 Ver

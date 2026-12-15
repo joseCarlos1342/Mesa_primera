@@ -8,7 +8,8 @@ export type BetaRegistrationCheck =
 
 export function getBetaRegistrationMode(): BetaRegistrationMode {
   const raw = (process.env.BETA_REGISTRATION_MODE ?? '').trim().toLowerCase()
-  if (!raw || raw === 'open') return 'open'
+  if (!raw) return process.env.NODE_ENV === 'production' ? 'closed' : 'open'
+  if (raw === 'open') return 'open'
   if (raw === 'closed') return 'closed'
   if (raw === 'invite_only') return 'invite_only'
   // Fail-closed ante valores no reconocidos en configuración de producción.

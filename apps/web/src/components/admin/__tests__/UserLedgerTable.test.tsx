@@ -120,7 +120,7 @@ describe('UserLedgerTable', () => {
     render(<UserLedgerTable entries={edgeEntries} />)
 
     expect(screen.getByText('Historial (5 de 5)')).toBeInTheDocument()
-    expect(screen.getAllByText('manual_bonus').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('manual bonus').length).toBeGreaterThan(0)
     expect(screen.getAllByText('reversed').length).toBeGreaterThan(0)
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/room-wit/i).length).toBeGreaterThan(0)
@@ -131,7 +131,7 @@ describe('UserLedgerTable', () => {
     })
 
     expect(screen.getByText('Historial (1 de 5)')).toBeInTheDocument()
-    expect(screen.getAllByText('manual_bonus').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('manual bonus').length).toBeGreaterThan(0)
   })
 
   it('busca por referencia aunque falten descripcion y metadata', () => {

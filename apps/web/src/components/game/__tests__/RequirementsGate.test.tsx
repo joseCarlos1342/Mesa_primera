@@ -135,6 +135,21 @@ describe('RequirementsGate', () => {
     expect(screen.getByText(/Añadir a pantalla de inicio/)).toBeInTheDocument()
   })
 
+  it('ofrece correo manual sin pedir permisos ni abrir una mesa si está bloqueado', async () => {
+    const request = mockCheck([item({ id: 'browser', state: 'fail', hint: 'motivo-del-bloqueo' })])
+    const onExit = jest.fn()
+    render(<RequirementsGate onExit={onExit}><p>Juego</p></RequirementsGate>)
+    const link = screen.getByRole('link', { name: 'Contar un problema por correo' })
+    expect(link).toHaveAttribute('href', expect.stringMatching(/^mailto:soporte@primerariveradalos4ases.com\?/))
+    expect(link.getAttribute('href')).not.toContain('motivo-del-bloqueo')
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar correo' }))
+    expect(await screen.findByText(/selecciona y copia la dirección/i)).toBeVisible()
+    expect(screen.getByText('soporte@primerariveradalos4ases.com')).toBeVisible()
+    expect(request).not.toHaveBeenCalled()
+    expect(onExit).not.toHaveBeenCalled()
+    expect(screen.queryByText('Juego')).not.toBeInTheDocument()
+  })
+
   it('ofrece volver cuando se pasa onExit', () => {
     const onExit = jest.fn()
     mockCheck([item({ id: 'browser', state: 'fail' })])

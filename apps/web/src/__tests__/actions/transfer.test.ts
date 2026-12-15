@@ -1,190 +1,130 @@
-/**
- * @jest-environment node
- */
-import { lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
+/** @jest-environment node */
+import { lookupUserByPhone, transferToPlayer, lookupBetaRecipient, sendBetaTransfer, getBetaTransferStatus } from '@/app/actions/transfer'
 import { createClient } from '@/utils/supabase/server'
-
-jest.mock('@/utils/supabase/server', () => ({
-  createClient: jest.fn(),
-}))
-jest.mock('@/utils/redis', () => ({ redis: { publish: jest.fn() } }))
-jest.mock('@/app/actions/anti-fraud', () => ({ enforceRateLimiting: jest.fn() }))
-
-import { redis } from '@/utils/redis'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
 
-describe('Transfer Server Actions', () => {
-  let mockSupabase: any
+jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
+jest.mock('@/app/actions/anti-fraud', () => ({ enforceRateLimiting: jest.fn() }))
+import { prepareBetaPlayer } from '@/lib/security/beta-campaign'
+import { checkDistributedRateLimit } from '@/utils/redis'
+import { revalidatePath } from 'next/cache'
 
+jest.mock('@/lib/security/beta-campaign', () => ({ prepareBetaPlayer: jest.fn() }))
+jest.mock('@/utils/redis', () => ({ getClientIp: async () => '127.0.0.1', checkDistributedRateLimit: jest.fn() }))
+jest.mock('next/cache', () => ({ revalidatePath: jest.fn() }))
+
+it('no consulta teléfonos con el formulario heredado', async () => {
+  await expect(lookupUserByPhone('3000000000')).resolves.toEqual({ error: expect.stringContaining('Beta 1') })
+  expect(createClient).not.toHaveBeenCalled()
+  expect(enforceRateLimiting).not.toHaveBeenCalled()
+})
+
+it('deniega incluso una transferencia real con identificadores y cantidad válidos', async () => {
+  const op = '00000000-0000-4000-8000-000000000001'
+  const recipient = '00000000-0000-4000-8000-000000000002'
+  await expect(transferToPlayer(op, recipient, 5_000_000)).resolves.toEqual({ error: expect.stringContaining('Beta 1') })
+  expect(createClient).not.toHaveBeenCalled()
+  expect(enforceRateLimiting).not.toHaveBeenCalled()
+})
+
+describe('Envíos de Beta 1', () => {
+  const op = '54000000-0000-4000-8000-000000000001'
+  const sender = '54000000-0000-4000-8000-000000000002'
+  const recipient = '54000000-0000-4000-8000-000000000003'
+  const receipt = {
+    success: true, idempotent: false, sender_id: sender, recipient_id: recipient,
+    operation_id: op, amount_cents: 5_000_000, sender_balance_after: 3_195_000_000,
+  }
+  const abortSignal = jest.fn()
+  const query = { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), maybeSingle: jest.fn() }
+  const session = { rpc: jest.fn(() => ({ abortSignal })), from: jest.fn(() => query) }
+  const send = () => sendBetaTransfer(op, recipient, 5_000_000)
+  const limit = checkDistributedRateLimit as jest.Mock
   beforeEach(() => {
-    jest.resetAllMocks()
-
-    mockSupabase = {
-      auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } }),
-      },
-      rpc: jest.fn().mockResolvedValue({ data: null, error: null }),
-    }
-
-    ;(createClient as jest.Mock).mockResolvedValue(mockSupabase)
-    ;(redis.publish as jest.Mock).mockResolvedValue(1)
-    ;(enforceRateLimiting as jest.Mock).mockResolvedValue({ success: true })
+    jest.clearAllMocks()
+    ;(prepareBetaPlayer as jest.Mock).mockResolvedValue({ userId: sender, supabase: session })
+    limit.mockResolvedValue({ success: true })
+    abortSignal.mockResolvedValue({ data: receipt, error: null })
   })
 
-  describe('lookupUserByPhone', () => {
-    it('returns error when not authenticated', async () => {
-      mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
-      const result = await lookupUserByPhone('+573001234567')
-      expect(result).toEqual({ error: 'No autenticado' })
-    })
-
-    it('returns error for invalid phone format', async () => {
-      const result = await lookupUserByPhone('abc')
-      expect(result).toEqual({ error: 'Número de teléfono inválido' })
-    })
-
-    it('returns error when phone too short', async () => {
-      const result = await lookupUserByPhone('123')
-      expect(result).toEqual({ error: 'Número de teléfono inválido' })
-    })
-
-    it('returns user data on successful lookup', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { found: true, user_id: 'user-2', username: 'TestPlayer', avatar_url: '/avatar.png', level: 5 },
-        error: null,
-      })
-
-      const result = await lookupUserByPhone('+573001234567')
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('lookup_user_by_phone', { p_phone: '+573001234567' })
-      expect(result).toEqual({
-        user: { id: 'user-2', username: 'TestPlayer', avatar_url: '/avatar.png', level: 5 },
-      })
-    })
-
-    it('returns error when phone not registered', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { found: false, error: 'Número no registrado' },
-        error: null,
-      })
-
-      const result = await lookupUserByPhone('+573009999999')
-      expect(result).toEqual({ error: 'Número no registrado' })
-    })
-
-    it('returns error on RPC failure', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: null,
-        error: { message: 'DB error' },
-      })
-
-      const result = await lookupUserByPhone('+573001234567')
-      expect(result).toEqual({ error: 'Error al buscar usuario' })
-    })
-
-    it('normalizes Colombian mobile number to E.164', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { found: true, user_id: 'user-2', username: 'RealPlayer', avatar_url: null, level: 1 },
-        error: null,
-      })
-
-      await lookupUserByPhone('3000000000')
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('lookup_user_by_phone', { p_phone: '+573000000000' })
-    })
-
-    it('normalizes legacy hackathon number (0000000002) to +570000000002', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { found: true, user_id: 'user-legacy', username: 'LegacyPlayer', avatar_url: null, level: 1 },
-        error: null,
-      })
-
-      await lookupUserByPhone('0000000002')
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('lookup_user_by_phone', { p_phone: '+570000000002' })
-    })
-
-    it('normalizes legacy hackathon number (0000000003) to +570000000003', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { found: true, user_id: 'user-legacy-3', username: 'LegacyPlayer3', avatar_url: null, level: 1 },
-        error: null,
-      })
-
-      await lookupUserByPhone('0000000003')
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('lookup_user_by_phone', { p_phone: '+570000000003' })
-    })
+  it('solo entrega el alias exacto y el id y nunca datos privados', async () => {
+    abortSignal.mockResolvedValueOnce({ data: [
+      { id: sender, username: 'Manu2' }, { id: recipient, username: 'Manu', phone: 'oculto' },
+    ] })
+    expect(await lookupBetaRecipient(' Manu ')).toEqual({ user: { id: recipient, username: 'Manu' } })
+    expect(session.rpc).toHaveBeenCalledWith('search_player_aliases', { p_query: 'Manu' })
+    expect(limit).toHaveBeenCalledTimes(2)
   })
 
-  describe('transferToPlayer', () => {
-    const OP = 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33'
-    const RECIPIENT = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22'
+  it.each(['+573100000000','ab','a%b','x@x.co'])('no busca entradas inválidas %s', async alias => {
+    expect(await lookupBetaRecipient(alias)).toHaveProperty('error')
+    expect(session.rpc).not.toHaveBeenCalled()
+  })
 
-    it('returns error when not authenticated', async () => {
-      mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
-      const result = await transferToPlayer(OP, RECIPIENT, 100000)
-      expect(result).toEqual({ error: 'No autenticado' })
+  it.each([null, [], [{ id: recipient, username: 'Manuel' }], [{ id: sender, username: 'Manu' }]])(
+    'rechaza alias ajenos a la búsqueda o el propio jugador %j', async data => {
+      abortSignal.mockResolvedValueOnce({ data })
+      expect(await lookupBetaRecipient('Manu')).toHaveProperty('error')
     })
-
-    it.each([
-      ['no-uuid', RECIPIENT, 100000, 'Operación inválida'],
-      [OP, 'not-a-uuid', 100000, 'ID de destinatario inválido'],
-      [OP, RECIPIENT, 5000, 'El monto mínimo es $1.000'],
-      [OP, RECIPIENT, 150000, 'El monto debe ser múltiplo de $1.000 COP'],
-      [OP, RECIPIENT, 50100000, 'El máximo por transferencia es $500.000'],
-    ])('valida %s / %s / %s', async (op, recipient, amount, error) => {
-      const result = await transferToPlayer(op, recipient, amount)
-      expect(result).toEqual({ error })
-      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  it('no expone errores internos ni permite continuar sin control de frecuencia', async () => {
+    abortSignal.mockRejectedValueOnce(Error('interno'))
+    expect(await lookupBetaRecipient('Manu')).toEqual({ error: expect.not.stringContaining('interno') })
+    limit.mockRejectedValueOnce(Error('Redis'))
+    expect(await send()).toMatchObject({ success: false, error: expect.not.stringContaining('Redis') })
+    limit.mockResolvedValueOnce({ success: false })
+    expect(await lookupBetaRecipient('Manu')).toHaveProperty('error')
+    expect(session.rpc).toHaveBeenCalledTimes(1)
+  })
+  it('comparte el cupo de débito de la sesión y nunca usa los créditos recibidos', async () => {
+    query.maybeSingle.mockResolvedValueOnce({ data: { id: op } }).mockResolvedValueOnce({ data: null })
+      .mockResolvedValueOnce({ error: { message: 'interno' } }).mockRejectedValueOnce(Error('interno'))
+    expect(await getBetaTransferStatus()).toEqual({ used: true })
+    expect(session.from).toHaveBeenCalledWith('ledger')
+    expect(query.eq.mock.calls).toEqual([['user_id', sender], ['type', 'demo_transfer'], ['direction', 'debit']])
+    expect(await getBetaTransferStatus()).toEqual({ used: false })
+    expect(await getBetaTransferStatus()).toHaveProperty('error')
+    expect(await getBetaTransferStatus()).toHaveProperty('error')
+  })
+  it('cierra las tres acciones ante sesión o campaña inválida', async () => {
+    jest.mocked(prepareBetaPlayer).mockResolvedValue({ error: 'Sin acceso' })
+    expect(await getBetaTransferStatus()).toEqual({ error: 'Sin acceso' })
+    expect(await lookupBetaRecipient('Manu')).toEqual({ error: 'Sin acceso' })
+    expect(await send()).toMatchObject({ success: false, error: 'Sin acceso' })
+    expect(session.rpc).not.toHaveBeenCalled()
+    expect(session.from).not.toHaveBeenCalled()
+  })
+  it.each([[op, recipient, 0], [op, recipient, 100001], [op, recipient, 5100000], [op, sender, 100000],
+    [op, 'x', 100000], ['x', recipient, 100000]] as const)('rechaza %s %s %s', async (id, dest, cents) => {
+    expect(await sendBetaTransfer(id, dest, cents)).toMatchObject({ success: false, retryable: false })
+    expect(session.rpc).not.toHaveBeenCalled()
+  })
+  it('confirma solo el recibo propio, también ante respuesta perdida', async () => {
+    const expected = { success: true, operationId: op, amountCents: 5000000, senderBalanceAfter: 3195000000 }
+    expect(await send()).toEqual(expected)
+    expect(session.rpc).toHaveBeenCalledWith('transfer_beta_wallet', {
+      p_operation_id: op, p_recipient_id: recipient, p_amount_cents: 5000000,
     })
-
-    it('respeta el límite de intentos', async () => {
-      ;(enforceRateLimiting as jest.Mock).mockResolvedValue({ error: 'Demasiados intentos.' })
-      const result = await transferToPlayer(OP, RECIPIENT, 100000)
-      expect(result).toEqual({ error: 'Demasiados intentos.' })
-      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(limit).toHaveBeenCalledTimes(2)
+    for (const path of ['/wallet', '/wallet/history', '/dashboard']) expect(revalidatePath).toHaveBeenCalledWith(path)
+    abortSignal.mockResolvedValueOnce({ data: { ...receipt, idempotent: true } })
+    expect(await send()).toEqual(expected)
+  })
+  it.each([{ success: false }, { sender_id: recipient }, { operation_id: recipient }, { recipient_id: sender },
+    { amount_cents: 100000 }, { sender_balance_after: 4999999 }, { sender_balance_after: '10000000' }])(
+    'no confirma un recibo inconsistente %j', async mismatch => {
+      abortSignal.mockResolvedValueOnce({ data: { ...receipt, ...mismatch } })
+      expect(await send()).toMatchObject({ success: false, retryable: true })
+      expect(revalidatePath).not.toHaveBeenCalled()
     })
-
-    it('llama a transfer_from_wallet con el operationId y avisa a la mesa del receptor', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { success: true, operation_id: OP, sender_balance_after: 450000, recipient_name: 'PlayerTwo', amount_cents: 100000 },
-        error: null,
-      })
-
-      const result = await transferToPlayer(OP, RECIPIENT, 100000)
-
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('transfer_from_wallet', {
-        p_operation_id: OP,
-        p_recipient_id: RECIPIENT,
-        p_amount_cents: 100000,
-      })
-      expect(redis.publish).toHaveBeenCalledWith('wallet_credit', JSON.stringify({ userId: RECIPIENT }))
-      expect(result).toEqual({
-        success: true,
-        operationId: OP,
-        senderBalanceAfter: 450000,
-        recipientName: 'PlayerTwo',
-        amountCents: 100000,
-      })
+  it.each(['Envío ya utilizado', 'Saldo insuficiente', 'Envío no disponible', 'Solicitud inválida', 'Operación en conflicto'])(
+    'traduce el rechazo definitivo %s', async message => {
+      abortSignal.mockResolvedValueOnce({ error: { message, details: 'interno' } })
+      expect(await send()).toMatchObject({ success: false, retryable: false, error: expect.not.stringContaining('interno') })
     })
-
-    it('confirma aunque Redis no esté disponible', async () => {
-      mockSupabase.rpc.mockResolvedValue({ data: { success: true, operation_id: OP, amount_cents: 100000 }, error: null })
-      ;(redis.publish as jest.Mock).mockRejectedValue(new Error('sin redis'))
-      const result = await transferToPlayer(OP, RECIPIENT, 100000)
-      expect(result).toMatchObject({ success: true, operationId: OP })
-    })
-
-    it('devuelve el error de negocio sin marcarlo como reintentable', async () => {
-      mockSupabase.rpc.mockResolvedValue({ data: { error: 'Saldo insuficiente' }, error: null })
-      const result = await transferToPlayer(OP, RECIPIENT, 100000)
-      expect(result).toEqual({ error: 'Saldo insuficiente' })
-      expect(redis.publish).not.toHaveBeenCalled()
-    })
-
-    it.each([
-      [{ data: null, error: { message: 'connection refused' } }],
-      [{ data: { success: false }, error: null }],
-    ])('marca como reintentable un fallo transitorio (%o)', async (response) => {
-      mockSupabase.rpc.mockResolvedValue(response)
-      const result = await transferToPlayer(OP, RECIPIENT, 100000)
-      expect(result).toEqual({ error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true })
+  it('distingue una respuesta incierta de un rechazo', async () => {
+    abortSignal.mockRejectedValueOnce(Error('interno')).mockResolvedValueOnce({ error: { message: 'interno' } })
+    for (let i = 0; i < 2; i++) expect(await send()).toMatchObject({
+      success: false, retryable: true, error: expect.not.stringContaining('interno'),
     })
   })
 })

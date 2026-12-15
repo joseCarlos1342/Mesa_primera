@@ -6,7 +6,14 @@ import { enforceSessionPolicy } from '../auth-actions-helpers'
 
 const TEST_PHONE_LOCAL = '3000000000'
 const TEST_PHONE_E164 = '+573000000000'
-const TEST_PHONE_QUERY = '%2B573000000000'
+
+jest.mock('../player-challenges', () => ({
+  limitAttempts: jest.fn().mockResolvedValue(null),
+  beginSms: jest.fn().mockResolvedValue({ confirm: jest.fn() }),
+  currentSms: jest.fn().mockResolvedValue({ phone: '+573000000000', consume: async () => true }),
+  allowPin: jest.fn().mockResolvedValue(true),
+  consumePin: jest.fn().mockResolvedValue(true),
+}))
 
 jest.mock('@/lib/security/turnstile', () => ({
   verifyTurnstile: jest.fn().mockResolvedValue({ success: true }),
@@ -156,6 +163,6 @@ describe('loginWithPin coverage', () => {
       phone: TEST_PHONE_E164,
       options: { shouldCreateUser: false },
     })
-    expect(redirect).toHaveBeenCalledWith(`/login/player/device-verify?phone=${TEST_PHONE_QUERY}`)
+    expect(redirect).toHaveBeenCalledWith('/login/player/device-verify')
   })
 })

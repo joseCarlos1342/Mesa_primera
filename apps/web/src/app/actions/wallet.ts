@@ -1,185 +1,143 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
+import { z } from 'zod'
+import { BETA_CREDIT_CENTS, betaTransferAmount } from '@/lib/beta-credits'
+import { prepareBetaPlayer } from '@/lib/security/beta-campaign'
+import { checkDistributedRateLimit, getClientIp } from '@/utils/redis'
 import { createClient } from '@/utils/supabase/server'
-import { depositAmountSchema, observationsSchema } from '@/lib/validations'
+
+const movementTypes = ['demo_welcome', 'demo_recharge', 'demo_transfer'] as const
+const movement = z.object({
+  id: z.uuid(),
+  created_at: z.iso.datetime({ offset: true }),
+})
+const ledgerEntries = z.array(z.union([
+  movement.extend({
+    type: z.enum(['demo_welcome', 'demo_recharge']),
+    amount_cents: z.literal(BETA_CREDIT_CENTS),
+    direction: z.literal('credit'),
+    balance_after_cents: z.int().min(BETA_CREDIT_CENTS),
+  }),
+  movement.extend({
+    type: z.literal('demo_transfer'),
+    amount_cents: betaTransferAmount,
+    direction: z.enum(['credit', 'debit']),
+    balance_after_cents: z.int().nonnegative(),
+  }),
+]))
+
+async function readMovements(supabase: Awaited<ReturnType<typeof createClient>>, userId: string) {
+  // Puede haber tantos ingresos como jugadores. Paginar por secuencia evita que
+  // una llegada concurrente desplace los recibos de recarga o de envío.
+  const pageSize = 100
+  const transactions: (z.infer<typeof ledgerEntries>[number] & { status: string })[] = []
+  const failed = { error: 'No pudimos confirmar tus movimientos de fichas.' }
+  let before: number | undefined
+  for (;;) {
+    const query = supabase.from('ledger')
+      .select('id,type,amount_cents,direction,balance_after_cents,created_at,sequence')
+      .eq('user_id', userId)
+      .in('type', movementTypes)
+      .order('sequence', { ascending: false })
+    if (before !== undefined) query.lt('sequence', before)
+    const { data, error } = await query.limit(pageSize)
+    const entries = ledgerEntries.safeParse(data)
+    if (error || !entries.success) return failed
+    for (const entry of entries.data) transactions.push({ ...entry, status: 'completed' })
+    if (entries.data.length < pageSize) return { transactions }
+    const cursor = z.int().positive().safeParse(data?.at(-1)?.sequence)
+    if (!cursor.success || (before !== undefined && cursor.data >= before)) return failed
+    before = cursor.data
+  }
+}
 
 export async function getWalletData() {
-  const supabase = await createClient()
+  const access = await prepareBetaPlayer()
+  if ('error' in access) return { error: access.error, betaAccessDenied: true }
+  const { supabase, userId } = access
 
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No authenticated' }
-
-  // 1. Get Wallet Balance
   const { data: wallet, error: walletError } = await supabase
     .from('wallets')
-    .select('*')
-    .eq('user_id', user.id)
+    .select('currency,balance_cents')
+    .eq('user_id', userId)
     .maybeSingle()
 
-  if (walletError) return { error: walletError.message }
-  if (!wallet) {
-    // Should be created by trigger, but handle as fallback
-    const { data: newWallet } = await supabase
-      .from('wallets')
-      .insert({ user_id: user.id, balance_cents: 0, currency: 'COP' })
-      .select()
-      .single()
-    return { wallet: newWallet, transactions: [] }
+  if (walletError || wallet?.currency !== 'DEMO'
+    || !Number.isSafeInteger(wallet.balance_cents) || wallet.balance_cents < 0) {
+    return { error: 'No pudimos confirmar tu saldo de fichas.' }
   }
 
-  // 2. Get Realized Ledger Entries (bóveda: depósitos, retiros, reembolsos, ajustes, transferencias, bonos)
-  const { data: ledger, error: ledgerError } = await supabase
-    .from('ledger')
-    .select('*')
-    .eq('user_id', user.id)
-    .in('type', ['deposit', 'withdrawal', 'refund', 'adjustment', 'admin_adjustment', 'transfer', 'bonus'])
-    .order('sequence', { ascending: false })
-    .limit(20)
-
-  // 3. Get Pending/Rejected Deposit Requests
-  const { data: depositRequests } = await supabase
-    .from('deposit_requests')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(10)
-
-  // 4. Get Withdrawal Requests
-  const { data: withdrawalRequests } = await supabase
-    .from('withdrawal_requests')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(10)
-
-  if (ledgerError) return { error: ledgerError.message }
-
-  // 5. Merge and Normalize Activity (solo bóveda para el jugador)
-  const activities: any[] = [
-    ...(ledger || []).map(tx => ({
-      id: tx.id,
-      type: tx.type,
-      amount_cents: tx.amount_cents,
-      direction: tx.direction,
-      balance_after_cents: tx.balance_after_cents,
-      status: 'completed',
-      created_at: tx.created_at,
-      description: tx.description || null
-    })),
-    ...(depositRequests || []).filter(dr => dr.status !== 'completed').map(dr => ({
-      id: dr.id,
-      type: 'deposit',
-      amount_cents: dr.amount_cents,
-      status: dr.status,
-      created_at: dr.created_at,
-      proof_url: dr.proof_url,
-      observations: dr.observations
-    })),
-    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed').map(wr => ({
-      id: wr.id,
-      type: 'withdrawal',
-      amount_cents: wr.amount_cents,
-      status: wr.status,
-      created_at: wr.created_at,
-      observations: wr.observations
-    }))
-  ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-
-  return { wallet, transactions: activities.slice(0, 20) }
+  const movements = await readMovements(supabase, userId)
+  if ('error' in movements) return { error: movements.error }
+  return { wallet, transactions: movements.transactions }
 }
 
 export async function getWalletHistory() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No authenticated' }
-
-  const { data: ledger } = await supabase
-    .from('ledger')
-    .select('*')
-    .eq('user_id', user.id)
-    .in('type', ['deposit', 'withdrawal', 'refund', 'adjustment', 'admin_adjustment', 'transfer', 'bonus'])
-    .order('sequence', { ascending: false })
-    .limit(100)
-
-  const { data: depositRequests } = await supabase
-    .from('deposit_requests')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(50)
-
-  const { data: withdrawalRequests } = await supabase
-    .from('withdrawal_requests')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(50)
-
-  const activities: any[] = [
-    ...(ledger || []).map(tx => ({
-      id: tx.id,
-      type: tx.type,
-      amount_cents: tx.amount_cents,
-      direction: tx.direction,
-      balance_after_cents: tx.balance_after_cents,
-      status: 'completed',
-      created_at: tx.created_at,
-      description: tx.description || null
-    })),
-    ...(depositRequests || []).filter(dr => dr.status !== 'completed').map(dr => ({
-      id: dr.id,
-      type: 'deposit',
-      amount_cents: dr.amount_cents,
-      status: dr.status,
-      created_at: dr.created_at,
-      proof_url: dr.proof_url,
-      observations: dr.observations
-    })),
-    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed').map(wr => ({
-      id: wr.id,
-      type: 'withdrawal',
-      amount_cents: wr.amount_cents,
-      status: wr.status,
-      created_at: wr.created_at,
-      observations: wr.observations
-    }))
-  ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-
-  return { transactions: activities }
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (error || !user) return { error: 'Inicia sesión para consultar tus movimientos.' }
+  const result = await readMovements(supabase, user.id)
+  return 'error' in result ? { error: result.error } : { transactions: result.transactions }
 }
 
-export async function createDepositRequest(amount: number, proofUrl: string, observations?: string) {
-  const amountParsed = depositAmountSchema.safeParse(Math.round(amount))
-  if (!amountParsed.success) {
-    return { error: amountParsed.error.issues?.[0]?.message ?? 'Monto inválido' }
+const rechargeReceipt = z.object({
+  success: z.literal(true),
+  ledger_id: z.uuid(),
+  amount_cents: z.literal(BETA_CREDIT_CENTS),
+  balance_after: z.int().min(BETA_CREDIT_CENTS),
+  reference_id: z.string(),
+  operation_id: z.uuid(),
+})
+
+const uncertain = 'No pudimos confirmar la recarga. Revisa el historial o vuelve a intentarlo con la misma solicitud.'
+
+export async function claimBetaRecharge(operationId: unknown) {
+  const operation = z.uuid().safeParse(operationId)
+  if (!operation.success) return { error: 'La solicitud no es válida. Vuelve a abrir la billetera.' }
+
+  // La bienvenida confirma que la sesión pertenece a un jugador habilitado.
+  // La RPC vuelve a verificar la identidad, la campaña, el asiento y el cupo.
+  const access = await prepareBetaPlayer()
+  if ('error' in access) return { error: access.error }
+  const { supabase, userId } = access
+  try {
+    const ip = await getClientIp()
+    const limits = await Promise.all([
+      checkDistributedRateLimit('beta1:recharge:ip:' + ip, 30, 60),
+      checkDistributedRateLimit('beta1:recharge:player:' + userId, 5, 60),
+    ])
+    if (limits.some(limit => !limit.success)) return { error: 'Espera un minuto antes de volver a intentarlo.' }
+  } catch {
+    return { error: 'La recarga no está disponible en este momento. Inténtalo más tarde.' }
   }
 
-  const obsParsed = observationsSchema.safeParse(observations)
-  const cleanObservations = obsParsed.success ? obsParsed.data : ''
+  try {
+    const { data, error } = await supabase.rpc('claim_beta_credit', {
+      p_kind: 'recharge', p_operation_id: operation.data,
+    }).abortSignal(AbortSignal.timeout(8_000))
+    if (error) {
+      if (error.message === 'Abono no disponible') {
+        return { error: 'Sal de la mesa y espera a que termine la mano pendiente antes de recargar.' }
+      }
+      if (error.message === 'Ya utilizaste tu recarga de Beta 1') {
+        return { error: 'Ya utilizaste tu recarga de Beta 1. Puedes ver el recibo en el historial.' }
+      }
+      if (error.code === '42501' || error.code === '55000') {
+        return { error: 'Recarga no disponible. Si el problema continúa, contacta a soporte.' }
+      }
+      return { error: uncertain }
+    }
 
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No authenticated' }
+    const parsed = rechargeReceipt.safeParse(data)
+    if (!parsed.success || parsed.data.operation_id !== operation.data
+      || parsed.data.reference_id !== 'beta1:recharge:' + userId) return { error: uncertain }
 
-  const { data: wallet } = await supabase
-    .from('wallets')
-    .select('id')
-    .eq('user_id', user.id)
-    .single()
-
-  if (!wallet) return { error: 'Wallet not found' }
-
-  const { error } = await supabase
-    .from('deposit_requests')
-    .insert({
-      user_id: user.id,
-      amount_cents: amountParsed.data * 100,
-      status: 'pending',
-      proof_url: proofUrl,
-      observations: cleanObservations || null,
-    })
-
-  if (error) return { error: error.message }
-
-  return { success: true, proofUrl }
+    revalidatePath('/wallet')
+    revalidatePath('/wallet/history')
+    revalidatePath('/dashboard')
+    return { receipt: { id: parsed.data.ledger_id, balanceAfter: parsed.data.balance_after } }
+  } catch {
+    return { error: uncertain }
+  }
 }

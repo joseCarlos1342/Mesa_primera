@@ -40,7 +40,7 @@ describe('SetPinPage', () => {
     const { container } = render(<SetPinPage />)
 
     expect(screen.getByRole('heading', { name: /crea tu clave/i, level: 1 })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 3 de 4')
+    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 3 de 3')
     expect(groupBoxes(/^clave de 6 dígitos$/i)).toHaveLength(6)
     expect(groupBoxes(/repite tu clave/i)).toHaveLength(6)
     expect(groupBoxes(/^clave de 6 dígitos$/i)[0]).toHaveAttribute('type', 'password')

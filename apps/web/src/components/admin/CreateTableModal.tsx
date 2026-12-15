@@ -6,40 +6,34 @@ import { createTable, createCustomTable } from "@/app/actions/admin-tables";
 import type { TableCategory } from "@/app/actions/admin-tables";
 import { useRouter } from "next/navigation";
 import {
-  COP_CENTS,
+  BETA_HAND_LIMIT_CENTS, BETA_PIQUE_LIMIT_ERROR,
+  COP_CENTS as UNITS_PER_CHIP,
   DEFAULT_ENTRY_PRESETS,
   DEFAULT_PIQUE_PRESETS,
-  TABLE_AMOUNT_STEP_COP,
+  TABLE_AMOUNT_STEP_COP as CHIP_STEP,
 } from "@/config/table-presets";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips, formatNumber } from "@/lib/admin-format";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { controlClasses } from "./ui/field";
 import { AdminSheet } from "./ui/sheet";
 
-const CHIP_DENOMS = [
-  { value: 100000, label: "$1K" },
-  { value: 200000, label: "$2K" },
-  { value: 500000, label: "$5K" },
-  { value: 1000000, label: "$10K" },
-  { value: 2000000, label: "$20K" },
-  { value: 5000000, label: "$50K" },
-] as const;
+const CHIP_DENOMS = [100000, 200000, 500000, 1000000, 2000000, 5000000] as const;
 
 type FinancialField = "entry" | "pique";
 type FinancialErrors = Partial<Record<FinancialField, string>>;
 
-function parseCustomCopAmount(value: string, fallbackCents: number, fieldName: string) {
+function parseCustomChipsAmount(value: string, fallbackCents: number, fieldName: string) {
   if (!value) return { cents: fallbackCents };
-  if (!/^\d+$/.test(value)) return { error: `${fieldName} debe ser un monto entero en pesos COP.` };
+  if (!/^\d+$/.test(value)) return { error: `${fieldName} debe ser un monto entero de fichas.` };
 
-  const pesos = Number(value);
-  const cents = pesos * COP_CENTS;
-  if (!Number.isSafeInteger(cents) || pesos <= 0) {
-    return { error: `${fieldName} debe ser mayor a $0.` };
+  const chips = Number(value);
+  const cents = chips * UNITS_PER_CHIP;
+  if (!Number.isSafeInteger(cents) || chips <= 0) {
+    return { error: `${fieldName} debe ser mayor a cero.` };
   }
-  if (pesos % TABLE_AMOUNT_STEP_COP !== 0) {
-    return { error: `El monto debe ser múltiplo de $${TABLE_AMOUNT_STEP_COP.toLocaleString("es-CO")} COP.` };
+  if (chips % CHIP_STEP !== 0) {
+    return { error: `El monto debe ser múltiplo de ${CHIP_STEP.toLocaleString("es-CO")} fichas.` };
   }
 
   return { cents };
@@ -49,8 +43,8 @@ export function CreateTableModal() {
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [category, setCategory] = useState<TableCategory>("common");
-  const [customEntryCop, setCustomEntryCop] = useState("");
-  const [customPiqueCop, setCustomPiqueCop] = useState("");
+  const [customEntryChips, setCustomEntryChips] = useState("");
+  const [customPiqueChips, setCustomPiqueChips] = useState("");
   const [financialErrors, setFinancialErrors] = useState<FinancialErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const entryInputRef = useRef<HTMLInputElement>(null);
@@ -77,8 +71,8 @@ export function CreateTableModal() {
 
   const resetForm = () => {
     setFormData({ name: "", max_players: 7, min_entry_cents: 5_000_000, min_pique_cents: 500_000, disabled_chips: [] });
-    setCustomEntryCop("");
-    setCustomPiqueCop("");
+    setCustomEntryChips("");
+    setCustomPiqueChips("");
     setFinancialErrors({});
     setSubmitError(null);
   };
@@ -88,14 +82,14 @@ export function CreateTableModal() {
       ...previous,
       [field === "entry" ? "min_entry_cents" : "min_pique_cents"]: cents,
     }));
-    if (field === "entry") setCustomEntryCop("");
-    else setCustomPiqueCop("");
+    if (field === "entry") setCustomEntryChips("");
+    else setCustomPiqueChips("");
     setFinancialErrors((previous) => ({ ...previous, [field]: undefined }));
   };
 
   const updateCustomAmount = (field: FinancialField, value: string) => {
-    if (field === "entry") setCustomEntryCop(value);
-    else setCustomPiqueCop(value);
+    if (field === "entry") setCustomEntryChips(value);
+    else setCustomPiqueChips(value);
     setFinancialErrors((previous) => ({ ...previous, [field]: undefined }));
   };
 
@@ -106,13 +100,14 @@ export function CreateTableModal() {
     let minEntryCents = formData.min_entry_cents;
     let minPiqueCents = formData.min_pique_cents;
     if (category === "custom") {
-      const entryResult = parseCustomCopAmount(customEntryCop, minEntryCents, "El saldo mínimo");
-      const piqueResult = parseCustomCopAmount(customPiqueCop, minPiqueCents, "El pique mínimo");
+      const entryResult = parseCustomChipsAmount(customEntryChips, minEntryCents, "El saldo mínimo");
+      const piqueResult = parseCustomChipsAmount(customPiqueChips, minPiqueCents, "El pique mínimo");
       const errors: FinancialErrors = {};
 
       if ("error" in entryResult) errors.entry = entryResult.error;
       else minEntryCents = entryResult.cents;
       if ("error" in piqueResult) errors.pique = piqueResult.error;
+      else if (piqueResult.cents > BETA_HAND_LIMIT_CENTS) errors.pique = BETA_PIQUE_LIMIT_ERROR;
       else minPiqueCents = piqueResult.cents;
       if (!errors.entry && !errors.pique && minEntryCents < minPiqueCents) {
         errors.entry = "El saldo mínimo debe ser mayor o igual al pique mínimo.";
@@ -226,8 +221,8 @@ export function CreateTableModal() {
             <div className="flex items-start gap-3 rounded-[6px] border border-adm-line bg-adm-surface-2 p-3">
               <Info className="mt-0.5 size-4 shrink-0 text-adm-fg-muted" aria-hidden />
               <p className="text-[13px] leading-relaxed text-adm-fg-muted">
-                Mesa común: saldo mínimo de entrada <span className="font-mono text-adm-fg">$50.000</span>, pique{" "}
-                <span className="font-mono text-adm-fg">$5.000</span> y todas las fichas habilitadas.
+                Mesa común: saldo mínimo de entrada <span className="font-mono text-adm-fg">50.000 fichas</span>, pique{" "}
+                <span className="font-mono text-adm-fg">5.000 fichas</span> y todas las fichas habilitadas.
               </p>
             </div>
           )}
@@ -241,27 +236,27 @@ export function CreateTableModal() {
                     <button
                       key={p.valueCents}
                       type="button"
-                      aria-pressed={!customEntryCop && formData.min_entry_cents === p.valueCents}
+                      aria-pressed={!customEntryChips && formData.min_entry_cents === p.valueCents}
                       onClick={() => selectPreset("entry", p.valueCents)}
-                      className={chip(!customEntryCop && formData.min_entry_cents === p.valueCents)}
+                      className={chip(!customEntryChips && formData.min_entry_cents === p.valueCents)}
                     >
-                      {p.label}
+                      {formatNumber(p.valueCents / UNITS_PER_CHIP)}
                     </button>
                   ))}
                 </div>
-                <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-entry-cop">
-                  Otro saldo mínimo (COP)
+                <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-entry-chips">
+                  Otro saldo mínimo (fichas)
                 </label>
                 <input
-                  id="custom-min-entry-cop"
+                  id="custom-min-entry-chips"
                   ref={entryInputRef}
-                  name="custom-min-entry-cop"
+                  name="custom-min-entry-chips"
                   type="number"
                   inputMode="numeric"
                   autoComplete="off"
-                  min={TABLE_AMOUNT_STEP_COP}
-                  step={TABLE_AMOUNT_STEP_COP}
-                  value={customEntryCop}
+                  min={CHIP_STEP}
+                  step={CHIP_STEP}
+                  value={customEntryChips}
                   onChange={(event) => updateCustomAmount("entry", event.currentTarget.value)}
                   aria-describedby={financialErrors.entry ? "custom-min-entry-error" : "custom-min-entry-help"}
                   aria-invalid={Boolean(financialErrors.entry)}
@@ -269,7 +264,7 @@ export function CreateTableModal() {
                   className={cn(controlClasses, "h-10 px-3 font-mono tabular-nums")}
                 />
                 <p id="custom-min-entry-help" className="text-[12px] text-adm-fg-muted">
-                  Pesos COP enteros, en múltiplos de $1.000. Actual: {formatCurrency(customEntryCop ? Number(customEntryCop) * COP_CENTS : formData.min_entry_cents)}.
+                  Usa múltiplos de 1.000 fichas. Valor actual de {formatAdminChips(customEntryChips ? Number(customEntryChips) * UNITS_PER_CHIP : formData.min_entry_cents)}.
                 </p>
                 {financialErrors.entry && <p id="custom-min-entry-error" role="alert" className="text-[12px] text-adm-danger">{financialErrors.entry}</p>}
               </fieldset>
@@ -281,27 +276,28 @@ export function CreateTableModal() {
                     <button
                       key={p.valueCents}
                       type="button"
-                      aria-pressed={!customPiqueCop && formData.min_pique_cents === p.valueCents}
+                      aria-pressed={!customPiqueChips && formData.min_pique_cents === p.valueCents}
                       onClick={() => selectPreset("pique", p.valueCents)}
-                      className={chip(!customPiqueCop && formData.min_pique_cents === p.valueCents)}
+                      className={chip(!customPiqueChips && formData.min_pique_cents === p.valueCents)}
                     >
-                      {p.label}
+                      {formatNumber(p.valueCents / UNITS_PER_CHIP)}
                     </button>
                   ))}
                 </div>
-                <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-pique-cop">
-                  Otro pique mínimo (COP)
+                <label className="block text-[12px] text-adm-fg-muted" htmlFor="custom-min-pique-chips">
+                  Otro pique mínimo (fichas)
                 </label>
                 <input
-                  id="custom-min-pique-cop"
+                  id="custom-min-pique-chips"
                   ref={piqueInputRef}
-                  name="custom-min-pique-cop"
+                  name="custom-min-pique-chips"
                   type="number"
                   inputMode="numeric"
                   autoComplete="off"
-                  min={TABLE_AMOUNT_STEP_COP}
-                  step={TABLE_AMOUNT_STEP_COP}
-                  value={customPiqueCop}
+                  min={CHIP_STEP}
+                  step={CHIP_STEP}
+                  max={BETA_HAND_LIMIT_CENTS / UNITS_PER_CHIP}
+                  value={customPiqueChips}
                   onChange={(event) => updateCustomAmount("pique", event.currentTarget.value)}
                   aria-describedby={financialErrors.pique ? "custom-min-pique-error" : "custom-min-pique-help"}
                   aria-invalid={Boolean(financialErrors.pique)}
@@ -309,7 +305,7 @@ export function CreateTableModal() {
                   className={cn(controlClasses, "h-10 px-3 font-mono tabular-nums")}
                 />
                 <p id="custom-min-pique-help" className="text-[12px] text-adm-fg-muted">
-                  Pesos COP enteros, en múltiplos de $1.000. Actual: {formatCurrency(customPiqueCop ? Number(customPiqueCop) * COP_CENTS : formData.min_pique_cents)}.
+                  Usa múltiplos de 1.000 hasta 100.000 fichas. Valor actual de {formatAdminChips(customPiqueChips ? Number(customPiqueChips) * UNITS_PER_CHIP : formData.min_pique_cents)}.
                 </p>
                 {financialErrors.pique && <p id="custom-min-pique-error" role="alert" className="text-[12px] text-adm-danger">{financialErrors.pique}</p>}
               </fieldset>
@@ -320,17 +316,17 @@ export function CreateTableModal() {
                 </legend>
                 <div className="grid grid-cols-3 gap-2">
                   {CHIP_DENOMS.map((denom) => {
-                    const isDisabled = formData.disabled_chips.includes(denom.value);
+                    const isDisabled = formData.disabled_chips.includes(denom);
                     return (
                       <button
-                        key={denom.value}
+                        key={denom}
                         type="button"
                         aria-pressed={!isDisabled}
-                        onClick={() => toggleChip(denom.value)}
+                        onClick={() => toggleChip(denom)}
                         disabled={!isDisabled && enabledChipCount <= 1}
                         className={cn(chip(!isDisabled), "font-mono", isDisabled && "line-through", "disabled:cursor-not-allowed disabled:opacity-50")}
                       >
-                        {denom.label}
+                        {formatNumber(denom / UNITS_PER_CHIP)}
                       </button>
                     );
                   })}

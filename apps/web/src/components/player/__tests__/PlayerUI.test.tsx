@@ -54,9 +54,9 @@ describe('Section', () => {
 
 describe('ListRow', () => {
   it('renderiza como enlace con icono y chevron cuando hay href', () => {
-    render(<ListRow icon={Wallet} title="Cargar" href="/wallet/deposit" ariaLabel="Cargar saldo" />)
+    render(<ListRow icon={Wallet} title="Cargar" href="/wallet/recharge" ariaLabel="Cargar saldo" />)
     const link = screen.getByRole('link', { name: 'Cargar saldo' })
-    expect(link).toHaveAttribute('href', '/wallet/deposit')
+    expect(link).toHaveAttribute('href', '/wallet/recharge')
   })
 
   it('renderiza como botón cuando hay onClick y dispara el click', () => {
@@ -95,17 +95,17 @@ describe('RowList', () => {
 describe('Money', () => {
   it('antepone + verde para créditos', () => {
     render(<Money cents={50000} direction="credit" />)
-    expect(screen.getByTestId('money')).toHaveTextContent('+$500')
+    expect(screen.getByTestId('money')).toHaveTextContent('+500 fichas')
   })
 
   it('antepone − para débitos (U+2212)', () => {
     render(<Money cents={50000} direction="debit" />)
-    expect(screen.getByTestId('money')).toHaveTextContent('\u2212$500')
+    expect(screen.getByTestId('money')).toHaveTextContent('\u2212500 fichas')
   })
 
   it('sin dirección no antepone signo y trata null como 0', () => {
     render(<Money cents={null} />)
-    expect(screen.getByTestId('money')).toHaveTextContent('$0')
+    expect(screen.getByTestId('money')).toHaveTextContent('0 fichas')
   })
 })
 

@@ -204,16 +204,21 @@ describe('Admin Ledger Server Actions', () => {
   });
 
   describe('getUserProfile', () => {
-    it('returns zero balance when wallet is missing and keeps nullable profile fields', async () => {
+    it.each([
+      [null, null],
+      [{ currency: 'COP', balance_cents: 500 }, null],
+      [{ currency: 'DEMO', balance_cents: 0 }, 0],
+      [{ currency: 'DEMO', balance_cents: 3_200_000_000 }, 3_200_000_000],
+    ])('distingue ausencia de saldo y cero confirmado en auditoría %j', async (wallet, balance) => {
       mockSupabase.single.mockResolvedValueOnce({ data: { role: 'admin' }, error: null });
       mockSupabase.single.mockResolvedValueOnce({ data: { id: 'user-1', full_name: null, username: null }, error: null });
-      mockSupabase.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+      mockSupabase.maybeSingle.mockResolvedValueOnce({ data: wallet, error: null });
 
       await expect(getUserProfile('user-1')).resolves.toEqual({
         id: 'user-1',
         full_name: null,
         username: null,
-        balance: 0,
+        balance,
       });
     });
   });

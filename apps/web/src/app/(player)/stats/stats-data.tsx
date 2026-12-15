@@ -1,17 +1,15 @@
 import { getMyStats, getLeaderboard } from '@/app/actions/stats'
-import { getBonusStatus } from '@/app/actions/bonus'
 import { Skeleton } from '@/components/player/PlayerUI'
 
 /** Async server component that fetches data and passes it down. */
 export async function StatsData() {
-  const [stats, leaderboard, bonusStatus] = await Promise.all([
+  const [stats, leaderboard] = await Promise.all([
     getMyStats(),
     getLeaderboard('total_ganadas'),
-    getBonusStatus(),
   ])
 
   const { StatsClient } = await import('./_components/StatsClient')
-  return <StatsClient initialStats={stats} initialLeaderboard={leaderboard} initialBonusStatus={bonusStatus} />
+  return <StatsClient initialStats={stats} initialLeaderboard={leaderboard} />
 }
 
 export function StatsLoadingSkeleton() {

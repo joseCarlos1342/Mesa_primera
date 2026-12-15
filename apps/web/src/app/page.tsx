@@ -1,15 +1,14 @@
+import { BETA_DESCRIPTION } from '@/components/landing/public-content'
 import type { Metadata } from 'next'
 import { LandingContent } from '@/components/landing/LandingContent'
 
 export const metadata: Metadata = {
   title: 'Primera Riverada los 4 Ases | Club en Neiva',
-  description:
-    'Club de cartas Primera, dominó y entretenimiento en Neiva, Huila. Juega online en tiempo real o visítanos con amigos.',
+  description: BETA_DESCRIPTION,
   alternates: { canonical: 'https://primerariveradalos4ases.com/' },
   openGraph: {
     title: 'Primera Riverada los 4 Ases | Club en Neiva',
-    description:
-      'Club de cartas Primera, dominó y entretenimiento en Neiva, Huila. Juega online en tiempo real o visítanos con amigos.',
+    description: BETA_DESCRIPTION,
     url: 'https://primerariveradalos4ases.com/',
     siteName: 'Primera Riverada los 4 Ases',
     type: 'website',
@@ -20,7 +19,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@primerariverada',
     title: 'Primera Riverada los 4 Ases | Club en Neiva',
-    description: 'Club de cartas Primera, dominó y entretenimiento en Neiva. Juega online o visítanos con amigos.',
+    description: BETA_DESCRIPTION,
     images: ['/og-image'],
   },
 }

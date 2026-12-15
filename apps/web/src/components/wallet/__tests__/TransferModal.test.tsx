@@ -1,243 +1,135 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { WalletContent } from '../WalletContent'
 
-import { TransferModal } from '../TransferModal'
-import { lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
-import { getAvatarSvg } from '@/utils/avatars'
-
+const mockLookup = jest.fn()
+const mockSend = jest.fn()
 jest.mock('@/app/actions/transfer', () => ({
-  lookupUserByPhone: jest.fn(),
-  transferToPlayer: jest.fn(),
+  lookupBetaRecipient: (...args: unknown[]) => mockLookup(...args),
+  sendBetaTransfer: (...args: unknown[]) => mockSend(...args),
 }))
 
-jest.mock('@/utils/avatars', () => ({
-  getAvatarSvg: jest.fn(() => null),
-}))
+const wallet = { balance_cents: 10_000_000 }
+const movement = {
+  id: 'id', type: 'demo_transfer', amount_cents: 100_000, direction: 'credit',
+  created_at: '2026-12-14T00:00:00Z', status: 'completed',
+}
+const button = (name: string) => screen.getByRole('button', { name })
+const input = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
-const mockLookupUserByPhone = lookupUserByPhone as jest.MockedFunction<typeof lookupUserByPhone>
-const mockTransferToPlayer = transferToPlayer as jest.MockedFunction<typeof transferToPlayer>
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const mockGetAvatarSvg = getAvatarSvg as jest.MockedFunction<typeof getAvatarSvg>
+function open(amount = '50000', alias = 'Beto') {
+  render(<WalletContent wallet={wallet} transactions={[movement]} />)
+  fireEvent.click(button('Enviar fichas'))
+  input('Alias exacto del jugador', alias)
+  input('Cantidad de fichas', amount)
+  fireEvent.click(button('Revisar envío'))
+}
 
-describe('TransferModal', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
-    mockGetAvatarSvg.mockReturnValue(null)
-    mockLookupUserByPhone.mockResolvedValue({ user: { id: 'user-2', username: 'AsDelDestino', avatar_url: null, level: 8 } } as never)
-    mockTransferToPlayer.mockResolvedValue({ referenceId: 'ref-1', senderBalanceAfter: 150000 } as never)
-  })
+beforeEach(() => {
+  jest.resetAllMocks()
+  mockLookup.mockResolvedValue({ user: { username: 'Beto', id: 'recipient' } })
+  mockSend.mockImplementation(async (operationId: string, _: string, amountCents: number) => ({
+    success: true, operationId, amountCents, senderBalanceAfter: wallet.balance_cents - amountCents,
+  }))
+})
 
-  it('no renderiza nada cuando isOpen es false', () => {
-    const { container } = render(<TransferModal isOpen={false} onClose={jest.fn()} currentBalance={275000} />)
-    expect(container.firstChild).toBeNull()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
+it('recibir no consume el envío y confirmar dos veces genera una sola operación', async () => {
+  open('50000', ' Beto ')
+  const confirm = await screen.findByRole('button', { name: 'Confirmar envío' })
+  expect(mockLookup).toHaveBeenCalledWith('Beto')
+  expect(screen.getByRole('dialog')).toHaveTextContent(/50.000 fichas a Beto/)
+  expect(mockSend).not.toHaveBeenCalled()
+  fireEvent.click(confirm)
+  fireEvent.click(confirm)
+  expect(await screen.findByText('Envío confirmado')).toBeInTheDocument()
+  expect(mockSend).toHaveBeenCalledTimes(1)
+  expect(mockSend).toHaveBeenCalledWith(expect.any(String), 'recipient', 5_000_000)
+  expect(screen.getByRole('dialog')).toHaveTextContent(/Saldo al confirmar.*50.000 fichas/)
+  fireEvent.click(button('Listo'))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Enviar fichas' })).not.toBeInTheDocument()
+})
 
-  it('renderiza la hoja con título y primer paso', () => {
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
+it('lee el cupo utilizado en mesa desde los movimientos propios de la billetera', () => {
+  render(<WalletContent wallet={wallet} transactions={[{ ...movement, direction: 'debit' }]} />)
+  expect(screen.getByText(/ya utilizaste tu único envío/i)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Enviar fichas' })).not.toBeInTheDocument()
+})
+
+it.each(['0', '500', '1500', '51000', '1e3', '-1000', '1.000'])('rechaza %s antes de buscar', (amount) => {
+  open(amount)
+  expect(screen.getByRole('alert')).toHaveTextContent(/1.000/)
+  expect(screen.getByRole('alert')).toHaveFocus()
+  expect(mockLookup).not.toHaveBeenCalled()
+})
+
+it('rechaza un alias inválido y permite corregirlo', async () => {
+  open('1000', '*')
+  expect(screen.getByRole('alert')).toHaveTextContent(/alias/i)
+  expect(mockLookup).not.toHaveBeenCalled()
+  input('Alias exacto del jugador', 'Beto')
+  mockLookup.mockResolvedValueOnce({ error: 'Jugador no disponible' })
+  fireEvent.click(button('Revisar envío'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Jugador no disponible')
+  expect(mockSend).not.toHaveBeenCalled()
+  fireEvent.click(button('Cerrar'))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('al editar cambia el destinatario antes de generar la operación', async () => {
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Editar' }))
+  input('Alias exacto del jugador', 'Carlos')
+  mockLookup.mockResolvedValueOnce({ user: { username: 'Carlos', id: 'other' } })
+  fireEvent.click(button('Revisar envío'))
+  mockSend.mockResolvedValueOnce({ success: false, error: 'Envío ya utilizado', retryable: false })
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirmar envío' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Envío ya utilizado')
+  expect(mockSend).toHaveBeenCalledWith(expect.any(String), 'other', 5_000_000)
+  expect(screen.queryByRole('button', { name: 'Reintentar envío' })).not.toBeInTheDocument()
+})
+
+it('ante un recibo ajeno y un fallo de red conserva el mismo identificador', async () => {
+  open('1000')
+  mockSend.mockResolvedValueOnce({ success: true, operationId: 'ajena', amountCents: 100_000, senderBalanceAfter: 9_900_000 })
+    .mockRejectedValueOnce(new Error('internal'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirmar envío' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/historial/i)
+  fireEvent.click(button('Reintentar envío'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Reintentar envío' }))
+  expect(await screen.findByText('Envío confirmado')).toBeInTheDocument()
+  expect(mockSend).toHaveBeenCalledTimes(3)
+  for (const call of mockSend.mock.calls) expect(call).toEqual(mockSend.mock.calls[0])
+})
+
+it('no muestra detalles internos cuando falla la búsqueda', async () => {
+  mockLookup.mockRejectedValueOnce(new Error('internal'))
+  open()
+  expect(await screen.findByRole('alert')).not.toHaveTextContent('internal')
+})
+
+it('libera la pantalla tras una respuesta perdida y permite repetir la solicitud', async () => {
+  jest.useFakeTimers()
+  try {
+    mockSend.mockReturnValueOnce(new Promise(() => {}))
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar envío' }))
+    fireEvent.click(button('Cerrar'))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Transferir saldo' })).toBeInTheDocument()
-    expect(screen.getByText(/paso 1 de 4/i)).toBeInTheDocument()
-  })
-
-  it('permite buscar destinatario y avanzar a confirmación', async () => {
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-
-    await waitFor(() => {
-      expect(mockLookupUserByPhone).toHaveBeenCalledWith('3001234567')
-      expect(screen.getByText('AsDelDestino')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /^confirmar$/i })).toBeInTheDocument()
-    })
-  })
-
-  it('normaliza teléfono, permite buscar con Enter y renderiza avatar custom', async () => {
-    mockLookupUserByPhone.mockResolvedValue({ user: { id: 'user-2', username: 'AsDelDestino', avatar_url: 'as-oros', level: 8 } } as never)
-    mockGetAvatarSvg.mockReturnValue(<svg data-testid="recipient-avatar" />)
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-
-    const input = screen.getByPlaceholderText('3001234567')
-    fireEvent.change(input, { target: { value: '+57 300-123-456789' } })
-    expect(input).toHaveValue('5730012345')
-
-    fireEvent.keyDown(input, { key: 'Enter' })
-
-    await waitFor(() => {
-      expect(mockLookupUserByPhone).toHaveBeenCalledWith('5730012345')
-      expect(screen.getByTestId('recipient-avatar')).toBeInTheDocument()
-    })
-  })
-
-  it('no busca con teléfono vacío y limpia error al editar el teléfono', async () => {
-    mockLookupUserByPhone.mockResolvedValue({ error: 'Jugador no encontrado' } as never)
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-
-    fireEvent.keyDown(screen.getByPlaceholderText('3001234567'), { key: 'Enter' })
-    expect(mockLookupUserByPhone).not.toHaveBeenCalled()
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    expect(await screen.findByText(/jugador no encontrado/i)).toBeInTheDocument()
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234568' } })
-    expect(screen.queryByText(/jugador no encontrado/i)).not.toBeInTheDocument()
-  })
-
-  it('muestra error en AuthAlert si lookupUserByPhone falla', async () => {
-    mockLookupUserByPhone.mockResolvedValue({ error: 'Jugador no encontrado' } as never)
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-
-    expect(await screen.findByText(/jugador no encontrado/i)).toBeInTheDocument()
-  })
-
-  it('valida monto mínimo y saldo disponible antes de continuar', async () => {
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    fireEvent.click(await screen.findByRole('button', { name: /^confirmar$/i }))
-
-    const amountInput = screen.getByPlaceholderText('0')
-    fireEvent.change(amountInput, { target: { value: '999' } })
-    expect(screen.getByText(/monto mínimo: \$1.000/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /continuar/i })).toBeDisabled()
-
-    fireEvent.change(amountInput, { target: { value: '3000' } })
-    expect(screen.getByText(/excede tu saldo disponible/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /continuar/i })).toBeDisabled()
-  })
-
-  it('permite volver entre pasos y buscar otro destinatario', async () => {
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '1234' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    expect(await screen.findByText('AsDelDestino')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /volver al paso anterior/i }))
-    expect(screen.getByText(/buscar destinatario/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    fireEvent.click(await screen.findByRole('button', { name: /buscar otro/i }))
-    expect(screen.getByText(/buscar destinatario/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    fireEvent.click(await screen.findByRole('button', { name: /^confirmar$/i }))
-    expect(screen.getByText(/ingresar monto/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /volver al paso anterior/i }))
-    expect(screen.getByText(/confirmar destinatario/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
-    const amountInput = screen.getByPlaceholderText('0')
-    fireEvent.change(amountInput, { target: { value: '1000' } })
-    fireEvent.keyDown(amountInput, { key: 'Enter' })
-    expect(screen.getByText(/revisar y confirmar/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /volver al paso anterior/i }))
-    expect(screen.getByText(/ingresar monto/i)).toBeInTheDocument()
-  })
-
-  it('completa la transferencia exitosa y muestra resultado', async () => {
-    const onClose = jest.fn()
-    render(<TransferModal isOpen={true} onClose={onClose} currentBalance={275000} />)
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    fireEvent.click(await screen.findByRole('button', { name: /^confirmar$/i }))
-
-    fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '1000' } })
-    fireEvent.click(screen.getByRole('button', { name: /continuar/i }))
-    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
-
-    await waitFor(() => {
-      expect(mockTransferToPlayer).toHaveBeenCalledWith(expect.stringMatching(UUID), 'user-2', 100000)
-      expect(screen.getByText(/transferencia exitosa/i)).toBeInTheDocument()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /^cerrar$/i }))
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('muestra error del transfer y permite cerrar reseteando el modal', async () => {
-    const onClose = jest.fn()
-    mockTransferToPlayer.mockResolvedValue({ error: 'Saldo insuficiente' } as never)
-    render(<TransferModal isOpen={true} onClose={onClose} currentBalance={275000} />)
-
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    fireEvent.click(await screen.findByRole('button', { name: /^confirmar$/i }))
-    fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '1000' } })
-    fireEvent.click(screen.getByRole('button', { name: /continuar/i }))
-    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
-
-    expect(await screen.findByText(/saldo insuficiente/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /cerrar transferencia/i }))
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  async function reachReview() {
-    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: /buscar jugador/i }))
-    fireEvent.click(await screen.findByRole('button', { name: /^confirmar$/i }))
-    fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '1000' } })
-    fireEvent.click(screen.getByRole('button', { name: /continuar/i }))
+    await act(() => jest.advanceTimersByTimeAsync(15_000))
+    fireEvent.click(button('Reintentar envío'))
+    expect(await screen.findByText('Envío confirmado')).toBeInTheDocument()
+    expect(mockSend.mock.calls[1]).toEqual(mockSend.mock.calls[0])
+  } finally {
+    jest.useRealTimers()
   }
+})
 
-  it('reintenta con el mismo operationId tras un fallo transitorio', async () => {
-    mockTransferToPlayer
-      .mockResolvedValueOnce({ error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true } as never)
-      .mockRejectedValueOnce(new Error('red caída'))
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-    await reachReview()
-
-    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
-    fireEvent.click(await screen.findByRole('button', { name: /^reintentar$/i }))
-    await screen.findByRole('button', { name: /^reintentar$/i })
-
-    expect(mockTransferToPlayer).toHaveBeenCalledTimes(2)
-    const [first, second] = mockTransferToPlayer.mock.calls
-    expect(first[0]).toMatch(UUID)
-    expect(second[0]).toBe(first[0])
-  })
-
-  it('genera una operación nueva si se vuelve a cambiar el monto', async () => {
-    mockTransferToPlayer.mockResolvedValue({ error: 'Saldo insuficiente' } as never)
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-    await reachReview()
-    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
-    await screen.findByText(/saldo insuficiente/i)
-    expect(screen.getByRole('button', { name: /^confirmar$/i })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /^cancelar$/i }))
-    fireEvent.click(screen.getByRole('button', { name: /continuar/i }))
-    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
-    await waitFor(() => expect(mockTransferToPlayer).toHaveBeenCalledTimes(2))
-    expect(mockTransferToPlayer.mock.calls[1][0]).not.toBe(mockTransferToPlayer.mock.calls[0][0])
-  })
-
-  it('no envía dos veces con doble toque mientras espera', async () => {
-    let resolve!: (value: never) => void
-    mockTransferToPlayer.mockReturnValueOnce(new Promise((r) => { resolve = r }))
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-    await reachReview()
-    const confirm = screen.getByRole('button', { name: /^confirmar$/i })
-    fireEvent.click(confirm)
-    fireEvent.click(screen.getByRole('button', { name: /enviando/i }))
-    expect(mockTransferToPlayer).toHaveBeenCalledTimes(1)
-    resolve({ success: true, operationId: 'x', amountCents: 100000, senderBalanceAfter: 175000 } as never)
-    expect(await screen.findByText(/transferencia exitosa/i)).toBeInTheDocument()
-  })
-
-  it('vuelve al monto desde la flecha en la revisión', async () => {
-    render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
-    await reachReview()
-    fireEvent.click(screen.getByRole('button', { name: /volver al paso anterior/i }))
-    expect(screen.getByText(/ingresar monto/i)).toBeInTheDocument()
-  })
+it('mantiene la misma operación cuando el servidor pide reintentar', async () => {
+  open('1000')
+  mockSend.mockResolvedValueOnce({ success: false, retryable: true, error: 'Vuelve a intentar' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirmar envío' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Vuelve a intentar')
+  fireEvent.click(button('Reintentar envío'))
+  expect(await screen.findByText('Envío confirmado')).toBeInTheDocument()
+  expect(mockSend.mock.calls[0]).toEqual(mockSend.mock.calls[1])
 })

@@ -25,20 +25,20 @@ describe('CustomMesaModal', () => {
   it('permite reactivar una ficha deshabilitada', () => {
     render(<CustomMesaModal isOpen onClose={onClose} onCreateMesa={onCreateMesa} creating={false} />)
 
-    const chip = screen.getByRole('button', { name: /Ficha de \$1k/ })
+    const chip = screen.getByRole('button', { name: /Ficha de 1k/ })
     fireEvent.click(chip)
-    expect(screen.getByRole('button', { name: 'Ficha de $1k, deshabilitada' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Ficha de 1k, deshabilitada' })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByText('(5/6)')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ficha de $1k, deshabilitada' }))
-    expect(screen.getByRole('button', { name: 'Ficha de $1k, habilitada' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Ficha de 1k, deshabilitada' }))
+    expect(screen.getByRole('button', { name: 'Ficha de 1k, habilitada' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('(6/6)')).toBeInTheDocument()
   })
 
   it('bloquea la creación cuando todas las fichas están deshabilitadas', () => {
     render(<CustomMesaModal isOpen onClose={onClose} onCreateMesa={onCreateMesa} creating={false} />)
 
-    for (const label of ['$1k', '$2k', '$5k', '$10k', '$20k', '$50k']) {
+    for (const label of ['1k', '2k', '5k', '10k', '20k', '50k']) {
       fireEvent.click(screen.getByRole('button', { name: `Ficha de ${label}, habilitada` }))
     }
 
@@ -51,9 +51,9 @@ describe('CustomMesaModal', () => {
 
     fireEvent.change(screen.getByLabelText(/nombre de la mesa/i), { target: { value: 'Mesa Final' } })
     fireEvent.click(screen.getByRole('button', { name: '4' }))
-    fireEvent.click(screen.getByRole('button', { name: '$100.000' }))
-    fireEvent.click(screen.getByRole('button', { name: '$10.000' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Ficha de $1k, habilitada' }))
+    fireEvent.click(screen.getByRole('button', { name: '100.000' }))
+    fireEvent.click(screen.getByRole('button', { name: '10.000' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ficha de 1k, habilitada' }))
     fireEvent.click(screen.getByRole('button', { name: 'Crear mesa' }))
 
     expect(onCreateMesa).toHaveBeenCalledWith({

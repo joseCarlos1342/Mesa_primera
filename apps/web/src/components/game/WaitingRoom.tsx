@@ -2,11 +2,12 @@
 
 import type { Room } from '@colyseus/sdk'
 import { AlertCircle, Check, Loader2 } from 'lucide-react'
-import { formatAmount, formatCurrency } from '@/utils/format'
+import { formatChips } from '@/utils/format'
+import { TransferModal } from '@/components/wallet/TransferModal'
 import { PlayerAvatar } from '@/components/player/PlayerAvatar'
 import { TableSurface } from './TableSurface'
 import {
-  BrokeSelfPanel, EMPTY_LOBBY, LOBBY_STATUS_LABEL, RechargeWaitPanel, SpectatorVotePanel,
+  BrokeSelfPanel, EMPTY_LOBBY, LOBBY_STATUS_LABEL, rechargeHint, SpectatorVotePanel,
   type LobbyStatus, type WaitingRoomLobby,
 } from './BrokeLobbyPanel'
 
@@ -16,6 +17,8 @@ export interface WaitingPlayer {
   readonly id: string
   readonly nickname: string
   readonly chips: number
+  readonly isWaiting?: boolean
+  readonly connected?: boolean
   readonly isReady?: boolean
   readonly avatarUrl?: string | null
   /** Flujo del jugador sin saldo ("" si juega normalmente). */
@@ -28,6 +31,7 @@ interface WaitingRoomProps {
   readonly maxPlayers?: number
   readonly requiredPlayers: number
   readonly countdown: number
+  readonly minEntry?: number
   readonly minPique: number
   readonly proposedPique: number
   readonly proposedPiqueBy: string
@@ -39,7 +43,6 @@ interface WaitingRoomProps {
   readonly showPiqueOptions: boolean
   readonly onTogglePiqueOptions: (open: boolean) => void
   readonly insufficientBalance: { message: string } | null
-  readonly onRecharge: () => void
   readonly onLeave?: () => void
   /** Votaciones y espera por jugadores sin saldo. */
   readonly lobby?: WaitingRoomLobby
@@ -61,6 +64,7 @@ export function WaitingRoom({
   maxPlayers = 7,
   requiredPlayers,
   countdown,
+  minEntry = 5_000_000,
   minPique,
   proposedPique,
   proposedPiqueBy,
@@ -72,7 +76,6 @@ export function WaitingRoom({
   showPiqueOptions,
   onTogglePiqueOptions,
   insufficientBalance,
-  onRecharge,
   onLeave,
   lobby = EMPTY_LOBBY,
 }: WaitingRoomProps) {
@@ -80,6 +83,9 @@ export function WaitingRoom({
   const myLobbyStatus = (me?.lobbyStatus || '') as LobbyStatus
   // Quien está sin saldo mira la mesa pero no cuenta para empezar.
   const activePlayers = players.filter((p) => !p.lobbyStatus)
+  const recipients = activePlayers
+    .filter(p => p.id !== me?.id && p.connected !== false && !p.isWaiting)
+    .map(p => ({ id: p.id, username: p.nickname }))
   const readyCount = activePlayers.filter((p) => p.isReady).length
   const enoughPlayers = activePlayers.length >= requiredPlayers
   const nicknameOf = (id: string) => players.find((p) => p.id === id)?.nickname || 'Jugador'
@@ -107,32 +113,40 @@ export function WaitingRoom({
       >
         {/* Columna 1: título, pique y acción */}
         <div className="flex min-w-0 flex-col gap-4 [@media(max-height:480px)]:gap-2">
-          <div>
-            <h2 id="sala-espera-titulo" className="font-display text-[1.75rem] font-bold leading-tight text-text-premium md:text-[2.25rem] [@media(max-height:480px)]:text-[1.375rem]">
-              Sala de espera
-            </h2>
-            <p className="text-base text-[#d9d3bf]">
-              Jugadores <span className="font-mono tabular-nums text-text-premium">{players.length}</span>
-              <span className="font-mono tabular-nums text-[#bdb7a6]">/{maxPlayers}</span>
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <div>
+              <h2 id="sala-espera-titulo" className="font-display text-[1.75rem] font-bold leading-tight text-text-premium md:text-[2.25rem] [@media(max-height:480px)]:text-[1.375rem]">
+                Sala de espera
+              </h2>
+              <p className="text-base text-[#d9d3bf]">
+                Jugadores <span className="font-mono tabular-nums text-text-premium">{players.length}</span>
+                <span className="font-mono tabular-nums text-[#bdb7a6]">/{maxPlayers}</span>
+              </p>
+            </div>
+            {room && me && !me.isWaiting && me.connected !== false && !myLobbyStatus && countdown === -1 && recipients.length > 0 && (
+              <TransferModal balance={me.chips} table={{ room, recipients, minEntry }}
+                className={`${smallButton} gap-2 [@media(max-height:480px)]:px-2 border-brand-gold-dark text-text-premium hover:border-brand-gold`} />
+            )}
           </div>
 
           <div className="rounded-lg border border-[#8b6b2e]/60 bg-[#0a2c20]/70 px-4 py-3 [@media(max-height:480px)]:py-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <p className="text-base text-[#d9d3bf]">
                 Pique mínimo{' '}
-                <span className="ml-1 font-mono text-2xl font-medium tabular-nums text-text-premium">${formatAmount(minPique)}</span>
+                <span className="ml-1 font-mono text-2xl font-medium tabular-nums text-text-premium [@media(max-height:480px)]:text-lg">{formatChips(minPique)} fichas</span>
               </p>
               <p className="text-sm text-[#bdb7a6]">
-                Banda <span className="font-mono tabular-nums">${formatAmount(banda)}</span> por jugador
+                Banda <span className="font-mono tabular-nums">{formatChips(banda)} fichas</span> por jugador
               </p>
             </div>
+
+            <p className="mt-1 text-sm font-semibold text-brand-gold-light">Máx. 100.000 fichas por jugador y mano.</p>
 
             {proposedPique > 0 ? (
               <div className="mt-3 border-t border-[#8b6b2e]/45 pt-3" role="status">
                 <p className="text-base text-[#d9d3bf]">
                   {room?.sessionId === proposedPiqueBy ? 'Propusiste' : `${proposer} propone`}{' '}
-                  <span className="font-mono font-semibold tabular-nums text-brand-gold-light">${formatAmount(proposedPique)}</span>
+                  <span className="font-mono font-semibold tabular-nums text-brand-gold-light">{formatChips(proposedPique)} fichas</span>
                 </p>
                 <p className="mt-1 text-sm text-[#bdb7a6]">
                   A favor <span className="font-mono tabular-nums text-[#7fe0a6]">{piqueVotesFor}</span> · En contra{' '}
@@ -179,7 +193,7 @@ export function WaitingRoom({
                     disabled={amount === minPique}
                     className={`${smallButton} border-[#8b6b2e]/80 font-mono tabular-nums text-text-premium hover:border-brand-gold`}
                   >
-                    ${formatAmount(amount)}
+                    {formatChips(amount)} fichas
                   </button>
                 ))}
                 <button type="button" onClick={() => onTogglePiqueOptions(false)} className={`${smallButton} border-transparent text-[#d9d3bf] hover:text-text-premium`}>
@@ -192,23 +206,16 @@ export function WaitingRoom({
           {room && (
             <div className="mt-auto space-y-2">
               {myLobbyStatus ? (
-                <BrokeSelfPanel room={room} status={myLobbyStatus} message={insufficientBalance?.message} lobby={lobby} onRecharge={onRecharge} onLeave={onLeave} />
+                <BrokeSelfPanel room={room} status={myLobbyStatus} message={insufficientBalance?.message} lobby={lobby} onLeave={onLeave} />
               ) : (
               <>
               <SpectatorVotePanel key={`espectar:${lobby.spectatorVoteDeadline}`} room={room} lobby={lobby} nicknameOf={nicknameOf} />
-              <RechargeWaitPanel key={`esperar:${lobby.rechargeWaitVoteDeadline}`} room={room} lobby={lobby} nicknameOf={nicknameOf} />
               {insufficientBalance && (
                 <div role="alert" className="flex items-start gap-3 rounded-lg border border-[#e74c3c]/70 bg-[#2a0f0c] px-4 py-3">
                   <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#e74c3c]" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
                     <p className="text-base text-[#f6d5d0]">{insufficientBalance.message}</p>
-                    <button
-                      type="button"
-                      onClick={onRecharge}
-                      className="mt-2 inline-flex min-h-11 items-center rounded-lg bg-brand-gold px-4 text-base font-bold text-[#0a0a0a] transition-colors hover:bg-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
-                    >
-                      Cargar saldo
-                    </button>
+                    <p className="mt-2 text-base text-body-warm">{rechargeHint}</p>
                   </div>
                 </div>
               )}
@@ -269,7 +276,7 @@ export function WaitingRoom({
                       {p.nickname}
                       {isMe && <span className="ml-2 text-base font-normal text-brand-gold-light">(tú)</span>}
                     </span>
-                    <span className="block font-mono text-sm tabular-nums text-[#bdb7a6]">{formatCurrency(p.chips)}</span>
+                    <span className="block font-mono text-sm tabular-nums text-[#bdb7a6]">{formatChips(p.chips)} fichas</span>
                   </span>
                   <span
                     className={`shrink-0 rounded-full border px-2.5 py-0.5 text-sm font-semibold ${

@@ -1,5 +1,5 @@
 import { getUserLedger, getUserProfile } from "@/app/actions/admin-ledger";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import { UserLedgerTable } from "@/components/admin/UserLedgerTable";
 import { KpiTile } from "@/components/admin/ui/kpi";
 import { PageHeader } from "@/components/admin/ui/page-header";
@@ -28,9 +28,9 @@ export default async function UserLedgerDetailPage({ params }: { params: Promise
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <KpiTile label="Saldo actual" value={formatCurrency(profile?.balance || 0)} />
-        <KpiTile label="Total créditos" value={<span className="text-adm-success">+{formatCurrency(totalCredits)}</span>} />
-        <KpiTile label="Total débitos" value={<span className="text-adm-danger">-{formatCurrency(totalDebits)}</span>} />
+        <KpiTile label="Saldo actual" value={formatAdminChips(profile?.balance)} />
+        <KpiTile label="Total créditos" value={<span className="text-adm-success">+{formatAdminChips(totalCredits)}</span>} />
+        <KpiTile label="Total débitos" value={<span className="text-adm-danger">-{formatAdminChips(totalDebits)}</span>} />
         <KpiTile label="Operaciones" value={entries.length} hint="últimas 200" />
       </div>
 

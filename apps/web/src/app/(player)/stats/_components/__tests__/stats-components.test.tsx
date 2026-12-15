@@ -1,12 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Leaderboard } from '../Leaderboard'
 import { StatsClient } from '../StatsClient'
 import { StatsShell } from '../StatsShell'
 import { StatsTabs } from '../StatsTabs'
 import { StatsTabContext, useStatsTab } from '../stats-tab-context'
 import { getLeaderboard } from '@/app/actions/stats'
-import { claimBonus } from '@/app/actions/bonus'
-import confetti from 'canvas-confetti'
 
 jest.mock('next/image', () => ({
   __esModule: true,
@@ -20,12 +18,6 @@ jest.mock('@/utils/avatars', () => ({
 jest.mock('@/app/actions/stats', () => ({
   getLeaderboard: jest.fn(),
 }))
-
-jest.mock('@/app/actions/bonus', () => ({
-  claimBonus: jest.fn(),
-}))
-
-jest.mock('canvas-confetti', () => jest.fn())
 
 jest.mock('../stats-dashboard', () => ({
   StatsDashboard: ({ stats, bonusStatus }: { stats: { games_played: number }, bonusStatus: { current_tier?: string } | null }) => (
@@ -73,9 +65,6 @@ const baseBonusStatus = {
     { id: 3, name: 'Oro', min_rake_cents: 100_000, bonus_amount_cents: 25_000, unlocked: true, claimed: true },
   ],
 }
-
-const mockClaimBonus = claimBonus as jest.MockedFunction<typeof claimBonus>
-const mockConfetti = confetti as jest.MockedFunction<typeof confetti>
 
 describe('StatsTabs', () => {
   it('marca la pestaña activa y notifica cambios al hacer clic', () => {
@@ -196,22 +185,22 @@ describe('stats shell and client components', () => {
     expect(screen.getByRole('button', { name: 'Tab default: personal' })).toBeInTheDocument()
   })
 
-  it('StatsClient muestra dashboard personal con stats y bono inicial', () => {
+  it('StatsClient muestra dashboard personal con estadísticas sin bono', () => {
     render(
       <StatsTabContext.Provider value={{ activeTab: 'personal', setActiveTab: jest.fn() }}>
-        <StatsClient initialStats={initialStats} initialLeaderboard={initialLeaderboard} initialBonusStatus={{ current_tier: 'oro' } as never} />
+        <StatsClient initialStats={initialStats} initialLeaderboard={initialLeaderboard} />
       </StatsTabContext.Provider>,
     )
 
     expect(screen.getByTestId('stats-dashboard')).toBeInTheDocument()
     expect(screen.getByText('Partidas: 12')).toBeInTheDocument()
-    expect(screen.getByText('Tier: oro')).toBeInTheDocument()
+    expect(screen.queryByText('Tier: oro')).not.toBeInTheDocument()
   })
 
   it('StatsClient muestra estado sin actividad cuando no hay stats personales', () => {
     render(
       <StatsTabContext.Provider value={{ activeTab: 'personal', setActiveTab: jest.fn() }}>
-        <StatsClient initialStats={null} initialLeaderboard={initialLeaderboard} initialBonusStatus={null} />
+        <StatsClient initialStats={null} initialLeaderboard={initialLeaderboard} />
       </StatsTabContext.Provider>,
     )
 
@@ -223,7 +212,7 @@ describe('stats shell and client components', () => {
   it('StatsClient usa el ranking inicial y carga otra categoria bajo demanda', async () => {
     render(
       <StatsTabContext.Provider value={{ activeTab: 'global', setActiveTab: jest.fn() }}>
-        <StatsClient initialStats={initialStats} initialLeaderboard={initialLeaderboard} initialBonusStatus={null} />
+        <StatsClient initialStats={initialStats} initialLeaderboard={initialLeaderboard} />
       </StatsTabContext.Provider>,
     )
 
@@ -316,7 +305,7 @@ describe('Leaderboard visual ranking component', () => {
   })
 })
 
-describe('StatsDashboard real bonus behavior', () => {
+describe('StatsDashboard en Beta 1', () => {
   beforeEach(() => {
     jest.clearAllMocks()
   })
@@ -351,121 +340,10 @@ describe('StatsDashboard real bonus behavior', () => {
     expect(screen.getAllByRole('presentation', { hidden: true }).length).toBeGreaterThan(0)
   })
 
-  it('muestra tiers reclamables, reclamados y bloqueados con progreso mensual y periodo formateado', () => {
+  it('no permite reclamar bonos aunque llegue un estado heredado', () => {
     const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-
     render(<ActualStatsDashboard stats={initialStats} bonusStatus={baseBonusStatus} />)
-
-    expect(screen.getByRole('heading', { name: 'Bono del mes' })).toBeInTheDocument()
-    // formatPeriod('2026-06') => "junio de 2026" (es-CO).
-    expect(screen.getByText(/junio de 2026/i)).toBeInTheDocument()
-    expect(screen.getByText('Disponible')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
-    expect(screen.getByText('Bronce')).toBeInTheDocument()
-    expect(screen.getByText('Plata')).toBeInTheDocument()
-    expect(screen.getByText('Oro')).toBeInTheDocument()
-    expect(screen.getByText('Reclamado')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /reclamar/i })).toBeInTheDocument()
-  })
-
-  it('muestra error cuando claimBonus rechaza el reclamo', async () => {
-    const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-    mockClaimBonus.mockResolvedValueOnce({ error: 'Bono ya reclamado' })
-
-    render(<ActualStatsDashboard stats={initialStats} bonusStatus={baseBonusStatus} />)
-    fireEvent.click(screen.getByRole('button', { name: /reclamar/i }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Bono ya reclamado')
-    expect(mockConfetti).not.toHaveBeenCalled()
-  })
-
-  it('marca tier como reclamado, dispara celebración y la oculta luego', async () => {
-    jest.useFakeTimers()
-    const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-    mockClaimBonus.mockResolvedValueOnce({ success: true })
-
-    render(<ActualStatsDashboard stats={initialStats} bonusStatus={baseBonusStatus} />)
-    fireEvent.click(screen.getByRole('button', { name: /reclamar/i }))
-
-    expect(await screen.findByText('¡Bono Bronce!')).toBeInTheDocument()
-    expect(screen.getByText('+$25')).toBeInTheDocument()
-    // La celebración se anuncia con role="status".
-    expect(screen.getByRole('status')).toHaveTextContent('¡Bono Bronce!')
-    expect(mockConfetti).toHaveBeenCalled()
-
-    await waitFor(() => {
-      expect(screen.getAllByText('Reclamado')).toHaveLength(2)
-    })
-
-    act(() => {
-      jest.advanceTimersByTime(4_000)
-    })
-
-    await waitFor(() => {
-      expect(screen.queryByText('¡Bono Bronce!')).not.toBeInTheDocument()
-    })
-    jest.useRealTimers()
-  })
-
-  it('respeta prefers-reduced-motion y no dispara confetti', async () => {
-    const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-    mockClaimBonus.mockResolvedValueOnce({ success: true })
-    const matchMedia = jest.fn().mockReturnValue({ matches: true })
-    Object.defineProperty(window, 'matchMedia', { writable: true, configurable: true, value: matchMedia })
-
-    render(<ActualStatsDashboard stats={initialStats} bonusStatus={baseBonusStatus} />)
-    fireEvent.click(screen.getByRole('button', { name: /reclamar/i }))
-
-    expect(await screen.findByText('¡Bono Bronce!')).toBeInTheDocument()
-    expect(mockConfetti).not.toHaveBeenCalled()
-
-    // @ts-expect-error limpiamos el mock de matchMedia.
-    delete window.matchMedia
-  })
-
-  it('muestra el periodo sin formatear cuando no cumple el patrón YYYY-MM', () => {
-    const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-
-    render(<ActualStatsDashboard stats={initialStats} bonusStatus={{ ...baseBonusStatus, period: 'Temporada alta' }} />)
-
-    expect(screen.getByText('Temporada alta')).toBeInTheDocument()
-  })
-
-  it('muestra el mensaje de progreso inicial cuando el avance es bajo', () => {
-    const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-
-    render(<ActualStatsDashboard stats={initialStats} bonusStatus={{ ...baseBonusStatus, monthly_rake_cents: 1_000 }} />)
-
-    // nextTier = "Plata" (bloqueado, min 50.000). 1.000 / 50.000 => 2% < 30%.
-    expect(screen.getByText('Cada mesa te acerca a tu bono.')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2')
-  })
-
-  it('muestra el mensaje de recta final cuando el avance es alto', () => {
-    const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-
-    render(<ActualStatsDashboard stats={initialStats} bonusStatus={{ ...baseBonusStatus, monthly_rake_cents: 45_000 }} />)
-
-    // 45.000 / 50.000 => 90% >= 70%.
-    expect(screen.getByText('Ya casi lo tienes.')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '90')
-  })
-
-  it('no muestra barra de progreso cuando todos los tiers están desbloqueados', () => {
-    const ActualStatsDashboard = jest.requireActual('../stats-dashboard').StatsDashboard
-    const allUnlocked = {
-      period: '2026-07',
-      monthly_rake_cents: 120_000,
-      tiers: [
-        { id: 1, name: 'Bronce', min_rake_cents: 10_000, bonus_amount_cents: 2_500, unlocked: true, claimed: true },
-        { id: 2, name: 'Plata', min_rake_cents: 50_000, bonus_amount_cents: 10_000, unlocked: true, claimed: false },
-      ],
-    }
-
-    render(<ActualStatsDashboard stats={initialStats} bonusStatus={allUnlocked} />)
-
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    expect(screen.getByText('Disponible')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /reclamar/i })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Bono del mes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /reclamar/i })).not.toBeInTheDocument()
   })
 })

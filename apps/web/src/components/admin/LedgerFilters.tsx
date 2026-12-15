@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { Search, ArrowUpRight, ArrowDownLeft } from "lucide-react";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import Link from "next/link";
 import { ResponsiveDataView } from "@/components/admin/ResponsiveDataView";
 import { Badge, type Tone } from "@/components/admin/ui/badge";
@@ -37,6 +37,9 @@ type LedgerEntry = {
 };
 
 const TYPE_LABELS: Record<string, string> = {
+  demo_welcome: "Bienvenida a Beta 1",
+  demo_transfer: "Transferencia de fichas de Beta 1",
+  demo_recharge: "Recarga gratuita de Beta 1",
   deposit: "Depósito",
   withdrawal: "Retiro",
   win: "Ganancia",
@@ -66,7 +69,7 @@ export function SignedAmount({ cents, direction }: { cents: number; direction: "
   return (
     <span className={cn("whitespace-nowrap font-mono tabular-nums", direction === "credit" ? "text-adm-success" : "text-adm-danger")}>
       {direction === "credit" ? "+" : "-"}
-      {formatCurrency(cents)}
+      {formatAdminChips(cents)}
     </span>
   );
 }
@@ -126,7 +129,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
       <SectionHeading
         id="ledger-users-title"
         title={<>Jugadores <span className="font-mono text-[13px] font-normal text-adm-fg-muted">({filtered.length})</span></>}
-        description={<>Saldo total: <span className="font-mono text-adm-fg">{formatCurrency(totalBalance)}</span></>}
+        description={<>Saldo total: <span className="font-mono text-adm-fg">{formatAdminChips(totalBalance)}</span></>}
       />
       <ResponsiveDataView
         caption="Saldos por jugador"
@@ -154,7 +157,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
               </div>
             ),
           },
-          { key: "balance", header: "Saldo", align: "right", render: (user) => <span className={balanceClass(user.balance)}>{formatCurrency(user.balance)}</span> },
+          { key: "balance", header: "Saldo", align: "right", render: (user) => <span className={balanceClass(user.balance)}>{formatAdminChips(user.balance)}</span> },
           { key: "credits", header: "Créditos", align: "right", render: (user) => <SignedAmount cents={user.total_credits} direction="credit" /> },
           { key: "debits", header: "Débitos", align: "right", render: (user) => <SignedAmount cents={user.total_debits} direction="debit" /> },
           {
@@ -183,7 +186,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
                 <p className="truncate font-medium text-adm-fg">{user.display_name}</p>
                 <p className="text-[12px] text-adm-fg-subtle">{user.last_activity ? formatDateTime(user.last_activity) : "Sin actividad"}</p>
               </div>
-              <p className={cn("shrink-0 text-[15px]", balanceClass(user.balance))}>{formatCurrency(user.balance)}</p>
+              <p className={cn("shrink-0 text-[15px]", balanceClass(user.balance))}>{formatAdminChips(user.balance)}</p>
             </div>
             <p className="mt-1.5 flex gap-4 text-[12px]">
               <SignedAmount cents={user.total_credits} direction="credit" />
@@ -228,7 +231,7 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
         <p className="font-mono text-[12px] text-adm-fg-subtle">{entry.user_id.substring(0, 8)}</p>
       </div>
     ) : (
-      <span className="text-[12px] text-adm-fg-muted">Sistema / bóveda</span>
+      <span className="text-[12px] text-adm-fg-muted">Sistema de Beta 1</span>
     );
 
   return (
@@ -275,7 +278,7 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
           },
           { key: "user", header: "Usuario", render: userCell },
           { key: "amount", header: "Monto", align: "right", render: (entry) => <SignedAmount cents={entry.amount_cents} direction={entry.direction} /> },
-          { key: "balance", header: "Saldo resultante", align: "right", render: (entry) => <span className="font-mono tabular-nums text-adm-fg-muted">{formatCurrency(entry.balance_after_cents)}</span> },
+          { key: "balance", header: "Saldo resultante", align: "right", render: (entry) => <span className="font-mono tabular-nums text-adm-fg-muted">{formatAdminChips(entry.balance_after_cents)}</span> },
         ]}
         data={filtered}
         keyExtractor={(entry) => entry.id}
@@ -294,7 +297,7 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
               {userCell(entry)}
               <div className="shrink-0 text-right">
                 <p className="text-[12px] text-adm-fg-subtle">{formatDateTime(entry.created_at)}</p>
-                <p className="font-mono text-[12px] tabular-nums text-adm-fg-muted">Saldo {formatCurrency(entry.balance_after_cents)}</p>
+                <p className="font-mono text-[12px] tabular-nums text-adm-fg-muted">Saldo {formatAdminChips(entry.balance_after_cents)}</p>
               </div>
             </div>
           </div>

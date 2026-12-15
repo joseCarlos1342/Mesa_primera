@@ -5,17 +5,16 @@ import { client } from '@/lib/colyseus'
 import { createClient } from '@/utils/supabase/client'
 import { RoomAvailable, Room } from '@colyseus/sdk'
 import { useRouter } from 'next/navigation'
-import { Film, Plus, RefreshCcw, Settings2 } from 'lucide-react'
-import { DepositModal } from '@/components/game/DepositModal'
-import { CustomMesaModal } from '@/components/game/CustomMesaModal'
+import { Film, Plus, RefreshCcw } from 'lucide-react'
 import Link from 'next/link'
-import { formatAmount } from '@/utils/format'
+import { formatChips } from '@/utils/format'
 import type { LobbyTable } from '@/app/actions/admin-tables'
 import { AuthAlert } from '@/components/auth/AuthForm'
 import { ConfirmDialog } from '@/components/player/ConfirmDialog'
 import { BugReport } from '@/components/player/bug-report'
 import { PageHeader, Section, playerButton } from '@/components/player/PlayerUI'
 import { LobbyTableCard, ServerStatusBar, toTableView, type ServerStatus } from './LobbyParts'
+import { matchmakingMessage } from './matchmaking-message'
 import { getBlockingBrowserRequirements } from '@/lib/browser-requirements'
 
 interface LobbyProps {
@@ -56,14 +55,6 @@ async function getMatchmakingIdentity(): Promise<MatchmakingIdentity | null> {
   }
 }
 
-/** Mensaje legible a partir del error de Colyseus (el servidor ya envía el motivo en español). */
-function matchmakingMessage(e: unknown, fallback: string): string {
-  const message = e instanceof Error ? e.message : typeof e === 'string' ? e : ''
-  if (/acceso denegado|suspend|sanci/i.test(message)) return message
-  if (/saldo|fondos/i.test(message)) return message
-  return fallback
-}
-
 export function Lobby({ lobbyTables }: LobbyProps) {
   const [rooms, setRooms] = useState<RoomAvailable[]>([])
   const [status, setStatus] = useState<ServerStatus>('connecting')
@@ -81,8 +72,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const creatingRef = useRef(false)
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const [showDeposit, setShowDeposit] = useState(false)
-  const [showCustomMesa, setShowCustomMesa] = useState(false)
+  const [showOrientation, setShowOrientation] = useState(false)
 
   const connectToLobby = useCallback(async () => {
     if (retryRef.current) {
@@ -130,8 +120,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         setStatus('offline')
         retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
       })
-    } catch (e) {
-      console.error("Lobby Connection Error:", e)
+    } catch {
       setStatus('offline')
       retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
     }
@@ -150,9 +139,9 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       if (cancelled) return
       if (profileError || !profile) throw new Error('Perfil no disponible')
       const { data: wallet, error: walletError } = await supabase
-        .from('wallets').select('balance_cents').eq('user_id', user.id).single()
+        .from('wallets').select('balance_cents, currency').eq('user_id', user.id).single()
       if (cancelled) return
-      if (walletError || !Number.isSafeInteger(wallet?.balance_cents) || wallet.balance_cents < 0) {
+      if (walletError || wallet?.currency !== 'DEMO' || !Number.isSafeInteger(wallet.balance_cents) || wallet.balance_cents < 0) {
         throw new Error('Saldo no disponible')
       }
       setUserProfile({ ...profile, balance_cents: wallet.balance_cents })
@@ -197,29 +186,33 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     if (!userProfile) return false
     const balance = userProfile.balance_cents
     if (balance >= minEntryCents) return true
-    setError(`Necesitas al menos $${formatAmount(minEntryCents)} de saldo para entrar a ${tableName}. Carga saldo y vuelve a intentarlo.`)
-    setShowDeposit(true)
+    setError(`Necesitas al menos ${formatChips(minEntryCents)} fichas para entrar a ${tableName}. Puedes usar tu recarga gratuita si aún la tienes disponible.`)
     return false
   }
 
   const requireBrowserSupport = (): boolean => {
     const blocking = getBlockingBrowserRequirements()
-    if (blocking.length === 0) return true
-    setError(blocking[0].hint)
-    return false
+    if (blocking.length) {
+      setError(blocking[0].hint)
+      return false
+    }
+    if (window.matchMedia?.('(orientation: portrait)').matches) {
+      setShowOrientation(true)
+      return false
+    }
+    return true
   }
 
   const enterNewRoom = async (key: string, roomOptions: Record<string, unknown>, failMessage: string) => {
-    if (!userProfile || creating || creatingRef.current) return
-    if (!requireBrowserSupport()) return
+    if (!userProfile || isAdmin || creating || creatingRef.current) return
     creatingRef.current = true
     setCreating(true)
     setBusyKey(key)
     setError(null)
 
     const identity = await getMatchmakingIdentity();
-    if (!identity) {
-      setError(MATCHMAKING_SESSION_ERROR);
+    if (!identity || !requireBrowserSupport()) {
+      if (!identity) setError(MATCHMAKING_SESSION_ERROR);
       creatingRef.current = false;
       setCreating(false);
       setBusyKey(null)
@@ -252,6 +245,9 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         accessToken: identity.accessToken,
       })
 
+      // /play toma el relevo mediante el token. Evitar un segundo WebSocket del SDK.
+      if (room.reconnection) room.reconnection.enabled = false
+      sessionStorage.removeItem(`reconnectUntil_${room.roomId}`)
       sessionStorage.setItem(`reconnectionToken_${room.roomId}`, room.reconnectionToken);
       sessionStorage.setItem(`nickname_${room.roomId}`, nick);
 
@@ -261,32 +257,13 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         try { (room.connection as unknown as { close: () => void }).close(); } catch { /* ignore */ }
       }
 
-      setShowCustomMesa(false)
       router.push(`/play/${room.roomId}`)
     } catch (e) {
-      console.error("Room Creation Error:", e)
       setError(matchmakingMessage(e, failMessage))
       creatingRef.current = false
       setCreating(false)
       setBusyKey(null)
     }
-  }
-
-  const createTable = async () => {
-    // Saldo mínimo para abrir una mesa normal: $50.000
-    if (!requireBalance(5_000_000, 'una mesa nueva')) return
-    await enterNewRoom('admin-new', { tableName: `Mesa #${rooms.length + 1}` }, "Error al crear la mesa. Asegúrate de que el servidor esté activo.")
-  }
-
-  const createCustomMesa = async (options: {
-    tableName: string
-    maxPlayers: number
-    minEntry: number
-    minPique: number
-    disabledChips: number[]
-    isCustom: boolean
-  }) => {
-    await enterNewRoom('admin-custom', options, "Error al crear la mesa personalizada.")
   }
 
   const playTable = async (room: LobbyRoomEntry) => {
@@ -311,19 +288,6 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       roomOptions.isCustom = db.table_category === 'custom';
     }
     await enterNewRoom(room.roomId, roomOptions, "No se pudo abrir la mesa. Inténtalo de nuevo.")
-  }
-
-  const [tableToClose, setTableToClose] = useState<{ roomId: string; name: string } | null>(null)
-
-  const deleteTable = async (roomId: string) => {
-    if (!isAdmin) return;
-    try {
-      const roomToDelete = await client.joinById(roomId);
-      roomToDelete.send("delete-room", { adminToken: userProfile?.id });
-    } catch (e) {
-      console.error("Error deleting room:", e);
-      setError("No se pudo cerrar la mesa.");
-    }
   }
 
   const commonTables = lobbyTables?.common ?? [];
@@ -377,9 +341,8 @@ export function Lobby({ lobbyTables }: LobbyProps) {
             <LobbyTableCard
               table={view}
               busy={busyKey === room.roomId}
-              disabled={!userProfile || creating || offline}
+              disabled={!userProfile || isAdmin || creating || offline}
               onPlay={() => { void playTable(room) }}
-              onClose={isAdmin && !view.isPlaceholder ? () => setTableToClose({ roomId: room.roomId, name: view.name }) : undefined}
             />
           </li>
         )
@@ -399,7 +362,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
           type="button"
           onClick={() => {
             Object.keys(sessionStorage).forEach(k => {
-              if (k.startsWith('reconnectionToken_')) sessionStorage.removeItem(k);
+              if (k.startsWith('reconnectionToken_') || k.startsWith('reconnectUntil_')) sessionStorage.removeItem(k);
             });
             setReconnecting(false);
           }}
@@ -415,7 +378,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     <>
       <PageHeader
         title="Mesas"
-        action={<BugReport origin="Lobby" />}
+        action={<BugReport key={userProfile?.id} playerId={userProfile?.id} origin="Lobby" />}
         lead="Elige una mesa libre para abrirla o entra a una donde ya hay jugadores."
       />
 
@@ -442,14 +405,14 @@ export function Lobby({ lobbyTables }: LobbyProps) {
             <p className="text-lg text-[#d9d3bf]">
               Tu saldo{' '}
               <span className="ml-1 font-mono text-2xl font-medium tabular-nums text-text-premium">
-                <span className="text-[#c5a059]">$</span>{formatAmount(userProfile.balance_cents)}
-              </span>
+                {formatChips(userProfile.balance_cents)}
+              </span>{' '}fichas
             </p>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setShowDeposit(true)} className={`${playerButton.secondary} min-h-12! whitespace-nowrap px-4 text-base!`}>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/wallet/recharge" className={`${playerButton.secondary} min-h-12! whitespace-nowrap px-4 text-base!`}>
                 <Plus className="h-5 w-5" aria-hidden="true" />
-                Cargar saldo
-              </button>
+                Recargar fichas
+              </Link>
               <Link href="/replays" className={`${playerButton.secondary} min-h-12! whitespace-nowrap px-4 text-base!`}>
                 <Film className="h-5 w-5" aria-hidden="true" />
                 Repeticiones
@@ -488,54 +451,14 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         </Section>
       )}
 
-      {isAdmin && (
-        <Section id="lobby-admin" title="Administración" className="mt-12">
-          <div className="mt-4 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => { void createTable() }}
-              disabled={creating || offline}
-              aria-label="Nueva mesa normal"
-              className={`${playerButton.secondary} disabled:opacity-60`}
-            >
-              <Plus className="h-5 w-5" aria-hidden="true" />
-              Nueva mesa
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCustomMesa(true)}
-              disabled={creating || offline}
-              aria-label="Mesa personalizada"
-              className={`${playerButton.secondary} disabled:opacity-60`}
-            >
-              <Settings2 className="h-5 w-5" aria-hidden="true" />
-              Mesa personalizada
-            </button>
-          </div>
-        </Section>
-      )}
-
-      <DepositModal isOpen={showDeposit} onClose={() => setShowDeposit(false)} />
-
       <ConfirmDialog
-        open={tableToClose !== null}
-        tone="danger"
-        title={`¿Cerrar ${tableToClose?.name ?? 'la mesa'}?`}
-        description="Los jugadores sentados saldrán de la mesa."
-        confirmLabel="Sí, cerrar"
-        onCancel={() => setTableToClose(null)}
-        onConfirm={() => {
-          const target = tableToClose
-          setTableToClose(null)
-          if (target) void deleteTable(target.roomId)
-        }}
-      />
-
-      <CustomMesaModal
-        isOpen={showCustomMesa}
-        onClose={() => setShowCustomMesa(false)}
-        onCreateMesa={createCustomMesa}
-        creating={creating}
+        open={showOrientation}
+        title="Gira tu teléfono"
+        description="Activa la rotación automática o desactiva el bloqueo de orientación. Gira el teléfono en horizontal y vuelve a elegir la mesa."
+        confirmLabel="Entendido"
+        cancelLabel={null}
+        onCancel={() => setShowOrientation(false)}
+        onConfirm={() => setShowOrientation(false)}
       />
     </>
   )

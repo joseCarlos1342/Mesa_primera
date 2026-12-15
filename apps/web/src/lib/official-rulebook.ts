@@ -1,5 +1,5 @@
-export const OFFICIAL_RULEBOOK_VERSION = '4.0.0'
-export const OFFICIAL_RULEBOOK_EFFECTIVE_DATE = '15 de septiembre de 2026'
+export const OFFICIAL_RULEBOOK_VERSION = '4.0.0-beta.1'
+export const HAND_LIMIT_EXAMPLE = 'Si ya aportaste 80.000 fichas, te quedan 20.000 de cupo. «Resto» apuesta esas 20.000 o tu saldo si es menor.'
 
 export interface RulebookSection {
   id: string
@@ -15,7 +15,7 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     title: '1. Objeto y alcance',
     summary: 'La regla que gobierna cada mano',
     paragraphs: [
-      'Este reglamento describe la modalidad de Primera Riverada los 4 Ases que ejecuta el servidor de Mesa Primera. El servidor es la autoridad de estado, turnos, cartas, apuestas, resultados y liquidaciones.',
+      'Este reglamento describe la modalidad de Primera Riverada los 4 Ases que puedes practicar en la Beta 1 de Mesa Primera. El servidor es la autoridad de estado, turnos, cartas, apuestas, resultados y liquidaciones.',
       'No existe captura de cartas ni objetivo de 15: la mano se construye con cuatro cartas y se resuelve por combinación, puntos y las reglas de apuestas descritas aquí.',
     ],
     bullets: ['La versión vigente se muestra en la cabecera de este documento.', 'Las reglas técnicas se versionan junto con el código; los avisos del local se publican como anexo operativo.'],
@@ -24,8 +24,12 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'participacion',
     title: '2. Participación y mesas',
     summary: 'Quién puede sentarse y cuándo',
-    paragraphs: ['Cada mesa publica su capacidad, pique mínimo, entrada mínima y denominaciones disponibles. Los valores monetarios se expresan en pesos colombianos (COP) y pueden variar por mesa.'],
-    bullets: ['Capacidad máxima actual: 7 jugadores.', 'La entrada exige saldo suficiente, pero no inmoviliza un buy-in independiente: las fichas representan el saldo disponible.', 'Quien entra con una mano en curso espera la siguiente.'],
+    paragraphs: [
+      'Cada mesa indica cuántos jugadores admite, el pique mínimo, el saldo necesario para entrar y las fichas que puedes usar.',
+      'Puedes comprometer hasta 100.000 fichas por mano. Se suman el pique, la banda, las igualaciones y las subidas de todas las rondas. El límite es individual. El pozo puede superar esa cantidad.',
+      'Solo una mano nueva renueva tu cupo. Los premios y las devoluciones cambian tu saldo y mantienen el cupo restante.',
+    ],
+    bullets: ['Capacidad máxima actual: 7 jugadores.', 'La entrada exige saldo suficiente y no descuenta fichas.', 'Quien entra con una mano en curso espera la siguiente.'],
   },
   {
     id: 'baraja',
@@ -59,15 +63,23 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'pique',
     title: '7. Pique inicial',
     summary: 'La primera decisión con dos cartas',
-    paragraphs: ['Después del reparto de dos cartas, La Mano habla primero. En esta fase solo existen las acciones Voy y Paso.', 'La Mano puede fijar el precio del pique, respetando el mínimo de la mesa y sus fichas disponibles. Los demás jugadores deben igualar ese precio o irse de resto si no pueden cubrirlo.'],
+    paragraphs: ['Después del reparto de dos cartas, La Mano habla primero. En esta fase solo existen las acciones Voy y Paso.', 'La Mano puede fijar el precio del pique, respetando el mínimo de la mesa, su saldo y el cupo que le queda en la mano. Los demás jugadores deben igualar ese precio o irse de resto si no pueden cubrirlo.'],
     bullets: ['Voy aporta al pique y mantiene al jugador en la disputa.', 'Paso retira al jugador del pique.', 'El pique se guarda separado del pozo principal hasta su resolución.'],
   },
   {
     id: 'banda',
     title: '8. Reapertura, doble botada y Banda',
     summary: 'Qué ocurre si el pique no reúne dos jugadores',
-    paragraphs: ['Si al cerrar el pique solo un jugador dijo Voy, su aporte se devuelve, La Mano rota y se reparte nuevamente sin cobrar una entrada adicional. Los jugadores que pasaron pueden quedar habilitados para igualar durante una reapertura.', 'La Banda es una penalidad operativa para quienes pasaron cuando el pique debió reiniciarse. Se cobra conforme a la tarifa configurada y nunca por encima del saldo disponible.'],
-    bullets: ['Banda de referencia: $2.000 COP con pique menor a $10.000 COP.', 'Banda de referencia: $5.000 COP con pique igual o superior a $10.000 COP.', 'Una segunda botada con dos cartas del mismo palo puede generar una revelación reglamentaria.'],
+    paragraphs: [
+      'Quienes pasaron antes de que se fijara la apuesta y aún conservan sus cartas pueden volver a decidir. Si todos pasan, nadie paga la banda. Si al final solo un jugador dijo «Voy», recupera su aporte y, cuando se reinicia el pique, quienes pasaron le pagan la banda en fichas.',
+      'Si falta saldo para cubrir la banda, la parte pendiente se cobra después. La banda completa cuenta para el cupo de esa mano desde el principio.',
+      'Al reiniciar el pique no se cobra otra entrada ni se renueva el cupo. Si tu saldo o tu cupo no cubren el pique mínimo, esperas la siguiente mano.',
+    ],
+    bullets: [
+      'La banda es de 2.000 fichas si el pique mínimo es menor de 10.000 fichas.',
+      'La banda es de 5.000 fichas si el pique mínimo es de 10.000 fichas o más.',
+      'Una segunda botada con dos cartas del mismo palo puede generar una revelación reglamentaria.',
+    ],
   },
   {
     id: 'completar',
@@ -80,8 +92,8 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'apuesta-cuatro',
     title: '10. Apuesta con cuatro cartas',
     summary: 'La ronda que abre el pozo principal',
-    paragraphs: ['Con cuatro cartas comienza una ronda de apuestas desde La Mano. En esta ronda y en Guerra se puede pasar, igualar, subir o ir de resto.', 'Una subida debe superar la apuesta máxima vigente. La apuesta no igualada se devuelve al apostador antes de liquidar el pozo.'],
-    bullets: ['Paso sin apuesta pendiente equivale a check y mantiene al jugador.', 'Paso frente a una apuesta retira al jugador, salvo la resolución especial de Llevo Juego.', 'Igualar cubre solo la diferencia necesaria.', 'Resto aporta todas las fichas disponibles y deja al jugador all-in.'],
+    paragraphs: ['Con cuatro cartas comienza una ronda de apuestas desde La Mano. En esta ronda y en Guerra se puede pasar, igualar, subir o ir de resto.', 'Una subida debe superar la apuesta máxima vigente. La parte de la apuesta que nadie iguala se devuelve antes de repartir el pozo.'],
+    bullets: ['Paso sin apuesta pendiente equivale a check y mantiene al jugador.', 'Paso frente a una apuesta retira al jugador, salvo la resolución especial de Llevo Juego.', 'Igualar cubre solo la diferencia necesaria.', '«Resto» aporta el cupo restante o el saldo si es menor.'],
   },
   {
     id: 'llevo-juego',
@@ -107,7 +119,7 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     ],
     bullets: [
       'Pasar: no apostar al pozo principal ni reclamar el pique.',
-      'Igualar: apostar solo al pozo principal, por un monto igual al pique mínimo de la mesa, sin reclamar el pique.',
+      'Igualar: apostar solo al pozo principal, sin reclamar el pique. El importe es el pique mínimo o lo que puedas cubrir de él con tu saldo y cupo.',
       'Llevo Juego: reclamar el pique con una combinación válida.',
       'Al vencer el tiempo, la respuesta pendiente se considera Pasar.',
     ],
@@ -155,7 +167,7 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
   {
     id: 'desempates',
     title: '19. Desempates y división de pozos',
-    summary: 'La regla que protege cada peso apostado',
+    summary: 'Cómo se reparte cada pozo entre quienes empatan',
     paragraphs: ['Se compara primero la jerarquía y después los puntos. La Mano activa recibe un punto adicional exclusivamente para el desempate. Si dos o más jugadores siguen exactamente iguales después de aplicar ese punto, todos son ganadores de ese pozo.', 'Cada pozo se divide de forma independiente, incluidos los pozos secundarios. El importe indivisible se asigna de manera determinista siguiendo el orden de los asientos elegibles; nunca se decide por el orden accidental de un objeto interno.'],
     bullets: ['Ejemplo: Segunda de 55 contra Segunda de 56; si la de 55 pertenece a La Mano, queda 56 contra 56 y el pozo se divide.', 'Ejemplo: dos Segundas de 55 sin ser La Mano empatan y comparten el pozo.', 'El bono de La Mano se aplica antes de decidir si existe empate residual.'],
   },
@@ -170,7 +182,9 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     title: '21. Resto y pozos secundarios',
     summary: 'Cuando no todos pueden apostar lo mismo',
     paragraphs: [
-      'Un jugador puede ir de resto con sus fichas disponibles aunque no alcance la apuesta de otro. El pozo se divide en niveles según la contribución total de cada jugador; cada nivel solo puede ganarlo quien contribuyó a él.',
+      'Puedes ir de resto aunque no alcances a igualar. Si agotas el saldo o el cupo, aún puedes descartar, declarar juego y disputar los pozos que cubriste.',
+      HAND_LIMIT_EXAMPLE,
+      'El pozo se divide según el aporte de cada jugador. Si solo cubriste el pique y este se integra al principal, disputas ese importe. Los demás disputan sus aportes adicionales por separado.',
       'Si el único jugador con juego fue de resto y solo cubre el principal, gana ese pozo. Si queda un pozo lateral entre dos rivales, ellos pueden mostrar o apostar de nuevo por ese lateral.',
     ],
     bullets: ['El servidor calcula los pozos secundarios, no el cliente.', 'Un jugador all-in continúa elegible para los pozos que cubrió.', 'Si la Mano del lateral pidió mostrar y su rival apuesta, vuelve a decidir. Si iguala, sigue la ronda. Si pasa, se devuelve la apuesta no igualada, la Mano conserva su derecho a lo ya cubierto y ambos muestran por puntos.'],
@@ -179,40 +193,47 @@ export const OFFICIAL_RULEBOOK: RulebookSection[] = [
     id: 'economia',
     title: '22. Liquidación y devoluciones',
     summary: 'Cómo se conserva el saldo',
-    paragraphs: ['Las apuestas se descuentan del saldo cuando se aceptan. Los premios se acreditan únicamente después de determinar el resultado. Toda operación financiera debe quedar en el ledger inmutable con una referencia idempotente.', 'Si una mano se cancela por cierre, crash o desconexión masiva, el sistema devuelve las contribuciones que corresponda según el incidente y registra la compensación.'],
+    paragraphs: ['Las apuestas se descuentan del saldo cuando se aceptan. Los premios se acreditan únicamente después de determinar el resultado. Cada movimiento de fichas queda registrado una sola vez.', 'Si una mano se cancela por cierre, falla del servidor o desconexión masiva, el sistema devuelve las contribuciones que corresponda según el incidente y registra la compensación.'],
     bullets: ['No se cobra una entrada adicional al reiniciar un pique.', 'El exceso de una apuesta no igualada se devuelve sin comisión.', 'Un reintento de la misma operación no puede duplicar un débito ni un premio.'],
   },
   {
     id: 'rake',
     title: '23. Reglas económicas',
-    summary: 'Rake y moneda del juego',
-    paragraphs: ['La mesa aplica un rake del 5% sobre lo ganado en cada pozo: el importe del pozo menos lo que sus ganadores aportaron a él. La apuesta propia se recupera sin comisión. El rake se calcula una sola vez por pozo, antes de repartir el neto entre los ganadores.', 'Los premios se expresan en COP y se registran en el ledger. El saldo visible de fichas debe coincidir con el saldo persistido una vez confirmada la liquidación.'],
-    bullets: ['En un empate, se descuenta una sola vez el 5% de lo ganado por el conjunto de ganadores y después se divide el neto.', 'El redondeo del rake se hace al bloque mínimo definido por el sistema (hacia arriba al peso).', 'El centavo sobrante del reparto va a los primeros asientos elegibles. Si el neto de un ganador no alcanza un centavo, la mano se envía a revisión en lugar de pagar una parte.', 'La plataforma no promete disponibilidad de retiros fuera de sus procesos de revisión y aprobación.'],
+    summary: 'Comisión en fichas de prueba',
+    paragraphs: ['La mesa aplica un rake del 5% sobre lo ganado en cada pozo: el importe del pozo menos lo que sus ganadores aportaron a él. La apuesta propia se recupera sin comisión. El rake se calcula una sola vez por pozo, antes de repartir el neto entre los ganadores.', 'Los premios y las comisiones se calculan en fichas de prueba. Puedes consultar tus movimientos en la billetera.'],
+    bullets: [
+      'En un empate, se descuenta una sola vez el 5% de lo ganado por el conjunto de ganadores y después se divide el neto.',
+      'La comisión se redondea hacia arriba a la ficha entera.',
+      'Las centésimas de ficha sobrantes se asignan por orden de asiento entre los ganadores. Si a alguno no le corresponde ni una centésima, la mano pasa a revisión.',
+    ],
   },
   {
     id: 'tiempos',
     title: '24. Tiempo, desconexión y abandono',
     summary: 'Qué pasa si no respondes',
-    paragraphs: ['Cada turno normal tiene 120 segundos para responder. La ventana de decisión de juego tiene 30 segundos. El showdown visual cuenta con cierre automático para evitar que la mesa quede bloqueada.', 'Ante una desconexión no consentida, el jugador conserva su asiento y estado durante exactamente 60 segundos. Si reconecta dentro de ese plazo, recupera su mano y su turno. Después del plazo, el servidor libera el asiento y aplica la resolución correspondiente.'],
+    paragraphs: ['Cada turno normal tiene 120 segundos para responder. La ventana de decisión de juego tiene 30 segundos. El showdown visual cuenta con cierre automático para evitar que la mesa quede bloqueada.', 'Ante una desconexión no consentida, el jugador conserva su asiento y estado durante exactamente 60 segundos. Si vuelve dentro de ese plazo, recupera su mano y su turno. La reconexión conserva el cupo restante. Después del plazo, el servidor libera el asiento y aplica la resolución correspondiente.'],
     bullets: ['Un abandono voluntario es inmediato y no genera devolución automática de lo ya apostado.', 'El timeout de un turno aplica la acción automática definida para esa fase.', 'Nunca se debe abrir una segunda sesión para intentar alterar una mano en curso.'],
   },
   {
     id: 'integridad',
     title: '25. Integridad, replays y disputas',
     summary: 'La mesa debe poder auditarse',
-    paragraphs: ['Está prohibida la colusión, el chip dumping, el uso de bots o software externo, la suplantación, las multicuentas, la manipulación del cliente y cualquier comprobante financiero falso.', 'El servidor conserva eventos, semilla, estados y resultado para generar un replay. El replay es la base técnica para investigar una disputa; no se modifica para favorecer a un jugador.'],
+    paragraphs: ['Está prohibida la colusión, el chip dumping, el uso de bots o software externo, la suplantación, las multicuentas, la manipulación de la aplicación y cualquier intento de evadir los límites de fichas.', 'El servidor conserva eventos, semilla, estados y resultado para generar un replay. El replay es la base técnica para investigar una disputa; no se modifica para favorecer a un jugador.'],
     bullets: ['El administrador no recibe cartas privadas ni estado oculto de jugadores activos.', 'Una disputa debe incluir la mesa, hora aproximada y descripción del incidente.', 'La plataforma puede suspender cuentas mientras investiga fraude o abuso.'],
   },
   {
     id: 'responsabilidad',
     title: '26. Juego responsable y cumplimiento',
-    summary: 'Condiciones para operar con dinero real',
-    paragraphs: ['Este reglamento de producto no sustituye la revisión jurídica, regulatoria, tributaria ni de juego responsable exigible para operar apuestas reales en Colombia. La operación debe habilitarse solo cuando la plataforma pueda verificar edad, identidad, territorio, límites y obligaciones aplicables.', 'El jugador debe tener la edad legal aplicable, entregar datos verídicos y usar únicamente medios de pago propios. Los retiros pueden estar sujetos a revisión de titularidad y prevención de fraude.'],
+    summary: 'Participación en la Beta 1',
+    paragraphs: [
+      'La Beta 1 es gratuita y solo usa fichas de prueba sin valor monetario. No puedes comprarlas, retirarlas ni cambiarlas por dinero.',
+      'Usa tu propia cuenta y datos verídicos. Respeta los requisitos de edad y participación de los términos y condiciones. Si algo falla o te resulta confuso, cuéntanos qué ocurrió en tu reporte.',
+    ],
   },
   {
     id: 'glosario',
     title: '27. Glosario rápido',
     summary: 'Palabras de la mesa',
-    paragraphs: ['La Mano: jugador que abre las rondas y recibe el bono de desempate. Pique: disputa inicial separada del pozo principal. Pozo: conjunto de apuestas que puede ganar una mano elegible. Resto: apuesta de todas las fichas disponibles. Showdown: revelación y comparación final. Rake: comisión del 5% sobre el pozo adjudicado.'],
+    paragraphs: ['La Mano: jugador que abre las rondas y recibe el bono de desempate. Pique: disputa inicial separada del pozo principal. Pozo: conjunto de apuestas que puede ganar una mano elegible. Resto: apuesta del cupo restante o del saldo si es menor. Showdown: revelación y comparación final. Rake: comisión del 5% sobre lo ganado en cada pozo, sin incluir el aporte de los ganadores.'],
   },
 ]

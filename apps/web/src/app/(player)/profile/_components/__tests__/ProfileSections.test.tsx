@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import manifest from '../../../../../../public/manifest.json'
 import { LockToggle, ProfileHelp, ProfileIdentity, ProfileStats } from '../ProfileSections'
 
 jest.mock('@/utils/avatars', () => ({
@@ -65,6 +66,46 @@ describe('LockToggle', () => {
 })
 
 describe('ProfileHelp', () => {
+  const matchMedia = window.matchMedia
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+    window.matchMedia = matchMedia
+  })
+
+  it('solo muestra el ícono vigente y la ayuda de Android al solicitarla en la app', () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 14)')
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true })
+    render(<ProfileHelp />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    const button = screen.getByRole('button', { name: 'Ícono de la aplicación' })
+    button.focus()
+    fireEvent.click(button)
+    const sheet = screen.getByRole('dialog', { name: 'Ícono de la aplicación' })
+    expect(within(sheet).getByRole('img', { name: /ícono actual/i })).toHaveAttribute(
+      'src', manifest.icons.find((icon) => icon.purpose === 'maskable')?.src,
+    )
+    expect(sheet).toHaveTextContent('Chrome')
+    expect(sheet).toHaveTextContent('Wi-Fi')
+    expect(sheet).not.toHaveTextContent('Revisar actualización de la app')
+    const howTo = within(sheet).getByText('Solicitar una revisión en Chrome')
+    expect(howTo.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(howTo)
+    expect(within(sheet).getByText('chrome://webapks')).toBeVisible()
+    expect(within(sheet).getByText('Update')).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(button).toHaveFocus()
+  })
+
+  it('oculta la ayuda de Android en una pestaña del navegador', () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 14)')
+    window.matchMedia = jest.fn().mockReturnValue({ matches: false })
+    render(<ProfileHelp />)
+    expect(screen.queryByRole('button', { name: 'Ícono de la aplicación' })).not.toBeInTheDocument()
+  })
+
   it('despacha el evento de soporte y enlaza reglas y términos', () => {
     const listener = jest.fn()
     window.addEventListener('open-support-chat', listener)

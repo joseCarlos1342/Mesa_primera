@@ -2,9 +2,16 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { render } from '@testing-library/react'
 import { AVATARS, getAvatarSvg } from '../avatars'
-import { formatAmount, formatCurrency } from '../format'
+import { formatAmount, formatCurrency, formatChips } from '../format'
 
 describe('format helpers', () => {
+  it('muestra fichas sin redondear los premios ni añadir símbolos monetarios', () => {
+    expect(formatChips(3_200_000_000)).toBe('32.000.000')
+    expect(formatChips(500_001)).toBe('5.000,01')
+    expect(formatChips(-500_010)).toBe('-5.000,1')
+    expect(formatChips(0)).toBe('0')
+  })
+
   it('formatea centavos colombianos sin decimales para saldos visibles', () => {
     expect(formatCurrency(123_456_78)).toBe('$ 123.457')
     expect(formatAmount(123_456_78)).toBe('123.457')

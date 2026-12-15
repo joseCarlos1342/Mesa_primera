@@ -14,13 +14,13 @@ export const metadata: Metadata = {
 }
 
 const SECURITY_EMAIL = 'seguridad@primerariveradalos4ases.com'
-const LAST_UPDATED = '15 de septiembre de 2026'
+const LAST_UPDATED = '14 de diciembre de 2026'
 
 const IN_SCOPE = [
   'Sitio web principal y PWA',
   'Servicio de juego en tiempo real',
   'Autenticación y gestión de cuentas',
-  'Billetera digital y transacciones',
+  'Billetera y movimientos de fichas de prueba',
 ]
 
 const OUT_OF_SCOPE = [

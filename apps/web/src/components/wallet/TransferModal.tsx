@@ -1,314 +1,259 @@
 'use client'
 
-import { useState } from 'react'
-import { ArrowLeft, ArrowRightLeft, Check, Search } from 'lucide-react'
-import { lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
-import { formatAmount } from '@/utils/format'
-import { AuthAlert, AuthButton, AuthField } from '@/components/auth/AuthForm'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { Room } from '@colyseus/sdk'
+import { Send } from 'lucide-react'
+import { getBetaTransferStatus, lookupBetaRecipient, sendBetaTransfer } from '@/app/actions/transfer'
+import { AuthField, fieldToneClass } from '@/components/auth/AuthForm'
 import { PlayerSheet } from '@/components/player/PlayerSheet'
-import { PlayerAvatar } from '@/components/player/PlayerAvatar'
-import { Money } from '@/components/player/PlayerUI'
+import { playerButton } from '@/components/player/PlayerUI'
+import { betaTransferAmount } from '@/lib/beta-credits'
+import { formatChips } from '@/utils/format'
 
-interface TransferModalProps {
-  isOpen: boolean
-  onClose: () => void
-  currentBalance: number
+type Recipient = { id: string; username: string }
+type Table = { room: Room; recipients: Recipient[]; minEntry: number }
+type Props = { balance: number; used?: boolean; table?: Table; className: string }
+type Request = { recipient: Recipient; amountCents: number; operationId: string }
+type Result = {
+  success: boolean
+  operationId?: string
+  amountCents?: number
+  senderBalanceAfter?: number
+  retryable?: boolean
+  error?: string
 }
 
-type Step = 'search' | 'confirm-recipient' | 'amount' | 'confirm-transfer' | 'result'
+const usedMessage = 'Ya utilizaste tu único envío de Beta 1.'
+const uncertain = 'No pudimos confirmar el envío. Consulta el historial de la billetera o reintenta la misma solicitud.'
 
-interface RecipientInfo {
-  id: string
-  username: string
-  avatar_url: string | null
-  level: number
+// La sala resuelve la identidad a partir del asiento. El cliente no recibe el ID de la cuenta.
+function sendAtTable(room: Room, request: Request, signal: AbortSignal): Promise<Result> {
+  const { operationId, amountCents, recipient } = request
+  return new Promise((resolve) => {
+    const unsubscribe = room.onMessage<Result>('beta-transfer-result', (result) => {
+      if (result?.operationId === operationId) resolve(result)
+    })
+    signal.addEventListener('abort', unsubscribe, { once: true })
+    room.send('beta-transfer', { operationId, amountCents, recipientSessionId: recipient.id })
+  })
 }
 
-const STEP_TEXT: Record<Step, string> = {
-  search: 'Buscar destinatario',
-  'confirm-recipient': 'Confirmar destinatario',
-  amount: 'Ingresar monto',
-  'confirm-transfer': 'Revisar y confirmar',
-  result: 'Resultado',
-}
-
-const STEP_NUMBER: Partial<Record<Step, number>> = { search: 1, 'confirm-recipient': 2, amount: 3, 'confirm-transfer': 4 }
-
-const MIN_TRANSFER_CENTS = 100000
-
-export function TransferModal({ isOpen, onClose, currentBalance }: TransferModalProps) {
-  const [step, setStep] = useState<Step>('search')
-  const [phone, setPhone] = useState('')
-  const [recipient, setRecipient] = useState<RecipientInfo | null>(null)
-  const [amountInput, setAmountInput] = useState('')
-  const [loading, setLoading] = useState(false)
+export function TransferModal({ balance, used, table, className }: Props) {
+  const formId = useId()
+  const [open, setOpen] = useState(false)
+  const [step, setStep] = useState<'edit' | 'review' | 'retry' | 'blocked'>('edit')
+  const [destination, setDestination] = useState('')
+  const [amount, setAmount] = useState('')
+  const [request, setRequest] = useState<Request>()
+  const [confirmedBalance, setConfirmedBalance] = useState<number>()
+  const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ success: boolean; operationId?: string; newBalance?: number } | null>(null)
-  // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
-  const [operationId, setOperationId] = useState<string | null>(null)
-  const [retryable, setRetryable] = useState(false)
+  const alertRef = useRef<HTMLParagraphElement>(null)
+  const active = useRef<AbortController | null>(null)
+  const minimum = Math.max(5_000_000, table?.minEntry ?? 0)
+  const done = confirmedBalance !== undefined
+  const editing = step === 'edit'
+  const retry = step === 'retry'
+  const blocked = step === 'blocked'
 
-  const amountCents = Math.round(parseFloat(amountInput || '0') * 100)
-  const amountTooLow = amountCents > 0 && amountCents < MIN_TRANSFER_CENTS
-  const amountTooHigh = amountCents > currentBalance
-  const amountValid = amountCents >= MIN_TRANSFER_CENTS && !amountTooHigh
+  useEffect(() => () => active.current?.abort(), [])
+  useEffect(() => {
+    if (error && !pending) alertRef.current?.focus()
+  }, [error, pending])
 
-  function reset() {
-    setStep('search')
-    setPhone('')
-    setRecipient(null)
-    setAmountInput('')
-    setLoading(false)
+  // Limita también la espera de la red. Solo se reintenta al pulsar de nuevo,
+  // conservando el importe, el destinatario y el UUID originales.
+  async function run(task: (signal: AbortSignal) => Promise<void>, sending = false) {
+    if (active.current) return
+    const controller = new AbortController()
+    active.current = controller
+    setPending(true)
     setError('')
-    setResult(null)
-    setOperationId(null)
-    setRetryable(false)
-  }
-
-  function goToReview() {
-    setOperationId(crypto.randomUUID())
-    setRetryable(false)
-    setError('')
-    setStep('confirm-transfer')
-  }
-
-  function backToAmount() {
-    setOperationId(null)
-    setRetryable(false)
-    setError('')
-    setStep('amount')
-  }
-
-  function handleClose() {
-    reset()
-    onClose()
-  }
-
-  function goBack() {
-    if (step === 'confirm-recipient') setStep('search')
-    else if (step === 'amount') setStep('confirm-recipient')
-    else if (step === 'confirm-transfer') backToAmount()
-  }
-
-  async function handleSearch() {
-    if (!phone.trim()) return
-    setLoading(true)
-    setError('')
-
-    const res = await lookupUserByPhone(phone.trim())
-
-    if (res.error) {
-      setError(res.error)
-      setLoading(false)
-      return
-    }
-
-    if (res.user) {
-      setRecipient(res.user)
-      setStep('confirm-recipient')
-    }
-    setLoading(false)
-  }
-
-  async function handleTransfer() {
-    if (loading || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS) return
-    setLoading(true)
-    setError('')
-
-    let res: Awaited<ReturnType<typeof transferToPlayer>>
+    const timer = setTimeout(() => controller.abort(), 12_000)
     try {
-      res = await transferToPlayer(operationId, recipient.id, amountCents)
+      await Promise.race([
+        task(controller.signal),
+        new Promise<never>((_, reject) => controller.signal.addEventListener('abort', reject, { once: true })),
+      ])
     } catch {
-      res = { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
+      setError(sending ? uncertain : 'No pudimos comprobar los datos. Inténtalo de nuevo.')
+      if (sending) setStep('retry')
+      else if (table) setStep('blocked')
+    } finally {
+      clearTimeout(timer)
+      controller.abort()
+      active.current = null
+      setPending(false)
+    }
+  }
+
+  function start() {
+    setOpen(true)
+    if (retry) return
+    setDestination('')
+    setAmount('')
+    setRequest(undefined)
+    setError('')
+    setStep('edit')
+    if (table) void run(async (signal) => {
+      const result = await getBetaTransferStatus()
+      if (signal.aborted) return
+      if ('error' in result || result.used) {
+        setError('error' in result ? result.error : usedMessage)
+        setStep('blocked')
+      }
+    })
+  }
+
+  function review() {
+    const amountCents = Number(amount) * 100
+    if (!/^\d{1,5}$/.test(amount) || !betaTransferAmount.safeParse(amountCents).success) {
+      setError('Escribe entre 1.000 y 50.000 fichas, en múltiplos de 1.000 y sin puntos.')
+      return
+    }
+    if (balance - amountCents < minimum) {
+      setError(`Deben quedarte al menos ${formatChips(minimum)} fichas para jugar.`)
+      return
+    }
+    function prepare(recipient: Recipient) {
+      if (!crypto.randomUUID) {
+        setError('Tu navegador no permite confirmar el envío de forma segura.')
+        return
+      }
+      setRequest({ recipient, amountCents, operationId: crypto.randomUUID() })
+      setError('')
+      setStep('review')
     }
 
-    if (res.error) {
-      setError(res.error)
-      setRetryable('retryable' in res && res.retryable === true)
-      setLoading(false)
+    if (table) {
+      const recipient = table.recipients.find(player => player.id === destination)
+      if (recipient) prepare(recipient)
+      else setError('Elige un jugador de la mesa.')
       return
     }
 
-    setResult({ success: true, operationId: res.operationId, newBalance: res.senderBalanceAfter })
-    setStep('result')
-    setLoading(false)
+    const alias = destination.trim()
+    if (!/^[\p{L}\p{N}_]{3,20}$/u.test(alias)) {
+      setError('El alias debe tener de 3 a 20 letras, números o guiones bajos.')
+      return
+    }
+    void run(async (signal) => {
+      const result = await lookupBetaRecipient(alias)
+      if (signal.aborted) return
+      if (result.user) prepare(result.user)
+      else setError(result.error)
+    })
   }
 
-  function maskPhone(p: string) {
-    if (p.length <= 4) return p
-    return p.slice(0, 3) + '•'.repeat(p.length - 6) + p.slice(-3)
+  function confirm(transfer: Request) {
+    void run(async (signal) => {
+      const { operationId, recipient, amountCents } = transfer
+      const result: Result = table
+        ? await sendAtTable(table.room, transfer, signal)
+        : await sendBetaTransfer(operationId, recipient.id, amountCents)
+      if (signal.aborted) return
+      if (result.success === false) {
+        setStep(result.retryable ? 'retry' : 'edit')
+        setError(result.error || 'No se pudo realizar el envío.')
+        return
+      }
+      const after = result.senderBalanceAfter
+      if (result.success !== true || result.operationId !== operationId || result.amountCents !== amountCents
+        || typeof after !== 'number' || !Number.isSafeInteger(after) || after < minimum) {
+        setStep('retry')
+        setError(uncertain)
+        return
+      }
+      setConfirmedBalance(after)
+      setStep('review')
+    }, true)
   }
 
-  if (!isOpen) return null
+  function close() {
+    if (!active.current) setOpen(false)
+  }
 
-  const stepNumber = STEP_NUMBER[step]
-  const canGoBack = step !== 'search' && step !== 'result'
-
-  const footer =
-    step === 'search' ? (
-      <AuthButton onClick={handleSearch} disabled={!phone.trim()} pending={loading} icon={<Search className="h-5 w-5" aria-hidden="true" />}>
-        {loading ? 'Buscando…' : 'Buscar jugador'}
-      </AuthButton>
-    ) : step === 'confirm-recipient' ? (
-      <div className="grid grid-cols-2 gap-3">
-        <AuthButton
-          variant="secondary"
-          onClick={() => {
-            setRecipient(null)
-            setStep('search')
-          }}
-        >
-          Buscar otro
-        </AuthButton>
-        <AuthButton onClick={() => setStep('amount')} icon={<Check className="h-5 w-5" aria-hidden="true" />}>
-          Confirmar
-        </AuthButton>
-      </div>
-    ) : step === 'amount' ? (
-      <AuthButton onClick={goToReview} disabled={!amountValid}>
-        Continuar
-      </AuthButton>
-    ) : step === 'confirm-transfer' ? (
-      <div className="grid grid-cols-2 gap-3">
-        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading}>
-          Cancelar
-        </AuthButton>
-        <AuthButton onClick={handleTransfer} pending={loading} disabled={loading} icon={<ArrowRightLeft className="h-5 w-5" aria-hidden="true" />}>
-          {loading ? 'Enviando…' : retryable ? 'Reintentar' : 'Confirmar'}
-        </AuthButton>
-      </div>
-    ) : (
-      <AuthButton variant="secondary" onClick={handleClose}>
-        Cerrar
-      </AuthButton>
-    )
+  const unavailable = !done && step === 'review' && request && table && !table.recipients.some(p =>
+    p.id === request.recipient.id && p.username === request.recipient.username)
+  const checking = editing && pending
+  const title = done ? 'Envío confirmado' : editing || blocked ? 'Enviar fichas' : 'Revisa tu envío'
 
   return (
-    <PlayerSheet
-      open={isOpen}
-      onClose={handleClose}
-      title="Transferir saldo"
-      description={stepNumber ? `Paso ${stepNumber} de 4 · ${STEP_TEXT[step]}` : STEP_TEXT[step]}
-      closeLabel="Cerrar transferencia"
-      footer={footer}
-      headerStart={
-        canGoBack ? (
-          <button
-            type="button"
-            onClick={goBack}
-            aria-label="Volver al paso anterior"
-            className="-ml-2 inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-[#d9d3bf] transition-colors hover:bg-[#35180f] hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
-          >
-            <ArrowLeft className="h-6 w-6" aria-hidden="true" />
+    <>
+      {used || done ? (
+        <p className="text-base text-body-warm">{table ? 'Envío utilizado' : usedMessage}</p>
+      ) : (
+        <button type="button" className={className} onClick={start}>
+          {retry ? 'Revisar envío pendiente' : <><Send className="size-5" aria-hidden="true" />Enviar fichas</>}
+        </button>
+      )}
+      <PlayerSheet
+        open={open} onClose={close} title={title}
+        footer={done || blocked ? (
+          <button type="button" className={`${playerButton.secondary} w-full`} onClick={close}>Listo</button>
+        ) : editing ? (
+          <button type="submit" form={formId} disabled={pending} className={`${playerButton.primary} w-full`}>
+            {checking ? 'Comprobando…' : 'Revisar envío'}
           </button>
-        ) : undefined
-      }
-    >
-      <div className="space-y-5 pt-1">
-        {step === 'search' && (
-          <AuthField
-            label="Celular del jugador"
-            hint="10 dígitos, sin +57."
-            type="tel"
-            inputMode="numeric"
-            autoComplete="off"
-            prefix="+57"
-            mono
-            maxLength={10}
-            value={phone}
-            data-autofocus
-            onChange={(e) => {
-              setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))
-              setError('')
-            }}
-            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-            placeholder="3001234567"
-          />
-        )}
-
-        {step === 'confirm-recipient' && recipient && (
-          <>
-            <p className="text-lg leading-relaxed text-[#d9d3bf]">Verifica que sea el jugador correcto antes de seguir.</p>
-            <div className="flex items-center gap-4 border-y border-[#8b6b2e]/35 py-4">
-              <PlayerAvatar avatar={recipient.avatar_url} name={recipient.username} size={64} />
-              <div className="min-w-0">
-                <p className="truncate font-display text-[1.5rem] font-bold leading-tight text-text-premium">{recipient.username}</p>
-                <p className="text-base text-[#bdb7a6]">Nivel {recipient.level}</p>
-                <p className="font-mono text-base tabular-nums text-[#d9d3bf]">{maskPhone(phone)}</p>
-              </div>
-            </div>
-          </>
-        )}
-
-        {step === 'amount' && (
-          <>
-            <p className="text-lg text-[#d9d3bf]">
-              Tu saldo: <Money cents={currentBalance} className="font-semibold" />
-            </p>
-            <AuthField
-              label="Monto a enviar"
-              type="text"
-              inputMode="numeric"
-              prefix="$"
-              mono
-              value={amountInput}
-              data-autofocus
-              onChange={(e) => {
-                setAmountInput(e.target.value.replace(/\D/g, ''))
-                setError('')
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && amountValid && goToReview()}
-              placeholder="0"
-              error={amountTooLow ? 'Monto mínimo: $1.000' : amountTooHigh ? 'Excede tu saldo disponible' : null}
-              hint="Mínimo $1.000, en pesos y sin puntos."
-            />
-          </>
-        )}
-
-        {step === 'confirm-transfer' && recipient && (
-          <>
-            <p className="text-lg leading-relaxed text-[#d9d3bf]">Revisa los datos. Una transferencia enviada no se puede deshacer.</p>
-            <dl className="divide-y divide-[#8b6b2e]/30 border-y border-[#8b6b2e]/30">
-              <SummaryRow label="Para">{recipient.username}</SummaryRow>
-              <SummaryRow label="Celular">
-                <span className="font-mono tabular-nums">{maskPhone(phone)}</span>
-              </SummaryRow>
-              <SummaryRow label="Monto">
-                <Money cents={amountCents} className="text-[1.5rem] font-semibold" />
-              </SummaryRow>
-            </dl>
-          </>
-        )}
-
-        {step === 'result' && result?.success && (
-          <div className="py-2 text-center" role="status">
-            <span className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-[#2ecc71]/50 bg-[#0a2c20] text-[#5fd38d]">
-              <Check className="h-8 w-8" aria-hidden="true" />
-            </span>
-            <p className="font-display text-[1.625rem] font-bold text-text-premium">Transferencia exitosa</p>
-            <p className="mt-2 font-mono text-[2.25rem] font-medium tabular-nums text-text-premium">${formatAmount(amountCents)}</p>
-            <p className="mt-1 text-lg text-[#d9d3bf]">
-              enviados a <strong className="font-semibold text-text-premium">{recipient?.username}</strong>
-            </p>
-            {result.newBalance !== undefined && (
-              <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
-                Tu nuevo saldo: <Money cents={result.newBalance} className="font-semibold" />
-              </p>
+        ) : request && (
+          <div className="flex flex-wrap gap-2">
+            {!retry && <button type="button" disabled={pending} className={`${playerButton.secondary} grow`} onClick={() => setStep('edit')}>Editar</button>}
+            {!unavailable && (
+              <button type="button" disabled={pending} onClick={() => confirm(request)} className={`${playerButton.primary} grow`}>
+                {pending ? 'Enviando…' : retry ? 'Reintentar envío' : 'Confirmar envío'}
+              </button>
             )}
           </div>
         )}
-
-        {error && <AuthAlert>{error}</AuthAlert>}
-      </div>
-    </PlayerSheet>
-  )
-}
-
-function SummaryRow({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 py-3.5">
-      <dt className="text-base text-[#bdb7a6]">{label}</dt>
-      <dd className="min-w-0 truncate text-right text-lg font-semibold text-text-premium">{children}</dd>
-    </div>
+      >
+        {editing && !checking && (
+          <form id={formId} className="grid gap-3 sm:grid-cols-2 [@media(max-height:480px)]:gap-y-1" onSubmit={event => { event.preventDefault(); review() }}>
+            <p className="text-lg text-body-warm sm:col-span-2 [@media(max-height:480px)]:text-base">
+              Un solo envío en toda la beta, desde mesa o billetera.
+              {!table && ' Ambos deben estar fuera de la mesa.'}
+            </p>
+            {table ? (
+              <label className="block text-base font-semibold">
+                Jugador de la mesa
+                <select
+                  value={destination} onChange={event => setDestination(event.target.value)}
+                  className={`mt-2 block h-14 w-full rounded-lg border bg-surface-wood px-4 text-lg text-text-premium focus:ring-2 ${fieldToneClass('default')}`}
+                >
+                  <option value="">Elige un jugador</option>
+                  {table.recipients.map(player => <option key={player.id} value={player.id}>{player.username}</option>)}
+                </select>
+              </label>
+            ) : (
+              <AuthField label="Alias exacto del jugador" autoComplete="off" autoCapitalize="none" spellCheck={false}
+                value={destination} onChange={event => setDestination(event.target.value)} />
+            )}
+            <AuthField label="Cantidad de fichas" mono inputMode="numeric" autoComplete="off" placeholder="Ej. 10000"
+              value={amount} onChange={event => setAmount(event.target.value)} />
+            <div className="text-base text-body-warm sm:col-span-2">
+              <p>De 1.000 a 50.000, en múltiplos de 1.000. Escribe sin puntos.</p>
+              <p>Tienes {formatChips(balance)} fichas. Conserva {formatChips(minimum)} para jugar.</p>
+            </div>
+          </form>
+        )}
+        {!editing && request && (
+          <div role="status" className="space-y-3 break-words text-lg text-body-warm">
+            <p className="text-xl font-semibold text-text-premium">
+              {done ? 'Enviaste' : 'Enviarás'} {formatChips(request.amountCents)} fichas a {request.recipient.username}
+            </p>
+            {done ? (
+              <p>Saldo al confirmar · {formatChips(confirmedBalance)} fichas</p>
+            ) : (
+              <p>Este es tu único envío de Beta 1. Una vez confirmado, no se puede deshacer.</p>
+            )}
+          </div>
+        )}
+        {unavailable && <p role="alert">El jugador salió de la mesa. Elige otro destinatario.</p>}
+        {error && (
+          <p role="alert" ref={alertRef} tabIndex={-1} className="mt-3 border-l-2 border-brand-gold pl-3 text-lg font-semibold text-text-premium">
+            {error}
+          </p>
+        )}
+      </PlayerSheet>
+    </>
   )
 }

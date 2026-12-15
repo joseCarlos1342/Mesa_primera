@@ -5,31 +5,12 @@ import dynamic from 'next/dynamic'
 import { MapPin, Navigation, Plus } from 'lucide-react'
 import { LOCAL_LOCATION } from '@/components/landing/landingLocation'
 import styles from '../landing.module.css'
+import { FAQ_ITEMS } from '../public-content'
 
 const LocationMap = dynamic(
   () => import('@/components/landing/LocationMap').then((m) => ({ default: m.LocationMapInner })),
   { ssr: false },
 )
-
-/** Debe coincidir con el JSON-LD FAQPage de `app/layout.tsx`. */
-export const FAQ_ITEMS = [
-  {
-    q: '¿Dónde queda Primera Riverada los 4 Ases?',
-    a: 'Nuestro establecimiento está en Neiva, Huila (Cra. 7 #06-87), y también puedes jugar online en tiempo real desde la plataforma. Primera Riverada Neiva — el club de cartas y tomadero de la región.',
-  },
-  {
-    q: '¿Puedo tomar bebidas y jugar en el mismo lugar?',
-    a: 'Sí. El club combina mesas de juego con zona de bebidas para una experiencia social completa.',
-  },
-  {
-    q: '¿Cómo empiezo a jugar en línea?',
-    a: 'Crea tu cuenta, valida tu número de celular y entra a una mesa activa de Primera con otros jugadores.',
-  },
-  {
-    q: '¿Dónde reviso reglas y seguridad del sitio?',
-    a: 'Puedes revisar reglas del juego, políticas de seguridad y términos desde las páginas públicas oficiales.',
-  },
-]
 
 const MAP_HEIGHT = 380
 
@@ -83,7 +64,7 @@ export function FaqSection() {
             Preguntas <span className="italic text-brand-gold-light">frecuentes</span>
           </h2>
           <p className="mt-4 max-w-[38ch] text-lg leading-relaxed text-[#d9d3bf]">
-            Respuestas rápidas para jugadores que buscan un buen sitio para tomar bebidas y jugar Primera en Neiva.
+            Conoce el club de Neiva y cómo participar en la prueba gratuita en línea.
           </p>
         </div>
 

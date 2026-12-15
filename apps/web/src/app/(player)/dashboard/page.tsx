@@ -5,5 +5,11 @@ import { getMyStats } from "@/app/actions/stats";
 export default async function PlayerPage() {
   const [walletData, stats] = await Promise.all([getWalletData(), getMyStats().catch(() => null)]);
 
-  return <PlayerDashboard initialData={'error' in walletData ? null : walletData} stats={stats} />;
+  return (
+    <PlayerDashboard
+      initialData={'error' in walletData ? null : walletData}
+      initialAccessError={walletData.betaAccessDenied ? walletData.error : undefined}
+      stats={stats}
+    />
+  );
 }

@@ -4,6 +4,8 @@ import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { getAdminSupabaseEnv } from '@/utils/supabase/env'
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
+import { reportLimit } from '@/lib/beta-report'
+import { checkDistributedRateLimit, getClientIp } from '@/utils/redis'
 import { hasAal2 } from './admin-guard'
 
 // ─── Types ───────────────────────────────────────────────────
@@ -37,15 +39,12 @@ const supportIssueSchema = z.object({
   if (issue.category === 'table_error' && !issue.tableReference) {
     context.addIssue({ code: 'custom', message: 'El ID de mesa es obligatorio para este reclamo', path: ['tableReference'] })
   }
+  if (issue.category === 'beta_bug' && issue.message.length > 2000) {
+    context.addIssue({ code: 'custom', message: 'El reporte no puede superar 2.000 caracteres', path: ['message'] })
+  }
   if (issue.category === 'beta_bug' && (issue.transactionReference || issue.tableReference || issue.occurredAt)) {
     context.addIssue({ code: 'custom', message: 'Los reportes de beta no admiten referencias adicionales' })
   }
-})
-
-const supportIssueAdjustmentSchema = z.object({
-  ticketId: z.string().uuid('El ticket es inválido'),
-  deltaCents: z.number().int().refine((amount) => amount !== 0 && amount % 100000 === 0, 'El ajuste debe ser múltiplo de $1.000 COP'),
-  reason: z.string().trim().min(10, 'La justificación debe tener al menos 10 caracteres').max(500, 'La justificación es demasiado larga'),
 })
 
 export interface SupportTicket {
@@ -93,9 +92,34 @@ type ActionResult<T = void> = { data: T; error?: never } | { data?: never; error
 
 async function getAuthenticatedUser() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { supabase: null, user: null, error: 'No autenticado' } as const
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (error || !user) return { supabase: null, user: null, error: 'No autenticado' } as const
   return { supabase, user, error: null } as const
+}
+
+// Redis limita intentos. La base cuenta altas efectivas y devuelve el recibo
+// del ticket o reporte ya creado aunque el jugador haya agotado sus tres altas.
+const writeLimits = {
+  ticket: { user: 9, ip: 60, seconds: 600, error: 'Límite de tickets alcanzado. Inténtalo en 10 minutos.' },
+  issue: { user: 9, ip: 60, seconds: 600, error: reportLimit },
+  message: { user: 30, ip: 180, seconds: 60, error: 'Límite de mensajes alcanzado. Inténtalo en un minuto.' },
+  close: { user: 30, ip: 180, seconds: 60, error: 'Demasiados cierres de tickets. Inténtalo en un minuto.' },
+  attachment: { user: 10, ip: 60, seconds: 600, error: 'Límite de adjuntos alcanzado. Inténtalo en 10 minutos.' },
+}
+
+async function checkWriteLimit(operation: keyof typeof writeLimits, userId: string) {
+  const limit = writeLimits[operation]
+  const prefix = 'beta1:support:' + operation
+  try {
+    const ip = await getClientIp()
+    const results = await Promise.all([
+      checkDistributedRateLimit(prefix + ':user:' + userId, limit.user, limit.seconds),
+      checkDistributedRateLimit(prefix + ':ip:' + ip, limit.ip, limit.seconds),
+    ])
+    return results.every(result => result.success === true) ? null : limit.error
+  } catch {
+    return 'No pudimos comprobar el límite de soporte. Inténtalo más tarde.'
+  }
 }
 
 async function supportAccess(supabase: Awaited<ReturnType<typeof createClient>>) {
@@ -109,8 +133,10 @@ export async function createSupportIssue(input: z.input<typeof supportIssueSchem
   const parsed = supportIssueSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El reclamo es inválido' }
 
-  const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  const { supabase, user, error: authError } = await getAuthenticatedUser()
+  if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
+  const limited = await checkWriteLimit('issue', user.id)
+  if (limited) return { error: limited }
 
   const issue = parsed.data
   const { data, error } = await supabase.rpc('create_support_issue', {
@@ -119,33 +145,19 @@ export async function createSupportIssue(input: z.input<typeof supportIssueSchem
     p_transaction_reference: issue.transactionReference || null,
     p_table_reference: issue.tableReference || null,
     p_occurred_at: issue.occurredAt || null,
-  }) as { data: { success: boolean; code?: string; error?: string; ticket_id?: string; message_id?: string } | null; error: { message: string } | null }
+  }) as { data: { success: boolean; code?: string; error?: string; ticket_id?: string; message_id?: string } | null; error: { message: string; code?: string } | null }
 
+  if (error?.code === 'P0429') return { error: reportLimit }
   if (error) return { error: 'No fue posible registrar el reclamo' }
-  if (data?.code === 'beta_limit') return { error: 'Límite de reportes alcanzado. Inténtalo en 10 minutos.' }
+  if (data?.code === 'beta_limit') return { error: reportLimit }
   if (!data?.success || !data.ticket_id || !data.message_id) return { error: 'No fue posible registrar el reclamo' }
   return { data: { ticket_id: data.ticket_id, message_id: data.message_id } }
 }
 
-export async function resolveSupportIssueAdjustment(input: z.input<typeof supportIssueAdjustmentSchema>): Promise<ActionResult<{ ledger_id: string; balance_after: number }>> {
-  const parsed = supportIssueAdjustmentSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El ajuste es inválido' }
-
-  const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
-  const { admin, error: denied } = await supportAccess(supabase)
-  if (!admin) return { error: denied || 'Acceso denegado' }
-
-  const adjustment = parsed.data
-  const { data, error } = await supabase.rpc('resolve_support_issue_adjustment', {
-    p_ticket_id: adjustment.ticketId,
-    p_delta_cents: adjustment.deltaCents,
-    p_reason: adjustment.reason,
-  }) as { data: { success: boolean; error?: string; ledger_id?: string; balance_after?: number } | null; error: { message: string } | null }
-
-  if (error) return { error: 'No fue posible aplicar el ajuste' }
-  if (!data?.success || !data.ledger_id || data.balance_after === undefined) return { error: 'No fue posible aplicar el ajuste' }
-  return { data: { ledger_id: data.ledger_id, balance_after: data.balance_after } }
+export async function resolveSupportIssueAdjustment(_input: {
+  ticketId: string; deltaCents: number; reason: string
+}) {
+  return { error: 'Los ajustes de saldo están deshabilitados en Beta 1.' }
 }
 
 // ─── Create Ticket ──────────────────────────────────────────
@@ -157,9 +169,12 @@ export async function createSupportTicket(ticketId: string, message: string): Pr
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const parsed = messageSchema.safeParse(message)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
+  const limited = await checkWriteLimit('ticket', user.id)
+  if (limited) return { error: limited }
   const { data, error } = await supabase.rpc('create_support_ticket', {
     p_ticket_id: ticketId, p_message: parsed.data,
   })
+  if (error?.code === 'P0429') return { error: writeLimits.ticket.error }
   if (error || data?.success !== true || data.ticket_id !== ticketId || !ticketIdSchema.safeParse(data.message_id).success) {
     return { error: 'No fue posible crear el ticket' }
   }
@@ -178,6 +193,8 @@ export async function appendSupportMessage(
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const parsed = messageSchema.safeParse(message)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
+  const limited = await checkWriteLimit('message', user.id)
+  if (limited) return { error: limited }
   const { admin, error: denied } = await supportAccess(supabase)
   if (denied) return { error: denied }
 
@@ -186,8 +203,9 @@ export async function appendSupportMessage(
     p_ticket_id: ticketId,
     p_message: parsed.data,
     p_from_admin: admin,
-  }) as { data: { success: boolean; message_id?: string; from?: string } | null; error: unknown }
+  }) as { data: { success: boolean; message_id?: string; from?: string } | null; error: { code?: string } | null }
 
+  if (error?.code === 'P0429') return { error: writeLimits.message.error }
   if (error) return { error: 'No fue posible enviar el mensaje' }
   if (!data?.success || !data.message_id) return { error: 'No fue posible enviar el mensaje' }
 
@@ -208,6 +226,8 @@ export async function closeSupportTicket(
   if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
 
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  const limited = await checkWriteLimit('close', user.id)
+  if (limited) return { error: limited }
   const { admin, error: denied } = await supportAccess(supabase)
   if (denied) return { error: denied }
 
@@ -297,7 +317,7 @@ export async function listUserTickets(): Promise<ActionResult<SupportTicket[]>> 
 
 type AdminSupportTicket = SupportTicket & { user: { username: string; full_name: string; avatar_url: string | null } }
 
-export async function listAllTickets(filter?: SupportTicketStatus): Promise<ActionResult<AdminSupportTicket[]>> {
+export async function listAllTickets(filter?: SupportTicketStatus, ticketId?: string): Promise<ActionResult<AdminSupportTicket[]>> {
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
   const { admin, error: denied } = await supportAccess(supabase)
@@ -306,11 +326,14 @@ export async function listAllTickets(filter?: SupportTicketStatus): Promise<Acti
     return { error: 'Filtro de tickets inválido' }
   }
 
+  if (ticketId !== undefined && !ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+
   let query = supabase
     .from('support_tickets')
     .select('*, user:profiles(username, full_name, avatar_url)')
     .order('updated_at', { ascending: false })
 
+  if (ticketId) query = query.eq('id', ticketId)
   if (filter) {
     query = query.eq('status', filter)
   }
@@ -345,6 +368,8 @@ export async function uploadSupportAttachment(
     return { error: 'El archivo no puede superar 10 MB' }
   }
 
+  const limited = await checkWriteLimit('attachment', user.id)
+  if (limited) return { error: limited }
   const { admin, error: denied } = await supportAccess(supabase)
   if (denied) return { error: denied }
   const { data: ticket, error: tErr } = await supabase
@@ -394,7 +419,7 @@ export async function uploadSupportAttachment(
     } catch {
       // Limpieza best-effort; no ocultar el error real de registro.
     }
-    return { error: 'No fue posible registrar el adjunto' }
+    return { error: insertError?.code === 'P0429' ? writeLimits.attachment.error : 'No fue posible registrar el adjunto' }
   }
 
   return { data: attachment as SupportAttachment }

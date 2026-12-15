@@ -1,7 +1,6 @@
 "use client"
 
-import { useSearchParams } from 'next/navigation'
-import { useActionState, Suspense } from 'react'
+import { useActionState } from 'react'
 import { verifyOtp } from '../../../auth-actions'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { REGISTER_STEPS } from '@/components/auth/AuthStepper'
@@ -9,9 +8,7 @@ import { CodeInput } from '@/components/auth/CodeInput'
 import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
 import { OtpResendControl } from '@/components/auth/OtpResendControl'
 
-function VerifyContent() {
-  const searchParams = useSearchParams()
-  const phone = searchParams.get('phone') || ''
+export default function RegisterVerifyPage() {
   const [state, formAction, isPending] = useActionState(verifyOtp, null)
 
   return (
@@ -24,18 +21,16 @@ function VerifyContent() {
       }
       lead={
         <p>
-          Enviamos un código de 6 dígitos a{' '}
-          <span className="whitespace-nowrap font-mono font-semibold tabular-nums text-text-premium">{phone}</span>
+          Enviamos un código de 6 dígitos al celular que ingresaste.
         </p>
       }
     >
       {state?.error && <AuthAlert className="mb-6">{state.error}</AuthAlert>}
 
       <form action={formAction} className="space-y-7">
-        <input type="hidden" name="phone" value={phone} />
         <input type="hidden" name="flow" value="register" />
 
-        <CodeInput name="token" label="Código del SMS" oneTimeCode autoFocus />
+        <CodeInput name="token" label="Código del SMS" oneTimeCode autoFocus error={state?.fieldErrors?.token} />
 
         <AuthButton type="submit" pending={isPending}>
           {isPending ? 'Verificando…' : 'Confirmar código'}
@@ -43,16 +38,8 @@ function VerifyContent() {
       </form>
 
       <AuthFooter>
-        <OtpResendControl phone={phone} flow="register" changePhoneHref="/register/player" />
+        <OtpResendControl flow="register" changePhoneHref="/register/player" />
       </AuthFooter>
     </AuthShell>
-  )
-}
-
-export default function RegisterVerifyPage() {
-  return (
-    <Suspense fallback={<div className="min-h-dvh bg-[#0a0a0a]" />}>
-      <VerifyContent />
-    </Suspense>
   )
 }

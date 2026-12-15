@@ -49,7 +49,7 @@ describe('ConsultasPage', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Consultas e incidencias' })).toBeInTheDocument()
     expect(screen.getByText('Bandeja de reclamos')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Solo bugs de beta' })).toHaveAttribute('href', '/admin/consultas?beta=1')
+    expect(screen.getByRole('link', { name: 'Solo reportes de beta' })).toHaveAttribute('href', '/admin/consultas?beta=1')
     expect(screen.getByRole('searchbox', { name: 'Buscar en consultas globales' })).toBeInTheDocument()
     const submit = screen.getByRole('button', { name: /buscar/i })
     expect(submit).toHaveAttribute('type', 'submit')
@@ -117,7 +117,7 @@ describe('ConsultasPage', () => {
     expect(screen.getByText('Indice no disponible')).toBeInTheDocument()
   })
 
-  it('enlaza al depósito filtrado cuando el match es de tipo deposit', async () => {
+  it('enlaza al ledger cuando el match es de tipo deposit', async () => {
     mockGlobalSearch.mockResolvedValue({
       data: {
         query: 'dep-1',
@@ -131,10 +131,10 @@ describe('ConsultasPage', () => {
 
     expect(
       screen.getByRole('link', { name: /deposit.*dep-1/i }),
-    ).toHaveAttribute('href', '/admin/deposits?q=dep-1')
+    ).toHaveAttribute('href', '/admin/ledger?q=dep-1')
   })
 
-  it('enlaza al retiro filtrado cuando el match es de tipo withdrawal', async () => {
+  it('enlaza al ledger cuando el match es de tipo withdrawal', async () => {
     mockGlobalSearch.mockResolvedValue({
       data: {
         query: 'wit-1',
@@ -148,7 +148,7 @@ describe('ConsultasPage', () => {
 
     expect(
       screen.getByRole('link', { name: /withdrawal.*wit-1/i }),
-    ).toHaveAttribute('href', '/admin/withdrawals?q=wit-1')
+    ).toHaveAttribute('href', '/admin/ledger?q=wit-1')
   })
 
   it('enlaza al usuario filtrado cuando el match es de tipo user', async () => {

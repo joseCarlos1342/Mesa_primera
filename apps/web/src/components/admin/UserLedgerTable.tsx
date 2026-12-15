@@ -2,9 +2,9 @@
 
 import { useState, useMemo } from "react";
 import { Gamepad2, Search, Users } from "lucide-react";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import { ResponsiveDataView } from "@/components/admin/ResponsiveDataView";
-import { DirectionIcon, DirectionToggle, LedgerStatusBadge, SignedAmount } from "@/components/admin/LedgerFilters";
+import { DirectionIcon, DirectionToggle, ledgerTypeLabel, LedgerStatusBadge, SignedAmount } from "@/components/admin/LedgerFilters";
 import { Input, Select } from "@/components/admin/ui/field";
 
 type LedgerEntry = {
@@ -21,18 +21,6 @@ type LedgerEntry = {
   created_at: string;
 };
 
-const TYPE_LABELS: Record<string, string> = {
-  deposit: "Depósito",
-  withdrawal: "Retiro",
-  win: "Ganancia",
-  bet: "Apuesta",
-  rake: "Comisión",
-  refund: "Reembolso",
-  adjustment: "Ajuste",
-  transfer_in: "Transferencia (entrada)",
-  transfer_out: "Transferencia (salida)",
-};
-
 const GAME_TYPES = ["win", "bet", "rake"];
 
 const formatDateTime = (iso: string) =>
@@ -42,7 +30,7 @@ function ConceptCell({ entry }: { entry: LedgerEntry }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
       {GAME_TYPES.includes(entry.type) ? <Gamepad2 className="size-4 shrink-0 text-adm-fg-muted" aria-label="Partida" /> : <DirectionIcon direction={entry.direction} />}
-      <span className="truncate font-medium text-adm-fg">{TYPE_LABELS[entry.type] || entry.type}</span>
+      <span className="truncate font-medium text-adm-fg">{ledgerTypeLabel(entry.type)}</span>
       <LedgerStatusBadge status={entry.status} />
     </div>
   );
@@ -115,7 +103,7 @@ export function UserLedgerTable({ entries }: { entries: LedgerEntry[] }) {
         },
         { key: "room", header: "Sala / ref.", render: (entry) => <RoomRef entry={entry} /> },
         { key: "amount", header: "Monto", align: "right", render: (entry) => <SignedAmount cents={entry.amount_cents} direction={entry.direction} /> },
-        { key: "balance", header: "Saldo", align: "right", render: (entry) => <span className="font-mono tabular-nums text-adm-fg">{formatCurrency(entry.balance_after_cents)}</span> },
+        { key: "balance", header: "Saldo", align: "right", render: (entry) => <span className="font-mono tabular-nums text-adm-fg">{formatAdminChips(entry.balance_after_cents)}</span> },
       ]}
       data={filtered}
       keyExtractor={(entry) => entry.id}
@@ -140,7 +128,7 @@ export function UserLedgerTable({ entries }: { entries: LedgerEntry[] }) {
                 <option value="all">Todos los tipos</option>
                 {types.map((t) => (
                   <option key={t} value={t}>
-                    {TYPE_LABELS[t] || t}
+                    {ledgerTypeLabel(t)}
                   </option>
                 ))}
               </Select>
@@ -159,7 +147,7 @@ export function UserLedgerTable({ entries }: { entries: LedgerEntry[] }) {
             <RoomRef entry={entry} />
             <div className="shrink-0 text-right">
               <p className="text-adm-fg-subtle">{formatDateTime(entry.created_at)}</p>
-              <p className="font-mono tabular-nums text-adm-fg-muted">Saldo {formatCurrency(entry.balance_after_cents)}</p>
+              <p className="font-mono tabular-nums text-adm-fg-muted">Saldo {formatAdminChips(entry.balance_after_cents)}</p>
             </div>
           </div>
           {entry.description ? <p className="break-words text-[12px] text-adm-fg-muted">{entry.description}</p> : null}

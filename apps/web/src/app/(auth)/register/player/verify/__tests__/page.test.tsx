@@ -37,16 +37,16 @@ describe('RegisterVerifyPage', () => {
     setupActionState()
   })
 
-  it('renderiza el teléfono, los hidden inputs y el CTA base', () => {
+  it('mantiene el teléfono fuera del formulario y muestra el código', () => {
     const { container } = render(<RegisterVerifyPage />)
 
     expect(screen.getByRole('heading', { name: /confirma tu número/i, level: 1 })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 2 de 4')
-    expect(screen.getByText('+573001234567')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 2 de 3')
+    expect(screen.queryByText('+573001234567')).not.toBeInTheDocument()
     expect(screen.getByRole('group', { name: /código del sms/i })).toBeInTheDocument()
     expect(screen.getAllByLabelText(/dígito \d de 6/i)[0]).toHaveAttribute('autocomplete', 'one-time-code')
     expect(container.querySelector('input[type="hidden"][name="token"]')).toHaveValue('')
-    expect(container.querySelector('input[name="phone"]')).toHaveValue('+573001234567')
+    expect(container.querySelector('input[name="phone"]')).toBeNull()
     expect(container.querySelector('input[name="flow"]')).toHaveValue('register')
     expect(screen.getByRole('button', { name: /confirmar código/i })).toBeEnabled()
   })

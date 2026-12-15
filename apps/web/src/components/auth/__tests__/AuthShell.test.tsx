@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { AuthShell } from '../AuthShell'
+import { AuthShell, BetaWelcome } from '../AuthShell'
 import { AuthStepper, RECOVERY_STEPS, REGISTER_STEPS } from '../AuthStepper'
 import {
   AuthAlert,
@@ -12,17 +12,15 @@ import {
 } from '../AuthForm'
 import { PageNav } from '@/components/landing/PageNav'
 import PlayerRegisterPage from '@/app/(auth)/register/player/page'
-import CompleteGoogleRegistrationPage from '@/app/(auth)/register/player/complete/page'
 
 jest.mock('@/app/(auth)/auth-actions', () => ({
-  registerPlayer: jest.fn(), completeGoogleRegistration: jest.fn(), getGoogleUserData: async () => null,
+  registerPlayer: jest.fn(),
 }))
-jest.mock('../google-sign-in-button', () => ({ GoogleSignInButton: () => null }))
 jest.mock('../turnstile-widget', () => ({ TurnstileWidget: () => null }))
 jest.mock('../avatar-selector', () => ({ AvatarSelector: () => null }))
 
-it.each([PlayerRegisterPage, CompleteGoogleRegistrationPage])('envía el código de invitación sin exigirlo en registro abierto (%p)', Page => {
-  render(<Page />)
+it('envía el código de invitación sin exigirlo en registro abierto', () => {
+  render(<PlayerRegisterPage />)
   const input = screen.getByLabelText('Código de invitación')
   expect(input).not.toBeRequired()
   fireEvent.change(input, { target: { value: 'beta-ejemplo' } })
@@ -30,6 +28,51 @@ it.each([PlayerRegisterPage, CompleteGoogleRegistrationPage])('envía el código
 })
 
 describe('AuthShell', () => {
+  it('ofrece un correo manual sin incluir datos del formulario, errores ni referencia de la URL', () => {
+    const renderPage = (message: string) => (
+      <AuthShell title="Acceso" lead={<BetaWelcome limits={<p>Un envío por cuenta</p>}>Entra para probar.</BetaWelcome>}>
+        <form><input name="phone" defaultValue="celular-de-prueba" /><AuthAlert>{message}</AuthAlert></form>
+      </AuthShell>
+    )
+    const { rerender } = render(renderPage('fallo-de-prueba'))
+    expect(screen.getByText('Un envío por cuenta')).not.toBeVisible()
+    const contact = screen.getByRole('link', { name: 'Contar un problema por correo' })
+    expect(contact).toBeVisible()
+    const href = contact.getAttribute('href')!
+    const mail = new URL(href)
+    expect(mail.protocol).toBe('mailto:')
+    expect(mail.pathname).toBe('soporte@primerariveradalos4ases.com')
+    expect([...mail.searchParams.keys()]).toEqual(['subject', 'body'])
+    expect(mail.searchParams.get('subject')).toBe('Mesa Primera · Ayuda de acceso')
+    expect(mail.searchParams.get('body')).toBe('Hola, necesito ayuda para entrar a Mesa Primera.\r\n\r\n¿Qué intentaba hacer?\r\n\r\n¿Qué ocurrió?')
+    expect(screen.getByText(/tú decides cuándo enviarlo/i)).toBeInTheDocument()
+    expect(screen.getByText(/no incluyas/i)).toHaveTextContent(/PIN.*códigos/)
+    expect(screen.queryByRole('button', { name: /grabar/i })).not.toBeInTheDocument()
+    rerender(renderPage('otra-causa'))
+    expect(contact).toHaveAttribute('href', href)
+    expect(screen.getByRole('button', { name: 'Copiar correo' }).closest('form')).toBeNull()
+  })
+
+  it('copia solo el correo al pulsar el botón y permite copiarlo manualmente si falla', async () => {
+    const writeText = jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      render(<AuthShell title="Acceso"><p>Formulario</p></AuthShell>)
+      expect(writeText).not.toHaveBeenCalled()
+      const copy = screen.getByRole('button', { name: 'Copiar correo' })
+      fireEvent.click(copy)
+      expect(await screen.findByRole('status')).toHaveTextContent('Correo copiado.')
+      expect(writeText).toHaveBeenCalledWith('soporte@primerariveradalos4ases.com')
+      fireEvent.click(copy)
+      expect(await screen.findByText(/selecciona y copia la dirección/i)).toBeVisible()
+      expect(screen.getByText('soporte@primerariveradalos4ases.com')).toBeVisible()
+    } finally {
+      if (original) Object.defineProperty(navigator, 'clipboard', original)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+
   it('compone nav, panel de paño con los 4 ases decorativos y un único h1', () => {
     const { container } = render(
       <AuthShell title="Inicia sesión" lead="Texto de apoyo" nav={{ href: '/register/player', label: 'Crear cuenta' }}>
@@ -66,7 +109,7 @@ describe('AuthShell', () => {
     )
 
     expect(container.querySelectorAll('img[src*="dorso"]')).toHaveLength(4)
-    expect(screen.getByText(/paso/i)).toHaveTextContent('Paso 1 de 4')
+    expect(screen.getByText(/paso/i)).toHaveTextContent('Paso 1 de 3')
     expect(screen.getByTestId('auth-panel')).toHaveTextContent('Tu lugar')
     // Sin nav por defecto: los pasos intermedios no muestran la acción de la barra.
     expect(screen.queryByRole('link', { name: /crear cuenta|iniciar sesión/i })).not.toBeInTheDocument()
@@ -75,12 +118,12 @@ describe('AuthShell', () => {
 
 describe('AuthStepper', () => {
   it('marca pasos hechos, actual y pendientes', () => {
-    render(<AuthStepper labels={REGISTER_STEPS} current={3} />)
+    render(<AuthStepper labels={REGISTER_STEPS} current={2} />)
 
-    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 3 de 4')
+    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 2 de 3')
     const items = screen.getAllByRole('listitem')
-    expect(items.map((item) => item.getAttribute('data-state'))).toEqual(['done', 'done', 'current', 'todo'])
-    expect(items[2]).toHaveAttribute('aria-current', 'step')
+    expect(items.map((item) => item.getAttribute('data-state'))).toEqual(['done', 'current', 'todo'])
+    expect(items[1]).toHaveAttribute('aria-current', 'step')
     expect(items[0]).toHaveTextContent('Tus datos (completado)')
   })
 

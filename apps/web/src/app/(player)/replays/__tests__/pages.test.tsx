@@ -115,8 +115,8 @@ describe('player replay pages', () => {
     expect(screen.getByText('Mesa Dorada')).toBeInTheDocument()
     // Jugadores únicos unidos por coma.
     expect(screen.getByText('Ana, Luis')).toBeInTheDocument()
-    // Resultado neto positivo → "+$1.500" (150000 centavos / 100).
-    expect(screen.getByText('+$1.500')).toBeInTheDocument()
+    // Resultado neto positivo → "+1.500" (150000 centavos / 100).
+    expect(screen.getByText('+1.500')).toBeInTheDocument()
     expect(screen.getByText('3 partidas')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /mesa dorada/i })).toHaveAttribute(
       'href',
@@ -137,8 +137,8 @@ describe('player replay pages', () => {
 
     expect(screen.getByText(/2 mesas jugadas/)).toBeInTheDocument()
     expect(screen.getAllByText('Mesa')).toHaveLength(2)
-    expect(screen.getByText('−$750')).toBeInTheDocument()
-    expect(screen.getByText('$0')).toBeInTheDocument()
+    expect(screen.getByText('−750')).toBeInTheDocument()
+    expect(screen.getByText('0')).toBeInTheDocument()
   })
 
   it('lista una sola mesa en singular y aplica un periodo válido del query', async () => {
@@ -265,9 +265,9 @@ describe('player replay pages', () => {
 
     expect(screen.getByRole('heading', { name: 'Partidas de la mesa' })).toBeInTheDocument()
     expect(screen.getByText('Ganaste')).toBeInTheDocument()
-    // Bote 450000 centavos → $4.500; neto 120000 → +$1.200
-    expect(screen.getByText('$4.500')).toBeInTheDocument()
-    expect(screen.getByText('+$1.200')).toBeInTheDocument()
+    // Bote 450000 centavos → 4.500; neto 120000 → +1.200
+    expect(screen.getByText('4.500')).toBeInTheDocument()
+    expect(screen.getByText('+1.200')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /ganaste/i })).toHaveAttribute('href', '/replays/game-alpha')
   })
 
@@ -287,7 +287,7 @@ describe('player replay pages', () => {
 
     expect(screen.getByText('Perdiste')).toBeInTheDocument()
     // net_result 0 → Money sin dirección (neutro).
-    expect(screen.getAllByText('$0').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('0').length).toBeGreaterThanOrEqual(1)
   })
 
   it('lista derrota de mesa sin rivales visibles', async () => {
@@ -305,7 +305,7 @@ describe('player replay pages', () => {
     render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-loss-123456' }) }))
 
     expect(screen.getByText('Perdiste')).toBeInTheDocument()
-    expect(screen.getByText('−$300')).toBeInTheDocument()
+    expect(screen.getByText('−300')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /perdiste/i })).toHaveAttribute('href', '/replays/game-loss')
   })
 

@@ -12,12 +12,10 @@ describe('TableSurface', () => {
 
 describe('getPotValueSizeClass', () => {
   it('usa el tamaño mayor para importes cortos', () => {
-    // "$0" → pocos caracteres visibles.
     expect(getPotValueSizeClass(0)).toBe('text-[16px] md:text-[22px]')
   })
 
   it('reduce el tamaño para importes medianos (>=9 caracteres)', () => {
-    // 1.000.000 → "$1.000.000" (10 dígitos con puntos) cae en el tramo medio.
     expect(getPotValueSizeClass(100_000_000)).toBe('text-[14px] md:text-[20px]')
   })
 
@@ -68,6 +66,8 @@ describe('TablePots', () => {
     expect(main).toHaveTextContent('5.000')
     expect(pique).toHaveTextContent('Apuesta Pique')
     expect(pique).toHaveTextContent('1.000')
+    expect(pique).not.toHaveTextContent('$')
+    expect(main).not.toHaveTextContent('$')
     expect(screen.getByTestId('center-cluster')).toBeInTheDocument()
   })
 

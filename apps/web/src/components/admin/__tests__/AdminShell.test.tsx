@@ -11,7 +11,7 @@ jest.mock('next/link', () => ({
   ),
 }))
 
-const mockPathname = jest.fn(() => '/admin/deposits')
+const mockPathname = jest.fn(() => '/admin/ledger')
 jest.mock('next/navigation', () => ({
   usePathname: () => mockPathname(),
   useRouter: () => ({ push: jest.fn() }),
@@ -33,7 +33,7 @@ describe('admin-nav', () => {
 
   it('calcula migas, título y destino de volver', () => {
     expect(getBreadcrumbs('/admin')).toEqual({ crumbs: [], title: 'Inicio' })
-    expect(getBreadcrumbs('/admin/deposits')).toEqual({ crumbs: [{ label: 'Finanzas' }, { label: 'Depósitos' }], title: 'Depósitos' })
+    expect(getBreadcrumbs('/admin/ledger')).toEqual({ crumbs: [{ label: 'Finanzas' }, { label: 'Ledger' }], title: 'Ledger' })
     expect(getBreadcrumbs('/admin/consultas/archive')).toEqual({
       crumbs: [{ label: 'Jugadores' }, { label: 'Consultas', href: '/admin/consultas' }, { label: 'Archivo' }],
       title: 'Archivo',
@@ -48,7 +48,7 @@ describe('admin-nav', () => {
     expect(isTabActive(finance, '/admin/ganancias')).toBe(true)
     expect(isTabActive(finance, '/admin/tables')).toBe(false)
     expect(isTabActive(ADMIN_TABS[0], '/admin')).toBe(true)
-    expect(sumCounts({ deposits: 2, withdrawals: 3 }, ['deposits', 'withdrawals', undefined, 'alerts'])).toBe(5)
+    expect(sumCounts({ support: 2, alerts: 3 }, ['support', 'alerts', undefined, undefined])).toBe(5)
   })
 })
 
@@ -89,12 +89,12 @@ describe('ThemeSwitcher', () => {
 describe('AdminShell', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    mockPathname.mockReturnValue('/admin/deposits')
+    mockPathname.mockReturnValue('/admin/ledger')
   })
 
   it('pinta barra lateral, migas, pestañas del grupo y barra inferior con contadores', () => {
     render(
-      <AdminShell counts={{ deposits: 2, withdrawals: 1, support: 4 }} email="admin@club.co" theme="dark" topActions={<span>push</span>}>
+      <AdminShell counts={{ support: 4 }} email="admin@club.co" theme="dark" topActions={<span>push</span>}>
         <p>Contenido</p>
       </AdminShell>,
     )
@@ -103,7 +103,8 @@ describe('AdminShell', () => {
     expect(screen.getByRole('navigation', { name: 'Finanzas' })).toBeInTheDocument()
     const tabBar = screen.getByRole('navigation', { name: 'Navegación principal' })
     expect(within(tabBar).getByRole('link', { name: /finanzas/i })).toHaveAttribute('aria-current', 'page')
-    expect(within(tabBar).getByRole('link', { name: /finanzas/i })).toHaveTextContent('3')
+    expect(within(tabBar).getByRole('link', { name: /finanzas/i })).toHaveAttribute('href', '/admin/ledger')
+    expect(screen.queryByRole('link', {name: /depósitos|retiros/i})).not.toBeInTheDocument()
     expect(screen.getAllByText('push').length).toBeGreaterThan(0)
     const header = screen.getByRole('banner')
     expect(within(header).getByRole('link', { name: /broadcast/i })).toHaveAttribute('href', '/admin/broadcast')

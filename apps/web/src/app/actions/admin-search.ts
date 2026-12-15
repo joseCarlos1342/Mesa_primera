@@ -1,5 +1,7 @@
 'use server'
 
+import { formatAdminChips } from '@/lib/admin-format'
+
 import { createClient } from '@/utils/supabase/server'
 import { logAdminAction } from './admin-audit'
 import { detectIdentifier } from '@/lib/detect-identifier'
@@ -56,16 +58,9 @@ async function searchByUuid(
 ): Promise<SearchMatch[]> {
   const matches: SearchMatch[] = []
 
-  // Search in parallel: ledger, deposit_requests, withdrawal_requests, game_replays, support_tickets, server_alerts
-  const [ledger, deposits, withdrawals, replays, tickets, alerts] = await Promise.all([
+  const [ledger, replays, tickets, alerts] = await Promise.all([
     supabase.from('ledger').select('id, user_id, type, direction, amount_cents, created_at')
       .or(`id.eq.${uuid},reference_id.eq.${uuid},game_id.eq.${uuid}`)
-      .limit(SEARCH_LIMIT),
-    supabase.from('deposit_requests').select('id, user_id, amount_cents, status, created_at')
-      .or(`id.eq.${uuid},user_id.eq.${uuid}`)
-      .limit(SEARCH_LIMIT),
-    supabase.from('withdrawal_requests').select('id, user_id, amount_cents, status, created_at')
-      .or(`id.eq.${uuid},user_id.eq.${uuid}`)
       .limit(SEARCH_LIMIT),
     searchAdminReplays(supabase, uuid),
     supabase.from('support_tickets').select('id, user_id, status, created_at')
@@ -76,32 +71,14 @@ async function searchByUuid(
       .limit(SEARCH_LIMIT),
   ])
 
-  const failure = [ledger, deposits, withdrawals, tickets, alerts].find((result) => result.error)?.error
+  const failure = [ledger, tickets, alerts].find((result) => result.error)?.error
   if (failure) throw new Error(failure.message)
 
   for (const row of ledger.data || []) {
     matches.push({
       entity: 'ledger',
       id: row.id,
-      label: `Ledger: ${row.type} ${row.direction} $${(row.amount_cents / 100).toFixed(0)}`,
-      detail: row.created_at,
-    })
-  }
-
-  for (const row of deposits.data || []) {
-    matches.push({
-      entity: 'deposit',
-      id: row.id,
-      label: `Depósito: $${(row.amount_cents / 100).toFixed(0)} (${row.status})`,
-      detail: row.created_at,
-    })
-  }
-
-  for (const row of withdrawals.data || []) {
-    matches.push({
-      entity: 'withdrawal',
-      id: row.id,
-      label: `Retiro: $${(row.amount_cents / 100).toFixed(0)} (${row.status})`,
+      label: `Ledger: ${row.type} ${row.direction} ${formatAdminChips(row.amount_cents)}`,
       detail: row.created_at,
     })
   }

@@ -1,471 +1,158 @@
-/**
- * @jest-environment node
- */
-import { getWalletData, getWalletHistory, createDepositRequest } from '@/app/actions/wallet';
-import { createClient } from '@/utils/supabase/server';
+/** @jest-environment node */
+import { getWalletData, getWalletHistory, claimBetaRecharge } from '@/app/actions/wallet'
+import * as actions from '@/app/actions/wallet'
+import { prepareBetaPlayer } from '@/lib/security/beta-campaign'
+import { createClient } from '@/utils/supabase/server'
+import { checkDistributedRateLimit } from '@/utils/redis'
+import { revalidatePath } from 'next/cache'
 
-jest.mock('@/utils/supabase/server', () => ({
-  createClient: jest.fn(),
-}));
+jest.mock('@/lib/security/beta-campaign', () => ({ prepareBetaPlayer: jest.fn() }))
+jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
+jest.mock('@/utils/redis', () => ({ getClientIp: async () => '127.0.0.1', checkDistributedRateLimit: jest.fn() }))
+jest.mock('next/cache', () => ({ revalidatePath: jest.fn() }))
 
-jest.mock('next/cache', () => ({
-  revalidatePath: jest.fn(),
-}));
+const operation = '470fca90-3efa-4f32-9e01-fc56b7beb5b9'
+const ledgerId = '978641f8-a63d-4a5e-9668-30d28cc14cf9'
+const credit = {
+  success: true, amount_cents: 1_600_000_000, balance_after: 3_200_000_000, operation_id: operation,
+  reference_id: 'beta1:recharge:player', ledger_id: ledgerId,
+}
+const entry = {
+  id: ledgerId, type: 'demo_recharge', amount_cents: credit.amount_cents, direction: 'credit',
+  balance_after_cents: credit.balance_after, created_at: '2026-12-14T12:00:00Z',
+}
+const wallet = { currency: 'DEMO', balance_cents: 0 }
+const query = {
+  select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), in: jest.fn().mockReturnThis(),
+  order: jest.fn().mockReturnThis(), limit: jest.fn(), lt: jest.fn().mockReturnThis(), maybeSingle: jest.fn(),
+}
+const abortSignal = jest.fn()
+const session = {
+  auth: { getUser: jest.fn() }, from: jest.fn(() => query), rpc: jest.fn(() => ({ abortSignal })),
+}
 
-jest.mock('@/lib/validations', () => {
-  return {
-    __esModule: true,
-    depositAmountSchema: {
-      safeParse: (val: number) => {
-        if (typeof val === 'number' && val >= 10000 && val <= 50000000 && val % 1000 === 0) {
-          return { success: true, data: val };
-        }
-        return { success: false, error: { issues: [{ message: 'Monto inválido' }] } };
-      },
-    },
-    observationsSchema: {
-      safeParse: (val: string | undefined) => {
-        if (val && val.length > 500) return { success: false };
-        return { success: true, data: val?.trim() ?? '' };
-      },
-    },
-  };
-});
+beforeEach(() => {
+  jest.clearAllMocks()
+  ;(createClient as jest.Mock).mockResolvedValue(session)
+  ;(prepareBetaPlayer as jest.Mock).mockResolvedValue({ supabase: session, userId: 'player' })
+  ;(checkDistributedRateLimit as jest.Mock).mockResolvedValue({ success: true })
+  session.auth.getUser.mockResolvedValue({ data: { user: { id: 'player' } }, error: null })
+  query.maybeSingle.mockResolvedValue({ data: wallet, error: null })
+  query.limit.mockResolvedValue({ data: [entry], error: null })
+  abortSignal.mockResolvedValue({ data: credit, error: null })
+})
 
-describe('Wallet Server Actions', () => {
-  let mockSupabase: any;
+describe('Billetera de prueba', () => {
+  it('retira la acción de depósitos y carga solo el saldo y los abonos demo del jugador', async () => {
+    expect(actions).not.toHaveProperty('createDepositRequest')
+    const result = await getWalletData()
+    expect(result).toEqual({ wallet, transactions: [{ ...entry, status: 'completed' }] })
+    expect(session.from.mock.calls).toEqual([['wallets'], ['ledger']])
+    expect(query.eq).toHaveBeenCalledWith('user_id', 'player')
+    expect(query.in).toHaveBeenCalledWith('type', ['demo_welcome', 'demo_recharge', 'demo_transfer'])
+    expect(query.order).toHaveBeenCalledWith('sequence', { ascending: false })
+  })
 
-  // Chainable query builder that tracks each `.from(table)` call
-  function createQueryBuilder(overrides: Record<string, any> = {}) {
-    const builder: any = {
-      select: jest.fn().mockReturnThis(),
-      eq: jest.fn().mockReturnThis(),
-      in: jest.fn().mockReturnThis(),
-      order: jest.fn().mockReturnThis(),
-      limit: jest.fn().mockReturnThis(),
-      maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
-      single: jest.fn().mockResolvedValue({ data: null, error: null }),
-      insert: jest.fn().mockReturnThis(),
-      ...overrides,
-    };
-    return builder;
-  }
+  it('omite saldo y recarga si no pudo confirmar identidad, campaña o bienvenida', async () => {
+    jest.mocked(prepareBetaPlayer).mockResolvedValue({ error: 'Beta 1 en pausa' })
+    expect(await getWalletData()).toEqual({ error: 'Beta 1 en pausa', betaAccessDenied: true })
+    expect(await claimBetaRecharge(operation)).toEqual({ error: 'Beta 1 en pausa' })
+    expect(session.from).not.toHaveBeenCalled()
+    expect(session.rpc).not.toHaveBeenCalled()
+  })
 
-  beforeEach(() => {
-    jest.resetAllMocks();
+  it.each([
+    [wallet, { message: 'DB down' }], [null, null], [{ ...wallet, currency: 'COP' }, null],
+    [{ ...wallet, balance_cents: -1 }, null], [{ ...wallet, balance_cents: '1' }, null],
+  ])('rechaza un saldo no confirmado sin fabricar una billetera %j', async (data, error) => {
+    query.maybeSingle.mockResolvedValueOnce({ data, error })
+    expect(await getWalletData()).toEqual({ error: 'No pudimos confirmar tu saldo de fichas.' })
+    expect(session.from).toHaveBeenCalledTimes(1)
+  })
 
-    mockSupabase = {
-      auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } }),
-      },
-      from: jest.fn(),
-    };
-
-    (createClient as jest.Mock).mockResolvedValue(mockSupabase);
-  });
-
-  // ── getWalletData ─────────────────────────────────────────
-
-  describe('getWalletData', () => {
-    it('returns error when user is not authenticated', async () => {
-      mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
-      const result = await getWalletData();
-      expect(result).toEqual({ error: 'No authenticated' });
-    });
-
-    it('returns error when wallet query fails', async () => {
-      const builder = createQueryBuilder({
-        maybeSingle: jest.fn().mockResolvedValue({ data: null, error: { message: 'DB down' } }),
-      });
-      mockSupabase.from.mockReturnValue(builder);
-
-      const result = await getWalletData();
-      expect(result).toEqual({ error: 'DB down' });
-    });
-
-    it('creates a new wallet when none exists', async () => {
-      const walletBuilder = createQueryBuilder({
-        maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
-        single: jest.fn().mockResolvedValue({ data: { id: 'w-new', user_id: 'user-1', balance_cents: 0 }, error: null }),
-      });
-      mockSupabase.from.mockReturnValue(walletBuilder);
-
-      const result = await getWalletData();
-      expect(result.wallet).toBeDefined();
-      expect(result.transactions).toEqual([]);
-    });
-
-    it('returns wallet with merged and sorted activity on success', async () => {
-      const now = new Date();
-      const older = new Date(now.getTime() - 60000);
-
-      // We need to track which table is being queried
-      const fromCalls: Record<string, any> = {
-        wallets: createQueryBuilder({
-          maybeSingle: jest.fn().mockResolvedValue({
-            data: { id: 'w-1', user_id: 'user-1', balance_cents: 500000 },
-            error: null,
-          }),
-        }),
-        ledger: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [{
-              id: 'l-1', type: 'deposit', amount_cents: 100000, direction: 'credit',
-              balance_after_cents: 500000, created_at: now.toISOString(), description: null,
-            }],
-            error: null,
-          }),
-        }),
-        deposit_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [{
-              id: 'dr-1', status: 'pending', amount_cents: 50000,
-              created_at: older.toISOString(), proof_url: '/proof.jpg', observations: null,
-            }],
-            error: null,
-          }),
-        }),
-        withdrawal_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [],
-            error: null,
-          }),
-        }),
-      };
-
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await getWalletData();
-
-      expect(result.wallet).toBeDefined();
-      expect(result.wallet.balance_cents).toBe(500000);
-      expect(result.transactions).toBeDefined();
-      expect(result.transactions!.length).toBe(2);
-      // Should be sorted newest first
-      expect(result.transactions![0].id).toBe('l-1');
-      expect(result.transactions![1].id).toBe('dr-1');
-    });
-
-    it('returns error when ledger query fails', async () => {
-      const fromCalls: Record<string, any> = {
-        wallets: createQueryBuilder({
-          maybeSingle: jest.fn().mockResolvedValue({
-            data: { id: 'w-1', user_id: 'user-1', balance_cents: 500000 },
-            error: null,
-          }),
-        }),
-        ledger: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: null,
-            error: { message: 'ledger timeout' },
-          }),
-        }),
-        deposit_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-        withdrawal_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await getWalletData();
-      expect(result).toEqual({ error: 'ledger timeout' });
-    });
-
-    it('filters out completed deposit/withdrawal requests from activity', async () => {
-      const fromCalls: Record<string, any> = {
-        wallets: createQueryBuilder({
-          maybeSingle: jest.fn().mockResolvedValue({
-            data: { id: 'w-1', user_id: 'user-1', balance_cents: 500000 },
-            error: null,
-          }),
-        }),
-        ledger: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-        deposit_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [
-              { id: 'dr-completed', status: 'completed', amount_cents: 50000, created_at: new Date().toISOString() },
-              { id: 'dr-pending', status: 'pending', amount_cents: 30000, created_at: new Date().toISOString() },
-            ],
-            error: null,
-          }),
-        }),
-        withdrawal_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await getWalletData();
-      // Only the pending one should appear (completed are filtered out)
-      expect(result.transactions!.length).toBe(1);
-      expect(result.transactions![0].id).toBe('dr-pending');
-    });
-
-    it('includes pending withdrawal requests in vault activity', async () => {
-      const fromCalls: Record<string, any> = {
-        wallets: createQueryBuilder({
-          maybeSingle: jest.fn().mockResolvedValue({
-            data: { id: 'w-1', user_id: 'user-1', balance_cents: 500000 },
-            error: null,
-          }),
-        }),
-        ledger: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-        deposit_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-        withdrawal_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [{
-              id: 'wr-pending',
-              status: 'pending',
-              amount_cents: 80000,
-              created_at: '2026-06-22T09:00:00.000Z',
-              observations: 'Cuenta Nequi validada',
-            }],
-            error: null,
-          }),
-        }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await getWalletData();
-
-      expect(result.transactions).toEqual([
-        expect.objectContaining({
-          id: 'wr-pending',
-          type: 'withdrawal',
-          status: 'pending',
-          amount_cents: 80000,
-          observations: 'Cuenta Nequi validada',
-        }),
-      ]);
-    });
-  });
-
-  // ── getWalletHistory ──────────────────────────────────────
-
-  describe('getWalletHistory', () => {
-    it('returns error when user is not authenticated', async () => {
-      mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
-      const result = await getWalletHistory();
-      expect(result).toEqual({ error: 'No authenticated' });
-    });
-
-    it('returns merged transactions sorted by date', async () => {
-      const fromCalls: Record<string, any> = {
-        ledger: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [{ id: 'l-1', type: 'deposit', amount_cents: 100000, direction: 'credit', balance_after_cents: 100000, created_at: '2026-04-13T10:00:00Z', description: null }],
-            error: null,
-          }),
-        }),
-        deposit_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [{ id: 'dr-1', status: 'pending', amount_cents: 50000, created_at: '2026-04-13T11:00:00Z' }],
-            error: null,
-          }),
-        }),
-        withdrawal_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await getWalletHistory();
-      expect(result.transactions).toBeDefined();
-      expect(result.transactions!.length).toBe(2);
-      // Newest first
-      expect(result.transactions![0].id).toBe('dr-1');
-    });
-
-    it('includes pending withdrawals and filters completed withdrawals from history', async () => {
-      const fromCalls: Record<string, any> = {
-        ledger: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-        deposit_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-        }),
-        withdrawal_requests: createQueryBuilder({
-          limit: jest.fn().mockResolvedValue({
-            data: [
-              { id: 'wr-completed', status: 'completed', amount_cents: 50000, created_at: '2026-06-22T08:00:00.000Z' },
-              { id: 'wr-rejected', status: 'rejected', amount_cents: 75000, created_at: '2026-06-22T10:00:00.000Z', observations: 'Cuenta inválida' },
-            ],
-            error: null,
-          }),
-        }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await getWalletHistory();
-
-      expect(result.transactions).toEqual([
-        expect.objectContaining({
-          id: 'wr-rejected',
-          type: 'withdrawal',
-          status: 'rejected',
-          observations: 'Cuenta inválida',
-        }),
-      ]);
-    });
-  });
-
-  // ── createDepositRequest ──────────────────────────────────
-
-  describe('createDepositRequest', () => {
-    it('returns error when user is not authenticated', async () => {
-      mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
-      const result = await createDepositRequest(10000, '/proof.jpg');
-      expect(result).toEqual({ error: 'No authenticated' });
-    });
-
-    it('returns validation error for invalid amount', async () => {
-      const result = await createDepositRequest(0, '/proof.jpg');
-      expect(result.error).toBeDefined();
-    });
-
-    it('returns error when wallet is not found', async () => {
-      const builder = createQueryBuilder({
-        single: jest.fn().mockResolvedValue({ data: null, error: null }),
-      });
-      mockSupabase.from.mockReturnValue(builder);
-
-      const result = await createDepositRequest(10000, '/proof.jpg');
-      expect(result).toEqual({ error: 'Wallet not found' });
-    });
-
-    it('returns error when insert fails', async () => {
-      const fromCalls: Record<string, any> = {
-        wallets: createQueryBuilder({
-          single: jest.fn().mockResolvedValue({ data: { id: 'w-1' }, error: null }),
-        }),
-        deposit_requests: createQueryBuilder({
-          insert: jest.fn().mockResolvedValue({ error: { message: 'duplicate key' } }),
-        }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await createDepositRequest(10000, '/proof.jpg');
-      expect(result).toEqual({ error: 'duplicate key' });
-    });
-
-    it('returns success with proofUrl on valid deposit', async () => {
-      const fromCalls: Record<string, any> = {
-        wallets: createQueryBuilder({
-          single: jest.fn().mockResolvedValue({ data: { id: 'w-1' }, error: null }),
-        }),
-        deposit_requests: createQueryBuilder({
-          insert: jest.fn().mockResolvedValue({ error: null }),
-        }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await createDepositRequest(10000, '/proof.jpg', 'Test observation');
-      expect(result).toEqual({ success: true, proofUrl: '/proof.jpg' });
-    });
-
-    it('stores null observations when text validation fails', async () => {
-      const insert = jest.fn().mockResolvedValue({ error: null });
-      const fromCalls: Record<string, any> = {
-        wallets: createQueryBuilder({
-          single: jest.fn().mockResolvedValue({ data: { id: 'w-1' }, error: null }),
-        }),
-        deposit_requests: createQueryBuilder({ insert }),
-      };
-      mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-      const result = await createDepositRequest(10000, '/proof.jpg', 'x'.repeat(501));
-
-      expect(result).toEqual({ success: true, proofUrl: '/proof.jpg' });
-      expect(insert).toHaveBeenCalledWith(expect.objectContaining({ observations: null }));
-    });
-  });
-
-  // ── Branch coverage: filter branches and validation fallback ──
-
-  it('getWalletData filtra retiros completados de la actividad de boveda', async () => {
-    const fromCalls: Record<string, any> = {
-      wallets: createQueryBuilder({
-        maybeSingle: jest.fn().mockResolvedValue({
-          data: { id: 'w-1', user_id: 'user-1', balance_cents: 500000 },
-          error: null,
-        }),
-      }),
-      ledger: createQueryBuilder({
-        limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-      }),
-      deposit_requests: createQueryBuilder({
-        limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-      }),
-      withdrawal_requests: createQueryBuilder({
-        limit: jest.fn().mockResolvedValue({
-          data: [
-            { id: 'wr-completed', status: 'completed', amount_cents: 50000, created_at: '2026-06-22T08:00:00.000Z' },
-            { id: 'wr-pending', status: 'pending', amount_cents: 30000, created_at: '2026-06-22T10:00:00.000Z' },
-          ],
-          error: null,
-        }),
-      }),
-    };
-    mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-    const result = await getWalletData();
-
-    // Solo el retiro pendiente debe aparecer (completed filtrado)
-    expect(result.transactions!.length).toBe(1);
-    expect(result.transactions![0].id).toBe('wr-pending');
-    expect(result.transactions![0].type).toBe('withdrawal');
-    expect(result.transactions![0].status).toBe('pending');
-  });
-
-  it('getWalletHistory filtra depositos completados del historial', async () => {
-    const fromCalls: Record<string, any> = {
-      ledger: createQueryBuilder({
-        limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-      }),
-      deposit_requests: createQueryBuilder({
-        limit: jest.fn().mockResolvedValue({
-          data: [
-            { id: 'dr-completed', status: 'completed', amount_cents: 50000, created_at: '2026-06-22T09:00:00.000Z' },
-            { id: 'dr-rejected', status: 'rejected', amount_cents: 75000, created_at: '2026-06-22T11:00:00.000Z' },
-          ],
-          error: null,
-        }),
-      }),
-      withdrawal_requests: createQueryBuilder({
-        limit: jest.fn().mockResolvedValue({ data: [], error: null }),
-      }),
-    };
-    mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
-
-    const result = await getWalletHistory();
-
-    // Solo el deposito rechazado debe aparecer (completed filtrado)
-    expect(result.transactions!.length).toBe(1);
-    expect(result.transactions![0].id).toBe('dr-rejected');
-    expect(result.transactions![0].type).toBe('deposit');
-    expect(result.transactions![0].status).toBe('rejected');
-  });
-
-  it('createDepositRequest usa mensaje por defecto cuando la validacion no devuelve issues', async () => {
-    // Sobrescribir el mock de validations para este test especifico
-    const validations = jest.requireMock('@/lib/validations') as {
-      depositAmountSchema: { safeParse: jest.Mock }
+  it('no confunde un error del ledger con una recarga disponible', async () => {
+    query.limit.mockResolvedValue({ data: null, error: { message: 'detalle reservado' } })
+    for (const result of [await getWalletData(), await getWalletHistory()]) {
+      expect(result).toEqual({ error: 'No pudimos confirmar tus movimientos de fichas.' })
     }
-    validations.depositAmountSchema.safeParse = jest.fn().mockReturnValue({
-      success: false,
-      error: {}, // sin issues
-    })
+  })
 
-    const result = await createDepositRequest(10000, '/proof.jpg')
+  it('muestra el historial propio sin activar una bienvenida ni requerir campaña abierta', async () => {
+    expect(await getWalletHistory()).toEqual({ transactions: [{ ...entry, status: 'completed' }] })
+    expect(prepareBetaPlayer).not.toHaveBeenCalled()
+    expect(session.from.mock.calls).toEqual([['ledger']])
+    expect(query.eq).toHaveBeenCalledWith('user_id', 'player')
+    session.auth.getUser.mockResolvedValueOnce({ data: { user: null } })
+    expect(await getWalletHistory()).toHaveProperty('error')
+    expect(session.from).toHaveBeenCalledTimes(1)
+  })
+})
 
-    expect(result).toEqual({ error: 'Monto inválido' })
-  });
-});
+describe('Recarga gratuita de Beta 1', () => {
+  it('solo recibe el UUID, usa la sesión del jugador y valida el recibo completo incluso con más de 2³¹ centavos', async () => {
+    expect(await claimBetaRecharge(operation)).toEqual({ receipt: { id: ledgerId, balanceAfter: credit.balance_after } })
+    expect(session.rpc).toHaveBeenCalledWith('claim_beta_credit', { p_kind: 'recharge', p_operation_id: operation })
+    expect(abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal))
+    expect(session.from).not.toHaveBeenCalled()
+    expect(checkDistributedRateLimit).toHaveBeenCalledTimes(2)
+    for (const path of ['/wallet', '/wallet/history', '/dashboard']) expect(revalidatePath).toHaveBeenCalledWith(path)
+  })
+
+  it.each([null, '', '123', { operation, amount: 9 }])('rechaza entradas ajenas al contrato %j', async input => {
+    expect(await claimBetaRecharge(input)).toHaveProperty('error')
+    expect(prepareBetaPlayer).not.toHaveBeenCalled()
+    expect(session.rpc).not.toHaveBeenCalled()
+  })
+
+  it('cierra la operación si se excede el límite o se pierde el control distribuido', async () => {
+    const limit = checkDistributedRateLimit as jest.Mock
+    limit.mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({ success: true })
+    expect(await claimBetaRecharge(operation)).toHaveProperty('error')
+    limit.mockRejectedValueOnce(new Error('redis interno'))
+    expect(await claimBetaRecharge(operation)).toEqual({ error: expect.not.stringContaining('interno') })
+    expect(session.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    null, { ...credit, success: false }, { ...credit, amount_cents: 1 }, { ...credit, ledger_id: 'x' },
+    { ...credit, balance_after: 10 }, { ...credit, balance_after: '3200000000' },
+    { ...credit, operation_id: ledgerId }, { ...credit, reference_id: 'beta1:recharge:other' },
+  ])('sin recibo válido no presenta un abono %j', async data => {
+    abortSignal.mockResolvedValueOnce({ data, error: null })
+    expect(await claimBetaRecharge(operation)).toHaveProperty('error')
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Abono no disponible', /mesa/], ['Ya utilizaste tu recarga de Beta 1', /utilizaste/],
+    ['Saldo no conciliado', /soporte/i],
+  ])('traduce el rechazo %s sin exponer datos del servidor', async (message, expected) => {
+    abortSignal.mockResolvedValueOnce({ data: credit, error: { code: '42501', message, details: 'interno' } })
+    expect(await claimBetaRecharge(operation)).toEqual({ error: expect.stringMatching(expected) })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('tras perder el acuse permite repetir la misma operación', async () => {
+    abortSignal.mockRejectedValueOnce(new Error('timeout interno'))
+    expect(await claimBetaRecharge(operation)).toEqual({ error: expect.not.stringContaining('interno') })
+    expect(await claimBetaRecharge(operation)).toHaveProperty('receipt')
+    expect(session.rpc.mock.calls[0]).toEqual(session.rpc.mock.calls[1])
+  })
+})
+
+it('no pierde un envío ni la recarga entre más de cien ingresos y oculta secuencias internas', async () => {
+  const incoming = { ...entry, type: 'demo_transfer', amount_cents: 100000, balance_after_cents: 100000 }
+  const outgoing = { ...incoming, direction: 'debit', balance_after_cents: 5000000 }
+  query.limit.mockResolvedValueOnce({ data: Array.from({ length: 100 }, (_, i) => ({ ...incoming, sequence: 103-i })) })
+    .mockResolvedValueOnce({ data: [{ ...outgoing, sequence: 3 }, { ...entry, sequence: 2 }] })
+  const { transactions } = await getWalletData()
+  expect(query.lt).toHaveBeenCalledWith('sequence', 4)
+  expect(transactions).toHaveLength(102)
+  expect(transactions?.[100]).toEqual({ ...outgoing, status: 'completed' })
+  expect(transactions?.[101]).toEqual({ ...entry, status: 'completed' })
+})
+
+it('rechaza un movimiento de transferencia inválido', async () => {
+  query.limit.mockResolvedValueOnce({ data: [{ ...entry, type: 'demo_transfer', amount_cents: 100001 }] })
+  expect(await getWalletHistory()).toHaveProperty('error')
+})

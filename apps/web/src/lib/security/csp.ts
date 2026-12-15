@@ -1,13 +1,23 @@
+import { BETA_SUPABASE_ORIGIN, isLocalSupabase } from './beta-target'
+
 type BuildContentSecurityPolicyOptions = {
   nonce: string
   isDevelopment: boolean
 }
 
-const supabaseOrigin = 'https://bhwchdzfvhhhuxovrqio.supabase.co'
-const defaultGameServerOrigin = 'https://vps24726.cubepath.net'
-const defaultSocketOrigin = 'https://vps24726.cubepath.net'
-const livekitWss = 'wss://mesaprimera-59x1pueh.livekit.cloud'
-const livekitHttps = 'https://mesaprimera-59x1pueh.livekit.cloud'
+export const defaultGameServerOrigin = 'https://vps24726.cubepath.net'
+const defaultSocketOrigin = defaultGameServerOrigin
+const stableVoice = 'mesaprimera-59x1pueh.livekit.cloud'
+
+export function betaVoiceOrigin(): string | null {
+  const value = process.env.LIVEKIT_URL
+  if (process.env.MESA_BETA_TARGET !== 'beta1-demo' || !value
+      || value !== process.env.MESA_BETA_LIVEKIT_URL || !URL.canParse(value)) return null
+  const url = new URL(value)
+  return url.origin === value && url.protocol === 'wss:' && url.hostname !== stableVoice
+    && url.hostname.includes('.') && !url.hostname.endsWith('.') && !url.hostname.endsWith('.localhost')
+    && !/^[\d.]+$/.test(url.hostname) ? value : null
+}
 
 function normalizeOrigin(value: string | undefined, fallback: string): string {
   try {
@@ -29,9 +39,12 @@ export function buildContentSecurityPolicy({
 }: BuildContentSecurityPolicyOptions) {
   const gameServerOrigin = normalizeOrigin(process.env.GAME_SERVER_URL, defaultGameServerOrigin)
   const socketOrigin = normalizeOrigin(process.env.SOCKET_URL, defaultSocketOrigin)
-  const resolvedSupabaseOrigin = isDevelopment
-    ? normalizeOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL, supabaseOrigin)
-    : supabaseOrigin
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const allowLocal = isDevelopment || process.env.MESA_BETA_TARGET === 'local'
+  const resolvedSupabaseOrigin = allowLocal && url && isLocalSupabase(url)
+    ? url
+    : BETA_SUPABASE_ORIGIN
+  const voice = betaVoiceOrigin()
   const connectSrc = [
     `'self'`,
     resolvedSupabaseOrigin,
@@ -40,8 +53,7 @@ export function buildContentSecurityPolicy({
     toWebSocketOrigin(gameServerOrigin),
     socketOrigin,
     toWebSocketOrigin(socketOrigin),
-    livekitWss,
-    livekitHttps,
+    ...(voice ? [voice, voice.replace(/^wss:/, 'https:')] : []),
     'https://api.twilio.com',
     'https://verify.twilio.com',
     'https://api.onesignal.com',
@@ -82,8 +94,6 @@ export function buildContentSecurityPolicy({
     `'unsafe-inline'`,
     'https://static.cloudflareinsights.com',
     'https://challenges.cloudflare.com',
-    'https://primerariveradalos4ases.com/cdn-cgi/scripts/',
-    'https://primerariveradalos4ases.com/cdn-cgi/challenge-platform/',
     'https://cdn.onesignal.com',
     'https://va.vercel-scripts.com',
   ]
@@ -96,10 +106,10 @@ export function buildContentSecurityPolicy({
     `font-src 'self'`,
     `img-src 'self' ${resolvedSupabaseOrigin} https://www.transparenttextures.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com data: blob:`,
     `connect-src ${Array.from(new Set(connectSrc)).join(' ')}`,
-    `media-src 'self'`,
+    `media-src 'self' blob:`,
     `worker-src 'self' blob:`,
     `manifest-src 'self'`,
-    `frame-src 'self' ${livekitWss} https://challenges.cloudflare.com`,
+    `frame-src 'self' https://challenges.cloudflare.com`,
     `form-action 'self'`,
     `frame-ancestors 'none'`,
     `base-uri 'self'`,

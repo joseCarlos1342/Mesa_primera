@@ -2,7 +2,8 @@
 
 import { m, AnimatePresence } from 'framer-motion'
 import { Room } from '@colyseus/sdk'
-import { formatAmount } from '@/utils/format'
+import { remainingHandLimit } from '@/config/table-presets'
+import { formatChips } from '@/utils/format'
 
 interface ActionControlsProps {
   room: Room;
@@ -10,7 +11,7 @@ interface ActionControlsProps {
   isMyTurn: boolean;
   selectedCards?: string[];
   onClearSelection?: () => void;
-  /** Total bet amount in internal units (e.g. 1000000 = $10,000). */
+  /** Total bet amount in internal units (e.g. 1000000 = 10,000 chips). */
   totalBet?: number;
   /** Callback to send bet and clear chips. */
   onBetConfirm?: () => void;
@@ -24,6 +25,8 @@ interface ActionControlsProps {
   myRoundBet?: number;
   /** Fichas disponibles del jugador local. */
   myChips?: number;
+  /** Aportes acumulados de todas las rondas, en centésimas de ficha. */
+  handBetCents?: number;
   /** Si el jugador ya está restiado (all-in). */
   isAllIn?: boolean;
   /** Token del turno lateral, emitido por el motor. */
@@ -56,12 +59,15 @@ const CHOICE_ROW = 'flex flex-wrap justify-center gap-2';
 export function ActionControls({
   room, phase, isMyTurn, selectedCards = EMPTY_CARDS, onClearSelection,
   totalBet = 0, onBetConfirm, onBetClear, minPique = 500_000,
-  currentMaxBet = 0, myRoundBet = 0, myChips = 0, isAllIn = false, lateralDecision,
+  currentMaxBet = 0, myRoundBet = 0, myChips = 0, handBetCents = 0, isAllIn = false, lateralDecision,
   passedWithJuego = false, validJuegoOption = null, piqueReopenActive = false,
   pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved,
 }: ActionControlsProps) {
   if (!isMyTurn || !ACTIVE_PHASES.includes(phase)) return null;
-  if (isAllIn && phase !== 'DECLARAR_JUEGO' && phase !== 'JUEGO_VALIDACION') return null; // Restiado players still declare juego
+  const remaining = remainingHandLimit(handBetCents);
+  const available = Math.min(myChips, remaining);
+  const atLimit = isAllIn || remaining === 0;
+  if (atLimit && (phase === 'PIQUE' || BETTING_PHASES_4CARDS.includes(phase)) && !pasoJuegoChoice) return null;
 
   // En la apuesta de cuatro cartas, el jugador decide si canta su juego.
   if (pasoJuegoChoice && BETTING_PHASES_4CARDS.includes(phase)) {
@@ -116,11 +122,12 @@ export function ActionControls({
 
   if (phase === 'JUEGO_VALIDACION') {
     if (!juegoValidation) return null;
+    const validationCall = Math.min(available, juegoValidation.minPique);
     const sendValidation = (action: 'pass' | 'call' | 'claim-juego') => {
       if (navigator.vibrate) navigator.vibrate(50);
       room.send('juego-validation-response', {
         action,
-        ...(action === 'call' ? { amount: juegoValidation.minPique } : {}),
+        ...(action === 'call' ? { amount: validationCall } : {}),
       });
       onJuegoValidationResolved?.();
     };
@@ -145,9 +152,11 @@ export function ActionControls({
             <button onClick={() => sendValidation('pass')} className={CHOICE_SECONDARY}>
               Pasar
             </button>
-            <button onClick={() => sendValidation('call')} className={CHOICE_SECONDARY}>
-              Igualar al principal ${formatAmount(juegoValidation.minPique)}
-            </button>
+            {!atLimit && validationCall > 0 && (
+              <button onClick={() => sendValidation('call')} className={CHOICE_SECONDARY}>
+                Igualar al principal {formatChips(validationCall)}{validationCall < juegoValidation.minPique && ' (Resto)'}
+              </button>
+            )}
             {juegoValidation.hasJuego && (
               <button onClick={() => sendValidation('claim-juego')} className={CHOICE_PRIMARY}>
                 Llevo Juego
@@ -163,15 +172,16 @@ export function ActionControls({
   const isPique = phase === 'PIQUE';
   const isDeclararJuego = phase === 'DECLARAR_JUEGO';
   const isLateral = phase === 'GUERRA_LATERAL';
+  const exceedsAvailable = totalBet > available;
   const isBetBelowMin = isPique && totalBet > 0 && totalBet < minPique;
 
   // Pique obligatorio: La Mano ya fijó el monto y yo no soy La Mano
   const piqueFixed = isPique && currentMaxBet > 0;
-  const canAffordPique = piqueFixed && myChips >= currentMaxBet;
+  const canAffordPique = piqueFixed && available >= currentMaxBet;
 
   // For 4-card phases: determine call amount and affordability
   const callAmount = is4CardBetting ? Math.max(0, currentMaxBet - myRoundBet) : 0;
-  const canAffordCall = myChips >= callAmount;
+  const canAffordCall = available >= callAmount;
   const hasActiveBet = is4CardBetting && currentMaxBet > 0 && myRoundBet < currentMaxBet;
   // Show IR/Limpiar for pique always when chips selected, for 4-card only as raise
   const showPiqueBet = isPique && totalBet > 0;
@@ -202,19 +212,19 @@ export function ActionControls({
             }}
             className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#4ade80] to-[#16a34a] text-white rounded-lg font-bold text-[11px] md:text-xs shadow uppercase tracking-wider border-b-2 border-green-700 active:scale-95 transition-all"
           >
-            {piqueReopenActive ? 'IGUALAR' : 'VOY'} ${formatAmount(currentMaxBet)}
+            {piqueReopenActive ? 'IGUALAR' : 'VOY'} {formatChips(currentMaxBet)}
           </button>
         )}
-        {piqueFixed && !canAffordPique && myChips > 0 && (
+        {piqueFixed && !canAffordPique && available > 0 && (
           <button
             onClick={() => {
               if (navigator.vibrate) navigator.vibrate(50);
-              room.send('action', { action: 'voy', amount: myChips });
+              room.send('action', { action: 'voy', amount: available });
               onClearSelection?.();
             }}
             className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#fbbf24] to-[#d97706] text-[#1a0a00] rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#92400e] active:scale-95 transition-all uppercase tracking-widest"
           >
-            Resto ${formatAmount(myChips)}
+            Resto {formatChips(available)}
           </button>
         )}
 
@@ -229,18 +239,18 @@ export function ActionControls({
         {showPiqueBet && !piqueFixed && (
           <button 
             onClick={onBetConfirm}
-            disabled={isBetBelowMin}
+            disabled={isBetBelowMin || exceedsAvailable}
             className={`h-8 md:h-10 px-3 md:px-5 rounded-lg font-bold text-[11px] md:text-xs shadow uppercase tracking-wider border-b-2 active:scale-95 transition-all ${
-              isBetBelowMin
+              isBetBelowMin || exceedsAvailable
                 ? 'bg-gradient-to-b from-gray-500 to-gray-700 text-gray-300 border-gray-800 cursor-not-allowed opacity-60'
                 : 'bg-gradient-to-b from-[#4ade80] to-[#16a34a] text-white border-green-700'
             }`}>
-            IR! ${formatAmount(totalBet)}
+            IR! {formatChips(totalBet)}
           </button>
         )}
         {isPique && isBetBelowMin && !piqueFixed && (
           <span className="text-[11px] md:text-xs text-red-400 font-bold uppercase tracking-wider whitespace-nowrap">
-            Mín: ${formatAmount(minPique)}
+            Mín: {formatChips(minPique)}
           </span>
         )}
 
@@ -251,17 +261,17 @@ export function ActionControls({
             onClick={() => send('igualar')}
             className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#4ade80] to-[#16a34a] text-white rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-green-700 active:scale-95 transition-all uppercase tracking-wider"
           >
-            {isLateral ? 'Igualar' : 'IR'} {formatAmount(callAmount)}
+            {isLateral ? 'Igualar' : 'IR'} {formatChips(callAmount)}
           </button>
         )}
 
         {/* IR (Resto) — when there's an active bet and player can't afford to call */}
-        {is4CardBetting && hasActiveBet && !canAffordCall && myChips > 0 && !showRaiseBet && (
+        {is4CardBetting && hasActiveBet && !canAffordCall && available > 0 && !showRaiseBet && (
           <button
             onClick={() => send('resto')}
             className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#fbbf24] to-[#d97706] text-[#1a0a00] rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#92400e] active:scale-95 transition-all uppercase tracking-widest"
           >
-            IR Resto ${formatAmount(myChips)}
+            IR Resto {formatChips(available)}
           </button>
         )}
 
@@ -275,9 +285,10 @@ export function ActionControls({
             </button>
             <button
               onClick={onBetConfirm}
-              className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#4ade80] to-[#16a34a] text-white rounded-lg font-bold text-[11px] md:text-xs shadow uppercase tracking-wider border-b-2 border-green-700 active:scale-95 transition-all"
+              disabled={exceedsAvailable || myRoundBet + totalBet <= currentMaxBet}
+              className="disabled:opacity-50 h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#4ade80] to-[#16a34a] text-white rounded-lg font-bold text-[11px] md:text-xs shadow uppercase tracking-wider border-b-2 border-green-700 active:scale-95 transition-all"
             >
-              IR! ${formatAmount(totalBet)}
+              IR! {formatChips(totalBet)}
             </button>
           </>
         )}
@@ -315,7 +326,7 @@ export function ActionControls({
             }}
             className={CHOICE_PRIMARY}
           >
-            {isAllIn && myChips === 0 ? 'Llevo juego' : `Tengo ${validJuegoOption.handType}`}
+            {atLimit ? 'Llevo juego' : `Tengo ${validJuegoOption.handType}`}
           </button>
         )}
         {isDeclararJuego && validJuegoOption && !validJuegoOption.hasJuego && (

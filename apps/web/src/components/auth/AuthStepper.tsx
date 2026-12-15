@@ -1,5 +1,5 @@
-/** Pasos del registro de jugador (celular o Google): los dos terminan en código, clave y huella. */
-export const REGISTER_STEPS = ['Tus datos', 'Código', 'Clave', 'Huella'] as const
+/** Registro por celular en la Beta 1. */
+export const REGISTER_STEPS = ['Tus datos', 'Código', 'Clave'] as const
 /** Pasos de la recuperación de clave. */
 export const RECOVERY_STEPS = ['Celular', 'Código', 'Nueva clave'] as const
 

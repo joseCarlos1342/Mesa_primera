@@ -139,7 +139,7 @@ describe('ProfilePage', () => {
     const invites = await screen.findByRole('checkbox', { name: 'Invitaciones a jugar' })
     expect(preferences).toHaveBeenCalledWith('user_id', 'user-1')
     expect(invites).not.toBeChecked()
-    expect(screen.getByRole('checkbox', { name: 'Billetera y transferencias' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Fichas de la beta' })).toBeChecked()
     fireEvent.click(invites)
     expect(savePreference).toHaveBeenCalledWith(row, { onConflict: 'user_id,category' })
     await waitFor(() => expect(invites).toBeChecked())

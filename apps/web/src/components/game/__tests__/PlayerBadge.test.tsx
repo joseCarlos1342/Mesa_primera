@@ -24,7 +24,7 @@ describe('PlayerBadge', () => {
     render(<PlayerBadge player={player} isActive={false} isMe={true} />)
 
     expect(screen.getByText('Chepe')).toBeInTheDocument()
-    expect(screen.getByText((content) => content.includes('5.000'))).toBeInTheDocument()
+    expect(screen.getByText('5.000')).toBeInTheDocument()
     expect(within(screen.getByTestId('player-avatar')).getByAltText('')).toHaveAttribute('src', '/avatars/as-oros.webp')
   })
 

@@ -8,7 +8,7 @@ export default async function WalletHistoryPage() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader back={{ href: '/wallet', label: 'Billetera' }} title="Historial" lead="Toca un movimiento para ver el detalle." />
+      <PageHeader back={{ href: '/wallet', label: 'Billetera' }} title="Historial" lead="Toca un movimiento para ver el recibo. Horarios de Colombia." />
       {error ? (
         <AuthAlert>
           <p className="font-semibold">No pudimos cargar tu historial.</p>

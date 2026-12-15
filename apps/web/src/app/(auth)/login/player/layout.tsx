@@ -1,9 +1,10 @@
 import { Metadata } from "next";
 
+const description = "Entra a la Beta 1 gratuita de Mesa Primera y practica con fichas de prueba sin valor en dinero. Usa tu celular y tu clave de 6 dígitos.";
+
 export const metadata: Metadata = {
-  title: "Iniciar Sesión — Primera Riverada los 4 Ases",
-  description:
-    "Accede a tu cuenta de Primera Riverada los 4 Ases para jugar cartas online. Ingresa con PIN, huella digital o Google. Club de cartas en Neiva, Huila.",
+  title: "Iniciar sesión en la Beta 1",
+  description,
   alternates: {
     canonical: "https://primerariveradalos4ases.com/login/player",
   },
@@ -16,8 +17,7 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     title: "Iniciar Sesión — Primera Riverada los 4 Ases",
-    description:
-      "Accede a tu cuenta de Primera Riverada. Ingresa con PIN, huella digital o Google. Club de cartas en Neiva.",
+    description,
     url: "https://primerariveradalos4ases.com/login/player",
     type: "website",
     locale: "es_CO",

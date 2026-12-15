@@ -65,7 +65,7 @@ const SCENARIOS: readonly DemoScenario[] = [
     pot: 2_400_000,
     piquePot: 700_000,
     currentMaxBet: 500_000,
-    lastAction: 'Ana va $5.000 para Pique',
+    lastAction: 'Ana va 5.000 fichas para Pique',
   },
   {
     id: 'DESCARTE',
@@ -85,7 +85,7 @@ const SCENARIOS: readonly DemoScenario[] = [
     pot: 8_600_000,
     piquePot: 2_400_000,
     currentMaxBet: 1_000_000,
-    lastAction: 'Carlos apuesta $10.000',
+    lastAction: 'Carlos apuesta 10.000 fichas',
   },
   {
     id: 'SHOWDOWN',

@@ -2,7 +2,8 @@
 
 import { Room } from '@colyseus/sdk'
 import { evaluateHand } from '@/utils/handEvaluation'
-import { formatCurrency } from '@/utils/format'
+import { BETA_HAND_LIMIT_CENTS, remainingHandLimit } from '@/config/table-presets'
+import { formatChips } from '@/utils/format'
 import { m, AnimatePresence } from 'framer-motion'
 import { PlayerBadge } from './PlayerBadge'
 import { ActionControls } from './ActionControls'
@@ -47,6 +48,10 @@ interface BoardProps {
   onJuegoValidationResolved?: () => void;
 }
 
+function sumChips(counts: Record<number, number>) {
+  return Object.entries(counts).reduce((sum, [denom, count]) => sum + Number(denom) * count, 0);
+}
+
 export function Board({ room, phase, pot, piquePot, players, myCards = "", minPique = 500_000, currentMaxBet = 0, disabledChips = [], validJuegoOption = null, piqueReopenActive = false, pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved }: BoardProps) {
   useCardPreloader();
   const [selectedCards, setSelectedCards] = useState<string[]>([]);
@@ -78,7 +83,9 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
     : room ? room.state.turnPlayerId === myId : false;
   const getPlayerIndex = (id: string) => players.findIndex(p => p.id === id);
 
-  const totalBet = Object.entries(chipCounts).reduce((sum, [denom, count]) => sum + Number(denom) * count, 0);
+  const remaining = remainingHandLimit(me?.handBetCents ?? 0);
+  const available = Math.min(me?.chips ?? 0, remaining);
+  const totalBet = sumChips(chipCounts);
   const lateralDecision: string | undefined = room?.state.lateralDecision;
   const lateralAwards = Array.from<ShowdownResults['awards'][number]>(room?.state.lateralAwards ?? []);
   const showdownResults: ShowdownResults | undefined = lateralAwards.length
@@ -88,9 +95,15 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
   // Hide dealer badge during preliminary phases before the sorteo is confirmed
   const hideMano = ['LOBBY', 'STARTING', 'BARAJANDO', 'SORTEO_MANO'].includes(phase);
 
+  // Una selección pendiente pertenece al turno y al cupo que vio el jugador.
+  const decision = [phase, myId, isMyTurn, currentMaxBet, remaining, lateralDecision].join('|');
+  const [selectedFor, setSelectedFor] = useState(decision);
+  if (selectedFor !== decision) {
+    setSelectedFor(decision);
+    setChipCounts({});
+  }
   const addChip = (val: number) => {
-    if ((me?.chips || 0) < totalBet + val) return;
-    setChipCounts(prev => ({ ...prev, [val]: (prev[val] || 0) + 1 }));
+    setChipCounts(prev => sumChips(prev) + val > available ? prev : { ...prev, [val]: (prev[val] || 0) + 1 });
   };
   const removeChip = (val: number) => {
     setChipCounts(prev => {
@@ -547,8 +560,10 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
             {me.isWaiting && (
               <div className="flex items-center justify-center w-full mb-4 pointer-events-auto">
                 <div className="bg-[#0a180e]/90 border border-dashed border-[#c0a060]/40 rounded-2xl px-6 py-3 backdrop-blur-md">
-                  <p className="text-[#c0a060] text-xs md:text-sm font-bold uppercase tracking-widest animate-pulse">
-                    Esperando próxima partida...
+                  <p role="status" className="max-w-md text-center text-sm font-semibold text-brand-gold-light">
+                    {remaining < minPique
+                      ? `Te quedan ${formatChips(remaining)} de cupo y el pique mínimo es de ${formatChips(minPique)}. Vuelves en la próxima mano.`
+                      : 'Esperando próxima partida...'}
                   </p>
                 </div>
               </div>
@@ -562,7 +577,7 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
               <div className="flex flex-col items-start shrink-0 pointer-events-auto z-[51]">
                 {/* CHIPS: Stacked above the HUD during betting phases */}
                 <AnimatePresence>
-                  {isMyTurn && (phase === 'PIQUE' || phase === 'APUESTA_4_CARTAS' || phase === 'GUERRA' || phase === 'CANTICOS'
+                  {isMyTurn && remaining > 0 && !me.isAllIn && ((phase === 'PIQUE' && currentMaxBet === 0) || phase === 'APUESTA_4_CARTAS' || phase === 'GUERRA' || phase === 'CANTICOS'
                     || phase === 'GUERRA_JUEGO' || phase === 'GUERRA_LATERAL') && (
                     <m.div 
                       className="mb-2"
@@ -573,7 +588,7 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                       <ChipSelector
                         chipCounts={chipCounts}
                         totalBet={totalBet}
-                        maxChips={me.chips || 0}
+                        maxChips={available}
                         onAdd={addChip}
                         onRemove={removeChip}
                         disabledChips={disabledChips}
@@ -581,6 +596,14 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                     </m.div>
                   )}
                 </AnimatePresence>
+
+                {!hideMano && (
+                  <p className="rounded-tr-lg border-t border-r border-border-brass bg-surface-wood px-3 py-1 text-sm font-semibold tabular-nums text-primary-light">
+                    {remaining > 0
+                      ? `Límite restante · ${formatChips(remaining)} de ${formatChips(BETA_HAND_LIMIT_CENTS)}`
+                      : 'Límite alcanzado · 100.000 fichas'}
+                  </p>
+                )}
 
                 {/* HUD: Saldo & Puntos */}
                 <div
@@ -590,8 +613,8 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                 >
                   <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#d4af37]/70 to-transparent" />
                   <div className="flex min-w-0 flex-col">
-                    <span className="text-[11px] font-bold uppercase leading-none tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs">Saldo</span>
-                    <span className="font-mono text-sm font-black leading-none text-[#4ade80] drop-shadow-[0_0_7px_rgba(74,222,128,0.3)] md:text-lg">{formatCurrency(me.chips || 0)}</span>
+                    <span className="text-[11px] font-bold uppercase leading-none tracking-[0.08em] text-[#fdf0a6]/80 md:text-xs">Fichas</span>
+                    <span className="font-mono text-sm font-black leading-none text-[#4ade80] drop-shadow-[0_0_7px_rgba(74,222,128,0.3)] md:text-lg">{formatChips(me.chips || 0)}</span>
                   </div>
 
                   {myCards && (
@@ -690,6 +713,7 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                   onClearSelection={() => setSelectedCards([])}
                   totalBet={totalBet}
                   onBetConfirm={() => {
+                    if (!isMyTurn || totalBet <= 0 || totalBet > available || me.isAllIn) return;
                     room.send('action', { action: 'voy', amount: totalBet,
                       ...(phase === 'GUERRA_LATERAL' && { lateralDecision }) });
                     setChipCounts({});
@@ -699,6 +723,7 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                   currentMaxBet={currentMaxBet}
                   myRoundBet={me?.roundBet ?? 0}
                   myChips={me?.chips ?? 0}
+                  handBetCents={me.handBetCents}
                   isAllIn={me?.isAllIn ?? false}
                   lateralDecision={lateralDecision}
                   passedWithJuego={me?.passedWithJuego ?? false}

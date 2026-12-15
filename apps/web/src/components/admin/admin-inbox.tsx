@@ -117,8 +117,6 @@ export function AdminInbox({ userId }: { userId: string }) {
                     Marcar como leído
                   </Button>
                 )}
-                {row.type === 'deposit_request' && <ButtonLink href="/admin/deposits" onClick={close}>Ver depósitos</ButtonLink>}
-                {row.type === 'withdrawal_request' && <ButtonLink href="/admin/withdrawals" onClick={close}>Ver retiros</ButtonLink>}
                 {row.type === 'server_alert' && <ButtonLink href="/admin/server-log" onClick={close}>Ver registro del servidor</ButtonLink>}
               </div>
               {failed === row.id && !row.read_at && (

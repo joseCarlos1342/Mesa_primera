@@ -2,6 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { OtpResendControl } from '../OtpResendControl'
 import { resendOtp } from '@/app/(auth)/auth-actions'
 
+jest.mock('../turnstile-widget', () => ({
+  TurnstileWidget: () => <input type="hidden" name="cf-turnstile-response" value="demo" />,
+}))
+
 jest.mock('@/app/(auth)/auth-actions', () => ({
   resendOtp: jest.fn(),
 }))
@@ -20,7 +24,7 @@ describe('OtpResendControl (AUTH-05)', () => {
 
   it('mantiene el botón deshabilitado durante el cooldown y permite reenviar al terminar', async () => {
     mockResendOtp.mockResolvedValueOnce({ ok: true })
-    render(<OtpResendControl phone="+573001234567" flow="register" changePhoneHref="/register/player" initialCooldownSeconds={2} />)
+    render(<OtpResendControl flow="register" changePhoneHref="/register/player" initialCooldownSeconds={2} />)
 
     const button = screen.getByRole('button', { name: /reintentar envío \(2s\)/i })
     expect(button).toBeDisabled()
@@ -34,7 +38,8 @@ describe('OtpResendControl (AUTH-05)', () => {
     expect(readyButton).toBeEnabled()
 
     fireEvent.click(readyButton)
-    await waitFor(() => expect(mockResendOtp).toHaveBeenCalledWith('+573001234567', 'register'))
+    await waitFor(() => expect(mockResendOtp).toHaveBeenCalledWith('register', expect.any(FormData)))
+    expect(mockResendOtp.mock.calls[0][1].get('cf-turnstile-response')).toBe('demo')
     expect(await screen.findByRole('status')).toHaveTextContent('Enviamos un nuevo código por SMS.')
     expect(screen.getByRole('button', { name: /reintentar envío \(2s\)/i })).toBeDisabled()
   })
@@ -44,7 +49,7 @@ describe('OtpResendControl (AUTH-05)', () => {
       .mockResolvedValueOnce({ error: 'Espera 60 segundos antes de solicitar otro código.' })
       .mockRejectedValueOnce(new Error('network'))
 
-    render(<OtpResendControl phone="+573001234567" flow="login" changePhoneHref="/login/player" initialCooldownSeconds={0} />)
+    render(<OtpResendControl flow="login-set-pin" changePhoneHref="/login/player" initialCooldownSeconds={0} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar envío' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Espera 60 segundos')
@@ -52,10 +57,5 @@ describe('OtpResendControl (AUTH-05)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar envío' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos reenviar el código')
-  })
-
-  it('deshabilita el reenvío cuando no hay número en la URL', () => {
-    render(<OtpResendControl phone="" flow="recovery" changePhoneHref="/recovery" initialCooldownSeconds={0} />)
-    expect(screen.getByRole('button', { name: 'Reintentar envío' })).toBeDisabled()
   })
 })

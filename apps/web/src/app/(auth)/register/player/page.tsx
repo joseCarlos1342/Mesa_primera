@@ -3,13 +3,12 @@
 import { useActionState, useState } from 'react'
 import { registerPlayer } from '../../auth-actions'
 import { AvatarSelector } from '@/components/auth/avatar-selector'
-import { GoogleSignInButton } from '@/components/auth/google-sign-in-button'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
 import Link from 'next/link'
 import { fullNameSchema, nicknameSchema, phoneSchema } from '@/lib/validations'
-import { AuthShell } from '@/components/auth/AuthShell'
+import { AuthShell, BetaWelcome } from '@/components/auth/AuthShell'
 import { REGISTER_STEPS } from '@/components/auth/AuthStepper'
-import { AuthAlert, AuthButton, AuthDivider, AuthField, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
+import { AuthAlert, AuthButton, AuthField, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
 
 type RegisterState = { error?: string; fieldErrors?: Record<string, string> } | null
 
@@ -70,13 +69,12 @@ export default function PlayerRegisterPage() {
           Crea tu <span className="italic text-brand-gold-light">cuenta</span>
         </>
       }
-      lead="Regístrate gratis con tu celular. Después te enviaremos un código por SMS."
+      lead={<BetaWelcome>Te enviaremos un código por SMS para verificar tu celular.</BetaWelcome>}
       panelTitle={
         <>
           Tu lugar en <span className="italic text-brand-gold-light">la mesa</span>
         </>
       }
-      panelText="Crea tu cuenta gratis en Primera Riverada los 4 Ases y únete al club de cartas de Neiva. Juega Primera en tiempo real."
     >
       {typedState?.error && <AuthAlert className="mb-6">{typedState.error}</AuthAlert>}
 
@@ -149,15 +147,30 @@ export default function PlayerRegisterPage() {
         <AuthField label="Código de invitación" name="inviteCode" hint="Si no recibiste un código, deja este campo vacío." autoComplete="off" autoCapitalize="none" spellCheck={false} />
         <input type="hidden" name="avatarId" value={selectedAvatar} />
 
-        <TurnstileWidget />
+        <div className="space-y-3 text-base text-text-premium">
+          <label className="flex min-h-11 items-center gap-3">
+            <input type="checkbox" name="adult" required className="size-5 shrink-0 accent-brand-gold"
+              aria-invalid={!!serverErrors.adult} aria-describedby={serverErrors.adult ? 'adult-error' : undefined} />
+            Confirmo que tengo 18 años o más.
+          </label>
+          {serverErrors.adult && <p role="alert" id="adult-error" className="text-[#f08a7e]">{serverErrors.adult}</p>}
+          <label className="flex min-h-11 items-center gap-3">
+            <input type="checkbox" name="terms" required className="size-5 shrink-0 accent-brand-gold"
+              aria-invalid={!!serverErrors.terms} aria-describedby={serverErrors.terms ? 'terms-error' : undefined} />
+            <span>
+              Acepto los <Link href="/terms" target="_blank" rel="noopener" className={authTextLink}>términos de la Beta 1</Link>.
+              Las fichas son de prueba y no se pueden cambiar por dinero.
+            </span>
+          </label>
+          {serverErrors.terms && <p role="alert" id="terms-error" className="text-[#f08a7e]">{serverErrors.terms}</p>}
+        </div>
+
+        {!isPending && <TurnstileWidget />}
 
         <AuthButton type="submit" pending={isPending}>
           {isPending ? 'Registrando…' : 'Reclamar mi lugar'}
         </AuthButton>
       </form>
-
-      <AuthDivider />
-      <GoogleSignInButton label="Registrarme con Google" />
 
       <AuthFooter>
         <p>

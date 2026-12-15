@@ -52,9 +52,9 @@ describe('CustomMesaModal', () => {
       target: { value: '  VIP Diamante  ' },
     })
     fireEvent.click(screen.getByRole('button', { name: '5' }))
-    fireEvent.click(screen.getByRole('button', { name: '$100.000' }))
-    fireEvent.click(screen.getByRole('button', { name: '$20.000' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Ficha de $1k, habilitada' }))
+    fireEvent.click(screen.getByRole('button', { name: '100.000' }))
+    fireEvent.click(screen.getByRole('button', { name: '20.000' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ficha de 1k, habilitada' }))
     fireEvent.click(screen.getByRole('button', { name: 'Crear mesa' }))
 
     expect(onCreateMesa).toHaveBeenCalledWith({
@@ -74,7 +74,7 @@ describe('CustomMesaModal', () => {
     fireEvent.change(screen.getByLabelText(/nombre de la mesa/i), {
       target: { value: 'Mesa sin fichas' },
     })
-    for (const label of ['$1k', '$2k', '$5k', '$10k', '$20k', '$50k']) {
+    for (const label of ['1k', '2k', '5k', '10k', '20k', '50k']) {
       fireEvent.click(screen.getByRole('button', { name: `Ficha de ${label}, habilitada` }))
     }
 

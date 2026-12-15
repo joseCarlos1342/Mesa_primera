@@ -1,3 +1,4 @@
+import { ledgerTypeLabel } from '../LedgerFilters'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { LedgerTransactionsFilter, LedgerUsersFilter } from '../LedgerFilters'
 
@@ -123,7 +124,7 @@ describe('Ledger filters', () => {
 
     expect(screen.getByText('(3)')).toBeInTheDocument()
     expect(screen.getAllByText('Cero Saldo').length).toBeGreaterThan(0)
-    expect(screen.getAllByText((text) => text.replace(/[\s\u00a0]/g, '') === '$0').length).toBeGreaterThan(0)
+    expect(screen.getAllByText((text) => text.replace(/[\s\u00a0]/g, '') === '0fichas').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Sin actividad').length).toBeGreaterThan(0)
 
     fireEvent.change(screen.getByPlaceholderText('Buscar jugador...'), {
@@ -139,7 +140,7 @@ describe('Ledger filters', () => {
 
     expect(screen.getByText('Transacciones (3)')).toBeInTheDocument()
     expect(screen.getAllByText('Ana Rivera').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Sistema / bóveda').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Sistema de Beta 1').length).toBeGreaterThan(0)
 
     const typeSelect = screen.getByDisplayValue('Todos los tipos')
     fireEvent.change(typeSelect, { target: { value: 'rake' } })
@@ -188,4 +189,10 @@ describe('Ledger filters', () => {
     expect(screen.getByText('Transacciones (1)')).toBeInTheDocument()
     expect(screen.getAllByText('Desconocido').length).toBeGreaterThan(0)
   })
+})
+
+it('distingue los dos abonos de la beta en auditoría', () => {
+  expect(ledgerTypeLabel('demo_transfer')).toBe('Transferencia de fichas de Beta 1')
+  expect(ledgerTypeLabel('demo_welcome')).toBe('Bienvenida a Beta 1')
+  expect(ledgerTypeLabel('demo_recharge')).toBe('Recarga gratuita de Beta 1')
 })

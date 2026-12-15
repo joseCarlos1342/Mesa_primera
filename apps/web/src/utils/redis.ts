@@ -35,6 +35,17 @@ if (redisClient && process.env.NODE_ENV !== 'production') {
   globalForRedis.redis = redisClient
 }
 
+// Con lazyConnect y la cola desactivada, todos los comandos simultáneos
+// deben esperar la misma apertura. No se reenvían si falla la conexión.
+let firstConnection: Promise<void> | undefined
+
+function waitForRedis(client: Redis) {
+  if (client.status === 'wait' && !firstConnection) {
+    firstConnection = client.connect().finally(() => { firstConnection = undefined })
+  }
+  return firstConnection
+}
+
 // In-memory fallback rate limiter (per-process; used when Redis is unavailable)
 const _memFallback = new Map<string, { count: number; resetAt: number }>()
 
@@ -57,6 +68,7 @@ export const redis = {
       return 0
     }
 
+    await waitForRedis(redisClient)
     return redisClient.publish(channel, message)
   },
 
@@ -65,11 +77,13 @@ export const redis = {
       return null
     }
 
+    await waitForRedis(redisClient)
     return redisClient.setex(key, seconds, value)
   },
 
   async get(key: string) {
     if (!redisClient) return null
+    await waitForRedis(redisClient)
     return redisClient.get(key)
   },
 
@@ -79,6 +93,7 @@ export const redis = {
     }
 
     try {
+      await waitForRedis(redisClient)
       return await redisClient.call('GETDEL', key) as string | null
     } catch (error) {
       throw new Error('One-time value store unavailable', { cause: error })
@@ -99,6 +114,7 @@ export async function checkRateLimit(key: string, limit: number, windowSecs: num
   }
 
   try {
+    await waitForRedis(redisClient)
     const current = await redisClient.incr(key)
     if (current === 1) {
       await redisClient.expire(key, windowSecs)
@@ -122,6 +138,7 @@ export async function checkDistributedRateLimit(key: string, limit: number, wind
   }
 
   try {
+    await waitForRedis(redisClient)
     const current = Number(await redisClient.eval(
       'local current = redis.call("INCR", KEYS[1]); if current == 1 then redis.call("EXPIRE", KEYS[1], ARGV[1]); end; return current',
       1,

@@ -52,6 +52,19 @@ describe('IssueTicketPage', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('una nota de beta se abre solo a petición del administrador desde el detalle', async () => {
+    getAdminIssueTicket.mockResolvedValue({
+      data: {
+        id: 'voice-1', user_id: 'user-1', category: 'beta_bug', status: 'open',
+        description: '[Voz beta · Mesa] Algo falló', occurred_at: '2026-12-14T10:00:00.000Z',
+      },
+    })
+    render(await IssueTicketPage({ params: Promise.resolve({ issueId: 'voice-1' }) }))
+    expect(screen.getByRole('button', { name: 'Escuchar nota de voz' })).toBeEnabled()
+    expect(screen.queryByLabelText('Nota de voz del reporte')).toBeNull()
+    expect(screen.getByText('Reporte de Beta 1')).toBeVisible()
+  })
+
   it('muestra error si la consulta no existe', async () => {
     getAdminIssueTicket.mockResolvedValue({ error: 'no autorizado' })
 

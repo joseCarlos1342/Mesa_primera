@@ -83,19 +83,12 @@ describe('Admin dashboard support counter', () => {
 
     ;(createClient as jest.Mock).mockResolvedValue({
       auth: {
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' } }) },
         getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
       },
       from: jest.fn((table: string) => makeQueryBuilder(table, queriedTables)),
       rpc: jest.fn((name: string) => {
         if (name === 'get_active_users_count') return Promise.resolve({ data: 4, error: null })
-        if (name === 'get_total_users_balance') return Promise.resolve({ data: 10000, error: null })
-        if (name === 'get_ledger_net_balance') return Promise.resolve({ data: 10000, error: null })
-        if (name === 'get_vault_status') {
-          return Promise.resolve({
-            data: { total_deposits: 10000, total_withdrawals: 0, vault_balance: 10000, coverage: 100 },
-            error: null,
-          })
-        }
         return Promise.resolve({ data: 0, error: null })
       }),
       __queriedTables: queriedTables,

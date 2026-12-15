@@ -98,6 +98,12 @@ describe('ReplayBoard', () => {
     expect(screen.getByTestId('replay-pot-pique')).toHaveTextContent('1.000');
   });
 
+  it('presenta fracciones de ficha sin convertirlas a pesos', () => {
+    render(<ReplayBoard frame={makeFrame({ pot: 500_125 })} />);
+    expect(screen.getByTestId('replay-pot-main')).toHaveTextContent('5.001,25');
+    expect(screen.getByTestId('replay-board')).not.toHaveTextContent(/\$|COP/);
+  });
+
   it('muestra la fase actual en español', () => {
     render(<ReplayBoard frame={makeFrame({ phase: 'DESCARTE' })} />);
     expect(screen.getByTestId('replay-phase')).toHaveTextContent(/descarte/i);

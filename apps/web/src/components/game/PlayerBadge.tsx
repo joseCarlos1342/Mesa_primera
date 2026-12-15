@@ -2,7 +2,7 @@
 
 import { m } from 'framer-motion'
 import { getAvatarSvg } from '@/utils/avatars'
-import { formatCurrency } from '@/utils/format'
+import { formatChips } from '@/utils/format'
 import { ManoIcon } from './ManoIcon'
 
 interface PlayerBadgeProps {
@@ -100,7 +100,7 @@ export function PlayerBadge({ player, isActive, isMe, isDealer = false, hideAvat
               {player.nickname || 'VACÍO'}
             </span>
             <span className="text-[#c1a052] text-[11px] md:text-xs font-mono font-bold opacity-90 flex items-center">
-              {player.chips != null ? formatCurrency(player.chips) : '$0'}
+              {formatChips(player.chips ?? 0)}
             </span>
          </div>
 

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { Check, ChevronRight, Download, Loader2, X } from "lucide-react"
 
+import { AccessHelp } from "@/components/auth/access-help"
 import { useRequirementCheck } from "@/hooks/useRequirementCheck"
 import { ConfirmDialog } from "@/components/player/ConfirmDialog"
 import { isIOSUserAgent, type RequirementItem } from "@/lib/browser-requirements"
@@ -140,6 +141,7 @@ export function RequirementsGate({ children, onExit }: RequirementsGateProps) {
 						Volver a las mesas
 					</button>
 				)}
+				<AccessHelp />
 			</div>
 
 			<ConfirmDialog

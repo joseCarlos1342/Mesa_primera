@@ -1,40 +1,26 @@
-import { type EmailOtpType } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 
-function sanitizeNextPath(nextPath: string | null) {
-  if (!nextPath || !nextPath.startsWith('/')) {
-    return '/login/admin'
-  }
-
-  return nextPath
-}
+const destinations = new Set(['/login/admin', '/login/admin/password', '/admin', '/admin/security'])
 
 export async function GET(request: NextRequest) {
-  const tokenHash = request.nextUrl.searchParams.get('token_hash')
-  const type = request.nextUrl.searchParams.get('type') as EmailOtpType | null
-  const next = sanitizeNextPath(request.nextUrl.searchParams.get('next'))
-  const redirectTo = request.nextUrl.clone()
+  const params = request.nextUrl.searchParams
+  const tokenHash = params.get('token_hash')
+  const type = params.get('type')
+  const next = params.get('next') ?? ''
+  const target = request.nextUrl.clone()
+  target.search = ''
 
-  redirectTo.pathname = next
-  redirectTo.searchParams.delete('token_hash')
-  redirectTo.searchParams.delete('type')
-  redirectTo.searchParams.delete('next')
-
-  if (tokenHash && type) {
+  if (tokenHash && (type === 'recovery' || type === 'email_change')) {
     const supabase = await createClient()
-    const { error } = await supabase.auth.verifyOtp({
-      token_hash: tokenHash,
-      type,
-    })
-
+    const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type })
     if (!error) {
-      return NextResponse.redirect(redirectTo)
+      target.pathname = destinations.has(next) ? next : '/login/admin'
+      return NextResponse.redirect(target)
     }
   }
 
-  const errorRedirect = request.nextUrl.clone()
-  errorRedirect.pathname = '/login/admin/recovery'
-  errorRedirect.searchParams.set('error', 'invalid_or_expired_link')
-  return NextResponse.redirect(errorRedirect)
+  target.pathname = '/login/admin/recovery'
+  target.searchParams.set('error', 'invalid_or_expired_link')
+  return NextResponse.redirect(target)
 }

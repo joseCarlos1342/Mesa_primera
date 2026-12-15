@@ -7,26 +7,26 @@ import { PlayerSheet } from "@/components/player/PlayerSheet"
 const CHIP_DENOMS = [100000, 200000, 500000, 1000000, 2000000, 5000000] as const
 
 const CHIP_COLORS: Record<number, { bg: string; label: string }> = {
-  100000:  { bg: "bg-[#fbc02d] border-yellow-700", label: "$1k" },
-  200000:  { bg: "bg-[#1e88e5] border-blue-800",   label: "$2k" },
-  500000:  { bg: "bg-[#e53935] border-red-800",     label: "$5k" },
-  1000000: { bg: "bg-[#212121] border-gray-800",    label: "$10k" },
-  2000000: { bg: "bg-[#43a047] border-green-800",   label: "$20k" },
-  5000000: { bg: "bg-white border-gray-300",         label: "$50k" },
+  100000:  { bg: "bg-[#fbc02d] border-yellow-700", label: "1k" },
+  200000:  { bg: "bg-[#1e88e5] border-blue-800",   label: "2k" },
+  500000:  { bg: "bg-[#e53935] border-red-800",     label: "5k" },
+  1000000: { bg: "bg-[#212121] border-gray-800",    label: "10k" },
+  2000000: { bg: "bg-[#43a047] border-green-800",   label: "20k" },
+  5000000: { bg: "bg-white border-gray-300",         label: "50k" },
 }
 
 const MIN_ENTRY_PRESETS = [
-  { value: 5_000_000, label: "$50.000" },
-  { value: 10_000_000, label: "$100.000" },
-  { value: 20_000_000, label: "$200.000" },
-  { value: 50_000_000, label: "$500.000" },
+  { value: 5_000_000, label: "50.000" },
+  { value: 10_000_000, label: "100.000" },
+  { value: 20_000_000, label: "200.000" },
+  { value: 50_000_000, label: "500.000" },
 ]
 
 const MIN_PIQUE_PRESETS = [
-  { value: 500_000, label: "$5.000" },
-  { value: 1_000_000, label: "$10.000" },
-  { value: 2_000_000, label: "$20.000" },
-  { value: 5_000_000, label: "$50.000" },
+  { value: 500_000, label: "5.000" },
+  { value: 1_000_000, label: "10.000" },
+  { value: 2_000_000, label: "20.000" },
+  { value: 5_000_000, label: "50.000" },
 ]
 
 interface CustomMesaModalProps {
@@ -126,7 +126,7 @@ export function CustomMesaModal({ isOpen, onClose, onCreateMesa, creating }: Cus
         </fieldset>
 
         <fieldset>
-          <legend className="mb-2 text-base font-semibold text-text-premium">Entrada mínima (saldo requerido)</legend>
+          <legend className="mb-2 text-base font-semibold text-text-premium">Entrada mínima en fichas</legend>
           <div className="grid grid-cols-2 gap-2">
             {MIN_ENTRY_PRESETS.map(p => (
               <button key={p.value} type="button" aria-pressed={minEntry === p.value} onClick={() => setMinEntry(p.value)} className={option(minEntry === p.value)}>
@@ -137,7 +137,7 @@ export function CustomMesaModal({ isOpen, onClose, onCreateMesa, creating }: Cus
         </fieldset>
 
         <fieldset>
-          <legend className="mb-2 text-base font-semibold text-text-premium">Pique mínimo</legend>
+          <legend className="mb-2 text-base font-semibold text-text-premium">Pique mínimo en fichas</legend>
           <div className="grid grid-cols-2 gap-2">
             {MIN_PIQUE_PRESETS.map(p => (
               <button key={p.value} type="button" aria-pressed={minPique === p.value} onClick={() => setMinPique(p.value)} className={option(minPique === p.value)}>

@@ -1,6 +1,6 @@
 import { getActiveGames, getTablesList, getTableFinancials } from "@/app/actions/admin-tables";
 import { EyeOff, Gamepad2, LayoutGrid, Settings2 } from "lucide-react";
-import { formatCurrency } from "@/utils/format";
+import { formatAdminChips } from "@/lib/admin-format";
 import { TableControls } from "@/components/admin/TableControls";
 import { PlayerControls } from "@/components/admin/PlayerControls";
 import { CreateTableModal } from "@/components/admin/CreateTableModal";
@@ -102,7 +102,7 @@ export default async function AdminTablesPage() {
                     ].map(([label, cents]) => (
                       <div key={label as string} className="min-w-0 px-4 py-3">
                         <dt className="truncate text-[12px] text-adm-fg-muted">{label}</dt>
-                        <dd className="mt-1 truncate font-mono text-[15px] tabular-nums text-adm-fg">{formatCurrency(cents as number)}</dd>
+                        <dd className="mt-1 truncate font-mono text-[15px] tabular-nums text-adm-fg">{formatAdminChips(cents as number)}</dd>
                       </div>
                     ))}
                   </dl>
@@ -126,7 +126,7 @@ export default async function AdminTablesPage() {
                           </span>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[13px] font-medium text-adm-fg">{player.display_name}</p>
-                            <p className="font-mono text-[12px] tabular-nums text-adm-fg-subtle">Apuesta {formatCurrency(player.bet_current_cents)}</p>
+                            <p className="font-mono text-[12px] tabular-nums text-adm-fg-subtle">Apuesta {formatAdminChips(player.bet_current_cents)}</p>
                           </div>
                           <Badge>{player.status}</Badge>
                           <PlayerControls gameId={game.id} playerId={player.id} />
@@ -158,9 +158,9 @@ export default async function AdminTablesPage() {
             },
             { key: "games", header: "Partidas", align: "right", render: (f) => <span className="font-mono tabular-nums">{f.total_games}</span> },
             { key: "players", header: "Jugadores", align: "right", render: (f) => <span className="font-mono tabular-nums">{f.unique_players}</span> },
-            { key: "bets", header: "Apostado", align: "right", render: (f) => <span className="font-mono tabular-nums">{formatCurrency(f.total_bets_cents)}</span> },
-            { key: "winnings", header: "Premios", align: "right", render: (f) => <span className="font-mono tabular-nums">{formatCurrency(f.total_winnings_cents)}</span> },
-            { key: "rake", header: "Rake", align: "right", render: (f) => <span className="font-mono tabular-nums text-adm-success">{formatCurrency(f.total_rake_cents)}</span> },
+            { key: "bets", header: "Apostado", align: "right", render: (f) => <span className="font-mono tabular-nums">{formatAdminChips(f.total_bets_cents)}</span> },
+            { key: "winnings", header: "Premios", align: "right", render: (f) => <span className="font-mono tabular-nums">{formatAdminChips(f.total_winnings_cents)}</span> },
+            { key: "rake", header: "Rake", align: "right", render: (f) => <span className="font-mono tabular-nums text-adm-success">{formatAdminChips(f.total_rake_cents)}</span> },
             { key: "activity", header: "Última actividad", align: "right", render: (f) => <span className="text-adm-fg-muted">{formatDate(f.last_activity)}</span> },
           ]}
           data={financials}
@@ -174,13 +174,13 @@ export default async function AdminTablesPage() {
                   <p className="truncate font-medium text-adm-fg">{f.table_name}</p>
                   <p className="font-mono text-[12px] text-adm-fg-subtle">{f.game_type}</p>
                 </div>
-                <p className="shrink-0 font-mono text-[14px] tabular-nums text-adm-success">{formatCurrency(f.total_rake_cents)}</p>
+                <p className="shrink-0 font-mono text-[14px] tabular-nums text-adm-success">{formatAdminChips(f.total_rake_cents)}</p>
               </div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[13px]">
                 <dt className="text-adm-fg-muted">Partidas</dt><dd className="text-right font-mono tabular-nums">{f.total_games}</dd>
                 <dt className="text-adm-fg-muted">Jugadores</dt><dd className="text-right font-mono tabular-nums">{f.unique_players}</dd>
-                <dt className="text-adm-fg-muted">Apostado</dt><dd className="text-right font-mono tabular-nums">{formatCurrency(f.total_bets_cents)}</dd>
-                <dt className="text-adm-fg-muted">Premios</dt><dd className="text-right font-mono tabular-nums">{formatCurrency(f.total_winnings_cents)}</dd>
+                <dt className="text-adm-fg-muted">Apostado</dt><dd className="text-right font-mono tabular-nums">{formatAdminChips(f.total_bets_cents)}</dd>
+                <dt className="text-adm-fg-muted">Premios</dt><dd className="text-right font-mono tabular-nums">{formatAdminChips(f.total_winnings_cents)}</dd>
               </dl>
               <p className="text-[12px] text-adm-fg-subtle">Última actividad: {formatDate(f.last_activity, false)}</p>
             </div>
@@ -209,7 +209,7 @@ export default async function AdminTablesPage() {
               key: "min_entry",
               header: "Entrada mín.",
               align: "right",
-              render: (table) => <span className="font-mono tabular-nums">{formatCurrency(table.min_entry_cents || table.min_bet)}</span>,
+              render: (table) => <span className="font-mono tabular-nums">{formatAdminChips(table.min_entry_cents || table.min_bet)}</span>,
             },
             {
               key: "actions",
@@ -238,7 +238,7 @@ export default async function AdminTablesPage() {
                   <Badge>{table.game_type}</Badge>
                 </div>
                 <p className="mt-0.5 font-mono text-[12px] tabular-nums text-adm-fg-muted">
-                  {table.max_players} jugadores · entrada {formatCurrency(table.min_entry_cents || table.min_bet)}
+                  {table.max_players} jugadores · entrada {formatAdminChips(table.min_entry_cents || table.min_bet)}
                 </p>
               </div>
               <DeleteTableButton tableId={table.id} size="sm" />

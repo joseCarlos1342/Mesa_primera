@@ -67,7 +67,7 @@ describe('enforceSessionPolicy', () => {
 
     expect(cookieSet).toHaveBeenCalledWith('session_device_id', 'device-123', expect.any(Object))
     expect(supabase.rpc).toHaveBeenCalledWith('rotate_my_profile_device')
-    expect(warnSpy).toHaveBeenCalledWith('[SESSION_POLICY] Redis publish failed:', 'Redis offline')
+    expect(warnSpy).toHaveBeenCalledWith('[SESSION_POLICY] No se pudo avisar del cierre de la sesión anterior.')
   })
 
   it('no rota la sesión ajena ni publica sin confirmación de la base', async () => {

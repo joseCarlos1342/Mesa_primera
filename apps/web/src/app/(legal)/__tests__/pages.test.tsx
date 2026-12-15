@@ -23,6 +23,42 @@ describe('legal layout', () => {
 })
 
 describe('legal pages', () => {
+  it('explica en las condiciones los límites de la campaña y el destino de las fichas al cierre', () => {
+    render(<TermsPage />)
+
+    const terms = screen.getByRole('article')
+    expect(termsMetadata.description).toContain('Beta 1')
+    expect(terms).toHaveTextContent(/16\.000\.000/)
+    expect(terms).toHaveTextContent(/100\.000/)
+    expect(terms).toHaveTextContent(/50\.000/)
+    expect(terms).toHaveTextContent(/30 días/)
+    expect(terms).toHaveTextContent(/no se trasladan a futuras versiones/i)
+    expect(terms).toHaveTextContent(/60 segundos/)
+    expect(terms).toHaveTextContent(/contar un problema/i)
+    expect(terms).toHaveTextContent(/sin pagar ni enviar comprobantes/i)
+    expect(terms).not.toHaveTextContent(/comprobante de pago|aprobación manual|fondos retenidos|retiros se procesan/i)
+  })
+
+  it('distingue la actividad de prueba y los reportes de los pagos reales y conserva los derechos', () => {
+    render(<PrivacyPage />)
+
+    const privacy = screen.getByRole('article')
+    expect(privacyMetadata.description).toContain('Beta 1')
+    expect(privacy).toHaveTextContent(/movimientos de fichas de prueba/i)
+    expect(privacy).toHaveTextContent(/audio.*dos minutos/i)
+    expect(privacy).toHaveTextContent(/30 días desde el envío/i)
+    expect(privacy).toHaveTextContent(/contar un problema/i)
+    expect(privacy).toHaveTextContent(/inicio, lobby o mesa/i)
+    expect(privacy).not.toHaveTextContent(/depósitos|retiros|financier[ao]/i)
+    expect(privacy).toHaveTextContent(/revocar autorización/i)
+    expect(privacy).toHaveTextContent(/solicitar eliminación/i)
+    expect(privacy).toHaveTextContent(/si solicitas la eliminación de tu cuenta/i)
+    expect(privacy).toHaveTextContent(/tu perfil, apodo y datos de autenticación serán eliminados/i)
+    expect(privacy).toHaveTextContent(/anonimizados/i)
+    expect(privacy).toHaveTextContent(/se conservarán de forma anónima/i)
+    expect(screen.getByRole('link', { name: /soporte@/ })).toHaveAttribute('href', 'mailto:soporte@primerariveradalos4ases.com')
+  })
+
   it('renderiza privacidad con metadata canonica y secciones de datos', () => {
     render(<PrivacyPage />)
 

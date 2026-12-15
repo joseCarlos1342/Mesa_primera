@@ -4,7 +4,9 @@ import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
-import { checkRateLimit } from '@/utils/redis'
+import {
+  allowPin, beginSms, consumePin, currentSms, expired, limitAttempts, type ResendOtpFlow,
+} from './player-challenges'
 import {
   registerPlayerSchema,
   loginPlayerSchema,
@@ -22,7 +24,10 @@ import { enforceSessionPolicy } from './auth-actions-helpers'
 import { normalizePhone } from '@/lib/phone'
 import { logAdminAction } from '@/app/actions/admin-audit'
 import { verifyTurnstile } from '@/lib/security/turnstile'
+import { betaCampaignError } from '@/lib/security/beta-campaign'
 import { checkBetaRegistrationAccess, getBetaRegistrationMode } from '@/lib/security/beta-registration'
+
+export type { ResendOtpFlow } from './player-challenges'
 
 const DEVICE_COOKIE_NAME = 'device_trusted_id'
 const DEVICE_TRUST_DAYS = 30
@@ -46,38 +51,31 @@ async function setAppLockBypassCookie() {
   })
 }
 
-type ProfileSeedCandidate = {
-  id: string
-  username: string | null
-  full_name?: string | null
-  avatar_url?: string | null
-  role?: string | null
-  is_banned?: boolean | null
+type AuthClient = Awaited<ReturnType<typeof createClient>>
+
+async function rejectSession(supabase: AuthClient, error: string) {
+  await supabase.auth.signOut({ scope: 'local' })
+  return { error }
 }
 
-/**
- * Genera y persiste un device_trusted_id en cookie httpOnly (30 días)
- * y lo registra como dispositivo confiable en la BD.
- */
-async function registerTrustedDevice(_userId: string) {
-  const deviceId = crypto.randomUUID()
-  const cookieStore = await cookies()
-
-  cookieStore.set(DEVICE_COOKIE_NAME, deviceId, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-    maxAge: DEVICE_COOKIE_MAX_AGE,
-  })
-
-  const supabase = await createClient()
-  await supabase.rpc('register_trusted_device', {
-    p_device_id: deviceId,
-    p_trust_days: DEVICE_TRUST_DAYS,
-  })
-
-  return deviceId
+// El dispositivo solo queda marcado si la base acepta la operación.
+async function finishPlayerLogin(supabase: AuthClient, userId: string, trustDevice: boolean) {
+  if (trustDevice) {
+    const deviceId = crypto.randomUUID()
+    const { error } = await supabase.rpc('register_trusted_device', {
+      p_device_id: deviceId,
+      p_trust_days: DEVICE_TRUST_DAYS,
+    })
+    if (error) return rejectSession(supabase, 'No se pudo confirmar el dispositivo. Inicia sesión de nuevo.')
+    const jar = await cookies()
+    jar.set(DEVICE_COOKIE_NAME, deviceId, {
+      httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
+      path: '/', maxAge: DEVICE_COOKIE_MAX_AGE,
+    })
+  }
+  await enforceSessionPolicy(userId)
+  await setAppLockBypassCookie()
+  redirect('/dashboard')
 }
 
 /**
@@ -86,16 +84,6 @@ async function registerTrustedDevice(_userId: string) {
 async function getDeviceCookie(): Promise<string | null> {
   const cookieStore = await cookies()
   return cookieStore.get(DEVICE_COOKIE_NAME)?.value ?? null
-}
-
-
-
-function isMissingPhoneAuthUser(errorMessage: string): boolean {
-  const normalized = errorMessage.toLowerCase()
-
-  return normalized.includes('signups not allowed for otp') ||
-    normalized.includes('user not found') ||
-    normalized.includes('can only use shouldcreateuser: true')
 }
 
 /**
@@ -131,7 +119,7 @@ function isOtpProviderDisabled(errorMessage: string): boolean {
  * is verified successfully.
  */
 async function checkAccountSanction(
-  supabase: any,
+  supabase: AuthClient,
   userId: string
 ): Promise<{ blocked: boolean; error?: string }> {
   try {
@@ -144,7 +132,7 @@ async function checkAccountSanction(
     if (data === null) return { blocked: false }
     if (typeof data?.blocked !== 'boolean') throw new Error('Respuesta inválida de check_account_eligibility')
     if (data && data.blocked) {
-      await supabase.auth.signOut()
+      await supabase.auth.signOut({ scope: 'local' })
       const expiresAt = data.expires_at
         ? new Date(data.expires_at).toLocaleDateString('es-CO', {
             year: 'numeric',
@@ -159,88 +147,28 @@ async function checkAccountSanction(
     }
     return { blocked: false }
   } catch {
+    await supabase.auth.signOut({ scope: 'local' })
     return { blocked: true, error: SUPABASE_KEY_OUTAGE_MESSAGE }
   }
 }
 
-async function getPhoneProfileCandidate(phone: string) {
-  const { createAdminClient } = await import('@/utils/supabase/server')
-  const adminSupabase = await createAdminClient()
-
-  const { data, error } = await adminSupabase
-    .from('profiles')
-    .select('id, username, full_name, avatar_url, role, phone')
-    .eq('phone', phone)
-    .maybeSingle()
-
-  if (error) {
-    console.error('[AUTH_RECOVERY] No fue posible consultar perfil por teléfono (%s): %s', phone, error.message)
-    return null
+function smsError(message: string) {
+  if (isSupabaseLegacyKeyDisabled(message)) return SUPABASE_KEY_OUTAGE_MESSAGE
+  if (isOtpProviderDisabled(message)) {
+    return 'El servicio de SMS no está disponible en este momento. Inténtalo más tarde.'
   }
-
-  return data as (ProfileSeedCandidate & { phone?: string | null }) | null
+  return 'No pudimos enviar el código de verificación. Inténtalo de nuevo.'
 }
 
-async function provisionMissingPhoneAuthUser(phone: string) {
-  const { createAdminClient } = await import('@/utils/supabase/server')
-  const adminSupabase = await createAdminClient()
-  const profile = await getPhoneProfileCandidate(phone)
-
-  if (!profile) {
-    return { recovered: false as const, reason: 'profile_not_found' as const }
-  }
-
-  const candidate = profile as ProfileSeedCandidate
-
-  if (candidate.is_banned) {
-    return {
-      recovered: false as const,
-      reason: 'banned' as const,
-      error: 'Tu cuenta se encuentra bloqueada. Contacta soporte.'
-    }
-  }
-
-  const adminAuth = adminSupabase.auth.admin as typeof adminSupabase.auth.admin & {
-    createUser: (params: {
-      id: string
-      phone: string
-      phone_confirm: boolean
-      user_metadata?: Record<string, unknown>
-      app_metadata?: Record<string, unknown>
-    }) => Promise<{
-      data: { user?: { id: string } | null } | null
-      error: { message: string } | null
-    }>
-  }
-
-  const { error: createError } = await adminAuth.createUser({
-    id: candidate.id,
-    phone,
-    phone_confirm: true,
-    user_metadata: {
-      username: candidate.username,
-      full_name: candidate.full_name ?? null,
-      avatar_url: candidate.avatar_url ?? null,
-    },
-    app_metadata: {
-      role: candidate.role ?? 'player',
-    },
-  })
-
-  if (createError) {
-    const normalizedMessage = createError.message.toLowerCase()
-
-    if (normalizedMessage.includes('already registered') || normalizedMessage.includes('already been registered')) {
-      return { recovered: true as const, reason: 'already_exists' as const }
-    }
-
-    console.error('[AUTH_RECOVERY] No fue posible crear auth.user faltante para %s: %s', phone, createError.message)
-    return { recovered: false as const, reason: 'create_failed' as const }
-  }
-
-  console.info('[AUTH_RECOVERY] Usuario auth restaurado para teléfono %s', phone)
-
-  return { recovered: true as const, reason: 'created' as const }
+async function sendExistingPlayerSms(supabase: AuthClient, flow: ResendOtpFlow, phone: string) {
+  const challenge = await beginSms(flow, phone)
+  if (!challenge.confirm) return { error: challenge.error }
+  const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser: false } })
+  if (error) return { error: smsError(error.message) }
+  await challenge.confirm()
+  if (flow === 'recovery') redirect('/recovery/verify')
+  if (flow === 'device-verify') redirect('/login/player/device-verify')
+  redirect('/login/player/verify')
 }
 
 /**
@@ -250,8 +178,8 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   const turnstile = await verifyTurnstile(formData)
   if (!turnstile.success) return { error: turnstile.error }
 
-  const rl = await enforceRateLimiting('register_player', 3, 300)
-  if (!rl.success) return { error: rl.error }
+  const limitError = await limitAttempts('register_player', 3, 300)
+  if (limitError) return { error: limitError }
 
   const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
   if (!betaAccess.allowed) return { error: betaAccess.error }
@@ -262,19 +190,26 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   const avatarId = ((formData.get('avatarId') as string | null) ?? '').trim() || 'as-oros'
 
   const parsed = registerPlayerSchema.safeParse({ phone: rawPhone, fullName, nickname })
-  if (!parsed.success) {
-    return { fieldErrors: flattenZodErrors(parsed.error) }
-  }
+  const fieldErrors = parsed.success ? {} : flattenZodErrors(parsed.error)
+  if (formData.get('adult') !== 'on') fieldErrors.adult = 'Confirma que tienes al menos 18 años.'
+  if (formData.get('terms') !== 'on') fieldErrors.terms = 'Acepta los términos de la Beta 1 para participar.'
+  if (!parsed.success || Object.keys(fieldErrors).length) return { fieldErrors }
+
+  const campaignError = await betaCampaignError()
+  if (campaignError) return { error: campaignError }
 
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
   // Verificar si el teléfono ya está registrado antes de enviar OTP
-  const { data: phoneExists } = await supabase.rpc('check_phone_exists', { p_phone: phone })
+  const { data: phoneExists, error: lookupError } = await supabase.rpc('check_phone_exists', { p_phone: phone })
+  if (lookupError || typeof phoneExists !== 'boolean') return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
   if (phoneExists) {
-    return { fieldErrors: { phone: ['Este número ya está registrado. Por favor, inicia sesión.'] } }
+    return { fieldErrors: { phone: 'Este número ya está registrado. Por favor, inicia sesión.' } }
   }
 
+  const challenge = await beginSms('register', phone)
+  if (!challenge.confirm) return { error: challenge.error }
   const { error } = await supabase.auth.signInWithOtp({
     phone,
     options: {
@@ -283,29 +218,22 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
         full_name: parsed.data.fullName,
         username: parsed.data.nickname,
         avatar_url: avatarId,
-        role: 'player'
+        role: 'player',
+        beta1_adult_confirmed: true,
+        beta1_terms_accepted_at: new Date().toISOString(),
       }
     },
   })
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en registro (%s): %s', phone, error.message, error)
-
-    if (isSupabaseLegacyKeyDisabled(error.message)) {
-      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
-    }
-
-    if (isOtpProviderDisabled(error.message)) {
-      return { error: 'El servicio de SMS no está disponible en este momento. Por favor, inténtalo más tarde.' }
-    }
-
     if (error.message.includes('saving new user')) {
-      return { error: 'Error al crear el perfil. Es posible que el nombre de usuario (apodo) o el teléfono ya estén registrados por otra persona.' }
+      return { error: 'Error al crear el perfil. Es posible que el apodo o el teléfono ya estén registrados.' }
     }
-    return { error: error.message }
+    return { error: smsError(error.message) }
   }
 
-  redirect(`/register/player/verify?phone=${encodeURIComponent(phone)}`)
+  await challenge.confirm()
+  redirect('/register/player/verify')
 }
 
 /**
@@ -319,8 +247,8 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
   const turnstile = await verifyTurnstile(formData)
   if (!turnstile.success) return { error: turnstile.error }
 
-  const rl = await enforceRateLimiting('login_player', 5, 60)
-  if (!rl.success) return { error: rl.error }
+  const limitError = await limitAttempts('login_player', 5, 60)
+  if (limitError) return { error: limitError }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const rawPin = (formData.get('pin') as string ?? '').trim()
@@ -333,76 +261,44 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
-  // Authenticate with password (PIN)
+  const pinLimit = await limitAttempts('pin_phone', 5, 300, phone)
+  if (pinLimit) return { error: pinLimit }
+
   const { data, error } = await supabase.auth.signInWithPassword({
     phone,
     password: parsed.data.pin,
   })
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en login PIN (%s): %s', phone, error.message)
-    if (isSupabaseLegacyKeyDisabled(error.message)) {
-      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
-    }
-    if (error.message.toLowerCase().includes('invalid login credentials')) {
-      return { error: 'Número o clave incorrectos. Verifica tus datos.' }
-    }
-    return { error: error.message }
+    if (isSupabaseLegacyKeyDisabled(error.message)) return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
+    return { error: 'Número o clave incorrectos. Verifica tus datos.' }
   }
 
   if (!data.user) {
     return { error: 'Error al iniciar sesión. Intenta de nuevo.' }
   }
 
-  // Check if device is trusted
+  const sanction = await checkAccountSanction(supabase, data.user.id)
+  if (sanction.blocked) return { error: sanction.error }
+
   const deviceCookie = await getDeviceCookie()
-
   if (deviceCookie) {
-    const { data: isTrusted } = await supabase.rpc('is_device_trusted', {
-      p_phone: phone,
-      p_device_id: deviceCookie,
+    const { data: isTrusted, error: deviceError } = await supabase.rpc('is_device_trusted', {
+      p_phone: phone, p_device_id: deviceCookie,
     })
-
+    if (deviceError || typeof isTrusted !== 'boolean') return rejectSession(supabase, SUPABASE_KEY_OUTAGE_MESSAGE)
     if (isTrusted) {
-      // Known device — update last_login_at and complete login
-      await supabase
-        .from('user_devices')
+      await supabase.from('user_devices')
         .update({ last_login_at: new Date().toISOString() })
         .eq('user_id', data.user.id)
         .eq('device_id', deviceCookie)
-
-      // Check for account-level sanctions before completing login
-      const sanction = await checkAccountSanction(supabase, data.user.id)
-      if (sanction.blocked) return { error: sanction.error }
-
-      await enforceSessionPolicy(data.user.id)
-      await setAppLockBypassCookie()
-      redirect('/dashboard')
+      return finishPlayerLogin(supabase, data.user.id, false)
     }
   }
 
-  // Unknown device — sign out the partial session and trigger 2FA via OTP
-  await supabase.auth.signOut()
-
-  // Send OTP for device verification
-  const { error: otpError } = await supabase.auth.signInWithOtp({
-    phone,
-    options: { shouldCreateUser: false },
-  })
-
-  if (otpError) {
-    console.error('[AUTH_ERROR] Error enviando OTP para 2FA (%s): %s', phone, otpError.message)
-
-    if (isSupabaseLegacyKeyDisabled(otpError.message)) {
-      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
-    }
-    if (isOtpProviderDisabled(otpError.message)) {
-      return { error: 'El servicio de SMS no está disponible. Inténtalo más tarde.' }
-    }
-    return { error: 'No pudimos enviar el código de verificación. Inténtalo de nuevo.' }
-  }
-
-  redirect(`/login/player/device-verify?phone=${encodeURIComponent(phone)}`)
+  const { error: logoutError } = await supabase.auth.signOut({ scope: 'local' })
+  if (logoutError) return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
+  return sendExistingPlayerSms(supabase, 'device-verify', phone)
 }
 
 /**
@@ -413,8 +309,8 @@ export async function loginWithPhone(prevState: unknown, formData: FormData) {
   const turnstile = await verifyTurnstile(formData)
   if (!turnstile.success) return { error: turnstile.error }
 
-  const rl = await enforceRateLimiting('login_player', 5, 60)
-  if (!rl.success) return { error: rl.error }
+  const limitError = await limitAttempts('login_player', 5, 60)
+  if (limitError) return { error: limitError }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const parsed = loginPlayerSchema.safeParse({ phone: rawPhone })
@@ -425,172 +321,70 @@ export async function loginWithPhone(prevState: unknown, formData: FormData) {
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
-  let { error } = await supabase.auth.signInWithOtp({
-    phone,
-    options: {
-      shouldCreateUser: false
-    }
-  })
-
-  if (error && isMissingPhoneAuthUser(error.message)) {
-    const recovery = await provisionMissingPhoneAuthUser(phone)
-
-    if (recovery.error) {
-      return { error: recovery.error }
-    }
-
-    if (recovery.recovered) {
-      const retry = await supabase.auth.signInWithOtp({
-        phone,
-        options: {
-          shouldCreateUser: false
-        }
-      })
-
-      error = retry.error
-    }
-  }
-
-  if (error && isOtpProviderDisabled(error.message)) {
-    return { error: 'El servicio de SMS no está disponible en este momento. Por favor, inténtalo más tarde.' }
-  }
-
-  if (error) {
-    console.error('[AUTH_ERROR] Error en login (%s): %s', phone, error.message)
-
-    if (isSupabaseLegacyKeyDisabled(error.message)) {
-      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
-    }
-
-    if (isMissingPhoneAuthUser(error.message)) {
-      return { error: 'Si el número está registrado, recibirás un SMS. De lo contrario, regístrate primero.' }
-    }
-    if (error.message.includes('saving new user')) {
-      return { error: 'Error interno del servidor de base de datos. Por favor contacta soporte.' }
-    }
-    return { error: error.message }
-  }
-
-  redirect(`/login/player/verify?phone=${encodeURIComponent(phone)}&flow=login-set-pin`)
+  // El formulario no decide si se omite la clave. Tampoco se crean usuarios
+  // desde este acceso ni desde la recuperación de una clave.
+  const { data: hasPin, error } = await supabase.rpc('user_has_pin', { p_phone: phone })
+  if (error || hasPin !== false) return { error: 'Ingresa con tu clave o solicita recuperarla.' }
+  return sendExistingPlayerSms(supabase, 'login-set-pin', phone)
 }
 
-/**
- * Verifica el código OTP enviado por SMS al jugador.
- * Soporta múltiples flujos: register, login, recovery, device-verify.
- */
+async function registrationError(flow: string) {
+  if (flow !== 'register') return null
+  if (getBetaRegistrationMode() === 'closed') return 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.'
+  return betaCampaignError()
+}
+
 export async function verifyOtp(prevState: unknown, formData: FormData) {
-  const rl = await enforceRateLimiting('verify_otp', 5, 60)
-  if (!rl.success) return { error: rl.error }
-
-  const phone = (formData.get('phone') as string ?? '').trim()
-  const token = (formData.get('token') as string ?? '').trim()
-  const flow = (formData.get('flow') as string ?? 'login').trim()
-
-  const tokenParsed = otpTokenSchema.safeParse(token)
-  if (!tokenParsed.success) {
-    return { fieldErrors: { token: tokenParsed.error.issues?.[0]?.message ?? 'Código inválido' } }
+  const limitError = await limitAttempts('verify_otp', 5, 60)
+  if (limitError) return { error: limitError }
+  const token = otpTokenSchema.safeParse(formData.get('token'))
+  if (!token.success) {
+    return { fieldErrors: { token: token.error.issues[0].message } }
   }
+
+  const flow = String(formData.get('flow'))
+  const challenge = await currentSms(flow)
+  if (!challenge) return { error: expired }
+  const blocked = await registrationError(flow) ?? await limitAttempts('verify_phone', 5, 300, challenge.phone)
+  if (blocked) return { error: blocked }
 
   const supabase = await createClient()
-
   const { data, error } = await supabase.auth.verifyOtp({
-    phone,
-    token: tokenParsed.data,
+    phone: challenge.phone,
+    token: token.data,
     type: 'sms',
   })
+  if (error) return { error: 'El código es incorrecto o ha vencido. Solicita otro si lo necesitas.' }
+  if (!data.user) return { error: 'Error de verificación. Intenta de nuevo.' }
+  if (!(await challenge.consume())) return rejectSession(supabase, expired)
 
-  if (error) {
-    return { error: error.message }
+  const sanction = await checkAccountSanction(supabase, data.user.id)
+  if (sanction.blocked) return { error: sanction.error }
+  if (flow === 'device-verify') return finishPlayerLogin(supabase, data.user.id, true)
+  if (flow === 'register') {
+    const { error: phoneErr } = await supabase.rpc('sync_my_auth_profile')
+    if (phoneErr) return rejectSession(supabase, 'No se pudo guardar el teléfono confirmado. Intenta de nuevo.')
   }
-
-  if (!data.user) {
-    return { error: 'Error de verificación. Intenta de nuevo.' }
-  }
-
-  // Route based on flow
-  switch (flow) {
-    case 'register': {
-      const { error: phoneErr } = await supabase.rpc('sync_my_auth_profile')
-      if (phoneErr) return { error: 'No se pudo guardar el teléfono confirmado. Intenta de nuevo.' }
-      return redirect(`/register/player/pin`)
-    }
-
-    case 'device-verify': {
-      // User verified new device during login — register device + complete login
-      const dvSanction = await checkAccountSanction(supabase, data.user.id)
-      if (dvSanction.blocked) return { error: dvSanction.error }
-      await registerTrustedDevice(data.user.id)
-      await enforceSessionPolicy(data.user.id)
-      await setAppLockBypassCookie()
-      return redirect('/dashboard')
-    }
-
-    case 'recovery':
-      // User verified for PIN recovery — redirect to set new PIN
-      return redirect(`/recovery/pin`)
-
-    case 'login-set-pin':
-      // Legacy user without PIN — verified via OTP, now redirect to set PIN
-      return redirect(`/register/player/pin`)
-
-    default: {
-      // Legacy login flow (backwards compat)
-      const defSanction = await checkAccountSanction(supabase, data.user.id)
-      if (defSanction.blocked) return { error: defSanction.error }
-      await enforceSessionPolicy(data.user.id)
-      await setAppLockBypassCookie()
-      return redirect('/dashboard')
-    }
-  }
+  const pinFlow = flow === 'recovery' ? 'recovery' : 'register'
+  if (!(await allowPin(pinFlow, data.user.id))) return rejectSession(supabase, expired)
+  redirect(pinFlow === 'recovery' ? '/recovery/pin' : '/register/player/pin')
 }
 
-const RESEND_OTP_FLOWS = ['register', 'login', 'login-set-pin', 'device-verify', 'recovery'] as const
-export type ResendOtpFlow = (typeof RESEND_OTP_FLOWS)[number]
-
-/**
- * Reenvía un código OTP por SMS para un flujo de verificación ya iniciado.
- * Nunca crea usuarios nuevos (`shouldCreateUser: false`) y aplica cuotas por IP y teléfono.
- */
-export async function resendOtp(
-  rawPhone: string,
-  flow: ResendOtpFlow = 'login',
-): Promise<{ ok: true } | { error: string }> {
-  if (!RESEND_OTP_FLOWS.includes(flow)) {
-    return { error: 'Flujo de verificación inválido.' }
-  }
-  if (flow === 'register' && getBetaRegistrationMode() === 'closed') {
-    return { error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.' }
-  }
-
-  const phone = normalizePhone((rawPhone ?? '').trim())
-  if (!/^\+[0-9]{10,15}$/.test(phone)) {
-    return { error: 'Número de teléfono inválido.' }
-  }
-
-  const rlIp = await enforceRateLimiting('resend_otp', 3, 300)
-  if (!rlIp.success) return { error: rlIp.error ?? 'Demasiados intentos. Espera antes de volver a intentar.' }
-
-  // Cuota por teléfono independiente de la IP para evitar abuso distribuido (CWE-799).
-  const rlPhone = await checkRateLimit(`rate_limit:resend_otp_phone:${phone}`, 1, 60)
-  if (!rlPhone.success) return { error: 'Espera 60 segundos antes de solicitar otro código.' }
+export async function resendOtp(flow: ResendOtpFlow, formData: FormData): Promise<{ ok: true } | { error: string }> {
+  const turnstile = await verifyTurnstile(formData)
+  if (!turnstile.success) return { error: turnstile.error }
+  const limitError = await limitAttempts('resend_otp', 3, 300)
+  if (limitError) return { error: limitError }
+  const challenge = await currentSms(flow)
+  if (!challenge) return { error: expired }
+  const blocked = await registrationError(flow) ?? await limitAttempts('sms', 1, 60, challenge.phone)
+  if (blocked) return { error: blocked }
 
   const supabase = await createClient()
   const { error } = await supabase.auth.signInWithOtp({
-    phone,
-    options: { shouldCreateUser: false },
+    phone: challenge.phone, options: { shouldCreateUser: false },
   })
-
-  if (error) {
-    if (isSupabaseLegacyKeyDisabled(error.message)) {
-      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
-    }
-    if (isOtpProviderDisabled(error.message)) {
-      return { error: 'El servicio de SMS no está disponible en este momento. Inténtalo más tarde.' }
-    }
-    return { error: 'No pudimos reenviar el código. Inténtalo de nuevo en unos momentos.' }
-  }
-
-  return { ok: true }
+  return error ? { error: smsError(error.message) } : { ok: true }
 }
 
 /**
@@ -615,11 +409,10 @@ export async function loginAdmin(prevState: unknown, formData: FormData) {
   })
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en login admin (%s): %s', parsed.data.email, error.message)
     if (isSupabaseLegacyKeyDisabled(error.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
     }
-    return { error: error.message }
+    return { error: 'Correo o contraseña incorrectos.' }
   }
 
   // Verificar que sea admin ANTES de decidir MFA/setup
@@ -866,7 +659,7 @@ export async function signOut(redirectTo: string = '/login/player') {
   const supabase = await createClient()
   await supabase.auth.signOut()
 
-  redirect(redirectTo)
+  redirect(redirectTo === '/login/admin' ? '/login/admin' : '/login/player')
 }
 
 // ─── PIN Setup & Recovery ────────────────────────────────────────────────────
@@ -876,8 +669,8 @@ export async function signOut(redirectTo: string = '/login/player') {
  * Se usa tanto en el registro como en la recuperación de PIN.
  */
 export async function setPlayerPin(prevState: unknown, formData: FormData) {
-  const rl = await enforceRateLimiting('set_pin', 5, 300)
-  if (!rl.success) return { error: rl.error }
+  const limitError = await limitAttempts('set_pin', 5, 300)
+  if (limitError) return { error: limitError }
 
   const pin = (formData.get('pin') as string ?? '').trim()
   const pinConfirm = (formData.get('pinConfirm') as string ?? '').trim()
@@ -896,34 +689,23 @@ export async function setPlayerPin(prevState: unknown, formData: FormData) {
     redirect('/login/player')
   }
 
-  // Set the password (PIN) on the auth user
-  const { error } = await supabase.auth.updateUser({
-    password: parsed.data.pin,
-  })
+  const sanction = await checkAccountSanction(supabase, user.id)
+  if (sanction.blocked) return { error: sanction.error }
+  if (!(await consumePin(flow, user.id))) return { error: expired }
 
-  // Auth puede haber guardado la clave antes de que fallara la RPC de perfil.
-  // Solo el código explícito de clave idéntica permite repetir la sincronización.
+  const { error } = await supabase.auth.updateUser({ password: parsed.data.pin })
+  // Auth puede haber guardado la clave antes de un fallo de sincronización.
+  // Solo el código exacto same_password permite confirmar el perfil al reintentar.
   if (error && error.code !== 'same_password') {
+    if (!(await allowPin(flow, user.id))) return rejectSession(supabase, expired)
     return { error: 'No se pudo configurar la clave. Intenta de nuevo.' }
   }
-
   const { error: profileError } = await supabase.rpc('sync_my_auth_profile', { p_confirm_pin: true })
-  if (profileError) return { error: 'La clave se guardó, pero no se pudo sincronizar el perfil.' }
-
-  // Register this device as trusted
-  await registerTrustedDevice(user.id)
-
-  // Enforce single-session policy
-  await enforceSessionPolicy(user.id)
-
-  // On first-time setup (register or legacy migration), offer biometric enrollment
-  if (flow === 'register' || flow === 'login-set-pin') {
-    await setAppLockBypassCookie()
-    redirect('/register/player/biometric')
+  if (profileError) {
+    if (!(await allowPin(flow, user.id))) return rejectSession(supabase, expired)
+    return { error: 'La clave se guardó, pero no se pudo sincronizar el perfil.' }
   }
-
-  await setAppLockBypassCookie()
-  redirect('/dashboard')
+  return finishPlayerLogin(supabase, user.id, true)
 }
 
 /**
@@ -933,8 +715,8 @@ export async function startPinRecovery(prevState: unknown, formData: FormData) {
   const turnstile = await verifyTurnstile(formData)
   if (!turnstile.success) return { error: turnstile.error }
 
-  const rl = await enforceRateLimiting('pin_recovery', 3, 300)
-  if (!rl.success) return { error: rl.error }
+  const limitError = await limitAttempts('pin_recovery', 3, 300)
+  if (limitError) return { error: limitError }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const parsed = loginPlayerSchema.safeParse({ phone: rawPhone })
@@ -945,40 +727,10 @@ export async function startPinRecovery(prevState: unknown, formData: FormData) {
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
-  // Check if phone exists
-  const { data: phoneExists } = await supabase.rpc('check_phone_exists', { p_phone: phone })
-  if (!phoneExists) {
-    return { error: 'No encontramos una cuenta con este número. ¿Deseas registrarte?' }
-  }
-
-  // Send OTP
-  let { error } = await supabase.auth.signInWithOtp({
-    phone,
-    options: { shouldCreateUser: false },
-  })
-
-  if (error && isMissingPhoneAuthUser(error.message)) {
-    const recovery = await provisionMissingPhoneAuthUser(phone)
-    if (recovery.recovered) {
-      const retry = await supabase.auth.signInWithOtp({
-        phone,
-        options: { shouldCreateUser: false },
-      })
-      error = retry.error
-    }
-  }
-
-  if (error) {
-    if (isSupabaseLegacyKeyDisabled(error.message)) {
-      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
-    }
-    if (isOtpProviderDisabled(error.message)) {
-      return { error: 'El servicio de SMS no está disponible. Inténtalo más tarde.' }
-    }
-    return { error: error.message }
-  }
-
-  redirect(`/recovery/verify?phone=${encodeURIComponent(phone)}`)
+  const { data: phoneExists, error } = await supabase.rpc('check_phone_exists', { p_phone: phone })
+  if (error || typeof phoneExists !== 'boolean') return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
+  if (!phoneExists) return { error: 'No encontramos una cuenta con este número. ¿Deseas registrarte?' }
+  return sendExistingPlayerSms(supabase, 'recovery', phone)
 }
 
 /**
@@ -992,161 +744,12 @@ export async function startPinRecovery(prevState: unknown, formData: FormData) {
  *              PIN por defecto, nunca afirmar que la cuenta no tiene clave.
  */
 export async function checkPhoneHasPin(phone: string): Promise<boolean | null> {
+  if (!loginPlayerSchema.safeParse({ phone }).success || await limitAttempts('check_pin', 10, 60)) return null
   try {
     const supabase = await createClient()
-    const normalized = normalizePhone(phone)
-    const { data, error } = await supabase.rpc('user_has_pin', { p_phone: normalized })
-
-    if (error) {
-      console.error(
-        '[AUTH_ERROR] user_has_pin RPC falló para %s: %s',
-        normalized,
-        error.message,
-      )
-      return null
-    }
-
-    return data === true
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    console.error('[AUTH_ERROR] checkPhoneHasPin excepción: %s', message)
+    const { data, error } = await supabase.rpc('user_has_pin', { p_phone: normalizePhone(phone) })
+    return error || typeof data !== 'boolean' ? null : data
+  } catch {
     return null
-  }
-}
-
-// ─── Google OAuth: Complete Registration ─────────────────────────────────────
-
-/**
- * Completa el registro de un usuario que se autenticó con Google.
- * El usuario ya tiene sesión activa (set por el callback), pero su perfil
- * está incompleto. Este action:
- * 1. Valida nickname, nombre, avatar y teléfono.
- * 2. Verifica que el teléfono no pertenezca a otra cuenta.
- * 3. Envía OTP al teléfono para verificarlo.
- * 4. Tras la verificación, actualiza el perfil y continúa al PIN setup.
- */
-export async function completeGoogleRegistration(prevState: unknown, formData: FormData) {
-  const rl = await enforceRateLimiting('complete_google_reg', 3, 300)
-  if (!rl.success) return { error: rl.error }
-
-  const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
-  if (!betaAccess.allowed) return { error: betaAccess.error }
-
-  const rawPhone = (formData.get('phone') as string ?? '').trim()
-  const fullName = (formData.get('fullName') as string ?? '').trim()
-  const nickname = (formData.get('nickname') as string ?? '').trim()
-  const avatarId = formData.get('avatarId') as string
-
-  const parsed = registerPlayerSchema.safeParse({ phone: rawPhone, fullName, nickname })
-  if (!parsed.success) {
-    return { fieldErrors: flattenZodErrors(parsed.error) }
-  }
-
-  const supabase = await createClient()
-  const phone = normalizePhone(parsed.data.phone)
-
-  // Ensure user is authenticated (should be from the OAuth callback)
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) {
-    redirect('/login/player')
-  }
-
-  // Check if this phone already belongs to another user
-  const { data: phoneExists } = await supabase.rpc('check_phone_exists', { p_phone: phone })
-  if (phoneExists) {
-    // If the phone is on the current user (e.g. from a previous failed attempt), allow re-registration
-    const userPhone = user.phone?.replace(/^\+/, '') ?? ''
-    const cleanPhone = phone.replace(/^\+/, '')
-    if (userPhone !== cleanPhone) {
-      return {
-        fieldErrors: {
-          phone: ['Este número ya está registrado con otra cuenta. Inicia sesión con tu teléfono y vincula Google desde tu perfil.']
-        }
-      }
-    }
-  }
-
-  // Update the user's metadata and profile via admin API
-  const { createAdminClient } = await import('@/utils/supabase/server')
-  const adminSupabase = await createAdminClient()
-
-  // Update auth.users metadata (phone will be confirmed after OTP)
-  const { error: updateError } = await adminSupabase.auth.admin.updateUserById(user.id, {
-    phone,
-    phone_confirm: false, // Will be confirmed after OTP
-    user_metadata: {
-      ...user.user_metadata,
-      full_name: parsed.data.fullName,
-      username: parsed.data.nickname,
-      avatar_url: avatarId,
-      role: 'player',
-    },
-  })
-
-  if (updateError) {
-    console.error('[GOOGLE_REG] Error updating user metadata for %s: %s', user.id, updateError.message)
-    if (updateError.message.includes('duplicate') || updateError.message.includes('unique')) {
-      return { error: 'El apodo o teléfono ya están en uso por otra cuenta.' }
-    }
-    return { error: 'Error al actualizar tu perfil. Intenta de nuevo.' }
-  }
-
-  // Update the profiles table using the user's own session (RLS allows self-update).
-  // Note: adminSupabase (createServerClient + cookies) sends the user's JWT for data ops,
-  // so it runs as 'authenticated' not 'service_role'. Use the user's client directly.
-  const { error: profileError } = await supabase
-    .from('profiles')
-    .update({
-      username: parsed.data.nickname,
-      full_name: parsed.data.fullName,
-      avatar_url: avatarId,
-    })
-    .eq('id', user.id)
-
-  if (profileError) {
-    console.error('[GOOGLE_REG] Error updating profile for %s: code=%s message=%s details=%s hint=%s',
-      user.id, profileError.code, profileError.message, profileError.details, profileError.hint)
-    // Rollback auth.users metadata to avoid inconsistent state
-    await adminSupabase.auth.admin.updateUserById(user.id, {
-      phone: '',
-      phone_confirm: false,
-    }).catch(() => {})
-    if (profileError.message.includes('duplicate') || profileError.message.includes('unique')) {
-      return { error: 'El apodo ya está en uso. Elige uno diferente.' }
-    }
-    return { error: 'Error al guardar tu perfil. Intenta de nuevo.' }
-  }
-
-  // Send OTP to verify the phone
-  const { error: otpError } = await supabase.auth.signInWithOtp({
-    phone,
-    options: { shouldCreateUser: false },
-  })
-
-  if (otpError) {
-    console.error('[GOOGLE_REG] OTP send failed for %s: %s', phone, otpError.message)
-    if (isOtpProviderDisabled(otpError.message)) {
-      return { error: 'El servicio de SMS no está disponible. Inténtalo más tarde.' }
-    }
-    return { error: 'No pudimos enviar el código de verificación. Intenta de nuevo.' }
-  }
-
-  redirect(`/register/player/verify?phone=${encodeURIComponent(phone)}&flow=register`)
-}
-
-/**
- * Returns the Google profile data for the currently authenticated user.
- * Used to pre-fill the complete-registration form.
- */
-export async function getGoogleUserData() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-
-  if (!user) return null
-
-  return {
-    fullName: user.user_metadata?.full_name ?? user.user_metadata?.name ?? '',
-    email: user.email ?? '',
-    avatarUrl: user.user_metadata?.avatar_url ?? user.user_metadata?.picture ?? '',
   }
 }

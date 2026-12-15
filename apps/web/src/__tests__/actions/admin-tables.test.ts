@@ -295,6 +295,13 @@ describe('Admin Tables Server Actions', () => {
       })).rejects.toThrow();
     });
 
+    it('impide crear mesas con un pique superior al límite de la mano', async () => {
+      await expect(createCustomTable({
+        name: 'Beta', max_players: 4, min_entry_cents: 20_000_000, min_pique_cents: 10_100_000, disabled_chips: [],
+      })).rejects.toThrow('100.000 fichas')
+      expect(mockSupabase.rpc).not.toHaveBeenCalledWith('admin_create_table', expect.anything())
+    })
+
     it('rejects a pique greater than the minimum entry', async () => {
       await expect(createCustomTable({
         name: 'Mesa inválida',
@@ -305,14 +312,14 @@ describe('Admin Tables Server Actions', () => {
       })).rejects.toThrow('El saldo mínimo debe ser mayor o igual al pique mínimo.');
     });
 
-    it('rejects custom financial values that are not multiples of $1.000 COP', async () => {
+    it('rejects custom financial values that are not multiples of 1.000 fichas', async () => {
       await expect(createCustomTable({
         name: 'Mesa inválida',
         max_players: 5,
         min_entry_cents: 1_050_000,
         min_pique_cents: 500_000,
         disabled_chips: [],
-      })).rejects.toThrow('Los montos deben ser múltiplos de $1.000 COP.');
+      })).rejects.toThrow('Los montos deben ser múltiplos de 1.000 fichas.');
     });
 
     it('oculta errores internos de RPC para mesas personalizadas', async () => {
@@ -359,6 +366,13 @@ describe('Admin Tables Server Actions', () => {
 
       expect(result).toEqual({ success: true });
     });
+
+    it('impide editar el pique por encima del límite por jugador de la beta', async () => {
+      chain.single.mockResolvedValueOnce({ data: { role: 'admin' }, error: null })
+        .mockResolvedValueOnce({ data: { id: 't2', table_category: 'custom', min_entry_cents: 20_000_000 }, error: null })
+      await expect(updateTable('t2', { min_pique_cents: 10_100_000 })).rejects.toThrow('100.000 fichas')
+      expect(chain.update).not.toHaveBeenCalled()
+    })
 
     it('rejects invalid financial values when updating a custom table', async () => {
       chain.single

@@ -22,8 +22,10 @@ function mockClient({ role = 'admin', user = { id: 'a' } as { id: string } | nul
 
 describe('getAdminNavCounts', () => {
   it('devuelve los pendientes para un admin', async () => {
-    mockClient()
-    await expect(getAdminNavCounts()).resolves.toEqual({ deposits: 2, withdrawals: 1, support: 3, alerts: 4 })
+    const from = mockClient()
+    await expect(getAdminNavCounts()).resolves.toEqual({ support: 3, alerts: 4 })
+    expect(from).not.toHaveBeenCalledWith('deposit_requests')
+    expect(from).not.toHaveBeenCalledWith('withdrawal_requests')
   })
 
   it('devuelve {} para un jugador sin consultar colas', async () => {

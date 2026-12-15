@@ -11,9 +11,9 @@ jest.mock('next/navigation', () => ({
 }))
 
 jest.mock('@/components/game/Board', () => ({
-  Board: ({ phase, players, room }: { phase: string; players: unknown[]; room: { roomId: string } }) => (
+  Board: ({ phase, players, room }: { phase: string; players: unknown[]; room: { roomId: string; state: { lastAction: string } } }) => (
     <div data-testid="demo-board" data-phase={phase} data-player-count={players.length}>
-      {room.roomId}
+      {room.roomId} {room.state.lastAction}
     </div>
   ),
 }))
@@ -54,6 +54,7 @@ describe('DemoTablePreview', () => {
     expect(board).toHaveAttribute('data-phase', 'PIQUE')
     expect(board).toHaveAttribute('data-player-count', '7')
     expect(board).toHaveTextContent('visual-preview')
+    expect(board).toHaveTextContent('5.000 fichas')
 
     fireEvent.click(screen.getByRole('button', { name: 'Descarte' }))
 

@@ -54,5 +54,6 @@ describe('AvatarSelector', () => {
 
     const tooltip = screen.getByText(/la fortuna sonríe a los audaces/i).closest('div')
     expect(tooltip).toHaveClass('opacity-0')
+    expect(tooltip).toHaveClass('max-w-full', 'whitespace-normal')
   })
 })

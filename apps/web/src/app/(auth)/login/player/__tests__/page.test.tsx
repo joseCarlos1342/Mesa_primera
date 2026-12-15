@@ -1,13 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useActionState, useTransition } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 
 import PlayerLoginPage from '../page'
 import { checkPhoneHasPin, loginWithPhone, loginWithPin } from '../../../auth-actions'
-import { getPasskeyLoginOptions, verifyPasskeyLogin } from '../../../passkey-actions'
-import { startAuthentication } from '@simplewebauthn/browser'
-import { setAuthBypass } from '@/lib/app-lock-session'
-
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
   useActionState: jest.fn(),
@@ -15,7 +11,6 @@ jest.mock('react', () => ({
 }))
 
 jest.mock('next/navigation', () => ({
-  useRouter: jest.fn(),
   useSearchParams: jest.fn(),
 }))
 
@@ -25,36 +20,14 @@ jest.mock('../../../auth-actions', () => ({
   checkPhoneHasPin: jest.fn(),
 }))
 
-jest.mock('../../../passkey-actions', () => ({
-  getPasskeyLoginOptions: jest.fn(),
-  verifyPasskeyLogin: jest.fn(),
-}))
-
-jest.mock('@simplewebauthn/browser', () => ({
-  startAuthentication: jest.fn(),
-}))
-
-jest.mock('@/lib/app-lock-session', () => ({
-  setAuthBypass: jest.fn(),
-}))
-
-jest.mock('@/components/auth/google-sign-in-button', () => ({
-  GoogleSignInButton: ({ label }: { label: string }) => <button type="button">{label}</button>,
-}))
-
 jest.mock('@/components/auth/turnstile-widget', () => ({
   TurnstileWidget: () => <div data-testid="turnstile-widget">Turnstile</div>,
 }))
 
 const mockUseActionState = useActionState as unknown as jest.Mock
 const mockUseTransition = useTransition as unknown as jest.Mock
-const mockUseRouter = useRouter as unknown as jest.Mock
 const mockUseSearchParams = useSearchParams as unknown as jest.Mock
 const mockCheckPhoneHasPin = checkPhoneHasPin as jest.MockedFunction<typeof checkPhoneHasPin>
-const mockGetPasskeyLoginOptions = getPasskeyLoginOptions as jest.MockedFunction<typeof getPasskeyLoginOptions>
-const mockVerifyPasskeyLogin = verifyPasskeyLogin as jest.MockedFunction<typeof verifyPasskeyLogin>
-const mockStartAuthentication = startAuthentication as jest.MockedFunction<typeof startAuthentication>
-const mockSetAuthBypass = setAuthBypass as jest.MockedFunction<typeof setAuthBypass>
 let currentPinTuple: ActionStateTuple
 let currentOtpTuple: ActionStateTuple
 
@@ -105,11 +78,9 @@ function fillPin(value: string) {
 }
 
 describe('PlayerLoginPage', () => {
-  const push = jest.fn()
 
   beforeEach(() => {
     jest.clearAllMocks()
-    mockUseRouter.mockReturnValue({ push })
     setupSearchParams()
     setupActionStates()
     mockUseTransition.mockReturnValue([
@@ -119,14 +90,15 @@ describe('PlayerLoginPage', () => {
       },
     ])
     mockCheckPhoneHasPin.mockResolvedValue(true)
-    mockGetPasskeyLoginOptions.mockResolvedValue({ available: false })
-    mockVerifyPasskeyLogin.mockResolvedValue({ ok: false, error: 'Error en la verificación.' } as never)
-    mockStartAuthentication.mockResolvedValue({ id: 'assertion-id' } as never)
   })
 
   it('renderiza el login base con PIN, turnstile y links clave', () => {
     renderPage()
 
+    expect(screen.getByRole('main')).toHaveTextContent(/Beta 1 gratuita.*fichas de prueba sin valor en dinero.*sin pagos/i)
+    const limits = screen.getByRole('link', { name: /ver límites de la beta/i })
+    expect(limits).toHaveAttribute('href', '/#promo')
+    expect(limits).toHaveAttribute('target', '_blank')
     expect(screen.getByRole('heading', { name: /inicia sesión/i, level: 1 })).toBeInTheDocument()
     expect(screen.getByPlaceholderText('3001234567')).toBeInTheDocument()
     expect(screen.getByLabelText('Tu número de celular')).toHaveAttribute('name', 'phone')
@@ -135,18 +107,18 @@ describe('PlayerLoginPage', () => {
     expect(pinBoxes()[0]).toHaveAttribute('type', 'password')
     expect(hiddenPin()).toHaveValue('')
     expect(screen.getByTestId('turnstile-widget')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /ingresar con google/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /google|huella/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /recupérala aquí/i })).toHaveAttribute('href', '/recovery')
     expect(screen.getByRole('link', { name: /regístrate aquí/i })).toHaveAttribute('href', '/register/player')
     expect(screen.getByRole('button', { name: /entrar a jugar/i })).toBeEnabled()
   })
 
-  it('muestra alertas por kicked session y error oauth desde search params', () => {
+  it('avisa de una sesión desplazada sin reflejar errores arbitrarios de la URL', () => {
     setupSearchParams({ kicked: 'true', error: 'GoogleFalló' })
     renderPage()
 
     expect(screen.getByText(/tu sesión anterior ha expirado/i)).toBeInTheDocument()
-    expect(screen.getByText(/error de autenticación con google: googlefalló/i)).toBeInTheDocument()
+    expect(screen.queryByText(/googlefalló/i)).not.toBeInTheDocument()
   })
 
   it('valida teléfono inválido localmente y sanea caracteres no numéricos', async () => {
@@ -244,64 +216,5 @@ describe('PlayerLoginPage', () => {
       expect(screen.getByText(/teléfono bloqueado temporalmente/i)).toBeInTheDocument()
     })
     expect(screen.getByText(/otp falló/i)).toBeInTheDocument()
-  })
-
-  it('muestra botón de huella cuando hay passkey disponible', async () => {
-    mockGetPasskeyLoginOptions.mockResolvedValue({ available: true })
-    renderPage()
-
-    await fillPhoneAndBlur('3001234567')
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /entrar con huella/i })).toBeInTheDocument()
-    })
-  })
-
-  it('muestra error cuando no hay opciones de passkey disponibles al intentar login biométrico', async () => {
-    mockGetPasskeyLoginOptions
-      .mockResolvedValueOnce({ available: true })
-      .mockResolvedValueOnce({ available: false })
-
-    renderPage()
-    await fillPhoneAndBlur('3001234567')
-
-    fireEvent.click(await screen.findByRole('button', { name: /entrar con huella/i }))
-
-    await waitFor(() => {
-      expect(screen.getByText(/no hay huella registrada para este dispositivo/i)).toBeInTheDocument()
-    })
-  })
-
-  it('muestra error si el usuario cancela o falla startAuthentication', async () => {
-    mockGetPasskeyLoginOptions
-      .mockResolvedValueOnce({ available: true })
-      .mockResolvedValueOnce({ available: true, options: { challenge: 'abc' } as never })
-    mockStartAuthentication.mockRejectedValueOnce(new Error('cancelled'))
-
-    renderPage()
-    await fillPhoneAndBlur('3001234567')
-
-    fireEvent.click(await screen.findByRole('button', { name: /entrar con huella/i }))
-
-    await waitFor(() => {
-      expect(screen.getByText(/verificación biométrica cancelada o fallida/i)).toBeInTheDocument()
-    })
-  })
-
-  it('hace bypass y navega al inicio cuando la passkey verifica correctamente', async () => {
-    mockGetPasskeyLoginOptions
-      .mockResolvedValueOnce({ available: true })
-      .mockResolvedValueOnce({ available: true, options: { challenge: 'abc' } as never })
-    mockVerifyPasskeyLogin.mockResolvedValueOnce({ ok: true } as never)
-
-    renderPage()
-    await fillPhoneAndBlur('3001234567')
-
-    fireEvent.click(await screen.findByRole('button', { name: /entrar con huella/i }))
-
-    await waitFor(() => {
-      expect(mockSetAuthBypass).toHaveBeenCalledTimes(1)
-      expect(push).toHaveBeenCalledWith('/')
-    })
   })
 })

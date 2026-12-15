@@ -1,6 +1,6 @@
 "use client"
 
-import { formatCurrency } from '@/utils/format'
+import { formatChips } from '@/utils/format'
 import { evaluateHand } from '@/utils/handEvaluation'
 
 export interface ShowdownPlayer {
@@ -156,11 +156,11 @@ export function ShowdownCinematic({ players, pot, piquePot, dealerId, onDismiss,
               const label = potIndex === 0 ? (results.kind === 'pique' ? 'Pozo pique' : 'Pozo principal') : `Pozo secundario ${potIndex}`
               return (
               <section key={potIndex} className="border-t border-border-brass pt-3">
-                <h3 className="flex flex-wrap justify-between gap-x-3 text-lg font-bold"><span>{label}</span><span className="font-mono tabular-nums">{formatCurrency(awards[0].potAmount)}</span></h3>
+                <h3 className="flex flex-wrap justify-between gap-x-3 text-lg font-bold"><span>{label}</span><span className="font-mono tabular-nums">{formatChips(awards[0].potAmount)} fichas</span></h3>
                 {awards.map((award, winnerIndex) => (
                   <p key={`${award.winnerId}-${winnerIndex}`} className="flex flex-wrap justify-between gap-x-3 text-text-body-warm">
                     <span className="break-all">{players.find(player => player.id === award.winnerId)?.nickname ?? award.winnerId}</span>
-                    <span className="font-mono tabular-nums">{formatCurrency(award.payout)}</span>
+                    <span className="font-mono tabular-nums">{formatChips(award.payout)} fichas</span>
                   </p>
                 ))}
               </section>
@@ -172,8 +172,8 @@ export function ShowdownCinematic({ players, pot, piquePot, dealerId, onDismiss,
 
       <footer className="flex shrink-0 flex-wrap items-center justify-center gap-x-6 gap-y-2 border-t border-border-brass bg-surface-wood px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm">
-          <p>Pozo <strong className="ml-1 font-mono text-base tabular-nums">{formatCurrency(pot)}</strong></p>
-          {piquePot > 0 && <p>Pique <strong className="ml-1 font-mono text-base tabular-nums">{formatCurrency(piquePot)}</strong></p>}
+          <p>Pozo <strong className="ml-1 font-mono text-base tabular-nums">{formatChips(pot)} fichas</strong></p>
+          {piquePot > 0 && <p>Pique <strong className="ml-1 font-mono text-base tabular-nums">{formatChips(piquePot)} fichas</strong></p>}
         </div>
         {onDismiss && <button type="button" onClick={onDismiss} className="min-h-12 rounded-lg bg-primary px-8 font-bold text-text-on-primary hover:bg-primary-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-light">Cerrar</button>}
       </footer>

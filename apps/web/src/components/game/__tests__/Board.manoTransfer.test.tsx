@@ -25,10 +25,6 @@ jest.mock('@/hooks/useCardPreloader', () => ({ useCardPreloader: () => {} }));
 jest.mock('@/utils/handEvaluation', () => ({
   evaluateHand: () => ({ type: 'NINGUNA', points: 30 }),
 }));
-jest.mock('@/utils/format', () => ({
-  formatCurrency: (v: number) => `$${v}`,
-}));
-
 // ── Helpers ──────────────────────────────────────────────────────────
 
 function createMockRoom(overrides: Record<string, any> = {}) {

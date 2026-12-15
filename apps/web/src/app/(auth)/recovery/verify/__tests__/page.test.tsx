@@ -39,8 +39,8 @@ describe('RecoveryVerifyPage', () => {
 
     expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 2 de 3')
     expect(screen.getByRole('heading', { name: 'Confirma tu identidad', level: 1 })).toBeInTheDocument()
-    expect(screen.getByText('3009991122')).toBeInTheDocument()
-    expect(container.querySelector('input[name="phone"]')).toHaveValue('3009991122')
+    expect(screen.queryByText('3009991122')).not.toBeInTheDocument()
+    expect(container.querySelector('input[name="phone"]')).toBeNull()
     expect(container.querySelector('input[name="flow"]')).toHaveValue('recovery')
     expect(screen.getByRole('button', { name: /confirmar código/i })).toBeEnabled()
   })

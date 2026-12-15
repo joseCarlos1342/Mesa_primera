@@ -3,7 +3,7 @@
 import { PlayerBadge } from '@/components/game/PlayerBadge';
 import { Card } from '@/components/game/Card';
 import { TablePots, TableSurface } from '@/components/game/TableSurface';
-import { formatCurrency } from '@/utils/format';
+import { formatChips } from '@/utils/format';
 import { parseCard } from '@/types/replay';
 import type { ReplayFrame, ReplayPlayerFrame } from '@/types/replay';
 import type { ReactNode } from 'react';
@@ -106,7 +106,7 @@ function PlayerSeat({
         data-testid={`replay-player-${player.id}-chips`}
         className="sr-only"
       >
-        {formatCurrency(player.chips)}
+        {formatChips(player.chips)}
       </span>
       <div
         data-testid={`replay-player-${player.id}-cards`}
@@ -134,7 +134,7 @@ function PlayerSeat({
           data-testid={`replay-player-${player.id}-bet`}
           className="mt-1 max-w-full break-all rounded-full border border-[#8b6b2e] bg-[#160b08]/95 px-1 py-0.5 text-center font-mono text-[11px] font-bold leading-none text-[#4ade80] shadow-[0_6px_12px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,170,105,0.28)] md:text-xs [@media(max-height:400px)]:mt-0"
         >
-          {formatCurrency(player.roundBet)}
+          {formatChips(player.roundBet)}
         </div>
       )}
     </div>
@@ -182,7 +182,7 @@ export function ReplayBoard({ frame, cardFallbackByPlayerId, cardFallbackByUserI
       {/* Fase actual, con el mismo display de nogal y latón que los pozos. */}
       <div data-testid="replay-table-header" className={`${fullscreenHeaderControls ? 'sticky top-0 bg-[#120806]' : 'relative'} z-30 flex flex-wrap items-start justify-between gap-1 px-1 pt-1 [@media(max-height:400px)]:pt-0`}>
         <div data-testid="replay-pot-main" className="shrink-0 min-w-0 rounded-lg border border-[#8b6b2e] bg-[#160b08] px-1 text-center text-xs text-[#fdf0a6]">
-          <div>Apuesta Principal</div><div className="font-mono break-all text-[#4ade80] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:whitespace-nowrap">{formatCurrency(frame.pot)}</div>
+          <div>Apuesta Principal</div><div className="font-mono break-all text-[#4ade80] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:whitespace-nowrap">{formatChips(frame.pot)}</div>
         </div>
         <div className="flex min-w-0 max-w-full items-center justify-center gap-1">
         <span
@@ -194,7 +194,7 @@ export function ReplayBoard({ frame, cardFallbackByPlayerId, cardFallbackByUserI
         {fullscreenHeaderControls}
         </div>
         <div data-testid="replay-pot-pique" className={`shrink-0 min-w-0 rounded-lg border border-[#8b6b2e] bg-[#160b08] px-1 text-center text-xs text-[#fdf0a6] ${frame.piquePot > 0 ? 'opacity-100' : 'opacity-55'}`}>
-          <div>Apuesta Pique</div><div className="font-mono break-all text-[#4ade80] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:whitespace-nowrap">{formatCurrency(frame.piquePot)}</div>
+          <div>Apuesta Pique</div><div className="font-mono break-all text-[#4ade80] [@media(orientation:landscape)_and_(max-height:400px)_and_(min-width:560px)]:whitespace-nowrap">{formatChips(frame.piquePot)}</div>
         </div>
       </div>
 

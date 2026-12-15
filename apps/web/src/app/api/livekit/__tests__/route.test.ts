@@ -59,17 +59,39 @@ describe('POST /api/livekit', () => {
     })
     process.env = {
       ...originalEnv,
+      MESA_BETA_TARGET: 'beta1-demo',
+      MESA_BETA_LIVEKIT_URL: 'wss://voice.example.test',
       LIVEKIT_API_KEY: 'api-key',
       LIVEKIT_API_SECRET: 'api-secret',
       LIVEKIT_URL: 'wss://voice.example.test',
       REDIS_URL: 'redis://voice.example.test',
       GAME_SERVER_URL: 'https://game.example.test',
+      MESA_BETA_GAME_ORIGIN: 'https://game.example.test',
       INTERNAL_API_SECRET: 'internal-secret',
     }
   })
 
   afterAll(() => {
     process.env = originalEnv
+  })
+
+  it.each(['', 'wss://otra.example.test'])('sin el destino verificado no emite tokens ni contacta al motor %#', async expected => {
+    process.env.MESA_BETA_LIVEKIT_URL = expected
+    const response = await POST(new Request('https://mesa.test/api/livekit', {
+      method: 'POST', body: JSON.stringify({ room: 'mesa-1' }),
+    }) as Parameters<typeof POST>[0])
+    expect(response.status).toBe(503)
+    expect(AccessToken).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('bloquea el envío del secreto interno si el motor cambió', async () => {
+    process.env.GAME_SERVER_URL = 'https://otra.example.test'
+    const response = await POST(new Request('https://mesa.test/api/livekit', {
+      method: 'POST', body: JSON.stringify({ room: 'mesa-1' }),
+    }) as Parameters<typeof POST>[0])
+    expect(response.status).toBe(503)
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('retorna token y url derivando identidad desde la sesión autenticada', async () => {
@@ -138,6 +160,7 @@ describe('POST /api/livekit', () => {
     expect(AccessToken).not.toHaveBeenCalled()
     expect(mockRedisGet).not.toHaveBeenCalled()
     expect(mockFetch).toHaveBeenCalledWith('https://game.example.test/api/internal/livekit/authorize', expect.objectContaining({
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         'x-internal-secret': 'internal-secret',
@@ -283,7 +306,8 @@ describe('POST /api/livekit', () => {
 
     expect(response.status).toBe(500)
     expect(body).toEqual({ error: 'Failed to generate token' })
-    expect(consoleSpy).toHaveBeenCalledWith('Error generating LiveKit token:', expect.any(Error))
+    expect(consoleSpy).toHaveBeenCalledWith('Error generating LiveKit token:', 'Error')
+    expect(JSON.stringify(consoleSpy.mock.calls)).not.toContain('private signing failure')
     consoleSpy.mockRestore()
   })
 })

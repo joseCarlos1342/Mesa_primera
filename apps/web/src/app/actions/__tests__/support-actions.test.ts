@@ -13,7 +13,14 @@ import {
   type SupportTicketStatus,
 } from '../support'
 import { createClient } from '@/utils/supabase/server'
+import { checkDistributedRateLimit } from '@/utils/redis'
+import { reportLimit } from '@/lib/beta-report'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
+
+jest.mock('@/utils/redis', () => ({
+  getClientIp: jest.fn().mockResolvedValue('192.0.2.5'),
+  checkDistributedRateLimit: jest.fn().mockResolvedValue({ success: true }),
+}))
 
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }))
 jest.mock('@/utils/supabase/env', () => ({
@@ -57,6 +64,102 @@ function queuedSupabase(options: {
 describe('support actions', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    ;(checkDistributedRateLimit as jest.Mock).mockResolvedValue({ success: true })
+  })
+
+  const writes = [
+    { name: 'ticket', actor: 9, ip: 60, seconds: 600, send: () => createSupportTicket(ticketId, 'Hola') },
+    { name: 'issue', actor: 9, ip: 60, seconds: 600, send: () => createSupportIssue({ category: 'beta_bug', message: 'Sin mesas' }) },
+    { name: 'message', actor: 30, ip: 180, seconds: 60, send: () => appendSupportMessage(ticketId, 'Respuesta') },
+    { name: 'close', actor: 30, ip: 180, seconds: 60, send: () => closeSupportTicket(ticketId) },
+    { name: 'attachment', actor: 10, ip: 60, seconds: 600, send: () => {
+      const form = new FormData()
+      form.set('file', new File(['image'], 'proof.png', { type: 'image/png' }))
+      return uploadSupportAttachment(ticketId, form)
+    } },
+  ]
+
+  it.each(writes)('frena $name por usuario o IP antes de escribir en la base o en Storage', async request => {
+    const storage = { from: jest.fn() }
+    const supabase = queuedSupabase({ storage })
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    const limit = checkDistributedRateLimit as jest.Mock
+    for (const denied of ['user', 'ip']) {
+      limit.mockImplementation(async (key: string) => ({ success: !key.includes(':' + denied + ':') }))
+      const result = await request.send()
+      expect(result.error).toContain(request.seconds === 600 ? '10 minutos' : 'un minuto')
+      if (request.name === 'issue') expect(result.error).toBe(reportLimit)
+    }
+    const prefix = 'beta1:support:' + request.name
+    expect(limit).toHaveBeenCalledWith(prefix + ':user:' + user.id, request.actor, request.seconds)
+    expect(limit).toHaveBeenCalledWith(prefix + ':ip:192.0.2.5', request.ip, request.seconds)
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(storage.from).not.toHaveBeenCalled()
+  })
+
+  it.each(writes)('no degrada $name a una cuota por proceso si falla Redis', async request => {
+    const storage = { from: jest.fn() }
+    const supabase = queuedSupabase({ storage })
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    jest.mocked(checkDistributedRateLimit).mockRejectedValueOnce(new Error('Redis offline'))
+    await expect(request.send()).resolves.toEqual({ error: 'No pudimos comprobar el límite de soporte. Inténtalo más tarde.' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(storage.from).not.toHaveBeenCalled()
+  })
+
+  it('no cuenta una sesión no confirmada ni un reporte inválido', async () => {
+    const supabase = queuedSupabase()
+    supabase.auth.getUser.mockResolvedValueOnce({ data: { user }, error: { message: 'expired' } })
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    await expect(createSupportTicket(ticketId, 'Hola')).resolves.toEqual({ error: 'No autenticado' })
+    await expect(createSupportIssue({ category: 'beta_bug', message: 'x'.repeat(2001) })).resolves.toHaveProperty('error')
+    expect(checkDistributedRateLimit).not.toHaveBeenCalled()
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('permite recuperar el recibo del mismo ticket tras perder la respuesta incluso después del tercer intento', async () => {
+    const first = '60000000-0000-4000-8000-000000000003'
+    const second = '60000000-0000-4000-8000-000000000004'
+    const accepted = (id: string) => ({ data: { success: true, ticket_id: id, message_id: user.id } })
+    const rpc = jest.fn()
+      .mockResolvedValueOnce(accepted(first))
+      .mockResolvedValueOnce(accepted(second))
+      .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
+      .mockResolvedValueOnce(accepted(ticketId))
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
+    let attempts = 0
+    const limit = checkDistributedRateLimit as jest.Mock
+    limit.mockImplementation(async (key: string, max: number) => ({ success: !key.includes(':user:') || ++attempts <= max }))
+    await expect(createSupportTicket(first, 'Uno')).resolves.toHaveProperty('data')
+    await expect(createSupportTicket(second, 'Dos')).resolves.toHaveProperty('data')
+    await expect(createSupportTicket(ticketId, ' Hola ')).resolves.toHaveProperty('error')
+    await expect(createSupportTicket(ticketId, ' Hola ')).resolves.toEqual({ data: { ticket_id: ticketId, message_id: user.id } })
+    expect(attempts).toBe(4)
+    expect(rpc.mock.calls[2]).toEqual(rpc.mock.calls[3])
+    expect(rpc).toHaveBeenLastCalledWith('create_support_ticket', { p_ticket_id: ticketId, p_message: 'Hola' })
+  })
+
+  it('traduce la cuota SQL y conserva la limpieza segura del adjunto rechazado', async () => {
+    const rpc = jest.fn(async (name: string) => name === 'is_admin'
+      ? { data: false, error: null } : { data: null, error: { code: 'P0429', message: 'beta_limit' } })
+    const upload = jest.fn().mockResolvedValue({ error: null })
+    const remove = jest.fn().mockResolvedValue({ error: null })
+    ;(createServiceClient as jest.Mock).mockReturnValue({
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }),
+      storage: { from: () => ({ remove }) },
+    })
+    const ticket = { id: ticketId, status: 'pending', user_id: user.id }
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc,
+      storage: { from: () => ({ upload }) },
+      tables: { support_tickets: [{ select: () => ({ eq: () => ({ single: async () => ({ data: ticket }) }) }) }] },
+    }))
+    await expect(createSupportTicket(ticketId, 'Necesito ayuda')).resolves.toEqual({ error: expect.stringContaining('10 minutos') })
+    await expect(createSupportIssue({ category: 'other', message: 'Consulta de prueba' })).resolves.toEqual({ error: expect.stringContaining('10 minutos') })
+    await expect(appendSupportMessage(ticketId, 'Otro mensaje')).resolves.toEqual({ error: expect.stringContaining('un minuto') })
+    const form = new FormData()
+    form.set('file', new File(['image'], 'proof.png', { type: 'image/png' }))
+    await expect(uploadSupportAttachment(ticketId, form)).resolves.toEqual({ error: expect.stringContaining('10 minutos') })
+    expect(remove).toHaveBeenCalledWith([upload.mock.calls[0][0]])
   })
 
   it('rechaza crear tickets sin usuario autenticado', async () => {
@@ -132,42 +235,17 @@ describe('support actions', () => {
       ticketId: '123e4567-e89b-12d3-a456-426614174000',
       deltaCents: 500000,
       reason: 'Depósito confirmado no acreditado',
-    })).resolves.toEqual({ error: 'Se requiere autenticación multifactor' })
-    expect(rpc).toHaveBeenCalledWith('is_admin')
-    expect(rpc).toHaveBeenCalledTimes(1)
+    })).resolves.toEqual({ error: expect.stringContaining('Beta 1') })
+    expect(rpc).not.toHaveBeenCalled()
   })
 
-  it('crea un único ajuste financiero ligado al ticket', async () => {
-    const rpc = jest.fn()
-      .mockResolvedValueOnce({ data: true, error: null })
-      .mockResolvedValueOnce({ data: { success: true, ledger_id: 'ledger-adjustment-1', balance_after: 500000 }, error: null })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
-
+  it('impide el ajuste administrativo de un ticket sin consultar al jugador', async () => {
     await expect(resolveSupportIssueAdjustment({
       ticketId: '123e4567-e89b-12d3-a456-426614174000',
       deltaCents: 500000,
       reason: 'Depósito confirmado no acreditado',
-    })).resolves.toEqual({ data: { ledger_id: 'ledger-adjustment-1', balance_after: 500000 } })
-
-    expect(rpc).toHaveBeenNthCalledWith(2, 'resolve_support_issue_adjustment', {
-      p_ticket_id: '123e4567-e89b-12d3-a456-426614174000',
-      p_delta_cents: 500000,
-      p_reason: 'Depósito confirmado no acreditado',
-    })
-  })
-
-  it('rechaza un ajuste financiero cuando el caller no es admin', async () => {
-    const rpc = jest.fn().mockResolvedValue({ data: false, error: null })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
-
-    await expect(resolveSupportIssueAdjustment({
-      ticketId: '123e4567-e89b-12d3-a456-426614174000',
-      deltaCents: 500000,
-      reason: 'Depósito confirmado no acreditado',
-    })).resolves.toEqual({ error: 'Acceso denegado' })
-
-    expect(rpc).toHaveBeenCalledWith('is_admin')
-    expect(rpc).toHaveBeenCalledTimes(1)
+    })).resolves.toEqual({ error: expect.stringContaining('Beta 1') })
+    expect(createClient).not.toHaveBeenCalled()
   })
 
   it('rechaza crear tickets con mensajes demasiado largos', async () => {
@@ -467,6 +545,22 @@ describe('support actions', () => {
     expect(select).toHaveBeenCalledWith('*, user:profiles(username, full_name, avatar_url)')
     expect(order).toHaveBeenCalledWith('updated_at', { ascending: false })
     expect(eq).toHaveBeenCalledWith('status', 'pending')
+  })
+
+  it('lista tickets admin por identificador del aviso', async () => {
+    const tickets = [{ id: ticketId, status: 'pending', user: { username: 'rivera' } }]
+    const eq = jest.fn().mockResolvedValue({ data: tickets, error: null })
+    const order = jest.fn().mockReturnValue({ eq })
+    const select = jest.fn().mockReturnValue({ order })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
+      tables: { support_tickets: [{ select }] },
+      rpc: jest.fn().mockResolvedValue({ data: true, error: null }),
+    }))
+
+    await expect(listAllTickets(undefined, ticketId)).resolves.toEqual({ data: tickets })
+    expect(select).toHaveBeenCalledWith('*, user:profiles(username, full_name, avatar_url)')
+    expect(order).toHaveBeenCalledWith('updated_at', { ascending: false })
+    expect(eq).toHaveBeenCalledWith('id', ticketId)
   })
 
   it('lista todos los tickets admin sin filtro de estado', async () => {

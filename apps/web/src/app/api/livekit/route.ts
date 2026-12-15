@@ -1,6 +1,7 @@
 import { AccessToken } from 'livekit-server-sdk';
 import { NextRequest, NextResponse } from 'next/server';
 
+import { betaVoiceOrigin } from '@/lib/security/csp';
 import { createClient } from '@/utils/supabase/server';
 import { checkDistributedRateLimit, getClientIp, redis } from '@/utils/redis';
 
@@ -61,6 +62,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!betaVoiceOrigin()) {
+      return NextResponse.json({ error: 'El servicio de voz no está disponible.' }, { status: 503 });
+    }
+
     if (!process.env.REDIS_URL?.trim()) {
       return NextResponse.json({ error: 'No se pudo verificar el estado de moderación.' }, { status: 503 });
     }
@@ -69,6 +74,10 @@ export async function POST(request: NextRequest) {
     const internalSecret = process.env.INTERNAL_API_SECRET?.trim();
     if (!gameServerUrl || !internalSecret) {
       return NextResponse.json({ error: 'Server misconfigured. Internal authorization is required.' }, { status: 500 });
+    }
+
+    if (gameServerUrl !== process.env.MESA_BETA_GAME_ORIGIN) {
+      return NextResponse.json({ error: 'No se pudo verificar el destino del motor.' }, { status: 503 });
     }
 
     let ip: string;
@@ -99,6 +108,7 @@ export async function POST(request: NextRequest) {
         `${gameServerUrl.replace(/\/$/, '')}/api/internal/livekit/authorize`,
         {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             'x-internal-secret': internalSecret,
@@ -151,7 +161,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ token, url: wsUrl }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e: unknown) {
-    console.error('Error generating LiveKit token:', e);
+    console.error('Error generating LiveKit token:', e instanceof Error ? e.name : 'unknown');
     return NextResponse.json({ error: 'Failed to generate token' }, { status: 500 });
   }
 }

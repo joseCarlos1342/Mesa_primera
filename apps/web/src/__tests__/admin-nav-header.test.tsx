@@ -15,7 +15,7 @@ jest.mock('@/utils/supabase/client', () => ({ createClient: jest.fn() }))
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn().mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } }),
 }))
-jest.mock('@/app/actions/admin-nav', () => ({ getAdminNavCounts: jest.fn().mockResolvedValue({ deposits: 2 }) }))
+jest.mock('@/app/actions/admin-nav', () => ({ getAdminNavCounts: jest.fn().mockResolvedValue({ support: 2 }) }))
 jest.mock('@/components/OneSignalPushOptIn', () => ({ OneSignalPushOptIn: () => null, logoutOneSignalUser: jest.fn() }))
 jest.mock('@/app/(auth)/auth-actions', () => ({ signOut: jest.fn() }))
 
@@ -53,7 +53,7 @@ describe('Admin layout', () => {
   })
 })
 
-const FIRST_LEVEL_PAGES = ['broadcast', 'alerts', 'audit', 'deposits', 'withdrawals', 'ganancias']
+const FIRST_LEVEL_PAGES = ['broadcast', 'alerts', 'audit', 'ledger', 'ganancias']
 
 describe('Avisos personales del administrador', () => {
   const deposit = {
@@ -87,7 +87,7 @@ describe('Avisos personales del administrador', () => {
     expect(db.channel).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('Recibo ajeno')).toBeNull()
     const panel = within(screen.getByRole('dialog', { name: 'Avisos personales' }))
-    expect(panel.getByRole('link')).toHaveAttribute('href', '/admin/deposits')
+    expect(panel.queryByRole('link')).not.toBeInTheDocument()
     function emit(event: string, row: typeof deposit | typeof read) {
       const listener = db.on.mock.calls.find(([, opts]) => opts.event === event)!
       expect(listener[1]).toMatchObject({ table: 'notifications', filter: 'user_id=eq.admin' })
@@ -103,8 +103,8 @@ describe('Avisos personales del administrador', () => {
     emit('INSERT', { ...deposit, id: 'w', type: 'withdrawal_request', title: 'Retiro' })
     emit('INSERT', { ...deposit, id: 'b', type: 'broadcast', title: 'Mensaje' })
     expect(panel.getByText('Mensaje')).toBeInTheDocument()
-    expect(panel.getAllByRole('link')).toHaveLength(2)
-    expect(panel.getByText('Ver retiros')).toHaveAttribute('href', '/admin/withdrawals')
+    expect(panel.queryAllByRole('link')).toHaveLength(0)
+    expect(panel.queryByText('Ver retiros')).not.toBeInTheDocument()
     emit('INSERT', { ...deposit, id: 's', type: 'server_alert', title: 'Alerta crítica' })
     expect(panel.getByText('Ver registro del servidor')).toHaveAttribute('href', '/admin/server-log')
     unmount()

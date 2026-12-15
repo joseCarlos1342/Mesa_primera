@@ -1,3 +1,4 @@
+import { formatAdminChips } from '@/lib/admin-format'
 import { getDispute } from '@/app/actions/admin-disputes'
 import { notFound } from 'next/navigation'
 import { DisputeActions } from './dispute-actions'
@@ -20,9 +21,9 @@ function PriorityBadge({ priority }: { priority: string }) {
 function entityLink(entity: string, id: string, targetId?: string): string {
   const query = encodeURIComponent(id)
   switch (entity) {
+    case 'deposit':
+    case 'withdrawal':
     case 'ledger': return `/admin/ledger?q=${query}`
-    case 'deposit': return `/admin/deposits?q=${query}`
-    case 'withdrawal': return `/admin/withdrawals?q=${query}`
     case 'replay': return `/admin/replays/${encodeURIComponent(targetId || id)}`
     case 'user': return `/admin/users?q=${query}`
     case 'ticket': return `/admin/support?ticket=${query}`
@@ -122,7 +123,7 @@ export default async function DisputeDetailPage({
               <CardBody className="space-y-2 text-[13px]">
                 <dl className="space-y-1.5">
                   <div className="flex justify-between gap-3"><dt className="text-adm-fg-muted">Beneficiario</dt><dd className="truncate font-mono text-adm-fg">{dispute.compensation_user_id}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-adm-fg-muted">Monto</dt><dd className="font-mono text-adm-fg">{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format((dispute.compensation_amount_cents ?? 0) / 100)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-adm-fg-muted">Monto</dt><dd className="font-mono text-adm-fg">{formatAdminChips(dispute.compensation_amount_cents)}</dd></div>
                 </dl>
                 {dispute.compensation_reason && <p className="text-adm-fg-muted">{dispute.compensation_reason}</p>}
                 {dispute.compensation_ledger_id && <Link href={`/admin/ledger?q=${encodeURIComponent(dispute.compensation_ledger_id)}`} className="inline-block font-medium text-adm-accent hover:underline">Ver movimiento en ledger</Link>}
@@ -137,10 +138,6 @@ export default async function DisputeDetailPage({
         disputeId={dispute.id}
         status={dispute.status}
         compensationStatus={dispute.compensation_status}
-        subjectUserIds={dispute.subject_user_ids}
-        compensationUserId={dispute.compensation_user_id}
-        compensationAmountCents={dispute.compensation_amount_cents}
-        compensationReason={dispute.compensation_reason}
       />}
     </div>
   )

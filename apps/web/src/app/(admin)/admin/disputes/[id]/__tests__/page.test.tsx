@@ -2,11 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import DisputeDetailPage from '../page'
 import { DisputeActions } from '../dispute-actions'
 import {
-  approveDisputeCompensation,
-  cancelDisputeCompensation,
   dismissDispute,
   getDispute,
-  proposeDisputeCompensation,
   resolveDispute,
   startDispute,
 } from '@/app/actions/admin-disputes'
@@ -27,18 +24,12 @@ jest.mock('@/app/actions/admin-disputes', () => ({
   startDispute: jest.fn(),
   resolveDispute: jest.fn(),
   dismissDispute: jest.fn(),
-  proposeDisputeCompensation: jest.fn(),
-  approveDisputeCompensation: jest.fn(),
-  cancelDisputeCompensation: jest.fn(),
 }))
 
 const mockGetDispute = getDispute as jest.MockedFunction<typeof getDispute>
 const mockStartDispute = startDispute as jest.MockedFunction<typeof startDispute>
 const mockResolveDispute = resolveDispute as jest.MockedFunction<typeof resolveDispute>
 const mockDismissDispute = dismissDispute as jest.MockedFunction<typeof dismissDispute>
-const mockProposeCompensation = proposeDisputeCompensation as jest.MockedFunction<typeof proposeDisputeCompensation>
-const mockApproveCompensation = approveDisputeCompensation as jest.MockedFunction<typeof approveDisputeCompensation>
-const mockCancelCompensation = cancelDisputeCompensation as jest.MockedFunction<typeof cancelDisputeCompensation>
 
 function makeDispute(overrides: Partial<AdminDisputeCase> = {}): AdminDisputeCase {
   return {
@@ -140,8 +131,8 @@ describe('DisputeDetailPage', () => {
 
     render(await DisputeDetailPage({ params: Promise.resolve({ id: 'dispute-1' }) }))
 
-    expect(screen.getByRole('link', { name: /deposit deposito sospechoso dep-1/i })).toHaveAttribute('href', '/admin/deposits?q=dep-1')
-    expect(screen.getByRole('link', { name: /withdrawal retiro investigado wd-1/i })).toHaveAttribute('href', '/admin/withdrawals?q=wd-1')
+    expect(screen.getByRole('link', { name: /deposit deposito sospechoso dep-1/i })).toHaveAttribute('href', '/admin/ledger?q=dep-1')
+    expect(screen.getByRole('link', { name: /withdrawal retiro investigado wd-1/i })).toHaveAttribute('href', '/admin/ledger?q=wd-1')
     expect(screen.getByRole('link', { name: /user perfil del jugador user-1/i })).toHaveAttribute('href', '/admin/users?q=user-1')
     expect(screen.getByRole('link', { name: /ticket ticket relacionado ticket-2/i })).toHaveAttribute('href', '/admin/support?ticket=ticket-2')
     expect(screen.getByRole('link', { name: /unknown_entity entidad desconocida x-1/i })).toHaveAttribute('href', '#')
@@ -211,7 +202,7 @@ describe('DisputeActions', () => {
   it('muestra error al resolver y permite cancelar el formulario', async () => {
     mockResolveDispute.mockResolvedValue({ error: 'Resolucion rechazada' })
 
-    render(<DisputeActions disputeId="dispute-1" status="investigating" subjectUserIds={['11111111-1111-4111-8111-111111111111']} />)
+    render(<DisputeActions disputeId="dispute-1" status="investigating" />)
     fireEvent.click(screen.getByRole('button', { name: 'Resolver' }))
     expect(screen.getByRole('button', { name: 'Confirmar resolución' })).toBeDisabled()
 
@@ -231,7 +222,7 @@ describe('DisputeActions', () => {
   it('descarta disputa con notas y refresca la pagina', async () => {
     mockDismissDispute.mockResolvedValue({ data: { id: 'dispute-1', status: 'dismissed' } })
 
-    render(<DisputeActions disputeId="dispute-1" status="investigating" subjectUserIds={['11111111-1111-4111-8111-111111111111']} />)
+    render(<DisputeActions disputeId="dispute-1" status="investigating" />)
     fireEvent.click(screen.getByRole('button', { name: 'Descartar' }))
     fireEvent.change(screen.getByPlaceholderText('Razón del descarte…'), { target: { value: 'Sin impacto confirmado.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar descarte' }))
@@ -252,102 +243,9 @@ describe('DisputeActions', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 
-  it('propone una compensación estructurada desde una investigación activa', async () => {
-    mockProposeCompensation.mockResolvedValue({ data: { id: 'dispute-1', compensation_status: 'proposed' } })
-    render(<DisputeActions disputeId="dispute-1" status="investigating" subjectUserIds={['11111111-1111-4111-8111-111111111111']} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Proponer compensación' }))
-    fireEvent.change(screen.getByLabelText('Jugador beneficiario'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
-    fireEvent.change(screen.getByLabelText('Monto en COP'), { target: { value: '1000' } })
-    fireEvent.change(screen.getByLabelText('Motivo de compensación'), { target: { value: 'Compensación por una mano anulada tras confirmar colusión.' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar propuesta' }))
-
-    await waitFor(() => expect(mockProposeCompensation).toHaveBeenCalledWith('dispute-1', {
-      userId: '11111111-1111-4111-8111-111111111111',
-      amountCents: 100000,
-      reason: 'Compensación por una mano anulada tras confirmar colusión.',
-    }))
-  })
-
-  it('bloquea una propuesta de compensación con monto o motivo inválidos', () => {
-    render(<DisputeActions disputeId="dispute-1" status="investigating" subjectUserIds={['user-1']} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Proponer compensación' }))
-    fireEvent.change(screen.getByLabelText('Jugador beneficiario'), { target: { value: 'user-1' } })
-    fireEvent.change(screen.getByLabelText('Monto en COP'), { target: { value: '999' } })
-    fireEvent.change(screen.getByLabelText('Motivo de compensación'), { target: { value: 'Motivo operativo válido.' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar propuesta' }))
-
-    expect(mockProposeCompensation).not.toHaveBeenCalled()
-
-    fireEvent.change(screen.getByLabelText('Monto en COP'), { target: { value: '1000' } })
-    fireEvent.change(screen.getByLabelText('Motivo de compensación'), { target: { value: 'Motivo' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar propuesta' }))
-    expect(mockProposeCompensation).not.toHaveBeenCalled()
-  })
-
-  it('muestra error si la propuesta de compensación es rechazada', async () => {
-    mockProposeCompensation.mockResolvedValue({ error: 'La compensación no es válida' })
-    render(<DisputeActions disputeId="dispute-1" status="investigating" subjectUserIds={['user-1']} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Proponer compensación' }))
-    fireEvent.change(screen.getByLabelText('Jugador beneficiario'), { target: { value: 'user-1' } })
-    fireEvent.change(screen.getByLabelText('Monto en COP'), { target: { value: '1000' } })
-    fireEvent.change(screen.getByLabelText('Motivo de compensación'), { target: { value: 'Motivo operativo válido para la compensación.' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar propuesta' }))
-
-    expect(await screen.findByText('La compensación no es válida')).toBeInTheDocument()
-    expect(refresh).not.toHaveBeenCalled()
-  })
-
-  it('exige confirmación explícita antes de acreditar una compensación propuesta', async () => {
-    mockApproveCompensation.mockResolvedValue({ data: { id: 'dispute-1', status: 'resolved', ledger_id: 'ledger-1' } })
-    render(<DisputeActions disputeId="dispute-1" status="investigating" compensationStatus="proposed" compensationUserId="11111111-1111-4111-8111-111111111111" compensationAmountCents={100000} compensationReason="Compensación por colusión confirmada." />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Aprobar y acreditar' }))
-    expect(screen.getByText(/esta operación crea un movimiento inmutable/i)).toBeInTheDocument()
-    expect(screen.getByText('11111111-1111-4111-8111-111111111111')).toBeInTheDocument()
-    expect(screen.getByText(/1\.000/)).toBeInTheDocument()
-    expect(screen.getByText('Compensación por colusión confirmada.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar acreditación' }))
-
-    await waitFor(() => expect(mockApproveCompensation).toHaveBeenCalledWith('dispute-1'))
-    expect(refresh).toHaveBeenCalled()
-  })
-
-  it('muestra error si la acreditación de compensación es rechazada', async () => {
-    mockApproveCompensation.mockResolvedValue({ error: 'El ledger rechazó la acreditación' })
-    render(<DisputeActions disputeId="dispute-1" status="investigating" compensationStatus="proposed" />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Aprobar y acreditar' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar acreditación' }))
-
-    expect(await screen.findByText('El ledger rechazó la acreditación')).toBeInTheDocument()
-    expect(refresh).not.toHaveBeenCalled()
-  })
-
-  it('permite cancelar una propuesta equivocada', async () => {
-    mockCancelCompensation.mockResolvedValue({ data: { id: 'dispute-1', status: 'investigating' } })
-    render(<DisputeActions disputeId="dispute-1" status="investigating" compensationStatus="proposed" />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancelar propuesta' }))
-    fireEvent.change(screen.getByLabelText('Motivo de cancelación'), { target: { value: 'El beneficiario seleccionado era incorrecto.' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar cancelación' }))
-
-    await waitFor(() => expect(mockCancelCompensation).toHaveBeenCalledWith('dispute-1', 'El beneficiario seleccionado era incorrecto.'))
-  })
-
-  it('muestra error al cancelar una propuesta y bloquea razones demasiado cortas', async () => {
-    mockCancelCompensation.mockResolvedValue({ error: 'No se pudo cancelar la propuesta' })
-    render(<DisputeActions disputeId="dispute-1" status="investigating" compensationStatus="proposed" />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancelar propuesta' }))
-    const confirm = screen.getByRole('button', { name: 'Confirmar cancelación' })
-    expect(confirm).toBeDisabled()
-    fireEvent.change(screen.getByLabelText('Motivo de cancelación'), { target: { value: 'Motivo válido de cancelación.' } })
-    fireEvent.click(confirm)
-
-    expect(await screen.findByText('No se pudo cancelar la propuesta')).toBeInTheDocument()
-    expect(refresh).not.toHaveBeenCalled()
+  it.each([null, 'proposed'] as const)('oculta controles de compensación con estado %s', compensationStatus => {
+    render(<DisputeActions disputeId="dispute-1" status="investigating" compensationStatus={compensationStatus} />)
+    expect(screen.queryByRole('button', { name: /compensación|acreditar|propuesta/i })).not.toBeInTheDocument()
+    if (compensationStatus === 'proposed') expect(screen.getByText(/solo lectura/i)).toBeInTheDocument()
   })
 })

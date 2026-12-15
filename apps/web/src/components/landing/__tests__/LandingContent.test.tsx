@@ -263,7 +263,9 @@ describe('LandingContent', () => {
 
     expect(screen.getByRole('heading', { name: /en tres pasos, a la mesa/i, level: 2 })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /regístrate/i, level: 3 })).toBeInTheDocument()
-    expect(screen.getByText(/recarga vía nequi/i)).toBeInTheDocument()
+    expect(document.getElementById('empezar')).toHaveTextContent('16.000.000 fichas')
+    expect(document.getElementById('inicio')).toHaveTextContent(/beta 1 gratuita/i)
+    expect(screen.getByRole('link', { name: /ver límites de la beta/i })).toHaveAttribute('href', '#promo')
     expect(screen.getByRole('link', { name: /reglas oficiales/i })).toHaveAttribute('href', '/rules')
     expect(screen.getByRole('link', { name: /política de divulgación responsable/i })).toHaveAttribute('href', '/security-policy')
   })
@@ -291,35 +293,21 @@ describe('LandingContent', () => {
     expect(screen.getByAltText('Mesa de Primera del club')).toHaveAttribute('src', '/club/mesa.jpg')
   })
 
-  it('monta la promo entre el club y los tutoriales con subtítulos en español', () => {
+  it('explica el cupo de la mano, las operaciones únicas y el cierre antes de jugar', () => {
     render(<LandingContent />)
-
-    const section = screen.getByRole('heading', { name: /así se juega en/i, level: 2 }).closest('section') as HTMLElement
-    const club = screen.getByRole('heading', { name: /el club en neiva/i, level: 2 }).closest('section') as HTMLElement
-    const tutorials = tutorialsSection()
-    expect(club.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(section.compareDocumentPosition(tutorials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-
-    const landscape = within(section).getByTestId('promo-video-landscape')
-    expect(landscape).toHaveAttribute('poster', '/promo/mesa-promo-16x9-poster.jpg')
-    expect(landscape).toHaveClass('hidden', 'md:block')
-    expect(landscape.querySelector('source')).toHaveAttribute('src', '/promo/mesa-promo-16x9.mp4')
-
-    const portrait = within(section).getByTestId('promo-video-portrait')
-    expect(portrait).toHaveAttribute('poster', '/promo/mesa-promo-9x16-poster.jpg')
-    expect(portrait).toHaveAttribute('preload', 'none')
-    expect(portrait).toHaveClass('md:hidden')
-    expect(portrait.querySelector('source')).toHaveAttribute('src', '/promo/mesa-promo-9x16.mp4')
-
-    const landscapeTrack = landscape.querySelector('track')
-    expect(landscapeTrack).toHaveAttribute('kind', 'captions')
-    expect(landscapeTrack).toHaveAttribute('src', '/promo/mesa-promo.es.vtt')
-    expect(landscapeTrack).toHaveAttribute('srclang', 'es')
-
-    const portraitTrack = portrait.querySelector('track')
-    expect(portraitTrack).toHaveAttribute('kind', 'captions')
-    expect(portraitTrack).toHaveAttribute('src', '/promo/mesa-promo-9x16.es.vtt')
-    expect(portraitTrack).toHaveAttribute('srclang', 'es')
+    const section = document.getElementById('promo')
+    expect(section).toHaveTextContent(/fichas de prueba sin valor en dinero/i)
+    expect(section).toHaveTextContent('16.000.000 fichas')
+    expect(section).toHaveTextContent('100.000 fichas por mano')
+    expect(section).toHaveTextContent('20.000')
+    expect(section).toHaveTextContent(/una sola transferencia/i)
+    expect(section).toHaveTextContent('50.000')
+    expect(section).toHaveTextContent(/una sola recarga/i)
+    expect(section).toHaveTextContent(/automáticamente/i)
+    expect(section).toHaveTextContent(/30 días/i)
+    expect(section).toHaveTextContent(/puede cambiar/i)
+    expect(document.querySelector('video')).toBeNull()
+    expect(document.body).not.toHaveTextContent(/nequi|comprobante de pago|cargar saldo|retirar saldo/i)
   })
 
   it('muestra los tutoriales con sus pasos reales y desplaza el carril', () => {
@@ -327,7 +315,7 @@ describe('LandingContent', () => {
 
     const section = tutorialsSection()
     expect(within(section).getAllByTestId('tutorial-card')).toHaveLength(8)
-    expect(within(section).getByText('0:18 · 5 pasos')).toBeInTheDocument()
+    expect(within(section).getByText('0:17 · 6 pasos')).toBeInTheDocument()
     expect(within(section).getAllByText('Celular vertical')).toHaveLength(6)
     expect(within(section).getByText('Mesa horizontal')).toBeInTheDocument()
     expect(document.getElementById('instalar-app')).toHaveAttribute('aria-label', 'Abrir tutorial: Cómo instalar la app')
@@ -338,7 +326,7 @@ describe('LandingContent', () => {
     expect(scrollByMock).toHaveBeenCalledTimes(2)
   })
 
-  it('abre un tutorial en video, bloquea el scroll y lo cierra devolviendo el foco', async () => {
+  it('abre instrucciones escritas, bloquea el scroll y lo cierra devolviendo el foco', async () => {
     render(<LandingContent />)
 
     const card = screen.getByRole('button', { name: /abrir tutorial: cómo instalar la app/i })
@@ -346,7 +334,8 @@ describe('LandingContent', () => {
     fireEvent.click(card)
 
     const dialog = screen.getByRole('dialog', { name: /cómo instalar la app/i })
-    expect(dialog.querySelector('video source')).toHaveAttribute('src', '/tutorials/install-1.mp4')
+    expect(dialog.querySelector('video')).toBeNull()
+    expect(dialog).toHaveTextContent(/añadir a pantalla de inicio/i)
     expect(document.body.style.overflow).toBe('hidden')
 
     fireEvent.click(within(dialog).getByRole('heading', { name: /cómo instalar la app/i }))
@@ -386,7 +375,7 @@ describe('LandingContent', () => {
   it('mantiene el foco dentro del tutorial con Tab', () => {
     render(<LandingContent />)
 
-    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo iniciar sesión/i }))
+    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const dialog = screen.getByRole('dialog')
     const video = dialog.querySelector('video') as HTMLVideoElement
     const back = screen.getByRole('button', { name: /volver a tutoriales/i })
@@ -403,23 +392,25 @@ describe('LandingContent', () => {
     expect(dialog).toHaveFocus()
   })
 
-  it('muestra 8 tarjetas con póster real y oculta la transferencia desactivada', () => {
+  it.each([
+    [/recargar fichas/i, /una sola vez/i],
+    [/transferir fichas/i, /apodo exacto/i],
+    [/primera partida/i, /100.000 fichas/i],
+  ])('explica %s sin mostrar los controles de dinero real', (title, instruction) => {
     render(<LandingContent />)
     const section = tutorialsSection()
-
-    const cards = within(section).getAllByTestId('tutorial-card')
-    expect(cards).toHaveLength(8)
-    expect(within(section).queryByRole('button', { name: /abrir tutorial: cómo transferir saldo/i })).not.toBeInTheDocument()
-    const firstGame = within(section).getByRole('button', { name: /abrir tutorial: cómo jugar tu primera partida/i })
-    expect(firstGame.querySelector('img')).toHaveAttribute('src', '/tutorials/first-game-poster.jpg')
-    expect(firstGame).toHaveTextContent('1:42 · 19 pasos')
-    expect(firstGame).toHaveTextContent('Vertical y mesa horizontal')
+    expect(within(section).queryByRole('button', { name: /saldo|retiro/i })).not.toBeInTheDocument()
+    fireEvent.click(within(section).getByRole('button', { name: title }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent(instruction)
+    expect(dialog.querySelector('video')).toBeNull()
+    expect(dialog.querySelector('ol')).toBeInTheDocument()
   })
 
   it('ignora Tab cuando el diálogo no tiene elementos enfocables', () => {
     render(<LandingContent />)
 
-    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo cargar saldo/i }))
+    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const dialog = screen.getByRole('dialog')
     dialog.querySelectorAll('button, video').forEach((el) => el.remove())
     expect(() => fireEvent.keyDown(dialog, { key: 'Tab' })).not.toThrow()
@@ -431,7 +422,7 @@ describe('LandingContent', () => {
     expect(screen.getByRole('heading', { name: /preguntas frecuentes/i, level: 2 })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /¿dónde queda primera riverada los 4 ases/i, level: 3 })).toBeInTheDocument()
     expect(screen.getByText(/valida tu número de celular/i)).toBeInTheDocument()
-    expect(document.querySelectorAll('#faq details')).toHaveLength(4)
+    expect(document.querySelectorAll('#faq details')).toHaveLength(5)
   })
 
   it('carga el mapa solo cuando su espacio entra en pantalla', () => {

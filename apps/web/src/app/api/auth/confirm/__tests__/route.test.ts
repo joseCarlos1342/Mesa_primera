@@ -38,6 +38,12 @@ describe('GET /api/auth/confirm', () => {
     expect(response.headers.get('location')).toBe('https://mesa.test/admin/security')
   })
 
+  it('conserva el cambio de correo de admin sin propagar el token o parámetros ajenos', async () => {
+    const response = await GET(makeRequest('https://mesa.test/api/auth/confirm?token_hash=abc&type=email_change&next=/admin/security&secret=foo'))
+    expect(verifyOtp).toHaveBeenCalledWith({ token_hash: 'abc', type: 'email_change' })
+    expect(response.headers.get('location')).toBe('https://mesa.test/admin/security')
+  })
+
   it('evita open redirects cuando next no es relativo', async () => {
     const response = await GET(
       makeRequest('https://mesa.test/api/auth/confirm?token_hash=abc&type=recovery&next=https://evil.test')
@@ -46,12 +52,18 @@ describe('GET /api/auth/confirm', () => {
     expect(response.headers.get('location')).toBe('https://mesa.test/login/admin')
   })
 
+  it('no permite usar la confirmación de administrador con otros tipos de enlace', async () => {
+    const response = await GET(makeRequest('https://mesa.test/api/auth/confirm?token_hash=private&type=magiclink&next=/dashboard&phone=123'))
+    expect(createClient).not.toHaveBeenCalled()
+    expect(response.headers.get('location')).toBe('https://mesa.test/login/admin/recovery?error=invalid_or_expired_link')
+  })
+
   it('redirige a recovery con error si faltan parametros', async () => {
     const response = await GET(makeRequest('https://mesa.test/api/auth/confirm?token_hash=abc'))
 
     expect(createClient).not.toHaveBeenCalled()
     expect(response.headers.get('location')).toBe(
-      'https://mesa.test/login/admin/recovery?token_hash=abc&error=invalid_or_expired_link'
+      'https://mesa.test/login/admin/recovery?error=invalid_or_expired_link'
     )
   })
 
@@ -63,7 +75,7 @@ describe('GET /api/auth/confirm', () => {
     )
 
     expect(response.headers.get('location')).toBe(
-      'https://mesa.test/login/admin/recovery?token_hash=abc&type=recovery&next=%2Fadmin&error=invalid_or_expired_link'
+      'https://mesa.test/login/admin/recovery?error=invalid_or_expired_link'
     )
   })
 })

@@ -1,10 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import {
   formatTutorialDuration,
   getTutorialDefinition,
   TUTORIAL_CATALOG,
-  VISIBLE_TUTORIALS,
   type TutorialKey,
 } from '../tutorialCatalog'
 
@@ -17,14 +16,18 @@ function cues(vttPath: string): string[] {
 }
 
 describe('tutorialCatalog', () => {
-  it('mantiene los 9 tutoriales con claves únicas', () => {
+  it('mantiene los tutoriales de la beta con claves únicas', () => {
     const keys = TUTORIAL_CATALOG.map((tutorial) => tutorial.key)
     expect(new Set(keys).size).toBe(keys.length)
-    expect(TUTORIAL_CATALOG).toHaveLength(9)
+    expect(TUTORIAL_CATALOG).toHaveLength(8)
   })
 
   it('cada tutorial tiene póster y, por tramo, video y subtítulos publicados', () => {
     for (const tutorial of TUTORIAL_CATALOG) {
+      if ('steps' in tutorial) {
+        expect(tutorial.steps.length).toBeGreaterThan(1)
+        continue
+      }
       expect(existsSync(path.join(publicDir, tutorial.video.poster))).toBe(true)
       expect(tutorial.video.segments.length).toBeGreaterThan(0)
       for (const segment of tutorial.video.segments) {
@@ -38,6 +41,10 @@ describe('tutorialCatalog', () => {
 
   it('el conteo de pasos coincide con los subtítulos de todos los tramos', () => {
     for (const tutorial of TUTORIAL_CATALOG) {
+      if ('steps' in tutorial) {
+        expect(tutorial.steps.length).toBeGreaterThan(1)
+        continue
+      }
       const total = tutorial.video.segments.reduce((sum, segment) => {
         const vtt = readFileSync(path.join(publicDir, segment.captions), 'utf8')
         expect(vtt.startsWith('WEBVTT')).toBe(true)
@@ -49,15 +56,23 @@ describe('tutorialCatalog', () => {
 
   it('la orientación del tutorial coincide con la de sus tramos', () => {
     for (const tutorial of TUTORIAL_CATALOG) {
+      if ('steps' in tutorial) {
+        expect(tutorial.steps.length).toBeGreaterThan(1)
+        continue
+      }
       const kinds = new Set(tutorial.video.segments.map((segment) => segment.orientation))
       expect(kinds.size > 1 ? 'mixed' : [...kinds][0]).toBe(tutorial.orientation)
     }
   })
 
-  it('oculta la transferencia mientras siga desactivada', () => {
-    expect(getTutorialDefinition('transfer').hidden).toBe(true)
-    expect(VISIBLE_TUTORIALS.map((tutorial) => tutorial.key)).not.toContain('transfer')
-    expect(VISIBLE_TUTORIALS).toHaveLength(8)
+  it('no publica videos, pósteres ni subtítulos de la economía anterior por URL directa', () => {
+    expect(readdirSync(publicDir).filter(name => name === 'promo')).toEqual([])
+    const files = readdirSync(path.join(publicDir, 'tutorials'))
+    expect(files.filter(name => /^(wallet|withdraw|transfer|first-game|login|game-menu|friends|install)-/.test(name))).toEqual([])
+    expect(TUTORIAL_CATALOG.map(t => t.key)).not.toContain('withdraw')
+    for (const file of files.filter(name => name.endsWith('.vtt'))) {
+      expect(readFileSync(path.join(publicDir, 'tutorials', file), 'utf8')).not.toMatch(/nequi|comprobante|depósito|retiro|\$[0-9]/i)
+    }
   })
 
   it('resuelve un tutorial por clave y rechaza claves desconocidas', () => {

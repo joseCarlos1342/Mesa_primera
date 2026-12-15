@@ -214,6 +214,8 @@ pnpm run dev                        # web :3000 y motor :2567 con Turborepo
 
 Las variables necesarias están documentadas en [`.env.example`](.env.example). No se versiona ningún archivo `.env` con valores reales.
 
+La rama `beta1-demo` arranca con `MESA_BETA_TARGET=local`. Para preparar la demo en la nube, consulta la [separación de web, motor y Redis](docs/deployment/vps_actualizacion_motor.md#beta-1). Las credenciales y el instalador de la versión estable corresponden a `main`.
+
 ## Calidad
 
 | Suite | Herramienta | Resultado actual |

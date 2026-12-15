@@ -27,7 +27,7 @@ export interface PlayerTransaction {
   readonly observations?: string | null
 }
 
-const CREDIT_TYPES = new Set(['deposit', 'refund', 'win', 'bonus'])
+const CREDIT_TYPES = new Set(['demo_welcome', 'demo_recharge', 'deposit', 'refund', 'win', 'bonus'])
 
 export function isCredit(tx: Pick<PlayerTransaction, 'type' | 'direction'>): boolean {
   if (tx.direction === 'credit') return true
@@ -37,12 +37,18 @@ export function isCredit(tx: Pick<PlayerTransaction, 'type' | 'direction'>): boo
 
 export function transactionLabel(tx: Pick<PlayerTransaction, 'type' | 'direction'>): string {
   switch (tx.type) {
+    case 'demo_welcome':
+      return 'Bienvenida a Beta 1'
+    case 'demo_recharge':
+      return 'Recarga gratuita de Beta 1'
     case 'deposit':
       return 'Carga de saldo'
     case 'withdrawal':
       return 'Retiro'
     case 'refund':
       return 'Reembolso'
+    case 'demo_transfer':
+      return isCredit(tx) ? 'Fichas recibidas' : 'Fichas enviadas'
     case 'transfer':
       return isCredit(tx) ? 'Transferencia recibida' : 'Transferencia enviada'
     case 'adjustment':
@@ -63,14 +69,17 @@ export function transactionLabel(tx: Pick<PlayerTransaction, 'type' | 'direction
 
 export function transactionIcon(type: string, credit: boolean): IconType {
   switch (type) {
+    case 'demo_recharge':
     case 'deposit':
       return Plus
     case 'withdrawal':
       return ArrowUpRight
     case 'refund':
       return RotateCcw
+    case 'demo_transfer':
     case 'transfer':
       return credit ? ArrowDownLeft : ArrowRightLeft
+    case 'demo_welcome':
     case 'bonus':
       return Gift
     case 'win':
@@ -83,8 +92,8 @@ export function transactionIcon(type: string, credit: boolean): IconType {
   }
 }
 
-const dateFormat = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' })
-const timeFormat = new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' })
+const dateFormat = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'America/Bogota' })
+const timeFormat = new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Bogota' })
 
 export function formatTxDate(iso: string): string {
   const date = new Date(iso)

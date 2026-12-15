@@ -1,19 +1,18 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { resendOtp, type ResendOtpFlow } from '@/app/(auth)/auth-actions'
+import { TurnstileWidget } from './turnstile-widget'
 import { authTextLink } from './AuthForm'
 
 type OtpResendControlProps = {
-  phone: string
   flow: ResendOtpFlow
   changePhoneHref: string
   initialCooldownSeconds?: number
 }
 
 export function OtpResendControl({
-  phone,
   flow,
   changePhoneHref,
   initialCooldownSeconds = 60,
@@ -29,13 +28,14 @@ export function OtpResendControl({
     return () => clearTimeout(timer)
   }, [cooldown])
 
-  const handleResend = async () => {
-    if (sending || cooldown > 0 || !phone.trim()) return
+  const handleResend = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (sending || cooldown > 0) return
     setSending(true)
     setNotice(null)
     setError(null)
     try {
-      const result = await resendOtp(phone, flow)
+      const result = await resendOtp(flow, new FormData(event.currentTarget))
       if ('error' in result) {
         setError(result.error)
         return
@@ -51,12 +51,12 @@ export function OtpResendControl({
 
   return (
     <div className="space-y-2">
-      <p>
+      <form onSubmit={handleResend}>
+        {!sending && cooldown === 0 && <TurnstileWidget />}
         ¿Problemas con el SMS?{' '}
         <button
-          type="button"
-          onClick={() => void handleResend()}
-          disabled={sending || cooldown > 0 || !phone.trim()}
+          type="submit"
+          disabled={sending || cooldown > 0}
           className={`${authTextLink} disabled:cursor-not-allowed disabled:opacity-60`}
         >
           {sending
@@ -65,7 +65,7 @@ export function OtpResendControl({
               ? `Reintentar envío (${cooldown}s)`
               : 'Reintentar envío'}
         </button>
-      </p>
+      </form>
       {notice && (
         <p role="status" className="text-sm text-[#7fe0a6]">
           {notice}

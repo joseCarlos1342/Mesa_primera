@@ -1,18 +1,14 @@
-// Versión de los iconos de la app derivada de su contenido (sha256, 8 hex).
+// Cada PNG del manifiesto tiene una URL propia. El layout y el aviso de iOS
+// conservan su versión conjunta para mantener las instalaciones existentes.
 //
-//   pnpm --filter web icons:version          # reescribe manifest.json + src/lib/pwa/icon-version.ts
-//   pnpm --filter web icons:version --check  # solo verifica; sale con 1 si están desactualizados
-//
-// Chrome (>=144) solo detecta un icono nuevo en una PWA instalada si cambia la URL del
-// icono en el manifest, así que cada cambio de contenido debe producir un `?v=` nuevo.
-// Se usa el hash del contenido (y no el número de build) para no pedir al usuario que
-// confirme un "cambio de icono" en cada deploy.
+//   pnpm --filter web icons:version          # sincroniza y genera los PNG para dev/build
+//   pnpm --filter web icons:version --check  # solo verifica los archivos bajo control de versiones
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 
-const ICON_URL = /(\/icons\/[^"?]+\.png)(?:\?v=[^"]*)?"/g
+const ICON_URL = /^\/icons\/(?:pwa\/)?([\w-]+)(?:\.[a-f0-9]{16})?\.png(?:\?v=[^"]*)?$/
 
 /** Archivos que forman la identidad visual, en orden estable. */
 function iconFiles(publicDir) {
@@ -33,8 +29,25 @@ export function computeIconVersion(publicDir) {
   return hash.digest('hex').slice(0, 8)
 }
 
-export function applyVersionToManifest(manifestText, version) {
-  return manifestText.replace(ICON_URL, `$1?v=${version}"`)
+function versionManifest(manifestText, publicDir) {
+  const images = new Map()
+  const urls = new Map()
+  for (const { src } of JSON.parse(manifestText).icons) {
+    // Acepta la URL anterior con ?v= y la ya generada. Lee siempre el PNG original.
+    const match = ICON_URL.exec(src)
+    if (!match) throw new Error(`Ruta de icono no válida en manifest.json: ${src}`)
+    const name = match[1]
+    const bytes = readFileSync(path.join(publicDir, 'icons', `${name}.png`))
+    const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+    const url = `/icons/pwa/${name}.${hash}.png`
+    urls.set(src, url)
+    images.set(path.join(publicDir, url), bytes)
+  }
+  // Conserva el formato y los demás campos del manifiesto.
+  const text = manifestText.replace(/("src"\s*:\s*")([^"]+)"/g, (entry, prefix, src) =>
+    urls.has(src) ? `${prefix}${urls.get(src)}"` : entry,
+  )
+  return { text, images }
 }
 
 export function renderVersionModule(version) {
@@ -47,14 +60,20 @@ export function syncIconVersion({ root = process.cwd(), check = false } = {}) {
   const manifestPath = path.join(publicDir, 'manifest.json')
   const modulePath = path.join(root, 'src/lib/pwa/icon-version.ts')
   const version = computeIconVersion(publicDir)
+  const manifest = versionManifest(readFileSync(manifestPath, 'utf-8'), publicDir)
 
   const targets = [
-    [manifestPath, applyVersionToManifest(readFileSync(manifestPath, 'utf-8'), version)],
+    [manifestPath, manifest.text],
     [modulePath, renderVersionModule(version)],
   ]
   const stale = targets.filter(([file, next]) => !existsSync(file) || readFileSync(file, 'utf-8') !== next)
 
   if (!check) {
+    // En un checkout limpio faltan los PNG derivados aunque el manifiesto esté al día.
+    mkdirSync(path.join(publicDir, 'icons/pwa'), { recursive: true })
+    for (const [file, bytes] of manifest.images) {
+      if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeFileSync(file, bytes)
+    }
     for (const [file, next] of stale) {
       mkdirSync(path.dirname(file), { recursive: true })
       writeFileSync(file, next)

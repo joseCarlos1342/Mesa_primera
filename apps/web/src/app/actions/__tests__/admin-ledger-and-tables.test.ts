@@ -102,7 +102,7 @@ describe('admin ledger actions', () => {
     const profileSingle = jest.fn().mockResolvedValue({ data: { id: 'u1', full_name: 'Ana' }, error: null })
     const profileEq = jest.fn().mockReturnValue({ single: profileSingle })
     const profileSelect = jest.fn().mockReturnValue({ eq: profileEq })
-    const walletMaybeSingle = jest.fn().mockResolvedValue({ data: { balance_cents: 12345 }, error: null })
+    const walletMaybeSingle = jest.fn().mockResolvedValue({ data: { currency: 'DEMO', balance_cents: 12345 }, error: null })
     const walletEq = jest.fn().mockReturnValue({ maybeSingle: walletMaybeSingle })
     const walletSelect = jest.fn().mockReturnValue({ eq: walletEq })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
@@ -113,6 +113,7 @@ describe('admin ledger actions', () => {
 
     await expect(getUserLedger('u1', 10)).resolves.toEqual([expect.objectContaining({ id: 'l1', game_id: 'game-1', user: null })])
     await expect(getUserProfile('u1')).resolves.toEqual({ id: 'u1', full_name: 'Ana', balance: 12345 })
+    expect(walletSelect).toHaveBeenCalledWith('balance_cents, currency')
   })
 })
 

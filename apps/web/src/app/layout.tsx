@@ -1,3 +1,4 @@
+import { BETA_DESCRIPTION, FAQ_ITEMS } from '@/components/landing/public-content'
 import type { Metadata, Viewport } from "next";
 import { headers } from 'next/headers'
 import localFont from "next/font/local";
@@ -46,8 +47,7 @@ export const metadata: Metadata = {
     default: "Primera Riverada los 4 Ases | Juego de Cartas Online",
     template: "%s | Primera Riverada los 4 Ases",
   },
-  description:
-    "Juega a la Primera online con amigos. Club privado de cartas multijugador en tiempo real. Partidas seguras, billetera digital y fair play garantizado.",
+  description: BETA_DESCRIPTION,
   authors: [{ name: "Primera Riverada los 4 Ases" }],
   creator: "Primera Riverada los 4 Ases",
   publisher: "Primera Riverada los 4 Ases",
@@ -62,8 +62,7 @@ export const metadata: Metadata = {
     url: "https://primerariveradalos4ases.com",
     siteName: "Primera Riverada los 4 Ases",
     title: "Primera Riverada los 4 Ases | Juego de Cartas Online",
-    description:
-      "Juega a la Primera online con amigos. Club privado de cartas en tiempo real con billetera digital.",
+    description: BETA_DESCRIPTION,
     images: [
       {
         url: "/og-image",
@@ -76,8 +75,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Primera Riverada los 4 Ases | Juego de Cartas Online",
-    description:
-      "Juega a la Primera online con amigos. Club privado de cartas en tiempo real.",
+    description: BETA_DESCRIPTION,
     images: ["/og-image"],
   },
   manifest: "/manifest.json",
@@ -158,7 +156,7 @@ export default async function RootLayout({
     "@type": "EntertainmentBusiness",
     "name": "Primera Riverada los 4 Ases",
     "alternateName": ["Los 4 Ases", "Mesa de Juego Dario", "Tomadero los 4 Ases", "Primera Riverada Dario", "Primera Riverda", "Primera Riverada Neiva", "Mesa de Primera Neiva"],
-    "description": "Club presencial y online de juego de cartas Primera, dominó, bebidas y entretenimiento en Neiva, Huila.",
+    "description": "Club presencial de cartas, dominó, bebidas y entretenimiento en Neiva, Huila.",
     "url": "https://primerariveradalos4ases.com",
     "image": "https://primerariveradalos4ases.com/og-image",
     "address": {
@@ -200,7 +198,7 @@ export default async function RootLayout({
       "priceCurrency": "COP",
     },
     "inLanguage": "es",
-    "description": "Club privado de cartas multijugador online. Juega a la Primera en tiempo real con amigos.",
+    "description": BETA_DESCRIPTION,
   };
 
   const webSiteJsonLd = {
@@ -214,40 +212,11 @@ export default async function RootLayout({
   const faqPageJsonLd = {
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    "mainEntity": [
-      {
-        "@type": "Question",
-        "name": "¿Cómo me registro para jugar Primera online?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Puedes crear tu cuenta gratis desde el botón de registro, validar tu celular y entrar a jugar en pocos minutos.",
-        },
-      },
-      {
-        "@type": "Question",
-        "name": "¿Puedo jugar y también visitar el establecimiento en Neiva?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Sí. Primera Riverada los 4 Ases combina experiencia presencial en Neiva con partidas online en tiempo real.",
-        },
-      },
-      {
-        "@type": "Question",
-        "name": "¿Qué tan seguro es el manejo de fondos?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "La plataforma usa controles de seguridad y políticas de juego limpio para proteger a la comunidad y los fondos de los jugadores.",
-        },
-      },
-      {
-        "@type": "Question",
-        "name": "¿Dónde puedo ver reglas y políticas de seguridad?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Puedes consultar reglas del juego y políticas de seguridad en las páginas públicas de reglas y seguridad del sitio.",
-        },
-      },
-    ],
+    "mainEntity": FAQ_ITEMS.map(({ q, a }) => ({
+      "@type": "Question",
+      "name": q,
+      "acceptedAnswer": { "@type": "Answer", "text": a },
+    })),
   };
 
   return (

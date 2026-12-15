@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useState, type PointerEvent } from 'react'
-import { formatCompactCurrency, formatNumber } from '@/lib/admin-format'
+import { formatCompactChips, formatNumber } from '@/lib/admin-format'
 import { cn } from '@/lib/utils'
 
 export type ChartTone = 'fg' | 'accent' | 'success' | 'warning' | 'danger' | 'info'
@@ -74,7 +74,7 @@ export type AreaPoint = { label: string; value: number }
 export type ChartValueFormat = 'currency' | 'number'
 
 const FORMATTERS: Record<ChartValueFormat, (value: number) => string> = {
-  currency: formatCompactCurrency,
+  currency: formatCompactChips,
   number: formatNumber,
 }
 

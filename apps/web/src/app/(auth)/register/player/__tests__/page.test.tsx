@@ -13,10 +13,6 @@ jest.mock('../../../auth-actions', () => ({
   registerPlayer: jest.fn(),
 }))
 
-jest.mock('@/components/auth/google-sign-in-button', () => ({
-  GoogleSignInButton: ({ label }: { label: string }) => <button type="button">{label}</button>,
-}))
-
 jest.mock('@/components/auth/turnstile-widget', () => ({
   TurnstileWidget: () => <div data-testid="turnstile-widget">Turnstile</div>,
 }))
@@ -49,18 +45,32 @@ describe('PlayerRegisterPage', () => {
   it('renderiza formulario base, widgets y avatar hidden input inicial', () => {
     renderPage()
 
+    expect(screen.getByRole('main')).toHaveTextContent(/Beta 1 gratuita.*fichas de prueba sin valor en dinero.*sin pagos/i)
+    const limits = screen.getByRole('link', { name: /ver límites de la beta/i })
+    expect(limits).toHaveAttribute('href', '/#promo')
+    expect(limits).toHaveAttribute('target', '_blank')
     expect(screen.getByRole('heading', { name: /crea tu cuenta/i, level: 1 })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 1 de 4')
+    expect(screen.getByRole('group', { name: 'Progreso' })).toHaveTextContent('Paso 1 de 3')
     expect(screen.getByLabelText('Nombre real')).toHaveAttribute('name', 'fullName')
     expect(screen.getByPlaceholderText('Jose Carlos')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('AsDelDestino')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('3001234567')).toBeInTheDocument()
     expect(screen.getByTestId('turnstile-widget')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /registrarme con google/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /google/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /18 años/i })).toBeRequired()
+    expect(screen.getByRole('checkbox', { name: /acepto/i })).toBeRequired()
+    expect(screen.getByRole('link', { name: /términos/i })).toHaveAttribute('href', '/terms')
     expect(screen.getByRole('link', { name: /entrar ahora/i })).toHaveAttribute('href', '/login/player')
     expect(screen.getByText('0/20')).toBeInTheDocument()
     expect(getHiddenAvatarInput()).toHaveValue('as-oros')
     expect(screen.getByRole('button', { name: /reclamar mi lugar/i })).toBeEnabled()
+  })
+
+  it('asocia los errores del servidor a las dos confirmaciones', () => {
+    setupActionState([{ fieldErrors: { adult: 'Confirma tu edad', terms: 'Faltan los términos' } }, jest.fn(), false])
+    renderPage()
+    expect(screen.getByRole('checkbox', { name: /18 años/i })).toHaveAccessibleDescription('Confirma tu edad')
+    expect(screen.getByRole('checkbox', { name: /acepto/i })).toHaveAccessibleDescription('Faltan los términos')
   })
 
   it('muestra error global del server action y pending state del submit', () => {

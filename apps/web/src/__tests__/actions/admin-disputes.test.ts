@@ -173,7 +173,7 @@ describe('Admin Disputes Server Actions', () => {
 
     it('rechaza una razón no textual al cancelar compensación sin lanzar una excepción', async () => {
       await expect(cancelDisputeCompensation('d-1', null as unknown as string)).resolves.toEqual({
-        error: 'El motivo de cancelación debe tener entre 10 y 500 caracteres',
+        error: 'Las compensaciones están deshabilitadas en Beta 1.',
       })
       expect(createClient).not.toHaveBeenCalled()
     })
@@ -368,9 +368,6 @@ describe('Admin Disputes Server Actions', () => {
     it.each([
       ['start', () => startDispute('d-1'), 'No fue posible iniciar la investigación'],
       ['resolve', () => resolveDispute('d-1', { outcome: 'warning', notes: 'Notas suficientemente largas.' }), 'No fue posible resolver la investigación'],
-      ['propose', () => proposeDisputeCompensation('d-1', { userId: '11111111-1111-4111-8111-111111111111', amountCents: 100000, reason: 'Compensación válida para el caso.' }), 'No fue posible proponer la compensación'],
-      ['approve', () => approveDisputeCompensation('d-1'), 'No fue posible aprobar la compensación'],
-      ['cancel', () => cancelDisputeCompensation('d-1', 'Motivo válido para cancelar.'), 'No fue posible cancelar la compensación'],
       ['dismiss', () => dismissDispute('d-1', 'Motivo válido para descartar.'), 'No fue posible descartar la investigación'],
     ])('mapea errores técnicos de RPC en %s', async (_operation, invoke, expected) => {
       mockSupabase.rpc.mockResolvedValue({ data: null, error: { message: 'detalle interno postgres' } })
@@ -383,9 +380,6 @@ describe('Admin Disputes Server Actions', () => {
     it.each([
       ['start', () => startDispute('d-1'), 'No fue posible iniciar la investigación'],
       ['resolve', () => resolveDispute('d-1', { outcome: 'warning', notes: 'Notas suficientemente largas.' }), 'No fue posible resolver la investigación'],
-      ['propose', () => proposeDisputeCompensation('d-1', { userId: '11111111-1111-4111-8111-111111111111', amountCents: 100000, reason: 'Compensación válida para el caso.' }), 'No fue posible proponer la compensación'],
-      ['approve', () => approveDisputeCompensation('d-1'), 'No fue posible aprobar la compensación'],
-      ['cancel', () => cancelDisputeCompensation('d-1', 'Motivo válido para cancelar.'), 'No fue posible cancelar la compensación'],
       ['dismiss', () => dismissDispute('d-1', 'Motivo válido para descartar.'), 'No fue posible descartar la investigación'],
     ])('mapea respuestas incompletas de RPC en %s', async (_operation, invoke, expected) => {
       mockSupabase.rpc.mockResolvedValue({ data: { success: true }, error: null })
@@ -466,62 +460,15 @@ describe('Admin Disputes Server Actions', () => {
       })
     })
 
-    it('propone una compensación sin modificar todavía el ledger', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { success: true, id: 'd-1', compensation_status: 'proposed' },
-        error: null,
-      })
-
+    it('no admite compensaciones, incluidas propuestas antiguas, en Beta 1', async () => {
+      const denied = { error: expect.stringContaining('Beta 1') }
       await expect(proposeDisputeCompensation('d-1', {
         userId: '11111111-1111-4111-8111-111111111111',
         amountCents: 100000,
-        reason: 'Compensación por una mano anulada tras confirmar colusión.',
-      })).resolves.toEqual({
-        data: { id: 'd-1', compensation_status: 'proposed' },
-      })
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('propose_admin_investigation_compensation', {
-        p_amount_cents: 100000,
-        p_case_id: 'd-1',
-        p_reason: 'Compensación por una mano anulada tras confirmar colusión.',
-        p_user_id: '11111111-1111-4111-8111-111111111111',
-      })
-    })
-
-    it('confirma la compensación mediante la RPC idempotente', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { success: true, id: 'd-1', status: 'resolved', ledger_id: 'ledger-1' },
-        error: null,
-      })
-
-      await expect(approveDisputeCompensation('d-1')).resolves.toEqual({
-        data: { id: 'd-1', status: 'resolved', ledger_id: 'ledger-1' },
-      })
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('approve_admin_investigation_compensation', {
-        p_case_id: 'd-1',
-      })
-    })
-
-    it('cancela una propuesta para que el expediente pueda corregirse o cerrarse', async () => {
-      mockSupabase.rpc.mockResolvedValue({
-        data: { success: true, id: 'd-1', status: 'investigating', compensation_status: null },
-        error: null,
-      })
-
-      await expect(cancelDisputeCompensation('d-1', 'El beneficiario seleccionado era incorrecto.')).resolves.toEqual({
-        data: { id: 'd-1', status: 'investigating' },
-      })
-      expect(mockSupabase.rpc).toHaveBeenCalledWith('cancel_admin_investigation_compensation', {
-        p_case_id: 'd-1',
-        p_reason: 'El beneficiario seleccionado era incorrecto.',
-      })
-    })
-
-    it('rechaza compensaciones que no respetan el múltiplo financiero', async () => {
-      await expect(proposeDisputeCompensation('d-1', {
-        userId: '11111111-1111-4111-8111-111111111111',
-        amountCents: 150000,
-        reason: 'Compensación inválida para comprobar el límite financiero.',
-      })).resolves.toEqual({ error: 'El monto debe ser múltiplo de $1.000 COP' })
+        reason: 'Motivo válido de prueba',
+      })).resolves.toEqual(denied)
+      await expect(approveDisputeCompensation('d-1')).resolves.toEqual(denied)
+      await expect(cancelDisputeCompensation('d-1', 'Motivo válido de prueba')).resolves.toEqual(denied)
       expect(createClient).not.toHaveBeenCalled()
     })
   })

@@ -1,10 +1,11 @@
 import type { Metadata } from 'next'
+import { BetaLimits } from '@/components/beta-limits'
 import landing from '@/components/landing/landing.module.css'
-import { Scale, Users, CreditCard, ShieldAlert, AlertTriangle, Ban, Gavel, HelpCircle, X } from 'lucide-react'
+import { Scale, Users, Coins, ShieldAlert, AlertTriangle, Ban, Gavel, HelpCircle, X } from 'lucide-react'
 
 export const metadata: Metadata = {
   title: 'Términos y Condiciones',
-  description: 'Términos y condiciones de uso de Primera Riverada los 4 Ases. Reglas de juego limpio, uso de la billetera y políticas de la plataforma.',
+  description: 'Condiciones de la Beta 1 de Primera Riverada los 4 Ases. Conoce las reglas de juego limpio y los límites de la billetera de fichas de prueba.',
   alternates: { canonical: 'https://primerariveradalos4ases.com/terms' },
   robots: { index: true, follow: true },
 }
@@ -25,7 +26,7 @@ export default function TermsPage() {
           <h1 className="font-display font-bold leading-[0.98] tracking-[-0.02em] text-text-premium [font-size:clamp(2.4rem,6vw,4.25rem)]">
             Términos <span className="italic text-brand-gold-light">y Condiciones</span>
           </h1>
-          <p className="mt-4 text-lg text-[#d9d3bf]">Última actualización: 12 de abril de 2026</p>
+          <p className="mt-4 text-lg text-[#d9d3bf]">Actualizados el 14 de diciembre de 2026</p>
         </div>
       </header>
 
@@ -34,7 +35,7 @@ export default function TermsPage() {
       {/* Intro */}
       <section className="space-y-4 text-lg leading-relaxed text-[#d9d3bf] md:text-xl">
         <p>
-          Bienvenido a <strong className="text-text-premium">Primera Riverada los 4 Ases</strong>. Al acceder, registrarte o
+          Bienvenido a la <strong className="text-text-premium">Beta 1 de Primera Riverada los 4 Ases</strong>. La participación es gratuita y las fichas no tienen valor monetario. Al acceder, registrarte o
           utilizar nuestra plataforma en <strong className="font-semibold text-text-premium">primerariveradalos4ases.com</strong>,
           aceptas cumplir con los siguientes términos y condiciones. Si no estás de acuerdo con alguna de estas
           disposiciones, te pedimos que no utilices nuestros servicios.
@@ -67,7 +68,7 @@ export default function TermsPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>El inicio de sesión con <strong className="text-text-premium">Google</strong> es una opción de acceso rápido, pero no reemplaza la obligatoriedad de verificar un número de celular.</span>
+              <span>Si está disponible el acceso con <strong className="text-text-premium">Google</strong> y lo utilizas, también debes verificar tu celular.</span>
             </li>
           </ul>
         </div>
@@ -95,7 +96,7 @@ export default function TermsPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Todas las partidas son <strong className="text-text-premium">grabadas (replays)</strong> y pueden ser revisadas por el equipo de administración para auditoría.</span>
+              <span>La plataforma registra las jugadas. El equipo de administración puede revisar las <strong className="text-text-premium">repeticiones de partidas finalizadas</strong> para resolver incidencias.</span>
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
@@ -112,36 +113,19 @@ export default function TermsPage() {
       {/* Section 3 */}
       <section className="space-y-4">
         <h2 className="flex items-center gap-3 border-b border-[#8b6b2e]/45 pb-3 font-display text-[1.625rem] font-bold leading-tight text-text-premium md:text-[2rem]">
-          <SectionIcon icon={CreditCard} />
-          3. Billetera Digital y Transacciones
+          <SectionIcon icon={Coins} />
+          3. Billetera y fichas de prueba
         </h2>
         <div className="space-y-3 text-lg leading-relaxed text-[#d9d3bf] md:pl-12">
-          <ul className="list-none space-y-2.5">
-            <li className="flex items-start gap-3">
-              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Cada jugador cuenta con una <strong className="text-text-premium">billetera digital</strong> dentro de la plataforma para gestionar sus fichas.</span>
-            </li>
-            <li className="flex items-start gap-3">
-              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Los <strong className="text-text-premium">depósitos</strong> requieren la subida de un comprobante de pago y están sujetos a aprobación manual por parte del equipo de administración.</span>
-            </li>
-            <li className="flex items-start gap-3">
-              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Los <strong className="text-text-premium">retiros</strong> se procesan de forma asíncrona y están sujetos a verificación y aprobación.</span>
-            </li>
-            <li className="flex items-start gap-3">
-              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Todas las transacciones quedan registradas en un <strong className="text-text-premium">libro mayor (ledger) inmutable</strong>: los registros solo se insertan y nunca se modifican ni eliminan.</span>
-            </li>
-            <li className="flex items-start gap-3">
-              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>El saldo de tu billetera se calcula como la <strong className="text-text-premium">suma de créditos menos la suma de débitos</strong> registrados en el ledger.</span>
-            </li>
-            <li className="flex items-start gap-3">
-              <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>La plataforma <strong className="text-text-premium">no es una entidad financiera</strong>. Las fichas representan créditos de juego dentro de la plataforma.</span>
-            </li>
-          </ul>
+          <BetaLimits />
+          <p>
+            Consulta en tu billetera los movimientos que explican tu saldo. Cada abono o descuento queda registrado
+            y las correcciones se hacen mediante un movimiento adicional.
+          </p>
+          <p>
+            Al cerrar la campaña dejamos de aceptar nuevas manos, recargas y envíos. Las fichas y los movimientos
+            de la beta <strong className="text-text-premium">no se trasladan a futuras versiones</strong>.
+          </p>
         </div>
       </section>
 
@@ -184,15 +168,11 @@ export default function TermsPage() {
           <ul className="list-none space-y-2.5">
             <li className="flex items-start gap-3">
               <X aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-[#f08a7e]" />
-              <span>Crear múltiples cuentas para manipular partidas o transacciones.</span>
+              <span>Crear varias cuentas para manipular partidas o eludir los límites de fichas.</span>
             </li>
             <li className="flex items-start gap-3">
               <X aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-[#f08a7e]" />
               <span>Compartir tu cuenta o permitir que terceros accedan a ella.</span>
-            </li>
-            <li className="flex items-start gap-3">
-              <X aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-[#f08a7e]" />
-              <span>Realizar depósitos con comprobantes falsos o fraudulentos.</span>
             </li>
             <li className="flex items-start gap-3">
               <X aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-[#f08a7e]" />
@@ -236,10 +216,6 @@ export default function TermsPage() {
               <span>Inactividad prolongada de la cuenta (más de 12 meses sin actividad).</span>
             </li>
           </ul>
-          <p>
-            En caso de suspensión por conducta prohibida, los <strong className="text-text-premium">fondos retenidos</strong> estarán
-            sujetos a revisión y podrán ser retenidos hasta la resolución de la investigación correspondiente.
-          </p>
         </div>
       </section>
 
@@ -261,7 +237,7 @@ export default function TermsPage() {
             </li>
             <li className="flex items-start gap-3">
               <span aria-hidden="true" className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#c5a059]" />
-              <span>Los resultados de las partidas se determinan por las <strong className="text-text-premium">reglas del juego de Primera</strong> y son definitivos e inapelables una vez finalizadas.</span>
+              <span>Los resultados de las partidas se determinan por las <strong className="text-text-premium">reglas del juego de Primera</strong> y son definitivos e inapelables una vez finalizadas. Si detectas un error técnico, usa «Contar un problema» para describirlo por escrito o por voz fuera de la mesa, sin compartir cartas, tu PIN ni códigos de verificación.</span>
             </li>
           </ul>
         </div>

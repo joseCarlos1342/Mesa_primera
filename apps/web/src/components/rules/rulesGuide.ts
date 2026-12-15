@@ -17,7 +17,7 @@ export const KEY_FACTS = [
   { value: '28', label: 'cartas en la baraja' },
   { value: '4', label: 'cartas por mano' },
   { value: '7', label: 'jugadores como máximo' },
-  { value: '5%', label: 'de rake por pozo' },
+  { value: '5%', label: 'de comisión sobre lo ganado' },
   { value: '60 s', label: 'para reconectarte' },
 ] as const
 
@@ -40,7 +40,7 @@ export const HAND_TIMELINE: readonly TimelineStep[] = [
   {
     id: 'paso-pique',
     title: 'El pique, con dos cartas',
-    text: 'Cada jugador recibe dos cartas. La Mano fija el precio del pique y cada uno decide si entra. Si solo una persona entra, se le devuelve su aporte y se reparte de nuevo.',
+    text: 'Cada jugador recibe dos cartas. La Mano fija el precio del pique y cada uno decide si entra. Si todos pasan, nadie paga la banda. Si solo una persona entra, recupera su aporte y, al reiniciarse el pique, cobra la banda de quienes pasaron. El cupo no se renueva.',
     actions: ['Voy', 'Paso'],
     refs: ['pique', 'banda'],
   },
@@ -53,7 +53,7 @@ export const HAND_TIMELINE: readonly TimelineStep[] = [
   {
     id: 'paso-apuesta',
     title: 'Primera apuesta del pozo',
-    text: 'Con las cuatro cartas se abre el pozo principal, empezando por La Mano. Puedes pasar, igualar, subir o apostar todo lo que tienes.',
+    text: 'Con las cuatro cartas se abre el pozo principal, empezando por La Mano. Puedes pasar, igualar o subir. Con «Resto» apuestas lo que te queda de cupo o tu saldo si es menor.',
     actions: ['Paso', 'Igualar', 'Subir', 'Resto'],
     refs: ['apuesta-cuatro'],
   },
@@ -123,7 +123,7 @@ const GROUP_RANGES = [
   { id: 'bloque-preparacion', title: 'Preparación', from: 1, to: 5 },
   { id: 'bloque-jugar', title: 'Jugar la mano', from: 6, to: 18 },
   { id: 'bloque-resolver', title: 'Resolver la mano', from: 19, to: 21 },
-  { id: 'bloque-dinero', title: 'Dinero', from: 22, to: 23 },
+  { id: 'bloque-dinero', title: 'Fichas de prueba', from: 22, to: 23 },
   { id: 'bloque-conducta', title: 'Conducta y tiempos', from: 24, to: 27 },
 ] as const
 

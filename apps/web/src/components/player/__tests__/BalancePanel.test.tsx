@@ -3,16 +3,16 @@ import { render, screen } from '@testing-library/react'
 import { BalancePanel } from '../BalancePanel'
 
 describe('BalancePanel', () => {
-  it('muestra la etiqueta por defecto "Tu saldo" y el monto', () => {
+  it('muestra la etiqueta por defecto "Tus fichas demo" y el monto', () => {
     render(<BalancePanel cents={125000} />)
-    expect(screen.getByText('Tu saldo')).toBeInTheDocument()
+    expect(screen.getByText('Tus fichas demo')).toBeInTheDocument()
     expect(screen.getByText('1.250')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Tu saldo' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Tus fichas demo' })).toBeInTheDocument()
   })
 
-  it('trata null como cero', () => {
+  it('no simula saldo al recibir null', () => {
     render(<BalancePanel cents={null} />)
-    expect(screen.getByText('0')).toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
   })
 
   it('permite etiqueta personalizada, nota y acciones', () => {

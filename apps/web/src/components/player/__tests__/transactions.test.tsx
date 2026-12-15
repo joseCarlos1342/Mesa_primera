@@ -34,6 +34,14 @@ describe('isCredit', () => {
 })
 
 describe('transactionLabel', () => {
+  it.each([['demo_welcome', 'Bienvenida a Beta 1'], ['demo_recharge', 'Recarga gratuita de Beta 1']])(
+    'identifica el abono %s', (type, label) => {
+      expect(transactionLabel({ type })).toBe(label)
+      expect(isCredit({ type })).toBe(true)
+      expect(transactionIcon(type, true)).toBe(transactionIcon(type === 'demo_welcome' ? 'bonus' : 'deposit', true))
+    },
+  )
+
   it('etiqueta cada tipo conocido', () => {
     expect(transactionLabel({ type: 'deposit' })).toBe('Carga de saldo')
     expect(transactionLabel({ type: 'withdrawal' })).toBe('Retiro')
@@ -67,6 +75,10 @@ describe('formatTxDate', () => {
     expect(formatTxDate('no-es-fecha')).toBe('')
   })
 
+  it('usa hora de Colombia sin diferencias de espacios entre Node y el navegador', () => {
+    expect(formatTxDate('2026-12-14T01:00:00Z')).toBe('13 de dic · 20:00')
+  })
+
   it('formatea una fecha válida con separador', () => {
     expect(formatTxDate('2025-01-01T10:00:00.000Z')).toContain('·')
   })
@@ -80,7 +92,7 @@ describe('TransactionRow', () => {
       </ul>,
     )
     expect(screen.getByText('Carga de saldo')).toBeInTheDocument()
-    expect(screen.getByTestId('money')).toHaveTextContent('+$500')
+    expect(screen.getByTestId('money')).toHaveTextContent('+500 fichas')
     expect(screen.queryByText('Completado')).not.toBeInTheDocument()
   })
 
@@ -96,7 +108,7 @@ describe('TransactionRow', () => {
     )
     expect(screen.getByText('Retiro')).toBeInTheDocument()
     expect(screen.getByText('En revisión')).toBeInTheDocument()
-    expect(screen.getByTestId('money')).toHaveTextContent('\u2212$200')
+    expect(screen.getByTestId('money')).toHaveTextContent('\u2212200 fichas')
     fireEvent.click(screen.getByRole('button', { name: /retiro/i }))
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
@@ -110,4 +122,10 @@ describe('TransactionRow', () => {
     expect(screen.getByText('Transferencia enviada')).toBeInTheDocument()
     expect(screen.getByText('Rechazado')).toBeInTheDocument()
   })
+})
+
+it('identifica los dos lados de un envío de fichas demo', () => {
+  expect(transactionLabel({ type: 'demo_transfer', direction: 'credit' })).toBe('Fichas recibidas')
+  expect(transactionLabel({ type: 'demo_transfer', direction: 'debit' })).toBe('Fichas enviadas')
+  expect(transactionIcon('demo_transfer', true)).not.toBe(transactionIcon('demo_transfer', false))
 })

@@ -1,15 +1,13 @@
 [Unit]
-Description=Mesa Primera — actualizador del game-server (pull-based)
-Documentation=https://github.com/joseCarlos1342/Mesa_primera/blob/main/docs/deployment/vps_actualizacion_motor.md
+Description=Mesa Primera Beta 1 — actualizador del game-server (pull-based)
+Documentation=https://github.com/joseCarlos1342/Mesa_primera/blob/beta1-demo/docs/deployment/vps_actualizacion_motor.md
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=-/etc/mesa/deploy.env
-Environment=DOCKER_CONFIG=/run/mesa-deploy/docker
-ExecStart=/usr/local/bin/mesa-deploy
+ExecStart=/usr/local/bin/mesa-beta1-deploy
 TimeoutStartSec=10min
 # El script ya hace logging propio; systemd captura stderr en journald.
 StandardOutput=journal
@@ -30,5 +28,5 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 UMask=0077
-RuntimeDirectory=mesa-deploy
+RuntimeDirectory=mesa-beta1-deploy
 RuntimeDirectoryMode=0700

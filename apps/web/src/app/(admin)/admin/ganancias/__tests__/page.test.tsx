@@ -71,7 +71,7 @@ describe('GananciasPage', () => {
     expect(screen.getByTitle('game-1')).toHaveTextContent('game-1')
     expect(screen.getByText('Partida game-1')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /rake diario: 2 puntos/i })).toBeInTheDocument()
-    expect(screen.getAllByText((_, node) => node?.textContent === '$ 500').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText((_, node) => node?.textContent === '500 fichas').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('Página 2 de 2 (75 registros)')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /anterior/i })).toHaveAttribute('href', '/admin/ganancias?page=1')
     expect(screen.queryByRole('link', { name: /siguiente/i })).not.toBeInTheDocument()

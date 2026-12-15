@@ -2,10 +2,13 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["beta1-demo"]
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -18,15 +21,21 @@ jobs:
     env:
       CI: true
       NODE_ENV: test
+      MESA_BETA_TARGET: local
       NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
       NEXT_PUBLIC_GAME_SERVER_URL: http://localhost:2567
-      NEXT_PUBLIC_SOCKET_URL: http://localhost:2567
+      NEXT_PUBLIC_SOCKET_URL: http://localhost:2568
+      GAME_SERVER_URL: http://localhost:2567
+      SOCKET_URL: http://localhost:2568
       TURNSTILE_SECRET_KEY: ci-turnstile-secret
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
+          persist-credentials: false
+      - name: Verificar aislamiento de la publicación beta
+        run: /usr/bin/python3 -B -m unittest discover -s infra/vps/tests
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           run_install: false
@@ -74,13 +83,18 @@ jobs:
     timeout-minutes: 20
     env:
       CI: true
+      MESA_BETA_TARGET: local
       NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
       NEXT_PUBLIC_GAME_SERVER_URL: http://localhost:2567
-      NEXT_PUBLIC_SOCKET_URL: http://localhost:2567
+      NEXT_PUBLIC_SOCKET_URL: http://localhost:2568
+      GAME_SERVER_URL: http://localhost:2567
+      SOCKET_URL: http://localhost:2568
       TURNSTILE_SECRET_KEY: ci-turnstile-secret
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           run_install: false
@@ -92,6 +106,8 @@ jobs:
       - name: Instalar navegador de Playwright
         run: pnpm --filter web exec playwright install --with-deps chromium
       - run: pnpm --filter web build
+      - name: Verificar el destino de Beta 1 tras compilar
+        run: pnpm --filter web exec node scripts/check-beta-target.mjs
       - name: Levantar servidor web
         run: nohup pnpm --filter web exec next start -p 3000 > /tmp/next-smoke.log 2>&1 &
       - name: Esperar al servidor
@@ -105,19 +121,29 @@ jobs:
       - name: Ejecutar smoke e2e
         run: pnpm --filter web exec playwright test --config ../../playwright.config.ts e2e/landing.spec.ts e2e/admin-auth-theme.spec.ts
 
-  # ── Build & Push Game Server Image (solo en main, después de los checks) ─
-  # Publica una imagen inmutable a GHCR. NO toca el VPS: el VPS hace pull
-  # más tarde mediante `mesa-deploy` con guardrail (ver docs/deployment).
+  # Publicación desactivada hasta habilitar la variable de la demo.
   publish-game-server-image:
-    name: Publish game-server image (GHCR)
+    name: Publicar motor de Beta 1 en GHCR
     runs-on: ubuntu-latest
-    needs: [quality-gate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [quality-gate, e2e-smoke]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/beta1-demo' &&
+      github.event.deleted == false && vars.MESA_PUBLISH_BETA1_DEMO == 'true'
     permissions:
       contents: read
       packages: write
     steps:
+      - name: Exigir coincidencia exacta antes de acceder al registro
+        shell: bash
+        env:
+          PUBLISH_BETA: ${{ vars.MESA_PUBLISH_BETA1_DEMO }}
+          DELETED: ${{ github.event.deleted }}
+        run: |
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/beta1-demo ]]
+          [[ "$PUBLISH_BETA" == true && "$DELETED" == false && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
@@ -130,11 +156,16 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/${{ github.repository_owner }}/mesa-game-server
+          images: ghcr.io/${{ github.repository_owner }}/mesa-game-server-beta1-demo
+          flavor: latest=false
           tags: |
-            type=raw,value=main
-            type=sha,format=long,prefix=sha-
-      - name: Build and push image
+            type=raw,value=beta1-demo
+            type=sha,format=long,prefix=beta1-demo-sha-
+          labels: |
+            io.mesaprimera.channel=beta1-demo
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Construir y publicar la imagen
+        id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -142,9 +173,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Output digest
-        run: |
-          echo "Pushed image digests:"
-          echo "${{ steps.meta.outputs.tags }}"
+          cache-from: type=gha,scope=beta1-demo
+          cache-to: type=gha,scope=beta1-demo,mode=max
+      - name: Mostrar digest publicado
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: echo "$DIGEST"

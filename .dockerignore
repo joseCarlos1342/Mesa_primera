@@ -1,0 +1,9 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/game-server/package.json
+!apps/game-server/tsconfig.json
+!apps/game-server/src/**/*.ts
+apps/game-server/src/**/__tests__/**
+**/.env*

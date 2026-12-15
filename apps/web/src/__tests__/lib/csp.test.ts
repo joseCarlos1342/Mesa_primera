@@ -1,17 +1,17 @@
 import { buildContentSecurityPolicy, toWebSocketOrigin } from '@/lib/security/csp'
 
 describe('buildContentSecurityPolicy', () => {
-  const originalGameServerUrl = process.env.GAME_SERVER_URL
-  const originalSocketUrl = process.env.SOCKET_URL
+  const original = process.env
 
   beforeEach(() => {
+    process.env = { ...original }
+    delete process.env.MESA_BETA_TARGET
     process.env.GAME_SERVER_URL = 'https://vps24726.cubepath.net'
     process.env.SOCKET_URL = 'https://vps24726.cubepath.net'
   })
 
   afterEach(() => {
-    process.env.GAME_SERVER_URL = originalGameServerUrl
-    process.env.SOCKET_URL = originalSocketUrl
+    process.env = original
   })
 
   it('uses a nonce in production instead of unsafe script directives', () => {
@@ -24,9 +24,11 @@ describe('buildContentSecurityPolicy', () => {
       "script-src 'self' 'nonce-test-nonce' 'strict-dynamic' 'unsafe-inline' https://static.cloudflareinsights.com"
     )
     expect(csp).toContain(
-      "script-src-elem 'self' 'nonce-test-nonce' 'unsafe-inline' https://static.cloudflareinsights.com https://challenges.cloudflare.com https://primerariveradalos4ases.com/cdn-cgi/scripts/"
+      "script-src-elem 'self' 'nonce-test-nonce' 'unsafe-inline' https://static.cloudflareinsights.com https://challenges.cloudflare.com"
     )
+    expect(csp).not.toContain("https://primerariveradalos4ases.com/cdn-cgi/")
     expect(csp).toContain("style-src 'self' 'unsafe-inline'")
+    expect(csp).toContain("media-src 'self' blob:;")
     expect(csp).toContain("font-src 'self'")
     expect(csp).not.toContain('fonts.googleapis.com')
     expect(csp).not.toContain('fonts.gstatic.com')
@@ -34,6 +36,19 @@ describe('buildContentSecurityPolicy', () => {
     expect(csp).toContain('wss://vps24726.cubepath.net')
     expect(csp).not.toContain('vps23830.cubepath.net')
     expect(csp).toContain('https://*.basemaps.cartocdn.com')
+  })
+
+  it('solo autoriza los orígenes de voz de la beta con el destino verificado', () => {
+    process.env.MESA_BETA_TARGET = 'beta1-demo'
+    process.env.LIVEKIT_URL = 'wss://voz.beta.example.org'
+    process.env.MESA_BETA_LIVEKIT_URL = 'wss://voz.beta.example.org'
+    const policy = () => buildContentSecurityPolicy({ nonce: 'test', isDevelopment: false })
+    expect(policy()).toContain('wss://voz.beta.example.org')
+    expect(policy()).toContain('https://voz.beta.example.org')
+    expect(policy()).not.toContain('livekit.cloud')
+    delete process.env.MESA_BETA_LIVEKIT_URL
+    expect(policy()).not.toContain('voz.beta.example.org')
+    expect(policy()).not.toContain('livekit.cloud')
   })
 
   it('allows Carto tile domain in img-src for MapLibre map tiles', () => {
@@ -77,7 +92,17 @@ describe('buildContentSecurityPolicy', () => {
     })
 
     expect(csp).toContain("'unsafe-eval'")
+    expect(csp).not.toContain("https://primerariveradalos4ases.com/cdn-cgi/")
     expect(csp).toContain("style-src 'self' 'unsafe-inline'")
+  })
+
+  it('una compilación para el ensayo local solo autoriza el Supabase local', () => {
+    process.env.MESA_BETA_TARGET = 'local'
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321'
+    const csp = buildContentSecurityPolicy({ nonce: 'test-nonce', isDevelopment: false })
+    expect(csp).toContain('http://127.0.0.1:54321')
+    expect(csp).toContain('ws://127.0.0.1:54321')
+    expect(csp).not.toContain('supabase.co')
   })
 
   it('allows local game, socket, and supabase origins only in development', () => {

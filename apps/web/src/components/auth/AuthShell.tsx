@@ -1,9 +1,13 @@
 import type { ReactNode } from 'react'
+import Link from 'next/link'
+import { ChevronDown } from 'lucide-react'
 import { PageNav, type PageNavCta } from '@/components/landing/PageNav'
 import { PlayingCard } from '@/components/landing/PlayingCard'
 import { FOUR_ACES, cardId } from '@/components/landing/primeraHands'
 import { LOCAL_LOCATION } from '@/components/landing/landingLocation'
 import landing from '@/components/landing/landing.module.css'
+import { authTextLink } from './AuthForm'
+import { AccessHelp } from './access-help'
 import { AuthStepper } from './AuthStepper'
 import { DocumentBackground } from './DocumentBackground'
 import styles from './auth.module.css'
@@ -36,7 +40,29 @@ const DEFAULT_PANEL_TITLE = (
     Siéntate a <span className="italic text-brand-gold-light">la mesa</span>
   </>
 )
-const DEFAULT_PANEL_TEXT = 'Tu cuenta te espera con las mismas reglas que se juegan en el club.'
+const DEFAULT_PANEL_TEXT = 'Practica en la mesa y cuéntanos si encuentras algún problema.'
+
+export function BetaWelcome({ children, limits }: { readonly children: ReactNode; readonly limits?: ReactNode }) {
+  return (
+    <div className="text-base leading-relaxed">
+      <p><strong className="text-text-premium">Beta 1 gratuita.</strong> Juega con fichas de prueba sin valor en dinero y sin pagos.</p>
+      {limits ? (
+        <details className="group">
+          <summary className={`${authTextLink} cursor-pointer`}>
+            Ver límites de la beta
+            <ChevronDown className="h-5 w-5 group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          {limits}
+        </details>
+      ) : (
+        <Link href="/#promo" target="_blank" rel="noopener noreferrer" className={authTextLink}>
+          Ver límites de la beta<span className="sr-only"> (abre en otra pestaña)</span>
+        </Link>
+      )}
+      <p>{children}</p>
+    </div>
+  )
+}
 
 /**
  * Composición dividida del auth de jugador: paño y nogal con los 4 ases a la izquierda
@@ -100,6 +126,7 @@ export function AuthShell({
             </h1>
             {lead && <div className="mt-4 text-lg leading-relaxed text-[#d9d3bf]">{lead}</div>}
             <div className="mt-9">{children}</div>
+            <AccessHelp />
           </div>
         </main>
       </div>

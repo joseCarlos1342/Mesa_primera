@@ -10,6 +10,65 @@ describe('ActionControls', () => {
     jest.clearAllMocks();
   });
 
+  describe('Límite acumulado por mano de Beta 1', () => {
+    const mine = { room: mockRoom, isMyTurn: true, myChips: 1_600_000_000, handBetCents: 9_700_000 };
+
+    it('el pique reabierto solo compromete el resto disponible', () => {
+      render(<ActionControls {...mine} phase="PIQUE" currentMaxBet={500_000} piqueReopenActive />)
+      fireEvent.click(screen.getByRole('button', { name: 'Resto 3.000' }))
+      expect(mockRoom.send).toHaveBeenCalledWith('action', { action: 'voy', amount: 300_000 })
+    })
+
+    it.each(['APUESTA_4_CARTAS','GUERRA','CANTICOS','GUERRA_JUEGO','GUERRA_LATERAL'])(
+      'iguala parcialmente en %s sin usar el saldo reservado para otras manos', phase => {
+        render(<ActionControls {...mine} phase={phase} currentMaxBet={800_000} myRoundBet={400_000} />)
+        fireEvent.click(screen.getByRole('button', { name: 'IR Resto 3.000' }))
+        expect(mockRoom.send).toHaveBeenCalledWith('action', expect.objectContaining({ action: 'resto' }))
+      })
+
+    it.each(['PIQUE','GUERRA'])('no confirma una selección superior al cupo en %s', phase => {
+      const confirm = jest.fn()
+      render(<ActionControls {...mine} phase={phase} totalBet={500_000} onBetConfirm={confirm} />)
+      const button = screen.getByRole('button', { name: /IR!/ })
+      expect(button).toBeDisabled()
+      fireEvent.click(button)
+      expect(confirm).not.toHaveBeenCalled()
+    })
+
+    it('permite llegar al límite y exige que una subida supere al precio actual', () => {
+      const confirm = jest.fn()
+      const props = { ...mine, phase: 'GUERRA', totalBet: 300_000, myRoundBet: 200_000, onBetConfirm: confirm }
+      const { rerender } = render(<ActionControls {...props} currentMaxBet={500_000} />)
+      expect(screen.getByRole('button', { name: /IR!/ })).toBeDisabled()
+      rerender(<ActionControls {...props} currentMaxBet={400_000} />)
+      fireEvent.click(screen.getByRole('button', { name: /IR!/ }))
+      expect(confirm).toHaveBeenCalledTimes(1)
+    })
+
+    it('la validación solo permite igualar el cupo disponible y conserva el reclamo al agotarlo', () => {
+      const props = { ...mine, phase: 'JUEGO_VALIDACION', juegoValidation: { minPique: 500_000, hasJuego: true, handType: 'CHIVO' } }
+      const { rerender } = render(<ActionControls {...props} />)
+      fireEvent.click(screen.getByRole('button', { name: /igualar al principal 3.000/i }))
+      expect(mockRoom.send).toHaveBeenCalledWith('juego-validation-response', { action: 'call', amount: 300_000 })
+      rerender(<ActionControls {...props} handBetCents={10_000_000} isAllIn />)
+      expect(screen.queryByRole('button', { name: /igualar/i })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Llevo Juego' }))
+      expect(mockRoom.send).toHaveBeenCalledWith('juego-validation-response', { action: 'claim-juego' })
+    })
+
+    it('no ofrece apuestas al llegar al tope pero conserva descarte y declaración', () => {
+      const props = { ...mine, handBetCents: 10_000_000 }
+      const { rerender } = render(<ActionControls {...props} phase="GUERRA" currentMaxBet={500_000} />)
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      rerender(<ActionControls {...props} phase="DESCARTE" selectedCards={['01-O']} isAllIn />)
+      fireEvent.click(screen.getByRole('button', { name: /botar 1/i }))
+      expect(mockRoom.send).toHaveBeenCalledWith('action', { action: 'discard', droppedCards: ['01-O'] })
+      rerender(<ActionControls {...props} phase="DECLARAR_JUEGO" isAllIn validJuegoOption={{ hasJuego: true, handType: 'PRIMERA' }} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Llevo juego' }))
+      expect(mockRoom.send).toHaveBeenCalledWith('declarar-juego', { tiene: true })
+    })
+  })
+
   describe('LOBBY Phase', () => {
     it('Should return null or empty when it is not my turn', () => {
       const { container } = render(
@@ -61,7 +120,7 @@ describe('ActionControls', () => {
         />
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /VOY/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'VOY 10.000' }));
 
       expect(mockRoom.send).toHaveBeenCalledWith('action', { action: 'voy', amount: 1_000_000 });
       expect(onClearSelection).toHaveBeenCalled();
@@ -487,6 +546,7 @@ describe('ActionControls', () => {
         <ActionControls
           room={mockRoom}
           phase="JUEGO_VALIDACION"
+          myChips={500_000}
           isMyTurn={true}
           juegoValidation={{ hasJuego: true, handType: 'PRIMERA', minPique: 500000 }}
           onJuegoValidationResolved={jest.fn()}
@@ -509,6 +569,7 @@ describe('ActionControls', () => {
         <ActionControls
           room={mockRoom}
           phase="JUEGO_VALIDACION"
+          myChips={500_000}
           isMyTurn={true}
           juegoValidation={{ hasJuego: true, handType: 'SEGUNDA', minPique: 500_000 }}
           onJuegoValidationResolved={onResolved}
@@ -527,6 +588,7 @@ describe('ActionControls', () => {
         <ActionControls
           room={mockRoom}
           phase="JUEGO_VALIDACION"
+          myChips={500_000}
           isMyTurn={true}
           juegoValidation={{ hasJuego: false, handType: '', minPique: 500000 }}
           onJuegoValidationResolved={onResolved}
@@ -546,6 +608,7 @@ describe('ActionControls', () => {
         <ActionControls
           room={mockRoom}
           phase="JUEGO_VALIDACION"
+          myChips={500_000}
           isMyTurn={true}
           juegoValidation={null}
         />

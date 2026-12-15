@@ -1,11 +1,13 @@
+import { BETA_CREDIT_CENTS } from '@/lib/beta-credits'
+import { formatChips } from '@/utils/format'
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import styles from '../landing.module.css'
 
 const STEPS = [
-  { title: 'Regístrate', desc: 'Crea tu cuenta con tu número de celular. Rápido y seguro.' },
-  { title: 'Carga saldo', desc: 'Recarga vía Nequi desde tu billetera y quedas listo para la mesa.' },
-  { title: 'Juega', desc: 'Únete a una mesa activa o crea una nueva con tus amigos.' },
+  { title: 'Regístrate', desc: 'Crea tu cuenta durante el período de registro y verifica tu celular.' },
+  { title: 'Recibe tus fichas', desc: `Al completar tu perfil recibes ${formatChips(BETA_CREDIT_CENTS)} fichas de prueba gratis.` },
+  { title: 'Juega', desc: 'Elige una mesa, gira el celular y pulsa «Estoy listo» para jugar.' },
 ]
 
 export function StartSteps() {
@@ -21,7 +23,7 @@ export function StartSteps() {
               En tres pasos, <span className="italic text-brand-gold-light">a la mesa</span>
             </h2>
             <p className="mt-5 max-w-[36ch] text-lg leading-relaxed text-[#d9d3bf]">
-              Sin descargas obligatorias: entras desde el navegador del celular y, si quieres, la instalas como app.
+              Entra desde el navegador del celular. Instalar la app es opcional.
             </p>
             <Link
               href="/register/player"

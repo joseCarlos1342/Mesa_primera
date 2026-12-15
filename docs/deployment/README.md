@@ -1,5 +1,45 @@
 # Despliegue Canonico
 
+> **Beta 1 · 2026-12-14.** La guía inferior describe la instalación estable. En `beta1-demo` rige el [procedimiento específico de publicación y reversión](vps_actualizacion_motor.md#beta-1). El instalador de esta rama solo gestiona la demo. La publicación automática está desactivada en la configuración local y los destinos remotos siguen pendientes de verificación.
+
+## Respaldo de Beta 1
+
+Antes de reutilizar el proyecto actual, verificar la restauración en un destino aislado. El responsable del proyecto se reserva el restablecimiento. Un esquema, los secretos del flujo de pruebas y una copia en el propio proyecto son insuficientes. Según la [guía de respaldos de Supabase](https://supabase.com/docs/guides/platform/backups), el respaldo de PostgreSQL conserva metadatos de Storage y excluye los archivos. Revisar también las [limitaciones de clonación](https://supabase.com/docs/guides/platform/clone-project) y el [procedimiento de migración](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
+
+### Inventario previo al corte
+
+| Grupo | Elementos que se deben conciliar por separado |
+|---|---|
+| Acceso | Auth, identidades, MFA, sesiones y disparador de alta. En `public`, `profiles`, `user_devices`, `user_sanctions`, `player_stats`, `admin_mfa_recovery_codes` y `feature_flags`. Comprobar que el alta crea exactamente un perfil, una billetera y una fila de estadísticas. |
+| Economía | `wallets`, `ledger`, `transactions`, `deposit_requests`, `withdrawal_requests`, `player_transfers`, `bonus_*` y `pique_*`. Conservar referencias y secuencias. Investigar por separado la diferencia histórica de −1.000.000 centavos en una copia autorizada. No modificar saldos ni asientos directamente. |
+| Juego | `tables`, `table_seats`, `games`, `game_*`, `tournaments` y `tournament_participants`. Incluir recuperaciones, descartes, reembolsos, cancelaciones, revisiones y replays. Solo validar agregados de actividad. |
+| Atención y control | `support_*`, `issue_*`, `table_help_requests`, `admin_audit_log`, `admin_dispute_*` y `anti_cheat_events`. Mantener autoría y privacidad. |
+| Comunicaciones | `chat_messages`, `direct_messages`, `friendships`, `broadcast_*`, `notifications`, `notification_outbox`, `server_alerts` y, al migrar, `push_preferences` y `server_alert_inbox_receipts`. No reenviar mensajes del respaldo. |
+| Solo campaña | `beta_campaign` y `beta_voice_reports`. Archivar dentro del plazo de conservación. Producción parte de un proyecto independiente, sin trasladar fichas, cupos, teléfonos, sesiones ni historial de la demo. |
+
+La portada usa recursos de `apps/web/public`. Aunque no abra una consulta de negocio, necesita configuración pública válida en `layout.tsx` y `proxy.ts`. Una sesión existente atraviesa `utils/supabase/middleware.ts` y puede consultar Auth, perfiles y dispositivos o redirigir. Probar visita anónima y con sesión previa. Revisar las altas de la rama estable, confirmaciones, invitaciones, OAuth y sesiones que puedan seguir escribiendo al mismo proyecto. Mantener una página de mantenimiento independiente durante el corte.
+
+Para cada contenedor conservar un manifiesto privado con ruta, propietario, tipo, tamaño y SHA-256. Comparar los bytes restaurados y explicar tanto referencias ausentes como huérfanos. Regenerar enlaces firmados. No publicar el manifiesto.
+
+| Contenedor | Relación y control |
+|---|---|
+| `avatars` | Separar objetos públicos de identificadores incluidos y URL externas en `profiles.avatar_url`. |
+| `deposits` | `deposit_requests.proof_url`, privado. La demo bloquea operaciones sobre comprobantes. |
+| `support-attachments` | `support_attachments.storage_path`, ticket, remitente y propietario. Revisar también rutas históricas. |
+| `issue-attachments` | `issue_ticket_attachments.storage_path`, incidencia y autorización administrativa. |
+| `beta-voice` | WAV privado, operación, ticket, autor, tamaño y huella. Comprobar caducidad de 30 días y limpieza de huérfanos tras dos horas. No recuperar audios vencidos. |
+
+### Secuencia de corte y reversión
+
+1. Registrar fecha UTC, versión de migraciones, SHA de web y motor, punto recuperable y responsable. Cerrar registro y mesas en todos los accesos. Drenar manos, reservas y reconexiones. Ante contadores inciertos, operaciones pendientes o revisión manual abierta, aplazar el corte.
+2. Detener escritores de ambas ramas, temporizadores de actualización, recuperación, conciliación, limpieza, dispatcher, antiguos workers VAPID y reintentos BullMQ. Inventariar colas activas y diferidas, tareas programadas, webhooks y envíos ya aceptados. Evitar que un arranque repita operaciones o elimine archivos. Un HTTP 200 no prueba que el sistema esté detenido.
+3. Con autorización, custodiar copias cifradas independientes de base, roles, extensiones, rutinas, permisos, RLS, publicaciones, Auth, Storage, Redis y volúmenes. En el VPS separar `/srv/mesa/replays` de `/srv/mesa-beta1/replays`. Comparar JSON y vídeos con las referencias SQL antes de que los purgue la tarea de siete días. Inventariar en el gestor de secretos Vault, claves, dominios, Caddy, plantillas, redirecciones, MFA, Turnstile, Twilio, OneSignal, LiveKit y alertas. No copiar secretos a este registro.
+4. Restaurar aislado con salidas, temporizadores y consumidores bloqueados. Comparar catálogo, huellas, secuencias, objetos, RLS, denegaciones por rol, disparador de alta y publicaciones. Verificar usuarios sintéticos, MFA, acceso a adjuntos propios y denegación ajena. Conciliar cada billetera y el total. Medir pérdida máxima y duración de recuperación. Si faltan copias, permisos o evidencias, detenerse antes de restablecer.
+5. Antes de admitir operaciones se puede mantener la página de mantenimiento y volver al destino anterior verificado. Después de la primera operación, congelar, preservar el estado nuevo y conciliar referencias antes de decidir una migración compensatoria. No sobrescribir la base activa con una copia antigua, reproducir colas completas ni mezclar entornos.
+6. La campaña exige un esquema completo con configuración inicial, mesas, Auth y Storage verificados, sesiones anteriores invalidadas, claves independientes, integridad a cero y envíos controlados. Las migraciones antiguas por sí solas no reconstruyen el proyecto. Comprobar la apertura y el cierre del registro, los límites y la reversión antes de admitir al primer grupo.
+
+## Instalación estable
+
 Esta es la guia viva de despliegue de Mesa Primera. El stack operativo actual es:
 
 - Web en Vercel.

@@ -91,7 +91,7 @@ describe('globalSearch', () => {
     expect(logAdminAction).not.toHaveBeenCalled()
   })
 
-  it('busca por UUID en ledger, depósitos, retiros, replays, tickets y alertas', async () => {
+  it('busca por UUID en ledger, replays, tickets y alertas', async () => {
     const uuid = '123e4567-e89b-12d3-a456-426614174000'
     const roleQuery = profileRoleQuery('admin')
     const ledgerQuery = queryWithLimit([{ id: 'ledger-1', type: 'buy_in', direction: 'credit', amount_cents: 123400, created_at: '2026-01-01' }])
@@ -115,16 +115,14 @@ describe('globalSearch', () => {
     expect(result.error).toBeUndefined()
     expect(result.data?.detected).toEqual({ raw: uuid, type: 'uuid', normalized: uuid })
     expect(result.data?.matches).toEqual([
-      { entity: 'ledger', id: 'ledger-1', label: 'Ledger: buy_in credit $1234', detail: '2026-01-01' },
-      { entity: 'deposit', id: 'deposit-1', label: 'Depósito: $50000 (approved)', detail: '2026-01-02' },
-      { entity: 'withdrawal', id: 'withdrawal-1', label: 'Retiro: $25000 (pending)', detail: '2026-01-03' },
+      { entity: 'ledger', id: 'ledger-1', label: 'Ledger: buy_in credit 1.234 fichas', detail: '2026-01-01' },
       { entity: 'replay', id: 'replay-1', target_id: 'game-1', label: 'Replay: game-1', detail: '2026-01-04' },
       { entity: 'ticket', id: 'ticket-1', label: 'Ticket: open', detail: '2026-01-05' },
       { entity: 'alert', id: 'alert-1', label: 'Alerta: [high] Mesa bloqueada', detail: '2026-01-06' },
     ])
     expect(ledgerQuery.or).toHaveBeenCalledWith(`id.eq.${uuid},reference_id.eq.${uuid},game_id.eq.${uuid}`)
     expect(alertQuery.or).toHaveBeenCalledWith(`id.eq.${uuid},game_id.eq.${uuid},player_id.eq.${uuid}`)
-    expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'global_search', 'search', uuid, { detected_type: 'uuid', match_count: 6 })
+    expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'global_search', 'search', uuid, { detected_type: 'uuid', match_count: 4 })
   })
 
   it('busca por seed exacto y audita cantidad de replays encontrados', async () => {

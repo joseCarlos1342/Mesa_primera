@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Room } from '@colyseus/sdk'
-import { AlertCircle, Clock, Eye, LogOut, Wallet } from 'lucide-react'
+import { AlertCircle, Eye, LogOut } from 'lucide-react'
 
 export type LobbyStatus = '' | 'broke_choosing' | 'spectator_vote' | 'broke_rejected' | 'spectator' | 'recharge_pending'
 
@@ -11,21 +11,11 @@ export interface WaitingRoomLobby {
   readonly spectatorVoteTargetId: string
   readonly spectatorVotesFor: number
   readonly spectatorVotersTotal: number
-  readonly rechargeWaitVoting: boolean
-  readonly rechargeWaitTargetIds: readonly string[]
-  readonly rechargeWaitVotesWait: number
-  readonly rechargeWaitVotesNoWait: number
-  readonly rechargeWaitVotersTotal: number
-  readonly rechargeWaitMinutes: number
-  readonly rechargeWaitUntil: number
-  readonly rechargeWaitVoteDeadline?: number
   readonly spectatorVoteDeadline?: number
 }
 
 export const EMPTY_LOBBY: WaitingRoomLobby = {
   spectatorVoteTargetId: '', spectatorVotesFor: 0, spectatorVotersTotal: 0,
-  rechargeWaitVoting: false, rechargeWaitTargetIds: [], rechargeWaitVotesWait: 0, rechargeWaitVotesNoWait: 0,
-  rechargeWaitVotersTotal: 0, rechargeWaitMinutes: 0, rechargeWaitUntil: 0,
 }
 
 export const LOBBY_STATUS_LABEL: Record<Exclude<LobbyStatus, ''>, string> = {
@@ -33,7 +23,7 @@ export const LOBBY_STATUS_LABEL: Record<Exclude<LobbyStatus, ''>, string> = {
   spectator_vote: 'Pide espectar',
   broke_rejected: 'Sin saldo',
   spectator: 'Espectador',
-  recharge_pending: 'Recarga en revisión',
+  recharge_pending: 'Sin saldo',
 }
 
 const action =
@@ -42,21 +32,7 @@ const secondary = `${action} border border-[#8b6b2e]/80 text-text-premium hover:
 const voteButton =
   'inline-flex min-h-11 items-center justify-center rounded-lg border px-3 text-base font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light'
 
-function minutesLeft(until: number): number {
-  return Math.max(0, Math.ceil((until - Date.now()) / 60_000))
-}
-
-/** Reloj de minutos restantes; se actualiza cada 15 s. */
-function useMinutesLeft(until: number): number {
-  const [left, setLeft] = useState(() => minutesLeft(until))
-  useEffect(() => {
-    setLeft(minutesLeft(until))
-    if (!until) return
-    const id = setInterval(() => setLeft(minutesLeft(until)), 15_000)
-    return () => clearInterval(id)
-  }, [until])
-  return left
-}
+export const rechargeHint = 'Para recargar, sal de la mesa y abre Billetera. Puedes hacerlo una sola vez durante la beta, sin pagar.'
 
 /** Recuerda el voto propio mientras dure una misma votación. */
 function useVoted(voteKey: string): [boolean, () => void] {
@@ -69,13 +45,11 @@ interface SelfPanelProps {
   readonly status: Exclude<LobbyStatus, ''>
   readonly message?: string
   readonly lobby: WaitingRoomLobby
-  readonly onRecharge: () => void
   readonly onLeave?: () => void
 }
 
 /** Opciones del propio jugador que quedó sin saldo para el pique mínimo. */
-export function BrokeSelfPanel({ room, status, message, lobby, onRecharge, onLeave }: SelfPanelProps) {
-  const left = useMinutesLeft(lobby.rechargeWaitUntil)
+export function BrokeSelfPanel({ room, status, message, lobby, onLeave }: SelfPanelProps) {
   const leave = (
     <button type="button" onClick={onLeave ?? (() => room.send('broke-choice', { choice: 'leave' }))} className={`${action} border border-[#e74c3c]/60 text-[#f08a7e] hover:bg-[#2a0f0c]`}>
       <LogOut className="h-5 w-5" aria-hidden="true" />
@@ -95,36 +69,16 @@ export function BrokeSelfPanel({ room, status, message, lobby, onRecharge, onLea
     )
   }
 
-  if (status === 'recharge_pending' || status === 'spectator') {
+  if (status === 'spectator') {
     return (
       <div className="space-y-2">
-        <div role="status" className="rounded-lg border border-[#8b6b2e]/70 bg-[#0a2c20]/70 px-4 py-3">
+        <div role="status" className="rounded-lg border border-brand-gold/70 bg-surface-leather px-4 py-3">
           <p className="flex items-center gap-2 text-lg font-semibold text-text-premium">
-            {status === 'recharge_pending'
-              ? <><Clock className="h-5 w-5 text-[#c5a059]" aria-hidden="true" />Recarga en revisión</>
-              : <><Eye className="h-5 w-5 text-[#c5a059]" aria-hidden="true" />Estás como espectador</>}
+            <Eye className="h-5 w-5 text-brand-gold" aria-hidden="true" />
+            Estás como espectador
           </p>
-          <p className="mt-1 text-base text-[#d9d3bf]">
-            {status === 'recharge_pending'
-              ? 'Puedes mirar la mesa. Volverás a jugar si, después de acreditar la recarga y cobrar la banda pendiente, te alcanza para el pique.'
-              : 'Puedes mirar la mesa. Para volver a jugar, recarga tu saldo.'}
-          </p>
-          {status === 'recharge_pending' && lobby.rechargeWaitVoting && (
-            <p className="mt-1 text-base text-[#d9d3bf]">Los jugadores están decidiendo si te esperan.</p>
-          )}
-          {status === 'recharge_pending' && lobby.rechargeWaitUntil > 0 && (
-            <p className="mt-1 text-base text-[#d9d3bf]">
-              Te esperan <span className="font-mono tabular-nums text-text-premium">{lobby.rechargeWaitMinutes} minutos</span>
-              {' '}(quedan <span className="font-mono tabular-nums">{left}</span>).
-            </p>
-          )}
+          <p className="mt-1 text-base text-body-warm">{rechargeHint}</p>
         </div>
-        {status === 'spectator' && (
-          <button type="button" onClick={onRecharge} className={`${action} bg-brand-gold font-bold text-[#0a0a0a] hover:bg-brand-gold-light`}>
-            <Wallet className="h-5 w-5" aria-hidden="true" />
-            Recargar para seguir jugando
-          </button>
-        )}
         {leave}
       </div>
     )
@@ -138,15 +92,12 @@ export function BrokeSelfPanel({ room, status, message, lobby, onRecharge, onLea
           <h3 id="sin-saldo-titulo" className="text-lg font-semibold text-[#f6d5d0]">Te quedaste sin saldo</h3>
           {message && <p className="text-base text-[#f6d5d0]">{message}</p>}
           {status === 'broke_rejected' && (
-            <p className="mt-1 text-base text-[#f6d5d0]">Los jugadores no aceptaron que te quedes como espectador. Puedes recargar o salir.</p>
+            <p className="mt-1 text-base text-[#f6d5d0]">Los jugadores no aceptaron que te quedes como espectador.</p>
           )}
           <p className="mt-1 text-sm text-[#d9d3bf]">Si no eliges en un minuto, saldrás de la mesa.</p>
         </div>
       </div>
-      <button type="button" onClick={onRecharge} className={`${action} bg-brand-gold font-bold text-[#0a0a0a] hover:bg-brand-gold-light`}>
-        <Wallet className="h-5 w-5" aria-hidden="true" />
-        Recargar para seguir jugando
-      </button>
+      <p className="text-base text-body-warm">{rechargeHint}</p>
       {status === 'broke_choosing' && (
         <button type="button" onClick={() => room.send('broke-choice', { choice: 'spectate' })} className={secondary}>
           <Eye className="h-5 w-5" aria-hidden="true" />
@@ -180,57 +131,6 @@ export function SpectatorVotePanel({ room, lobby, nicknameOf }: VotePanelProps) 
         <div className="mt-2 grid grid-cols-2 gap-2">
           <button type="button" onClick={() => vote(false)} className={`${voteButton} border-[#e74c3c]/60 text-[#f08a7e] hover:bg-[#2a0f0c]`}>Rechazar</button>
           <button type="button" onClick={() => vote(true)} className={`${voteButton} border-[#2ecc71]/60 text-[#7fe0a6] hover:bg-[#0a2c20]`}>Aceptar</button>
-        </div>
-      )}
-    </section>
-  )
-}
-
-/** Votación de espera por una recarga en revisión, o aviso de la espera acordada. */
-export function RechargeWaitPanel({ room, lobby, nicknameOf }: VotePanelProps) {
-  const voteKey = lobby.rechargeWaitVoting ? `${lobby.rechargeWaitTargetIds.join(',')}` : ''
-  const [voted, markVoted] = useVoted(voteKey)
-  const left = useMinutesLeft(lobby.rechargeWaitUntil)
-  if (lobby.rechargeWaitTargetIds.length === 0) return null
-  const names = lobby.rechargeWaitTargetIds.map(nicknameOf).join(', ')
-
-  if (!lobby.rechargeWaitVoting) {
-    if (!lobby.rechargeWaitUntil) return null
-    return (
-      <p role="status" className="rounded-lg border border-[#8b6b2e]/70 bg-[#0a2c20]/70 px-4 py-3 text-base text-[#d9d3bf]">
-        Esperando la recarga de {names}: quedan <span className="font-mono tabular-nums text-text-premium">{left}</span> min.
-      </p>
-    )
-  }
-
-  const title = `¿Esperamos la recarga de ${names}?`
-  const send = (payload: { choice: 'wait'; minutes: 5 | 10 | 15 } | { choice: 'no_wait' }) => {
-    room.send('recharge-wait-vote', payload)
-    markVoted()
-  }
-  return (
-    <section aria-label={title} className="rounded-lg border border-[#8b6b2e]/70 bg-[#0a2c20]/70 px-4 py-3">
-      <p className="text-lg font-semibold text-text-premium">{title}</p>
-      <p className="text-sm text-[#bdb7a6]">
-        Gana la opción con más votos; si empatan, no se espera. El tiempo lo fija el primero que vota esperar.
-      </p>
-      <p className="mt-1 text-sm text-[#bdb7a6]">
-        Esperar <span className="font-mono tabular-nums">{lobby.rechargeWaitVotesWait}</span> · No esperar{' '}
-        <span className="font-mono tabular-nums">{lobby.rechargeWaitVotesNoWait}</span> · de{' '}
-        <span className="font-mono tabular-nums">{lobby.rechargeWaitVotersTotal}</span>
-      </p>
-      {voted ? (
-        <p className="mt-2 text-base font-semibold text-[#7fe0a6]">Voto registrado</p>
-      ) : (
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {([5, 10, 15] as const).map((minutes) => (
-            <button key={minutes} type="button" onClick={() => send({ choice: 'wait', minutes })} className={`${voteButton} border-[#8b6b2e]/80 font-mono tabular-nums text-text-premium hover:border-brand-gold`}>
-              Esperar {minutes} min
-            </button>
-          ))}
-          <button type="button" onClick={() => send({ choice: 'no_wait' })} className={`${voteButton} border-[#e74c3c]/60 text-[#f08a7e] hover:bg-[#2a0f0c]`}>
-            No esperar
-          </button>
         </div>
       )}
     </section>
