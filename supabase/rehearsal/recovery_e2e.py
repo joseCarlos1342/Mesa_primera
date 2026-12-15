@@ -9,7 +9,7 @@ Uso (desde la raíz del repositorio, sin red):
   desde cero: varias migraciones antiguas fallan sobre una base vacía (ver
   docs/testing/TESTING.md).
 - --after: versión de la última migración incluida en el dump; se aplican las
-  posteriores, en orden, como en producción.
+  posteriores en orden. La economía exclusiva de Beta 1 se ensaya en otro clon.
 
 Arranca PostgreSQL en un directorio temporal, por socket privado y sin puerto
 TCP, y ejecuta la prueba vitest `recovery-e2e.pg.test.ts` con RECOVERY_E2E=1. La
@@ -33,6 +33,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--schema', required=True, type=pathlib.Path)
     ap.add_argument('--after', default='20261107180947')
+    ap.add_argument('--recovery-only', action='store_true',
+                    help='Solo recuperación de tres clientes y campaña demo, sin la matriz de juego')
     args = ap.parse_args()
 
     pg = rehearse.pg_bin()
@@ -51,8 +53,8 @@ def main() -> None:
     atexit.register(subprocess.run, [pg / 'pg_ctl', '-D', data_dir, '-m', 'fast', 'stop'],
                     stdout=subprocess.DEVNULL)
 
-    def run(name: str, sql: str) -> None:
-        subprocess.run([pg / 'psql', '-Xq', '-v', 'ON_ERROR_STOP=1', '-d', 'postgres'], input=sql, text=True,
+    def run(name: str, sql: str, db: str = 'postgres') -> None:
+        subprocess.run([pg / 'psql', '-Xq', '-v', 'ON_ERROR_STOP=1', '-d', db], input=sql, text=True,
                        check=True, timeout=600, stdout=subprocess.DEVNULL)
         print('OK', name, flush=True)
 
@@ -61,10 +63,11 @@ def main() -> None:
     if schema.count(rehearse.VAULT) != 1:
         sys.exit('El dump no tiene la línea esperada de supabase_vault')
     run('esquema ' + hashlib.sha256(schema.encode()).hexdigest()[:16], schema.replace(rehearse.VAULT, ''))
-    pending = sorted(p for p in rehearse.MIGRATIONS.glob('*.sql') if p.name.split('_')[0] > args.after)
-    for path in pending:
-        run(f'{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}', path.read_text())
-    print(f'   {len(pending)} migraciones aplicadas', flush=True)
+    # El E2E clásico exige depósitos, ajustes y transferencias reales simuladas.
+    # Verificar también la variante demo sin habilitar esas rutas en la beta.
+    if rehearse.apply_migrations(run, args.after, stable_db='postgres', beta_db='beta_economy'):
+        test = rehearse.TESTS / '20261214205130_beta1_demo_economy.test.sql'
+        run(test.name, test.read_text(), 'beta_economy')
 
     env = dict(os.environ, RECOVERY_E2E='1', PSQL=str(pg / 'psql'),
                SUPABASE_URL='https://recovery-e2e.invalid', SUPABASE_SERVICE_ROLE_KEY='synthetic-test-only',
@@ -72,7 +75,10 @@ def main() -> None:
     env.pop('NEXT_PUBLIC_SUPABASE_URL', None)
     vitest = GAME_SERVER / 'node_modules/.bin/vitest'
     # La matriz de reconexión N=2–7 ejecuta más de mil casos con PostgreSQL real.
-    result = subprocess.run([vitest, 'run', TEST], cwd=GAME_SERVER, env=env, timeout=600)
+    command = [vitest, 'run', TEST, '--maxWorkers=3']
+    if args.recovery_only:
+        command.extend(['-t', 'E2E recuperación tras caída|E2E campaña demo'])
+    result = subprocess.run(command, cwd=GAME_SERVER, env=env, timeout=600)
     if result.returncode:
         sys.exit(result.returncode)
     print('E2E DE RECUPERACIÓN COMPLETO')

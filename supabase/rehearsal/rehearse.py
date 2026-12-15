@@ -13,6 +13,8 @@ Uso (desde la raíz del repositorio, sin red):
   ejecuta la suite SQL, cuyos fixtures suponen tablas vacías: ejecutarla aparte
   sin --data.
 - --after: versión de la última migración aplicada en el remoto.
+- --restore-drill: restaura antes y después de migrar. Sin --data también restaura y
+  vuelve a conciliar la campaña sintética cerrada, si se ensayó.
 
 Usa PostgreSQL en un directorio temporal, por socket privado y sin puerto TCP.
 No equivale a restaurar un backup real con Vault y roles gestionados.
@@ -24,10 +26,22 @@ HERE = pathlib.Path(__file__).resolve().parent
 MIGRATIONS = ROOT / 'supabase/migrations'
 TESTS = ROOT / 'supabase/tests'
 
+# Los contratos históricos que exigen depósitos, ajustes o transferencias
+# reales se ensayan sobre el último esquema que permite esas operaciones.
+BETA_ONLY = {'20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_reserve_seat.sql',
+             '20261214231006_beta1_demo_transfer.sql', '20261214234803_beta1_hand_limit.sql',
+             '20261215010755_beta1_voice_reports.sql', '20261215013358_beta1_ledger_reconciliation.sql',
+             '20261215015122_beta1_campaign_close.sql', '20261215031711_beta1_support_limits.sql'}
+REAL_FIXTURES = {
+    'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
+    'hand_cancel_races', 'hand_cancel_pique', 'ledger_append_only',
+    'transfers_test', 'transfers_races', 'integrity_rpcs_test', 'aal2_races',
+}
+
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
-    ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'postgres'),
+    ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'pique_test'),
     ('20261119040000_record_recovery_next_turn.test.sql', 'nextturn_test'),
     ('20261121000000_resumed_lease.test.sql', 'nextturn_test'),
     ('20261122010000_claim_recovery_successor.test.sql', 'nextturn_test'),
@@ -56,6 +70,21 @@ SUITE = [
     ('20261214144932_beta_bug_report_limits.test.sql', 'beta_reports_test'),
     ('20261214153000_complete_player_signup_profile.test.sql', 'signup_profile_test'),
     ('20261214185003_support_ticket_retry_races.test.sql', 'support_retry_races'),
+    ('20261214205130_beta1_demo_economy.test.sql', 'beta_economy'),
+    ('20261214205130_beta1_demo_economy_races.test.sql', 'beta_races'),
+    ('20261214212401_beta1_reserve_seat.test.sql', 'beta_seat'),
+    ('20261214212401_beta1_reserve_seat_races.test.sql', 'beta_seat_races'),
+    ('20261214231006_beta1_demo_transfer.test.sql', 'beta_transfer'),
+    ('20261214231006_beta1_demo_transfer_races.test.sql', 'beta_transfer_races'),
+    ('20261214234803_beta1_hand_limit.test.sql', 'beta_hand'),
+    ('20261214234803_beta1_hand_limit_races.test.sql', 'beta_hand_races'),
+    ('20261215010755_beta1_voice_reports.test.sql', 'beta_voice'),
+    ('20261215010755_beta1_voice_reports_races.test.sql', 'beta_voice_races'),
+    ('20261215013358_beta1_ledger_reconciliation.test.sql', 'beta_reconcile'),
+    ('20261215013358_beta1_ledger_reconciliation_races.test.sql', 'beta_reconcile_races'),
+    ('20261215015122_beta1_campaign_close.test.sql', 'beta_close'),
+    ('20261215015122_beta1_campaign_close_races.test.sql', 'beta_close_races'),
+    ('20261215031711_beta1_support_limits.test.sql', 'beta_support'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
@@ -79,21 +108,36 @@ def pg_bin() -> pathlib.Path:
     return pathlib.Path(found).parent
 
 
-def public_data(dump: str) -> str:
+def public_data(dump: str, *, required: set[str] | None = None) -> str:
     """Conserva los SET iniciales, los bloques COPY de public y sus secuencias."""
-    out, keep, header = [], False, True
+    out = []
+    tables = set()
+    copying = keep = False
+    header = True
     for line in dump.splitlines(keepends=True):
+        if copying:
+            if keep:
+                out.append(line)
+            if line.rstrip('\r\n') == '\\.':
+                copying = False
+            continue
         if line.startswith('COPY '):
-            header = False
-            keep = line.startswith('COPY "public".')
-        if header and (line.startswith('SET ') or line.startswith('SELECT pg_catalog.set_config')):
+            if not line.rstrip().endswith(' FROM stdin;'):
+                sys.exit('Formato COPY no reconocido')
+            header, copying = False, True
+            match = re.match(r'COPY (?:"public"|public)\.(?:"((?:[^"]|"")+)"|(\w+)) \(', line)
+            keep = match is not None
+            if match:
+                tables.add((match.group(1) or match.group(2)).replace('""', '"'))
+                out.append(line)
+        elif header and line.startswith(('SET ', 'SELECT pg_catalog.set_config')):
             out.append(line)
-        elif line.startswith("SELECT pg_catalog.setval('\"public\"."):
+        elif line.startswith(("SELECT pg_catalog.setval('\"public\".", "SELECT pg_catalog.setval('public.")):
             out.append(line)
-        elif keep:
-            out.append(line)
-            if line == '\\.\n':
-                keep = False
+    if copying or not tables:
+        sys.exit('Volcado incompleto o sin bloques COPY de public')
+    if required and required - tables:
+        sys.exit(f'Volcado parcial: faltan {len(required - tables)} tablas de public')
     return ''.join(out)
 
 
@@ -102,7 +146,7 @@ def auth_user_ids(dump: str) -> list[str]:
     ids, cols = [], None
     for line in dump.splitlines():
         if cols is None:
-            m = re.match(r'COPY "auth"\."users" \((.*)\) FROM stdin;$', line)
+            m = re.match(r'COPY (?:"auth"|auth)\.(?:"users"|users) \((.*)\) FROM stdin;$', line)
             if m:
                 cols = [c.strip().strip('"') for c in m.group(1).split(',')]
                 idx = cols.index('id')
@@ -113,6 +157,34 @@ def auth_user_ids(dump: str) -> list[str]:
     if not all(re.fullmatch(r'[0-9a-f-]{36}', i) for i in ids):
         sys.exit('auth.users con id inesperado')
     return ids
+
+
+def schema_hash(ddl: bytes) -> str:
+    """Huella del DDL de pg_dump, sin imprimir funciones ni privilegios."""
+    ddl = re.sub(rb'^\\(?:un)?restrict [A-Za-z0-9]+\r?$', b'', ddl, flags=re.M)
+    # PostgreSQL descompone BETWEEN en dos comparaciones y al restaurar
+    # elimina el paréntesis que las agrupa dentro de una cadena de AND.
+    ddl = re.sub(rb'^(    CONSTRAINT \w+ CHECK \(\()\((\((\w+) >= \d+\) AND \(\3 <= \d+\))\) AND ',
+                 rb'\1\2 AND ', ddl, flags=re.M)
+    return hashlib.sha256(ddl).hexdigest()
+
+
+def apply_migrations(run, after: str, *, stable_db: str | None, beta_db: str = 'postgres') -> bool:
+    """A partir de la primera migración exclusiva, conservar los dos contratos."""
+    pending = sorted(p for p in MIGRATIONS.glob('*.sql') if p.name.split('_')[0] > after)
+    split = False
+    for path in pending:
+        if stable_db and not split and path.name in BETA_ONLY:
+            clone = stable_db if beta_db == 'postgres' else beta_db
+            run(f'plantilla {clone}', f'CREATE DATABASE {clone} TEMPLATE postgres')
+            split = True
+        sql = path.read_text()
+        if split and path.name not in BETA_ONLY:
+            run(f'estable: {path.name}', sql, stable_db)
+        run(f'{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}', sql,
+            beta_db if split else 'postgres')
+    print(f'   {len(pending)} migraciones aplicadas', flush=True)
+    return split
 
 
 def main() -> None:
@@ -148,10 +220,47 @@ def main() -> None:
         return subprocess.check_output([pg / 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-d', db, '-c', sql],
                                        text=True)
 
-    def fingerprints(db: str, tables: list[str]) -> dict[str, str]:
-        return {t: query(f"select count(*)||':'||encode(sha256(convert_to(coalesce(string_agg(x::text,'|' "
-                         f"order by x::text),''),'UTF8')),'hex') from public.\"{t}\" x", db).strip()
-                for t in tables}
+    def fingerprints(db: str, tables: list[str], schema: str = 'public') -> dict[str, str]:
+        # Ordenar huellas de longitud fija evita ambigüedades si una fila contiene separadores.
+        return {table: query(f"""
+            SELECT count(*) || ':' || encode(sha256(convert_to(coalesce(string_agg(h, '' ORDER BY h), ''), 'UTF8')), 'hex')
+            FROM (SELECT encode(sha256(convert_to(x::text, 'UTF8')), 'hex') AS h
+                  FROM "{schema}"."{table.replace('"', '""')}" x) rows
+        """, db).strip() for table in tables}
+
+    def inventory(db: str) -> dict:
+        ddl = subprocess.check_output([pg / 'pg_dump', '--schema-only', db])
+        result = {'esquema': schema_hash(ddl)}
+        for schema in ('public', 'auth', 'storage'):
+            tables = query(f"SELECT tablename FROM pg_tables WHERE schemaname='{schema}' ORDER BY 1", db)
+            result[schema] = fingerprints(db, tables.splitlines(), schema)
+        sequences = query("""SELECT format('%I.%I', schemaname, sequencename) FROM pg_sequences
+                             WHERE schemaname IN ('public','storage','auth') ORDER BY 1""", db)
+        result['secuencias'] = {seq: query(f'SELECT last_value,is_called FROM {seq}', db)
+                                for seq in sequences.splitlines()}
+        return result
+
+    def restore(source: str, target: str) -> None:
+        expected = inventory(source)
+        archive = tmp / f'{source}.dump'
+        subprocess.run([pg / 'pg_dump', '-Fc', '-f', archive, source], check=True)
+        subprocess.run([pg / 'createdb', '-T', 'template0', target], check=True)
+        subprocess.run([pg / 'pg_restore', '--single-transaction', '--exit-on-error', '-d', target, archive],
+                       check=True)
+        actual = inventory(target)
+        for part in expected:
+            if expected[part] != actual[part]:
+                sys.exit(f'La restauración de {source} difiere en {part}')
+        census = query("""
+            SELECT format('%s tablas con RLS, %s políticas en public, %s tablas Realtime, triggers en auth.users=%s',
+              (SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p')
+                 AND relrowsecurity),
+              (SELECT count(*) FROM pg_policies WHERE schemaname='public'),
+              (SELECT count(*) FROM pg_publication_tables WHERE pubname='supabase_realtime'),
+              (SELECT count(*) FROM pg_trigger WHERE tgrelid='auth.users'::regclass AND NOT tgisinternal))
+        """, target).strip()
+        print(f"OK restauración {target}: {len(actual['public'])} tablas de public, "
+              f"{len(actual['secuencias'])} secuencias, {census} (Auth y Storage simulados)", flush=True)
 
     run('bootstrap sintético', BOOTSTRAP + (HERE / 'storage-stub.sql').read_text())
     schema = args.schema.read_text()
@@ -163,20 +272,20 @@ def main() -> None:
     before: dict[str, str] = {}
     if args.data:
         dump = args.data.read_text()
+        tables = query("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1").splitlines()
+        data = public_data(dump, required=set(tables) if args.restore_drill else None)
         ids = auth_user_ids(dump)
         run(f'{len(ids)} id de auth.users (sin otros campos)',
             'INSERT INTO auth.users(id) VALUES ' + ','.join(f"('{i}')" for i in ids) + ';' if ids else 'SELECT 1')
-        run('datos de public (auth y storage omitidos)', public_data(dump))
-        tables = query("select string_agg(tablename,',' order by tablename) from pg_tables "
-                       "where schemaname='public'").strip().split(',')
+        run('datos de public (auth y storage omitidos)', data)
         before = fingerprints('postgres', tables)
         rows = sum(int(v.split(':')[0]) for v in before.values())
         print(f'   {len(tables)} tablas, {rows} filas', flush=True)
 
-    pending = sorted(p for p in MIGRATIONS.glob('*.sql') if p.name.split('_')[0] > args.after)
-    for path in pending:
-        run(f'{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}', path.read_text())
-    print(f'   {len(pending)} migraciones aplicadas', flush=True)
+    if args.restore_drill:
+        restore('postgres', 'baseline_restored')
+
+    pre_beta = apply_migrations(run, args.after, stable_db=None if args.data else 'pre_beta')
 
     if args.data:
         after = fingerprints('postgres', tables)
@@ -185,11 +294,10 @@ def main() -> None:
             sys.exit(f'Las migraciones alteraron datos existentes: {changed}')
         print('OK datos existentes intactos tras las migraciones', flush=True)
 
-    base_tables = query("select string_agg(tablename,',' order by tablename) from pg_tables "
-                        "where schemaname='public'").strip().split(',')
-    snapshot = fingerprints('postgres', base_tables)
-    # Plantilla intacta del estado migrado para el simulacro de restauración.
-    run('plantilla del estado migrado', 'CREATE DATABASE postgres_migrated TEMPLATE postgres')
+    if args.restore_drill:
+        # Restaurar antes de que los fixtures escriban en los clones.
+        restore('postgres', 'restored')
+        print('OK pg_dump -Fc / pg_restore reproduce el contenido migrado', flush=True)
     created = {'postgres'}
     # Las pruebas de comportamiento usan fixtures que suponen tablas vacías;
     # con datos reales solo se comprueba aplicación, integridad y restauración.
@@ -197,21 +305,28 @@ def main() -> None:
         if not (TESTS / name).exists():
             sys.exit(f'Falta la prueba {name}')
         if db not in created:
-            # Igual que el ensayo validado: el clon parte del estado actual de postgres.
-            run(f'clon {db}', f'CREATE DATABASE {db} TEMPLATE postgres')
+            template = 'pre_beta' if pre_beta and db in REAL_FIXTURES else 'postgres'
+            run(f'clon {db} de {template}', f'CREATE DATABASE {db} TEMPLATE {template}')
             created.add(db)
         sql = (TESTS / name).read_text().replace('\\set ON_ERROR_STOP on', '')
         run(name, sql, db)
 
     if args.restore_drill:
-        archive = tmp / 'migrated.dump'
-        subprocess.run([pg / 'pg_dump', '-Fc', '-f', archive, 'postgres_migrated'], check=True)
-        subprocess.run([pg / 'createdb', '-T', 'template0', 'restored'], check=True)
-        subprocess.run([pg / 'pg_restore', '--single-transaction', '--exit-on-error', '-d', 'restored', archive],
-                       check=True)
-        if fingerprints('restored', base_tables) != snapshot:
-            sys.exit('La restauración no reproduce el contenido migrado')
-        print('OK pg_dump -Fc / pg_restore reproduce el contenido migrado', flush=True)
+        if 'beta_close' in created:
+            if pre_beta and query("SELECT to_regclass('public.beta_campaign') IS NULL AND "
+                                  "to_regprocedure('public.beta_reconcile_ledger()') IS NULL", 'pre_beta').strip() != 't':
+                sys.exit('El esquema común contiene objetos exclusivos de la campaña')
+            restore('beta_close', 'beta_close_restored')
+            run('campaña restaurada y conciliada tras el cierre', (TESTS / 'fixtures' / 'beta_archive.sql').read_text() + """
+                BEGIN READ ONLY;
+                SET LOCAL request.jwt.claims='{"role":"service_role"}';
+                DO $$ BEGIN
+                  IF pg_temp.beta_ready_for_archive() IS NOT TRUE OR public.beta_campaign_active('local')
+                    OR (SELECT count(*) FROM public.ledger)=0
+                  THEN RAISE EXCEPTION 'La copia restaurada no acredita un cierre completo'; END IF;
+                END $$;
+                ROLLBACK;
+            """, 'beta_close_restored')
     print('ENSAYO COMPLETO')
 
 

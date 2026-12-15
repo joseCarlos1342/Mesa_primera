@@ -10,7 +10,9 @@ CREATE SCHEMA race_tx;
 CREATE TABLE race_tx.ids AS SELECT gen_random_uuid() a, gen_random_uuid() b, gen_random_uuid() c, gen_random_uuid() d;
 GRANT USAGE ON SCHEMA race_tx TO service_role;
 GRANT SELECT ON race_tx.ids TO service_role;
-UPDATE public.feature_flags SET enabled = true WHERE key = 'transfers_enabled';
+-- El clon de carreras necesita la fila incluso si solo se restauró el esquema.
+INSERT INTO public.feature_flags (key, enabled) VALUES ('transfers_enabled', true)
+ON CONFLICT (key) DO UPDATE SET enabled = true;
 DO $$ DECLARE i race_tx.ids%ROWTYPE; u uuid; BEGIN
   SELECT * INTO STRICT i FROM race_tx.ids;
   FOREACH u IN ARRAY ARRAY[i.a, i.b, i.c, i.d] LOOP

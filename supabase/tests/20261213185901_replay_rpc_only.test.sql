@@ -5,6 +5,13 @@ DO $$ BEGIN
     RAISE EXCEPTION 'Se requiere el clon aislado replay_rpc_test';
   END IF;
 END $$;
+-- La mano de prueba debe poder abrirse también en el esquema de Beta 1.
+DO $$ BEGIN
+  IF to_regclass('public.beta_campaign') IS NOT NULL THEN
+    INSERT INTO public.beta_campaign(target,enabled,starts_at,ends_at)
+      VALUES ('local',true,now()-interval '1 hour',now()+interval '1 hour');
+  END IF;
+END $$;
 GRANT USAGE ON SCHEMA auth TO authenticated;
 INSERT INTO auth.users(id) SELECT ('30000000-0000-4000-8000-00000000000'||n)::uuid FROM generate_series(1,3) n;
 INSERT INTO public.profiles(id,username,role) VALUES

@@ -9,6 +9,10 @@ END $$;
 -- El bootstrap sintético no da USAGE en auth; Supabase sí (lo usa la política RLS).
 GRANT USAGE ON SCHEMA auth TO authenticated;
 
+-- Un volcado de estructura posterior al 5 de diciembre omite esta fila.
+INSERT INTO public.feature_flags (key, enabled) VALUES ('transfers_enabled', false)
+ON CONFLICT (key) DO NOTHING;
+
 CREATE SCHEMA tt;
 CREATE TABLE tt.u(name text PRIMARY KEY, id uuid NOT NULL DEFAULT gen_random_uuid());
 INSERT INTO tt.u(name) VALUES ('a'), ('b'), ('c'), ('d'), ('e');
