@@ -301,7 +301,10 @@ def main() -> None:
     def save_admin_baseline() -> None:
         subprocess.run([pg / 'pg_dump', '-Fc', '-f', tmp / 'admin_before.dump', 'postgres'], check=True)
 
-    pre_beta = apply_migrations(run, args.after, stable_db=None if args.data else 'pre_beta',
+    already_beta = query("SELECT to_regclass('public.beta_campaign') IS NOT NULL").strip() == 't'
+    if already_beta and not args.data:
+        print('Esquema de campaña: las pruebas del contrato anterior requieren una copia previa a B1.', flush=True)
+    pre_beta = apply_migrations(run, args.after, stable_db=None if args.data or already_beta else 'pre_beta',
                                 before_admin=save_admin_baseline if args.restore_drill else None)
 
     if args.data:
@@ -319,6 +322,9 @@ def main() -> None:
     # Las pruebas de comportamiento usan fixtures que suponen tablas vacías;
     # con datos reales solo se comprueba aplicación, integridad y restauración.
     for name, db in ([] if args.data else SUITE):
+        if already_beta and db in REAL_FIXTURES:
+            print(f'NO APLICA (contrato anterior a B1) {name}', flush=True)
+            continue
         if not (TESTS / name).exists():
             sys.exit(f'Falta la prueba {name}')
         if db not in created:

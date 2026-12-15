@@ -505,14 +505,14 @@ describe('SupabaseService — Extended Coverage', () => {
     [null, null, false],
     [null, { code: '23514' }, false],
   ])('cierre confirmado solo para la misma mano %j', async (data, error, expected) => {
-    const query = { update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+    const query = { in: vi.fn().mockReturnThis(), update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(), abortSignal: vi.fn().mockReturnThis(),
       maybeSingle: vi.fn().mockResolvedValue({ data, error }) };
     mockFrom.mockReturnValueOnce(query);
     await expect(SupabaseService.finishGameSession('mano')).resolves.toBe(expected);
     expect(query.update).toHaveBeenCalledWith({ status: 'finished' });
     expect(query.eq).toHaveBeenCalledWith('id', 'mano');
-    expect(query.eq).toHaveBeenCalledWith('status', 'in_progress');
+    expect(query.in).toHaveBeenCalledWith('status', ['in_progress', 'finished']);
   });
 
   describe('saveReplay', () => {

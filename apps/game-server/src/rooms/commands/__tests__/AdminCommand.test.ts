@@ -1,4 +1,4 @@
-import { resolveVoiceAuthorization } from '../../voice-authorization';
+import { rememberDepartedVoice, resolveVoiceAuthorization } from '../../voice-authorization';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from 'colyseus';
 import { handleDeleteRoom, handleAdminBan, handleAdminKick, handleAdminMute, handleAdminResolvePlayer, handleSanctionKick } from '../AdminCommand';
@@ -134,14 +134,13 @@ describe('AdminCommand moderation guards', () => {
       JSON.stringify(['room-1', remove.mock.calls[0][1]]));
   });
 
-  it('informa al supervisor si el motor no confirma el cierre', async () => {
+  it('el mensaje heredado de cierre no puede autorizar devoluciones', async () => {
     const admin = client('admin-session');
-    const adminControl = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('sin confirmación'));
+    const adminControl = vi.fn().mockResolvedValue(true);
     const target = { ...room(), adminHandId: 'g1', adminControl } as unknown as AdminRoom;
     await handleDeleteRoom(target, admin as unknown as Client, {});
+    expect(adminControl).not.toHaveBeenCalled();
     expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'close_not_confirmed' });
-    await handleDeleteRoom(target, admin as unknown as Client, {});
-    expect(admin.send).toHaveBeenCalledTimes(2);
   });
 
   it.each(['kick', 'ban', 'sanción'])('rechaza %s durante una mano si la cancelación no se confirma', async (kind) => {
@@ -265,6 +264,7 @@ describe('AdminCommand moderation guards', () => {
     r.state.players.clear();
     vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-1', roomId: 'room-1', userId: 'user-p1' }) as never);
     await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, payload);
+    expect(admin.send).toHaveBeenCalledWith('admin:sanction-kick-result', { requestId: 'req', kicked: false, voiceRemoved: false });
     vi.mocked(redis.call).mockRejectedValueOnce(new Error('Redis unavailable'));
     await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, payload);
     expect(admin.send).toHaveBeenCalledTimes(2);
@@ -275,12 +275,17 @@ describe('AdminCommand moderation guards', () => {
   it('revoca la voz usando la identidad verificada aunque el jugador ya no figure en el roster', async () => {
     const r = room();
     const admin = client('admin-session');
+    const previous = { ...r.state.players.get('p1')!, connected: true };
+    const voice = resolveVoiceAuthorization([previous], [], previous.supabaseUserId);
+    rememberDepartedVoice(r, previous);
     r.state.players.clear();
     const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
     const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
     vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-1', roomId: 'room-1', userId: 'user-p1' }) as never);
     await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });
-    expect(remove).toHaveBeenCalledWith('room-1', 'user-p1');
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
+    expect(remove.mock.calls[0][1]).not.toBe(previous.supabaseUserId);
     expect(admin.send).toHaveBeenCalledWith('admin:sanction-kick-result', { requestId: 'req', kicked: false, voiceRemoved: true });
   });
 

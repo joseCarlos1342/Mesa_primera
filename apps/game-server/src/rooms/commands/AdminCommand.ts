@@ -1,5 +1,5 @@
 import { scheduleVoiceRemoval } from "../../services/voice-removals";
-import { voiceIdentity } from "../voice-authorization";
+import { departedVoice, voiceIdentity } from "../voice-authorization";
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { LiveKitModerationService } from "../../services/LiveKitModerationService";
@@ -116,9 +116,11 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
       } else {
         kicked = confirmations.get(key)?.userId === proof.userId;
       }
-      const voiceId = confirmations.get(key)?.voiceId ?? proof.userId;
-      voiceRemoved = await LiveKitModerationService.removeParticipant(room.roomId, voiceId).catch(() => false);
-      if (!voiceRemoved) await scheduleVoiceRemoval(room.roomId, voiceId);
+      const voiceId = confirmations.get(key)?.voiceId ?? departedVoice(room, proof.userId);
+      if (voiceId && voiceId !== proof.userId) {
+        voiceRemoved = await LiveKitModerationService.removeParticipant(room.roomId, voiceId).catch(() => false);
+        if (!voiceRemoved) await scheduleVoiceRemoval(room.roomId, voiceId);
+      }
     }
   } catch { /* No confirmar una expulsión que no se pudo verificar. */ }
   client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked, voiceRemoved });
@@ -276,10 +278,7 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
 
 export async function handleDeleteRoom(room: MesaRoom, client: Client, _message: DeleteRoomPayload): Promise<void> {
   if (!room.spectators.has(client.sessionId)) return;
-  try {
-    if (await room.adminControl(room.adminHandId, "close")) return;
-  } catch {
-    // Una desconexión sin confirmar tampoco acredita el cierre.
-  }
+  // El canal de supervisión no autoriza cierres. Solo Mesas emite una orden
+  // vinculada al reparto, con segundo factor, permiso de un solo uso y auditoría.
   client.send("admin:moderation-blocked", { reason: "close_not_confirmed" });
 }

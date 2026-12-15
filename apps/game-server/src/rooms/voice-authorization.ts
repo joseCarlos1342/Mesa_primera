@@ -4,6 +4,26 @@ import { randomUUID } from 'node:crypto';
 // de modo que una retirada en tránsito nunca seleccione su conexión de voz.
 const seats = new WeakMap<VoiceAuthorizationPlayer, string>();
 
+// Un mandato de sanción puede llegar después de la salida del asiento.
+// Su comprobante dura 30 s. La identidad anterior nunca se entrega al navegador.
+const departed = new WeakMap<object, Map<string, { identity: string; expiresAt: number }>>();
+
+export function rememberDepartedVoice(room: object, player: VoiceAuthorizationPlayer) {
+  if (!player.supabaseUserId) return;
+  const identity = seats.get(player);
+  const recent = departed.get(room) ?? new Map<string, { identity: string; expiresAt: number }>();
+  const now = Date.now();
+  for (const [id, entry] of recent) if (entry.expiresAt <= now) recent.delete(id);
+  if (identity) recent.set(player.supabaseUserId, { identity, expiresAt: now + 60_000 });
+  else recent.delete(player.supabaseUserId);
+  departed.set(room, recent);
+}
+
+export function departedVoice(room: object, userId: string): string | undefined {
+  const entry = departed.get(room)?.get(userId);
+  return entry && entry.expiresAt > Date.now() ? entry.identity : undefined;
+}
+
 export function voiceIdentity(player: VoiceAuthorizationPlayer): string {
   return seats.get(player) ?? player.supabaseUserId ?? '';
 }

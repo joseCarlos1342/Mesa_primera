@@ -1360,7 +1360,7 @@ export class SupabaseService {
     if (!supabase || !gameId) return false;
     try {
       const { data, error } = await supabase.from('games').update({ status: 'finished' })
-        .eq('id', gameId).eq('status', 'in_progress').select('id,status')
+        .eq('id', gameId).in('status', ['in_progress', 'finished']).select('id,status')
         .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
       return !error && data?.id === gameId && data.status === 'finished';
     } catch {

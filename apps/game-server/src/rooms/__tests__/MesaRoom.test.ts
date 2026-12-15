@@ -9186,7 +9186,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       disconnectSpy.mockRestore();
     });
 
-    it('permite delete-room solo a un spectator admin validado', async () => {
+    it('rechaza el cierre directo incluso desde un espectador validado', async () => {
       const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-delete-admin' });
 
       await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-d2', userId: 'supa-d2', chips: 10_000_000 });
@@ -9200,7 +9200,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       admin.send('delete-room', { adminToken: 'test-token' });
       await new Promise(r => setTimeout(r, 200));
 
-      expect(disconnectSpy).toHaveBeenCalledTimes(1);
+      expect(disconnectSpy).not.toHaveBeenCalled();
       disconnectSpy.mockRestore();
     });
   });
@@ -19954,6 +19954,29 @@ describe('MesaRoom via Colyseus Testing', () => {
       advance.mockRestore();
     });
 
+    it('control administrativo salta el asiento que volvió como jugador en espera', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-espera');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first, next, third] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      const player = room.state.players.get(next)!;
+      room.state.players.delete(next);
+      player.id = 'en-espera';
+      player.isWaiting = true;
+      room.state.players.set(player.id, player);
+      internalRoom.seatOrder[internalRoom.seatOrder.indexOf(next)] = player.id;
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(advance).toHaveBeenCalledExactlyOnceWith(third);
+      advance.mockRestore();
+    });
+
     it('control administrativo descarta el turno diferido al cancelar la mano', async () => {
       const { room, internalRoom, players } = await activeHand('admin-pausa-cancelada');
       room.state.phase = 'PIQUE';
@@ -19983,6 +20006,27 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
       expect(SupabaseService.refundPlayer).not.toHaveBeenCalled();
       expect(stop).toHaveBeenCalledTimes(1);
+      stop.mockRestore();
+    });
+
+    it.each([true, false])('control administrativo reintenta solo el cierre sin quitar un bloqueo ajeno (%s)', async (alsoBlocked) => {
+      const { room, internalRoom } = await activeHand('admin-reintento-premiado');
+      room.state.phase = 'SHOWDOWN';
+      internalRoom.earlyAwardsPublished = true;
+      internalRoom.recoveryGameSessionReady = true;
+      const finished = vi.mocked(SupabaseService.finishGameSession).mockClear().mockResolvedValueOnce(false);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      expect(internalRoom.financialReviewLocked).toBe(true);
+      expect(stop).not.toHaveBeenCalled();
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(false);
+      await expect(internalRoom.adminControl('otro', 'close')).resolves.toBe(false);
+      if (alsoBlocked) internalRoom.lockForFinancialReview('Otra comprobación pendiente');
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(!alsoBlocked);
+      expect(finished).toHaveBeenCalledTimes(alsoBlocked ? 1 : 2);
+      expect(stop).toHaveBeenCalledTimes(alsoBlocked ? 0 : 1);
+      expect(internalRoom.financialReviewLocked).toBe(alsoBlocked);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
       stop.mockRestore();
     });
 
