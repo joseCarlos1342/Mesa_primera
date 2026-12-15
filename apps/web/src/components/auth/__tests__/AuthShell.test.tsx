@@ -21,12 +21,9 @@ jest.mock('../google-sign-in-button', () => ({ GoogleSignInButton: () => null })
 jest.mock('../turnstile-widget', () => ({ TurnstileWidget: () => null }))
 jest.mock('../avatar-selector', () => ({ AvatarSelector: () => null }))
 
-it.each([PlayerRegisterPage, CompleteGoogleRegistrationPage])('envía el código de invitación sin exigirlo en registro abierto (%p)', Page => {
+it.each([PlayerRegisterPage, CompleteGoogleRegistrationPage])('presenta el alta sin pedir invitación (%p)', Page => {
   render(<Page />)
-  const input = screen.getByLabelText('Código de invitación')
-  expect(input).not.toBeRequired()
-  fireEvent.change(input, { target: { value: 'beta-ejemplo' } })
-  expect(new FormData(input.closest('form')!).get('inviteCode')).toBe('beta-ejemplo')
+  expect(screen.queryByLabelText('Código de invitación')).not.toBeInTheDocument()
 })
 
 describe('AuthShell', () => {

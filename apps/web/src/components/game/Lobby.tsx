@@ -13,7 +13,6 @@ import { formatAmount } from '@/utils/format'
 import type { LobbyTable } from '@/app/actions/admin-tables'
 import { AuthAlert } from '@/components/auth/AuthForm'
 import { ConfirmDialog } from '@/components/player/ConfirmDialog'
-import { BugReport } from '@/components/player/bug-report'
 import { PageHeader, Section, playerButton } from '@/components/player/PlayerUI'
 import { LobbyTableCard, ServerStatusBar, toTableView, type ServerStatus } from './LobbyParts'
 import { getBlockingBrowserRequirements } from '@/lib/browser-requirements'
@@ -415,7 +414,6 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     <>
       <PageHeader
         title="Mesas"
-        action={<BugReport origin="Lobby" />}
         lead="Elige una mesa libre para abrirla o entra a una donde ya hay jugadores."
       />
 

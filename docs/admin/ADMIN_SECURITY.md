@@ -172,19 +172,19 @@ WITH CHECK (
 );
 ```
 
-### Perfiles y sanciones · cambio local de Beta 1
+### Perfiles y sanciones · pendiente de despliegue
 
 `20261213000000_profile_privacy.sql` retira la lectura general de perfiles. La sesión puede leer su propia fila; para leer otras filas privadas necesita rol administrativo y AAL2. `search_player_aliases` y `my_player_friendships` no devuelven nombre real ni teléfono.
 
 La edición directa se limita a `username`, `full_name` y `avatar_url`. `sync_my_auth_profile` consulta Auth, `rotate_my_profile_device` genera el identificador y `set_player_ban` exige admin AAL2 y registra la sanción en la misma transacción. La prueba `supabase/tests/20261213000000_profile_privacy.test.sql` verifica estos límites en PostgreSQL desechable. No implica que la migración esté aplicada en producción.
 
-### Supervisión, difusiones y ajustes · cambio local de Beta 1
+### Supervisión, difusiones y ajustes · pendiente de despliegue
 
 `admin-guard.ts` comprueba el nivel actual de la sesión, no el nivel al que podría ascender. Se requiere admin con AAL2 para emitir tokens de supervisión, enviar o consultar difusiones y ajustar reclamos. Si falla la comprobación MFA, la acción se deniega.
 
 `20261213184434_admin_aal2_guards.sql` exige también AAL2 en las políticas de difusión y en `resolve_support_issue_adjustment`. La función interna no concede ejecución a clientes. Las notificaciones sociales se generan por RPC o triggers; el destinatario solo puede actualizar `read_at` e `is_read`. Ensayo local: `supabase/tests/20261213184434_admin_aal2_guards.test.sql`. Despliegue pendiente.
 
-### Replays · cambio local de Beta 1
+### Replays · pendiente de despliegue
 
 `20261213185901_replay_rpc_only.sql` retira las políticas de lectura directa de `game_replays` y los privilegios de `anon` y `authenticated`. El motor conserva la inserción y los clientes consultan las RPC de historial. La prueba homónima comprueba que ni siquiera un `GRANT SELECT` accidental exponga filas a jugadores o administradores. Este cambio no añade MFA a las RPC administrativas históricas ni está desplegado.
 

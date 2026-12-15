@@ -3,8 +3,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PlayerDashboard } from '../PlayerDashboard'
 import { getWalletData } from '@/app/actions/wallet'
 
-jest.mock('@/app/actions/support', () => ({ createSupportIssue: jest.fn() }))
-
 jest.mock('@/app/actions/wallet', () => ({
   getWalletData: jest.fn(),
 }))
@@ -55,9 +53,7 @@ describe('PlayerDashboard', () => {
     render(<PlayerDashboard initialData={initialData} />)
 
     expect(screen.getByText('Tu saldo')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Reportar bug' }))
-    expect(screen.getByRole('dialog')).toHaveTextContent('Inicio')
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    expect(screen.queryByRole('button', { name: 'Reportar bug' })).not.toBeInTheDocument()
     expect(screen.getByText('1.250')).toBeInTheDocument()
     // Datos iniciales válidos: no se repite la petición.
     expect(mockGetWalletData).not.toHaveBeenCalled()

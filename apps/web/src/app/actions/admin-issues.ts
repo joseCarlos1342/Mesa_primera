@@ -32,18 +32,14 @@ async function getAdminClient() {
   return { supabase, error: null } as const
 }
 
-export async function listAdminIssueTickets(onlyBeta = false): Promise<Result<AdminIssueTicket[]>> {
+export async function listAdminIssueTickets(): Promise<Result<AdminIssueTicket[]>> {
   const { supabase, error: authError } = await getAdminClient()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
 
-  let query = supabase
+  const { data, error } = await supabase
     .from('issue_tickets')
     .select('id, user_id, category, description, transaction_reference, table_reference, occurred_at, status, resolution_notes, created_at, updated_at')
     .eq('status', 'open')
-
-  if (onlyBeta) query = query.eq('category', 'beta_bug')
-
-  const { data, error } = await query
     .order('updated_at', { ascending: false })
     .limit(100)
 

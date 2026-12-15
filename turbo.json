@@ -32,8 +32,7 @@
         "GOOGLE_CLIENT_SECRET",
         "TURNSTILE_SECRET_KEY",
         "PUBLIC_DEV_HOST",
-        "BETA_REGISTRATION_MODE",
-        "BETA_INVITE_CODES"
+        "PLAYER_REGISTRATION_MODE"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [

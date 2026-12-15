@@ -98,14 +98,12 @@ describe('support actions', () => {
     })
   })
 
-  it('distingue el límite de beta de un fallo de red y no admite referencias adicionales', async () => {
-    const rpc = jest.fn().mockResolvedValue({ data: { success: false, code: 'beta_limit' }, error: null })
+  it('rechaza categorías ajenas al centro de ayuda antes de usar la RPC', async () => {
+    const rpc = jest.fn()
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
-    const report = { category: 'beta_bug' as const, message: '[Bug beta · Lobby] Sin mesas' }
-    await expect(createSupportIssue({ ...report, tableReference: 'privado' })).resolves.toHaveProperty('error')
+    const report = { category: 'beta_bug', message: 'Sin mesas' } as unknown as Parameters<typeof createSupportIssue>[0]
+    await expect(createSupportIssue(report)).resolves.toHaveProperty('error')
     expect(rpc).not.toHaveBeenCalled()
-    await expect(createSupportIssue(report)).resolves.toEqual({ error: 'Límite de reportes alcanzado. Inténtalo en 10 minutos.' })
-    expect(rpc).toHaveBeenCalledTimes(1)
   })
 
   it('rechaza un reclamo financiero sin referencia antes de llamar la RPC', async () => {

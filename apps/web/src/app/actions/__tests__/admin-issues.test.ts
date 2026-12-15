@@ -20,7 +20,7 @@ describe('listAdminIssueTickets', () => {
   it('devuelve reclamos formales para un administrador', async () => {
     const limit = jest.fn().mockResolvedValue({ data: [{ id: 'issue-1', category: 'deposit_missing' }], error: null })
     const order = jest.fn().mockReturnValue({ limit })
-    const eq = jest.fn().mockImplementation(() => ({ order, eq }))
+    const eq = jest.fn().mockReturnValue({ order })
     const select = jest.fn().mockReturnValue({ eq })
     const single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const roleQuery = { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }
@@ -32,9 +32,6 @@ describe('listAdminIssueTickets', () => {
 
     await expect(listAdminIssueTickets()).resolves.toEqual({ data: [{ id: 'issue-1', category: 'deposit_missing' }] })
     expect(supabase.from).toHaveBeenCalledWith('issue_tickets')
-    expect(eq).not.toHaveBeenCalledWith('category', 'beta_bug')
-    await listAdminIssueTickets(true)
-    expect(eq).toHaveBeenCalledWith('category', 'beta_bug')
   })
 
   it('bloquea la bandeja para usuarios no administradores', async () => {

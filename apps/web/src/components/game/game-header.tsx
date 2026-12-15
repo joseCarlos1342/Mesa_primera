@@ -2,7 +2,6 @@ import { Menu, ShoppingCart, LogOut, HelpCircle, X, Mic, Headphones, Maximize, M
 import { useState, useRef, useEffect, type ComponentType, type SVGProps } from 'react'
 import { useFullscreen } from '@/hooks/useFullscreen'
 import { ConfirmDialog } from '@/components/player/ConfirmDialog'
-import { BugReport } from '@/components/player/bug-report'
 
 type IconType = ComponentType<SVGProps<SVGSVGElement>>
 
@@ -65,7 +64,7 @@ export function GameHeader({ onMenuClick }: { onMenuClick?: () => void }) {
   return (
     <>
       <header className="pointer-events-none absolute left-0 top-0 z-50 flex h-14 w-full items-center justify-between px-3 pt-[env(safe-area-inset-top,0px)] md:h-16 md:px-6 landscape:h-12 md:landscape:h-16">
-        <div className="relative z-10" ref={menuRef}>
+        <div className="relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => setIsMenuOpen(!isMenuOpen)}
@@ -101,10 +100,6 @@ export function GameHeader({ onMenuClick }: { onMenuClick?: () => void }) {
               <MenuItem icon={LogOut} label="Abandonar partida" tone="danger" onSelect={select(() => setShowExitConfirm(true))} />
             </div>
           )}
-        </div>
-
-        <div className="absolute left-3 top-full md:left-6">
-          <BugReport origin="Mesa" />
         </div>
 
         <button

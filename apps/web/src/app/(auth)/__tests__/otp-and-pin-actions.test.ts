@@ -1150,9 +1150,9 @@ describe('OTP y PIN auth actions', () => {
     expect(redirect).toHaveBeenCalledWith('/login/admin')
   })
 
-  it('bloquea registerPlayer y completeGoogleRegistration cuando BETA_REGISTRATION_MODE=closed (AUTH-01)', async () => {
-    const prevMode = process.env.BETA_REGISTRATION_MODE
-    process.env.BETA_REGISTRATION_MODE = 'closed'
+  it.each(['closed', 'desconocido'])('bloquea ambas altas cuando PLAYER_REGISTRATION_MODE=%s', async mode => {
+    const prevMode = process.env.PLAYER_REGISTRATION_MODE
+    process.env.PLAYER_REGISTRATION_MODE = mode
     const supabase = buildSupabase()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
     try {
@@ -1162,7 +1162,7 @@ describe('OTP y PIN auth actions', () => {
         nickname: 'AsDeOros',
       }))
       expect(regResult).toEqual({
-        error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.',
+        error: 'El registro está cerrado temporalmente. Inténtalo más tarde.',
       })
 
       const googleResult = await completeGoogleRegistration(null, formData({
@@ -1171,17 +1171,17 @@ describe('OTP y PIN auth actions', () => {
         nickname: 'AsDeOros',
       }))
       expect(googleResult).toEqual({
-        error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.',
+        error: 'El registro está cerrado temporalmente. Inténtalo más tarde.',
       })
       expect(supabase.auth.signInWithOtp).not.toHaveBeenCalled()
     } finally {
-      if (prevMode === undefined) delete process.env.BETA_REGISTRATION_MODE
-      else process.env.BETA_REGISTRATION_MODE = prevMode
+      if (prevMode === undefined) delete process.env.PLAYER_REGISTRATION_MODE
+      else process.env.PLAYER_REGISTRATION_MODE = prevMode
     }
   })
 
   it('resendOtp valida flujo, teléfono, cuotas y reenvía con shouldCreateUser:false (AUTH-05)', async () => {
-    const prevMode = process.env.BETA_REGISTRATION_MODE
+    const prevMode = process.env.PLAYER_REGISTRATION_MODE
     const supabase = buildSupabase()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
 
@@ -1190,11 +1190,11 @@ describe('OTP y PIN auth actions', () => {
         error: 'Flujo de verificación inválido.',
       })
 
-      process.env.BETA_REGISTRATION_MODE = 'closed'
+      process.env.PLAYER_REGISTRATION_MODE = 'closed'
       await expect(resendOtp(TEST_PHONE_E164, 'register')).resolves.toEqual({
-        error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.',
+        error: 'El registro está cerrado temporalmente. Inténtalo más tarde.',
       })
-      delete process.env.BETA_REGISTRATION_MODE
+      delete process.env.PLAYER_REGISTRATION_MODE
 
       await expect(resendOtp('123', 'login')).resolves.toEqual({
         error: 'Número de teléfono inválido.',
@@ -1229,8 +1229,8 @@ describe('OTP y PIN auth actions', () => {
         error: 'No pudimos reenviar el código. Inténtalo de nuevo en unos momentos.',
       })
     } finally {
-      if (prevMode === undefined) delete process.env.BETA_REGISTRATION_MODE
-      else process.env.BETA_REGISTRATION_MODE = prevMode
+      if (prevMode === undefined) delete process.env.PLAYER_REGISTRATION_MODE
+      else process.env.PLAYER_REGISTRATION_MODE = prevMode
     }
   })
 })

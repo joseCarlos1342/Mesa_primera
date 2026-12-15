@@ -9,7 +9,7 @@ import { hasAal2 } from './admin-guard'
 // ─── Types ───────────────────────────────────────────────────
 
 export type SupportTicketStatus = 'pending' | 'attended' | 'finalized'
-const supportIssueCategories = ['deposit_missing', 'transfer_missing', 'withdrawal_missing', 'table_error', 'other', 'beta_bug'] as const
+const supportIssueCategories = ['deposit_missing', 'transfer_missing', 'withdrawal_missing', 'table_error', 'other'] as const
 const supportTicketStatusSchema = z.enum(['pending', 'attended', 'finalized'])
 const ticketIdSchema = z.string().uuid()
 const messageSchema = z.string().trim().min(1, 'El mensaje no puede estar vacío').max(5000, 'El mensaje es demasiado largo')
@@ -36,9 +36,6 @@ const supportIssueSchema = z.object({
   }
   if (issue.category === 'table_error' && !issue.tableReference) {
     context.addIssue({ code: 'custom', message: 'El ID de mesa es obligatorio para este reclamo', path: ['tableReference'] })
-  }
-  if (issue.category === 'beta_bug' && (issue.transactionReference || issue.tableReference || issue.occurredAt)) {
-    context.addIssue({ code: 'custom', message: 'Los reportes de beta no admiten referencias adicionales' })
   }
 })
 
@@ -122,7 +119,6 @@ export async function createSupportIssue(input: z.input<typeof supportIssueSchem
   }) as { data: { success: boolean; code?: string; error?: string; ticket_id?: string; message_id?: string } | null; error: { message: string } | null }
 
   if (error) return { error: 'No fue posible registrar el reclamo' }
-  if (data?.code === 'beta_limit') return { error: 'Límite de reportes alcanzado. Inténtalo en 10 minutos.' }
   if (!data?.success || !data.ticket_id || !data.message_id) return { error: 'No fue posible registrar el reclamo' }
   return { data: { ticket_id: data.ticket_id, message_id: data.message_id } }
 }

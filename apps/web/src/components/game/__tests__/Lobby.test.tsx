@@ -99,8 +99,6 @@ function makeLobbyRoom() {
   }
 }
 
-jest.mock('@/app/actions/support', () => ({ createSupportIssue: jest.fn() }))
-
 describe('Lobby', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -151,8 +149,7 @@ describe('Lobby', () => {
     expect(sessionStorage.getItem('reconnectionToken_room-77')).toBeNull()
     // Al cancelar, vuelve a mostrarse el encabezado de mesas.
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Mesas' })).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'Reportar bug' }))
-    expect(screen.getByRole('dialog')).toHaveTextContent('Lobby')
+    expect(screen.queryByRole('button', { name: 'Reportar bug' })).not.toBeInTheDocument()
   })
 
   it('renderiza encabezado, saldo y placeholders de mesas comunes cuando no hay rooms activas', async () => {

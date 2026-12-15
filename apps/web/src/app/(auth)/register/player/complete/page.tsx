@@ -163,7 +163,6 @@ export default function CompleteGoogleRegistrationPage() {
         />
 
         <AvatarSelector onSelect={setSelectedAvatar} selectedId={selectedAvatar} />
-        <AuthField label="Código de invitación" name="inviteCode" hint="Si no recibiste un código, deja este campo vacío." autoComplete="off" autoCapitalize="none" spellCheck={false} />
         <input type="hidden" name="avatarId" value={selectedAvatar} />
 
         <AuthButton type="submit" pending={isPending}>

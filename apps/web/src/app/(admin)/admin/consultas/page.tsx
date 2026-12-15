@@ -85,15 +85,14 @@ function ArchiveLink({ total }: { total: number }) {
 export default async function ConsultasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; beta?: string }>
+  searchParams: Promise<{ q?: string }>
 }) {
-  const { q, beta } = await searchParams
+  const { q } = await searchParams
   const query = q?.trim() || ''
-  const onlyBeta = beta === '1'
 
   if (!query) {
     const [issues, archivedCount] = await Promise.all([
-      listAdminIssueTickets(onlyBeta),
+      listAdminIssueTickets(),
       countAdminArchivedIssueTickets(),
     ])
     const archivedTotal = archivedCount.data ?? 0
@@ -109,15 +108,8 @@ export default async function ConsultasPage({
           <SectionHeading
             id="claims-title"
             title="Bandeja de reclamos"
-            description={onlyBeta ? 'Reportes de bugs de la Beta 1.' : 'Tickets formales reportados desde el Centro de Ayuda.'}
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <ButtonLink href={onlyBeta ? '/admin/consultas' : '/admin/consultas?beta=1'} size="sm">
-                  {onlyBeta ? 'Todos los reclamos' : 'Solo bugs de beta'}
-                </ButtonLink>
-                {archivedTotal > 0 ? <ArchiveLink total={archivedTotal} /> : null}
-              </div>
-            }
+            description="Tickets formales reportados desde el Centro de Ayuda."
+            actions={archivedTotal > 0 ? <ArchiveLink total={archivedTotal} /> : undefined}
           />
           {issues.error ? (
             <p role="alert" className="rounded-xl border border-adm-danger/30 bg-adm-danger/10 px-4 py-3 text-[13px] text-adm-fg">{issues.error}</p>

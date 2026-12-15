@@ -22,7 +22,6 @@ import { enforceSessionPolicy } from './auth-actions-helpers'
 import { normalizePhone } from '@/lib/phone'
 import { logAdminAction } from '@/app/actions/admin-audit'
 import { verifyTurnstile } from '@/lib/security/turnstile'
-import { checkBetaRegistrationAccess, getBetaRegistrationMode } from '@/lib/security/beta-registration'
 
 const DEVICE_COOKIE_NAME = 'device_trusted_id'
 const DEVICE_TRUST_DAYS = 30
@@ -243,6 +242,12 @@ async function provisionMissingPhoneAuthUser(phone: string) {
   return { recovered: true as const, reason: 'created' as const }
 }
 
+const registrationClosed = 'El registro está cerrado temporalmente. Inténtalo más tarde.'
+
+function registrationOpen() {
+  return (process.env.PLAYER_REGISTRATION_MODE ?? 'open').trim().toLowerCase() === 'open'
+}
+
 /**
  * Inicia el proceso de REGISTRO para un nuevo jugador.
  */
@@ -253,8 +258,7 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   const rl = await enforceRateLimiting('register_player', 3, 300)
   if (!rl.success) return { error: rl.error }
 
-  const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
-  if (!betaAccess.allowed) return { error: betaAccess.error }
+  if (!registrationOpen()) return { error: registrationClosed }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()
@@ -558,8 +562,8 @@ export async function resendOtp(
   if (!RESEND_OTP_FLOWS.includes(flow)) {
     return { error: 'Flujo de verificación inválido.' }
   }
-  if (flow === 'register' && getBetaRegistrationMode() === 'closed') {
-    return { error: 'El registro de la Beta 1 está cerrado temporalmente. Inténtalo más tarde.' }
+  if (flow === 'register' && !registrationOpen()) {
+    return { error: registrationClosed }
   }
 
   const phone = normalizePhone((rawPhone ?? '').trim())
@@ -1029,8 +1033,7 @@ export async function completeGoogleRegistration(prevState: unknown, formData: F
   const rl = await enforceRateLimiting('complete_google_reg', 3, 300)
   if (!rl.success) return { error: rl.error }
 
-  const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
-  if (!betaAccess.allowed) return { error: betaAccess.error }
+  if (!registrationOpen()) return { error: registrationClosed }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()
