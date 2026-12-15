@@ -140,6 +140,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /** Versión monotónica del último checkpoint durable de recuperación. */
   private recoveryCheckpointVersion = 0;
   private recoveryGameSessionReady = false;
+  private closedGameId?: string;
   private introBeforeGameCreation?: string;
   public transfersInFlight = 0;
   /** Usuarios con una transferencia de mesa en vuelo (una por usuario). */
@@ -240,6 +241,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     principalUserId: string;
     lateralUserIds: string[];
     principalAmount: number;
+    principalStake: number;
     integratedPique: number;
     readyToFinish?: boolean;
     settlement?: { winnerId: string; userId: string; potAmount: number; payout: number; rake: number; operationId: string }[];
@@ -1026,6 +1028,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.pendingPiqueSettlement = null; // La base ya concilió ese pique, incluso si se perdió el acuse.
     this.piqueSettlementInFlight = undefined;
     this.financialLockState = false;
+    this.closedGameId = gameId;
+    this.recoveryGameSessionReady = false;
     this.resetRoomState({ refundedByLedger: true });
     this.state.lastAction = 'Mano cancelada por moderación. Se devolvieron los aportes.';
     return true;
@@ -1939,7 +1943,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.state.lastAction = `¡${recipient.nickname} gana el Pique! (+${formatChips(payout)})`;
       this.recordEvent({ event: 'pique_won', winner: recipient.id, piquePot, payout, rake, time: Date.now(), rng_state: this.getRngState() });
       continueHand(recipient);
-    }, false, resolveRecipient);
+    }, 'pique', resolveRecipient);
   }
 
   /**
@@ -2497,10 +2501,19 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const phase = this.state.phase;
     const canContinue = () => this.currentGameId === gameId && this.state.phase === phase
       && !this.roomDisposed && !this.financialReviewLocked && !this.recoveryLocked;
-    for (const caller of callers) {
+    // También puede cambiar la sesión de un segundo jugador mientras se
+    // confirma el primer débito. Conservar el asiento original de cada uno.
+    const originals = callers.map(caller => this.state.players.get(caller.playerId));
+    for (const [index, caller] of callers.entries()) {
       if (!canContinue()) return null;
-      const player = this.state.players.get(caller.playerId);
-      if (!player || player.isAllIn || availableBet(player) <= 0) continue;
+      const original = originals[index];
+      if (!original) continue;
+      const player = this.state.players.get(original.id) === original ? original : this.resolveBetParticipant(original);
+      if (!player) {
+        this.lockForFinancialReview('Mesa bloqueada: no se pudo verificar el asiento de validación.');
+        return null;
+      }
+      if (player.isAllIn || availableBet(player) <= 0) continue;
       const actualBet = Math.min(caller.amount, availableBet(player));
       if (!Number.isSafeInteger(actualBet) || actualBet <= 0 || !player.supabaseUserId) {
         this.lockForFinancialReview('Mesa bloqueada: no se pudo validar el aporte de juego.');
@@ -2528,28 +2541,29 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         this.ledgerWritesInFlight -= 1;
       }
       if (this.hasPendingHandCancellation() || this.currentGameId !== gameId || this.roomDisposed) return null;
+      const current = this.resolveBetParticipant(player);
       if (!result || result.uncertain || result.requiresReview || (result.success
-          && (!canContinue() || this.state.players.get(player.id) !== player || availableBet(player) < actualBet))) {
+          && (!canContinue() || !current || availableBet(current) < actualBet))) {
         if (!this.financialReviewLocked) this.lockForFinancialReview('Mesa bloqueada: débito de validación sin conciliar.');
         void AlertService.recoveryManualReview(gameId, this.roomId).catch(() => undefined);
         return null;
       }
       if (!canContinue()) return null;
       if (!result.success) {
-        this.clientMap.get(player.id)?.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
+        if (current) this.clientMap.get(current.id)?.send('error', { message: 'Tu apuesta no se registró. La ronda continúa sin ese aporte.' });
         continue;
       }
-
-      commitBet(player, actualBet);
-      player.roundBet += actualBet;
-      player.totalMainBet += actualBet;
+      if (!current) return null;
+      commitBet(current, actualBet);
+      current.roundBet += actualBet;
+      current.totalMainBet += actualBet;
       this.state.pot += actualBet;
-      player.hasActed = true;
-      if (player.roundBet > this.state.currentMaxBet) {
-        this.state.currentMaxBet = player.roundBet;
-        this.state.highestBetPlayerId = player.id;
+      current.hasActed = true;
+      if (current.roundBet > this.state.currentMaxBet) {
+        this.state.currentMaxBet = current.roundBet;
+        this.state.highestBetPlayerId = current.id;
       }
-      applied.set(player.id, actualBet);
+      applied.set(current.id, actualBet);
     }
     return applied;
   }
@@ -2629,10 +2643,28 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     }
   }
 
+  private get needsHandClose(): boolean {
+    return !!this.currentGameId && this.closedGameId !== this.currentGameId
+      && (this.recoveryGameSessionReady || this.restoredGameId === this.currentGameId);
+  }
+
+  private async confirmHandClose(gameId: string): Promise<boolean> {
+    const ok = await SupabaseService.finishGameSession(gameId).catch(() => false);
+    if (gameId !== this.currentGameId) return false;
+    if (!ok) {
+      this.lockForFinancialReview('Mesa bloqueada: no se confirmó el cierre de la mano.');
+      void AlertService.recoveryManualReview(gameId, this.roomId).catch(() => undefined);
+      return false;
+    }
+    this.closedGameId = gameId;
+    this.recoveryGameSessionReady = false;
+    return true;
+  }
+
   private async runClosingAwards(
     plan: readonly { player: Player; payout: number; rake: number; operationId: string }[],
     publish: () => void,
-    withTableContext = false,
+    stage: 'pique' | 'final' | 'showdown' = 'final',
     resolveSeat = (player: Player): Player | undefined => this.state.players.get(player.id) === player ? player : undefined,
   ): Promise<void> {
     if (this.closingAwardsInFlight || this.closingRefundInFlight || this.financialReviewLocked || this.recoveryLocked || this.roomDisposed) return;
@@ -2665,7 +2697,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         if (!row.userId) continue;
         let received = false;
         if (!await this.confirmPotAward(row.player, row.payout, row.rake, row.operationId, undefined, {
-          withTableContext,
+          withTableContext: stage === 'showdown',
           resolveRecipient: () => recipient(row),
           onReceipt: () => {
             received = true;
@@ -2676,6 +2708,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         }
       }
       if (!canContinue()) return noteInterrupted(rows.length);
+      // El pique intermedio usa esta misma cola, pero la mano sigue abierta.
+      if (stage !== 'pique' && this.needsHandClose && (!await this.confirmHandClose(gameId) || !canContinue())) {
+        return noteInterrupted(rows.length);
+      }
       this.closingAwardsInFlight = false;
       publish();
     } finally {
@@ -3129,6 +3165,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const lateral = this.declarationLateral;
     const userId = previous.supabaseUserId;
     if (!lateral || !userId || (lateral.principalUserId !== userId && !lateral.lateralUserIds.includes(userId))) return;
+    return this.resolveBetParticipant(previous);
+  }
+
+  private resolveBetParticipant(previous: Player): Player | undefined {
+    const userId = previous.supabaseUserId;
+    if (!userId) return;
     const matches = this.getPlayers().filter(p => p.supabaseUserId === userId && !p.isWaiting && !p.isFolded);
     if (matches.length !== 1) return;
     const [current] = matches;
@@ -3184,6 +3226,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       lateralUserIds: lateralPlayers.map(p => p.supabaseUserId),
       integratedPique,
       principalAmount: principal.amount + integratedPique,
+      principalStake: winner.totalMainBet,
     };
     this.state.phase = 'GUERRA_LATERAL';
     this.state.reservedMainPot = this.declarationLateral.principalAmount;
@@ -3229,11 +3272,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const winners = resolveHandWinners(contenders, this.state.activeManoId)
       .sort((a, b) => this.seatOrder.indexOf(a) - this.seatOrder.indexOf(b));
     if (accounted !== this.state.pot || sideAmount <= 0 || winners.length === 0
+        || principal.totalMainBet !== lateral.principalStake
         || this.state.piquePot !== 0 || contenders[0].totalMainBet !== contenders[1].totalMainBet) {
       this.lockDeclarationLateral();
       return;
     }
-    const levels = this.mainPotLevels();
+    // El primer nivel pertenece al ganador ya reservado (puede ser cero).
+    // Los dos contendientes sí pudieron aumentar el segundo nivel al igualar.
+    const levels = [lateral.principalStake, contenders[0].totalMainBet];
     const plan = [
       { name: 'principal', amount: lateral.principalAmount, ids: [principal.id] },
       { name: 'lateral', amount: sideAmount, ids: winners },
@@ -3275,6 +3321,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       }
       if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed || this.declarationLateral !== lateral
           || this.currentGameId !== lateral.gameId || this.state.phase !== 'GUERRA_LATERAL') return;
+      if (this.needsHandClose && !await this.confirmHandClose(lateral.gameId)) return;
+      if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed || this.declarationLateral !== lateral) return;
       const currentPlayers = players.map(p => this.resolveDeclarationLateralPlayer(p));
       if (!currentPlayers.every((p): p is Player => !!p)) {
         this.lockDeclarationLateral();
@@ -3458,7 +3506,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.state.lastAction = result;
       this.persistShowdownResults(data.overallWinnerId, data.potWinners, data.totalPayout, data.totalRake, data.activePlayers);
       this.startShowdownAutoTimer();
-    }, true);
+    }, 'showdown');
   }
 
   /** Publica replay y estadísticas de premios ya acreditados. */
@@ -3580,11 +3628,23 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * Se llama desde TODOS los caminos de finalización: showdown, early fold, refund, etc.
    * Resetea pots, cartas, flags, rota La Mano y promueve espectadores.
    */
-  public cleanupRound() {
+  public cleanupRound(): void | Promise<void> {
     if (this.closingAwardsInFlight || this.closingRefundInFlight || this.financialReviewLocked || this.recoveryLocked) return;
     if (this.declarationLateral && !this.declarationLateral.settled) {
       this.lockDeclarationLateral();
       return;
+    }
+    if (this.needsHandClose) {
+      // El final anticipado y el pozo vacío no generan replay.
+      this.closingAwardsInFlight = true;
+      this.ledgerWritesInFlight++;
+      this.clearTurnTimer();
+      this.clearShowdownAutoTimer();
+      return this.confirmHandClose(this.currentGameId).then(confirmed => {
+        this.ledgerWritesInFlight--;
+        this.closingAwardsInFlight = false;
+        if (confirmed && !this.roomDisposed) this.cleanupRound();
+      });
     }
     this.declarationLateral = null;
     this.state.reservedMainPot = 0;
@@ -3658,7 +3718,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       winner.chips += payout;
       this.persistShowdownResults(winnerId, [{ winnerId, potAmount: totalPot, payout, rake }], payout, rake, [winner]);
       this.cleanupRound();
-    }, true);
+    }, 'showdown');
   }
 
   public endRound() {
@@ -3814,7 +3874,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   private runClosingRefund(plan: readonly ClosingRefund[], reason: string, publish: () => void) {
-    if (plan.length === 0) return publish();
+    if (plan.length === 0 && (!this.needsHandClose || this.discardRecoveryReplacementWithoutRefund
+        || this.state.phase === 'LOBBY' || this.recoveryLocked || this.financialReviewLocked)) return publish();
     this.closingRefundTask = this.confirmClosingRefunds(plan, reason, publish);
     return this.closingRefundTask;
   }
@@ -3876,6 +3937,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         }
         confirmed.push(row.ref);
       }
+      if (this.needsHandClose && (!canContinue() || !await this.confirmHandClose(gameId))) return await stop(rows.length);
       const recipients = rows.map(recipient);
       if (!canContinue() || !recipients.every((player): player is Player => player !== undefined)) return await stop(rows.length);
       recipients.forEach((player, i) => { player.chips += rows[i].amount; });

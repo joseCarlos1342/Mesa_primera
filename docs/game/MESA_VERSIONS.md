@@ -9,6 +9,10 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
+## v4.9.0-beta.1 · 2026-12-14 · solo en la rama demo, sin desplegar
+
+**MINOR, E-018 y E-020.** `MesaRoom` confirma el cierre por separado del archivo de repetición, incluso en un final anticipado. `20261215041003_beta1_settlement_review.sql` impide confirmar una mano sin liquidar el total y comprueba los recibos de banda. La validación de juego sigue al titular al reconectar y el reparto lateral conserva el nivel principal reservado. La sincronización incluye las transferencias demo antes de adelantar el cursor por otro movimiento. Sin cambios en la gracia de 60 segundos.
+
 ## v4.8.0-beta.1 · 2026-12-14 · solo en la rama demo, sin publicar
 
 **MINOR, E-018.** `MesaRoom` y `SorteoPhase` esperan la apertura confirmada antes del reparto. La migración `20261215015122_beta1_campaign_close.sql` rechaza cargos anticipados, operaciones tardías y reaperturas de manos terminadas. Conserva la recuperación de recibos y el cobro completo de deudas previas. Se probaron confirmaciones demoradas, cierre concurrente y liquidación de la última mano en PostgreSQL local.

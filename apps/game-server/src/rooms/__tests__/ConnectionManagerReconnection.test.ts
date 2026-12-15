@@ -4,7 +4,7 @@ import type { MesaRoom } from '../MesaRoom';
 import { cancelPendingPlayerReconnection, handleConnectionJoin, handleConnectionLeave } from '../core/ConnectionManager';
 import { Player } from '../../schemas/GameState';
 import { releaseTableSeat, verifyBetaSeats } from '../core/TableSeats';
-import { setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
+import { getWalletCursor, setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
 import { handleAdminKick, handleSanctionKick } from '../commands/AdminCommand';
@@ -95,12 +95,25 @@ describe('ConnectionManager reconexión', () => {
       }
       expect(SupabaseService.getWalletSnapshot).not.toHaveBeenCalled();
       expect(reserve).toHaveBeenCalledExactlyOnceWith('user', 'room-1', 5_000_000, expect.any(String));
-      if (outcome !== 'denegada') {
-        expect(release).toHaveBeenCalledWith('room-1', ['user'], reserve.mock.calls[0][3]);
-      }
+      expect(release).toHaveBeenCalledWith('room-1', ['user'], reserve.mock.calls[0][3]);
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('CR beta: no consume el cursor de una cartera distinta al checkpoint de recuperación', async () => {
+    const { room, client } = waitingTable();
+    const p = room.state.players.get('p2')!;
+    Object.assign(p, { connected: false, chips: 8_000_000 });
+    Object.assign(room, { recoveryLocked: true, recoveryRosterUserIds: [p.supabaseUserId] });
+    vi.stubEnv('VITEST', undefined);
+    vi.stubEnv('NODE_ENV', 'development');
+    try {
+      vi.mocked(SupabaseService.getWalletSnapshot).mockResolvedValueOnce({ balanceCents: 9_000_000, cursor: 12 });
+      await expect(handleConnectionJoin(room, client('nueva'), { userId: p.supabaseUserId })).rejects.toThrow(/saldo/);
+      expect(getWalletCursor(room, p.supabaseUserId)).toBeUndefined();
+      expect(room.state.players.has('nueva')).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('no pisa una transferencia confirmada durante la lectura del reingreso', async () => {

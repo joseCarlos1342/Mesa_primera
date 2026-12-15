@@ -139,7 +139,22 @@ BEGIN
 END $$;
 RESET ROLE;
 SAVEPOINT premature;
-UPDATE public.games SET status='finished';
+DO $$ BEGIN
+  UPDATE public.games SET status='finished';
+  RAISE EXCEPTION 'Se cerró una mano sin pagar';
+EXCEPTION WHEN check_violation THEN
+  IF SQLERRM<>'Liquidación de mano incompleta' THEN RAISE; END IF;
+END $$;
+-- Una recuperación vencida congela el saldo a la espera de revisión. La
+-- conciliación debe señalar la mano aunque la base ya la haya cerrado.
+INSERT INTO public.game_recovery_incidents(game_id,room_id,detected_at,recovery_deadline_at,cause_code)
+  SELECT id,'conciliacion',now()-interval '2 minutes',now()-interval '1 minute','process_restart' FROM public.games;
+DO $$ DECLARE r jsonb;
+BEGIN
+  r:=public.expire_game_recovery_incident('87000000-0000-4000-8000-000000000011','[]');
+  IF r->>'status' IS DISTINCT FROM 'manual_review' OR (SELECT status FROM public.games) IS DISTINCT FROM 'finished'
+    THEN RAISE EXCEPTION 'No se conservó la revisión manual de la mano'; END IF;
+END $$;
 SELECT pg_temp.expect_report('{"invalid_games":1,"difference_cents":0}');
 ROLLBACK TO premature;
 

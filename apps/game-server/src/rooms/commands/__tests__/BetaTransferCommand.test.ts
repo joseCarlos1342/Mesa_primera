@@ -4,12 +4,12 @@ import { SupabaseService } from '../../../services/SupabaseService';
 import { GameState, Player } from '../../../schemas/GameState';
 import { MesaRoom } from '../../MesaRoom';
 import { releaseTableSeat, trackBetaSeat } from '../../core/TableSeats';
-import { setWalletCursor } from '../../core/WalletSync';
+import { setWalletCursor, syncPlayerWallet } from '../../core/WalletSync';
 import { handleBetaTransfer } from '../BetaTransferCommand';
 
 vi.mock('../../../services/redis', () => ({ redis: {} }));
 vi.mock('../../../services/SupabaseService', () => ({ SupabaseService: {
-  transferBetaTable: vi.fn(), releaseTableSeats: vi.fn(),
+  transferBetaTable: vi.fn(), releaseTableSeats: vi.fn(), getExternalWalletMovements: vi.fn(),
 } }));
 
 const rpc = vi.mocked(SupabaseService.transferBetaTable);
@@ -65,7 +65,7 @@ describe('Envío demo en la sala de espera', () => {
       case 'revisión': room.financialReviewLocked = true; break;
       case 'deuda': room.waitingRoom.debtBlocked.add('a'); break;
       case 'espectador': room.spectators.set('a', client); break;
-      case 'sin reserva': b.supabaseUserId = 'new'; break;
+      case 'sin reserva': b.supabaseUserId = 'new'; setWalletCursor(room, 'new', 2); break;
       case 'cliente anterior': room.clientMap.delete('a'); break;
       case 'sin identidad': a.supabaseUserId = ''; break;
       case 'liquidación': room.closingAwardsInFlight = true; break;
@@ -121,6 +121,22 @@ describe('Envío demo en la sala de espera', () => {
     await send({ ...data, recipientSessionId: 'c' });
     expect(rpc).toHaveBeenCalledTimes(2);
     expect([a.chips, next.chips]).toEqual([4_500_000, 15_475_000]);
+  });
+
+  it('CR beta: un ajuste posterior al envío no consume el cursor sin contar el débito', async () => {
+    const { room, a, b, send } = setup();
+    const held = Promise.withResolvers<typeof done>();
+    rpc.mockReturnValueOnce(held.promise);
+    const sending = send();
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockResolvedValue([
+      { sequence: 3, type: 'demo_transfer', direction: 'debit', amount_cents: 5_000_000 },
+      { sequence: 5, type: 'adjustment', direction: 'credit', amount_cents: 1_000_000 },
+    ]);
+    await syncPlayerWallet(room, a.supabaseUserId);
+    held.resolve(done);
+    await sending;
+    await syncPlayerWallet(room, a.supabaseUserId);
+    expect([a.chips, b.chips]).toEqual([6_000_000, 15_000_000]);
   });
 
   it('no aplica el recibo a una reserva posterior del mismo jugador', async () => {

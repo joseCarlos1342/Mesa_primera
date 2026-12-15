@@ -175,9 +175,11 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     } else {
       const leaseId = randomUUID();
       const snapshot = await SupabaseService.reserveBetaSeat(options.userId, r.roomId, roomMinEntry, leaseId);
-      if (!snapshot) throw new Error('No pudimos reservar el asiento de Beta 1. Comprueba tu saldo y si ya estás en otra mesa.');
-      if (r.financialReviewLocked || r.recoveryLocked || r.isDisposedForJoin) {
+      if (!snapshot || r.financialReviewLocked || r.recoveryLocked || r.isDisposedForJoin) {
+        // SQL pudo confirmar la plaza antes de perderse la respuesta. Esta
+        // limpieza no afecta a una reserva posterior, ni siquiera en otra sesión.
         await SupabaseService.releaseTableSeats(r.roomId, [options.userId], leaseId);
+        if (!snapshot) throw new Error('No pudimos reservar el asiento de Beta 1. Comprueba tu saldo y si ya estás en otra mesa.');
         throw new Error('Sala de Beta 1 cerrada, en recuperación o en revisión financiera.');
       }
       trackBetaSeat(r, options.userId, leaseId);
@@ -207,6 +209,11 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   if (existingPlayerEntry) {
     const recoveringSeat = r.recoveryLocked;
     const [oldSessionId, oldPlayer] = existingPlayerEntry;
+    // Un crédito posterior a la verificación del checkpoint no puede
+    // quedar consumido por el cursor sin haberse incorporado a las fichas.
+    if (recoveringSeat && walletCursor !== null && chips !== oldPlayer.chips) {
+      throw new Error('Sala en recuperación: el saldo no coincide con la mano pendiente.');
+    }
 
     // Capturar el socket viejo; cerrarlo solo tras retirar oldSessionId de state.players
     // para que un cierre sincrónico no dispare una baja consentida del asiento restaurado.

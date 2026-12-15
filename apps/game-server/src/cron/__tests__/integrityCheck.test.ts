@@ -205,6 +205,22 @@ describe('Conciliación de la beta en cron y BullMQ', () => {
     expect(emit).toHaveBeenCalledTimes(2);
   });
 
+  it('una alerta sin respuesta no bloquea la cola ni la siguiente conciliación', async () => {
+    respond(null);
+    let finish!: () => void;
+    emit.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+    const run = cron();
+    try {
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(add).toHaveBeenCalledOnce();
+      respond(complete);
+      await expect(worker()).resolves.toEqual(complete);
+    } finally {
+      finish();
+      await run;
+    }
+  });
+
   it('las alertas fallidas no tapan la incidencia ni exponen detalles del proveedor', async () => {
     respond(null);
     emit.mockRejectedValue(new Error('privado'));

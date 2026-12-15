@@ -68,7 +68,7 @@ describe('SupabaseService — saldo en tiempo real y asientos', () => {
 
     await expect(SupabaseService.getExternalWalletMovements('u1', 4)).resolves.toEqual([rows[0]]);
     expect(ledger.calls).toContainEqual(['gt', ['sequence', 4]]);
-    expect(ledger.calls).toContainEqual(['in', ['type', ['deposit', 'adjustment', 'transfer']]]);
+    expect(ledger.calls).toContainEqual(['in', ['type', ['deposit', 'adjustment', 'transfer', 'demo_transfer']]]);
     expect(ledger.calls).toContainEqual(['eq', ['status', 'completed']]);
 
     mockFrom.mockReturnValueOnce(builder({ data: null, error: { message: 'x' } }).proxy);
@@ -140,7 +140,20 @@ describe('Transferencia demo confirmada en la mesa', () => {
     sender_id: 'a', recipient_id: 'b', sender_balance_after: 6_000_000,
     recipient_balance_after: 3_205_000_000, sender_cursor: 40, recipient_cursor: 41,
   };
-  beforeEach(() => mockRpc.mockReset());
+  beforeEach(() => {
+    mockRpc.mockReset();
+    vi.stubEnv('MESA_BETA_TARGET', 'local');
+    return () => { vi.unstubAllEnvs(); };
+  });
+
+  it('recupera los dos saldos originales al repetir una operación ya registrada', async () => {
+    mockRpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue({ data: { ...receipt, idempotent: true } }) });
+    await expect(SupabaseService.transferBetaTable(request)).resolves.toEqual({
+      success: true, idempotent: true,
+      sender: { balanceCents: 6_000_000, cursor: 40 },
+      recipient: { balanceCents: 3_205_000_000, cursor: 41 },
+    });
+  });
 
   it('envía ambas reservas al contrato exclusivo para la demo y verifica las dos secuencias', async () => {
     const abortSignal = vi.fn().mockResolvedValue({ data: receipt, error: null });

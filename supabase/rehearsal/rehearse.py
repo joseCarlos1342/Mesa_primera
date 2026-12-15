@@ -31,7 +31,9 @@ TESTS = ROOT / 'supabase/tests'
 BETA_ONLY = {'20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_reserve_seat.sql',
              '20261214231006_beta1_demo_transfer.sql', '20261214234803_beta1_hand_limit.sql',
              '20261215010755_beta1_voice_reports.sql', '20261215013358_beta1_ledger_reconciliation.sql',
-             '20261215015122_beta1_campaign_close.sql', '20261215031711_beta1_support_limits.sql'}
+             '20261215015122_beta1_campaign_close.sql', '20261215031711_beta1_support_limits.sql',
+             '20261215041001_beta1_access_review.sql', '20261215041002_beta1_storage_quota.sql',
+             '20261215041003_beta1_settlement_review.sql'}
 REAL_FIXTURES = {
     'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
     'hand_cancel_races', 'hand_cancel_pique', 'ledger_append_only',
@@ -85,6 +87,10 @@ SUITE = [
     ('20261215015122_beta1_campaign_close.test.sql', 'beta_close'),
     ('20261215015122_beta1_campaign_close_races.test.sql', 'beta_close_races'),
     ('20261215031711_beta1_support_limits.test.sql', 'beta_support'),
+    ('20261215041001_beta1_access_review.test.sql', 'beta_access_review'),
+    ('20261215041002_beta1_storage_quota.test.sql', 'beta_storage_quota'),
+    ('20261215041003_beta1_settlement_review.test.sql', 'beta_settlement_review'),
+    ('20261215041003_beta1_settlement_review_races.test.sql', 'beta_settlement_review_races'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;

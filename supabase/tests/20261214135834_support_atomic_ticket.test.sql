@@ -19,6 +19,11 @@ INSERT INTO storage.objects(bucket_id,name,owner_id,metadata)
 SELECT 'support-attachments',id||'/60000000-0000-4000-8000-000000000001/6.png',id::text,
        '{"size":7,"mimetype":"image/png"}'
 FROM public.profiles WHERE username IN ('supportOther','supportAdmin');
+-- Un objeto histórico con dueño incorrecto no puede subirse con la política actual.
+INSERT INTO storage.objects(bucket_id,name,owner_id,metadata)
+SELECT 'support-attachments',id||'/'||id||'/2.png',gen_random_uuid()::text,
+       '{"size":7,"mimetype":"image/png"}'
+FROM public.profiles WHERE username='supportOwner';
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims = '{"sub":"60000000-0000-4000-8000-000000000001","aal":"aal1"}';
 DO $$
@@ -50,9 +55,9 @@ BEGIN
 END $$;
 INSERT INTO storage.objects(bucket_id,name,owner_id,metadata)
 SELECT 'support-attachments',auth.uid()||'/'||auth.uid()||'/'||n||'.png',
-       CASE WHEN n=2 THEN gen_random_uuid() ELSE auth.uid() END::text,
+       auth.uid()::text,
        jsonb_build_object('size',7,'mimetype',CASE WHEN n=5 THEN 'application/pdf' ELSE 'image/png' END)
-FROM unnest(ARRAY[1,2,3,5]) n;
+FROM unnest(ARRAY[1,3,5]) n;
 DO $$
 DECLARE t uuid := auth.uid(); prefix text := t||'/'||t||'/'; path text;
 BEGIN

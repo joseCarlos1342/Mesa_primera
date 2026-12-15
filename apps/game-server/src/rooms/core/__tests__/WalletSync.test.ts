@@ -243,6 +243,16 @@ describe('SessionEnforcer + wallet_credit', () => {
 describe('TableSeats', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('CR beta: no renueva el grupo si falta la reserva de un jugador sentado', async () => {
+    const { room } = makeRoom({
+      s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0 },
+      s2: { nickname: 'Beto', supabaseUserId: USER_B, chips: 0 },
+    });
+    trackBetaSeat(room, USER_A, 'reserva');
+    await expect(verifyBetaSeats(room)).resolves.toBe(false);
+    expect(SupabaseService.renewTableSeats).not.toHaveBeenCalled();
+  });
+
   it('registra, renueva y libera asientos de la sala', async () => {
     const { room } = makeRoom({
       s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0 },

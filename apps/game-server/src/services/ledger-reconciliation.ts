@@ -38,8 +38,9 @@ export async function alertReconciliation(code: keyof typeof failures, snapshot?
     if (discrepancy) message += ` La diferencia entre el libro mayor y las billeteras es de ${snapshot.difference_cents} centavos.`;
   }
   console.error(JSON.stringify({ event: 'ledger_reconciliation_failed', errCode: code }));
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await AlertService.emitAsync({
+    const delivery = AlertService.emitAsync({
       severity: 'critical',
       category: discrepancy ? 'discrepancy' : 'integrity_error',
       title: discrepancy ? 'Descuadre de fichas en Beta 1' : 'Conciliación de fichas incompleta',
@@ -47,9 +48,16 @@ export async function alertReconciliation(code: keyof typeof failures, snapshot?
       metadata: { code, ...snapshot },
       dedupe_key: `beta-reconciliation:${code}:${new Date().toISOString().slice(0, 13)}`,
     });
+    // El aviso usa una clave de deduplicación. La cola puede reintentar
+    // aunque el proveedor aún no haya contestado a la primera entrega.
+    await Promise.race([delivery, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Tiempo de alerta agotado')), 4_000);
+    })]);
   } catch {
     // Un fallo de la propia alerta no debe impedir el reintento ni exponer errores del proveedor.
     console.error(JSON.stringify({ event: 'ledger_reconciliation_alert_failed', errCode: code }));
+  } finally {
+    clearTimeout(timer);
   }
 }
 

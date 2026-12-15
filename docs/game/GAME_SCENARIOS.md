@@ -24,7 +24,7 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Sin publicar |
 | E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Sin publicar |
 | E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Sin publicar |
-| E-018 | Apertura de mano en Beta 1 | Confirmación antes del reparto y cierre sin interrumpir liquidaciones | Validado en local, solo demo | 4.8.0-beta.1 |
+| E-018 | Apertura de mano en Beta 1 | Confirmación antes del reparto y cierre sin interrumpir liquidaciones | Validado en local, solo demo | 4.9.0-beta.1 |
 | E-019 | Entrada y recarga en Beta 1 | Saldo confirmado al reservar una plaza | Validado en local, solo demo | 4.5.0-beta.1 |
 | E-020 | LOBBY de Beta 1 | Envío de fichas con cupo compartido | Validado en local, solo demo | 4.6.0-beta.1 |
 | E-021 | Mano completa de Beta 1 | Máximo acumulado de 100.000 fichas por jugador | Validado en local, solo demo | 4.7.0-beta.1 |
@@ -62,6 +62,8 @@ Al terminar la cuenta atrás, `MesaRoom` espera la confirmación de campaña y v
 El barajado de 12 segundos puede coincidir con la creación de la partida. Antes de repartir, tanto el primer sorteo como el pique de las manos siguientes esperan a que PostgreSQL confirme el alta. Si se rechaza, falla o pasan 15 segundos desde la solicitud, el motor vuelve al lobby, conserva la referencia para revisión e ignora las respuestas tardías. El límite afecta a la apertura y mantiene los 60 segundos de reconexión.
 
 Una partida en espera o sin estado válido no admite movimientos de juego. Al vencimiento, una mano ya iniciada puede terminar. Una vez liquidada no se reabre al ampliar la campaña. Se pueden recuperar recibos previos y cobrar deudas de banda ya reservadas con débito, crédito y recibo atómicos. Ver `supabase/tests/20261215015122_beta1_campaign_close{,_races}.test.sql`.
+
+El cierre contable de E-018 exige que el total apostado coincida con los premios brutos y las devoluciones. PostgreSQL serializa el cambio a `finished` con los asientos de la mano y registra la hora. El motor exige la confirmación incluso sin repetición. Si falla, bloquea la mesa y pide revisión sin volver a pagar. La contingencia por evidencia insuficiente sigue su propio procedimiento de revisión. Un pago de banda necesita el recibo correspondiente. Casos en `MesaRoom.test.ts`, `SupabaseServiceExtended.test.ts` y `supabase/tests/20261215041003_beta1_settlement_review{,_races}.test.sql`.
 
 ## E-017: Aporte real y cierre confirmado en cuatro cartas
 

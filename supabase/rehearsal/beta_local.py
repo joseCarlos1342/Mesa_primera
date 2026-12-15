@@ -91,7 +91,11 @@ def soporte(autor, token, otro):
     exigir(api(objeto, token) == contenido, 'adjunto propio')
     api(objeto, otro, denegar=True)
     api('/storage/v1/object/deposits/' + archivo, token, contenido, mime='application/pdf', denegar=True)
-    print('OK soporte, bytes del adjunto propio, privacidad y bloqueo de comprobantes')
+    # La cuota incluye cargas que no llegaron a registrar el mensaje en la aplicación.
+    for numero in range(2, 12):
+        ruta_objeto = f'/storage/v1/object/support-attachments/{autor}/{ticket}/{uuid.uuid4()}.pdf'
+        api(ruta_objeto, token, contenido, mime='application/pdf', denegar=numero == 11)
+    print('OK soporte, adjunto propio, privacidad, comprobantes y cuota directa de archivos')
 
 
 def voz(autor, token, otro):

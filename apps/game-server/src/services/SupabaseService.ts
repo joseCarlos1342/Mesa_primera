@@ -1308,12 +1308,6 @@ export class SupabaseService {
     }
 
     try {
-      // La apertura ya vinculó la mano a su mesa. El replay solo la cierra.
-      const { error: gameErr } = await supabase.from('games').update({ status: 'finished' }).eq('id', gameId);
-      if (gameErr) {
-        console.error(`[SupabaseService] games update failed (non-fatal).`);
-      }
-
       // Insertar la grabación
       const { error: replayErr } = await supabase.from('game_replays').insert({
         game_id: gameId,
@@ -1343,6 +1337,19 @@ export class SupabaseService {
 
     } catch (e: any) {
       console.error(`[SupabaseService] Supabase replay save failed (filesystem ${fileSaved ? 'has backup' : 'ALSO FAILED'}).`);
+    }
+  }
+
+  /** El cierre se confirma por fila y es independiente de la disponibilidad del replay. */
+  static async finishGameSession(gameId: string): Promise<boolean> {
+    if (!supabase || !gameId) return false;
+    try {
+      const { data, error } = await supabase.from('games').update({ status: 'finished' })
+        .eq('id', gameId).eq('status', 'in_progress').select('id,status')
+        .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+      return !error && data?.id === gameId && data.status === 'finished';
+    } catch {
+      return false;
     }
   }
 

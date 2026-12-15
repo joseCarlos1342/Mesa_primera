@@ -499,12 +499,28 @@ describe('SupabaseService — Extended Coverage', () => {
 
   // ── saveReplay ────────────────────────────────────────────
 
+  it.each([
+    [{ id: 'mano', status: 'finished' }, null, true],
+    [{ id: 'otra', status: 'finished' }, null, false],
+    [null, null, false],
+    [null, { code: '23514' }, false],
+  ])('cierre confirmado solo para la misma mano %j', async (data, error, expected) => {
+    const query = { update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(), abortSignal: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data, error }) };
+    mockFrom.mockReturnValueOnce(query);
+    await expect(SupabaseService.finishGameSession('mano')).resolves.toBe(expected);
+    expect(query.update).toHaveBeenCalledWith({ status: 'finished' });
+    expect(query.eq).toHaveBeenCalledWith('id', 'mano');
+    expect(query.eq).toHaveBeenCalledWith('status', 'in_progress');
+  });
+
   describe('saveReplay', () => {
     it('saves to filesystem and inserts replay row on success', async () => {
       mockReplayFileSave.mockReturnValue(true);
       mockReplayGetMonthDir.mockReturnValue('2026-04');
 
-      // Mock supabase for games update + game_replays insert
+      // El replay no modifica el cierre contable de la mano.
       const update = vi.fn().mockReturnThis();
       const eq = vi.fn().mockResolvedValue({ error: null });
       const mockInsert = vi.fn().mockResolvedValue({ error: null });
@@ -525,8 +541,7 @@ describe('SupabaseService — Extended Coverage', () => {
       );
 
       expect(mockReplayFileSave).toHaveBeenCalled();
-      expect(update).toHaveBeenCalledWith({ status: 'finished' });
-      expect(eq).toHaveBeenCalledWith('id', 'game-1');
+      expect(update).not.toHaveBeenCalled();
       expect(mockInsert).toHaveBeenCalledWith(
         expect.objectContaining({
           game_id: 'game-1',
@@ -1007,5 +1022,6 @@ describe('Campaña de Beta 1', () => {
     expect(mockFrom).toHaveBeenLastCalledWith('ledger');
     expect(query.eq).toHaveBeenCalledWith('user_id', 'player');
     expect(query.eq).toHaveBeenCalledWith('type', 'demo_welcome');
+    expect(query.eq).toHaveBeenCalledWith('reference_id', 'beta1:welcome:player');
   });
 });

@@ -104,14 +104,16 @@ RESET ROLE;
 INSERT INTO public.tables(id,name,game_type,table_category,max_players,sort_order)
   VALUES ('75000000-0000-4000-8000-000000000001','Prueba','primera','custom',3,9999);
 -- Agotar el presupuesto a lo largo de 160 manos respetando el límite de la demo.
-DO $$ DECLARE g uuid; r jsonb;
+DO $$ DECLARE g uuid; r jsonb; amount integer;
 BEGIN
   FOR n IN 1..160 LOOP
     g:=gen_random_uuid();
+    amount:=CASE WHEN n<160 THEN 10000000 ELSE 4900000 END;
     INSERT INTO public.games(id,table_id,status) VALUES(g,'75000000-0000-4000-8000-000000000001','in_progress');
-    r:=public.process_ledger_entry(auth.uid(),CASE WHEN n<160 THEN 10000000 ELSE 4900000 END,
-      'bet','debit',g,NULL,NULL,'prueba-saldo-'||g);
+    r:=public.process_ledger_entry(auth.uid(),amount,'bet','debit',g,NULL,NULL,'prueba-saldo-'||g);
     IF r->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'No se preparó el saldo de prueba'; END IF;
+    r:=public.award_pot('76000000-0000-4000-8000-000000000004',amount,0,g,NULL,NULL);
+    IF r->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Quedó un pozo sin liquidar'; END IF;
     UPDATE public.games SET status='finished' WHERE id=g;
   END LOOP;
 END $$;
