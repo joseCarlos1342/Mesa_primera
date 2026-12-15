@@ -106,6 +106,7 @@ export default async function AdminPage(props: PageProps) {
   const warnings = [...(statsData.warnings ?? []), ...(metricsResult.ok ? [] : [metricsResult.warning])];
   const roomsLive = statsData.activeGamesSource === "motor";
   const roomsValue = statsData.activeGames === null ? "—" : formatNumber(statsData.activeGames);
+  const roomsDetail = statsData.activeGames === 1 ? "1 mesa con jugadores" : `${roomsValue} mesas con jugadores`;
 
   const vaultTone: AdminStatusTone =
     statsData.vaultStatus === "OPERATIVO" ? "success" : statsData.vaultStatus === "ALERTA" ? "warning" : statsData.vaultStatus === "DESCONOCIDO" ? "neutral" : "danger";
@@ -215,7 +216,7 @@ export default async function AdminPage(props: PageProps) {
               tone={roomsLive ? "success" : "warning"}
               title={roomsLive ? "Operativo" : "Sin confirmar"}
               detail={statsData.activeGames === null ? "Sin datos de mesas" : roomsLive
-                ? `${roomsValue} mesas con jugadores` : "Mesas estimadas desde la base de datos"}
+                ? roomsDetail : "Mesas estimadas desde la base de datos"}
               tooltip={<p className="text-[12px]">El motor informa de las mesas con jugadores. Si la consulta falla, se cuentan las partidas abiertas de las últimas 24 h.</p>}
             />
           </Card>
