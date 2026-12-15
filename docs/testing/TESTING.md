@@ -101,11 +101,14 @@ Ejecutar desde la raíz de `beta1-demo` con `redis-server` disponible y compatib
 
 ```bash
 pnpm --filter game-server exec tsx ../web/scripts/check-beta-redis.mjs
+pnpm --filter game-server exec tsx ../web/scripts/check-beta-redis.mjs --bridge
 ```
 
 El script inicia un Redis privado de prueba en `127.0.0.1` con puerto efímero, contraseña aleatoria y persistencia desactivada. Importa los clientes de ambas aplicaciones en un proceso de prueba. Verifica la primera escritura, la caducidad, un único consumo de la autorización ante dos lecturas simultáneas, el silencio por sala, la reactivación de voz y la recepción y baja de `session_kick`. Al terminar detiene su propio proceso de Redis. La web espera la apertura de la conexión antes de emitir comandos con la [cola sin conexión desactivada en ioredis](https://github.com/redis/ioredis/wiki/Upgrading-from-v5-to-v6).
 
-Para OPS-01 sigue pendiente comprobar la vía privada y TLS entre las dos instalaciones reales. Las pruebas de OneSignal, LiveKit y alertas usan dobles de los proveedores. El ensayo tampoco abre una mesa ni envía mensajes a usuarios.
+El segundo recorrido requiere Node 24, OpenSSL y Redis 8. Usa la plantilla de ACL con dos contraseñas efímeras, HTTPS en loopback, un certificado temporal y una simulación de Access. Ejercita el cliente de la web, el servicio de coordinación y los clientes del motor. Comprueba permisos, repeticiones, límites simultáneos, SMS y PIN sintéticos, voz, sesiones y fallo cerrado. No transmite SMS ni contacta con los proveedores.
+
+Para OPS-01 sigue pendiente comprobar [el túnel y Access en destino](../deployment/vps_actualizacion_motor.md#coordinación-privada-entre-vercel-y-el-vps). Las pruebas de OneSignal, LiveKit y alertas usan dobles de los proveedores. El ensayo tampoco abre una mesa ni envía mensajes a usuarios.
 
 ## E2E de Playwright en CI
 

@@ -67,6 +67,39 @@ class Publication(unittest.TestCase):
         self.assertNotIn('!apps/game-server/**', patterns)
 
 
+class Coordinacion(unittest.TestCase):
+    def setUp(self):
+        self.stack = yaml.safe_load((VPS / 'compose.beta1.yml').read_text())
+        self.services = self.stack['services']
+
+    def test_tunel_opcional_sin_acceso_a_redis(self):
+        self.assertEqual(self.stack['name'], 'mesa-beta1')
+        self.assertEqual(set(self.services), {'redis', 'bridge', 'tunnel'})
+        tunnel = self.services['tunnel']
+        self.assertEqual(tunnel['profiles'], ['tunnel'])
+        self.assertIn('--token-file', tunnel['command'])
+        self.assertNotIn('env_file', tunnel)
+        self.assertEqual(set(tunnel['networks']), {'edge', 'outbound'})
+        self.assertEqual(set(self.services['redis']['networks']), {'engine', 'storage'})
+        self.assertEqual(set(self.services['bridge']['networks']), {'storage', 'edge'})
+        self.assertEqual(self.stack['networks']['engine'], {'external': True, 'name': 'mesa-beta1-internal'})
+        for net in ['storage', 'edge']:
+            self.assertIs(self.stack['networks'][net]['internal'], True)
+
+    def test_sin_puertos_ni_credenciales_del_motor(self):
+        for service in self.services.values():
+            self.assertFalse({'ports', 'network_mode', 'privileged'} & service.keys())
+            self.assertIn('@sha256:${', service['image'])
+            self.assertEqual(service['pull_policy'], 'never')
+            self.assertNotIn('runtime.env', str(service))
+        bridge = self.services['bridge']
+        self.assertEqual(bridge['command'], ['node','dist/beta-bridge.js'])
+        self.assertEqual(bridge['env_file'], ['/etc/mesa-beta1/bridge.env'])
+        self.assertIn('/mesa-game-server-beta1-demo@sha256:', bridge['image'])
+        self.assertEqual(self.services['redis']['container_name'], 'mesa-beta1-redis')
+        self.assertEqual(self.stack['volumes']['data']['name'], 'mesa-beta1-redis-data')
+
+
 class Actualizador(unittest.TestCase):
     """Ejecuta el script con rutas temporales y una lista cerrada de comandos."""
 

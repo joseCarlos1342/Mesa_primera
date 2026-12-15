@@ -1,4 +1,5 @@
 import Redis from 'ioredis'
+import { bridge } from './beta-bridge'
 import { headers } from 'next/headers'
 
 // Usar una variable global en desarrollo para prevenir múltiples conexiones por HMR de Next.js
@@ -29,7 +30,8 @@ function createRedisClient() {
   return client
 }
 
-const redisClient = globalForRedis.redis ?? createRedisClient()
+const remote = process.env.MESA_BETA_TARGET === 'beta1-demo' || process.env.VERCEL === '1'
+const redisClient = remote ? null : globalForRedis.redis ?? createRedisClient()
 
 if (redisClient && process.env.NODE_ENV !== 'production') {
   globalForRedis.redis = redisClient
@@ -78,6 +80,7 @@ function _checkMemFallback(key: string, limit: number, windowSecs: number) {
 
 export const redis = {
   async publish(channel: string, message: string) {
+    if (remote) return bridge('publish', channel, message)
     if (!redisClient) {
       return 0
     }
@@ -87,6 +90,7 @@ export const redis = {
   },
 
   async setex(key: string, seconds: number, value: string) {
+    if (remote) return bridge('put', key, seconds, value)
     if (!redisClient) {
       return null
     }
@@ -96,6 +100,7 @@ export const redis = {
   },
 
   async get(key: string) {
+    if (remote) return bridge('get', key)
     if (!redisClient) return null
     await waitForRedis(redisClient)
     return redisClient.get(key)
@@ -103,12 +108,14 @@ export const redis = {
 
   // EXPIRE no crea la clave si ya venció o fue consumida por GETDEL.
   async expire(key: string, seconds: number) {
+    if (remote) return await bridge('renew', key, seconds) === 1
     if (!redisClient) return false
     await waitForRedis(redisClient)
     return await redisClient.expire(key, seconds) === 1
   },
 
   async consume(key: string) {
+    if (remote) return bridge('consume', key)
     if (!redisClient) {
       throw new Error('Redis is required for one-time values')
     }
@@ -129,6 +136,13 @@ export const redis = {
  * @param window Tiempo en segundos
  */
 export async function checkRateLimit(key: string, limit: number, windowSecs: number) {
+  if (remote) {
+    try {
+      return await checkDistributedRateLimit(key, limit, windowSecs)
+    } catch {
+      return { success: false, limit, remaining: 0, reset: windowSecs }
+    }
+  }
   if (!redisClient) {
     // No Redis configured — use in-memory fallback (per-process, not distributed)
     return _checkMemFallback(key, limit, windowSecs)
@@ -154,6 +168,10 @@ export async function checkRateLimit(key: string, limit: number, windowSecs: num
 }
 
 export async function checkDistributedRateLimit(key: string, limit: number, windowSecs: number) {
+  if (remote) {
+    const count = await bridge('count', key, windowSecs)
+    return { success: count <= limit, limit, remaining: Math.max(0, limit - count), reset: windowSecs }
+  }
   if (!redisClient) {
     throw new Error('Redis is required for this rate limit');
   }

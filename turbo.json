@@ -8,6 +8,7 @@
       "env": [
         "NODE_ENV",
         "REDIS_URL",
+        "REDIS_PASSWORD",
         "SUPABASE_URL",
         "SUPABASE_ANON_KEY",
         "SOCKET_URL",
@@ -32,6 +33,9 @@
         "APP_URL",
         "MESA_BETA_WEB_ORIGIN",
         "MESA_BETA_REDIS_ORIGIN",
+        "MESA_BETA_REDIS_KEY",
+        "MESA_BETA_ACCESS_ID",
+        "MESA_BETA_ACCESS_SECRET",
         "MESA_BETA_ONESIGNAL_APP_ID",
         "NEXT_PUBLIC_ONESIGNAL_APP_ID",
         "MESA_BETA_LIVEKIT_URL",

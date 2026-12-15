@@ -31,8 +31,10 @@ describe('publicación web exclusiva de Beta 1', () => {
       MESA_BETA_GAME_ORIGIN: motor,
       APP_URL: 'https://beta.example.org',
       MESA_BETA_WEB_ORIGIN: 'https://beta.example.org',
-      MESA_BETA_REDIS_ORIGIN: 'rediss://redis.beta.example.org:6380',
-      REDIS_URL: 'rediss://default:prueba@redis.beta.example.org:6380',
+      MESA_BETA_REDIS_ORIGIN: 'https://redis-beta1.example.org',
+      MESA_BETA_REDIS_KEY: 'a'.repeat(64),
+      MESA_BETA_ACCESS_ID: 'cliente.access',
+      MESA_BETA_ACCESS_SECRET: 's'.repeat(64),
     }
     for (const key of endpoints) process.env[key] = motor
   })
@@ -78,7 +80,17 @@ describe('publicación web exclusiva de Beta 1', () => {
 
   it.each([
     ['APP_URL', 'https://otra.example.org'], ['MESA_BETA_WEB_ORIGIN', ''],
-    ['REDIS_URL', ''], ['MESA_BETA_REDIS_ORIGIN', ''],
+    ['MESA_BETA_REDIS_ORIGIN', ''], ['MESA_BETA_REDIS_KEY', 'corta'],
+    ['MESA_BETA_ACCESS_ID', ''], ['MESA_BETA_ACCESS_SECRET', ''],
+    ['MESA_BETA_REDIS_ORIGIN', 'http://redis-beta1.example.org'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.example.org/otra'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://beta.example.org'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.otra.example.com'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.example.org:1234'],
+    ['REDIS_PASSWORD', 'incompatible'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://game.primerariveradalos4ases.com'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.example.org@ajeno.example.org'],
+    ['REDIS_URL', 'rediss://default:prueba@redis.beta.example.org:6380'],
     ['REDIS_URL', 'redis://default:prueba@redis.beta.example.org:6380'],
     ['REDIS_URL', 'rediss://default:prueba@redis.estable.example.org:6380'],
     ['REDIS_URL', 'rediss://default:prueba@redis.beta.example.org:6380/1'],

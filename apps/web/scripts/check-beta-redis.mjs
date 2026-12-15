@@ -1,10 +1,12 @@
 // Desde la raíz: pnpm --filter game-server exec tsx ../web/scripts/check-beta-redis.mjs
 // Usa el tsx del motor y clientes reales. No carga archivos de entorno ni reutiliza Redis.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { spawn, execFileSync } from 'node:child_process'
+import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rmdir } from 'node:fs/promises'
+import { mkdtemp, rmdir, readFile, unlink } from 'node:fs/promises'
+import { createServer as createHttpsServer } from 'node:https'
+import { setDefaultCACertificates } from 'node:tls'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +21,8 @@ await new Promise(resolve => probe.close(resolve))
 
 // Directorio vacío para que tampoco pueda leer una copia RDB preexistente.
 const dir = await mkdtemp(join(tmpdir(), 'mesa-beta-redis-'))
+const useBridge = process.argv.includes('--bridge')
+const bridgePassword = randomBytes(32).toString('hex')
 const password = randomBytes(32).toString('hex')
 const server = spawn('redis-server', ['-'], {
   cwd: dir,
@@ -36,8 +40,11 @@ const timeout = setTimeout(stop, 15_000)
 async function ready() {
   await started
   const lines = createInterface({ input: server.stdout })
+  const hash = v => createHash('sha256').update(v).digest('hex')
+  const users = useBridge ? (await readFile(new URL('../../../infra/vps/redis-beta1.acl.template', import.meta.url), 'utf8'))
+    .replace('@ENGINE@',hash(password)).replace('@BRIDGE@',hash(bridgePassword)) : 'requirepass ' + password
   server.stdin.end([
-    'bind ' + host, 'port ' + port, 'requirepass ' + password,
+    'bind ' + host, 'port ' + port, users,
     'save ""', 'appendonly no', '',
   ].join('\n'))
   for await (const line of lines) {
@@ -87,13 +94,113 @@ async function exercise() {
   }
 }
 
+// La prueba sustituye únicamente la resolución del origen y la comprobación
+// de Access. El cliente realiza un POST TLS real con una CA de vida efímera.
+async function exerciseBridge() {
+  const { createBridge } = await import('../../game-server/src/services/beta-bridge.ts')
+  const { redis: game, createRedisSubscriber } = await import('../../game-server/src/services/redis.ts')
+  const restricted = game.duplicate({ username: 'beta-web', password: bridgePassword, enableReadyCheck: false })
+  const subscriber = createRedisSubscriber()
+  const origin = 'https://redis-beta1.example.org'
+  const secret = randomBytes(32).toString('hex')
+  const access = randomBytes(32).toString('hex')
+  const gateway = createBridge(restricted, { origin, secret })
+  const originalFetch = globalThis.fetch
+  const certPath = join(dir, 'cert.pem')
+  const keyPath = join(dir, 'key.pem')
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+    '-addext','subjectAltName=IP:127.0.0.1','-keyout',keyPath,'-out',certPath], { stdio: 'ignore' })
+  const cert = await readFile(certPath, 'utf8')
+  setDefaultCACertificates([cert])
+  const edge = createHttpsServer({ cert, key: await readFile(keyPath) }, (req, res) => {
+    if (req.headers['cf-access-client-id'] !== 'prueba.access' || req.headers['cf-access-client-secret'] !== access) {
+      res.writeHead(403).end()
+      return
+    }
+    gateway.emit('request', req, res)
+  })
+  try {
+    await restricted.connect()
+    await assert.rejects(restricted.get('bull:privado'), /NOPERM/)
+    await assert.rejects(restricted.publish('wallet_credit','nada'), /NOPERM/)
+    await assert.rejects(restricted.get('supervision:privada'), /NOPERM/)
+    edge.listen(0, host)
+    await once(edge, 'listening')
+    const local = 'https://127.0.0.1:' + edge.address().port + '/v1/coordination'
+    let replay
+    globalThis.fetch = (url, init) => {
+      assert.equal(url, origin + '/v1/coordination')
+      replay = () => originalFetch(local, init)
+      return replay()
+    }
+    delete env.REDIS_URL
+    delete env.REDIS_PASSWORD
+    Object.assign(env, { APP_URL: 'https://beta.example.org', MESA_BETA_TARGET: 'beta1-demo', MESA_BETA_REDIS_ORIGIN: origin,
+      MESA_BETA_REDIS_KEY: secret, MESA_BETA_ACCESS_ID: 'prueba.access', MESA_BETA_ACCESS_SECRET: access })
+    const { redis: web, checkDistributedRateLimit, checkRateLimit } = await import('../src/utils/redis.ts')
+    const id = randomUUID()
+    const sms = 'beta_sms:register:' + id
+    const pin = 'beta_pin:register:' + id
+    const ticket = 'supervision:sala:' + randomUUID()
+    const claim = JSON.stringify({ roomId: 'sala', adminId: id })
+    const mute = 'voice-muted:sala:' + id
+    assert.equal(await web.setex(ticket,60,claim), 'OK')
+    assert.equal((await replay()).status,409)
+    assert.ok(await game.ttl(ticket) > 0)
+    const reads = await Promise.all([game.getdel(ticket), game.getdel(ticket)])
+    assert.ok(reads.includes(claim) && reads.includes(null))
+    await web.setex(sms,600,'+570000000000')
+    assert.equal(await web.get(sms), '+570000000000')
+    assert.equal(await web.expire(sms,600), true)
+    assert.equal(await web.consume(sms), '+570000000000')
+    assert.equal(await web.expire(sms,600), false)
+    await web.setex(pin,600,id)
+    const concurrent = await Promise.all([web.consume(pin), web.consume(pin)])
+    assert.ok(concurrent.includes(id) && concurrent.includes(null))
+    const attempts = await Promise.all(Array.from({length:6}, () => checkDistributedRateLimit('auth:ensayo',2,60)))
+    assert.equal(attempts.filter(r => r.success).length,2)
+    assert.ok(await game.ttl('auth:ensayo') > 0)
+    await game.setex(mute,60,'1')
+    assert.equal(await web.get(mute),'1')
+    await game.del(mute)
+    assert.equal(await web.get(mute),null)
+    const message = JSON.stringify({userId:id,deviceId:randomUUID()})
+    await subscriber.subscribe('session_kick')
+    const received = once(subscriber,'message',{signal:AbortSignal.timeout(2000)})
+    assert.equal(await web.publish('session_kick',message),1)
+    assert.deepEqual(await received,['session_kick',message])
+    await assert.rejects(web.get('bull:privado'),/Conexión privada/)
+    env.MESA_BETA_ACCESS_SECRET = 'incorrecta'.repeat(5)
+    await assert.rejects(web.get(sms),/Conexión privada/)
+    env.MESA_BETA_ACCESS_SECRET = access
+    restricted.disconnect()
+    await assert.rejects(checkDistributedRateLimit('auth:ensayo',2,60),/Conexión privada/)
+    assert.equal((await checkRateLimit('auth:ensayo',2,60)).success,false)
+  } finally {
+    globalThis.fetch = originalFetch
+    edge.closeAllConnections()
+    edge.close()
+    subscriber.disconnect()
+    restricted.disconnect()
+    game.disconnect()
+  }
+}
+
 try {
   await ready()
-  await exercise()
-  process.stdout.write('Redis local OK: supervisión de un solo uso, voz y cambio de sesión.\n')
+  if (useBridge) {
+    env.REDIS_URL = 'redis://default:' + password + '@' + host + ':' + port
+    await exerciseBridge()
+  } else await exercise()
+  process.stdout.write((useBridge ? 'HTTPS local con ACL' : 'Redis local') + ' OK: supervisión de un solo uso, voz y cambio de sesión.\n')
 } finally {
   clearTimeout(timeout)
   stop()
   await closed
+  if (useBridge) {
+    for (const name of ['cert.pem','key.pem']) {
+      await unlink(join(dir,name)).catch(error => { if (error.code !== 'ENOENT') throw error })
+    }
+  }
   await rmdir(dir)
 }

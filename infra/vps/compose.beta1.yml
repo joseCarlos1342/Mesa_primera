@@ -1,0 +1,58 @@
+# Solo para la demo. Usar imágenes verificadas ya disponibles en el VPS.
+name: mesa-beta1
+services:
+  redis:
+    image: "redis@sha256:${REDIS_DIGEST:?Falta el digest de Redis 8}"
+    pull_policy: never
+    container_name: mesa-beta1-redis
+    restart: unless-stopped
+    command: [redis-server, --port, "6380", --aclfile, /run/redis.acl, --appendonly, "yes", --maxmemory, 192mb, --maxmemory-policy, noeviction]
+    mem_limit: 384m
+    volumes:
+      - data:/data
+      - type: bind
+        source: /etc/mesa-beta1/redis.acl
+        target: /run/redis.acl
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [engine, storage]
+
+  bridge:
+    image: "ghcr.io/${GHCR_OWNER:?Falta el propietario}/mesa-game-server-beta1-demo@sha256:${BRIDGE_DIGEST:?Falta el digest del motor de la demo}"
+    pull_policy: never
+    command: [node, dist/beta-bridge.js]
+    env_file: [/etc/mesa-beta1/bridge.env]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    depends_on: [redis]
+    networks: [storage, edge]
+
+  tunnel:
+    profiles: [tunnel]
+    image: "cloudflare/cloudflared@sha256:${TUNNEL_DIGEST:?Falta el digest del conector}"
+    pull_policy: never
+    command: [tunnel, --no-autoupdate, run, --token-file, /run/tunnel.token]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    depends_on: [bridge]
+    volumes:
+      - type: bind
+        source: /etc/mesa-beta1/tunnel.token
+        target: /run/tunnel.token
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [edge, outbound]
+
+networks:
+  engine: {external: true, name: mesa-beta1-internal}
+  storage: {internal: true}
+  edge: {internal: true}
+  outbound: {}
+volumes:
+  data: {name: mesa-beta1-redis-data}

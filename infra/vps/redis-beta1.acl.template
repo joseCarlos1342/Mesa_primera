@@ -1,0 +1,2 @@
+user default reset on #@ENGINE@ ~* &* +@all
+user beta-web reset on #@BRIDGE@ +ping +client|setinfo (+set ~bridge:nonce:*) (+setex ~supervision:*) (+get ~voice-muted:*) (+setex +get +getdel +expire ~beta_sms:*) (+setex +getdel ~beta_pin:*) (+publish &session_kick) (+eval +incr +expire ~auth:* ~rate_limit:* ~voice:* ~beta1:support:* ~beta1:transfer:* ~beta1:recharge:*)

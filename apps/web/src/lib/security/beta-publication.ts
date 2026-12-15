@@ -16,20 +16,31 @@ function isDedicatedOrigin(origin: string | undefined): boolean {
     && !stableHosts.has(url.hostname)
 }
 
-// La web necesita una vía TLS privada. La URL no puede seleccionar otra
-// base, cambiar opciones del cliente ni dejar la contraseña en la referencia.
-function validRedisDestination(local: boolean): boolean {
+// En Vercel el puerto y la contraseña de Redis nunca salen del VPS.
+// El origen del túnel tiene un nombre reservado y no comparte la web ni el juego.
+export function validRedisDestination(local: boolean): boolean {
   const value = process.env.REDIS_URL
-  if (!value) return local
+  const origin = process.env.MESA_BETA_REDIS_ORIGIN
+  const key = process.env.MESA_BETA_REDIS_KEY
+  const id = process.env.MESA_BETA_ACCESS_ID
+  const secret = process.env.MESA_BETA_ACCESS_SECRET
+  if (!local) {
+    const app = process.env.APP_URL
+    if (!app || !isDedicatedOrigin(app)) return false
+    const zone = new URL(app).hostname.split('.').slice(1).join('.')
+    return zone.includes('.') && !value && !process.env.REDIS_PASSWORD && !!origin && isDedicatedOrigin(origin)
+      && origin === 'https://redis-beta1.' + zone && origin !== app
+      && origin !== process.env.MESA_BETA_GAME_ORIGIN
+      && !!key && /^[0-9a-f]{64}$/.test(key) && key !== secret
+      && !!id && /^[a-zA-Z0-9_-]+[.]access$/.test(id)
+      && !!secret && /^[!-~]{32,}$/.test(secret)
+  }
+  if (origin || key || id || secret) return false
+  if (!value) return true
   if (!URL.canParse(value)) return false
   const url = new URL(value)
-  if (local) {
-    return url.protocol === 'redis:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-      && !url.search && !url.hash
-  }
-  return url.protocol === 'rediss:' && !!url.hostname && !!url.password
-    && !url.pathname && !url.search && !url.hash && url.href === value
-    && `rediss://${url.host}` === process.env.MESA_BETA_REDIS_ORIGIN
+  return url.protocol === 'redis:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+    && !url.search && !url.hash
 }
 
 function assertIntegrations() {
