@@ -100,6 +100,16 @@ describe('AdminPage', () => {
     if (activeUsers === null) expect(tile.queryByText('0')).not.toBeInTheDocument()
   })
 
+  it.each([
+    [0, '0 mesas con jugadores'],
+    [1, '1 mesa con jugadores'],
+    [2, '2 mesas con jugadores'],
+  ] as const)('muestra el recuento en vivo de %i mesas', async (activeGames, text) => {
+    mockStats.mockResolvedValue({ ...baseStats, activeGames, activeGamesSource: 'motor', warnings: [] })
+    render(await AdminPage({}))
+    expect(within(screen.getByLabelText('Estado Motor de juego')).getByText(text)).toBeInTheDocument()
+  })
+
   it('distingue la ausencia de datos de un recuento de cero mesas', async () => {
     mockStats.mockResolvedValue({ ...baseStats, activeGames: null, activeGamesSource: 'sin_datos', warnings: [] })
     render(await AdminPage({}))
