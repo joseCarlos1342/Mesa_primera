@@ -8,7 +8,7 @@
 > **Publicación.** §40 separa la configuración local de `beta1-demo` de la de `main`. La publicación automática de la demo queda desactivada por defecto. Faltan los destinos y la verificación remota. Sigue el **NO-GO**.
 > **Servicios.** §41 aísla push, voz y alarmas externas. El ensayo local con Redis verificó comunicación entre los dos clientes y detectó un fallo en la primera escritura. OPS-01 continúa abierto hasta verificar la red privada entre Vercel y el VPS.
 > **Objetivo de aprendizaje.** §36 implementa la guía opcional de Inicio y §37 habilita los reportes de voz o texto de §26 en local. Pendientes las pruebas físicas y el despliegue.
-> **Integridad de fichas.** §38 incorpora la conciliación global en SQL, motor y panel de `beta1-demo`. OPS-08 verificado en local. §52 confirma el descuadre histórico de ECO-06. Falta aclarar el origen y validar la base limpia de la campaña.
+> **Integridad de fichas.** §38 incorpora la conciliación global en SQL, motor y panel de `beta1-demo`. OPS-08 verificado en local. §56 explica el descuadre histórico de ECO-06. Queda pendiente verificar una base de campaña limpia y conservar el histórico.
 > **Ciclo de campaña.** §39 verifica apertura, vencimiento, liquidación y restauración con fichas sintéticas en local. Quedan pendientes el respaldo real, la preparación del proyecto y la comprobación en destino.
 > **Estado:** seguridad, notificaciones, soporte, reporte de bugs beta, correcciones de revisión, puerta de acceso móvil/escritorio (UX-01/02/03/13) y controles de alta/OTP (AUTH-01/02/04/05) validados en local. Los encargos de §9 y §10 son históricos. Ver §11–§18 para las entregas, diagnóstico remoto de solo lectura, correcciones locales y pendientes. Sin despliegues.
 
@@ -255,11 +255,11 @@ Texto mínimo recomendado: «Beta gratuita. Todas las fichas son de prueba, no t
 
 #### Limpieza de la base
 
-El descuadre histórico de −1.000.000 centavos equivale a −$10.000 COP (documentado; no se comprobó su valor actual en producción). La limpieza previa debería contemplar:
+El descuadre histórico de −1.000.000 de centavos equivale a −$10.000 COP. §52 confirmó el importe y §56 identificó el origen. Antes del corte se requiere lo siguiente.
 
 1. Respaldo y restauración comprobada del estado anterior.
 2. Inventario de usuarios, billeteras, movimientos, partidas, replays, solicitudes y tickets de prueba.
-3. Identificación de la causa del descuadre.
+3. Conservación de la evidencia del diagnóstico de §56 junto con la conciliación del respaldo restaurado.
 4. Creación de una base de beta limpia o conciliación contable del entorno existente.
 5. Conservación del histórico original.
 6. Verificación de igualdad entre saldos derivados y ledger.
@@ -1740,3 +1740,15 @@ La validación de juego sigue la identidad del asiento y mantiene el nivel reser
 **Aplicación a la demo.** Se adaptaron las correcciones de `126a201` a `support.ts` y `SupportChat.tsx` con los límites de la demo. Si se pierde la respuesta del registro, se comprueban la ruta, el autor y el ticket antes de recuperar el adjunto. Al desmontar, cerrar o salir del chat se cierra la pestaña pendiente y se descarta la firma tardía. Se reprodujeron los fallos antes de aplicar las correcciones y pasaron 167 pruebas de soporte. En `MesaRoom.test.ts`, la prueba de `0c1f629` aísla el reparto ante llamadas de otra partida y exige dos referencias distintas. Pasaron 45 casos relacionados, TypeScript en ambos proyectos y lint web. Sin cambios en el motor desplegado ni migraciones nuevas.
 
 **Separación.** Las invitaciones, los reportes de la campaña, los tutoriales y las fichas permanecen en la demo. Mantener el registro cerrado hasta cumplir §48 y §53. Sin autorización para copiar datos personales, migrar la base ni activar despliegues.
+
+## 56. Origen del descuadre histórico y revisión de archivos · 2026-12-15
+
+**ECO-06.** La consulta agregada de solo lectura explica los −1.000.000 de centavos de §52. Después del ajuste del 8 de abril hubo dos partidas en las que el premio y la comisión compartían fecha y hora. El UUID del premio era mayor. Con el orden de `20260407000000_player_transfers.sql` el siguiente movimiento tomó como saldo inicial el importe anterior al cobro de la comisión. Ambas comisiones constan como débitos en el libro. Su suma explica la diferencia completa al contrastar cada cuenta por separado. Otros saltos históricos se compensan en el neto.
+
+**Por qué persistió.** `20260410033335_fix_ledger_ordering_and_reconcile.sql` cambió la lectura a `sequence` y comparó el último saldo registrado con la billetera. Ambos coinciden aunque difieran del neto acumulado. Mantener las dos comprobaciones de §38. Un movimiento ordinario modificaría por igual el neto y la billetera y dejaría la misma diferencia. Conservar el original sin volver a cobrar comisiones ni modificar asientos.
+
+**Regresión.** En `supabase/tests/20261215013358_beta1_ledger_reconciliation.test.sql` se forzó el empate del premio y su comisión con UUID en orden inverso. Al sustituir el criterio de lectura por el antiguo en un clon desechable, la apuesta siguiente partió de un saldo superior en 95.000 centavos sintéticos. Con la secuencia vigente partió del neto y la conciliación dio cero. Pasaron las 49 pruebas SQL del ensayo local con 25 migraciones y tres restauraciones. Auth y Storage fueron simulados.
+
+**Storage.** Se cruzaron las rutas registradas de incidencias, soporte y comprobantes con el catálogo y se distinguieron los avatares ajenos al contenedor. Las referencias revisadas tienen objeto. Hay archivos de más de 24 horas sin referencia en incidencias y comprobantes. Coinciden en tamaño, tipo y ETag con archivos registrados. Esos metadatos no prueban identidad de contenido ni titularidad. Conservarlos sin reasignar ni eliminar. Aplicar el [procedimiento de recuperación](../deployment/README.md#respaldo-de-beta-1) y comparar SHA-256, procedencia y permisos sobre la restauración autorizada.
+
+**Decisión.** Continúa el **NO-GO**. Se identificó la causa histórica. ECO-06 sigue abierto hasta verificar la línea base limpia con cobertura completa y cero diferencias por cuenta y globales. Falta verificar la restauración real y resolver la conservación de cada archivo. Sin descarga de archivos, copia de datos personales, cambios en la base remota ni despliegues.

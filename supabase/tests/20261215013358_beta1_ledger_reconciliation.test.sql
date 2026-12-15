@@ -167,6 +167,17 @@ UPDATE public.games SET status='finished';
 SELECT pg_temp.expect_report('{"invalid_games":0,"invalid_entries":0,"ledger_entries":11,"difference_cents":0}');
 ROLLBACK TO no_fee;
 
+-- ECO-06. Forzar en el clon el empate histórico con el UUID mayor en el premio.
+CREATE FUNCTION pg_temp.tie_settlement() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.id := CASE WHEN NEW.type = 'win' THEN 'ffffffff-ffff-4fff-8fff-ffffffffffff'::uuid
+                 ELSE '00000000-0000-4000-8000-000000000001'::uuid END;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER tie_settlement BEFORE INSERT ON public.ledger
+  FOR EACH ROW WHEN (NEW.type IN ('win','rake'))
+  EXECUTE FUNCTION pg_temp.tie_settlement();
+
 -- Premio bruto de 2.900.000, comisión de 95.000 y pago neto de 2.805.000.
 SET LOCAL ROLE service_role;
 DO $$ DECLARE r jsonb;
@@ -176,10 +187,35 @@ BEGIN
   IF r->>'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Premio fallido %',r; END IF;
 END $$;
 RESET ROLE;
+DROP TRIGGER tie_settlement ON public.ledger;
 SAVEPOINT paid;
 UPDATE public.games SET status='finished';
 SELECT pg_temp.expect_report('{"invalid_accounts":0,"invalid_entries":0,"invalid_credits":0,"invalid_transfers":0,
   "invalid_games":0,"ledger_entries":12,"wallet_cents":6399905000,"difference_cents":0}');
+
+-- La siguiente mano debe arrancar con el premio neto incluso si el UUID
+-- del premio bruto es mayor y ambos asientos comparten la misma fecha.
+INSERT INTO public.games(id,table_id,status)
+  VALUES ('87000000-0000-4000-8000-000000000012','87000000-0000-4000-8000-000000000010','in_progress');
+DO $$
+DECLARE
+  winner uuid := '87000001-0000-4000-8000-000000000001';
+  gross bigint;
+  net bigint;
+  r jsonb;
+BEGIN
+  SELECT w.balance_after_cents, f.balance_after_cents INTO STRICT gross, net
+    FROM public.ledger w JOIN public.ledger f USING (user_id, game_id)
+   WHERE w.user_id = winner AND w.type = 'win' AND f.type = 'rake'
+     AND w.created_at = f.created_at AND w.id > f.id AND w.sequence < f.sequence;
+  IF gross - net <> 95000 THEN RAISE EXCEPTION 'Comisión de control incorrecta'; END IF;
+  r := public.process_ledger_entry(winner,1000000,'bet','debit',
+    '87000000-0000-4000-8000-000000000012',NULL,NULL,'pique-siguiente');
+  IF r->>'success' IS DISTINCT FROM 'true' OR (r->>'balance_before')::bigint IS DISTINCT FROM net THEN
+    RAISE EXCEPTION 'La siguiente mano debe partir del premio neto de %, recibió %',net,r->>'balance_before';
+  END IF;
+END $$;
+SELECT pg_temp.expect_report('{"invalid_accounts":0,"invalid_entries":0,"invalid_games":0,"difference_cents":0}');
 
 -- Construir las anomalías antes del cierre, que rechaza nuevos asientos.
 ROLLBACK TO paid;
