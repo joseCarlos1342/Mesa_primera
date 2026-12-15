@@ -796,7 +796,10 @@ describe('Admin Security Actions', () => {
     })
     expect(result.recoveryCodes).toEqual(['ABCD-EFGH-JKLM', 'NPQR-STUV-WXYZ'])
     rpc.mockResolvedValueOnce({ error: new Error('fallo') })
-    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual({ error: expect.stringContaining('lote anterior') })
+    const unknown = { error: expect.stringContaining('Vuelve a regenerarlos antes de usar') }
+    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual(unknown)
+    rpc.mockRejectedValueOnce(new Error('sin conexión'))
+    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual(unknown)
   })
 
   it('returns field errors when rotating recovery codes with invalid TOTP code format', async () => {

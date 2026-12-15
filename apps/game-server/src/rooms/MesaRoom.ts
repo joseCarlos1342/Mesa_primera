@@ -1027,6 +1027,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public onBeforePatch() {
+    // Una operación asíncrona puede terminar la mano mientras la mesa está en pausa.
+    if (this.state.adminPaused && this.state.phase === "LOBBY") this.setAdminPause(false);
     this.sendOverview();
     if (!this.state.adminPaused) return;
     // También se pausan temporizadores creados por operaciones asíncronas en curso.
@@ -1618,6 +1620,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     startDealGeneration(this);
     this.introBeforeGameCreation = undefined;
     this.state.phase = 'LOBBY';
+    this.setAdminPause(false);
     this.state.isFirstGame = firstGame;
     this.state.lastAction = message;
     this.state.turnPlayerId = '';

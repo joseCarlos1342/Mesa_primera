@@ -128,7 +128,7 @@ describe('admin audit actions', () => {
       { id: 'audit-2', admin_id: 'admin-1', action: 'b', created_at: '2026-01-02', admin: { display_name: 'Admin Mesa' } },
       { id: 'audit-3', admin_id: null, action: 'system', created_at: '2026-01-03', admin: null },
     ])
-    expect(auditQuery.order).toHaveBeenCalledWith('created_at', { ascending: false })
+    expect(auditQuery.order).toHaveBeenCalledWith('created_at', { ascending: false, nullsFirst: false })
     expect(auditQuery.limit).toHaveBeenCalledWith(25)
     expect(admins.inFilter).toHaveBeenCalledWith('id', ['admin-1'])
   })
@@ -178,16 +178,38 @@ describe('admin audit actions', () => {
   })
 })
 
-it('exporta más de mil entradas y avisa si falla la escritura de auditoría', async () => {
-  const range = jest.fn().mockResolvedValueOnce({ data: Array(1000).fill({ admin_id: null }) })
-    .mockResolvedValueOnce({ data: [{ admin_id: null }] })
-  const page = { order: jest.fn().mockReturnThis(), range }
+it('continúa la exportación por fecha e id aunque entren registros entre páginas', async () => {
+  const created_at = '2026-02-02T01:02:03.123456+00:00'
+  const rows = Array.from({ length: 1001 }, (_, i) => ({ id: String(1001 - i), created_at, admin_id: null }))
+  const limit = jest.fn().mockResolvedValueOnce({ data: rows.slice(0, 1000) })
+    .mockResolvedValueOnce({ data: rows.slice(1000) })
+  const page = { order: jest.fn().mockReturnThis(), or: jest.fn().mockReturnThis(), limit }
   const select = jest.fn().mockReturnValue(page)
-  const insert = jest.fn().mockResolvedValue({ error: new Error('fallo') })
   ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
-    profiles: [roleQuery('admin')], admin_audit_log: [{ select }, { insert }],
+    profiles: [roleQuery('admin')], admin_audit_log: [{ select }, { select }],
   }))
-  await expect(getAuditLog(5000)).resolves.toHaveLength(1001)
-  expect(range).toHaveBeenLastCalledWith(1000, 1999)
+  const result = await getAuditLog(1001)
+  expect(result.map(entry => entry.id)).toEqual(rows.map(entry => entry.id))
+  expect(page.or).toHaveBeenCalledTimes(1)
+  expect(page.or).toHaveBeenCalledWith(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.2),created_at.is.null`)
+  expect(limit).toHaveBeenLastCalledWith(1)
+})
+
+it('continúa por id cuando las entradas antiguas carecen de fecha', async () => {
+  const limit = jest.fn().mockResolvedValueOnce({ data: Array(1000).fill({ created_at: null, id: '2' }) })
+    .mockResolvedValueOnce({ data: [] })
+  const page = { order: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(), lt: jest.fn().mockReturnThis(), limit }
+  const select = jest.fn().mockReturnValue(page)
+  ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
+    profiles: [roleQuery('admin')], admin_audit_log: [{ select }, { select }],
+  }))
+  await expect(getAuditLog(5000)).resolves.toHaveLength(1000)
+  expect(page.is).toHaveBeenCalledWith('created_at', null)
+  expect(page.lt).toHaveBeenCalledWith('id', '2')
+})
+
+it('avisa si falla la escritura de auditoría', async () => {
+  const insert = jest.fn().mockResolvedValue({ error: new Error('fallo') })
+  ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({ admin_audit_log: [{ insert }] }))
   await expect(logAdminAction('admin-1', 'prueba', 'user', '1')).rejects.toThrow('registro de auditoría')
 })

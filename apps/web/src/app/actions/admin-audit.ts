@@ -97,25 +97,32 @@ export async function getAuditLog(filters: AuditLogFilters | number = 200): Prom
 
   // admin_audit_log.admin_id references auth.users (not profiles),
   // so we fetch entries first, then resolve admin names from profiles separately.
-  let query = supabase
-    .from('admin_audit_log')
-    .select('id, admin_id, action, target_type, target_id, details, context, before_state, after_state, actor_kind, actor_label, ip_address, created_at')
-    .order('created_at', { ascending: false })
-
-  if (opts.action) query = query.eq('action', opts.action)
-  if (opts.context) query = query.eq('context', opts.context)
-  if (opts.adminId) query = query.eq('admin_id', opts.adminId)
-  // Los días del panel corresponden a Bogotá. Una fecha sin hora incluye el día entero.
-  const day = /^\d{4}-\d{2}-\d{2}$/
-  if (opts.dateFrom) query = query.gte('created_at', day.test(opts.dateFrom) ? opts.dateFrom + 'T00:00:00-05:00' : opts.dateFrom)
-  if (opts.dateTo) query = query.lte('created_at', day.test(opts.dateTo) ? opts.dateTo + 'T23:59:59.999999-05:00' : opts.dateTo)
-
-  // PostgREST limita cada respuesta. La exportación puede incluir cinco páginas.
+  // El cursor evita desplazar la siguiente página si se registran acciones durante la exportación.
   const entries: Omit<AuditLogEntry, 'admin'>[] = []
-  if (limit > 1000) query = query.order('id', { ascending: false })
-  for (let offset = 0; offset < limit; offset += 1000) {
-    const size = Math.min(limit - offset, 1000)
-    const { data, error } = await (limit <= 1000 ? query.limit(size) : query.range(offset, offset + size - 1))
+  while (entries.length < limit) {
+    let query = supabase
+      .from('admin_audit_log')
+      .select('id, admin_id, action, target_type, target_id, details, context, before_state, after_state, actor_kind, actor_label, ip_address, created_at')
+      .order('created_at', { ascending: false, nullsFirst: false })
+
+    if (opts.action) query = query.eq('action', opts.action)
+    if (opts.context) query = query.eq('context', opts.context)
+    if (opts.adminId) query = query.eq('admin_id', opts.adminId)
+    // Los días del panel corresponden a Bogotá. Una fecha sin hora incluye el día entero.
+    const day = /^\d{4}-\d{2}-\d{2}$/
+    if (opts.dateFrom) query = query.gte('created_at', day.test(opts.dateFrom) ? opts.dateFrom + 'T00:00:00-05:00' : opts.dateFrom)
+    if (opts.dateTo) query = query.lte('created_at', day.test(opts.dateTo) ? opts.dateTo + 'T23:59:59.999999-05:00' : opts.dateTo)
+
+    if (limit > 1000) query = query.order('id', { ascending: false })
+    const cursor = entries.at(-1)
+    if (cursor) {
+      const { created_at, id } = cursor
+      query = created_at
+        ? query.or(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id}),created_at.is.null`)
+        : query.is('created_at', null).lt('id', id)
+    }
+    const size = Math.min(limit - entries.length, 1000)
+    const { data, error } = await query.limit(size)
     if (error) throw error
     entries.push(...(data ?? []))
     if (!data || data.length < size) break

@@ -923,17 +923,17 @@ function GameRoomSession() {
             onJuegoValidationResolved={() => setJuegoValidation(null)}
           />
         )}
-
-        {/* Voice Chat Component */}
-        {room && (
-          <div className="fixed bottom-24 right-4 landscape:bottom-16 landscape:right-2 z-50 landscape:scale-75 origin-bottom-right">
-            <VoiceChat
-              roomName={room.roomId}
-              username={players.find(p => p.id === room?.sessionId)?.nickname || 'Jugador'}
-            />
-          </div>
-        )}
       </main>
+
+      {/* El micrófono debe seguir disponible mientras el tablero está en pausa. */}
+      {room && (
+        <div className={`fixed bottom-24 right-4 landscape:bottom-16 landscape:right-2 landscape:scale-75 origin-bottom-right ${gameState.adminPaused ? 'z-[220]' : 'z-50'}`}>
+          <VoiceChat
+            roomName={room.roomId}
+            username={players.find(p => p.id === room?.sessionId)?.nickname || 'Jugador'}
+          />
+        </div>
+      )}
 
       {/* FOOTER - Solo visible en LOBBY para maximizar espacio de mesa en móviles */}
 
