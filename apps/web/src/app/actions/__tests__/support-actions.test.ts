@@ -732,6 +732,39 @@ describe('support actions', () => {
     expect(supabase.from).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['confirmado', 'ajeno', 'pendiente', 'excepción'])('reconcilia un registro sin respuesta (%s)', async caso => {
+    const ticket = { id: ticketId, status: 'pending', user_id: user.id }
+    const rpc = jest.fn().mockResolvedValueOnce({ data: false })
+    if (caso === 'excepción') rpc.mockRejectedValueOnce(new Error('red'))
+    else rpc.mockResolvedValueOnce({ error: { message: 'timeout' } })
+    const upload = jest.fn().mockResolvedValue({ error: null })
+    const remove = jest.fn()
+    const row = {
+      id: 'att-committed', ticket_id: ticketId, uploaded_by: caso === 'ajeno' ? 'otro' : user.id,
+      storage_path: '', file_name: 'proof.png', mime_type: 'image/png', size_bytes: 5,
+      message_id: null, created_at: '2026-12-15T00:00:00Z',
+    }
+    const eq = jest.fn((_field, path) => {
+      row.storage_path = path
+      return { maybeSingle: async () => ({ data: caso === 'pendiente' ? null : row, error: null }) }
+    })
+    ;(createServiceClient as jest.Mock).mockReturnValue({
+      from: () => ({ select: () => ({ eq }) }), storage: { from: () => ({ remove }) },
+    })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc,
+      storage: { from: () => ({ upload }) },
+      tables: { support_tickets: [{ select: () => ({ eq: () => ({ single: async () => ({ data: ticket }) }) }) }] },
+    }))
+    const form = new FormData()
+    form.append('file', new File(['image'], 'proof.png', { type: 'image/png' }))
+    const result = await uploadSupportAttachment(ticketId, form)
+    expect(eq).toHaveBeenCalledWith('storage_path', upload.mock.calls[0][0])
+    if (caso === 'ajeno' || caso === 'pendiente') expect(result.error).toBeTruthy()
+    else expect(result).toEqual({ data: row })
+    expect(remove).not.toHaveBeenCalled()
+    expect(upload).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
     { data: { id: 'att-committed' }, error: null },
     { data: null, error: null },

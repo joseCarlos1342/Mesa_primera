@@ -394,17 +394,14 @@ export async function uploadSupportAttachment(
 
   if (uploadError) return { error: 'No fue posible subir el adjunto' }
 
-  const { data: attachment, error: insertError } = await supabase.rpc('register_support_attachment', {
+  const register = async () => supabase.rpc('register_support_attachment', {
     p_ticket_id: ticketId,
     p_storage_path: storagePath,
     p_file_name: file.name.trim().slice(0, 255) || `adjunto.${ext}`,
   })
-  if (insertError || attachment?.storage_path !== storagePath || !attachment.id) {
-    // Tras perder el acuse, la transacción aún podría estar abierta. Una
-    // consulta sin filas solo permite limpiar si ya se confirmó el rechazo SQL.
-    if (!['P0001', 'P0429', '42501', '23505', '23514'].includes(insertError?.code ?? '')) {
-      return { error: 'No fue posible registrar el adjunto' }
-    }
+  const result = await register().catch(() => null)
+  const attachment = result?.data
+  if (!result || result.error || attachment?.storage_path !== storagePath || !attachment.id) {
     try {
       // Un cliente SSR con cookies podría verificar la ausencia bajo la RLS del usuario.
       const { url, serviceRoleKey } = getAdminSupabaseEnv()
@@ -415,16 +412,22 @@ export async function uploadSupportAttachment(
       // (evita borrar un adjunto ya registrado si solo se perdió la respuesta de red).
       const { data: existing, error: verifyError } = await adminClient
         .from('support_attachments')
-        .select('id')
+        .select('id,ticket_id,message_id,uploaded_by,storage_path,file_name,mime_type,size_bytes,created_at')
         .eq('storage_path', storagePath)
         .maybeSingle()
-      if (verifyError === null && existing === null) {
+      if (verifyError === null && existing?.id && existing.storage_path === storagePath
+        && existing.ticket_id === ticketId && existing.uploaded_by === user.id) {
+        return { data: existing }
+      }
+      // Tras un corte, la transacción puede seguir abierta aunque todavía no se vea la fila.
+      const rejected = ['P0001', 'P0429', '42501', '23505', '23514'].includes(result?.error?.code ?? '')
+      if (rejected && verifyError === null && existing === null) {
         await adminClient.storage.from('support-attachments').remove([storagePath])
       }
     } catch {
       // Limpieza best-effort; no ocultar el error real de registro.
     }
-    return { error: insertError?.code === 'P0429' ? writeLimits.attachment.error : 'No fue posible registrar el adjunto' }
+    return { error: result?.error?.code === 'P0429' ? writeLimits.attachment.error : 'No fue posible registrar el adjunto' }
   }
 
   return { data: attachment as SupportAttachment }

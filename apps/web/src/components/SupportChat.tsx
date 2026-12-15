@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Send, MessageSquare, Clock, CheckCircle2, ChevronLeft, ChevronRight, PlusCircle, Lock, Paperclip, AlertTriangle } from 'lucide-react';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
@@ -86,6 +86,18 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
   const [sendFailed, setSendFailed] = useState(false);
   const draftTicket = useRef(!initialTicketId && !isAdmin);
   const conversation = useRef(0);
+  const pendingOpen = useRef<{ popup: Window | null } | null>(null);
+
+  useLayoutEffect(() => {
+    setOpeningAttachmentId(null);
+    setFallback(null);
+    return () => {
+      const request = pendingOpen.current;
+      pendingOpen.current = null;
+      request?.popup?.close();
+    };
+  }, [activeTicketId, isOpen, view]);
+
   const [isClosingTicket, setIsClosingTicket] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isReportingIssue, setIsReportingIssue] = useState(false);
@@ -422,11 +434,14 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     setOpeningAttachmentId(attachment.id);
     setAttachmentError(null);
     // Abrir la ventana de forma síncrona dentro del clic evita el bloqueo de popups en Safari iOS.
-    let popup: Window | null = null;
+    const request: { popup: Window | null } = { popup: null };
+    pendingOpen.current = request;
     try {
-      popup = window.open('', '_blank');
+      const popup = window.open('', '_blank');
+      request.popup = popup;
       if (popup) popup.opener = null;
       const result = await getSupportAttachmentUrl(attachment.storage_path);
+      if (pendingOpen.current !== request) return;
       if (thread !== conversation.current) {
         popup?.close();
         return;
@@ -446,10 +461,14 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
         setFallback({ url: url.href, name: attachment.file_name });
       }
     } catch {
-      popup?.close();
+      if (pendingOpen.current !== request) return;
+      request.popup?.close();
       if (thread === conversation.current) setAttachmentError('No se pudo abrir el adjunto.');
     } finally {
-      setOpeningAttachmentId(null);
+      if (pendingOpen.current === request) {
+        pendingOpen.current = null;
+        setOpeningAttachmentId(null);
+      }
     }
   }, [openingAttachmentId]);
 

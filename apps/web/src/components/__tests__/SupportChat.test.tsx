@@ -780,6 +780,26 @@ describe('SupportChat', () => {
     if (!changed) expect(screen.getByRole('alert')).toHaveTextContent('No se pudo abrir el adjunto.')
   })
 
+  it.each(['desmontar', 'Volver', 'Cerrar soporte'])('descarta la firma tardía al salir del chat (%s)', async salida => {
+    const popup = { opener: window, location: { href: '' }, close: jest.fn() }
+    jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const pending = deferred<{ data: string }>()
+    ;(getSupportAttachmentUrl as jest.Mock).mockReturnValueOnce(pending.promise)
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
+      messages: [], attachments: [{ id: 'a', file_name: 'foto.png', storage_path: 'u/t/a.png' }],
+    } })
+    const embedded = salida === 'desmontar'
+    const chat = render(<SupportChat userId="user-1" embedded={embedded} ticketId="ticket-1" />)
+    if (!embedded) act(() => window.dispatchEvent(new Event('open-support-chat')))
+    fireEvent.click(await screen.findByRole('button', { name: /foto.png/ }))
+    if (embedded) chat.unmount()
+    else fireEvent.click(screen.getByRole('button', { name: salida }))
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve({ data: 'https://signed.test/foto.png' }))
+    expect(popup.location.href).toBe('')
+    expect(popup.close).toHaveBeenCalledTimes(1)
+  })
+
   it('muestra adjuntos persistidos del historial y los abre en una ventana abierta en el clic', async () => {
     const popup = { opener: window, location: { href: '' }, close: jest.fn() }
     const openSpy = jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
