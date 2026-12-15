@@ -823,7 +823,8 @@ describe('Admin Security Actions', () => {
 
   it('rota el lote completo con hashes después de comprobar el TOTP', async () => {
     const rpc = jest.fn().mockResolvedValue({ error: null })
-    const supabase = buildAdminSupabase()
+    const approve = jest.fn().mockResolvedValue({ error: null })
+    const supabase = buildAdminSupabase({ rpc: approve })
     jest.mocked(createAdminClient).mockResolvedValue({ rpc } as unknown as Awaited<ReturnType<typeof createAdminClient>>)
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
     const formData = new FormData()
@@ -836,6 +837,12 @@ describe('Admin Security Actions', () => {
       p_batch: expect.any(String), p_hashes: ['hash:ABCD-EFGH-JKLM', 'hash:NPQR-STUV-WXYZ'],
     })
     expect(result.recoveryCodes).toEqual(['ABCD-EFGH-JKLM', 'NPQR-STUV-WXYZ'])
+    const { p_batch, p_hashes } = rpc.mock.calls[0][1]
+    expect(approve).toHaveBeenCalledWith('admin_approve_recovery_batch', { p_batch, p_hashes })
+    expect(approve.mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[0])
+    approve.mockResolvedValueOnce({ error: new Error('La sesión no autorizó el lote') })
+    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual({ error: expect.any(String) })
+    expect(rpc).toHaveBeenCalledTimes(1)
     rpc.mockResolvedValueOnce({ error: new Error('fallo') })
     const unknown = { error: expect.stringContaining('Vuelve a regenerarlos antes de usar') }
     await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual(unknown)

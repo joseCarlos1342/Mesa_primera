@@ -108,6 +108,11 @@ BEGIN
    PERFORM public.admin_cleanup_waiting_games();
    RAISE EXCEPTION 'Jugador con MFA limpió partidas';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('request.jwt.claim.sub',a::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,
+   'aal','aal2','amr',jsonb_build_array(jsonb_build_object('method','totp','timestamp',floor(extract(epoch FROM clock_timestamp())))))::text,true);
+ PERFORM public.admin_approve_recovery_batch('70000000-0000-4000-8100-000000000003',
+    ARRAY(SELECT repeat(n::text,64) FROM generate_series(1,8) n));
 END $$;
 SET LOCAL ROLE service_role;
 DO $$
@@ -118,15 +123,18 @@ BEGIN
      ARRAY(SELECT repeat(n::text,64) FROM generate_series(1,8) n));
    RAISE EXCEPTION 'Se sustituyeron los códigos de un jugador';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
- PERFORM public.admin_rotate_recovery_codes_verified(a,gen_random_uuid(),
+ PERFORM public.admin_rotate_recovery_codes_verified(a,'70000000-0000-4000-8100-000000000003',
     ARRAY(SELECT repeat(n::text,64) FROM generate_series(1,8) n));
  BEGIN
    PERFORM public.admin_rotate_recovery_codes_verified(a,gen_random_uuid(),ARRAY['inválido']);
    RAISE EXCEPTION 'Lote incompleto aceptado';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
- IF (SELECT count(id) FROM public.admin_mfa_recovery_codes WHERE admin_id=a)<>8
- THEN RAISE EXCEPTION 'Se perdió el lote anterior'; END IF;
  IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'No se consumió el código'; END IF;
  IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM false THEN RAISE EXCEPTION 'Código reutilizado'; END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.admin_mfa_recovery_codes WHERE admin_id='70000000-0000-4000-8100-000000000001')<>8
+ THEN RAISE EXCEPTION 'Se perdió el lote anterior'; END IF;
 END $$;
 ROLLBACK;

@@ -290,6 +290,38 @@ describe('AdminCommand moderation guards', () => {
     expect(admin.send).toHaveBeenCalledWith('admin:sanction-kick-result', { requestId: 'req', kicked: false, voiceRemoved: true });
   });
 
+  it('una sanción tardía exige retirar las dos conexiones de voz anteriores', async () => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const { retireVoiceSeat } = await import('../../../services/voice-removals');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant');
+    const first = { ...r.state.players.get('p1')!, connected: true };
+    const next = { ...first };
+    const a = resolveVoiceAuthorization([first], [], first.supabaseUserId);
+    const b = resolveVoiceAuthorization([next], [], next.supabaseUserId);
+    if (!a.authorized || a.role !== 'player' || !b.authorized || b.role !== 'player') throw new Error('Sin asiento');
+    rememberDepartedVoice(r, first);
+    remove.mockImplementation(async (_, identity) => identity === b.identity);
+    await retireVoiceSeat(r, first.supabaseUserId, a.identity);
+    rememberDepartedVoice(r, next);
+    r.state.players.clear();
+    const proof = JSON.stringify({ adminId: 'admin-1', roomId: r.roomId, userId: first.supabaseUserId });
+    const payload = { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' };
+    for (const confirmed of [false, true]) {
+      remove.mockClear();
+      if (confirmed) remove.mockResolvedValue(true);
+      vi.mocked(redis.call).mockResolvedValueOnce(proof as never);
+      await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, payload);
+      expect(admin.send).toHaveBeenLastCalledWith('admin:sanction-kick-result', {
+        requestId: 'req', kicked: false, voiceRemoved: confirmed,
+      });
+      expect(remove).toHaveBeenCalledWith(r.roomId, a.identity);
+      expect(remove).toHaveBeenCalledWith(r.roomId, b.identity);
+    }
+    expect(r.removePlayer).not.toHaveBeenCalled();
+  });
+
   it('no consume el mandato mientras la sala está en recuperación', async () => {
     const r = room();
     Object.assign(r, { recoveryLocked: true });

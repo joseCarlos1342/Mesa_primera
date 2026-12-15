@@ -118,7 +118,12 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
       }
       const voiceId = confirmations.get(key)?.voiceId ?? departedVoice(room, proof.userId);
       if (voiceId && voiceId !== proof.userId) {
-        voiceRemoved = await retireVoiceSeat(room, proof.userId, voiceId);
+        // La última salida no demuestra que LiveKit retirara las anteriores.
+        const [removed, previous] = await Promise.all([
+          retireVoiceSeat(room, proof.userId, voiceId),
+          clearPreviousVoices(room, proof.userId, voiceId),
+        ]);
+        voiceRemoved = removed && previous;
       }
     }
   } catch { /* No confirmar una expulsión que no se pudo verificar. */ }
