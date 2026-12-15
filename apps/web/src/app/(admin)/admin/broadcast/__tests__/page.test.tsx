@@ -81,16 +81,30 @@ describe('AdminBroadcastPage', () => {
       body: 'Pausaremos el lobby a medianoche.',
       type: 'maintenance',
     }))
-    expect(await screen.findByText(/Broadcast Exitoso/)).toBeInTheDocument()
+    expect(await screen.findByText(/destinatarios en la aplicación/i)).toBeInTheDocument()
     expect(screen.getByText('42')).toBeInTheDocument()
 
     act(() => {
       jest.advanceTimersByTime(5000)
     })
 
-    await waitFor(() => expect(screen.queryByText(/Broadcast Exitoso/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/destinatarios en la aplicación/i)).not.toBeInTheDocument())
     expect(screen.getByPlaceholderText('Ej: Nuevo Gran Torneo el viernes...')).toHaveValue('')
     expect(screen.getByText('Tu título de impacto')).toBeInTheDocument()
+  })
+
+  it('conserva el nuevo borrador al cerrar la confirmación del aviso anterior', async () => {
+    mockSendBroadcast.mockResolvedValue({ success: true, broadcastId: 'broadcast-1', audienceCount: 3 })
+    render(<AdminBroadcastPage />)
+    const title = screen.getByPlaceholderText('Ej: Nuevo Gran Torneo el viernes...')
+    fireEvent.change(title, { target: { value: 'Primer aviso' } })
+    fireEvent.change(screen.getByPlaceholderText(/Escribe los detalles aquí/), { target: { value: 'Primer mensaje' } })
+    fireEvent.click(screen.getByRole('button', { name: /ejecutar/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
+    fireEvent.change(title, { target: { value: 'Siguiente aviso' } })
+    act(() => { jest.advanceTimersByTime(5000) })
+    expect(title).toHaveValue('Siguiente aviso')
+    expect(mockSendBroadcast).toHaveBeenCalledTimes(1)
   })
 
   it('informa errores de envio y desbloquea el boton', async () => {

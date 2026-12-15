@@ -51,6 +51,7 @@
       "dependsOn": ["^check-types"]
     },
     "dev": {
+      "env": ["ADMIN_MFA_DEV_BYPASS"],
       "cache": false,
       "persistent": true
     },

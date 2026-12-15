@@ -1,4 +1,4 @@
-import { Room, Client } from "colyseus";
+import { Room, Client, SchemaSerializer } from "colyseus";
 import { GameState, LateralAward, Player } from "../schemas/GameState";
 import { SupabaseService, type RecoveryFinancialEvidence, type RecoveryFinancialExpectation } from "../services/SupabaseService";
 import { AlertService } from "../services/AlertService";
@@ -12,7 +12,7 @@ import {
   separatePiqueDepartureRequiresReview, winnerStakeAtLevel,
 } from "./core/PotManager";
 import { activeDealContains, discardDepartureRequiresReview, lockInterruptedDeal, startDealGeneration } from "./core/DealParticipants";
-import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleAdminBan, handleDeleteRoom, handleAdminResolvePlayer, handleSanctionKick } from "./commands/AdminCommand";
+import { removeModeratedPlayer, handleAdminKick, handleAdminMute, handleAdminUnmute, handleAdminBan, handleDeleteRoom, handleAdminResolvePlayer, handleSanctionKick } from "./commands/AdminCommand";
 import { handleProposePique, handleVotePique } from "./commands/PiqueVotingCommand";
 import { handleLookupPlayer } from "./commands/LookupCommand";
 import { handleTransfer } from "./commands/TransferCommand";
@@ -379,7 +379,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Subscribe to single-session kick events ──
     setupSessionKickListener(this);
-    startTableSeatHeartbeat(this);
+    this.seatHeartbeat = startTableSeatHeartbeat(this);
 
     this.onMessage("delete-room", async (client, message) => {
       if (this.recoveryLocked || this.financialReviewLocked) return;
@@ -387,82 +387,82 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     });
 
     this.onMessage("toggleReady", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleToggleReady(this, client, message);
     });
 
     // ── Pique Fijo: Propuesta y Votación Democrática ──
 
     this.onMessage("propose_pique", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleProposePique(this, client, message);
     });
 
     this.onMessage("vote_pique", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleVotePique(this, client, message);
     });
 
     // ── Sala de espera: jugador sin saldo ──
     this.onMessage("broke-choice", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       void handleBrokeChoice(this, client, message);
     });
     this.onMessage("spectator-vote", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleSpectatorVote(this, client, message);
     });
     this.onMessage("recharge-wait-vote", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleRechargeWaitVote(this, client, message);
     });
 
     // Abandono explícito: el jugador decidió irse voluntariamente
     this.onMessage("abandon", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleAbandon(this, client);
     });
 
     this.onMessage("action", async (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       await handlePlayerAction(this, client, message);
     });
 
     this.onMessage("dismiss-reveal", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleDismissReveal(this, client);
     });
 
     // ── Llevo Juego: jugador que pasó con juego reclama el pique durante DESCARTE ──
     this.onMessage("llevo-juego", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleLlevoJuego(this, client);
     });
 
     // ── Resolución inmediata de Llevo Juego / No Llevo en cualquier fase de apuestas ──
     this.onMessage("paso-juego-response", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handlePasoJuegoResponse(this, client, message);
     });
 
     // ── Respuesta a la re-pregunta de juego tras all-check con juego detectado ──
     this.onMessage("juego-validation-response", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleJuegoValidationResponse(this, client, message);
     });
 
     this.onMessage("dismiss-showdown", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleDismissShowdown(this, client);
     });
 
     this.onMessage("declarar-juego", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleDeclararJuego(this, client, message);
     });
 
     this.onMessage("show-muck", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleShowMuck(this, client, message);
     });
 
@@ -713,7 +713,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   async onJoin(client: Client, options: any) {
-    return handleConnectionJoin(this, client, options);
+    if (options?.spectator === true) {
+      this.observers.add(client);
+      if (this.recoveryLocked || this.recoveryContext) throw new Error("Supervisión no disponible");
+    }
+    await handleConnectionJoin(this, client, options);
+    if (this.observers.has(client)) this.lastOverview = "";
   }
 
   async onAuth(_client: Client, options: any) {
@@ -930,11 +935,123 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * jugador (lobby o cancelación confirmada). Ante cualquier otra respuesta la
    * mesa queda bloqueada para revisión y no se toca ninguna ficha.
    */
+  private seatHeartbeat?: (typeof this.clock.delayed)[number];
+  private adminBusy = false;
+  private readonly pausedTimers = new Set<(typeof this.clock.delayed)[number]>();
+
+  // Solo datos operativos. Nunca serializar el estado, los eventos ni los objetos Player.
+  // La supervisión usa mensajes explícitos, nunca el esquema ni los eventos de juego.
+  // Marcar antes de validar el token también cubre la espera de Redis.
+  private readonly observers = new WeakSet<Client>();
+  private lastOverview = "";
+
+  public override setSerializer(serializer: Parameters<Room<{ state: GameState }>["setSerializer"]>[0]) {
+    if (serializer instanceof SchemaSerializer) {
+      const blank = new SchemaSerializer<GameState>();
+      blank.reset(new GameState());
+      const full = serializer.getFullState.bind(serializer);
+      const patches = serializer.applyPatches.bind(serializer);
+      serializer.getFullState = (client, timing) => client && this.observers.has(client)
+        ? blank.getFullState(client, timing) : full(client, timing);
+      serializer.applyPatches = (clients, state, timing) =>
+        patches(clients.filter(client => !this.observers.has(client)), state, timing);
+    }
+    super.setSerializer(serializer);
+  }
+
+  private playersOnly(options: Parameters<Room["broadcastBytes"]>[2] = {}) {
+    const excluded = options.except ? [options.except].flat() : [];
+    return { ...options, except: [...excluded, ...this.clients.filter(client => this.observers.has(client))] };
+  }
+
+  public override broadcast(type: string | number, message?: unknown, options?: Parameters<Room["broadcastBytes"]>[2]) {
+    super.broadcast(type, message, this.playersOnly(options));
+  }
+
+  public override broadcastBytes(type: string | number, message: Uint8Array, options: Parameters<Room["broadcastBytes"]>[2]) {
+    super.broadcastBytes(type, message, this.playersOnly(options));
+  }
+
+  private sendOverview() {
+    if (!this.spectators.size || this.recoveryLocked || this.recoveryContext) return;
+    const { players, pot, piquePot, phase, adminPaused } = this.state;
+    const overview = {
+      phase: adminPaused ? "PAUSA" : phase === "LOBBY" ? "LOBBY" : "EN JUEGO",
+      pot, piquePot,
+      players: Array.from(players, ([id, { nickname, connected }]) => ({ id, nickname, connected })),
+    };
+    const next = JSON.stringify(overview);
+    if (next === this.lastOverview) return;
+    this.lastOverview = next;
+    for (const client of this.spectators.values()) client.send("admin:overview", overview);
+  }
+
+  public adminOverview() {
+    if (this.recoveryContext || this.recoveryLocked || this.roomDisposed) return null;
+    const { players, phase, pot, piquePot, maxPlayers, adminPaused } = this.state;
+    return {
+      id: this.roomId, gameId: this.currentGameId,
+      name: this.metadata?.tableName || "Mesa",
+      status: this.financialReviewLocked ? "review" : adminPaused ? "paused" : phase === "LOBBY" ? "waiting" : "playing",
+      max_players: maxPlayers, min_bet_cents: this.metadata?.minEntry ?? MIN_BALANCE_CENTS,
+      main_pot_cents: pot, pique_pot_cents: piquePot,
+      players: Array.from(players.entries(), ([id, player], index) => ({
+        id, display_name: player.nickname, seat_number: index + 1,
+        status: player.connected ? "Conectado" : "Reconectando",
+      })),
+    };
+  }
+
+  public onBeforePatch() {
+    this.sendOverview();
+    if (!this.state.adminPaused) return;
+    // También se pausan temporizadores creados por operaciones asíncronas en curso.
+    for (const timer of this.clock.delayed) {
+      if (timer.active && !timer.paused && timer !== this.seatHeartbeat) {
+        this.pausedTimers.add(timer);
+        timer.pause();
+      }
+    }
+  }
+
+  private setAdminPause(paused: boolean) {
+    this.state.adminPaused = paused;
+    if (paused) this.onBeforePatch();
+    else {
+      for (const timer of this.pausedTimers) if (timer.active) timer.resume();
+      this.pausedTimers.clear();
+    }
+  }
+
+  public async adminControl(gameId: string, action: string, playerId?: string): Promise<boolean> {
+    if (this.adminBusy || this.roomDisposed || this.recoveryLocked || this.recoveryContext ||
+        gameId !== this.currentGameId || (this.financialReviewLocked && !this.hasPendingHandCancellation())) return false;
+    this.adminBusy = true;
+    try {
+      if (action === "pause" || action === "resume") {
+        if (this.financialReviewLocked || this.closingRefundInFlight || this.ledgerWritesInFlight ||
+            this.piqueSettlementInFlight || this.state.phase === "LOBBY") return false;
+        this.setAdminPause(action === "pause");
+        return true;
+      }
+      if (action === "kick" && playerId) {
+        return removeModeratedPlayer(this, playerId);
+      }
+      if (action !== "close" || this.closingRefundInFlight) return false;
+      if (this.state.phase !== "LOBBY" && !await this.cancelActiveHand(null, "Cierre administrativo de sala")) return false;
+      if (this.financialReviewLocked || this.roomDisposed || this.state.phase !== "LOBBY") return false;
+      await this.disconnect();
+      return true;
+    } finally {
+      this.adminBusy = false;
+    }
+  }
+
   public hasPendingHandCancellation(): boolean {
     return this.pendingHandCancellation?.gameId === this.currentGameId && Boolean(this.currentGameId);
   }
 
-  public cancelActiveHand(offenderSessionId: string, reason: string): Promise<boolean> {
+  public cancelActiveHand(offenderSessionId: string | null, reason: string): Promise<boolean> {
     // Dos órdenes simultáneas comparten la misma cancelación.
     if (this.handCancellationInFlight) return this.handCancellationInFlight;
     const run = this.runHandCancellation(offenderSessionId, reason);
@@ -943,7 +1060,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     return run;
   }
 
-  private async runHandCancellation(offenderSessionId: string, reason: string): Promise<boolean> {
+  private async runHandCancellation(offenderSessionId: string | null, reason: string): Promise<boolean> {
     if (this.closingRefundInFlight) return false;
     if (this.state.phase === 'LOBBY') return true;
     if (this.declarationLateral) {
@@ -951,8 +1068,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       return false;
     }
     const gameId = this.currentGameId;
-    const offender = this.state.players.get(offenderSessionId);
-    if (!offender || !gameId || this.roomDisposed || this.recoveryLocked || this.restoredGameId === gameId) return false;
+    const offender = offenderSessionId === null ? null : this.state.players.get(offenderSessionId);
+    if ((offenderSessionId !== null && !offender) || !gameId || this.roomDisposed || this.recoveryLocked || this.restoredGameId === gameId) return false;
     const retry = this.pendingHandCancellation?.gameId === gameId ? this.pendingHandCancellation : null;
     if (this.financialReviewLocked && !retry) return false;
     const pending = retry ?? { gameId, operationId: crypto.randomUUID() };
@@ -990,7 +1107,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     }
 
     const result = await SupabaseService.cancelActiveHand({
-      gameId, operationId: pending.operationId, offenderUserId: offender.supabaseUserId || null, reason,
+      gameId, operationId: pending.operationId, offenderUserId: offender?.supabaseUserId || null, reason,
     });
     if (this.currentGameId !== gameId || this.roomDisposed) return false;
     if (result.status !== 'cancelled') {
@@ -1012,6 +1129,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.pendingPiqueSettlement = null; // La base ya concilió ese pique, incluso si se perdió el acuse.
     this.piqueSettlementInFlight = undefined;
     this.financialLockState = false;
+    this.setAdminPause(false);
     this.resetRoomState({ refundedByLedger: true });
     this.state.lastAction = 'Mano cancelada por moderación. Se devolvieron los aportes.';
     return true;

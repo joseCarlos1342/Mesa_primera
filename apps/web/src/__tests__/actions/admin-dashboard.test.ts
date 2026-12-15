@@ -24,7 +24,7 @@ describe('Admin Dashboard Server Actions', () => {
 
     mockSupabase = {
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
       },
       from: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
@@ -176,7 +176,7 @@ describe('Admin Dashboard Server Actions', () => {
 
     const client = {
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
       },
       rpc: jest.fn((name: string) => Promise.resolve(rpcResults[name] ?? { data: 0, error: null })),
       from: jest.fn((table: string) => {

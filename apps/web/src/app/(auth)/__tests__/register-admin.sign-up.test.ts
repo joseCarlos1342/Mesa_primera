@@ -31,7 +31,7 @@ describe('registerAdmin signUp', () => {
     process.env.ADMIN_INVITE_TOKEN = originalToken
   })
 
-  it('crea admin y redirige a login', async () => {
+  it('solicita alta sin conceder privilegios ni confiar en metadatos', async () => {
     const supabase = {
       auth: {
         signUp: jest.fn().mockResolvedValue({
@@ -55,11 +55,10 @@ describe('registerAdmin signUp', () => {
       options: {
         data: {
           full_name: 'Admin Mesa',
-          role: 'admin',
         },
       },
     })
-    expect(redirect).toHaveBeenCalledWith('/login/admin')
+    expect(redirect).toHaveBeenCalledWith('/login/admin?alta=pendiente')
   })
 
   it('rechaza token inválido sin tocar Supabase', async () => {

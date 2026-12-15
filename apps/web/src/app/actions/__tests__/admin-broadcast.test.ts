@@ -19,7 +19,7 @@ jest.mock('../admin-audit', () => ({
 function createAdminSupabaseMock() {
   return {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } }, error: null }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } }, error: null }),
     },
     from: jest.fn((table: string) => {
       if (table === 'profiles') {

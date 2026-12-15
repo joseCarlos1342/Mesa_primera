@@ -97,7 +97,7 @@ describe('admin filters, realtime and cleanup', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /limpiar huérfanas/i }))
 
-    expect(window.confirm).toHaveBeenCalledWith('¿Limpiar partidas huérfanas (más de 2h sin actividad)?')
+    expect(window.confirm).toHaveBeenCalledWith('¿Cerrar solo esperas de más de dos horas sin jugadores, movimientos ni recuperación?')
     expect(mockCleanupStaleGames).not.toHaveBeenCalled()
     expect(window.alert).not.toHaveBeenCalled()
   })

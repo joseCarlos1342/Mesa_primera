@@ -11,14 +11,14 @@ export function CleanupStaleGamesButton() {
   const [pending, setPending] = useState(false);
 
   const handleCleanup = async () => {
-    if (!confirm("¿Limpiar partidas huérfanas (más de 2h sin actividad)?")) return;
+    if (!confirm("¿Cerrar solo esperas de más de dos horas sin jugadores, movimientos ni recuperación?")) return;
     setPending(true);
     try {
       const result = await cleanupStaleGames();
       alert(`Limpieza completada: ${result.cleaned} partidas cerradas.`);
       router.refresh();
-    } catch (err: any) {
-      alert("Error: " + err.message);
+    } catch (err: unknown) {
+      alert("Error: " + (err instanceof Error ? err.message : "No se confirmó la limpieza."));
     } finally {
       setPending(false);
     }

@@ -19,7 +19,6 @@ import { hashAdminRecoveryCode } from '@/lib/admin-recovery-codes'
 import crypto from 'crypto'
 import { enforceSessionPolicy } from './auth-actions-helpers'
 import { normalizePhone } from '@/lib/phone'
-import { logAdminAction } from '@/app/actions/admin-audit'
 import { verifyTurnstile } from '@/lib/security/turnstile'
 
 const DEVICE_COOKIE_NAME = 'device_trusted_id'
@@ -628,20 +627,21 @@ export async function registerAdmin(prevState: unknown, formData: FormData) {
 
   const supabase = await createClient()
 
-  const { error } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email: parsed.data.email,
     password: parsed.data.password,
     options: {
       data: {
-        full_name: parsed.data.fullName,
-        role: 'admin'
+        full_name: parsed.data.fullName
       }
     }
   })
 
   if (error) return { error: error.message }
   
-  redirect('/login/admin')
+  // El alta asistida nunca concede el rol. Auth local puede abrir una sesión de jugador.
+  if (data?.session) await supabase.auth.signOut({ scope: 'local' })
+  redirect('/login/admin?alta=pendiente')
 }
 
 export async function verifyAdminTotp(prevState: unknown, formData: FormData) {
@@ -691,7 +691,6 @@ export async function redeemAdminRecoveryCode(prevState: unknown, formData: Form
   }
 
   const supabase = await createClient()
-  await supabase.auth.getUser()
 
   const { data: { user }, error: userError } = await supabase.auth.getUser()
   if (userError || !user) {
@@ -708,52 +707,24 @@ export async function redeemAdminRecoveryCode(prevState: unknown, formData: Form
     return { error: 'Acceso denegado.' }
   }
 
-  const codeHash = hashAdminRecoveryCode(parsed.data)
-  const { data: recoveryCode, error: recoveryCodeError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .select('id')
-    .eq('admin_id', user.id)
-    .eq('code_hash', codeHash)
-    .is('consumed_at', null)
-    .maybeSingle()
-
-  if (recoveryCodeError || !recoveryCode) {
-    return { error: 'Código de recuperación inválido o ya utilizado.' }
-  }
-
-  const { error: consumeError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .update({ consumed_at: new Date().toISOString() })
-    .eq('id', recoveryCode.id)
-
-  if (consumeError) {
-    return { error: 'No se pudo consumir el código de recuperación.' }
-  }
-
-  const { data: factors } = await supabase.auth.mfa.listFactors()
-  const totpFactor = factors?.totp?.find((factor) => factor.status === 'verified') ?? factors?.totp?.[0]
+  const { data: factors, error: factorsError } = await supabase.auth.mfa.listFactors()
+  if (factorsError || !factors) return { error: 'No se pudo verificar el segundo factor.' }
+  const totpFactor = factors.totp?.find(factor => factor.status === 'verified')
+  // El usuario todavía está en AAL1. Solo el servidor puede canjear un código
+  // y retirar el factor verificado de la misma identidad autenticada.
+  const { createAdminClient } = await import('@/utils/supabase/server')
+  const admin = await createAdminClient({ isolated: true })
+  const { data: consumed, error } = await admin.rpc('admin_consume_recovery_code', {
+    p_admin: user.id,
+    p_hash: hashAdminRecoveryCode(parsed.data),
+  })
+  if (error) return { error: 'No se pudo consumir el código de recuperación.' }
+  if (consumed !== true) return { error: 'Código de recuperación inválido o ya utilizado.' }
 
   if (totpFactor) {
-    const { error: unenrollError } = await supabase.auth.mfa.unenroll({
-      factorId: totpFactor.id,
-    })
-
-    if (unenrollError) {
-      return { error: unenrollError.message }
-    }
+    const { error: removalError } = await admin.auth.admin.mfa.deleteFactor({ userId: user.id, id: totpFactor.id })
+    if (removalError) return { error: 'Código consumido. No se pudo retirar el factor. Usa otro código o solicita asistencia.' }
   }
-
-  await logAdminAction(
-    user.id,
-    'admin_mfa_recovery_code_redeemed',
-    'admin_security',
-    user.id,
-    {
-      factor_id: totpFactor?.id ?? null,
-      recovery_code_id: recoveryCode.id,
-    },
-    { context: 'security' }
-  )
 
   redirect('/login/admin/mfa/setup?recovery=1')
 }

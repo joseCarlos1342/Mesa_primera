@@ -1,5 +1,7 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { logAdminAction } from "./admin-audit";
 
@@ -31,6 +33,7 @@ async function verifyAdmin() {
     .single();
 
   if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
+  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
   return { supabase, userId: userData.user.id };
 }
 
@@ -50,13 +53,15 @@ export async function getServerAlerts(limit = 100): Promise<ServerAlert[]> {
 export async function resolveAlert(alertId: string): Promise<void> {
   const { supabase, userId } = await verifyAdmin();
 
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from("server_alerts")
-    .update({ resolved: true, resolved_at: new Date().toISOString(), resolved_by: userId })
-    .eq("id", alertId);
+    .update({ resolved: true, resolved_at: new Date().toISOString(), resolved_by: userId }, { count: 'exact' })
+    .eq("id", alertId)
+    .eq("resolved", false);
 
   if (error) throw error;
 
+  if (count !== 1) throw new Error('La alerta ya se resolvió o no está disponible.');
   await logAdminAction(userId, 'alert_resolved', 'server_alert', alertId, {}, { context: 'alerts' });
 }
 

@@ -9,7 +9,7 @@ import { TEACHING_HANDS, cardId, handPoints, type Card } from '@/components/land
 import styles from '@/components/landing/landing.module.css'
 import { OFFICIAL_RULEBOOK_EFFECTIVE_DATE, OFFICIAL_RULEBOOK_VERSION } from '@/lib/official-rulebook'
 import { HandTimeline } from './HandTimeline'
-import { RulebookAccordion } from './RulebookAccordion'
+import { LocalRulebook, RulebookAccordion } from './RulebookAccordion'
 import { KEY_FACTS, TIE_BREAK_EXAMPLE, chapterNumber } from './rulesGuide'
 
 /** Una Primera (una carta de cada palo): el cierre de la página ya muestra los 4 ases. */
@@ -313,6 +313,7 @@ export function RulesContent() {
         <TieBreak />
         <TimeAndMoney />
         <FullRulebook />
+        <LocalRulebook />
         <ClosingTable />
       </main>
       <LandingFooter address={LOCAL_LOCATION.address} />

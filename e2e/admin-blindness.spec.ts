@@ -1,33 +1,25 @@
-import { test, expect } from '@playwright/test';
-import { requireE2EAdminCredentials } from './credentials';
+import { test, expect } from '@playwright/test'
+import { loginAdmin } from './helpers/admin-session'
 
-test.describe('Admin Observer Security', () => {
-  test.beforeAll(() => {
-    requireE2EAdminCredentials();
-  });
-
-  test('Admin observer websocket data strictly hides private cards', async ({ page }) => {
-    const { email, password } = requireE2EAdminCredentials();
-    const receivedFrames: string[] = [];
-    page.on('websocket', ws => {
-      ws.on('framereceived', frame => {
-        receivedFrames.push(frame.payload.toString());
-      });
-    });
-
-    await page.goto('/login/admin');
-    await page.fill('input[name="email"]', email);
-    await page.fill('input[name="password"]', password);
-    await page.click('button[type="submit"]');
-    await page.waitForURL(/\/admin(?:\/|$)/, { timeout: 15_000 });
-
-    // Navigate to admin game monitor panel
-    await page.goto('/admin/tables/e2e-test-room-1234');
-
-    await expect(page.getByText('Monitor de Mesa')).toBeVisible();
-    await expect(page.locator('.private-card-reveal-admin')).toBeHidden();
-
-    await page.waitForTimeout(500);
-    expect(receivedFrames.some((payload) => /private.?cards|privateState/i.test(payload))).toBe(false);
-  });
-});
+test('el espectador recibe el resumen de una sala real sin cartas ni revelaciones', async ({ page }) => {
+  await loginAdmin(page)
+  await page.goto('/admin/tables')
+  const link = page.locator('a[href^="/admin/spectate/"]').first()
+  await expect(link, 'Se necesita una sala sintética en vivo').toBeVisible()
+  const route = await link.getAttribute('href')
+  if (!route) throw new Error('Falta el enlace de supervisión')
+  let summary = false
+  let forbidden = false
+  page.on('websocket', socket => {
+    socket.on('framereceived', ({ payload }) => {
+      const frame = payload.toString()
+      if (frame.includes('admin:overview')) summary = true
+      if (/private-cards|pique-fold-reveal|fold-return-cards/.test(frame)) forbidden = true
+    })
+  })
+  await page.goto(route)
+  await expect(page.getByRole('heading', { name: /modo espectador/i })).toBeVisible()
+  await expect.poll(() => summary).toBe(true)
+  expect(forbidden).toBe(false)
+  await expect(page.getByText('Última Acción')).toHaveCount(0)
+})

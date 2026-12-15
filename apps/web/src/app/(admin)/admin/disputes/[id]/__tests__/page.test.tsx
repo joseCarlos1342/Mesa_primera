@@ -252,6 +252,24 @@ describe('DisputeActions', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 
+  it('permite volver atrás en cada etapa sin modificar la compensación', () => {
+    const { rerender } = render(<DisputeActions disputeId="dispute-1" status="investigating" subjectUserIds={['11111111-1111-4111-8111-111111111111']} />)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    click('Proponer compensación')
+    click('Cancelar')
+    expect(screen.queryByLabelText('Monto en COP')).not.toBeInTheDocument()
+    rerender(<DisputeActions disputeId="dispute-1" status="investigating" compensationStatus="proposed" />)
+    click('Aprobar y acreditar')
+    click('Cancelar')
+    expect(screen.queryByText('Confirmar acreditación')).not.toBeInTheDocument()
+    click('Cancelar propuesta')
+    click('Volver')
+    expect(screen.queryByLabelText('Motivo de cancelación')).not.toBeInTheDocument()
+    expect(mockProposeCompensation).not.toHaveBeenCalled()
+    expect(mockApproveCompensation).not.toHaveBeenCalled()
+    expect(mockCancelCompensation).not.toHaveBeenCalled()
+  })
+
   it('propone una compensación estructurada desde una investigación activa', async () => {
     mockProposeCompensation.mockResolvedValue({ data: { id: 'dispute-1', compensation_status: 'proposed' } })
     render(<DisputeActions disputeId="dispute-1" status="investigating" subjectUserIds={['11111111-1111-4111-8111-111111111111']} />)

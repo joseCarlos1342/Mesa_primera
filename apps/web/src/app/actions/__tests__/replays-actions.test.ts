@@ -23,7 +23,7 @@ const originalFetch = global.fetch
 
 function buildAuth(authUser: { id: string } | null = user) {
   return {
-    getUser: jest.fn().mockResolvedValue({ data: { user: authUser } }),
+    mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: authUser } }),
   }
 }
 

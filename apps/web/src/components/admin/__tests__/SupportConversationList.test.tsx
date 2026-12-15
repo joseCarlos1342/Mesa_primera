@@ -160,13 +160,15 @@ describe('SupportConversationList', () => {
     expect(screen.getByText('Chat Principal')).toBeInTheDocument()
   })
 
-  it('permite cerrar la vista seleccionada sin cerrar el ticket', () => {
+  it.each(['móvil', 'escritorio'])('vuelve a la bandeja en %s sin cerrar el ticket', vista => {
     render(<SupportConversationList adminId="admin-1" initialTickets={[ticket({ id: 'ticket-view-close' })]} />)
 
     fireEvent.click(screen.getByText('Ana Mesa'))
     expect(screen.getByTestId('support-chat')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByTitle('Cerrar vista'))
+    fireEvent.click(vista === 'móvil'
+      ? screen.getByRole('button', { name: 'Volver a la bandeja' })
+      : screen.getByTitle('Cerrar vista'))
 
     expect(screen.getByText('Centro de Comando')).toBeInTheDocument()
     expect(mockCloseSupportTicket).not.toHaveBeenCalled()

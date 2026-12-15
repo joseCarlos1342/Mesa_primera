@@ -1,5 +1,6 @@
 'use server'
 
+import { ensureAdminWithAal2 } from './admin-guard'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 
@@ -43,6 +44,12 @@ export async function requestWithdrawal(amount: number, bankDetails: string) {
 
 export async function getPendingWithdrawals(requestId?: string) {
   const supabase = await createClient()
+
+  try {
+    await ensureAdminWithAal2(supabase)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Acceso denegado' }
+  }
 
   const requestsResult = requestId
     ? await supabase

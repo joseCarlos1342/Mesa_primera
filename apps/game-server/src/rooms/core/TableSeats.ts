@@ -47,6 +47,6 @@ export function releaseAllTableSeats(room: MesaRoom): Promise<void> {
   return safely("liberar asientos de la sala", () => SupabaseService.releaseTableSeats(room.roomId));
 }
 
-export function startTableSeatHeartbeat(room: MesaRoom): void {
-  room.clock.setInterval(() => { void heartbeatTableSeats(room); }, TABLE_SEAT_HEARTBEAT_MS);
+export function startTableSeatHeartbeat(room: MesaRoom) {
+  return room.clock.setInterval(() => { void heartbeatTableSeats(room); }, TABLE_SEAT_HEARTBEAT_MS);
 }

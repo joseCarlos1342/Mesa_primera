@@ -48,7 +48,7 @@ describe('Admin Wallet Server Actions', () => {
           }),
         },
       },
-      from: jest.fn(),
+      from: jest.fn().mockImplementation(() => createQueryBuilder({ single: jest.fn().mockResolvedValue({ data: { role: 'admin' } }) })),
       rpc: jest.fn().mockResolvedValue({ data: { success: true }, error: null }),
     };
 
@@ -132,6 +132,12 @@ describe('Admin Wallet Server Actions', () => {
       expect(revalidatePath).toHaveBeenCalledWith('/wallet');
     });
 
+    it('no confirma una respuesta vacía ni registra la aprobación', async () => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: null, error: null })
+      await expect(processTransaction('req-1', 'completed')).resolves.toEqual({ error: 'La base no confirmó la operación' })
+      expect(logAdminAction).not.toHaveBeenCalled()
+    })
+
     it('returns success on valid transaction', async () => {
       mockSupabase.rpc.mockResolvedValue({ data: { success: true }, error: null });
       const result = await processTransaction('req-1', 'completed');
@@ -142,6 +148,18 @@ describe('Admin Wallet Server Actions', () => {
   // ── getPendingDeposits ────────────────────────────────────
 
   describe('getPendingDeposits', () => {
+    beforeEach(() => {
+      mockSupabase.from.mockReturnValueOnce(createQueryBuilder({
+        single: jest.fn().mockResolvedValue({ data: { role: 'admin' } }),
+      }))
+    })
+
+    it('rechaza el listado sin MFA antes de consultar solicitudes', async () => {
+      mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: { currentLevel: 'aal1' } })
+      await expect(getPendingDeposits()).resolves.toEqual({ error: 'Se requiere autenticación multifactor' })
+      expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+    })
+
     it('returns error when query fails', async () => {
       const builder = createQueryBuilder({
         order: jest.fn().mockResolvedValue({ data: null, error: { message: 'DB error' } }),

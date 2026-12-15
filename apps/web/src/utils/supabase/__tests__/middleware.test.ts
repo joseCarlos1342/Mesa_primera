@@ -311,6 +311,31 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
     expect(supabase.auth.mfa.getAuthenticatorAssuranceLevel).toHaveBeenCalled()
   })
 
+  it.each(['/api/admin/recovery/export', '/api/livekit'])('permite llegar a %s con rol y segundo factor', async path => {
+    const db = mockSupabase({
+      user: { id: 'admin1' }, profile: { role: 'admin', last_device_id: null },
+      aalData: { currentLevel: 'aal2', nextLevel: 'aal2' },
+    })
+    const res = await updateSession(makeRequest(path))
+    expect(res.headers.get('location')).toBeFalsy()
+    expect(db.auth.mfa.getAuthenticatorAssuranceLevel).toHaveBeenCalled()
+  })
+
+  it.each(['/api/admin/recovery/export', '/api/livekit'])('exige el segundo factor también en %s', async path => {
+    mockSupabase({
+      user: { id: 'admin1' }, profile: { role: 'admin', last_device_id: null },
+      aalData: { currentLevel: 'aal1', nextLevel: 'aal2' },
+    })
+    const res = await updateSession(makeRequest(path))
+    expect(res.headers.get('location')).toContain('/login/admin/mfa')
+  })
+
+  it('permite completar la confirmación de correo del administrador con sesión iniciada', async () => {
+    mockSupabase({ user: { id: 'admin1' }, profile: { role: 'admin', last_device_id: null } })
+    const res = await updateSession(makeRequest('/api/auth/confirm'))
+    expect(res.headers.get('location')).toBeFalsy()
+  })
+
   it('redirects authenticated admins away from player-only routes', async () => {
     mockSupabase({
       user: { id: 'admin1' },

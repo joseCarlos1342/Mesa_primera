@@ -1,6 +1,6 @@
 # Guía del Administrador — Mesa Primera
 
-> **Versión:** 1.0 — _Abril 2026_
+> Revisión funcional local del 15 de diciembre de 2026
 > **Audiencia:** Equipos técnicos externos, auditores, operadores y colaboradores que necesiten entender el alcance completo del perfil administrativo dentro de Mesa Primera.
 > **Complementos:** [README.md](README.md) · [ADMIN_SECURITY.md](ADMIN_SECURITY.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
@@ -32,6 +32,34 @@
 ---
 
 ## 1. Descripción del Rol
+
+### Alcance de la comprobación local
+
+El inventario cubre las 27 pantallas de administración y las seis de acceso del [mapa de rutas](../product/ROUTES.md). Los datos de las pruebas son sintéticos. Los casos de jugador, administrador sin segundo factor y administrador verificado se comprueban en las capas que procesan cada operación. Las pruebas de componentes y servidor complementan el recorrido de navegador. Una carga correcta de la página no acredita cada acción posible.
+
+En estable los depósitos y retiros se tramitan con `process_admin_transaction`. El ajuste manual exige un identificador de operación. La misma referencia, operador, motivo, destinatario y monto devuelven el resultado anterior, sin duplicar el asiento, la notificación ni el registro. Un cambio en los datos de la misma referencia se rechaza.
+
+| Área | Funciones que se deben comprobar | Evidencia local |
+|---|---|---|
+| Acceso y seguridad | Invitación, alta pendiente, inicio, TOTP, recuperación, cambio de correo, contraseña, rotación y revocación de sesiones | Acciones de autenticación y seguridad, pruebas SQL y sesión de navegador |
+| Resumen y navegación | Periodos, indicadores, recuentos, actualización y enlaces | Jest y recorrido de rutas |
+| Usuarios y soporte | Perfiles, saldos, bloqueo, sanciones, dispositivos, mensajes, consultas abiertas y archivadas, adjuntos | Jest, PostgreSQL y fichas sintéticas |
+| Finanzas | Libro global e individual, filtros, comisiones, solicitudes y límites de la edición | Jest y pruebas del ledger con PostgreSQL |
+| Mesas y alertas | Crear, editar, activar, desactivar, eliminar, limpiar esperas, resolver alertas y atender llamadas | Jest, SQL, navegador y motor |
+| Moderación | Supervisar, silenciar, reactivar voz, retirar, pausar, reanudar y cerrar | Vitest con clientes Colyseus y pruebas de interfaz |
+| Investigación | Búsqueda, creación, asignación, resolución, descarte y restricciones de compensación | Jest, permisos SQL y expedientes sintéticos |
+| Recuperación y repeticiones | Listado, filtros, exportación, conciliación, reconocimiento, cierre y detalle de partidas terminadas | Jest, SQL y motor conectado a PostgreSQL |
+| Comunicaciones y control | Avisos, entregas, historial, anexo del local, registro del servidor y auditoría CSV y JSON | Jest, SQL y navegador |
+
+### Resultados del 15 de diciembre de 2026
+
+Se ejecutaron 2673 pruebas web con Jest, 1782 pruebas del motor con Vitest y 1873 casos de recuperación contra PostgreSQL. Los casos de recuperación se cuentan una vez, en la ejecución con base local. Pasaron también los 19 archivos de pruebas SQL del ensayo con restauración. La cobertura global de líneas fue del 99,44 % en la web y del 94,00 % en el motor.
+
+Jest ejecutó las 478 funciones instrumentadas en las páginas del panel y de acceso, los componentes de `components/admin` y las acciones de `admin-*.ts`. El recuento incluye funciones internas y manejadores de eventos. Se recorrieron 3059 de 3333 ramas de código (91,78 %). El [inventario técnico](ADMIN_TECHNICAL.md#inventario-de-funciones-y-pruebas) distingue las exportaciones y los puntos de entrada compartidos.
+
+En Chromium se revisaron las 26 rutas sin sala en vivo en ambos temas, con anchos de 390, 768 y 1440 píxeles. La ruta de supervisión se comprobó con una sala Colyseus y un jugador sintético. Los dos casos de Playwright verificaron la separación de los mensajes del espectador y el recorrido visual de Mesas y Supervisión en las seis combinaciones de tamaño y tema. La descarga de recuperación devolvió CSV y la validación local de voz devolvió JSON. El cierre desde el panel se probó con una sala en espera. La cancelación de manos activas se ensayó en el motor.
+
+El ensayo local deja fuera la entrega externa de correo, la voz real de LiveKit, las notificaciones push en dispositivos y los servicios bancarios. Para repetirlo, consultar [las pruebas del proyecto](../testing/TESTING.md).
 
 El perfil **administrador** en Mesa Primera es el único rol con acceso al panel de control del sistema. Su responsabilidad abarca la supervisión operativa, la gestión financiera, el control de integridad del juego y la atención de incidencias.
 
@@ -159,7 +187,7 @@ El admin puede hacer **ajustes administrativos de saldo** cargando o debitando f
 - **Desbanear:** Revierte el estado. El admin puede reactivar una cuenta en cualquier momento.
 
 > [!NOTE]
-> El ban básico (`is_banned`) difiere del sistema de **sanciones** (`user_sanctions`). Las sanciones permiten restricciones más granulares como suspensión temporal de juego o bans permanentes sin fecha de expiración, aplicadas principalmente desde la supervisión en vivo.
+> El ban básico (`is_banned`) difiere del sistema de **sanciones** (`user_sanctions`). Las sanciones permiten restricciones más granulares como suspensión temporal de juego o bans permanentes sin fecha de expiración, aplicadas desde Usuarios.
 
 ### Qué no puede hacer el admin
 
@@ -224,16 +252,17 @@ Visión operativa de todas las mesas y salas activas, con herramientas para gest
 
 #### Sobre mesas en vivo
 
-- **Ver salas activas:** Estado de cada sala (`waiting`, `in_progress`), potencial del pote principal y pique, jugadores actuales.
+- Consultar las salas del motor con su estado general, asistentes y pozos.
 - **Pausar / reanudar** una sala activa (sin eliminarla ni afectar el estado de las apuestas).
-- **Expulsar jugadores** de una mesa con motivo registrado.
+- Retirar a un jugador o cerrar una sala según [E-010](../game/GAME_SCENARIOS.md). El motor debe confirmar la cancelación antes de cerrar una mano activa.
+- Archivar esperas vacías de más de dos horas sin inicio, jugadores, asientos contables ni datos de recuperación.
 - **Ver financieros por mesa:** Rake total generado, apuestas totales, créditos y débitos acumulados por mesa.
 
 #### Sobre la configuración del lobby
 
 - **Crear nuevas mesas:** El admin puede crear mesas con nombre, tipo de juego, apuesta mínima, capacidad máxima, denominaciones de fichas permitidas y posición en el lobby.
 - **Asignar categoría:** `common` (mesa estándar) o `custom` (personalizada).
-- **Controlar el slot de lobby:** Define en qué posición aparece la mesa dentro del listado para los jugadores.
+- Editar la configuración, activar, desactivar o eliminar una mesa libre. Las mesas comunes mantienen importes fijos.
 
 #### Montos de mesas personalizadas
 
@@ -502,7 +531,7 @@ Cada entrada del log contiene:
 
 ### Objetivo
 
-Envío masivo de notificaciones a todos los jugadores activos de la plataforma. Permite comunicar mantenimientos, anuncios, promociones y alertas de seguridad.
+Envío masivo de notificaciones a todos los perfiles de jugador de la plataforma. Permite comunicar mantenimientos, anuncios, promociones y alertas de seguridad.
 
 ### Tipos de notificación disponibles
 
@@ -510,19 +539,19 @@ Envío masivo de notificaciones a todos los jugadores activos de la plataforma. 
 |---|---|---|
 | Anuncio del sistema | `system_announcement` | Comunicados generales |
 | Mantenimiento | `maintenance` | Ventanas de mantenimiento programadas |
-| Promoción o bono | `promotion` | Torneos, bonos, eventos especiales |
-| Alerta de seguridad | `security_alert` | Advertencias críticas para todos los usuarios |
+| Promoción o bono | `promo` | Torneos, bonos, eventos especiales |
+| Alerta de seguridad | `security` | Advertencias críticas para todos los usuarios |
 
 ### Proceso de envío
 
 1. El admin redacta título y cuerpo del mensaje y selecciona el tipo.
 2. El sistema **solicita confirmación explícita** antes de enviar (el envío es irreversible).
-3. El broadcast se inserta en la tabla `notifications` para **todos los jugadores** con `role = 'player'`.
-4. La acción queda registrada en el log de auditoría con el conteo de destinatarios.
+3. PostgreSQL guarda el aviso, las notificaciones, las entregas y la auditoría en una transacción. Exige un intervalo de 30 segundos entre avisos.
+4. El motor intenta comunicar la novedad en tiempo real. La cifra confirmada cuenta jugadores destinatarios, independientemente de sus dispositivos.
 
 ### Historial
 
-`/admin/broadcast/history` muestra todos los broadcasts enviados anteriormente, con fecha, tipo, título y conteo de destinatarios.
+El historial muestra los 50 avisos más recientes y los recuentos de entrega y lectura.
 
 ### Qué no puede hacer el admin
 
@@ -641,7 +670,7 @@ Editor de contenido para el reglamento público del local, que los jugadores pue
 ### Qué puede hacer el admin
 
 - **Leer el reglamento actual** almacenado en la tabla `site_settings` con clave `rulebook`.
-- **Editar el contenido** con un editor Markdown en vivo con vista previa.
+- **Editar el contenido** con títulos, subtítulos, negritas y listas. El anexo se muestra aparte de las reglas oficiales.
 - **Guardar cambios,** que se persisten en `site_settings` con registro del admin que realizó el cambio (`updated_by`) y fecha de actualización.
 
 ### Trazabilidad
@@ -693,26 +722,13 @@ Los replays solo son accesibles después de que la partida concluye. El sistema 
 
 ### Objetivo
 
-Acceso a la sala activa desde la perspectiva del administrador para monitorear el juego, escuchar el canal de voz si está habilitado, y aplicar sanciones sin necesidad de interrumpir la Mesa.
+Supervisar la presencia y la voz sin recibir cartas, turnos ni jugadas de la mano activa.
 
 ### Qué puede hacer el admin
 
-- **Observar la sala:** Ver estado general de la sala y jugadores presentes.
-- **Escuchar el canal de voz** (LiveKit WebRTC) cuando esté disponible.
-- **Aplicar sanciones** desde la sala activa, sin ver el contenido de las manos:
-
-| Sanción | Tipo | Efecto |
-|---|---|---|
-| Suspensión completa | `full_suspension` | Bloquea login y acceso a la plataforma |
-| Suspensión de juego | `game_suspension` | Bloquea solo la participación en nuevas partidas (N días o N meses) |
-| Baneo permanente | `permanent_ban` | Bloquea todo el acceso de forma indefinida |
-
-Todas las sanciones requieren un **motivo obligatorio** y quedan registradas con el `source_room_id` de donde se aplicaron, para mantener contexto del incidente.
-
-### Límite explícito: ceguera administrativa en vivo
-
-> [!CAUTION]
-> Aunque el admin puede supervisar la sala, **no puede ver las cartas de los jugadores** ni el desarrollo de las acciones de la mano en curso. Esta restricción se implementa tanto a nivel de RLS en Supabase (tablas `game_rounds` y `game_actions` no tienen política SELECT para admins) como en la lógica del Game Server, que no expone el estado completo a clientes con rol admin.
+- Ver los asistentes conectados y en reconexión, los pozos y el estado general.
+- Escuchar, silenciar y reactivar la voz cuando LiveKit esté disponible.
+- Solicitar la retirada de un jugador conforme a E-010. Las sanciones de cuenta se gestionan desde `/admin/users`.
 
 ### Token de supervisión
 
@@ -742,8 +758,8 @@ El acceso a la sala genera un token de supervisión mediante `generateSupervisio
 | **Server Log** | Ver y filtrar alertas del sistema | |
 | **Reglamento** | Editar y guardar el Markdown | Versioning automático de cambios |
 | **Replays** | Ver historial completo post-partida | Ver replays de partidas en curso |
-| **Supervisión** | Observar sala, escuchar voz, aplicar sanciones | Ver cartas o acciones de la mano en curso |
-| **Renderizado** | Trigger con token secreto | Acceso sin token válido |
+| **Supervisión** | Ver asistentes, moderar la voz y retirar jugadores | Ver cartas o acciones de la mano en curso |
+| **Renderizado** | Ejecución con autorización del servidor | Acceso sin token válido |
 
 ### Reglas de negocio críticas que el admin debe respetar
 

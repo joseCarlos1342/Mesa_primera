@@ -1,6 +1,7 @@
 "use client"
 
-import { useActionState, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Suspense, useActionState, useState } from 'react'
 import Link from 'next/link'
 import { loginAdmin } from '../../auth-actions'
 import { ShieldCheck } from 'lucide-react'
@@ -8,6 +9,13 @@ import { adminEmailSchema, adminPasswordSchema } from '@/lib/validations'
 import { AdminAlert, AdminAuthShell, AdminButton, AdminField, adminTextLink } from '@/components/auth/AdminAuthShell'
 
 type AdminLoginState = { error?: string; fieldErrors?: Record<string, string> } | null
+
+function AssistedRegistrationNotice() {
+  const params = useSearchParams()
+  return params?.get('alta') === 'pendiente'
+    ? <p role="status">Alta solicitada. Espera la aprobación del administrador antes de acceder con tu segundo factor.</p>
+    : null
+}
 
 export default function AdminLoginPage() {
   const [state, formAction, isPending] = useActionState(loginAdmin, null)
@@ -39,6 +47,7 @@ export default function AdminLoginPage() {
       title="Admin"
       description="Acceso del personal autorizado. Después de la contraseña se pide el código 2FA."
     >
+      <Suspense><AssistedRegistrationNotice /></Suspense>
       {typedState?.error && <AdminAlert>{typedState.error}</AdminAlert>}
 
       <form action={formAction} className="space-y-5">

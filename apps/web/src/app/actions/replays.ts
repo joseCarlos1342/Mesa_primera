@@ -1,5 +1,7 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { sanitizeReplayFrames } from "@/lib/replay-sanitizer";
 import { z } from "zod";
@@ -198,7 +200,7 @@ export async function getPlayerReplayDetail(gameId: string): Promise<PlayerRepla
 async function fetchStoredReplayFrames(gameId: string): Promise<{ version: 1 | 2; frames: any[] } | null> {
   try {
     const { createAdminClient } = await import("@/utils/supabase/server");
-    const admin = await createAdminClient();
+    const admin = await createAdminClient({ isolated: true });
     const { data, error } = await admin
       .from("game_replay_frames")
       .select("version, frames")
@@ -265,6 +267,7 @@ async function verifyAdmin() {
     .single();
 
   if (profile?.role !== "admin") throw new Error("No autorizado");
+  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
   return supabase;
 }
 

@@ -1,5 +1,6 @@
 'use server'
 
+import { ensureAdminWithAal2 } from './admin-guard'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { logAdminAction } from './admin-audit'
@@ -7,16 +8,11 @@ import { logAdminAction } from './admin-audit'
 export async function processTransaction(requestId: string, status: 'completed' | 'failed') {
   const supabase = await createClient()
 
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No autenticado' }
-
+  let adminId: string
   try {
-    const { data: aalData, error: aalError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
-    if (aalError || aalData?.currentLevel !== 'aal2') {
-      return { error: 'Se requiere autenticación multifactor' }
-    }
-  } catch {
-    return { error: 'Se requiere autenticación multifactor' }
+    adminId = await ensureAdminWithAal2(supabase)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Acceso denegado' }
   }
 
   const { data, error } = await supabase.rpc('process_admin_transaction', {
@@ -25,7 +21,6 @@ export async function processTransaction(requestId: string, status: 'completed' 
   });
 
   if (error) {
-    console.error('RPC Error:', error);
     return { error: error.message };
   }
 
@@ -33,9 +28,11 @@ export async function processTransaction(requestId: string, status: 'completed' 
     return { error: data.error };
   }
 
+  if (data?.success !== true) return { error: 'La base no confirmó la operación' }
+
   // Registrar en audit log
   const actionType = status === 'completed' ? 'transaction_approved' : 'transaction_rejected'
-  await logAdminAction(user.id, actionType, 'transaction_request', requestId, {
+  await logAdminAction(adminId, actionType, 'transaction_request', requestId, {
     status,
     result: data,
   })
@@ -49,6 +46,12 @@ export async function processTransaction(requestId: string, status: 'completed' 
 
 export async function getPendingDeposits(requestId?: string) {
   const supabase = await createClient()
+
+  try {
+    await ensureAdminWithAal2(supabase)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Acceso denegado' }
+  }
 
   const requestsResult = requestId
     ? await supabase

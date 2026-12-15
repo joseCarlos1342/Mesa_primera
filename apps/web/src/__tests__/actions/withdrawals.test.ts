@@ -33,6 +33,7 @@ describe('Withdrawals Server Actions', () => {
 
     mockSupabase = {
       auth: {
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' } }) },
         getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'user-1' } } }),
       },
       from: jest.fn(),
@@ -140,6 +141,18 @@ describe('Withdrawals Server Actions', () => {
   // ── getPendingWithdrawals ──────────────────────────────
 
   describe('getPendingWithdrawals', () => {
+    beforeEach(() => {
+      mockSupabase.from.mockReturnValueOnce(createQueryBuilder({
+        single: jest.fn().mockResolvedValue({ data: { role: 'admin' } }),
+      }))
+    })
+
+    it('rechaza el listado sin MFA antes de consultar solicitudes', async () => {
+      mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: { currentLevel: 'aal1' } })
+      await expect(getPendingWithdrawals()).resolves.toEqual({ error: 'Se requiere autenticación multifactor' })
+      expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+    })
+
     it('returns error when query fails', async () => {
       const builder = createQueryBuilder({
         order: jest.fn().mockResolvedValue({ data: null, error: { message: 'DB error' } }),

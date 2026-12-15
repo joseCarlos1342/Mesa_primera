@@ -81,7 +81,7 @@ describe('admin user moderation controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
 
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 250000, 'Correccion soporte'))
+    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 250000, 'Correccion soporte', expect.any(String)))
     expect(await screen.findByText(/Ajuste de \+.*2.500 aplicado correctamente/)).toBeInTheDocument()
   })
 
@@ -96,7 +96,7 @@ describe('admin user moderation controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /restar/i }))
 
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', -100000, 'Debito manual'))
+    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', -100000, 'Debito manual', expect.any(String)))
     expect(screen.getByText('Saldo insuficiente')).toBeInTheDocument()
   })
 
@@ -111,7 +111,7 @@ describe('admin user moderation controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
 
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 150000, 'Bono manual autorizado'))
+    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 150000, 'Bono manual autorizado', expect.any(String)))
     expect(await screen.findByText(/Ajuste de \+.*1.500 aplicado correctamente/)).toBeInTheDocument()
 
     act(() => {

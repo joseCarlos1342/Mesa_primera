@@ -35,7 +35,13 @@ export async function createClient() {
   return supabase
 }
 
-export async function createAdminClient() {
+// Las RPC reservadas al servidor no deben heredar el JWT de la petición ni
+// cambiar las cookies del jugador que solicitó la operación.
+export async function createAdminClient({ isolated = false } = {}) {
+  if (isolated) {
+    const { url, serviceRoleKey } = getAdminSupabaseEnv()
+    return createServerClient(url, serviceRoleKey, { cookies: { getAll: () => [], setAll: () => {} } })
+  }
   const cookieStore = await cookies()
   const { url, serviceRoleKey } = getAdminSupabaseEnv()
 

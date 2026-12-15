@@ -43,7 +43,7 @@ function buildSupabase({
 }) {
   return {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user }, error: userError }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user }, error: userError }),
     },
     from: jest.fn((table: string) => {
       const query = tableQueues[table]?.shift()

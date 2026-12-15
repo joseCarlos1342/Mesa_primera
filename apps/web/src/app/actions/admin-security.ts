@@ -11,7 +11,6 @@ import {
   flattenZodErrors,
 } from '@/lib/validations'
 import {
-  RECOVERY_CODE_COUNT,
   generateAdminRecoveryCodes,
   hashAdminRecoveryCode,
 } from '@/lib/admin-recovery-codes'
@@ -255,7 +254,7 @@ export async function completeAdminPasswordReset(
     return admin
   }
 
-  const adminSupabase = await createAdminClient()
+  const adminSupabase = await createAdminClient({ isolated: true })
   const { error } = await adminSupabase.auth.admin.updateUserById(admin.user.id, {
     password: parsed.data.password,
   })
@@ -398,38 +397,11 @@ export async function rotateAdminRecoveryCodes(
   }
 
   const recoveryCodes = generateAdminRecoveryCodes()
-  const batchId = crypto.randomUUID()
-  const { error: deleteError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .delete()
-    .eq('admin_id', admin.user.id)
-
-  if (deleteError) {
-    return { error: deleteError.message }
-  }
-
-  const { error: insertError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .insert(
-      recoveryCodes.map((recoveryCode) => ({
-        admin_id: admin.user.id,
-        batch_id: batchId,
-        code_hash: hashAdminRecoveryCode(recoveryCode),
-      }))
-    )
-
-  if (insertError) {
-    return { error: insertError.message }
-  }
-
-  await logAdminAction(
-    admin.user.id,
-    'admin_mfa_recovery_codes_rotated',
-    'admin_security',
-    admin.user.id,
-    { batch_id: batchId, count: RECOVERY_CODE_COUNT },
-    { context: 'security' }
-  )
+  const { error } = await supabase.rpc('admin_rotate_recovery_codes', {
+    p_batch: crypto.randomUUID(),
+    p_hashes: recoveryCodes.map(hashAdminRecoveryCode),
+  })
+  if (error) return { error: 'No se pudieron regenerar los códigos. El lote anterior sigue vigente.' }
 
   return {
     success: 'Códigos de recuperación regenerados. Guárdalos en un lugar seguro.',

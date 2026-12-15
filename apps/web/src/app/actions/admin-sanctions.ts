@@ -1,5 +1,7 @@
 "use server";
 
+import { ensureAdminWithAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
@@ -34,19 +36,6 @@ export type SanctionInput = {
 
 // ─── Helpers ────────────────────────────────────────────
 
-async function ensureAdmin(supabase: any): Promise<string> {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) throw new Error("No autenticado");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  return userData.user.id;
-}
 
 // ─── Actions ────────────────────────────────────────────
 
@@ -61,7 +50,7 @@ export async function createSanction(
   if (!reason.trim()) throw new Error("El motivo es obligatorio");
 
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
   const { data, error } = await supabase
     .from("user_sanctions")
@@ -98,7 +87,7 @@ export async function revokeSanction(
   sanctionId: string
 ): Promise<{ success: boolean; sanction?: SanctionRecord }> {
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
   const { data, error } = await supabase
     .from("user_sanctions")
@@ -126,7 +115,7 @@ export async function revokeSanction(
  */
 export async function getActiveSanctions(userId: string): Promise<SanctionRecord[]> {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   const { data, error } = await supabase.rpc("get_active_sanctions", {
     p_user_id: userId,

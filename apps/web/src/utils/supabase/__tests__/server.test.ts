@@ -91,3 +91,12 @@ describe('supabase server clients', () => {
     }).not.toThrow()
   })
 })
+
+it('aísla la sesión de servicio de las cookies de la petición', async () => {
+  const { createAdminClient } = await import('../server')
+  jest.mocked(createServerClient).mockClear()
+  await createAdminClient({ isolated: true })
+  const [, , options] = (createServerClient as jest.Mock).mock.calls[0]
+  expect(options.cookies.getAll()).toEqual([])
+  expect(options.cookies.setAll([])).toBeUndefined()
+})

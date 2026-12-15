@@ -83,7 +83,7 @@ describe('Admin dashboard support counter', () => {
 
     ;(createClient as jest.Mock).mockResolvedValue({
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
       },
       from: jest.fn((table: string) => makeQueryBuilder(table, queriedTables)),
       rpc: jest.fn((name: string) => {

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { hasAal2 } from '@/app/actions/admin-guard'
 import { z } from 'zod'
 import { getAdminRecoveryIncidentExport, type RecoveryIncidentFilters } from '@/app/actions/admin-recovery'
 import { checkRateLimit, getClientIp } from '@/utils/redis'
@@ -34,7 +35,7 @@ export async function GET(request: Request) {
     .select('role')
     .eq('id', userData.user.id)
     .single()
-  if (profile?.role !== 'admin') {
+  if (profile?.role !== 'admin' || !await hasAal2(supabase)) {
     return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 })
   }
 

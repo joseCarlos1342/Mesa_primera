@@ -1,5 +1,7 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 
@@ -44,6 +46,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   if (userRecord?.role !== "admin") {
     redirect("/dashboard");
   }
+  if (!await hasAal2(supabase)) redirect("/login/admin/mfa");
 
   const warnings: string[] = [];
 

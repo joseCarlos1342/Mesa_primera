@@ -1,6 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { getRulebook } from '@/app/actions/admin-settings'
 import { ChevronDown } from 'lucide-react'
 import { RULEBOOK_GROUPS, parseGlossary } from './rulesGuide'
 import styles from '@/components/landing/landing.module.css'
@@ -123,5 +124,57 @@ export function RulebookAccordion() {
         </section>
       ))}
     </div>
+  )
+}
+
+function emphasis(text: string) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
+    i % 2 ? <strong key={i}>{part.slice(2, -2)}</strong> : part)
+}
+
+// Solo los cinco formatos anunciados en el editor. El contenido sigue siendo texto de React.
+function localSections(content: string) {
+  const lines = content.split(/\r?\n/)
+  const blocks: ReactNode[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (!line.trim()) continue
+    const list = /^- /.test(line) ? /^- / : /^\d+\. /.test(line) ? /^\d+\. / : null
+    if (list) {
+      const items = []
+      while (i < lines.length && list.test(lines[i])) {
+        items.push(<li key={i}>{emphasis(lines[i].replace(list, ""))}</li>)
+        i++
+      }
+      i--
+      blocks.push(line.startsWith('- ')
+        ? <ul key={i} className="list-disc pl-6">{items}</ul>
+        : <ol key={i} start={parseInt(line, 10)} className="list-decimal pl-6">{items}</ol>)
+    } else if (line.startsWith('# ')) {
+      blocks.push(<h3 key={i} className="text-2xl font-bold">{emphasis(line.slice(2))}</h3>)
+    } else if (line.startsWith('## ')) {
+      blocks.push(<h4 key={i} className="text-xl font-bold">{emphasis(line.slice(3))}</h4>)
+    } else {
+      blocks.push(<p key={i}>{emphasis(line)}</p>)
+    }
+  }
+  return blocks
+}
+
+export function LocalRulebook() {
+  const [content, setContent] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    getRulebook().then(value => { if (active && value) setContent(value) })
+      .catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [])
+  if (!content && !failed) return null
+  return (
+    <section aria-labelledby="local-rules" className="mx-auto max-w-3xl space-y-4 px-6 py-12 text-text-premium [overflow-wrap:anywhere]">
+      <h2 id="local-rules" className="font-display text-4xl font-bold">Anexo del local</h2>
+      {failed ? <p>No se pudo cargar el anexo del local.</p> : localSections(content)}
+    </section>
   )
 }

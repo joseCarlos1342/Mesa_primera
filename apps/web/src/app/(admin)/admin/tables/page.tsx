@@ -1,5 +1,5 @@
 import { getActiveGames, getTablesList, getTableFinancials } from "@/app/actions/admin-tables";
-import { EyeOff, Gamepad2, LayoutGrid, Settings2 } from "lucide-react";
+import { EyeOff, Gamepad2, LayoutGrid } from "lucide-react";
 import { formatCurrency } from "@/utils/format";
 import { TableControls } from "@/components/admin/TableControls";
 import { PlayerControls } from "@/components/admin/PlayerControls";
@@ -11,12 +11,14 @@ import { Badge, StatusDot, type Tone } from "@/components/admin/ui/badge";
 import { Card } from "@/components/admin/ui/card";
 import { EmptyState } from "@/components/admin/ui/empty-state";
 import { PageHeader, SectionHeading } from "@/components/admin/ui/page-header";
-import { Button } from "@/components/admin/ui/button";
+import Link from "next/link";
+import { TableActiveToggle } from "@/components/admin/TableActiveToggle";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
+  review: { label: "Revisión pendiente", tone: "danger" },
   playing: { label: "En juego", tone: "success" },
   paused: { label: "Pausada", tone: "warning" },
   waiting: { label: "Esperando", tone: "neutral" },
@@ -31,20 +33,10 @@ export default async function AdminTablesPage() {
   let games: Awaited<ReturnType<typeof getActiveGames>> = [];
   let tables: Awaited<ReturnType<typeof getTablesList>> = [];
   let financials: Awaited<ReturnType<typeof getTableFinancials>> = [];
-  let loadError: string | null = null;
-
-  try {
-    [games, tables] = await Promise.all([getActiveGames(), getTablesList()]);
-  } catch (err: unknown) {
-    console.error("[AdminTablesPage] Error cargando juegos/mesas:", err);
-    loadError = "No se pudieron cargar las salas en vivo ni las mesas.";
-  }
-
-  try {
-    financials = await getTableFinancials();
-  } catch (err: unknown) {
-    console.error("[AdminTablesPage] Error cargando financieros:", err instanceof Error ? err.message : err);
-  }
+  const [live, catalog, totals] = await Promise.allSettled([getActiveGames(), getTablesList(), getTableFinancials()]);
+  if (live.status === "fulfilled") games = live.value;
+  if (catalog.status === "fulfilled") tables = catalog.value;
+  if (totals.status === "fulfilled") financials = totals.value;
 
   return (
     <div className="space-y-10">
@@ -54,21 +46,15 @@ export default async function AdminTablesPage() {
         actions={<CreateTableModal />}
       />
 
-      {loadError ? (
-        <p role="alert" className="rounded-xl border border-adm-danger/30 bg-adm-danger/10 px-4 py-3 text-[13px] text-adm-fg">
-          {loadError}
-        </p>
-      ) : null}
-
       <section aria-labelledby="live-title">
         <SectionHeading
           id="live-title"
           title="Salas en vivo"
-          description={`${games.length} ${games.length === 1 ? "sala activa" : "salas activas"}`}
+          description={live.status === "rejected" ? "Sin conexión al motor" : `${games.length} ${games.length === 1 ? "sala activa" : "salas activas"}`}
           actions={<CleanupStaleGamesButton />}
         />
 
-        {games.length === 0 ? (
+        {live.status === "rejected" ? <p role="alert">No se pudieron consultar las salas en vivo.</p> : games.length === 0 ? (
           <Card>
             <EmptyState
               icon={<Gamepad2 />}
@@ -91,7 +77,8 @@ export default async function AdminTablesPage() {
                       </div>
                       <p className="mt-0.5 font-mono text-[12px] text-adm-fg-subtle">Sala {game.id.split("-")[0]}</p>
                     </div>
-                    <TableControls gameId={game.id} currentStatus={game.status} />
+                    <Link className="text-sm text-adm-accent" href={`/admin/spectate/${game.id}`}>Supervisar</Link>
+                    <TableControls gameId={`${game.id}:${game.gameId}`} currentStatus={game.status} />
                   </div>
 
                   <dl className="grid grid-cols-3 divide-x divide-adm-line border-b border-adm-line">
@@ -126,10 +113,9 @@ export default async function AdminTablesPage() {
                           </span>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[13px] font-medium text-adm-fg">{player.display_name}</p>
-                            <p className="font-mono text-[12px] tabular-nums text-adm-fg-subtle">Apuesta {formatCurrency(player.bet_current_cents)}</p>
                           </div>
                           <Badge>{player.status}</Badge>
-                          <PlayerControls gameId={game.id} playerId={player.id} />
+                          <PlayerControls gameId={`${game.id}:${game.gameId}`} playerId={player.id} />
                         </li>
                       ))}
                     </ul>
@@ -165,7 +151,7 @@ export default async function AdminTablesPage() {
           ]}
           data={financials}
           keyExtractor={(f) => f.table_id}
-          emptyMessage="Aún no hay resultados"
+          emptyMessage={totals.status === "rejected" ? "No se pudieron cargar los resultados" : "Aún no hay resultados"}
           emptyDescription="Los totales aparecen cuando se juega la primera partida en una mesa."
           renderCard={(f) => (
             <div className="space-y-2.5">
@@ -189,7 +175,7 @@ export default async function AdminTablesPage() {
       </section>
 
       <section aria-labelledby="cfg-title">
-        <SectionHeading id="cfg-title" title="Configuración de mesas" description={`${tables.length} mesas en el local`} />
+        <SectionHeading id="cfg-title" title="Configuración de mesas" description={catalog.status === "rejected" ? "Catálogo no disponible" : `${tables.length} mesas en el local`} />
         <ResponsiveDataView
           caption="Mesas configuradas"
           columns={[
@@ -217,9 +203,8 @@ export default async function AdminTablesPage() {
               align: "right",
               render: (table) => (
                 <div className="flex justify-end gap-1">
-                  <Button size="icon" variant="ghost" disabled title="Editar (próximamente)" aria-label="Editar (próximamente)">
-                    <Settings2 aria-hidden />
-                  </Button>
+                  <CreateTableModal table={table} />
+                  <TableActiveToggle tableId={table.id} isActive={!!table.is_active} />
                   <DeleteTableButton tableId={table.id} />
                 </div>
               ),
@@ -227,7 +212,7 @@ export default async function AdminTablesPage() {
           ]}
           data={tables}
           keyExtractor={(table) => table.id}
-          emptyMessage="No hay mesas configuradas"
+          emptyMessage={catalog.status === "rejected" ? "No se pudo cargar el catálogo" : "No hay mesas configuradas"}
           emptyDescription="Crea la primera mesa con el botón Nueva mesa."
           emptyIcon={<LayoutGrid />}
           renderCard={(table) => (
@@ -241,6 +226,8 @@ export default async function AdminTablesPage() {
                   {table.max_players} jugadores · entrada {formatCurrency(table.min_entry_cents || table.min_bet)}
                 </p>
               </div>
+              <CreateTableModal table={table} />
+              <TableActiveToggle tableId={table.id} isActive={!!table.is_active} />
               <DeleteTableButton tableId={table.id} size="sm" />
             </div>
           )}
