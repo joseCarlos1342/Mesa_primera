@@ -15,6 +15,8 @@ assert.doesNotThrow(register)
 // La PWA local conserva su worker sin cargar el SDK de push.
 const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
 assert.doesNotMatch(sw, /worker-[\da-f]+\.js|onesignal\.com/)
+assert.match(sw, /importScripts\([^)]*beta-cache-cleanup-v1\.mjs/)
+assert.doesNotMatch(sw, /cacheName\s*:\s*["'](?:apis|pages(?:-rsc(?:-prefetch)?)?|start-url|cross-origin|static-[\w-]+)["']/)
 process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'otro'
 assert.throws(register, /notificaciones incompatible con Beta 1/)
 delete process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID

@@ -22,8 +22,13 @@ const withPWA = withPWAInit({
   // Evita precargar los PNG por duplicado y servir un manifiesto anterior
   // con la regla general NetworkFirst de los JSON.
   publicExcludes: ["!noprecache/**/*", "!manifest.json", "!icons/pwa/**/*"],
-  extendDefaultRuntimeCaching: true,
+  // La precarga contiene solo archivos del build. Las respuestas de sesión,
+  // incluidas RSC, API y grabaciones privadas, nunca se guardan en Cache Storage.
+  cacheStartUrl: false,
+  dynamicStartUrl: false,
+  extendDefaultRuntimeCaching: false,
   workboxOptions: {
+    importScripts: ['/beta-cache-cleanup-v1.mjs'],
     runtimeCaching: [
       {
         urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname === "/manifest.json",
@@ -109,6 +114,10 @@ const nextConfig: NextConfig = {
       {
         source: "/manifest.json",
         headers: [{ key: "Cache-Control", value: "no-cache" }],
+      },
+      {
+        source: "/sw.js",
+        headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }],
       },
     ];
   },

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'fs'
 import path from 'path'
+import { runInNewContext } from 'node:vm'
 
 import withPWAInit from '@ducanh2912/next-pwa'
 import { ICON_VERSION } from '@/lib/pwa/icon-version'
@@ -54,7 +55,6 @@ describe('Iconos de la app ("los 4 Ases")', () => {
   it('mantiene el manifiesto fuera de la precarga y pide solo a la red esa ruta local', () => {
     const [config] = jest.mocked(withPWAInit).mock.calls[0]
     expect(config?.publicExcludes).toContain('!manifest.json')
-    expect(config?.extendDefaultRuntimeCaching).toBe(true)
     const workbox = config?.workboxOptions
     const rule = workbox && 'runtimeCaching' in workbox && workbox.runtimeCaching?.[0]
     if (!rule || typeof rule.urlPattern !== 'function') throw new Error('Falta la regla del manifiesto')
@@ -63,6 +63,33 @@ describe('Iconos de la app ("los 4 Ases")', () => {
     expect(matches({ url: new URL('https://app.test/manifest.json?test=1'), sameOrigin: true })).toBe(true)
     expect(matches({ url: new URL('https://app.test/data.json'), sameOrigin: true })).toBe(false)
     expect(matches({ url: new URL('https://otro.test/manifest.json'), sameOrigin: false })).toBe(false)
+  })
+
+  it('solo precarga recursos públicos, sin reglas para páginas, API o adjuntos privados', () => {
+    const [config] = jest.mocked(withPWAInit).mock.calls[0]
+    expect(config?.extendDefaultRuntimeCaching).toBe(false)
+    expect(config?.cacheStartUrl).toBe(false)
+    expect(config?.dynamicStartUrl).toBe(false)
+    const workbox = config?.workboxOptions
+    if (!workbox || !('runtimeCaching' in workbox)) throw new Error('Falta la configuración de Workbox')
+    expect(workbox.runtimeCaching?.map(rule => rule.handler)).toEqual(['NetworkOnly'])
+    expect(workbox.importScripts).toContain('/beta-cache-cleanup-v1.mjs')
+  })
+
+  it('al activar limpia cachés anteriores sin borrar precarga ni almacenes de terceros', async () => {
+    const legacy = ['start-url', 'apis', 'pages', 'pages-rsc', 'pages-rsc-prefetch', 'cross-origin',
+      'next-data', 'static-data-assets', 'static-video-assets', 'static-audio-assets', 'static-image-assets', 'next-image']
+    const keep = ['workbox-precache-v2', 'otro-servicio', 'pages-externas']
+    const remove = jest.fn(async () => true)
+    const listen = jest.fn()
+    runInNewContext(fs.readFileSync(publicFile('/beta-cache-cleanup-v1.mjs'), 'utf8'), {
+      self: { addEventListener: listen }, caches: { keys: async () => [...legacy, ...keep], delete: remove },
+    })
+    expect(listen).toHaveBeenCalledWith('activate', expect.any(Function))
+    const waitUntil = jest.fn()
+    listen.mock.calls[0][1]({ waitUntil })
+    await waitUntil.mock.calls[0][0]
+    expect(remove.mock.calls).toEqual(legacy.map(name => [name]))
   })
 
   it('incluye un icono maskable de 512px', () => {
