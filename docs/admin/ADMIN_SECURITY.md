@@ -65,7 +65,11 @@ La migración `20261215124930_admin_operaciones_b1.sql` restringe la lectura de 
 
 El middleware exige el segundo factor del administrador en `/api/admin/recovery/export` y `/api/livekit`. La confirmación de correo llega a su manejador incluso con una sesión iniciada. Las rutas del panel y del acceso administrativo omiten los componentes de métricas de navegación.
 
-Las consultas administrativas del motor usan el canal interno del servidor. El navegador no recibe la credencial de ese canal. Una sala en recuperación queda excluida de la supervisión. El motor valida la mano vigente antes de ejecutar cada orden del panel de mesas.
+Las consultas administrativas del motor usan el canal interno del servidor. La web solicita a PostgreSQL un permiso por orden mediante `admin_issue_room_command`. La función exige rol administrativo y AAL2. El motor necesita tanto la credencial interna como ese permiso de 30 segundos. Solo el motor puede consumirlo mediante `admin_claim_room_command`, que comprueba el rol vigente, coteja todos los campos y registra la intención en la misma transacción. La consulta de salas consume su permiso sin registrar el contenido de la sala. El navegador no recibe la credencial de ese canal. Una sala en recuperación queda excluida de la supervisión. El motor valida la mano vigente antes de ejecutar cada orden del panel de mesas.
+
+Cada cambio de mesa se vincula al operador mediante `commandId`. La auditoría registra la apertura y el resultado por separado. Una orden iniciada sin confirmación requiere consultar la sala y los registros antes de repetirla. Si LiveKit no confirmó la desconexión, el panel informa de la retirada del asiento y del estado pendiente de voz. La identidad de voz es aleatoria por asiento y se conserva durante la reconexión. La autorización de una entrada posterior genera una identidad distinta.
+
+La resolución de una alerta y su auditoría se confirman en una transacción. Si otro operador ya la resolvió, se devuelve la fecha registrada y se conserva al autor original.
 
 ### Proveedor y método
 

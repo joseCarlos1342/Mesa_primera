@@ -13,7 +13,7 @@ type EmptyStateProps = {
 
 export function EmptyState({ title, description, icon, action, tone = 'neutral', className }: EmptyStateProps) {
   return (
-    <div className={cn('flex flex-col items-center px-6 py-12 text-center', className)}>
+    <div role={tone === 'danger' ? 'alert' : undefined} className={cn('flex flex-col items-center px-6 py-12 text-center', className)}>
       <span
         className={cn(
           'mb-4 flex size-10 items-center justify-center rounded-full border [&_svg]:size-5',

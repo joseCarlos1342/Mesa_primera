@@ -127,36 +127,20 @@ describe('admin server alert actions', () => {
     await expect(getServerAlerts()).rejects.toEqual({ message: 'Alertas no disponibles' })
   })
 
-  it('resuelve alertas y registra auditoría del admin', async () => {
-    const unresolved = jest.fn().mockResolvedValue({ error: null, count: 1 })
-    const eq = jest.fn().mockReturnValue({ eq: unresolved })
-    const update = jest.fn().mockReturnValue({ eq })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      server_alerts: [{ update }],
-    })
+  it('resuelve y audita la alerta en la misma transacción y devuelve la fecha confirmada', async () => {
+    const rpc = jest.fn().mockResolvedValue({ error: null, data: '2026-12-15T02:15:18Z' })
+    const supabase = { ...queuedSupabase({ profiles: [roleQuery('admin')] }), rpc }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(resolveAlert('alert-1')).resolves.toBeUndefined()
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({
-      resolved: true,
-      resolved_by: 'admin-123',
-    }), { count: 'exact' })
-    expect(eq).toHaveBeenCalledWith('id', 'alert-1')
-    expect(unresolved).toHaveBeenCalledWith('resolved', false)
-    expect(logAdminAction).toHaveBeenCalledWith('admin-123', 'alert_resolved', 'server_alert', 'alert-1', {}, { context: 'alerts' })
+    const id = '71000000-0000-4000-8100-000000000010'
+    await expect(resolveAlert(id)).resolves.toEqual('2026-12-15T02:15:18Z')
+    expect(rpc).toHaveBeenCalledWith('admin_resolve_server_alert', { p_alert_id: id })
+    expect(logAdminAction).not.toHaveBeenCalled()
   })
 
-  it('propaga errores al resolver alertas', async () => {
-    const eq = jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: { message: 'No se pudo resolver' } }) })
-    const update = jest.fn().mockReturnValue({ eq })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      server_alerts: [{ update }],
-    })
+  it.each([{ error: { message: 'No se pudo resolver' } }, { error: null, data: null }])('evita confirmar una alerta sin fecha de resolución', async result => {
+    const supabase = { ...queuedSupabase({ profiles: [roleQuery('admin')] }), rpc: jest.fn().mockResolvedValue(result) }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(resolveAlert('alert-1')).rejects.toEqual({ message: 'No se pudo resolver' })
+    await expect(resolveAlert('71000000-0000-4000-8100-000000000010')).rejects.toThrow(/confirmar/)
     expect(logAdminAction).not.toHaveBeenCalled()
   })
 

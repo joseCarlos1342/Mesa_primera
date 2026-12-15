@@ -135,9 +135,12 @@ describe('admin table actions', () => {
     const originalFetch = global.fetch
     const secret = process.env.INTERNAL_API_SECRET
     const origin = process.env.GAME_SERVER_URL
+    const ticket = '00000000-0000-4000-8000-000000000111'
+    const authorize = jest.fn()
     const send = jest.fn()
 
     beforeEach(() => {
+      authorize.mockReset().mockResolvedValue({ data: ticket, error: null })
       global.fetch = send.mockReset()
       process.env.INTERNAL_API_SECRET = 'local-test'
       process.env.GAME_SERVER_URL = 'http://127.0.0.1:2567'
@@ -158,6 +161,18 @@ describe('admin table actions', () => {
       expect(send).not.toHaveBeenCalled()
     })
 
+    it('detiene el envío sin autorización y advierte de resultados parciales', async () => {
+      const db = queuedSupabase({ profiles: [roleQuery(), roleQuery(), roleQuery()] }, authorize)
+      ;(createClient as jest.Mock).mockResolvedValue(db)
+      authorize.mockResolvedValueOnce({ data: null, error: {} })
+      await expect(getActiveGames()).rejects.toThrow(/autorizar/)
+      expect(send).not.toHaveBeenCalled()
+      send.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, voicePending: true }) })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, auditPending: true }) })
+      await expect(kickPlayer('r1:g1', 'p1')).resolves.toMatchObject({ success: true, warning: expect.stringMatching(/voz/) })
+      await expect(setGameStatus('r1:g1', 'paused')).resolves.toMatchObject({ success: true, warning: expect.stringMatching(/auditoría/) })
+    })
+
     it('proyecta los potes y oculta los campos privados incluso ante una respuesta ampliada', async () => {
       const room = { id: 'r1', gameId: 'g1', status: 'playing', name: 'Mesa', max_players: 7,
         min_bet_cents: 5000000, main_pot_cents: 1500000, pique_pot_cents: 300000,
@@ -165,12 +180,12 @@ describe('admin table actions', () => {
       send.mockResolvedValue({ ok: true, json: async () => ({ ok: true, rooms: [{
         ...room, lastAction: 'privada', players: [{ ...room.players[0], cards: 'privadas' }],
       }] }) })
-      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
       await expect(getActiveGames()).resolves.toEqual([room])
     })
 
     it('reenvía órdenes a la mano correcta y audita únicamente las confirmadas', async () => {
-      const db = queuedSupabase({ profiles: Array.from({ length: 5 }, () => roleQuery()) })
+      const db = queuedSupabase({ profiles: Array.from({ length: 5 }, () => roleQuery()) }, authorize)
       ;(createClient as jest.Mock).mockResolvedValue(db)
       send.mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) })
       await expect(setGameStatus('r1:g1', 'paused')).rejects.toThrow(/no confirmada/)
@@ -184,7 +199,10 @@ describe('admin table actions', () => {
         { action: 'resume', roomId: 'r1', gameId: 'g1' }, { action: 'kick', roomId: 'r1', gameId: 'g1', playerId: 'p1' },
         { action: 'close', roomId: 'r1', gameId: 'g1' },
       ])
-      expect(logAdminAction).toHaveBeenCalledTimes(4)
+      expect(authorize).toHaveBeenCalledTimes(5)
+      expect(authorize).toHaveBeenCalledWith('admin_issue_room_command', { p_command: { action: 'kick', roomId: 'r1', gameId: 'g1', playerId: 'p1' } })
+      expect(send.mock.calls.every(([, options]) => options.headers['x-room-ticket'] === ticket)).toBe(true)
+      expect(logAdminAction).not.toHaveBeenCalled()
       expect(db.from.mock.calls.every(([table]) => table === 'profiles')).toBe(true)
     })
   })

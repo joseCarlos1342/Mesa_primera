@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { ensureAdminState } from './helpers/admin-session'
 
 test.use({
-  storageState: async ({ browser }, use) => use(await ensureAdminState(browser)),
+  storageState: async ({ browser, baseURL }, use) => use(await ensureAdminState(browser, baseURL)),
 })
 
 test('el espectador recibe el resumen de una sala real sin cartas ni revelaciones', async ({ page }) => {

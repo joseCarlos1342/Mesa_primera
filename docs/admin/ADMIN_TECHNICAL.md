@@ -700,7 +700,7 @@ Esta consulta usa el endpoint `/matchmake/` de Colyseus (sin autenticación espe
 
 ### 8.2 Mesas y supervisión en vivo
 
-La web consulta la lista y envía órdenes por `POST /api/internal/admin/rooms`. El destino combina `roomId:gameId` para que una orden antigua no afecte a la partida siguiente. Antes de cerrar una mano activa se confirma su cancelación según [E-010](../game/GAME_SCENARIOS.md). Si falta la confirmación, la sala permanece bloqueada para revisión.
+La web consulta la lista y envía órdenes por `POST /api/internal/admin/rooms`. El destino combina `roomId:gameId` y distingue cada reparto del lobby. La cabecera interna `x-room-ticket` identifica un permiso de un solo uso emitido para esa orden. La RPC `admin_finish_room_command` registra el resultado con el mismo identificador que la intención. Antes de cerrar una mano activa se confirma su cancelación según [E-010](../game/GAME_SCENARIOS.md). Si falta la confirmación, la sala permanece bloqueada para revisión.
 
 El acceso por WebSocket exige una reserva confirmada en Redis. La supervisión recibe un esquema vacío, sin actualizaciones de juego ni retransmisiones de jugadas. El mensaje `admin:overview` contiene únicamente presencia, estado general y pozos. Las órdenes de moderación de voz tienen confirmación independiente.
 

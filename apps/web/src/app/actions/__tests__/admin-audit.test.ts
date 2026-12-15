@@ -190,6 +190,10 @@ it('continúa la exportación por fecha e id aunque entren registros entre pági
   }))
   const result = await getAuditLog(1001)
   expect(result.map(entry => entry.id)).toEqual(rows.map(entry => entry.id))
+  expect(page.order.mock.calls).toEqual(Array(2).fill([
+    ['created_at', { ascending: false, nullsFirst: false }],
+    ['id', { ascending: false }],
+  ]).flat())
   expect(page.or).toHaveBeenCalledTimes(1)
   expect(page.or).toHaveBeenCalledWith(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.2),created_at.is.null`)
   expect(limit).toHaveBeenLastCalledWith(1)
@@ -204,6 +208,10 @@ it('continúa por id cuando las entradas antiguas carecen de fecha', async () =>
     profiles: [roleQuery('admin')], admin_audit_log: [{ select }, { select }],
   }))
   await expect(getAuditLog(5000)).resolves.toHaveLength(1000)
+  expect(page.order.mock.calls).toEqual(Array(2).fill([
+    ['created_at', { ascending: false, nullsFirst: false }],
+    ['id', { ascending: false }],
+  ]).flat())
   expect(page.is).toHaveBeenCalledWith('created_at', null)
   expect(page.lt).toHaveBeenCalledWith('id', '2')
 })

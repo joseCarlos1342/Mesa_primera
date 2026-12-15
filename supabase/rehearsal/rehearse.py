@@ -34,7 +34,7 @@ BETA_ONLY = {'20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_rese
              '20261215015122_beta1_campaign_close.sql', '20261215031711_beta1_support_limits.sql',
              '20261215041001_beta1_access_review.sql', '20261215041002_beta1_storage_quota.sql',
              '20261215041003_beta1_settlement_review.sql',
-             '20261215124930_admin_operaciones_b1.sql'}
+             '20261215124930_admin_operaciones_b1.sql', '20261215155113_admin_room_commands_b1.sql'}
 REAL_FIXTURES = {
     'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
     'hand_cancel_races', 'hand_cancel_pique', 'ledger_append_only',
@@ -44,6 +44,7 @@ REAL_FIXTURES = {
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261215155113_admin_room_commands_b1_races.test.sql', 'room_commands'),
     ('20261215124930_admin_operaciones_b1.test.sql', 'admin_operaciones'),
     ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'pique_test'),
     ('20261119040000_record_recovery_next_turn.test.sql', 'nextturn_test'),
@@ -178,7 +179,7 @@ def schema_hash(ddl: bytes) -> str:
     return hashlib.sha256(ddl).hexdigest()
 
 
-def apply_migrations(run, after: str, *, stable_db: str | None, beta_db: str = 'postgres') -> bool:
+def apply_migrations(run, after: str, *, stable_db: str | None, beta_db: str = 'postgres', before_admin=None) -> bool:
     """A partir de la primera migración exclusiva, conservar los dos contratos."""
     pending = sorted(p for p in MIGRATIONS.glob('*.sql') if p.name.split('_')[0] > after)
     split = False
@@ -187,6 +188,8 @@ def apply_migrations(run, after: str, *, stable_db: str | None, beta_db: str = '
             clone = stable_db if beta_db == 'postgres' else beta_db
             run(f'plantilla {clone}', f'CREATE DATABASE {clone} TEMPLATE postgres')
             split = True
+        if before_admin and path.name == '20261215124930_admin_operaciones_b1.sql':
+            before_admin()
         sql = path.read_text()
         if split and path.name not in BETA_ONLY:
             run(f'estable: {path.name}', sql, stable_db)
@@ -294,7 +297,11 @@ def main() -> None:
     if args.restore_drill:
         restore('postgres', 'baseline_restored')
 
-    pre_beta = apply_migrations(run, args.after, stable_db=None if args.data else 'pre_beta')
+    def save_admin_baseline() -> None:
+        subprocess.run([pg / 'pg_dump', '-Fc', '-f', tmp / 'admin_before.dump', 'postgres'], check=True)
+
+    pre_beta = apply_migrations(run, args.after, stable_db=None if args.data else 'pre_beta',
+                                before_admin=save_admin_baseline if args.restore_drill else None)
 
     if args.data:
         after = fingerprints('postgres', tables)
@@ -336,6 +343,32 @@ def main() -> None:
                 END $$;
                 ROLLBACK;
             """, 'beta_close_restored')
+    # Antes de abrir escrituras, probar la vuelta al contrato inmediatamente anterior
+    # al panel. El respaldo se restaura en otra base sin tocar la que ya se migró.
+    prior = tmp / 'admin_before.dump'
+    if args.restore_drill and prior.exists():
+        subprocess.run([pg / 'createdb', '-T', 'template0', 'admin_previous'], check=True)
+        subprocess.run([pg / 'pg_restore', '--single-transaction', '--exit-on-error', '-d', 'admin_previous', prior],
+                       check=True)
+        legacy = """SELECT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
+            AND has_table_privilege('authenticated','public.broadcast_deliveries','INSERT')
+            AND has_table_privilege('authenticated','public.admin_mfa_recovery_codes','INSERT')
+            AND has_table_privilege('authenticated','public.admin_mfa_recovery_codes','DELETE')
+            AND has_table_privilege('authenticated','public.admin_mfa_recovery_codes','UPDATE')
+            AND has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+            AND to_regprocedure('public.admin_issue_room_command(jsonb)') IS NULL
+            AND to_regclass('public.beta_campaign') IS NOT NULL"""
+        if query(legacy, 'admin_previous').strip() != 't':
+            sys.exit('La copia previa no admite el contrato anterior del panel')
+        # Las mismas migraciones deben poder aplicarse a la copia recuperada.
+        for name in ('20261215124930_admin_operaciones_b1.sql','20261215155113_admin_room_commands_b1.sql'):
+            run(f'reaplicación de {name}', (MIGRATIONS / name).read_text(), 'admin_previous')
+        if query("""SELECT to_regprocedure('public.admin_issue_room_command(jsonb)') IS NOT NULL
+                     AND NOT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
+                     AND NOT has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+                     AND NOT has_function_privilege('authenticated','public.admin_claim_room_command(uuid,jsonb)','EXECUTE')""", 'admin_previous').strip() != 't':
+            sys.exit('No se recuperaron los permisos de la edición nueva')
+        print('OK reversión previa a escrituras y reaplicación del panel', flush=True)
     print('ENSAYO COMPLETO')
 
 

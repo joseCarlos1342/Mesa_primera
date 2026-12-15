@@ -1,0 +1,121 @@
+-- Solo en el clon local del ensayo. Los dos consumidores compiten por el mismo permiso.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF current_database() <> 'room_commands' OR current_setting('listen_addresses') <> '' THEN
+    RAISE EXCEPTION 'Se requiere el clon aislado room_commands';
+  END IF;
+END $$;
+CREATE EXTENSION IF NOT EXISTS dblink WITH SCHEMA extensions;
+GRANT USAGE ON SCHEMA auth TO authenticated;
+INSERT INTO auth.users(id) VALUES ('71000000-0000-4000-8100-000000000001'),('71000000-0000-4000-8100-000000000002');
+INSERT INTO public.profiles(id,username,role) VALUES
+ ('71000000-0000-4000-8100-000000000001','adminqa','admin'),
+ ('71000000-0000-4000-8100-000000000002','playerqa','player')
+ ON CONFLICT (id) DO UPDATE SET role=excluded.role;
+DO $$ BEGIN
+ IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.admin_room_commands'::regclass)
+    OR has_table_privilege('authenticated','public.admin_room_commands','SELECT')
+    OR has_function_privilege('anon','public.admin_issue_room_command(jsonb)','EXECUTE')
+    OR has_function_privilege('authenticated','public.admin_claim_room_command(uuid,jsonb)','EXECUTE')
+    OR has_function_privilege('authenticated','public.admin_finish_room_command(uuid,text)','EXECUTE')
+    OR has_function_privilege('service_role','public.cancel_active_hand_core(uuid,uuid,uuid,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'Permisos indebidos sobre las órdenes'; END IF;
+END $$;
+SET ROLE authenticated;
+DO $$ DECLARE
+ a uuid:='71000000-0000-4000-8100-000000000001';
+ p uuid:='71000000-0000-4000-8100-000000000002';
+ who uuid;
+BEGIN
+ FOREACH who IN ARRAY ARRAY[a,p] LOOP
+   PERFORM set_config('request.jwt.claim.sub',who::text,true);
+   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',who,'aal',CASE WHEN who=a THEN 'aal1' ELSE 'aal2' END)::text,true);
+   BEGIN
+     PERFORM public.admin_issue_room_command('{"action":"list"}');
+     RAISE EXCEPTION 'Se emitió permiso sin rol y segundo factor';
+   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ END LOOP;
+END $$;
+RESET ROLE;
+DO $$ DECLARE
+ cmd jsonb:='{"action":"kick","roomId":"mesa","gameId":"mano","playerId":"p1"}';
+ a uuid:='71000000-0000-4000-8100-000000000001';
+ ticket uuid;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',a::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+ BEGIN
+   PERFORM public.admin_issue_room_command(cmd-'playerId');
+   RAISE EXCEPTION 'Expulsión sin jugador';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ ticket := public.admin_issue_room_command(cmd);
+ IF public.admin_claim_room_command(ticket,cmd||'{"playerId":"p2"}') THEN
+   RAISE EXCEPTION 'Se aceptó otro destino'; END IF;
+ UPDATE public.admin_room_commands SET expires_at=now()-interval '1 minute' WHERE id=ticket;
+ IF public.admin_claim_room_command(ticket,cmd) THEN RAISE EXCEPTION 'Se aceptó un permiso vencido'; END IF;
+ ticket := public.admin_issue_room_command('{"action":"list"}');
+ IF NOT public.admin_claim_room_command(ticket,'{"action":"list"}') OR public.admin_claim_room_command(ticket,'{"action":"list"}')
+ THEN RAISE EXCEPTION 'La lectura no fue de un solo uso'; END IF;
+ PERFORM public.admin_issue_room_command(cmd);
+END $$;
+DO $$ DECLARE
+ conn text:=format('host=%s port=%s dbname=%s',current_setting('unix_socket_directories'),current_setting('port'),current_database());
+ ticket uuid;
+ cmd jsonb;
+ stmt text;
+ x boolean;
+ y boolean;
+BEGIN
+ SELECT id,command INTO STRICT ticket,cmd FROM public.admin_room_commands WHERE expires_at>clock_timestamp() AND command->>'action'='kick';
+ stmt:=format('SELECT public.admin_claim_room_command(%L,%L)',ticket,cmd);
+ PERFORM extensions.dblink_connect('a',conn);
+ PERFORM extensions.dblink_connect('b',conn);
+ PERFORM extensions.dblink_exec('a','SET ROLE service_role');
+ PERFORM extensions.dblink_exec('b','SET ROLE service_role');
+ PERFORM extensions.dblink_send_query('a',stmt);
+ PERFORM extensions.dblink_send_query('b',stmt);
+ SELECT ok INTO STRICT x FROM extensions.dblink_get_result('a') t(ok boolean);
+ SELECT ok INTO STRICT y FROM extensions.dblink_get_result('b') t(ok boolean);
+ PERFORM extensions.dblink_disconnect('a');
+ PERFORM extensions.dblink_disconnect('b');
+ IF x IS NULL OR y IS NULL OR x=y THEN RAISE EXCEPTION 'Se autorizó dos veces o ninguna'; END IF;
+ IF NOT EXISTS(SELECT FROM public.admin_audit_log WHERE action='room_command_started'
+   AND admin_id='71000000-0000-4000-8100-000000000001' AND details->>'commandId'=ticket::text)
+ THEN RAISE EXCEPTION 'Falta atribución antes del efecto'; END IF;
+ IF NOT public.admin_finish_room_command(ticket,'voice_pending') THEN RAISE EXCEPTION 'Falta resultado'; END IF;
+ IF public.admin_finish_room_command(ticket,'applied') THEN RAISE EXCEPTION 'Resultado duplicado'; END IF;
+ IF (SELECT count(*) FROM public.admin_audit_log WHERE action='player_kicked'
+     AND details @> cmd AND details->>'outcome'='voice_pending')<>1
+ THEN RAISE EXCEPTION 'El resultado no corresponde al permiso'; END IF;
+END $$;
+
+INSERT INTO public.server_alerts(id,severity,category,title)
+  VALUES ('71000000-0000-4000-8100-000000000010','info','system','Alerta de prueba');
+SET ROLE authenticated;
+DO $$ DECLARE
+  a uuid:='71000000-0000-4000-8100-000000000001';
+  alert uuid:='71000000-0000-4000-8100-000000000010';
+  first_at timestamptz;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub',a::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal1')::text,true);
+  BEGIN
+    PERFORM public.admin_resolve_server_alert(alert);
+    RAISE EXCEPTION 'Resolución sin MFA';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+  IF has_table_privilege('authenticated','public.server_alerts','UPDATE') THEN RAISE EXCEPTION 'Actualización directa'; END IF;
+  BEGIN
+    INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,target_type,target_id,details)
+      VALUES(a,'admin','player_kicked','room','mesa','{}');
+    RAISE EXCEPTION 'Se admitió confirmación fuera del motor';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  first_at := public.admin_resolve_server_alert(alert);
+  IF first_at IS NULL OR public.admin_resolve_server_alert(alert) IS DISTINCT FROM first_at THEN
+    RAISE EXCEPTION 'No se reconcilió la alerta'; END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+  IF (SELECT count(*) FROM public.admin_audit_log WHERE action='alert_resolved' AND target_id='71000000-0000-4000-8100-000000000010')<>1
+    THEN RAISE EXCEPTION 'Auditoría de alerta ausente o duplicada'; END IF;
+END $$;

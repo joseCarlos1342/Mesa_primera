@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { matchMaker } from "colyseus";
 import type { MesaRoom } from "../rooms/MesaRoom";
+import { SupabaseService } from "./SupabaseService";
 import { isInternalRequest } from "./internal-api";
 
 const identifier = (value: unknown): value is string =>
@@ -13,7 +14,23 @@ export const adminRooms: RequestHandler = async (req, res) => {
     return;
   }
   const { action, roomId, gameId, playerId } = req.body ?? {};
+  const ticket = req.headers["x-room-ticket"];
+  if (typeof ticket !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ticket)) {
+    res.status(403).json({ ok: false });
+    return;
+  }
+  if (action !== "list" && (!identifier(roomId) || !identifier(gameId) || !["pause", "resume", "close", "kick"].includes(action)
+      || (action === "kick" && !identifier(playerId)))) {
+    res.status(400).json({ ok: false });
+    return;
+  }
+  let claimed = false;
   try {
+    if (!await SupabaseService.claimRoomCommand(ticket, req.body)) {
+      res.status(403).json({ ok: false });
+      return;
+    }
+    claimed = action !== "list";
     const rooms = await matchMaker.query({ name: "mesa" });
     const visible = rooms.filter(room => !room.private);
     if (action === "list") {
@@ -28,15 +45,15 @@ export const adminRooms: RequestHandler = async (req, res) => {
       res.json({ ok: true, rooms: summaries });
       return;
     }
-    if (!identifier(roomId) || !identifier(gameId) || !["pause", "resume", "close", "kick"].includes(action)
-        || (action === "kick" && !identifier(playerId))) {
-      res.status(400).json({ ok: false });
-      return;
-    }
-    const ok = visible.some(room => room.roomId === roomId)
-      && await matchMaker.remoteRoomCall<MesaRoom>(roomId, "adminControl", [gameId, action, playerId]) === true;
-    res.status(ok ? 200 : 409).json({ ok });
+    const result = visible.some(room => room.roomId === roomId)
+      && await matchMaker.remoteRoomCall<MesaRoom>(roomId, "adminControl", [gameId, action, playerId]);
+    const voicePending = result === "voice_pending";
+    const ok = result === true || voicePending;
+    const outcome = voicePending ? "voice_pending" : ok ? "applied" : "rejected";
+    const auditPending = !await SupabaseService.finishRoomCommand(ticket, outcome);
+    res.status(ok ? 200 : 409).json({ ok, voicePending, auditPending });
   } catch {
+    if (claimed) await SupabaseService.finishRoomCommand(ticket, "unconfirmed");
     res.status(503).json({ ok: false });
   }
 };

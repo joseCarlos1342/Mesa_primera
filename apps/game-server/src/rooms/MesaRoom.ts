@@ -196,7 +196,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private earlyAwardsPublished = false;
   private uncalledRefundInFlight = false;
   /** E-010: operación de cancelación pendiente; se reutiliza al reintentar. */
-  private pendingHandCancellation: { gameId: string; operationId: string } | null = null;
+  private pendingHandCancellation: { gameId: string; operationId: string; target: string | null; reason: string } | null = null;
   private handCancellationInFlight: Promise<boolean> | null = null;
   /** Espectadores admin (no reciben cartas, solo observan estado público). */
   public spectators = new Map<string, Client>();
@@ -1013,6 +1013,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   // Los reinicios de pique conservan la partida contable. Las órdenes del
   // panel solo son válidas para el reparto que el operador vio en el listado.
   public get adminHandId(): string {
+    // El lobby conserva el id contable incluso cuando se aborta un pique.
+    if (this.state.phase === "LOBBY") return `lobby_${this.currentGameId}`;
     return this.piqueRestartCount ? `${this.currentGameId}_${this.piqueRestartCount}` : this.currentGameId;
   }
 
@@ -1055,7 +1057,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     }
   }
 
-  public async adminControl(gameId: string, action: string, playerId?: string): Promise<boolean> {
+  public async adminControl(gameId: string, action: string, playerId?: string): Promise<boolean | "voice_pending"> {
     if (this.adminBusy || this.roomDisposed || this.recoveryLocked || this.recoveryContext ||
         gameId !== this.adminHandId || (this.financialReviewLocked && !this.hasPendingHandCancellation())) return false;
     this.adminBusy = true;
@@ -1074,7 +1076,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         if (this.ledgerWritesInFlight || this.closingAwardsInFlight || this.pendingPiqueSettlement ||
             this.apuesta4PiqueClosing || this.piqueSettlementInFlight || this.hasPendingHandCancellation()) return false;
         // El premio ya está confirmado. Finalizar como en el cierre visual normal.
-        this.cleanupRound();
+        await this.cleanupRound();
       } else if (this.state.phase !== "LOBBY" && !await this.cancelActiveHand(null, "Cierre administrativo de sala")) {
         return false;
       }
@@ -1091,15 +1093,21 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public cancelActiveHand(offenderSessionId: string | null, reason: string): Promise<boolean> {
-    // Dos órdenes simultáneas comparten la misma cancelación.
-    if (this.handCancellationInFlight) return this.handCancellationInFlight;
-    const run = this.runHandCancellation(offenderSessionId, reason);
+    // En una reconexión cambia la sesión, pero la orden sigue perteneciendo al mismo usuario.
+    const target = offenderSessionId === null ? null
+      : this.state.players.get(offenderSessionId)?.supabaseUserId || `session:${offenderSessionId}`;
+    const pending = this.pendingHandCancellation;
+    if (pending && (pending.gameId !== this.currentGameId || pending.target !== target || pending.reason !== reason)) {
+      return Promise.resolve(false);
+    }
+    if (this.handCancellationInFlight) return pending ? this.handCancellationInFlight : Promise.resolve(false);
+    const run = this.runHandCancellation(offenderSessionId, reason, target);
     this.handCancellationInFlight = run;
     void run.finally(() => { if (this.handCancellationInFlight === run) this.handCancellationInFlight = null; }).catch(() => undefined);
     return run;
   }
 
-  private async runHandCancellation(offenderSessionId: string | null, reason: string): Promise<boolean> {
+  private async runHandCancellation(offenderSessionId: string | null, reason: string, target: string | null): Promise<boolean> {
     if (this.closingRefundInFlight) return false;
     if (this.state.phase === 'LOBBY') return true;
     if (this.declarationLateral) {
@@ -1119,7 +1127,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.cancelUnwrittenIntro(participant);
       return this.introBeforeGameCreation === undefined;
     }
-    const pending = retry ?? { gameId, operationId: crypto.randomUUID() };
+    const pending = retry ?? { gameId, operationId: crypto.randomUUID(), target, reason };
     this.pendingHandCancellation = pending;
     this.lockForFinancialReview('Mano en pausa: moderación en curso.');
     this.clearShowdownAutoTimer();

@@ -72,6 +72,7 @@ export default function SpectatePage() {
         });
         joinedRoom.onMessage('admin:moderation-blocked', (data: { reason?: string }) => {
           if (data?.reason === 'active_hand_requires_manual_review') setModerationBlocked(true);
+          if (data?.reason === 'voice_not_confirmed') setModerationError('Jugador retirado. No se confirmó la desconexión de voz.')
           if (data?.reason === 'close_not_confirmed') setModerationError('No se confirmó el cierre de la sala. Actualiza el listado de mesas.');
         });
         joinedRoom.onMessage('admin:unmuted', (data: { playerId: string }) => {

@@ -59,8 +59,9 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
     disabled_chips: table?.disabled_chips ?? [],
   };
   const [isOpen, setIsOpen] = useState(false);
-  const close = useCallback(() => setIsOpen(false), []);
   const [loading, setLoading] = useState(false);
+  const close = useCallback(() => { if (!loading) setIsOpen(false); }, [loading]);
+  const opened = useRef(initialForm);
   const [category, setCategory] = useState<TableCategory>(initialCategory);
   const [customEntryChips, setCustomEntryChips] = useState("");
   const [customPiqueChips, setCustomPiqueChips] = useState("");
@@ -108,6 +109,7 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setSubmitError(null);
 
     let minEntryCents = formData.min_entry_cents;
@@ -136,15 +138,19 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
     setLoading(true);
     try {
       if (table) {
-        const result = await updateTable(table.id, {
-          name: formData.name,
-          max_players: formData.max_players,
-          ...(category === "custom" ? {
-            min_entry_cents: minEntryCents,
-            min_pique_cents: minPiqueCents,
-            disabled_chips: formData.disabled_chips,
-          } : {}),
-        });
+        // Comparar con lo que se abrió, aunque llegue una actualización mientras se edita.
+        const base = opened.current;
+        const changes: Parameters<typeof updateTable>[1] = {};
+        if (formData.name !== base.name) changes.name = formData.name;
+        if (formData.max_players !== base.max_players) changes.max_players = formData.max_players;
+        if (category === "custom") {
+          if (minEntryCents !== base.min_entry_cents) changes.min_entry_cents = minEntryCents;
+          if (minPiqueCents !== base.min_pique_cents) changes.min_pique_cents = minPiqueCents;
+          if (CHIP_DENOMS.some(value => base.disabled_chips.includes(value) !== formData.disabled_chips.includes(value))) {
+            changes.disabled_chips = formData.disabled_chips;
+          }
+        }
+        const result = Object.keys(changes).length ? await updateTable(table.id, changes) : undefined;
         if (result?.warning) alert(result.warning);
       } else if (category === "common") {
         await createTable({ name: formData.name, max_players: formData.max_players });
@@ -179,7 +185,8 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
   return (
     <>
       {table ? (
-        <Button variant="ghost" size="icon" aria-label={`Editar ${table.name}`} title="Editar mesa" onClick={() => {
+        <Button variant="ghost" size="icon" aria-label={`Editar ${table.name}`} title="Editar mesa" disabled={loading} onClick={() => {
+          opened.current = initialForm;
           resetForm();
           setFormData(initialForm);
           if (!DEFAULT_ENTRY_PRESETS.some(p => p.valueCents === initialForm.min_entry_cents)) {
@@ -190,7 +197,7 @@ export function CreateTableModal({ table }: { table?: EditableTable }) {
           }
           setIsOpen(true);
         }}><Settings2 aria-hidden /></Button>
-      ) : <Button variant="primary" onClick={() => setIsOpen(true)} icon={<Plus aria-hidden />}>
+      ) : <Button variant="primary" disabled={loading} onClick={() => setIsOpen(true)} icon={<Plus aria-hidden />}>
         Nueva mesa
       </Button>}
       <AdminSheet

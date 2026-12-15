@@ -1,3 +1,4 @@
+import { transferVoiceSeat, voiceIdentity } from '../voice-authorization';
 import { recordRoomEvent } from '../../services/RoomObservability';
 import { formatChips } from "./format-chips";
 import { randomUUID } from "node:crypto";
@@ -51,13 +52,13 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
   if (room.state.players.get(client.sessionId) !== player) return;
   if (!persisted) {
     room.mutedPlayerIds.delete(identity);
-    await LiveKitModerationService.unmuteParticipant(room.roomId, identity);
+    await LiveKitModerationService.unmuteParticipant(room.roomId, voiceIdentity(player));
     if (room.state.players.get(client.sessionId) === player) {
       client.send("admin:unmuted", { playerId: client.sessionId });
     }
     return;
   }
-  await LiveKitModerationService.muteParticipant(room.roomId, identity);
+  await LiveKitModerationService.muteParticipant(room.roomId, voiceIdentity(player));
   if (room.state.players.get(client.sessionId) === player) {
     client.send("admin:muted", { reason: "Silenciado por admin", muted: true });
   }
@@ -65,7 +66,7 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
 
 async function revokeVoiceParticipant(room: MesaRoom, player: Player): Promise<void> {
   if (!player.supabaseUserId) return;
-  await LiveKitModerationService.removeParticipant(room.roomId, player.supabaseUserId);
+  await LiveKitModerationService.removeParticipant(room.roomId, voiceIdentity(player));
 }
 
 interface MesaMetadataLike {
@@ -249,6 +250,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     newPlayer.deviceId = oldPlayer.deviceId;
     // Prefer fresh userId from options (fixes ghost players created without auth)
     newPlayer.supabaseUserId = options.userId || oldPlayer.supabaseUserId;
+    transferVoiceSeat(oldPlayer, newPlayer);
 
     if (!newPlayer.supabaseUserId) {
       AlertService.identity(requestedNickname, client.sessionId, r.roomId);

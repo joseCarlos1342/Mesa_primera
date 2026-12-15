@@ -204,6 +204,8 @@ describe('SpectatePage', () => {
     render(<SpectatePage />)
     await waitFor(() => expect(stateHandler).toBeDefined())
     emitState()
+    act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'voice_not_confirmed' }) })
+    expect(screen.getByText(/no se confirmó la desconexión de voz/i)).toBeInTheDocument()
     act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'close_not_confirmed' }) })
     expect(screen.getByText(/No se confirmó el cierre/)).toBeInTheDocument()
   })

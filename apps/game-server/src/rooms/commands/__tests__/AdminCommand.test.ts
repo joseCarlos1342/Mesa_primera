@@ -1,3 +1,4 @@
+import { resolveVoiceAuthorization } from '../../voice-authorization';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from 'colyseus';
 import { handleDeleteRoom, handleAdminBan, handleAdminKick, handleAdminMute, handleAdminResolvePlayer, handleSanctionKick } from '../AdminCommand';
@@ -88,6 +89,25 @@ describe('AdminCommand moderation guards', () => {
     vi.restoreAllMocks();
     process.env.REDIS_URL = 'redis://test';
     vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('la retirada tardía de voz solo afecta al asiento expulsado y se avisa del fallo', async () => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const reply = Promise.withResolvers<boolean>();
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockReturnValueOnce(reply.promise);
+    const first = Object.assign(r.state.players.get('p1')!, { connected: true });
+    const voice = resolveVoiceAuthorization([first], [], first.supabaseUserId);
+    const removal = kick(r, admin, { playerId: 'p1' });
+    const next = { ...first, id: 'new' };
+    r.state.players.set('new', next);
+    const admitted = resolveVoiceAuthorization([next], [], next.supabaseUserId);
+    reply.resolve(false);
+    await removal;
+    expect(voice).not.toEqual(admitted);
+    expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
+    expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'voice_not_confirmed' });
   });
 
   it('informa al supervisor si el motor no confirma el cierre', async () => {
