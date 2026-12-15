@@ -8400,6 +8400,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       room.state.dealerId = ids[0];
       room.state.piquePot = 1_500_001;
       internalRoom.currentGameId = 'qa-l4-pique-empate';
+      // El mock es compartido por las salas. Simular una liquidación tardía de otra partida.
+      await SupabaseService.awardPot('otro-jugador', 100, 0, 'otra-partida');
 
       const hands = ['2-O,3-O,5-O,4-C', '7-O,6-C,5-E,1-B', '7-C,6-O,5-B,1-E', '2-E,3-E,4-B,6-B'];
       internalRoom.deck = createDeck().filter(card => !hands.flatMap(hand => hand.split(',')).includes(card));
@@ -8408,8 +8410,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[2].passedWithJuego = true;
       players[1].isFolded = true;
       players[2].isFolded = true;
-      players[1].supabaseUserId = 'supa-p2';
-      players[2].supabaseUserId = 'supa-p3';
+      players[1].supabaseUserId = 'qa-l4-pique-empate-p2';
+      players[2].supabaseUserId = 'qa-l4-pique-empate-p3';
 
       const p2Before = players[1].chips;
       const p3Before = players[2].chips;
@@ -8424,11 +8426,17 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(room.state.piquePot).toBe(0);
       expect(players[1].chips - p2Before).toBe(712_451);
       expect(players[2].chips - p3Before).toBe(712_450);
-      expect(SupabaseService.awardPot).toHaveBeenCalledTimes(2);
-      expect(SupabaseService.awardPot).toHaveBeenCalledWith('supa-p2', 712_451, 37_550, internalRoom.currentGameId,
-        undefined, expect.objectContaining({ operationId: expect.stringMatching(/^pique-split-/) }));
-      expect(SupabaseService.awardPot).toHaveBeenCalledWith('supa-p3', 712_450, 37_550, internalRoom.currentGameId,
-        undefined, expect.objectContaining({ operationId: expect.stringMatching(/^pique-split-/) }));
+      const awards = vi.mocked(SupabaseService.awardPot).mock.calls.filter(
+        ([userId, , , gameId]) => gameId === internalRoom.currentGameId
+          || userId === players[1].supabaseUserId || userId === players[2].supabaseUserId,
+      );
+      const receipt = expect.objectContaining({ operationId: expect.stringMatching(/^pique-split-/), requireReceipt: true });
+      expect(awards).toHaveLength(2);
+      expect(awards).toEqual(expect.arrayContaining([
+        ['qa-l4-pique-empate-p2', 712_451, 37_550, internalRoom.currentGameId, undefined, receipt],
+        ['qa-l4-pique-empate-p3', 712_450, 37_550, internalRoom.currentGameId, undefined, receipt],
+      ]));
+      expect(awards[0][5]?.operationId).not.toBe(awards[1][5]?.operationId);
       expect(players.map(p => p.cards)).toEqual([hands[0], '', '', hands[3]]);
       expect([...internalRoom.deck, ...players.flatMap(p => p.cards.split(',').filter(Boolean))].sort()).toEqual(createDeck().sort());
     });
