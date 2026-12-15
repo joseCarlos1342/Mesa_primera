@@ -1,6 +1,6 @@
 # Referencia Técnica del Administrador — Mesa Primera
 
-> **Versión:** 1.0 — _Abril 2026_
+> Inventario local del 15 de diciembre de 2026
 > **Audiencia:** Desarrolladores que integren, extiendan o mantengan el panel administrativo y necesiten trazabilidad entre capacidades funcionales, server actions, tipos TypeScript y RPCs de Supabase.
 > **Relacionado:** [ADMIN.md](ADMIN.md) · [ADMIN_SECURITY.md](ADMIN_SECURITY.md)
 
@@ -93,72 +93,49 @@ apps/web/src/
 
 ---
 
-## 2. Patrón de Autorización en Server Actions
+## 2. Patrón de autorización en server actions
 
-Todas las server actions del admin utilizan un helper interno de verificación. Hay dos variantes según el estilo del módulo:
+Las operaciones administrativas comprueban la sesión, el rol en `profiles` y el segundo factor vigente (`aal2`). La comprobación de rutas complementa las comprobaciones de servidor y base de datos. La ausencia de confirmación del segundo factor impide la operación. Las funciones compartidas con jugadores aplican los permisos del destinatario. El alta asistida y la recuperación de acceso disponen de flujos específicos en [Seguridad](ADMIN_SECURITY.md).
 
-### Variante `ensureAdmin` (throw on error)
+`ensureAdminWithAal2` devuelve el identificador verificado o genera un error. `hasAal2` permite que las acciones con una respuesta de error estructurada mantengan ese formato. `logAdminAction` solo se usa en el servidor. Si una operación del motor ya se realizó y falla el registro posterior, se debe consultar el resultado antes de repetirla.
 
-```typescript
-// Patrón usado en: admin-users.ts, admin-tables.ts, admin-broadcast.ts, admin-settings.ts, admin-sanctions.ts
-async function ensureAdmin(supabase: any): Promise<string> {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) throw new Error("No autenticado");
+### Inventario de funciones y pruebas
 
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
+Los 21 módulos `admin-*.ts` exportan 82 funciones asíncronas, incluidas las auxiliares internas y las compartidas con el jugador. La columna de pruebas enlaza casos de Jest por módulo. Las comprobaciones de autorización también se ejecutan a través de las acciones protegidas. El [recorrido de navegador y los ensayos SQL](../testing/TESTING.md) cubren la integración de los flujos descritos en la [guía funcional](ADMIN.md).
 
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  return userData.user.id; // Retorna adminId para uso posterior
-}
-```
+B1 utiliza fichas de demostración. Los módulos incluyen las respuestas de bloqueo para ajustes, compensaciones y pagos. Las operaciones financieras descritas para estable quedan fuera de esta edición.
 
-**Uso típico:**
-```typescript
-export async function someAdminAction() {
-  const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
-  // ... lógica de negocio
-}
-```
-
-### Variante `verifyAdmin` (return error)
-
-```typescript
-// Patrón usado en: admin-disputes.ts, admin-search.ts
-async function verifyAdmin() {
-  const supabase = await createClient()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData?.user) return { supabase: null, adminId: null, error: 'No autenticado' } as const
-
-  const { data: userRecord } = await supabase
-    .from('profiles').select('role').eq('id', userData.user.id).single()
-
-  if (userRecord?.role !== 'admin') return { supabase: null, adminId: null, error: 'Acceso denegado' } as const
-  return { supabase, adminId: userData.user.id, error: null } as const
-}
-```
-
-**Uso típico:**
-```typescript
-export async function someAdminAction(): Promise<ActionResult<Data>> {
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
-  // ... lógica de negocio
-}
-```
-
-### Diferencia funcional
-
-| Aspecto | `ensureAdmin` | `verifyAdmin` |
+| Módulo | Funciones | Pruebas de referencia |
 |---|---|---|
-| Error al fallar | Lanza excepción (`throw`) | Retorna objeto `{ error: string }` |
-| Patrón de retorno | `adminId: string` | `{ supabase, adminId, error }` |
-| Típico en módulos | Dashboard, usuarios, mesas, wallet | Disputas, búsqueda |
-| Tipo de respuesta | No usa `ActionResult<T>` | Usa `ActionResult<T>` |
+| [admin-audit-export.ts](../../apps/web/src/app/actions/admin-audit-export.ts) | `exportAuditLog` | [admin-audit-export.test.ts](../../apps/web/src/app/actions/__tests__/admin-audit-export.test.ts) |
+| [admin-audit.ts](../../apps/web/src/app/actions/admin-audit.ts) | `logAdminAction`, `getAuditLog` | [admin-audit.test.ts](../../apps/web/src/app/actions/__tests__/admin-audit.test.ts) |
+| [admin-broadcast.ts](../../apps/web/src/app/actions/admin-broadcast.ts) | `sendPlayerNotice`, `sendBroadcast`, `getBroadcastHistory` | [admin-broadcast.test.ts](../../apps/web/src/app/actions/__tests__/admin-broadcast.test.ts), [admin-broadcast.test.ts](../../apps/web/src/__tests__/actions/admin-broadcast.test.ts) |
+| [admin-dashboard-metrics.ts](../../apps/web/src/app/actions/admin-dashboard-metrics.ts) | `getAdminDashboardMetrics` | [admin-dashboard-metrics.test.ts](../../apps/web/src/__tests__/actions/admin-dashboard-metrics.test.ts) |
+| [admin-dashboard.ts](../../apps/web/src/app/actions/admin-dashboard.ts) | `getAdminDashboardStats` | [admin-dashboard.test.ts](../../apps/web/src/__tests__/actions/admin-dashboard.test.ts) |
+| [admin-disputes.ts](../../apps/web/src/app/actions/admin-disputes.ts) | `createDispute`, `assignDispute`, `startDispute`, `resolveDispute`, `proposeDisputeCompensation`, `approveDisputeCompensation`, `cancelDisputeCompensation`, `dismissDispute`, `getDispute`, `listDisputes` | [admin-disputes.test.ts](../../apps/web/src/__tests__/actions/admin-disputes.test.ts) |
+| [admin-guard.ts](../../apps/web/src/app/actions/admin-guard.ts) | `hasAal2`, `ensureAdminWithAal2` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
+| [admin-issues.ts](../../apps/web/src/app/actions/admin-issues.ts) | `listAdminIssueTickets`, `listAdminArchivedIssueTickets`, `countAdminArchivedIssueTickets`, `getAdminIssueTicket`, `listPlayerIssueTickets`, `appendIssueTicketMessage`, `getPlayerIssueMessages`, `getAdminIssueMessages`, `closeIssueTicket`, `uploadIssueTicketImage`, `getIssueTicketAttachmentUrl`, `listIssueTicketAttachments` | [admin-issues.test.ts](../../apps/web/src/app/actions/__tests__/admin-issues.test.ts) |
+| [admin-ledger.ts](../../apps/web/src/app/actions/admin-ledger.ts) | `getLedgerEntries`, `getUsersWithBalances`, `getUserLedger`, `getUserProfile` | [admin-ledger.test.ts](../../apps/web/src/__tests__/actions/admin-ledger.test.ts) |
+| [admin-nav.ts](../../apps/web/src/app/actions/admin-nav.ts) | `getAdminNavCounts` | [admin-nav.test.ts](../../apps/web/src/__tests__/actions/admin-nav.test.ts) |
+| [admin-rake.ts](../../apps/web/src/app/actions/admin-rake.ts) | `getAdminRakeData` | [admin-rake.test.ts](../../apps/web/src/app/actions/__tests__/admin-rake.test.ts) |
+| [admin-recovery.ts](../../apps/web/src/app/actions/admin-recovery.ts) | `getAdminRecoveryIncidents`, `getAdminRecoveryIncidentPage`, `getAdminRecoveryIncidentExport`, `reconcileRecoveryRefund`, `getAdminRecoveryRefunds`, `acknowledgeRecoveryIncident`, `closeRecoveryIncident` | [admin-recovery.test.ts](../../apps/web/src/app/actions/__tests__/admin-recovery.test.ts) |
+| [admin-sanctions.ts](../../apps/web/src/app/actions/admin-sanctions.ts) | `createSanction`, `revokeSanction`, `getActiveSanctions`, `checkAccountEligibility`, `checkTableAccess` | [admin-sanctions.test.ts](../../apps/web/src/app/actions/__tests__/admin-sanctions.test.ts) |
+| [admin-search.ts](../../apps/web/src/app/actions/admin-search.ts) | `globalSearch` | [admin-search.test.ts](../../apps/web/src/app/actions/__tests__/admin-search.test.ts) |
+| [admin-security.ts](../../apps/web/src/app/actions/admin-security.ts) | `getAdminSecuritySnapshot`, `requestAdminPasswordReset`, `completeAdminPasswordReset`, `requestAdminEmailChange`, `resetAdminTotpFactor`, `rotateAdminRecoveryCodes`, `revokeOtherAdminSessions`, `signOutAllAdminSessions` | [admin-security.test.ts](../../apps/web/src/app/actions/__tests__/admin-security.test.ts) |
+| [admin-server-alerts.ts](../../apps/web/src/app/actions/admin-server-alerts.ts) | `getServerAlerts`, `resolveAlert`, `getUnresolvedAlertCount` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
+| [admin-settings.ts](../../apps/web/src/app/actions/admin-settings.ts) | `getRulebook`, `updateRulebook` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
+| [admin-supervision.ts](../../apps/web/src/app/actions/admin-supervision.ts) | `generateSupervisionToken` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
+| [admin-tables.ts](../../apps/web/src/app/actions/admin-tables.ts) | `getTablesList`, `getActiveGames`, `setGameStatus`, `kickPlayer`, `createTable`, `createCustomTable`, `updateTable`, `toggleTableActive`, `deleteTable`, `cleanupStaleGames`, `getTableFinancials`, `getLobbyTables` | [admin-ledger-and-tables.test.ts](../../apps/web/src/app/actions/__tests__/admin-ledger-and-tables.test.ts) |
+| [admin-users.ts](../../apps/web/src/app/actions/admin-users.ts) | `getUsersList`, `adjustUserBalance`, `toggleBanStatus` | [admin-users.test.ts](../../apps/web/src/__tests__/actions/admin-users.test.ts) |
+| [admin-wallet.ts](../../apps/web/src/app/actions/admin-wallet.ts) | `processTransaction`, `getPendingDeposits` | [admin-wallet.test.ts](../../apps/web/src/__tests__/actions/admin-wallet.test.ts) |
+
+También intervienen los siguientes puntos de entrada.
+
+- [Acceso](../../apps/web/src/app/%28auth%29/auth-actions.ts) gestiona alta, inicio de sesión, configuración y comprobación de TOTP y consumo de códigos de recuperación.
+- [Repeticiones](../../apps/web/src/app/actions/replays.ts) expone `getAllReplays`, `getAdminReplaysSummary` y `getAdminReplayDetail`.
+- [Soporte](../../apps/web/src/app/actions/support.ts) gestiona la bandeja, el historial, los mensajes, el cierre y los adjuntos de conversaciones.
+- [Exportación de recuperación](../../apps/web/src/app/api/admin/recovery/export/route.ts) produce el CSV de incidentes terminales.
+- [Control de salas](../../apps/game-server/src/services/admin-rooms.ts) tramita las órdenes internas. [MesaRoom](../../apps/game-server/src/rooms/MesaRoom.ts) y [AdminCommand](../../apps/game-server/src/rooms/commands/AdminCommand.ts) ejecutan la moderación.
 
 ---
 
@@ -208,37 +185,13 @@ La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el 
 
 ### `admin-users.ts`
 
-| Función exportada | Parámetros | Retorno | Descripción |
-|---|---|---|---|
-| `getUsersList()` | — | `Promise<AdminUserView[]>` | Lista todos los perfiles con su wallet, dispositivos y estadísticas de juego |
-| `adjustUserBalance(userId, deltaCents, reason)` | `string`, `number`, `string` | `Promise<void>` | Débita o acredita el saldo de un usuario vía `process_ledger_entry` con `type = 'adjustment'` |
-| `toggleBanStatus(userId, ban, reason)` | `string`, `boolean`, `string` | `Promise<void>` | Cambia `is_banned` en `profiles` y registra la acción en auditoría |
+`getUsersList` devuelve perfiles, saldo, dispositivos y estadísticas. `toggleBanStatus` llama a `set_player_ban`.
 
-**Notas de `adjustUserBalance`:**
-- `deltaCents > 0` → `direction = 'credit'`
-- `deltaCents < 0` → `direction = 'debit'` (con `Math.abs(deltaCents)`)
-- `deltaCents = 0` → lanza error `"El monto debe ser diferente de cero"`
-- Envía notificación a `notifications` del usuario afectado con el monto y motivo.
-
----
+`adjustUserBalance` rechaza los ajustes en B1.
 
 ### `admin-wallet.ts`
 
-| Función exportada | Parámetros | Retorno | Descripción |
-|---|---|---|---|
-| `processTransaction(requestId, status)` | `string`, `'completed' \| 'failed'` | `Promise<{ success?: true; error?: string }>` | Delega en RPC `process_admin_transaction`; registra en auditoría |
-| `getPendingDeposits()` | — | `Promise<{ deposits: DepositRow[]; error?: string }>` | Lista solicitudes con `status = 'pending'` + perfiles + wallets |
-
-**Flujo de `processTransaction`:**
-
-```
-processTransaction(requestId, 'completed')
-  → RPC process_admin_transaction(p_request_id, 'completed')
-    → Llama process_ledger_entry() (tipo 'deposit' o 'withdrawal')
-    → Actualiza deposit_requests o withdrawal_requests → 'completed'
-  → logAdminAction('transaction_approved', 'transaction_request', requestId)
-  → revalidatePath('/admin/deposits', '/admin/withdrawals', '/wallet')
-```
+`processTransaction` rechaza los pagos y `getPendingDeposits` devuelve una lista vacía. Las rutas de depósitos y retiros responden 404.
 
 ---
 
@@ -246,13 +199,13 @@ processTransaction(requestId, 'completed')
 
 | Función exportada | Parámetros | Retorno | Descripción |
 |---|---|---|---|
-| `getTablesList(category?)` | `TableCategory?` | `Promise<Table[]>` | Lista mesas con conteo de partidas activas |
-| `getActiveGames()` | — | `Promise<AdminGameView[]>` | Partidas en `waiting` o `in_progress` con jugadores visibles |
+| `getTablesList(category?)` | `TableCategory?` | `Promise<Table[]>` | Lista mesas y su conteo de partidas |
+| `getActiveGames()` | — | `Promise<AdminGameView[]>` | Salas del motor con datos operativos |
 | `createTable(input)` | `{ name, max_players?, game_type?, lobby_slot? }` | `Promise<{ success: true }>` | Crea una mesa común con configuración financiera fija |
 | `createCustomTable(input)` | `{ name, max_players, min_entry_cents, min_pique_cents, disabled_chips, game_type? }` | `Promise<{ success: true }>` | Crea una mesa personalizada y valida sus montos y fichas |
 | `updateTable(tableId, data)` | `string`, campos editables de `tables` | `Promise<{ success: true }>` | Actualiza una mesa; bloquea campos financieros en mesas comunes y valida los de mesas personalizadas |
-| `setGameStatus(gameId, status)` | `string`, `string` | `Promise<void>` | Pausa o reanuda una sala |
-| `kickPlayer(gameId, userId, reason)` | `string`, `string`, `string` | `Promise<void>` | Expulsa a un jugador de la sala activa |
+| `setGameStatus(target, status)` | sala y partida, estado | Confirmación | Pausa, reanuda o cierra la sala |
+| `kickPlayer(target, playerId)` | sala y partida, sesión | Confirmación | Retira a un jugador conforme a E-010 |
 | `getTableFinancials()` | — | `Promise<TableFinancials[]>` | Agregados financieros por mesa (rake, apuestas, créditos) |
 
 **Denominaciones de fichas válidas** (`VALID_CHIP_DENOMS`):
@@ -357,7 +310,7 @@ logAdminAction(
 | Función exportada | Parámetros | Retorno | Descripción |
 |---|---|---|---|
 | `getRulebook()` | — | `Promise<string>` | Lee `site_settings WHERE id = 'rulebook'`; retorna string Markdown |
-| `updateRulebook(newContent)` | `string` | `Promise<{ success: true }>` | Actualiza el reglamento con upsert; guarda snapshot en auditoría |
+| `updateRulebook(newContent)` | `string` | `Promise<{ success: true }>` | Publica el anexo y registra el cambio con `admin_publish_rulebook` |
 
 ---
 
@@ -382,7 +335,7 @@ logAdminAction(
 Admin accede a /admin/spectate/[roomId]
   → Server action generateSupervisionToken(roomId)
     → token = crypto.randomUUID()
-    → redis.setex(`supervision:${token}`, 60, JSON.stringify({ adminId, roomId }))
+    → redis.setex(`supervision:${roomId}:${token}`, 60, JSON.stringify({ adminId, roomId }))
     → logAdminAction('supervision_token_generated', ...)
   → Cliente usa token para conectarse a Colyseus con rol de espectador
   → Colyseus valida token en Redis antes de permitir unión
@@ -395,7 +348,7 @@ Admin accede a /admin/spectate/[roomId]
 | Función exportada | Parámetros | Retorno | Descripción |
 |---|---|---|---|
 | `createSanction(input)` | `SanctionInput` | `Promise<{ success: boolean; sanction?: SanctionRecord }>` | Inserta en `user_sanctions`; registra en auditoría con `source_room_id` |
-| `revokeSanction(sanctionId, reason)` | `string`, `string` | `Promise<{ success: boolean }>` | Actualiza `revoked_at` y `revoked_by`; registra revocación en auditoría |
+| `revokeSanction(sanctionId)` | `string` | `Promise<{ success: boolean }>` | Actualiza `revoked_at` y `revoked_by`; registra revocación en auditoría |
 | `getActiveSanctions(userId)` | `string` | `Promise<SanctionRecord[]>` | Lista sanciones activas (no revocadas o no expiradas) de un usuario |
 
 ---
@@ -579,35 +532,9 @@ type AdminUserView = {
 }
 ```
 
-### `AdminGameView` y `AdminPlayerView` (`admin-tables.ts`)
+### `AdminGameView` (`admin-tables.ts`)
 
-```typescript
-type AdminGameView = {
-  id: string
-  status: string
-  max_players: number
-  min_bet_cents: number
-  pique_pot_cents: number
-  main_pot_cents: number
-  started_at: string | null
-  created_by: string
-  name?: string
-  table_id?: string
-  players: AdminPlayerView[]
-}
-
-type AdminPlayerView = {
-  id: string
-  user_id: string
-  status: string
-  bet_current_cents: number
-  seat_number: number
-  display_name?: string
-}
-```
-
-> [!NOTE]
-> `AdminGameView` expone metadata del juego (estado, potes, asientos) pero nunca cartas ni acciones; la view es el reflejo exacto de lo que el RLS permite retornar.
+El esquema `roomOverview` valida sala, partida, nombre, estado, capacidad, entrada mínima, pozos y lista de asistentes. Cada asistente expone identificador de sesión, nombre visible, posición y estado de conexión. La aplicación descarta campos adicionales.
 
 ### `AdminDisputeCase` (`types/admin-search.ts`)
 
@@ -742,10 +669,10 @@ Para que el admin pueda observar una sala sin ser un participante oficial, el si
 1. Admin navega a /admin/spectate/[roomId]
 2. Next.js llama a generateSupervisionToken(roomId) en el servidor
 3. Se genera token = crypto.randomUUID()
-4. Redis almacena: supervision:{token} → { adminId, roomId }  con TTL 60s
+4. Redis almacena: supervision:{roomId}:{token} → { adminId, roomId }  con TTL 60s
 5. El token se pasa al componente cliente de Colyseus
 6. El cliente se une a la sala de Colyseus enviando el token
-7. Colyseus valida el token en Redis antes de permitir la conexión
+7. Colyseus consume el token para esa sala antes de autorizar al espectador
 8. Si el token expiró o no existe, Colyseus rechaza la conexión
 ```
 
@@ -771,28 +698,30 @@ activeGamesCount = rooms.filter(r => r.clients > 0).length
 
 Esta consulta usa el endpoint `/matchmake/` de Colyseus (sin autenticación especial) que devuelve metadata pública de las salas activas (no estado interno de partidas).
 
-### 8.2 Supervisión en vivo (WebSocket de Colyseus)
+### 8.2 Mesas y supervisión en vivo
 
-El admin se conecta a la sala como espectador usando el token de Redis generado por `generateSupervisionToken`. La sala de Colyseus filtra el estado enviado al espectador admin, omitiendo cartas y acciones privadas.
+La web consulta la lista y envía órdenes por `POST /api/internal/admin/rooms`. El destino combina `roomId:gameId` para que una orden antigua no afecte a la partida siguiente. Antes de cerrar una mano activa se confirma su cancelación según [E-010](../game/GAME_SCENARIOS.md). Si falta la confirmación, la sala permanece bloqueada para revisión.
+
+El acceso por WebSocket exige una reserva confirmada en Redis. La supervisión recibe un esquema vacío, sin actualizaciones de juego ni retransmisiones de jugadas. El mensaje `admin:overview` contiene únicamente presencia, estado general y pozos. Las órdenes de moderación de voz tienen confirmación independiente.
 
 ## 9. Tabla de Trazabilidad Funcional
 
-Mapa completo de facultades administrativas a sus fuentes técnicas:
+Relación de operaciones con las tablas y registros que utilizan. B1 utiliza fichas de demostración. Los módulos incluyen las respuestas de bloqueo para ajustes, compensaciones y pagos. Las operaciones financieras descritas para estable quedan fuera de esta edición.
 
 | Facultad | Server Action | RPC Supabase | Tablas involucradas | Audit action |
 |---|---|---|---|---|
 | Ver KPIs del dashboard | `getAdminDashboardStats` | `get_total_users_balance`, `get_ledger_net_balance`, `get_vault_status` | `deposit_requests`, `withdrawal_requests`, `wallets`, `ledger` | — |
 | Listar usuarios | `getUsersList` | — | `profiles`, `wallets`, `user_devices`, `player_stats` | — |
-| Ajustar saldo | `adjustUserBalance` | `process_ledger_entry` | `ledger`, `wallets`, `notifications` | `balance_adjusted` |
-| Banear usuario | `toggleBanStatus` | — | `profiles` | `user_banned` / `user_unbanned` |
+| Ajustar saldo | `adjustUserBalance` | `admin_adjust_user_balance` | `ledger`, `wallets`, `notifications` | `balance_adjusted` |
+| Banear usuario | `toggleBanStatus` | `set_player_ban` | `profiles` | `user_banned` / `user_unbanned` |
 | Ver ledger global | `getLedgerEntries` | — | `ledger` | — |
-| Ver ledger por usuario | `getUserLedgerEntries` | — | `ledger` | — |
-| Ver mesas activas | `getActiveGames` | — | `games`, `game_participants`, `tables` | — |
+| Ver ledger por usuario | `getUserLedger` | — | `ledger` | — |
+| Ver mesas activas | `getActiveGames` | — | Motor de salas | — |
 | Consultar recovery terminal | `getAdminRecoveryIncidentPage` | `list_admin_recovery_incidents_v2` | `game_recovery_incidents`, `game_recovery_refunds`, `games`, `game_replays` | — |
-| Crear mesa común | `createTable` | — | `tables` | `table_created` |
-| Crear mesa personalizada | `createCustomTable` | — | `tables` | `table_created` |
-| Pausar/reanudar sala | `setGameStatus` | — | `games` | — |
-| Expulsar jugador | `kickPlayer` | — | `game_participants` | — |
+| Crear mesa común | `createTable` | `admin_create_table` | `tables` | `table_created` |
+| Crear mesa personalizada | `createCustomTable` | `admin_create_table` | `tables` | `table_created` |
+| Pausar, reanudar o cerrar | `setGameStatus` | — | Motor de salas | `game_status_changed` |
+| Expulsar jugador | `kickPlayer` | — | Motor de salas | `player_kicked` |
 | Aprobar depósito | `processTransaction('completed')` | `process_admin_transaction` | `deposit_requests`, `ledger`, `wallets` | `transaction_approved` |
 | Rechazar depósito | `processTransaction('failed')` | `process_admin_transaction` | `deposit_requests` | `transaction_rejected` |
 | Aprobar retiro | `processTransaction('completed')` | `process_admin_transaction` | `withdrawal_requests`, `ledger`, `wallets` | `transaction_approved` |
@@ -806,8 +735,8 @@ Mapa completo de facultades administrativas a sus fuentes técnicas:
 | Cancelar propuesta | `cancelDisputeCompensation` | `cancel_admin_investigation_compensation` | `admin_dispute_cases`, `admin_dispute_case_events` | `dispute_compensation_cancelled` |
 | Confirmar compensación | `approveDisputeCompensation` | `approve_admin_investigation_compensation` | `admin_dispute_cases`, `admin_dispute_case_events`, `ledger`, `wallets` | `dispute_compensation_approved` |
 | Leer auditoría | `getAuditLog` | — | `admin_audit_log` | — |
-| Enviar broadcast | `sendBroadcast` | — | `profiles`, `notifications` | `broadcast_sent` |
-| Editar reglamento | `updateRulebook` | — | `site_settings` | `rulebook_updated` |
+| Enviar broadcast | `sendBroadcast` | `admin_send_broadcast` | `profiles`, `notifications` | `broadcast_sent` |
+| Editar reglamento | `updateRulebook` | `admin_publish_rulebook` | `site_settings` | `rulebook_updated` |
 | Ver alertas del sistema | `getServerAlerts` | — | `server_alerts` | — |
 | Resolver alerta | `resolveAlert` | — | `server_alerts` | `alert_resolved` |
 | Supervisar sala en vivo | `generateSupervisionToken` | — | Redis | `supervision_token_generated` |
@@ -819,4 +748,4 @@ Mapa completo de facultades administrativas a sus fuentes técnicas:
 *Ver también:*
 - [ADMIN.md](ADMIN.md) — Guía funcional completa del administrador.
 - [ADMIN_SECURITY.md](ADMIN_SECURITY.md) — Autenticación, RLS y restricciones de seguridad.
-- [plan_primera.md](../../plan_primera.md) — Contexto arquitectónico y decisiones de diseño originales.
+- [plan_primera.md](../game/plan_primera.md) — Contexto arquitectónico y decisiones de diseño originales.

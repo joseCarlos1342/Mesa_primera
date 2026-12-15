@@ -109,6 +109,12 @@ Para OPS-01 sigue pendiente comprobar la vía privada y TLS entre las dos instal
 
 ## E2E de Playwright en CI
 
+Para el panel, usar una cuenta sintética con rol asignado y TOTP verificado. Inyectar `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` y `E2E_ADMIN_TOTP_SECRET` únicamente en el proceso de prueba. No publicar el estado de sesión ni capturas del alta o de los códigos.
+
+- `pnpm run test:e2e e2e/admin-visual.spec.ts` recorre los temas claro y oscuro en 390, 768 y 1440 píxeles. El recorrido completo exige un caso para cada detalle dinámico.
+- `pnpm run test:e2e e2e/admin-blindness.spec.ts` requiere una sala sintética visible en Mesas. La prueba de `MesaRoom` comprueba también el contenido recibido por el cliente y la separación de los eventos de revelación.
+- El ensayo SQL incluye `20261215124930_admin_operaciones_b1.test.sql`. La migración de B1 usa la versión `20261215124930` y la de estable usa `20261215135700`. Cada una valida la presencia o ausencia de `public.beta_campaign` antes de cambiar el esquema. Se ensayan por separado con el motor y el panel de su edición. Usar el esquema local ya disponible, la versión correspondiente a ese esquema y `--restore-drill`. El ensayo de recuperación ejecuta por separado la matriz de PostgreSQL y Colyseus.
+
 CI ejecuta solo los specs que funcionan sin backend (`e2e/landing.spec.ts` y
 `e2e/admin-auth-theme.spec.ts`) contra un servidor web con variables placeholder.
 El resto se ejecuta en la QA con sus servicios y sesiones de prueba. Consultar los casos actuales con `pnpm test:e2e --list`.

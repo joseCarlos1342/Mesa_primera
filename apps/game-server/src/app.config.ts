@@ -8,6 +8,7 @@ import { emitBroadcastToClients } from "./services/socket";
 import { allowedOrigin, requestBudget } from "./services/engine-access";
 import { isInternalRequest } from "./services/internal-api";
 import { liveness, readiness } from "./services/engine-health";
+import { adminRooms } from "./services/admin-rooms";
 import { createLiveKitAuthorizationHandler } from "./services/LiveKitAuthorizationService";
 
 // Colyseus instala su propio prependListener('request') antes de Express y
@@ -118,6 +119,7 @@ export default defineServer({
             res.json({ ok: true });
         });
 
+        app.post("/api/internal/admin/rooms", adminRooms);
         app.post("/api/internal/livekit/authorize", createLiveKitAuthorizationHandler());
 
         app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {

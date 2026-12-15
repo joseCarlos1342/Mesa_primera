@@ -68,3 +68,8 @@ describe('exportAuditLog', () => {
     expect(lines[2]).toBe('"audit-2","2026-01-02T12:00:00.000Z","admin_login","","system","","","","","","{}","{}","{}",""')
   })
 })
+
+it('protege la celda de nombre ante una fórmula de hoja de cálculo', async () => {
+  ;(getAuditLog as jest.Mock).mockResolvedValueOnce([{ ...auditEntries[0], admin: { display_name: '  =1+1' } }])
+  expect(await exportAuditLog({})).toContain(`"'  =1+1"`)
+})

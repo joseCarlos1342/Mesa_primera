@@ -36,7 +36,7 @@ function buildSupabase({ user = adminUser, role = 'admin', rpcResult = { data: [
     select: jest.fn().mockReturnValue({ in: jest.fn().mockResolvedValue({ data: recoveryRows, error: recoveryError }) }),
   }
   return {
-    auth: { getUser: jest.fn().mockResolvedValue({ data: { user } }) },
+    auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user } }) },
     from: jest.fn((table: string) => {
       if (table === 'profiles') return profileQuery
       if (table === 'game_recovery_incidents') return recoveryQuery

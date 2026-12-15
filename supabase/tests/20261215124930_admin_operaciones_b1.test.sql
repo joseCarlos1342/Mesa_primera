@@ -1,0 +1,120 @@
+\set ON_ERROR_STOP on
+BEGIN;
+DO $$ BEGIN
+  IF to_regclass('public.beta_campaign') IS NULL THEN
+    RAISE EXCEPTION 'El esquema no corresponde a la edición B1 del administrador';
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA auth TO authenticated;
+INSERT INTO auth.users(id) VALUES ('70000000-0000-4000-8100-000000000001'),('70000000-0000-4000-8100-000000000002');
+INSERT INTO public.profiles(id,username,role) VALUES
+ ('70000000-0000-4000-8100-000000000001','adminqa','admin'),
+ ('70000000-0000-4000-8100-000000000002','playerqa','player')
+ ON CONFLICT (id) DO UPDATE SET role=excluded.role;
+DO $$ BEGIN
+ IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.site_settings'::regclass)
+ OR has_function_privilege('anon','public.admin_cleanup_waiting_games()','EXECUTE')
+ OR has_table_privilege('authenticated','public.admin_audit_log','TRUNCATE')
+ THEN RAISE EXCEPTION 'Permisos de administración incorrectos'; END IF;
+END $$;
+INSERT INTO public.beta_campaign(target,enabled,starts_at,ends_at) VALUES ('local',true,now()-interval '1 hour',now()+interval '30 days');
+INSERT INTO public.tables(id,name,game_type)
+ VALUES ('70000000-0000-4000-8100-000000000010','Mesa QA limpieza','primera');
+INSERT INTO public.games(table_id, status, created_at, started_at)
+ VALUES ('70000000-0000-4000-8100-000000000010','waiting',now()-interval '3 hours',null),
+        ('70000000-0000-4000-8100-000000000010','waiting',now(),null),
+        ('70000000-0000-4000-8100-000000000010','in_progress',now()-interval '3 hours',now()-interval '3 hours');
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE a uuid:='70000000-0000-4000-8100-000000000001'; p uuid:='70000000-0000-4000-8100-000000000002';
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',a::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal1')::text,true);
+ BEGIN
+   PERFORM public.admin_cleanup_waiting_games();
+   RAISE EXCEPTION 'Admin sin MFA limpió partidas';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+   INSERT INTO public.admin_audit_log(admin_id,action,actor_kind) VALUES(a,'prueba','admin');
+   RAISE EXCEPTION 'Admin sin MFA registró una operación';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+   PERFORM public.get_admin_dashboard_metrics(7);
+   RAISE EXCEPTION 'Admin sin MFA accedió a las métricas';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+   PERFORM public.admin_send_broadcast('promo','Título','Mensaje');
+   RAISE EXCEPTION 'Admin sin MFA envió una difusión';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+ PERFORM public.get_admin_dashboard_metrics(7);
+ IF has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+    OR has_function_privilege('authenticated','public.admin_consume_recovery_code(uuid,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'Operaciones reservadas de recuperación expuestas'; END IF;
+ PERFORM public.admin_rotate_recovery_codes(gen_random_uuid(),
+    ARRAY(SELECT repeat(n::text,64) FROM generate_series(1,8) n));
+ BEGIN
+   PERFORM public.admin_rotate_recovery_codes(gen_random_uuid(),ARRAY['inválido']);
+   RAISE EXCEPTION 'Lote incompleto aceptado';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ IF (SELECT count(id) FROM public.admin_mfa_recovery_codes WHERE admin_id=a)<>8
+ THEN RAISE EXCEPTION 'Se perdió el lote anterior'; END IF;
+ BEGIN
+   PERFORM public.set_player_ban(a,true,'Prueba de rol');
+   RAISE EXCEPTION 'Se bloqueó al administrador' USING ERRCODE='22023';
+ EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL; END;
+ PERFORM public.set_player_ban(p,true,'Prueba de bloqueo');
+ IF NOT (SELECT is_banned FROM public.profiles WHERE id=p) THEN RAISE EXCEPTION 'Sin bloqueo'; END IF;
+ PERFORM public.set_player_ban(p,false,NULL);
+ IF (SELECT is_banned FROM public.profiles WHERE id=p) THEN RAISE EXCEPTION 'Sin desbloqueo'; END IF;
+ IF has_table_privilege('authenticated','public.game_replays','SELECT') THEN RAISE EXCEPTION 'Lectura directa de repeticiones'; END IF;
+ PERFORM public.get_admin_replays_summary();
+ PERFORM public.get_admin_ledger_summary();
+ PERFORM public.list_admin_recovery_incidents_v2();
+ IF has_function_privilege('authenticated','public.internal_get_admin_ledger_summary()','EXECUTE')
+ THEN RAISE EXCEPTION 'Control MFA evitable'; END IF;
+ IF (public.admin_send_broadcast('promo','Título','Mensaje')->>'audienceCount')::int<>1
+ THEN RAISE EXCEPTION 'Audiencia incorrecta'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.admin_broadcast_history(50) WHERE audience_count=1 AND read_count=0)
+ THEN RAISE EXCEPTION 'Historial incorrecto'; END IF;
+ BEGIN
+   PERFORM public.admin_send_broadcast('promo','Segundo','Mensaje repetido');
+   RAISE EXCEPTION 'No se limitó la frecuencia' USING ERRCODE='22023';
+ EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL; END;
+ PERFORM public.admin_publish_rulebook('Primera publicación');
+ PERFORM public.admin_publish_rulebook('Anexo de prueba');
+ IF NOT EXISTS(SELECT 1 FROM public.admin_audit_log WHERE admin_id=a AND action='rulebook_updated'
+   AND before_state->>'content'='Primera publicación' AND after_state->>'content'='Anexo de prueba')
+ THEN RAISE EXCEPTION 'Falta auditoría del anexo'; END IF;
+ IF public.admin_cleanup_waiting_games()<>1 THEN RAISE EXCEPTION 'No se cerró solo la espera vacía'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.admin_audit_log WHERE admin_id=a AND action='stale_games_cleanup')
+ THEN RAISE EXCEPTION 'Falta auditoría de la limpieza'; END IF;
+ IF public.admin_cleanup_waiting_games()<>0 THEN RAISE EXCEPTION 'Limpieza inesperada'; END IF;
+ BEGIN
+   INSERT INTO public.admin_audit_log(admin_id,action,actor_kind) VALUES(p,'prueba','admin');
+   RAISE EXCEPTION 'Identidad administrativa ajena aceptada';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('request.jwt.claim.sub',p::text,true);
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',p,'aal','aal2')::text,true);
+ IF (SELECT count(*) FROM public.notifications WHERE user_id=p AND broadcast_id IS NOT NULL)<>1
+ THEN RAISE EXCEPTION 'Entrega ausente o duplicada'; END IF;
+ IF (SELECT value->>'content' FROM public.site_settings WHERE id='rulebook') IS DISTINCT FROM 'Anexo de prueba'
+ THEN RAISE EXCEPTION 'El jugador no ve el anexo publicado'; END IF;
+ BEGIN
+   PERFORM public.admin_publish_rulebook('Nuevo anexo');
+   RAISE EXCEPTION 'El jugador modificó el anexo';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+   PERFORM public.admin_cleanup_waiting_games();
+   RAISE EXCEPTION 'Jugador con MFA limpió partidas';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SET LOCAL ROLE service_role;
+DO $$
+DECLARE a uuid:='70000000-0000-4000-8100-000000000001';
+BEGIN
+ IF NOT public.admin_consume_recovery_code(a,repeat('1',64)) THEN RAISE EXCEPTION 'No se consumió el código'; END IF;
+ IF public.admin_consume_recovery_code(a,repeat('1',64)) THEN RAISE EXCEPTION 'Código reutilizado'; END IF;
+END $$;
+ROLLBACK;

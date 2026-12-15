@@ -7331,10 +7331,25 @@ describe('MesaRoom via Colyseus Testing', () => {
       const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-sup-ok' });
       const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-sup1', userId: 'supa-sup1', chips: 10_000_000 });
 
-      // Default mock returns { valid: true }
+      room.state.bottomCard = 'privada-inicial';
       const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
-      await new Promise(r => setTimeout(r, 100));
-
+      const overview = vi.fn();
+      const reveal = vi.fn();
+      admin.onMessage('admin:overview', overview);
+      admin.onMessage('pique-fold-reveal', reveal);
+      await vi.waitFor(() => expect(overview).toHaveBeenCalled());
+      expect(admin.state.bottomCard).toBeFalsy();
+      expect(admin.state.players.size).toBe(0);
+      room.state.bottomCard = 'privada-posterior';
+      room.state.lastAction = 'datos de la mano';
+      room.broadcast('pique-fold-reveal', { cards: ['privada-posterior'] });
+      room.state.pot = 123;
+      await vi.waitFor(() => expect(p1.state.bottomCard).toBe('privada-posterior'));
+      await vi.waitFor(() => expect(overview).toHaveBeenCalledWith(expect.objectContaining({ pot: 123 })));
+      expect(admin.state.bottomCard).toBeFalsy();
+      expect(admin.state.lastAction).toBeFalsy();
+      expect(JSON.stringify(overview.mock.calls)).not.toMatch(/privada|lastAction|bottomCard|supabaseUserId|cards|datos de la mano/);
+      expect(reveal).not.toHaveBeenCalled();
       expect(room.state.players.size).toBe(1); // spectator not counted as player
     });
 
@@ -19722,6 +19737,42 @@ describe('MesaRoom via Colyseus Testing', () => {
       vi.mocked(SupabaseService.cancelActiveHand).mockReset();
       return ctx;
     }
+
+    it('control administrativo pausa y reanuda los temporizadores sin publicar manos', async () => {
+      const { internalRoom, players } = await activeHand('admin-pausa');
+      players[0].cards = 'privado';
+      const timer = internalRoom.clock.setTimeout(() => {}, 5000);
+      const snapshot = internalRoom.adminOverview();
+      expect(snapshot).toMatchObject({ main_pot_cents: 300_000, status: 'playing' });
+      expect(JSON.stringify(snapshot)).not.toContain('privado');
+      expect(snapshot.players[0]).not.toHaveProperty('roundBet');
+      await expect(internalRoom.adminControl('obsoleta', 'pause')).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      expect(timer.paused).toBe(true);
+      expect(internalRoom.adminOverview().status).toBe('paused');
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(timer.paused).toBe(false);
+      timer.clear();
+    });
+
+    it('control administrativo cancela antes de cerrar sin imputar una infracción', async () => {
+      const { internalRoom } = await activeHand('admin-cierre');
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
+      expect(SupabaseService.cancelActiveHand).toHaveBeenCalledWith(expect.objectContaining({ gameId, offenderUserId: null }));
+      expect(stop).toHaveBeenCalledTimes(1);
+      stop.mockRestore();
+    });
+
+    it('control administrativo no desconecta sin confirmación contable', async () => {
+      const { internalRoom } = await activeHand('admin-cierre-bloqueado');
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'manual_review', reason: 'pot_already_paid' });
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      stop.mockRestore();
+    });
 
     it('devuelve los aportes confirmados, vuelve al lobby y desbloquea la mesa', async () => {
       const { room, internalRoom, ids, players } = await activeHand('cancel-ok');

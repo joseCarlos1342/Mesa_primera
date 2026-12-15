@@ -1,5 +1,7 @@
 'use server'
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from '@/utils/supabase/server'
 
 export type IssueTicketStatus = 'open' | 'investigating' | 'resolved' | 'closed'
@@ -29,6 +31,7 @@ async function getAdminClient() {
   if (!user) return { supabase: null, error: 'No autenticado' } as const
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
   if (profile?.role !== 'admin') return { supabase: null, error: 'Acceso denegado' } as const
+  if (!await hasAal2(supabase)) return { supabase: null, error: 'Se requiere autenticación multifactor' } as const
   return { supabase, error: null } as const
 }
 
@@ -148,6 +151,7 @@ export async function uploadIssueTicketImage(ticketId: string, formData: FormDat
   if (!user) return { error: 'No autenticado' }
   const { data: ticket } = await supabase.from('issue_tickets').select('user_id, status').eq('id', ticketId).single()
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+  if (profile?.role === 'admin' && !await hasAal2(supabase)) return { error: 'Se requiere autenticación multifactor' }
   if (!ticket || (ticket.user_id !== user.id && profile?.role !== 'admin')) return { error: 'Acceso denegado' }
   if (ticket.status === 'closed' || ticket.status === 'resolved') return { error: 'La consulta está cerrada' }
   const extension = file.type.split('/')[1]
@@ -171,6 +175,7 @@ export async function getIssueTicketAttachmentUrl(attachmentId: string): Promise
   if (error || !attachment) return { error: 'Adjunto no encontrado' }
   const { data: ticket } = await supabase.from('issue_tickets').select('user_id').eq('id', attachment.ticket_id).single()
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+  if (profile?.role === 'admin' && !await hasAal2(supabase)) return { error: 'Se requiere autenticación multifactor' }
   if (!ticket || (ticket.user_id !== user.id && profile?.role !== 'admin')) return { error: 'Acceso denegado' }
   const { data, error: signedError } = await supabase.storage.from('issue-attachments').createSignedUrl(attachment.storage_path, 3600)
   if (signedError || !data?.signedUrl) return { error: 'No fue posible abrir la imagen' }

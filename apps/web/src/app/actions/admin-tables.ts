@@ -1,6 +1,9 @@
 "use server";
 
+import { ensureAdminWithAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
 import { BETA_HAND_LIMIT_CENTS, BETA_PIQUE_LIMIT_ERROR, TABLE_AMOUNT_STEP_CENTS } from "@/config/table-presets";
@@ -27,29 +30,6 @@ export type TableFinancials = {
   last_activity: string | null;
 };
 
-export type AdminGameView = {
-  id: string;
-  status: string;
-  max_players: number;
-  min_bet_cents: number;
-  pique_pot_cents: number;
-  main_pot_cents: number;
-  started_at: string | null;
-  created_by: string;
-  name?: string;
-  table_id?: string;
-  players: AdminPlayerView[];
-};
-
-export type AdminPlayerView = {
-  id: string;
-  user_id: string;
-  status: string;
-  bet_current_cents: number;
-  seat_number: number;
-  display_name?: string;
-};
-
 export type LobbyTable = {
   id: string;
   name: string;
@@ -64,19 +44,6 @@ export type LobbyTable = {
 };
 
 // Ensure admin
-async function ensureAdmin(supabase: any) {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) throw new Error("No autenticado");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  return userData.user.id;
-}
 
 function normalizeTableName(name: string) {
   const normalizedName = name.trim();
@@ -87,7 +54,7 @@ function normalizeTableName(name: string) {
 
 function normalizeMaxPlayers(maxPlayers: number | undefined, defaultValue = 7) {
   const normalizedMaxPlayers = maxPlayers ?? defaultValue;
-  if (normalizedMaxPlayers < 3 || normalizedMaxPlayers > 7) {
+  if (!Number.isInteger(normalizedMaxPlayers) || normalizedMaxPlayers < 3 || normalizedMaxPlayers > 7) {
     throw new Error("La capacidad debe estar entre 3 y 7 jugadores.");
   }
   return normalizedMaxPlayers;
@@ -135,7 +102,7 @@ function validateCustomTableFinancials(minEntryCents: number, minPiqueCents: num
 
 export async function getTablesList(category?: TableCategory) {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   let query = supabase
     .from("tables")
@@ -160,113 +127,63 @@ export async function getTablesList(category?: TableCategory) {
   }));
 }
 
+const roomKey = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
+const roomOverview = z.object({
+  id: roomKey, gameId: roomKey, name: z.string(),
+  status: z.enum(["waiting", "playing", "paused", "review"]),
+  max_players: z.number().int().positive(),
+  min_bet_cents: z.number().int().nonnegative(),
+  main_pot_cents: z.number().int().nonnegative(),
+  pique_pot_cents: z.number().int().nonnegative(),
+  players: z.array(z.object({
+    id: roomKey, display_name: z.string(), seat_number: z.number().int().positive(), status: z.string(),
+  })),
+});
+
+export type AdminGameView = z.infer<typeof roomOverview>;
+
+async function engineRequest(adminId: string, command: Record<string, string>) {
+  const origin = process.env.GAME_SERVER_URL;
+  const secret = process.env.INTERNAL_API_SECRET;
+  if (!origin || !secret) throw new Error("Motor de mesas no configurado.");
+  const { checkDistributedRateLimit } = await import("@/utils/redis");
+  const budget = await checkDistributedRateLimit(`admin-rooms:${adminId}`, 60, 60);
+  if (!budget.success) throw new Error("No se puede procesar la solicitud en este momento.");
+  const response = await fetch(new URL("/api/internal/admin/rooms", origin), {
+    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(35_000),
+    headers: { "Content-Type": "application/json", "x-internal-secret": secret },
+    body: JSON.stringify(command),
+  });
+  if (!response.ok) throw new Error("Operación no confirmada. Actualiza la sala y revisa las alertas.");
+  return z.object({ ok: z.literal(true), rooms: z.array(roomOverview).optional() }).parse(await response.json());
+}
+
 export async function getActiveGames(): Promise<AdminGameView[]> {
-  const supabase = await createClient();
-  await ensureAdmin(supabase);
-
-  // Bring games that are not finished or closed
-  // Filter out stale games older than 2 hours (orphaned from server restarts)
-  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-  const { data: games, error } = await supabase
-    .from("games")
-    .select(`
-      id, status, started_at,
-      tables(id, name, game_type, min_bet, max_players, created_by),
-      players:game_participants(id, user_id, seat_number, joined_at, left_at)
-    `)
-    .in("status", ["waiting", "in_progress"])
-    .gte("started_at", twoHoursAgo)
-    .order("started_at", { ascending: false });
-
-  if (error) throw error;
-
-  // Manually enrich player names if needed, or we can just fetch it joining users view
-  // Let's do a fast map since it's an admin view
-  
-  if (!games || games.length === 0) return [];
-  
-  const userIds = games.flatMap((g) => g.players.map((p: any) => p.user_id));
-  const uniqueUserIds = Array.from(new Set(userIds));
-  
-  const { data: usersInfo } = await supabase
-    .from("profiles")
-    .select("id, full_name, username")
-    .in("id", uniqueUserIds);
-
-  const userMap = new Map(usersInfo?.map(u => [u.id, u.full_name || u.username]));
-
-  const enrichedGames = games.map((g: any) => ({
-    id: g.id,
-    table_id: g.tables?.id,
-    name: g.tables?.name || 'Mesa Desconocida',
-    status: g.status,
-    max_players: g.tables?.max_players || 4,
-    min_bet_cents: Number(g.tables?.min_bet || 0),
-    pique_pot_cents: 0, // Not tracked on this level yet
-    main_pot_cents: 0, // Not tracked on this level yet
-    started_at: g.started_at,
-    created_by: g.tables?.created_by || '',
-    players: (g.players || []).map((p: any) => ({
-      ...p,
-      display_name: userMap.get(p.user_id) || "Desconocido",
-      status: p.left_at ? 'left' : 'playing',
-      bet_current_cents: 0 // Mock actual bet cents since memory state isn't in DB yet
-    }))
-  }));
-
-  return enrichedGames as AdminGameView[];
+  const adminId = await ensureAdminWithAal2(await createClient());
+  const { rooms } = await engineRequest(adminId, { action: "list" });
+  if (!rooms) throw new Error("No se recibió la lista de salas.");
+  return rooms;
 }
 
-export async function setGameStatus(gameId: string, status: "playing" | "paused" | "closed_by_admin", reason?: string) {
-  const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
-
-  const updateData: any = { status };
-  if (status === "paused") {
-    updateData.paused_by = adminId;
-    updateData.pause_reason = reason;
-  } else if (status === "playing") {
-    updateData.paused_by = null;
-    updateData.pause_reason = null;
-  }
-
-  const { error } = await supabase
-    .from("games")
-    .update(updateData)
-    .eq("id", gameId);
-
-  if (error) throw error;
-  
-  await logAdminAction(adminId, 'game_status_changed', 'game', gameId, {
-    new_status: status,
-    reason: reason || null,
-  }, { context: 'tables' });
-
-  // NOTE: In a full architecture, we must notify the Colyseus game server to actually implement the pause/close.
-  // For now, updating the DB is the first step.
-  
+async function controlRoom(target: string, action: "pause" | "resume" | "close" | "kick", playerId?: string) {
+  const adminId = await ensureAdminWithAal2(await createClient());
+  const [roomId, gameId] = z.tuple([roomKey, roomKey]).parse(target.split(":"));
+  const command: Record<string, string> = { action, roomId, gameId };
+  if (action === "kick") command.playerId = roomKey.parse(playerId);
+  await engineRequest(adminId, command);
+  await logAdminAction(adminId, action === "kick" ? "player_kicked" : "game_status_changed",
+    "room", roomId, command, { context: "tables" });
+  revalidatePath("/admin/tables");
   return { success: true };
 }
 
-export async function kickPlayer(gameId: string, playerId: string) {
-  const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+export async function setGameStatus(target: string, status: "playing" | "paused" | "closed_by_admin") {
+  const action = z.enum(["playing", "paused", "closed_by_admin"]).parse(status);
+  return controlRoom(target, action === "playing" ? "resume" : action === "paused" ? "pause" : "close");
+}
 
-  const { error } = await supabase
-    .from("players")
-    .update({ status: "expelled" })
-    .eq("id", playerId)
-    .eq("game_id", gameId);
-
-  if (error) throw error;
-
-  await logAdminAction(adminId, 'player_kicked', 'player', playerId, {
-    game_id: gameId,
-  }, { context: 'tables' });
-
-  // NOTE: We should also call Colyseus backend to forcefully close the player's socket connection and refund if necessary.
-  
-  return { success: true };
+export async function kickPlayer(target: string, playerId: string) {
+  return controlRoom(target, "kick", playerId);
 }
 
 export async function createTable(data: { name: string, max_players?: number, game_type?: string, lobby_slot?: number }) {
@@ -274,7 +191,7 @@ export async function createTable(data: { name: string, max_players?: number, ga
   const maxPlayers = normalizeMaxPlayers(data.max_players);
 
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   let result;
   try {
@@ -308,7 +225,7 @@ export async function createCustomTable(data: {
   game_type?: string;
 }) {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   // Validation
   if (!data.name || !data.name.trim()) {
@@ -318,12 +235,15 @@ export async function createCustomTable(data: {
     throw new Error("La capacidad debe estar entre 3 y 7 jugadores.");
   }
   validateCustomTableFinancials(data.min_entry_cents, data.min_pique_cents);
+  normalizeTableName(data.name);
+  normalizeMaxPlayers(data.max_players);
   // At least one chip denomination must remain enabled
   const enabledCount = VALID_CHIP_DENOMS.length - data.disabled_chips.filter(d => (VALID_CHIP_DENOMS as readonly number[]).includes(d)).length;
   if (enabledCount < 1) {
     throw new Error("Debe haber al menos 1 ficha habilitada.");
   }
 
+  tablePatch.parse({ disabled_chips: data.disabled_chips });
   let result;
   try {
     result = await supabase.rpc('admin_create_table', {
@@ -346,17 +266,23 @@ export async function createCustomTable(data: {
   return { success: true };
 }
 
-export async function updateTable(tableId: string, data: Partial<{
-  name: string;
-  max_players: number;
-  min_entry_cents: number;
-  min_pique_cents: number;
-  disabled_chips: number[];
-  sort_order: number;
-  is_active: boolean;
-}>) {
+const tablePatch = z.object({
+  name: z.string().trim().min(1).max(TABLE_NAME_MAX_LENGTH),
+  max_players: z.number().int().min(3).max(7),
+  min_entry_cents: z.number().int().positive(),
+  min_pique_cents: z.number().int().positive(),
+  disabled_chips: z.array(z.number().int()).refine(chips =>
+    new Set(chips).size === chips.length && chips.length < VALID_CHIP_DENOMS.length &&
+    chips.every(value => VALID_CHIP_DENOMS.some(denom => denom === value))),
+  sort_order: z.number().int(),
+  is_active: z.boolean(),
+}).partial().strict();
+
+export async function updateTable(tableId: string, input: z.input<typeof tablePatch>) {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
+  const data = tablePatch.parse(input);
+  if (!Object.keys(data).length) throw new Error("No hay cambios.");
 
   // Fetch the table to check category
   const { data: table, error: fetchError } = await supabase
@@ -390,50 +316,57 @@ export async function updateTable(tableId: string, data: Partial<{
   const { error } = await supabase
     .from("tables")
     .update(data)
-    .eq("id", tableId);
+    .eq("id", tableId).select("id").single();
 
   if (error) throw error;
 
+  await logAdminAction(adminId, 'table_updated', 'table', tableId, { fields: Object.keys(data) }, { context: 'tables' });
   revalidatePath('/admin/tables');
+  revalidatePath('/lobby');
   return { success: true };
 }
 
 export async function toggleTableActive(tableId: string, isActive: boolean) {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from("tables")
-    .update({ is_active: isActive })
+    .update({ is_active: isActive }, { count: 'exact' })
     .eq("id", tableId);
 
   if (error) throw error;
+  if (count !== 1) throw new Error('Mesa no encontrada.');
 
+  await logAdminAction(adminId, 'table_updated', 'table', tableId, { is_active: isActive }, { context: 'tables' });
+  revalidatePath('/lobby');
   revalidatePath('/admin/tables');
   return { success: true };
 }
 
 export async function deleteTable(tableId: string) {
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
   // Check if there are active games for this table
-  const { data: activeGames } = await supabase
+  const { data: activeGames, error: lookupError } = await supabase
     .from("games")
     .select("id")
     .eq("table_id", tableId)
     .in("status", ["waiting", "in_progress"]);
 
+  if (lookupError) throw new Error("No se pudo verificar si la mesa está ocupada.");
   if (activeGames && activeGames.length > 0) {
     throw new Error("No se puede eliminar una mesa con juegos activos.");
   }
 
-  const { error } = await supabase
+  const { error, count } = await supabase
     .from("tables")
-    .delete()
+    .delete({ count: 'exact' })
     .eq("id", tableId);
 
   if (error) throw error;
+  if (count !== 1) throw new Error('Mesa no encontrada.');
 
   await logAdminAction(adminId, 'table_deleted', 'table', tableId, {}, { context: 'tables' });
 
@@ -443,38 +376,20 @@ export async function deleteTable(tableId: string) {
 
 export async function cleanupStaleGames() {
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
-
-  // Mark games older than 2 hours with status waiting/in_progress as stale
-  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-  const { data, error } = await supabase
-    .from("games")
-    .update({ status: "cancelled" })
-    .in("status", ["waiting", "in_progress"])
-    .lt("started_at", twoHoursAgo)
-    .select("id");
-
+  await ensureAdminWithAal2(supabase);
+  const { data, error } = await supabase.rpc('admin_cleanup_waiting_games');
   if (error) throw error;
-
-  const count = data?.length || 0;
-  if (count > 0) {
-    await logAdminAction(adminId, 'stale_games_cleanup', 'system', 'games', {
-      cleaned: count,
-    }, { context: 'tables' });
-  }
-
+  if (!Number.isSafeInteger(data) || data < 0) throw new Error('La base no confirmó la limpieza.');
   revalidatePath('/admin/tables');
-  return { success: true, cleaned: count };
+  return { success: true, cleaned: data };
 }
 
 export async function getTableFinancials(): Promise<TableFinancials[]> {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   const { data, error } = await supabase.rpc('get_table_financials');
 
-  // If the RPC doesn't exist yet (migration not applied), return empty
-  if (error?.code === 'PGRST202') return [];
   if (error) throw error;
   return (data || []) as TableFinancials[];
 }

@@ -11,7 +11,7 @@ export function PlayerControls({ gameId, playerId }: { gameId: string, playerId:
   const router = useRouter();
 
   const handleKick = async () => {
-    if (!confirm("¿Estás seguro de expulsar a este jugador de la partida en curso? Perderá su progreso actual.")) return;
+    if (!confirm("¿Estás seguro de expulsar a este jugador de la partida en curso? Si hay una mano se cancelará y se devolverán los aportes pendientes, salvo la banda y los premios pagados.")) return;
     
     setLoading(true);
     try {

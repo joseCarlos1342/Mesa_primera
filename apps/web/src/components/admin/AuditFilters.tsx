@@ -9,6 +9,7 @@ import { Input, Select } from './ui/field'
 
 const CONTEXTS = [
   { value: '', label: 'Todos' },
+  { value: 'security', label: 'Seguridad' },
   { value: 'wallet', label: 'Financiero' },
   { value: 'tables', label: 'Mesas' },
   { value: 'communications', label: 'Comunicaciones' },
@@ -23,6 +24,7 @@ export function AuditFilters() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [isPending, startTransition] = useTransition()
+  const [failed, setFailed] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
 
   const currentAction = searchParams.get('action') ?? ''
@@ -53,6 +55,7 @@ export function AuditFilters() {
   }
 
   async function handleExport(format: 'csv' | 'json') {
+    setFailed(false)
     setIsExporting(true)
     try {
       const filters: Record<string, string | number> = { limit: 5000 }
@@ -71,6 +74,8 @@ export function AuditFilters() {
       a.download = `audit-log-${new Date().toISOString().slice(0, 10)}.${format}`
       a.click()
       URL.revokeObjectURL(url)
+    } catch {
+      setFailed(true)
     } finally {
       setIsExporting(false)
     }
@@ -80,7 +85,8 @@ export function AuditFilters() {
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-adm-line bg-adm-surface p-3">
-      <div className="flex items-center justify-between gap-2">
+      {failed && <p role="alert" className="text-adm-danger">No se pudo exportar el registro.</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-[13px] font-medium text-adm-fg">
           <Filter className="size-4 text-adm-fg-muted" aria-hidden />
           Filtros

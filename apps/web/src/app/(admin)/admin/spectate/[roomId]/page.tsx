@@ -1,13 +1,12 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
 import { client } from '@/lib/colyseus';
 import { Room } from '@colyseus/sdk';
 import { ArrowLeft, Eye, UserX, VolumeX, Loader2, Users, AlertTriangle, Shield, X } from 'lucide-react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { ManoIcon } from '@/components/game/ManoIcon';
 import { generateSupervisionToken } from '@/app/actions/admin-supervision';
 
 const VoiceChat = dynamic(
@@ -17,7 +16,6 @@ const VoiceChat = dynamic(
 
 export default function SpectatePage() {
   const params = useParams();
-  const _router = useRouter();
   const roomId = params.roomId as string;
 
   const [room, setRoom] = useState<Room | null>(null);
@@ -25,56 +23,47 @@ export default function SpectatePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [gameState, setGameState] = useState({
-    players: [] as any[],
+    players: [] as { id: string; nickname: string; connected: boolean }[],
     phase: 'LOBBY',
     pot: 0,
     piquePot: 0,
-    dealerId: '',
-    lastAction: '',
-    countdown: -1,
   });
-
-  // El servidor rechaza retirar jugadores fuera de LOBBY: la mano no tiene
-  // cancelación financiera segura (E-010). La UI no debe sugerir lo contrario.
   const [moderationBlocked, setModerationBlocked] = useState(false);
-
-  const hasJoined = useRef(false);
+  const [voiceError, setVoiceError] = useState('');
 
   useEffect(() => {
-    if (!roomId || hasJoined.current) return;
-    hasJoined.current = true;
-
+    if (!roomId) return;
+    let disposed = false;
+    setLoading(true);
+    setError('');
     let activeRoom: Room | undefined;
 
     async function joinAsSpectator() {
       try {
         // Generate a one-time supervision token from the server
         const { token } = await generateSupervisionToken(roomId);
+        if (disposed) return;
         const joinedRoom = await client.joinById(roomId, {
           spectator: true,
           supervisionToken: token,
         });
+        if (disposed) {
+          void joinedRoom.leave(true);
+          return;
+        }
         activeRoom = joinedRoom;
         setRoom(joinedRoom);
 
-        joinedRoom.onStateChange((state: any) => {
-          const playersArray: any[] = [];
-          state.players.forEach((player: any) => {
-            playersArray.push(player);
-          });
-
-          setGameState({
-            phase: state.phase,
-            pot: state.pot,
-            piquePot: state.piquePot || 0,
-            dealerId: state.dealerId,
-            lastAction: state.lastAction || '',
-            countdown: state.countdown,
-            players: playersArray,
-          });
+        joinedRoom.onMessage('admin:overview', (summary: typeof gameState) => {
+          if (disposed) return;
+          setGameState(summary);
+          setLoading(false);
         });
-
+        joinedRoom.onMessage('admin:mute-failed', () => setVoiceError('No se pudo silenciar al jugador.'));
+        joinedRoom.onMessage('admin:unmute-failed', () => setVoiceError('No se pudo confirmar la reactivación de la voz.'));
         joinedRoom.onError((code, message) => {
+          if (disposed) return;
+          setLoading(false);
           setError(message || 'Error de conexión');
         });
 
@@ -93,11 +82,13 @@ export default function SpectatePage() {
         });
 
         joinedRoom.onLeave(() => {
+          if (disposed) return;
+          setLoading(false);
           setError('Desconectado de la sala');
         });
-      } catch (err: any) {
-        setError(err.message || 'No se pudo conectar a la sala');
-      } finally {
+      } catch (err: unknown) {
+        if (disposed) return;
+        setError(err instanceof Error && err.message || 'No se pudo conectar a la sala');
         setLoading(false);
       }
     }
@@ -105,7 +96,8 @@ export default function SpectatePage() {
     joinAsSpectator();
 
     return () => {
-      if (activeRoom) activeRoom.leave(true);
+      disposed = true;
+      if (activeRoom) void activeRoom.leave(true);
     };
   }, [roomId]);
 
@@ -122,6 +114,7 @@ export default function SpectatePage() {
 
   function handleMute(playerId: string) {
     if (!room) return;
+    setVoiceError('');
     room.send(mutedPlayerIds.has(playerId) ? 'admin:unmute' : 'admin:mute', { playerId, reason: 'Moderación de voz' });
   }
 
@@ -145,7 +138,7 @@ export default function SpectatePage() {
     );
   }
 
-  const { players, phase, pot, piquePot, dealerId, lastAction } = gameState;
+  const { players, phase, pot, piquePot } = gameState;
 
   return (
     <div className="space-y-6 pb-24">
@@ -192,13 +185,7 @@ export default function SpectatePage() {
         </p>
       </div>
 
-      {/* Last Action */}
-      {lastAction && (
-        <div className="rounded-xl border border-adm-line bg-adm-surface px-4 py-3">
-          <p className="mb-1 text-xs font-medium text-adm-fg-muted">Última Acción</p>
-          <p className="font-medium text-adm-fg">{lastAction}</p>
-        </div>
-      )}
+      {voiceError && <p role="alert" className="text-adm-danger">{voiceError}</p>}
 
       {moderationBlocked && (
         <div role="alert" className="flex items-start gap-3 rounded-xl border border-adm-warning/30 bg-adm-warning/10 px-4 py-3">
@@ -230,15 +217,12 @@ export default function SpectatePage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {players.map((p) => {
-            const isDealer = p.id === dealerId;
             return (
               <div
                 key={p.id}
                 className={`rounded-xl border p-4 transition-colors ${
                   p.connected
-                    ? p.isFolded
-                      ? 'border-adm-line bg-adm-surface-2 opacity-50'
-                      : 'border-adm-line bg-adm-surface'
+                    ? 'border-adm-line bg-adm-surface'
                     : 'border-adm-danger/30 bg-adm-danger/10 opacity-40'
                 }`}
               >
@@ -247,14 +231,6 @@ export default function SpectatePage() {
                     <div className="flex items-center gap-2">
                       <span className={`w-2 h-2 rounded-full ${p.connected ? 'bg-adm-success' : 'bg-adm-danger'}`} />
                       <span className="font-medium text-adm-fg">{p.nickname}</span>
-                      {isDealer && (
-                        <ManoIcon size="xs" />
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-adm-fg-muted">
-                      <span>Fichas: <span className="font-mono tabular-nums text-adm-fg">${p.chips}</span></span>
-                      <span>Cartas: <span className="font-mono tabular-nums text-adm-fg">{p.cardCount}</span></span>
-                      {p.isFolded && <span className="text-sm font-medium text-adm-danger">BOTADO</span>}
                     </div>
                   </div>
                 </div>

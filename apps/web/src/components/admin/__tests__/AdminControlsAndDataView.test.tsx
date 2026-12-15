@@ -141,14 +141,14 @@ describe('admin controls and data view', () => {
     const { rerender } = render(<TableControls gameId="game-1" currentStatus="playing" />)
 
     fireEvent.click(screen.getByRole('button', { name: /pausar/i }))
-    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'paused', 'Pausado por administrador.'))
+    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'paused'))
 
     rerender(<TableControls gameId="game-1" currentStatus="paused" />)
     fireEvent.click(screen.getByRole('button', { name: /reanudar/i }))
-    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'playing', undefined))
+    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'playing'))
 
     fireEvent.click(screen.getByRole('button', { name: /cerrar sala/i }))
-    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'closed_by_admin', undefined))
+    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'closed_by_admin'))
   })
 
   it('cancela cierre de sala y muestra error de cambio de estado', async () => {

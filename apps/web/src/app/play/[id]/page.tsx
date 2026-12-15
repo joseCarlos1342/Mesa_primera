@@ -79,6 +79,7 @@ function GameRoomSession() {
 
   // Game State
   const [gameState, setGameState] = useState({
+    adminPaused: false,
     players: [] as any[],
     phase: 'LOBBY',
     pot: 0,
@@ -510,6 +511,7 @@ function GameRoomSession() {
           })
 
           setGameState({
+            adminPaused: Boolean(state.adminPaused),
             phase: state.phase,
             pot: state.pot,
             piquePot: state.piquePot || 0,
@@ -851,7 +853,12 @@ function GameRoomSession() {
       <GameHeader playerId={supabaseUserId} onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
-      <main className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
+      {gameState.adminPaused && (
+        <p role="status" className="fixed inset-0 z-[210] grid place-items-center bg-surface-felt/90 p-6 text-center text-xl font-bold text-text-premium">
+          Mesa en pausa por moderación. Espera a que se reanude la partida.
+        </p>
+      )}
+      <main inert={gameState.adminPaused} className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
 
         {/* ── Banda / Error Notification Overlay ── */}
         {bandaEvent && (

@@ -147,7 +147,11 @@ La protección comienza en DESCARTE, antes de formar la cola de reemplazos. Si e
 
 ---
 
-## E-010: Expulsión Administrativa Durante Una Mano
+## E-010: Expulsión o cierre administrativo durante una mano
+
+El cierre de sala usa la misma cancelación que la expulsión, sin señalar a ningún jugador como infractor. En el lobby el motor puede desconectar directamente. Con una mano abierta, primero debe confirmar la devolución de los aportes pendientes. Conserva la banda y los premios ya liquidados. Si el resultado es incierto, la sala queda para revisión y no se desconecta por la orden de cierre.
+
+La pausa detiene el juego y conserva el tiempo restante. Una orden vinculada a la mano anterior se rechaza. El administrador puede reanudar la mano actual sin abrir otra.
 
 **Regla aprobada**: cancelar la mano, retirar al infractor y devolver los aportes pendientes a sus contribuyentes. Los premios ya pagados son definitivos; la banda no se devuelve. Si un pozo está parcialmente pagado, repartir su remanente bruto proporcionalmente, con centavos sobrantes asignados de forma determinista. Si no es posible reconstruirlo con certeza, bloquear y remitir a revisión manual.
 

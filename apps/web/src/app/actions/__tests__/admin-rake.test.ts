@@ -16,7 +16,7 @@ const adminUser = { id: 'admin-123' }
 
 function buildAuth(user: { id: string } | null = adminUser, error: unknown = null) {
   return {
-    getUser: jest.fn().mockResolvedValue({ data: { user }, error }),
+    mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user }, error }),
   }
 }
 

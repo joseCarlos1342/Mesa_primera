@@ -33,7 +33,8 @@ BETA_ONLY = {'20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_rese
              '20261215010755_beta1_voice_reports.sql', '20261215013358_beta1_ledger_reconciliation.sql',
              '20261215015122_beta1_campaign_close.sql', '20261215031711_beta1_support_limits.sql',
              '20261215041001_beta1_access_review.sql', '20261215041002_beta1_storage_quota.sql',
-             '20261215041003_beta1_settlement_review.sql'}
+             '20261215041003_beta1_settlement_review.sql',
+             '20261215124930_admin_operaciones_b1.sql'}
 REAL_FIXTURES = {
     'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
     'hand_cancel_races', 'hand_cancel_pique', 'ledger_append_only',
@@ -43,6 +44,7 @@ REAL_FIXTURES = {
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261215124930_admin_operaciones_b1.test.sql', 'admin_operaciones'),
     ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'pique_test'),
     ('20261119040000_record_recovery_next_turn.test.sql', 'nextturn_test'),
     ('20261121000000_resumed_lease.test.sql', 'nextturn_test'),

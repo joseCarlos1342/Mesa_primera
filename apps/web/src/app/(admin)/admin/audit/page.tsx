@@ -1,3 +1,4 @@
+import { AuditFilters } from "@/components/admin/AuditFilters";
 import { getAuditLog } from "@/app/actions/admin-audit";
 import { ScrollText, UserCog, CreditCard, Ban, Unlock, Sliders, MessageSquare, Bot } from "lucide-react";
 import { Badge, type Tone } from "@/components/admin/ui/badge";
@@ -31,12 +32,15 @@ function getActionConfig(action: string) {
   }
 }
 
-export default async function AdminAuditPage() {
+type AuditParams = Partial<Record<'action' | 'context' | 'dateFrom' | 'dateTo', string>>;
+
+export default async function AdminAuditPage({ searchParams }: { searchParams?: Promise<AuditParams> }) {
   let entries: Awaited<ReturnType<typeof getAuditLog>> = [];
   let loadError: string | null = null;
 
   try {
-    entries = await getAuditLog(200);
+    const { action, context, dateFrom, dateTo } = await searchParams ?? {};
+    entries = await getAuditLog({ action, context, dateFrom, dateTo, limit: 200 });
   } catch (err: any) {
     console.error("[AdminAuditPage] Error cargando audit log:", err);
     loadError = err?.message || "Error desconocido al cargar el registro de auditoría";
@@ -121,6 +125,7 @@ export default async function AdminAuditPage() {
   return (
     <div>
       {header}
+      <div className="mb-4"><AuditFilters /></div>
       <ResponsiveDataView
         caption="Registro de auditoría"
         columns={[

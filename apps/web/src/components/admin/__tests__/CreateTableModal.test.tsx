@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/navigation'
 import { CreateTableModal } from '../CreateTableModal'
-import { createCustomTable, createTable } from '@/app/actions/admin-tables'
+import { createCustomTable, createTable, updateTable } from '@/app/actions/admin-tables'
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
@@ -9,6 +9,7 @@ jest.mock('next/navigation', () => ({
 
 jest.mock('@/app/actions/admin-tables', () => ({
   createTable: jest.fn(),
+  updateTable: jest.fn(),
   createCustomTable: jest.fn(),
 }))
 
@@ -20,6 +21,16 @@ const getChipButton = (label: string) => screen.getAllByRole('button', { name: l
 
 describe('CreateTableModal', () => {
   const refresh = jest.fn()
+
+  it('edita una mesa común sin modificar su economía', async () => {
+    render(<CreateTableModal table={{ id: 't1', name: 'Actual', table_category: 'common', max_players: 5 }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Actual' }))
+    const name = screen.getByDisplayValue('Actual')
+    fireEvent.change(name, { target: { value: 'Nueva' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+    await waitFor(() => expect(updateTable).toHaveBeenCalledWith('t1', { name: 'Nueva', max_players: 5 }))
+    expect(mockCreateTable).not.toHaveBeenCalled()
+  })
 
   beforeEach(() => {
     jest.clearAllMocks()

@@ -10,7 +10,7 @@ const adminUser = { id: 'admin-1' }
 function buildSupabase(tableQueues: Record<string, unknown[]>, user: typeof adminUser | null = adminUser) {
   return {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user } }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user } }),
     },
     from: jest.fn((table: string) => {
       const query = tableQueues[table]?.shift()
@@ -155,8 +155,8 @@ describe('admin audit actions', () => {
     expect(auditQuery.query.eq).toHaveBeenCalledWith('action', 'global_search')
     expect(auditQuery.query.eq).toHaveBeenCalledWith('context', 'search')
     expect(auditQuery.query.eq).toHaveBeenCalledWith('admin_id', 'admin-2')
-    expect(auditQuery.query.gte).toHaveBeenCalledWith('created_at', '2026-02-01')
-    expect(auditQuery.query.lte).toHaveBeenCalledWith('created_at', '2026-02-28')
+    expect(auditQuery.query.gte).toHaveBeenCalledWith('created_at', '2026-02-01T00:00:00-05:00')
+    expect(auditQuery.query.lte).toHaveBeenCalledWith('created_at', '2026-02-28T23:59:59.999999-05:00')
     expect(auditQuery.limit).toHaveBeenCalledWith(200)
 
     const errorRole = roleQuery('admin')
@@ -176,4 +176,18 @@ describe('admin audit actions', () => {
     await expect(getAuditLog()).resolves.toEqual([])
     expect(supabase.from).toHaveBeenCalledTimes(2)
   })
+})
+
+it('exporta más de mil entradas y avisa si falla la escritura de auditoría', async () => {
+  const range = jest.fn().mockResolvedValueOnce({ data: Array(1000).fill({ admin_id: null }) })
+    .mockResolvedValueOnce({ data: [{ admin_id: null }] })
+  const page = { order: jest.fn().mockReturnThis(), range }
+  const select = jest.fn().mockReturnValue(page)
+  const insert = jest.fn().mockResolvedValue({ error: new Error('fallo') })
+  ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
+    profiles: [roleQuery('admin')], admin_audit_log: [{ select }, { insert }],
+  }))
+  await expect(getAuditLog(5000)).resolves.toHaveLength(1001)
+  expect(range).toHaveBeenLastCalledWith(1000, 1999)
+  await expect(logAdminAction('admin-1', 'prueba', 'user', '1')).rejects.toThrow('registro de auditoría')
 })

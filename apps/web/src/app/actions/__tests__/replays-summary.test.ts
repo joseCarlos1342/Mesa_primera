@@ -5,7 +5,7 @@ jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
 
 function adminSupabase(rpcResult: { data: unknown; error: { message: string } | null }) {
   return {
-    auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+    auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
     from: jest.fn().mockReturnValue({
       select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: { role: 'admin' } }) }) }),
     }),

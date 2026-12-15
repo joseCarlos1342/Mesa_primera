@@ -47,7 +47,7 @@ describe('Admin Sanctions Server Actions', () => {
 
     mockSupabase = {
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: ADMIN_ID } } }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: ADMIN_ID } } }),
       },
       from: jest.fn((table: string) => {
         if (table === 'profiles') return profileChain;

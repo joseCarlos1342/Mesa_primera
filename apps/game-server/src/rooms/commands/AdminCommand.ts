@@ -129,21 +129,29 @@ export async function handleAdminKick(room: MesaRoom, _client: Client, message: 
   if (!r.spectators.has(_client.sessionId)) return;
   const requestedId = message.playerId;
   if (!requestedId) return;
+  const removed = await removeModeratedPlayer(room, requestedId);
+  if (!removed && room.state.players.has(requestedId) && room.state.phase !== "LOBBY") {
+    _client.send("admin:moderation-blocked", { reason: "active_hand_requires_manual_review" });
+  }
+}
+
+export async function removeModeratedPlayer(r: MesaRoom, requestedId: string): Promise<boolean> {
   const target = r.state.players.get(requestedId);
-  if (!target) return;
-  if (!await ensureRemovableDuringHand(room, _client, requestedId)) return;
-  const targetId = currentSessionOf(room, requestedId, target.supabaseUserId);
-  if (!targetId) return;
+  if (!target) return false;
+  if (r.state.phase !== "LOBBY" && !await r.cancelActiveHand(requestedId, "Retiro administrativo del jugador")) return false;
+  const targetId = currentSessionOf(r, requestedId, target.supabaseUserId);
+  if (!targetId) return false;
 
   r.state.lastAction = `${target.nickname} fue retirado por el admin`;
 
   const targetClient = r.clients.find((c: Client) => c.sessionId === targetId);
-  cancelPendingPlayerReconnection(room, targetId);
+  cancelPendingPlayerReconnection(r, targetId);
   r.removePlayer(targetId);
   if (targetClient) targetClient.leave(ADMIN_KICK_CLOSE_CODE, "Kicked by admin");
   if (target.supabaseUserId) {
     void LiveKitModerationService.removeParticipant(r.roomId, target.supabaseUserId).catch(() => {});
   }
+  return true;
 }
 
 export async function handleAdminMute(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
@@ -252,5 +260,5 @@ export function handleDeleteRoom(room: MesaRoom, _client: Client, _message: Dele
   const r: RoomCtx = room;
   if (!r.spectators.has(_client.sessionId)) return;
 
-  r.disconnect();
+  void r.adminControl(r.currentGameId, "close");
 }

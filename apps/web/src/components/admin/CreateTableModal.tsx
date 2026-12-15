@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Plus, Info } from "lucide-react";
-import { createTable, createCustomTable } from "@/app/actions/admin-tables";
+import { Plus, Info, Settings2 } from "lucide-react";
+import { createTable, createCustomTable, updateTable } from "@/app/actions/admin-tables";
 import type { TableCategory } from "@/app/actions/admin-tables";
 import { useRouter } from "next/navigation";
 import {
@@ -39,23 +39,35 @@ function parseCustomChipsAmount(value: string, fallbackCents: number, fieldName:
   return { cents };
 }
 
-export function CreateTableModal() {
+type EditableTable = {
+  id: string;
+  name: string;
+  max_players: number;
+  table_category: string | null;
+  min_entry_cents?: number | null;
+  min_pique_cents?: number | null;
+  disabled_chips?: number[] | null;
+};
+
+export function CreateTableModal({ table }: { table?: EditableTable }) {
+  const initialCategory = table?.table_category === "custom" ? "custom" : "common";
+  const initialForm = {
+    name: table?.name ?? "",
+    max_players: table?.max_players ?? 7,
+    min_entry_cents: table?.min_entry_cents ?? 5_000_000,
+    min_pique_cents: table?.min_pique_cents ?? 500_000,
+    disabled_chips: table?.disabled_chips ?? [],
+  };
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [category, setCategory] = useState<TableCategory>("common");
+  const [category, setCategory] = useState<TableCategory>(initialCategory);
   const [customEntryChips, setCustomEntryChips] = useState("");
   const [customPiqueChips, setCustomPiqueChips] = useState("");
   const [financialErrors, setFinancialErrors] = useState<FinancialErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const entryInputRef = useRef<HTMLInputElement>(null);
   const piqueInputRef = useRef<HTMLInputElement>(null);
-  const [formData, setFormData] = useState({
-    name: "",
-    max_players: 7,
-    min_entry_cents: 5000000,
-    min_pique_cents: 500000,
-    disabled_chips: [] as number[],
-  });
+  const [formData, setFormData] = useState(initialForm);
   const router = useRouter();
 
   const toggleChip = (val: number) => {
@@ -122,7 +134,17 @@ export function CreateTableModal() {
 
     setLoading(true);
     try {
-      if (category === "common") {
+      if (table) {
+        await updateTable(table.id, {
+          name: formData.name,
+          max_players: formData.max_players,
+          ...(category === "custom" ? {
+            min_entry_cents: minEntryCents,
+            min_pique_cents: minPiqueCents,
+            disabled_chips: formData.disabled_chips,
+          } : {}),
+        });
+      } else if (category === "common") {
         await createTable({ name: formData.name, max_players: formData.max_players });
       } else {
         await createCustomTable({
@@ -136,9 +158,9 @@ export function CreateTableModal() {
       setIsOpen(false);
       router.refresh();
       resetForm();
-      setCategory("common");
+      setCategory(initialCategory);
     } catch {
-      setSubmitError("No se pudo crear la mesa. Intenta nuevamente.");
+      setSubmitError(table ? "No se pudieron guardar los cambios. Comprueba los datos." : "No se pudo crear la mesa. Intenta nuevamente.");
     } finally {
       setLoading(false);
     }
@@ -154,21 +176,33 @@ export function CreateTableModal() {
 
   return (
     <>
-      <Button variant="primary" onClick={() => setIsOpen(true)} icon={<Plus aria-hidden />}>
+      {table ? (
+        <Button variant="ghost" size="icon" aria-label={`Editar ${table.name}`} title="Editar mesa" onClick={() => {
+          resetForm();
+          setFormData(initialForm);
+          if (!DEFAULT_ENTRY_PRESETS.some(p => p.valueCents === initialForm.min_entry_cents)) {
+            setCustomEntryChips(String(initialForm.min_entry_cents / UNITS_PER_CHIP));
+          }
+          if (!DEFAULT_PIQUE_PRESETS.some(p => p.valueCents === initialForm.min_pique_cents)) {
+            setCustomPiqueChips(String(initialForm.min_pique_cents / UNITS_PER_CHIP));
+          }
+          setIsOpen(true);
+        }}><Settings2 aria-hidden /></Button>
+      ) : <Button variant="primary" onClick={() => setIsOpen(true)} icon={<Plus aria-hidden />}>
         Nueva mesa
-      </Button>
+      </Button>}
       <AdminSheet
         open={isOpen}
         onClose={() => setIsOpen(false)}
-        title="Nueva mesa"
+        title={table ? "Editar mesa" : "Nueva mesa"}
         description="Configuración del local para Primera."
         footer={
           <Button type="submit" form="create-table-form" variant="primary" loading={loading} className="w-full sm:w-auto">
-            {loading ? "Creando…" : "Crear mesa"}
+            {table ? (loading ? "Guardando…" : "Guardar cambios") : (loading ? "Creando…" : "Crear mesa")}
           </Button>
         }
       >
-        <div role="radiogroup" aria-label="Tipo de mesa" className="mb-5 grid grid-cols-2 gap-1 rounded-[6px] border border-adm-line-strong p-0.5">
+        {!table && <div role="radiogroup" aria-label="Tipo de mesa" className="mb-5 grid grid-cols-2 gap-1 rounded-[6px] border border-adm-line-strong p-0.5">
           {(["common", "custom"] as const).map((value) => (
             <button
               key={value}
@@ -184,7 +218,7 @@ export function CreateTableModal() {
               {value === "common" ? "Común" : "Personalizada"}
             </button>
           ))}
-        </div>
+        </div>}
 
         <form id="create-table-form" noValidate onSubmit={handleSubmit} className="space-y-5">
           <div className="space-y-1.5">

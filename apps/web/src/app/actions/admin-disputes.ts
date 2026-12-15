@@ -1,5 +1,7 @@
 'use server'
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from '@/utils/supabase/server'
 import { logAdminAction } from './admin-audit'
 import { globalSearch } from './admin-search'
@@ -63,6 +65,7 @@ async function verifyAdmin() {
     .single()
 
   if (userRecord?.role !== 'admin') return { supabase: null, adminId: null, error: 'Acceso denegado' } as const
+  if (!await hasAal2(supabase)) return { supabase: null, adminId: null, error: 'Se requiere autenticación multifactor' } as const
   return { supabase, adminId: userData.user.id, error: null } as const
 }
 

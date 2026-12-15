@@ -1,0 +1,48 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Request, Response } from 'express'
+import { randomUUID } from 'node:crypto'
+import { adminRooms } from '../admin-rooms'
+
+const { query, call } = vi.hoisted(() => ({ query: vi.fn(), call: vi.fn() }))
+vi.mock('colyseus', () => ({ matchMaker: { query, remoteRoomCall: call } }))
+
+const secret = randomUUID()
+async function request(body: object, header: string = secret) {
+  const res = { set: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() }
+  await adminRooms({ headers: { 'x-internal-secret': header }, body } as Request, res as unknown as Response, vi.fn())
+  expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store')
+  return res
+}
+
+describe('control interno de salas', () => {
+  beforeEach(() => {
+    vi.stubEnv('INTERNAL_API_SECRET', secret)
+    query.mockResolvedValue([{ roomId: 'visible' }, { roomId: 'rescate', private: true }])
+  })
+  afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks() })
+
+  it('exige autenticación interna antes de consultar el motor', async () => {
+    expect((await request({ action: 'list' }, '')).status).toHaveBeenCalledWith(403)
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('solo lista los resúmenes públicos confirmados', async () => {
+    call.mockResolvedValueOnce({ id: 'visible' }).mockResolvedValueOnce(null)
+    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, rooms: [{ id: 'visible' }] })
+    expect(call).toHaveBeenCalledTimes(1)
+    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, rooms: [] })
+  })
+
+  it('valida la orden y exige confirmación de la sala original', async () => {
+    const command = { action: 'kick', roomId: 'visible', gameId: 'g1' }
+    expect((await request(command)).status).toHaveBeenCalledWith(400)
+    expect((await request({ ...command, action: 'close', roomId: 'rescate' })).status).toHaveBeenCalledWith(409)
+    expect(call).not.toHaveBeenCalled()
+    call.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    expect((await request({ ...command, action: 'pause' })).status).toHaveBeenCalledWith(409)
+    expect((await request({ ...command, playerId: 'p1' })).status).toHaveBeenCalledWith(200)
+    expect(call).toHaveBeenLastCalledWith('visible', 'adminControl', ['g1', 'kick', 'p1'])
+    query.mockRejectedValueOnce(new Error())
+    expect((await request({ action: 'list' })).status).toHaveBeenCalledWith(503)
+  })
+})

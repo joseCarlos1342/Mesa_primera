@@ -1,5 +1,7 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { adminDemoBalance } from "@/lib/admin-format";
 import { createClient } from "@/utils/supabase/server";
 
@@ -44,6 +46,7 @@ async function verifyAdmin() {
     .single();
 
   if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
+  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
   return supabase;
 }
 

@@ -80,7 +80,9 @@ export async function updateSession(
   ])
   const isPublicPage = PUBLIC_PATHS.has(pathname)
   const isPublicSeoPage = pathname === '/primera-riverada-los-4-ases'
-  const isAdminPath = pathname.startsWith('/admin')
+  const isAdminApi = pathname === '/api/admin/recovery/export'
+  const isVoiceApi = pathname === '/api/livekit'
+  const isAdminPath = pathname.startsWith('/admin') || isAdminApi
   const isMfaPage = pathname === '/login/admin/mfa'
   const isMfaSetupPage = pathname === '/login/admin/mfa/setup'
   const isAdminPasswordPage = pathname === '/login/admin/password'
@@ -163,7 +165,8 @@ export async function updateSession(
       && ['localhost', '127.0.0.1'].includes((request.headers.get('host') ?? '').replace(/:\d+$/, ''))
 
     // 1.5 Enforce MFA for admin users accessing admin routes
-    if (role === 'admin' && (isAdminPath || pathname === '/') && !isLocalMfaBypass) {
+    const requiresMfa = isAdminApi || isVoiceApi || ((isAdminPath || pathname === '/') && !isLocalMfaBypass)
+    if (role === 'admin' && requiresMfa) {
       let aalData: { currentLevel?: string | null; nextLevel?: string | null } | null = null
       try {
         const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
@@ -201,7 +204,7 @@ export async function updateSession(
     }
 
     // 2. Admin no debe acceder a rutas de jugador
-    if (role === 'admin' && !isAdminPath && !isAuthPage && !isMfaPage && !isMfaSetupPage && pathname !== '/') {
+    if (role === 'admin' && !isAdminPath && !isVoiceApi && !isAuthPage && !isMfaPage && !isMfaSetupPage && pathname !== '/') {
       const url = request.nextUrl.clone()
       url.pathname = '/admin'
       return NextResponse.redirect(url)

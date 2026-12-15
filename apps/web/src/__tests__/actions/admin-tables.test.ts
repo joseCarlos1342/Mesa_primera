@@ -3,7 +3,6 @@
  */
 import {
   cleanupStaleGames,
-  getActiveGames,
   getTableFinancials,
   getTablesList,
   createTable,
@@ -34,7 +33,7 @@ function buildMockSupabase(overrides: Record<string, unknown> = {}) {
   const chainable: any = {};
 
   // Default resolution for awaiting any point of the chain
-  const defaultResolve = { data: null, error: null };
+  const defaultResolve = { data: null, error: null, count: 1 };
 
   const methodNames = ['select', 'eq', 'neq', 'in', 'gte', 'lt', 'order', 'limit', 'update', 'delete', 'insert'];
   for (const name of methodNames) {
@@ -48,7 +47,7 @@ function buildMockSupabase(overrides: Record<string, unknown> = {}) {
 
   const base = {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
     },
     from: jest.fn().mockReturnValue(chainable),
     rpc: jest.fn().mockResolvedValue({ data: [], error: null }),
@@ -138,42 +137,10 @@ describe('Admin Tables Server Actions', () => {
     });
   });
 
-  describe('getActiveGames', () => {
-    it('throws game query errors', async () => {
-      chain.then.mockImplementationOnce((resolve: any) => resolve?.({ data: null, error: { message: 'games failed' } }));
-
-      await expect(getActiveGames()).rejects.toEqual({ message: 'games failed' });
-    });
-
-    it('uses safe defaults for missing table and profile data', async () => {
-      chain.then
-        .mockImplementationOnce((resolve: any) => resolve?.({
-          data: [{
-            id: 'game-1',
-            status: 'waiting',
-            started_at: '2026-07-02T12:00:00Z',
-            tables: null,
-            players: [{ id: 'p1', user_id: 'missing-profile', seat_number: 1, left_at: null }],
-          }],
-          error: null,
-        }))
-        .mockImplementationOnce((resolve: any) => resolve?.({ data: [], error: null }));
-
-      const result = await getActiveGames();
-
-      expect(result[0]).toEqual(expect.objectContaining({
-        id: 'game-1',
-        name: 'Mesa Desconocida',
-        max_players: 4,
-        min_bet_cents: 0,
-        created_by: '',
-      }));
-      expect(result[0].players[0]).toEqual(expect.objectContaining({
-        display_name: 'Desconocido',
-        status: 'playing',
-        bet_current_cents: 0,
-      }));
-    });
+  it('rechaza una referencia de sala incompleta antes de tocar datos', async () => {
+    await expect(setGameStatus('g1', 'paused')).rejects.toThrow();
+    await expect(kickPlayer('g1', 'p1')).rejects.toThrow();
+    expect(chain.update).not.toHaveBeenCalled();
   });
 
   // ── createTable (common) ──────────────────────────────────
@@ -405,20 +372,14 @@ describe('Admin Tables Server Actions', () => {
       chain.single
         .mockResolvedValueOnce({ data: { role: 'admin' }, error: null })
         .mockResolvedValueOnce({ data: { id: 't-custom', table_category: 'custom', is_active: true }, error: null });
-      chain.then.mockImplementationOnce((resolve: any) => resolve?.({ data: null, error: { message: 'update failed' } }));
+      chain.single.mockResolvedValueOnce({ data: null, error: { message: 'update failed' } });
 
       await expect(updateTable('t-custom', { name: 'Falla' })).rejects.toEqual({ message: 'update failed' });
     });
   });
 
   describe('game/table controls', () => {
-    it('propagates update errors from game status, kick player and table active toggle', async () => {
-      chain.then.mockImplementationOnce((resolve: any) => resolve?.({ data: null, error: { message: 'pause failed' } }));
-      await expect(setGameStatus('g1', 'paused', 'mantenimiento')).rejects.toEqual({ message: 'pause failed' });
-
-      chain.then.mockImplementationOnce((resolve: any) => resolve?.({ data: null, error: { message: 'kick failed' } }));
-      await expect(kickPlayer('g1', 'p1')).rejects.toEqual({ message: 'kick failed' });
-
+    it('propaga el error al alternar una mesa', async () => {
       chain.then.mockImplementationOnce((resolve: any) => resolve?.({ data: null, error: { message: 'toggle failed' } }));
       await expect(toggleTableActive('t1', false)).rejects.toEqual({ message: 'toggle failed' });
     });
@@ -432,7 +393,12 @@ describe('Admin Tables Server Actions', () => {
       const result = await toggleTableActive('t2', false);
 
       expect(result).toEqual({ success: true });
-      expect(chain.update).toHaveBeenCalledWith({ is_active: false });
+      expect(chain.update).toHaveBeenCalledWith({ is_active: false }, { count: 'exact' });
+    });
+
+    it('no confirma una mesa sin cambios persistidos', async () => {
+      chain.then.mockImplementationOnce((resolve: (value: unknown) => void) => resolve({ error: null, count: 0 }));
+      await expect(toggleTableActive('t2', true)).rejects.toThrow('Mesa no encontrada');
     });
 
     it('activates a table', async () => {
@@ -441,7 +407,7 @@ describe('Admin Tables Server Actions', () => {
       const result = await toggleTableActive('t2', true);
 
       expect(result).toEqual({ success: true });
-      expect(chain.update).toHaveBeenCalledWith({ is_active: true });
+      expect(chain.update).toHaveBeenCalledWith({ is_active: true }, { count: 'exact' });
     });
   });
 
@@ -481,9 +447,9 @@ describe('Admin Tables Server Actions', () => {
       expect(chain.eq).toHaveBeenCalledWith('is_active', true);
     });
 
-    it('throws direct query errors and returns empty financials for missing RPC', async () => {
+    it('throws direct query errors and throws for missing RPC', async () => {
       mockSupabase.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202' } });
-      await expect(getTableFinancials()).resolves.toEqual([]);
+      await expect(getTableFinancials()).rejects.toEqual({ code: 'PGRST202' });
 
       mockSupabase.rpc.mockResolvedValueOnce({ data: null, error: { message: 'financials failed' } });
       await expect(getTableFinancials()).rejects.toEqual({ message: 'financials failed' });
@@ -496,7 +462,7 @@ describe('Admin Tables Server Actions', () => {
 
   describe('cleanupStaleGames', () => {
     it('propagates cleanup update errors', async () => {
-      chain.then.mockImplementationOnce((resolve: any) => resolve?.({ data: null, error: { message: 'cleanup failed' } }));
+      mockSupabase.rpc.mockResolvedValueOnce({ data: null, error: { message: 'cleanup failed' } });
 
       await expect(cleanupStaleGames()).rejects.toEqual({ message: 'cleanup failed' });
     });

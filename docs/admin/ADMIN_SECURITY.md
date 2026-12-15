@@ -57,6 +57,16 @@ La autorización del administrador opera en **tres capas independientes** que se
 
 ## 2. Autenticación y MFA
 
+### Alta asistida y recuperación de acceso
+
+La invitación permite solicitar el alta. El perfil conserva el rol de jugador hasta la asignación externa por un operador autorizado. La aplicación cierra la sesión de registro y exige configurar o verificar TOTP antes de entrar al panel.
+
+La migración `20261215124930_admin_operaciones_b1.sql` restringe la lectura de los códigos a su recuento y reserva el canje al servidor. La rotación sustituye los ocho hashes y audita el lote en una sola transacción. El canje vincula el código de un solo uso al usuario autenticado y registra el consumo. No se copian los hashes ni los códigos al registro. La eliminación posterior del factor en Auth es una operación separada. Si falla, el código queda consumido y el panel avisa al operador.
+
+El middleware exige el segundo factor del administrador en `/api/admin/recovery/export` y `/api/livekit`. La confirmación de correo llega a su manejador incluso con una sesión iniciada. Las rutas del panel y del acceso administrativo omiten los componentes de métricas de navegación.
+
+Las consultas administrativas del motor usan el canal interno del servidor. El navegador no recibe la credencial de ese canal. Una sala en recuperación queda excluida de la supervisión. El motor valida la mano vigente antes de ejecutar cada orden del panel de mesas.
+
 ### Proveedor y método
 
 | Aspecto | Detalle |
@@ -124,7 +134,7 @@ Si un admin pierde tanto el factor TOTP como los recovery codes, el flujo deja d
 
 ### Lo que no está permitido
 
-- No existe bypass de MFA bajo ninguna condición; la verificación es obligatoria en cada sesión nueva.
+- Las pruebas de acceso usan TOTP real. Las acciones protegidas verifican el nivel actual de la sesión aunque se omita una redirección en desarrollo.
 - Las cookies de sesión tienen una vida máxima de **7 días** (`maxAge: 604800`), tras los cuales el admin debe re-autenticarse.
 
 ---
@@ -276,7 +286,7 @@ aplica la misma separación mediante el primer segmento de `storage.objects.name
 
 #### Nivel 2 — Servidor de Juego (Colyseus)
 
-El Game Server expone el estado de las salas a través del protocolo Colyseus. El estado completo (incluyendo las cartas de los jugadores) **nunca se envía a clientes con rol admin**. El sistema genera un token de supervisión diferenciado (`generateSupervisionToken`) que restringe el estado visible del admin al conjunto de metadata pública (estado de la sala, jugadores presentes, montos del pote) sin exponer el estado privado de cada jugador.
+La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general, los dos pozos y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
 
 La sala privada de descarte recuperado no admite supervisión ni cuentas admin.
 `game_recovery_discard_actions` y `game_recovery_hand_steps` (descartes restantes

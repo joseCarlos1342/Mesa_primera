@@ -1,5 +1,7 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import type { AdminNavCounts } from "@/components/admin/admin-nav";
 
@@ -18,6 +20,7 @@ export async function getAdminNavCounts(): Promise<AdminNavCounts> {
     .eq("id", userData.user.id)
     .single();
   if (profile?.role !== "admin") return {};
+  if (!await hasAal2(supabase)) return {};
 
   const [support, alerts] = await Promise.all([
     supabase.from("support_tickets").select("*", { count: "exact", head: true }).eq("status", "pending"),
