@@ -329,6 +329,15 @@ describe('toTableView', () => {
     expect(view.minPiqueCents).toBe(900_000)
   })
 
+  it('respeta la entrada de la mesa abierta aunque cambie el catálogo', () => {
+    const view = toTableView({
+      roomId: 'custom-live',
+      metadata: { tableName: 'Mesa Privada', isCustom: true, minEntry: 3_000_000 },
+      _dbConfig: dbTable({ name: 'Mesa Privada', table_category: 'custom', min_entry_cents: 6_000_000 }),
+    })
+    expect(view.minEntryCents).toBe(3_000_000)
+  })
+
   it('custom por configuración de BD calcula fichas desde disabled_chips', () => {
     const view = toTableView({
       roomId: 'custom-db-1',

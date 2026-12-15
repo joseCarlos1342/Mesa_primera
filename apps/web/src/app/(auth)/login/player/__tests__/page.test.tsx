@@ -121,6 +121,37 @@ describe('PlayerLoginPage', () => {
     expect(screen.queryByText(/googlefalló/i)).not.toBeInTheDocument()
   })
 
+  it('desvincula OneSignal en una carga completa tras cierre forzado sin pedir permisos', async () => {
+    const original = process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
+    process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'test-app-id'
+    try {
+      setupSearchParams({ kicked: 'true' })
+      renderPage()
+      const init = jest.fn().mockResolvedValue(undefined)
+      const logout = jest.fn().mockResolvedValue(undefined)
+      const login = jest.fn()
+      const requestPermission = jest.fn()
+      const optIn = jest.fn()
+      const load = window.OneSignalDeferred?.at(-1)
+      expect(load).toBeDefined()
+      await load?.({
+        init, logout, login,
+        Notifications: { isPushSupported: jest.fn(), permissionNative: 'default', requestPermission },
+        User: { PushSubscription: { optedIn: true, id: 'test', addEventListener: jest.fn(), removeEventListener: jest.fn(), optIn } },
+      })
+      expect(init).toHaveBeenCalledTimes(1)
+      expect(logout).toHaveBeenCalledTimes(1)
+      expect(login).not.toHaveBeenCalled()
+      expect(requestPermission).not.toHaveBeenCalled()
+      expect(optIn).not.toHaveBeenCalled()
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
+      else process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = original
+      delete window.OneSignalDeferred
+      document.querySelector('script[data-onesignal-sdk]')?.remove()
+    }
+  })
+
   it('valida teléfono inválido localmente y sanea caracteres no numéricos', async () => {
     renderPage()
 

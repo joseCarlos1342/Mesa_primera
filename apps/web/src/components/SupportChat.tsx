@@ -74,6 +74,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
   const [view, setView] = useState<'list' | 'chat' | 'issue' | 'issues'>(isAdmin || initialTicketId ? 'chat' : 'list');
   const [activeTicketId, setActiveTicketId] = useState<string | null>(initialTicketId || null);
   const [ticketStatus, setTicketStatus] = useState<SupportTicketStatus | null>(null);
+  const [connectionVersion, setConnectionVersion] = useState(0);
   const [tickets, setTickets] = useState<TicketListItem[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [attachments, setAttachments] = useState<SupportAttachment[]>([]);
@@ -120,10 +121,11 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
 
   // Load tickets list for player
   useEffect(() => {
+    let cancelled = false;
     async function loadTickets() {
       if (!userId || isAdmin) return;
-      const result = await listUserTickets();
-      if (result.data) {
+      const result = await listUserTickets().catch(() => null);
+      if (!cancelled && result?.data) {
         setTickets(result.data.map(t => ({
           id: t.id,
           title: (t.last_message_preview || 'Consulta').slice(0, 30) + ((t.last_message_preview?.length || 0) > 30 ? '...' : ''),
@@ -134,15 +136,16 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       }
     }
     if (isOpen && !isAdmin && view === 'list') loadTickets();
-  }, [userId, isOpen, view, isAdmin]);
+    return () => { cancelled = true; };
+  }, [userId, isOpen, view, isAdmin, connectionVersion]);
 
   // Load message history for active ticket
   useEffect(() => {
     let cancelled = false;
     async function loadHistory() {
       if (!activeTicketId) { setMessages([]); setAttachments([]); setAttachmentError(null); return; }
-      const result = await getSupportTicketHistory(activeTicketId);
-      if (!cancelled && result.data) {
+      const result = await getSupportTicketHistory(activeTicketId).catch(() => null);
+      if (!cancelled && result?.data) {
         const history = result.data.messages.map(msg => ({
           id: msg.id,
           sender: isAdmin
@@ -161,17 +164,17 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     }
     if (isOpen && (view === 'chat' || (isAdmin && userId))) loadHistory();
     return () => { cancelled = true; };
-  }, [userId, isOpen, view, activeTicketId, isAdmin]);
+  }, [userId, isOpen, view, activeTicketId, isAdmin, connectionVersion]);
 
-  // Fetch ticket status when active ticket changes
+  // Al regresar de la lista, la fila puede ser anterior a un cierre en vivo.
   useEffect(() => {
-    if (!activeTicketId) return;
+    if (!activeTicketId || !isOpen || view !== 'chat') return;
     let cancelled = false;
     void getSupportTicket(activeTicketId).then(({ data }) => {
       if (!cancelled && data) setTicketStatus(current => advanceStatus(current, data.status));
-    });
+    }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [activeTicketId]);
+  }, [activeTicketId, isOpen, view, connectionVersion]);
 
   useEffect(() => {
     const handleOpenChat = (event: Event) => {
@@ -187,6 +190,11 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
 
   const listen = useCallback((s: Socket) => {
     let cancelled = false;
+
+    // Al reconectar pueden faltar avisos. Refrescar la vista sin perder borradores.
+    s.on('connect', () => {
+      if (!cancelled && chatOpen.current) setConnectionVersion(previous => previous + 1);
+    });
 
     // New message in current ticket
     s.on('support:message-created', (data: { ticketId: string; message: string; from: 'player' | 'admin'; messageId: string; timestamp: string }) => {
@@ -381,13 +389,13 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const result = await uploadSupportAttachment(activeTicketId, formData);
-      if (result.error || !result.data?.id) {
+      const result = await uploadSupportAttachment(activeTicketId, formData).catch(() => null);
+      if (!result || result.error || !result.data?.id) {
         if (thread === conversation.current) {
           setMessages(prev => [...prev, {
             id: uuidv4(),
             sender: 'Sistema',
-            text: result.error ? `Error: ${result.error}` : 'No pudimos confirmar la subida del archivo.',
+            text: result?.error ? `Error: ${result.error}` : 'No pudimos confirmar la subida del archivo.',
             time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             ticketId: activeTicketId,
           }]);
@@ -718,7 +726,9 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
                         setAttachmentError(null);
                         setActiveTicketId(ticket.id);
                         setFallback(null);
-                        setTicketStatus(ticket.status);
+                        setTicketStatus(current => activeTicketId === ticket.id
+                          ? advanceStatus(current, ticket.status)
+                          : ticket.status);
                         setView('chat');
                       }}
                       className="-mx-2 flex min-h-[4.5rem] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-[#1b0d08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"

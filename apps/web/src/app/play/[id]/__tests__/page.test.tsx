@@ -551,7 +551,29 @@ describe('GameRoomPage', () => {
     expect(mockJoinById).not.toHaveBeenCalled()
   })
 
+  it.each([['3000000', 3_000_000], [null, 3_000_000], ['incorrecto', 3_000_000]] as const)(
+    'una mesa de 30.000 fichas y un enlace directo delegan la validación final al motor (%s)', async (minimum, balance) => {
+      if (minimum) sessionStorage.setItem('minEntry_room-123', minimum)
+      mockCreateClient.mockReturnValue(makeSupabase(balance) as unknown as ReturnType<typeof createClient>)
+      render(<GameRoomPage />)
+      await flushJoinDelay()
+      expect(mockJoinById).toHaveBeenCalledWith('room-123', expect.objectContaining({ chips: balance }))
+      expect(screen.queryByText(/Fichas insuficientes/)).toBeNull()
+    }
+  )
+
+  it('muestra el mínimo de la mesa elegida cuando el saldo cambió tras salir del lobby', async () => {
+    sessionStorage.setItem('minEntry_room-123', '7500000')
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(screen.getByText(/Fichas insuficientes/)).toHaveTextContent('75.000 fichas')
+    expect(mockJoinById).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a las mesas' }))
+    expect(sessionStorage.getItem('minEntry_room-123')).toBeNull()
+  })
+
   it('bloquea entrada si el saldo es insuficiente antes de abrir Colyseus', async () => {
+    sessionStorage.setItem('minEntry_room-123', '5000000')
     mockCreateClient.mockReturnValue(makeSupabase(1000) as unknown as ReturnType<typeof createClient>)
 
     render(<GameRoomPage />)
@@ -1144,6 +1166,57 @@ describe('GameRoomPage', () => {
     expect(screen.getByText('Sala de espera')).toBeVisible()
   })
 
+  it('una consulta de una conexión anterior no bloquea ni libera la consulta actual', async () => {
+    const current = { status: 'recovery_pending' as const, recoveredRoomId: 'mapped-456', deadline: new Date(Date.now() + 1_000).toISOString() }
+    const first = Promise.withResolvers<typeof current>()
+    const second = Promise.withResolvers<null>()
+    sessionStorage.setItem('reconnectionToken_room-123', 'old-token')
+    mockReconnect.mockRejectedValue({ code: 522 })
+    mockResolveRecoveredRoom.mockResolvedValueOnce(current).mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(null).mockReturnValueOnce(second.promise)
+    mockJoinById.mockResolvedValueOnce(makeRoom({roomId: 'mapped-456'}) as never)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    await act(async () => jest.advanceTimersByTimeAsync(1_000))
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar estado' }))
+    expect(screen.getByRole('button', { name: 'Consultando…' })).toBeDisabled()
+    act(() => _leaveHandler?.(1006))
+    await flushJoinDelay()
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar estado' }))
+    await act(async () => first.resolve(current))
+    expect(screen.getByRole('button', { name: 'Consultando…' })).toBeDisabled()
+    expect(screen.queryByText(/sigue pendiente/)).toBeNull()
+    await act(async () => second.resolve(null))
+    expect(screen.getByRole('button', { name: 'Consultar estado' })).toBeEnabled()
+    expect(mockResolveRecoveredRoom).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([true, false])('mantiene el tablero bloqueado y permite reintentar si faltan cartas (con token · %s)', async withToken => {
+    if (withToken) {
+      sessionStorage.setItem('reconnectionToken_room-123', 'old-token')
+      mockReconnect.mockResolvedValueOnce(makeRoom() as never)
+    } else {
+      mockJoinById.mockRejectedValueOnce(new Error('Mesa no disponible'))
+      mockResolveRecoveredRoom.mockResolvedValueOnce({ status: 'resumed', recoveredRoomId: 'mapped-456', deadline: new Date().toISOString() })
+    }
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ phase: 'APUESTA_4_CARTAS', players: new Map([['player-1', { id: 'player-1', connected: true, cardCount: 2 }]]) })
+    act(() => messageHandlers.get('private-cards')?.(['1O']))
+    send.mockClear()
+    await act(async () => jest.advanceTimersByTimeAsync(5_000))
+    expect(send).toHaveBeenCalledWith('request-resync')
+    expect(screen.queryByTestId('board')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar sincronización' }))
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('board')).toBeNull()
+    act(() => messageHandlers.get('private-cards')?.(['1O', '7C']))
+    expect(screen.getByTestId('board')).toHaveTextContent('cards=1O,7C')
+    await act(async () => jest.advanceTimersByTimeAsync(6_000))
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(mockJoinById).toHaveBeenCalledTimes(withToken ? 0 : 2)
+  })
+
   it('en una mano reconectada espera estado y cartas antes de habilitar el tablero', async () => {
     sessionStorage.setItem('reconnectionToken_room-123', 'old-token')
     mockReconnect.mockResolvedValueOnce(makeRoom() as never)
@@ -1154,6 +1227,22 @@ describe('GameRoomPage', () => {
     expect(screen.getByText('Sincronizando tu mesa...')).toBeVisible()
     emitState({ phase: 'APUESTA_4_CARTAS', players: new Map([['player-1', { id: 'player-1', connected: true, cardCount: 2 }]]) })
     expect(screen.getByTestId('board')).toHaveTextContent('cards=1O,7C')
+  })
+
+  it('una actualización sin el asiento local no da por sincronizada la mano', async () => {
+    sessionStorage.setItem('reconnectionToken_room-123', 'old-token')
+    mockReconnect.mockResolvedValueOnce(makeRoom() as never)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ phase: 'APUESTA_4_CARTAS', players: new Map() })
+    expect(screen.queryByTestId('board')).toBeNull()
+    act(() => messageHandlers.get('private-cards')?.(['1O', '7C']))
+    expect(screen.queryByTestId('board')).toBeNull()
+    emitState({ phase: 'APUESTA_4_CARTAS', players: new Map([['player-1', { id: 'player-1', connected: true, cardCount: 2 }]]) })
+    expect(screen.getByTestId('board')).toHaveTextContent('cards=1O,7C')
+    send.mockClear()
+    await act(async () => jest.advanceTimersByTimeAsync(5_000))
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('si ya transcurrió el plazo al abrir la página, permite consultar sin iniciar reconexiones', async () => {

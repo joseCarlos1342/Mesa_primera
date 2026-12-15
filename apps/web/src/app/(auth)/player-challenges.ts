@@ -30,13 +30,15 @@ async function prepareReference(name: string, flow: string, value: string) {
   const key = name + ':' + flow + ':' + id
   const result = await redis.setex(key, ttl, value).catch(() => null)
   if (result !== 'OK') return null
-  return async () => {
-    const jar = await cookies()
-    jar.set(name, id, {
-      httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production',
-      path: '/', maxAge: ttl,
-    })
-  }
+  return () => writeReference(name, id)
+}
+
+async function writeReference(name: string, id: string) {
+  const jar = await cookies()
+  jar.set(name, id, {
+    httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production',
+    path: '/', maxAge: ttl,
+  })
 }
 
 export async function beginSms(flow: ResendOtpFlow, phone: string) {
@@ -46,20 +48,26 @@ export async function beginSms(flow: ResendOtpFlow, phone: string) {
   return confirm ? { confirm } : { error: unavailable }
 }
 
-async function referenceKey(name: string, flow: string) {
+async function readReference(name: string, flow: string) {
   const jar = await cookies()
   const id = jar.get(name)?.value
-  return id && /^[0-9a-f-]{36}$/.test(id) ? name + ':' + flow + ':' + id : null
+  return id && /^[0-9a-f-]{36}$/.test(id) ? { id, key: name + ':' + flow + ':' + id } : null
 }
 
 export async function currentSms(flow: string) {
   if (!flows.some(item => item === flow)) return null
-  const key = await referenceKey('beta_sms', flow)
-  if (!key) return null
+  const reference = await readReference('beta_sms', flow)
+  if (!reference) return null
+  const { id, key } = reference
   const phone = await redis.get(key).catch(() => null)
   if (!phone || !/^\+57\d{10}$/.test(phone)) return null
   return {
     phone,
+    async renew() {
+      if (!await redis.expire(key, ttl).catch(() => false)) return false
+      await writeReference('beta_sms', id)
+      return true
+    },
     async consume() {
       const value = await redis.consume(key).catch(() => null)
       if (value !== phone) return false
@@ -79,9 +87,9 @@ export async function allowPin(flow: string, userId: string) {
 
 export async function consumePin(flow: string, userId: string) {
   if (flow !== 'recovery' && flow !== 'register') return false
-  const key = await referenceKey('beta_pin', flow)
-  if (!key) return false
-  const value = await redis.consume(key).catch(() => null)
+  const reference = await readReference('beta_pin', flow)
+  if (!reference) return false
+  const value = await redis.consume(reference.key).catch(() => null)
   if (value !== userId) return false
   const jar = await cookies()
   jar.delete('beta_pin')

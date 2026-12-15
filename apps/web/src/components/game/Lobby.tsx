@@ -272,6 +272,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     if (!requireBrowserSupport()) return
 
     if (!view.isPlaceholder) {
+      sessionStorage.setItem(`minEntry_${room.roomId}`, String(view.minEntryCents))
       router.push(`/play/${room.roomId}`)
       return
     }

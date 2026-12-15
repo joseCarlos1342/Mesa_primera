@@ -19,7 +19,7 @@ export async function transferToPlayer(_operationId: string, _recipientId: strin
 
 const aliasSchema = z.string().trim().regex(/^[\p{L}\p{N}_]{3,20}$/u)
 const recipientSchema = z.object({ id: z.uuid(), username: aliasSchema })
-const requestSchema = z.object({ operationId: z.uuid(), recipientId: z.uuid(), amountCents: betaTransferAmount })
+const requestSchema = z.object({ operationId: z.uuid().toLowerCase(), recipientId: z.uuid().toLowerCase(), amountCents: betaTransferAmount })
 const receiptSchema = z.object({
   success: z.literal(true), idempotent: z.boolean(), sender_id: z.uuid(), recipient_id: z.uuid(),
   operation_id: z.uuid(), amount_cents: betaTransferAmount, sender_balance_after: z.int().min(5_000_000),
@@ -91,9 +91,10 @@ function rejected(error: string, retryable = false) {
   return { success: false as const, error, retryable }
 }
 
-export async function sendBetaTransfer(operationId: string, recipientId: string, amountCents: number) {
-  const input = requestSchema.safeParse({ operationId, recipientId, amountCents })
+export async function sendBetaTransfer(operation: string, recipient: string, amountCents: number) {
+  const input = requestSchema.safeParse({ operationId: operation, recipientId: recipient, amountCents })
   if (!input.success) return rejected('Revisa el envío. Solo puedes enviar de 1.000 a 50.000 fichas en múltiplos de 1.000.')
+  const { operationId, recipientId } = input.data
   const access = await checkAccess('send')
   if (!access.supabase) return rejected(access.error)
   if (access.userId === recipientId) return rejected('Elige a otro jugador.')

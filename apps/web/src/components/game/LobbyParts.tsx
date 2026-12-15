@@ -199,7 +199,7 @@ export function toTableView(room: {
     isCustom,
     occupied,
     capacity,
-    minEntryCents: Number(db?.min_entry_cents || meta.minEntry || 5_000_000),
+    minEntryCents: Number(meta.minEntry || db?.min_entry_cents || 5_000_000),
     minPiqueCents: Number(db?.min_pique_cents || meta.minPique || 500_000),
     enabledChips: isCustom ? 6 - disabledChips : undefined,
     state: !isPlaceholder && reserved >= capacity ? 'full' : occupied > 0 ? 'waiting' : 'free',

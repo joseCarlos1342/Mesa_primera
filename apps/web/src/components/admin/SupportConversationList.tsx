@@ -61,13 +61,48 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
 
     // El socket solo anuncia la referencia. La sesión AAL2 autoriza la consulta.
     let active = true;
+    let version = 0;
+    let syncing = false;
     const pending = new Set<string>();
     const changed = new Set<string>();
     function invalidate(id: string) {
+      version++;
       if (pending.has(id)) changed.add(id);
     }
+
+    // La conexión nueva puede haber perdido altas y cambios de estado. Una
+    // respuesta de la sesión anterior nunca debe restaurar la bandeja.
+    async function refresh() {
+      version++;
+      if (!active || syncing) return;
+      syncing = true;
+      try {
+        while (active) {
+          const atStart = version;
+          const { data } = await listAllTickets();
+          if (!active || !data) return;
+          if (atStart !== version) continue;
+          setTickets(previous => {
+            const closed = new Set(previous.filter(row => row.status === 'finalized').map(row => row.id));
+            const fresh = new Map(data.map(row => [row.id, {
+              ...row, awaitingResponse: row.status !== 'finalized' && row.last_message_from === 'player',
+            }]));
+            // Conservar las filas fuera de la primera página y los cierres locales.
+            return [...Array.from(fresh.values()).filter(row => !closed.has(row.id)),
+              ...previous.filter(row => closed.has(row.id) || !fresh.has(row.id))];
+          });
+          return;
+        }
+      } catch {
+        // Mantener la última lectura confirmada hasta recuperar la conexión.
+      } finally {
+        syncing = false;
+      }
+    }
+    s.on('connect', refresh);
     s.on('support:ticket-created', async ({ ticketId }: { ticketId: string }) => {
       if (!ticketId || pending.has(ticketId)) return;
+      version++;
       pending.add(ticketId);
       try {
         let ticket: TicketWithUser | undefined;
@@ -76,12 +111,13 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
           const result = await listAllTickets(undefined, ticketId);
           ticket = result.data?.find(row => row.id === ticketId);
         } while (active && changed.has(ticketId));
-        if (!active || !ticket) return;
+        if (!active) return;
+        if (!ticket) return await refresh();
         const row = { ...ticket, awaitingResponse: ticket.status !== 'finalized' && ticket.last_message_from === 'player' };
         setTickets(prev => prev.some(t => t.id === ticketId) ? prev : [row, ...prev]);
         if (row.awaitingResponse) playNotification();
       } catch {
-        // Un aviso no sustituye el historial ni permite reconstruir un ticket sin autorización.
+        await refresh();
       } finally {
         pending.delete(ticketId);
         changed.delete(ticketId);

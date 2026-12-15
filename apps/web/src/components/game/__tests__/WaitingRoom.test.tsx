@@ -320,11 +320,11 @@ describe('envío en sala de espera', () => {
     mockStatus.mockReset().mockResolvedValue({ used: false })
   })
 
-  function showTable() {
+  function showTable(players = makePlayers()) {
     const unsubscribe = jest.fn()
     const onMessage = jest.fn(() => unsubscribe)
     const room = { ...makeRoom(), onMessage } as unknown as Room
-    const props = { ...baseProps, room, players: makePlayers() }
+    const props = { ...baseProps, room, players }
     const view = render(<WaitingRoom {...props} />)
     fireEvent.click(screen.getByRole('button', { name: 'Enviar fichas' }))
     return { unsubscribe, room, onMessage, props, ...view }
@@ -391,16 +391,24 @@ describe('envío en sala de espera', () => {
   })
 
   it('no admite destinatario ausente, su salida al confirmar ni cuenta atrás', async () => {
-    const { props, rerender, room } = showTable()
+    const players = [...makePlayers(), { id: 'p3', nickname: 'Caro', chips: 5_000_000, isReady: false, connected: true }]
+    const { props, rerender, room } = showTable(players)
     const select = await screen.findByRole('combobox')
     fireEvent.change(screen.getByLabelText('Cantidad de fichas'), { target: { value: '1000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Revisar envío' }))
     expect(screen.getByRole('alert')).toHaveTextContent(/jugador/i)
     fireEvent.change(select, { target: { value: 'p2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Revisar envío' }))
-    rerender(<WaitingRoom {...props} players={makePlayers([{}, { connected: false }])} />)
+    const dialog = screen.getByRole('dialog')
+    const remaining = players.map(player => player.id === 'p2' ? { ...player, connected: false } : player)
+    rerender(<WaitingRoom {...props} players={remaining} />)
+    expect(screen.getByRole('dialog')).toBe(dialog)
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('El jugador salió de la mesa')
     expect(screen.queryByRole('button', { name: 'Confirmar envío' })).not.toBeInTheDocument()
-    rerender(<WaitingRoom {...props} countdown={4} />)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Editar' }))
+    expect(within(dialog).getByRole('option', { name: 'Caro' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('option', { name: 'Beto' })).toBeNull()
+    rerender(<WaitingRoom {...props} players={remaining} countdown={4} />)
     expect(screen.queryByRole('button', { name: 'Enviar fichas' })).not.toBeInTheDocument()
     expect(room.send).not.toHaveBeenCalled()
   })

@@ -20,7 +20,8 @@ const socket = {
   removeAllListeners: jest.fn(() => socketHandlers.clear()),
   emit: jest.fn(),
   on: jest.fn((event: string, handler: (payload: any) => void) => {
-    socketHandlers.set(event, handler)
+    const previous = socketHandlers.get(event)
+    socketHandlers.set(event, previous ? payload => { previous(payload); handler(payload) } : handler)
   }),
   disconnect: jest.fn(),
 }
@@ -345,14 +346,65 @@ describe('SupportChat', () => {
     expect(screen.getByText('Ya revisamos tu solicitud')).toBeInTheDocument()
     expect(getSupportTicketHistory).toHaveBeenCalledWith('ticket-1')
     expect(getSupportTicket).toHaveBeenCalledWith('ticket-1')
-    socketHandlers.get('connect')?.(undefined)
-    socketHandlers.get('connect')?.(undefined)
+    act(() => socketHandlers.get('connect')?.(undefined))
+    act(() => socketHandlers.get('connect')?.(undefined))
     expect(socket.emit.mock.calls.filter(([event]) => event === 'support:join')).toEqual([
       ['support:join', 'ticket-1'], ['support:join', 'ticket-1'],
     ])
     unmount()
     expect(socket.emit).toHaveBeenCalledWith('support:leave', 'ticket-1')
     expect(socket.disconnect).toHaveBeenCalled()
+  })
+
+  it.each([false, true])('sincroniza estado, respuestas y adjuntos al reconectar el chat (admin %s)', async isAdmin => {
+    render(<SupportChat userId={isAdmin ? 'player' : 'user-1'} adminId="user-1" isAdmin={isAdmin} embedded ticketId="ticket-1" />)
+    await screen.findByText('Necesito ayuda con mi mesa')
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
+      messages: [...defaultHistory.data.messages, { ...defaultHistory.data.messages[1], id: 'nuevo', message: 'Respuesta durante el corte' }],
+      attachments: [{ id: 'recuperado', file_name: 'consulta.pdf', storage_path: 'prueba' }],
+    } })
+    ;(getSupportTicket as jest.Mock).mockResolvedValueOnce({ data: { status: 'finalized' } })
+    await act(async () => { socketHandlers.get('connect')?.(undefined) })
+    expect(screen.getByText('Respuesta durante el corte')).toBeVisible()
+    expect(screen.getAllByText('Necesito ayuda con mi mesa')).toHaveLength(1)
+    expect(screen.getByText(/consulta.pdf/)).toBeVisible()
+    expect(screen.getByText('Chat finalizado')).toBeVisible()
+    expect(socket.emit).toHaveBeenCalledWith('support:join', 'ticket-1')
+  })
+
+  it('actualiza la lista abierta al reconectar y descarta la respuesta inicial obsoleta', async () => {
+    const stale = deferred<{ data: [] }>()
+    ;(listUserTickets as jest.Mock).mockReturnValueOnce(stale.promise).mockResolvedValueOnce({ data: [{
+      id: 'ticket-1', status: 'pending', last_message_preview: 'Ticket actualizado', created_at: '2026-05-24T10:00:00Z',
+    }] })
+    render(<SupportChat userId="user-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    await act(async () => { socketHandlers.get('connect')?.(undefined) })
+    await act(async () => stale.resolve({ data: [] }))
+    expect(screen.getByRole('button', { name: /ticket actualizado/i })).toBeVisible()
+  })
+
+  it('al reabrir una fila desactualizada conserva el cierre en vivo y vuelve a leer el estado', async () => {
+    const rows = ['Primera consulta', 'Segunda consulta'].map((title, index) => ({
+      id: 'ticket-' + (index + 1), status: 'pending', last_message_preview: title, created_at: '2026-05-24T10:00:00Z',
+    }))
+    ;(listUserTickets as jest.Mock).mockResolvedValue({ data: rows })
+    render(<SupportChat userId="user-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    fireEvent.click(await screen.findByRole('button', { name: /primera consulta/i }))
+    await screen.findByText('Necesito ayuda con mi mesa')
+    fireEvent.click(screen.getByRole('button', { name: 'Volver' }))
+    await screen.findByRole('button', { name: /primera consulta/i })
+    act(() => socketHandlers.get('support:ticket-finalized')?.({ ticketId: 'ticket-1' }))
+    fireEvent.click(screen.getByRole('button', { name: /primera consulta/i }))
+    await screen.findByText('Necesito ayuda con mi mesa')
+    expect(screen.getByText('Consulta finalizada')).toBeVisible()
+    expect(screen.queryByLabelText('Mensaje para soporte')).not.toBeInTheDocument()
+    expect(getSupportTicket).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Volver' }))
+    fireEvent.click(await screen.findByRole('button', { name: /segunda consulta/i }))
+    expect(await screen.findByLabelText('Mensaje para soporte')).toBeEnabled()
+    expect(getSupportTicket).toHaveBeenLastCalledWith('ticket-2')
   })
 
   it('muestra la lista de tickets del jugador y abre el historial seleccionado', async () => {
@@ -465,7 +517,7 @@ describe('SupportChat', () => {
     mockAuth('TOKEN_REFRESHED', { ...session, access_token: 'nuevo' })
     expect(socket.disconnect).toHaveBeenCalledTimes(1)
     expect(io).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ auth: { accessToken: 'nuevo' } }))
-    socketHandlers.get('connect')?.(undefined)
+    act(() => socketHandlers.get('connect')?.(undefined))
     expect(socket.emit).toHaveBeenCalledWith('support:join', 'ticket-1')
     mockAuth('SIGNED_IN', { access_token: 'otro', user: { id: 'otro' } })
     expect(socket.disconnect).toHaveBeenCalledTimes(2)
@@ -790,6 +842,18 @@ describe('SupportChat', () => {
     expect(popup.close).toHaveBeenCalledTimes(1)
   })
 
+  it.each([true, false])('informa del fallo de red sin anunciar un archivo al chat (embebido %s)', async embedded => {
+    ;(uploadSupportAttachment as jest.Mock).mockRejectedValueOnce(new Error('offline'))
+    render(<SupportChat userId="user-1" embedded={embedded} ticketId="ticket-1" />)
+    if (!embedded) act(() => window.dispatchEvent(new Event('open-support-chat')))
+    await screen.findByText('Necesito ayuda con mi mesa')
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['x'], 'prueba.png', { type: 'image/png' })] },
+    })
+    expect(await screen.findByText('No pudimos confirmar la subida del archivo.')).toBeVisible()
+    expect(socket.emit).not.toHaveBeenCalledWith('support:attachment-added', expect.anything())
+  })
+
   it('muestra error de adjunto como mensaje de sistema', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     ;(uploadSupportAttachment as jest.Mock).mockResolvedValueOnce({ error: 'Archivo demasiado grande' })
@@ -919,7 +983,7 @@ describe('SupportChat', () => {
     act(() => window.dispatchEvent(new Event('open-support-chat')))
     fireEvent.click(await screen.findByRole('button', { name: 'Nueva consulta' }))
     await waitFor(() => expect(getSupportTicket).toHaveBeenCalledWith('uuid-ticket'))
-    socketHandlers.get('connect')?.(undefined)
+    act(() => socketHandlers.get('connect')?.(undefined))
     socket.emit.mockClear()
     socket.disconnect.mockClear()
     const input = screen.getByLabelText('Mensaje para soporte')
@@ -939,7 +1003,7 @@ describe('SupportChat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar soporte' }))
     expect(socket.disconnect).not.toHaveBeenCalled()
     expect(socket.emit).toHaveBeenCalledWith('support:leave', 'uuid-ticket')
-    socketHandlers.get('connect')?.(undefined)
+    act(() => socketHandlers.get('connect')?.(undefined))
     expect(socket.emit).toHaveBeenLastCalledWith('support:join', 'otro-ticket')
   })
 

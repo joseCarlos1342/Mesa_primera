@@ -365,7 +365,7 @@ describe('Lobby', () => {
           roomId: 'live-room-1',
           clients: 3,
           maxClients: 7,
-          metadata: { tableName: 'Mesa #1', activePlayers: 3, totalReservedSeats: 3 },
+          metadata: { tableName: 'Mesa #1', activePlayers: 3, totalReservedSeats: 3, minEntry: 3_000_000 },
         },
       ])
     })
@@ -374,6 +374,7 @@ describe('Lobby', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
 
     expect(push).toHaveBeenCalledWith('/play/live-room-1')
+    expect(sessionStorage.getItem('minEntry_live-room-1')).toBe('3000000')
   })
 
   it('usa clients y maxClients por defecto para una sala activa incompleta', async () => {

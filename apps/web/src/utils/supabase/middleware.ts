@@ -108,25 +108,17 @@ export async function updateSession(
       .eq('id', user.id)
       .single()
 
-    let role: string
-    let lastDeviceId: string | null = null
-    // Profile data for completeness + PIN checks (available regardless of fallback path)
-    let playerProfile: { phone: string | null; username: string | null; full_name: string | null; avatar_url: string | null; has_pin: boolean | null } | null = null
-
-    if (profileError || !profile) {
-      // Fallback: last_device_id column might not exist yet (migration pending)
-      const { data: fallback } = await supabase
-        .from('profiles')
-        .select('role, phone, username, full_name, avatar_url, has_pin')
-        .eq('id', user.id)
-        .single()
-      role = fallback?.role || 'player'
-      playerProfile = fallback
-    } else {
-      role = profile.role || 'player'
-      lastDeviceId = profile.last_device_id ?? null
-      playerProfile = profile
+    // La sesión única requiere last_device_id. Si falla la consulta, no
+    // admitir al usuario sin verificar el dispositivo ni invalidar su sesión.
+    if (profileError) {
+      return new NextResponse('No pudimos comprobar tu sesión. Inténtalo de nuevo.', {
+        status: 503,
+        headers: { 'cache-control': 'no-store' },
+      })
     }
+    const role = profile?.role ?? 'player'
+    const lastDeviceId = profile?.last_device_id
+    const playerProfile = profile
 
     // Auth ya creó una sesión tras verificar el SMS. En ese intervalo solo
     // se abre el formulario. La acción consume el permiso ligado al usuario en Redis.

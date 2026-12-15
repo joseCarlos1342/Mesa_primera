@@ -47,6 +47,17 @@ describe('Envíos de Beta 1', () => {
     abortSignal.mockResolvedValue({ data: receipt, error: null })
   })
 
+  it('reconoce el recibo con UUID canónicos cuando se enviaron mayúsculas', async () => {
+    const operationId = 'a342e298-589a-4fef-b8e4-b81e797cc59d'
+    const recipientId = 'c342e298-589a-4fef-b8e4-b81e797cc59d'
+    abortSignal.mockResolvedValueOnce({ data: { ...receipt, operation_id: operationId, recipient_id: recipientId }, error: null })
+    expect(await sendBetaTransfer(operationId.toUpperCase(), recipientId.toUpperCase(), receipt.amount_cents))
+      .toMatchObject({ success: true, operationId })
+    expect(session.rpc).toHaveBeenCalledWith('transfer_beta_wallet', {
+      p_operation_id: operationId, p_recipient_id: recipientId, p_amount_cents: receipt.amount_cents,
+    })
+  })
+
   it('solo entrega el alias exacto y el id y nunca datos privados', async () => {
     abortSignal.mockResolvedValueOnce({ data: [
       { id: sender, username: 'Manu2' }, { id: recipient, username: 'Manu', phone: 'oculto' },

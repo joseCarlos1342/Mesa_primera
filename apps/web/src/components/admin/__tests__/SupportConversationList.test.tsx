@@ -376,6 +376,27 @@ describe('SupportConversationList', () => {
     expect(screen.queryByText(/No autorizado/)).not.toBeInTheDocument()
   })
 
+  it('recupera la bandeja al reconectar con el token renovado e ignora el resultado anterior', async () => {
+    const pending = deferred<{ data: ReturnType<typeof ticket>[] }>()
+    jest.mocked(listAllTickets).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ data: [ticket({ id: 'alta', last_message_preview: 'Tras renovar' })] })
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    socket.trigger('support:ticket-created', { ticketId: 'alta' })
+    mockAuth('TOKEN_REFRESHED', { ...session, access_token: 'renovado' })
+    socket.trigger('connect', undefined)
+    await act(async () => pending.resolve({ data: [ticket({ id: 'alta', last_message_preview: 'Antiguo' })] }))
+    expect(screen.getByText(/Tras renovar/)).toBeInTheDocument()
+    expect(screen.queryByText(/Antiguo/)).not.toBeInTheDocument()
+  })
+
+  it('si se pierde la consulta de alta recarga las filas autorizadas de la bandeja', async () => {
+    jest.mocked(listAllTickets).mockRejectedValueOnce(new Error('red'))
+      .mockResolvedValueOnce({ data: [ticket({ id: 'reintento', last_message_preview: 'Recuperado' })] })
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    await act(async () => socket.trigger('support:ticket-created', { ticketId: 'reintento' }))
+    expect(screen.getByText(/Recuperado/)).toBeInTheDocument()
+  })
+
   it('procesa nuevos tickets autenticados sin duplicarlos', async () => {
     render(<SupportConversationList adminId="admin-1" initialTickets={[ticket({ id: 'legacy-1', last_message_preview: 'Antes' })]} />)
     await waitFor(() => expect(mockIo).toHaveBeenCalled())

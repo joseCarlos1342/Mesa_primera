@@ -57,20 +57,32 @@ export async function getWalletData() {
   if ('error' in access) return { error: access.error, betaAccessDenied: true }
   const { supabase, userId } = access
 
-  const { data: wallet, error: walletError } = await supabase
-    .from('wallets')
-    .select('currency,balance_cents')
-    .eq('user_id', userId)
-    .maybeSingle()
-
-  if (walletError || wallet?.currency !== 'DEMO'
-    || !Number.isSafeInteger(wallet.balance_cents) || wallet.balance_cents < 0) {
-    return { error: 'No pudimos confirmar tu saldo de fichas.' }
+  const readBalance = async () => {
+    const { data, error } = await supabase
+      .from('wallets')
+      .select('currency,balance_cents,updated_at')
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (error || data?.currency !== 'DEMO' || !Number.isSafeInteger(data.balance_cents)
+      || data.balance_cents < 0 || !data.updated_at) return null
+    return data
   }
 
-  const movements = await readMovements(supabase, userId)
-  if ('error' in movements) return { error: movements.error }
-  return { wallet, transactions: movements.transactions }
+  // Cada RPC de fichas actualiza la billetera junto al ledger. Si la revisión
+  // cambia mientras paginamos, descartar el conjunto y volver a leer una vez.
+  const unavailable = 'No pudimos confirmar tu saldo de fichas.'
+  let wallet = await readBalance()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!wallet) return { error: unavailable }
+    const movements = await readMovements(supabase, userId)
+    if ('error' in movements) return { error: movements.error }
+    const current = await readBalance()
+    if (current && wallet.updated_at === current.updated_at && wallet.balance_cents === current.balance_cents) {
+      return { wallet: { currency: wallet.currency, balance_cents: wallet.balance_cents }, transactions: movements.transactions }
+    }
+    wallet = current
+  }
+  return { error: unavailable }
 }
 
 export async function getWalletHistory() {
@@ -93,7 +105,7 @@ const rechargeReceipt = z.object({
 const uncertain = 'No pudimos confirmar la recarga. Revisa el historial o vuelve a intentarlo con la misma solicitud.'
 
 export async function claimBetaRecharge(operationId: unknown) {
-  const operation = z.uuid().safeParse(operationId)
+  const operation = z.uuid().toLowerCase().safeParse(operationId)
   if (!operation.success) return { error: 'La solicitud no es válida. Vuelve a abrir la billetera.' }
 
   // La bienvenida confirma que la sesión pertenece a un jugador habilitado.

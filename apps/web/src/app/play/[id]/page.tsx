@@ -40,7 +40,7 @@ function recoveryExpired(recovered: RecoveredRoom) {
 }
 
 function clearSeatSession(roomId: string) {
-  for (const key of ['reconnectionToken', 'reconnectUntil', 'nickname', 'avatarUrl', 'chips']) {
+  for (const key of ['reconnectionToken', 'reconnectUntil', 'nickname', 'avatarUrl', 'chips', 'minEntry']) {
     sessionStorage.removeItem(`${key}_${roomId}`)
   }
 }
@@ -122,7 +122,9 @@ function GameRoomSession() {
   const [entryAllowed, setEntryAllowed] = useState(false)
   const [attempt, setAttempt] = useState<{ recovered?: RecoveredRoom }>({})
   const [notice, setNotice] = useState<'network' | 'timeout' | 'expired' | null>(null)
-  const [checking, setChecking] = useState(false)
+  const [checkingAttempt, setCheckingAttempt] = useState<typeof attempt | null>(null)
+  const checking = checkingAttempt === attempt
+  const [syncExpired, setSyncExpired] = useState(false)
   const [feedback, setFeedback] = useState('')
   const connectionRef = useRef<AbortController | null>(null)
   /** Marca si el jugador abandonó intencionalmente (evita auto-reconexión) */
@@ -279,6 +281,17 @@ function GameRoomSession() {
     }
   }, [])
 
+  // Todas las vías de recuperación esperan estado y cartas en la misma sala.
+  useEffect(() => {
+    if (!room || !isReconnecting || syncExpired) return
+    const timer = window.setTimeout(() => {
+      if (connectionRef.current?.signal.aborted) return
+      room.send('request-resync')
+      setSyncExpired(true)
+    }, 5_000)
+    return () => window.clearTimeout(timer)
+  }, [room, isReconnecting, syncExpired])
+
   useEffect(() => {
     if (!roomId || !entryAllowed) return
 
@@ -286,7 +299,8 @@ function GameRoomSession() {
     connectionRef.current = connection
     const cancelled = () => connection.signal.aborted || abandonedRef.current
     let activeRoom: Room | undefined
-    let syncTimeout: number
+    setSyncExpired(false)
+    setFeedback('')
     const tokenKey = `reconnectionToken_${roomId}`
     const deadlineKey = `reconnectUntil_${roomId}`
 
@@ -365,8 +379,11 @@ function GameRoomSession() {
               setLoading(false)
               return
             }
-            if (wallet.balance_cents < 5_000_000) {
-              setError('Fichas insuficientes. Necesitas al menos 50.000 fichas. Consulta en Billetera si aún tienes disponible tu recarga gratuita.')
+            // El lobby conoce el mínimo de la mesa. En enlaces directos el motor
+            // lo comprueba al reservar, sin asumir el valor de una mesa común.
+            const entry = Number(sessionStorage.getItem(`minEntry_${roomId}`))
+            if (Number.isSafeInteger(entry) && entry > 0 && wallet.balance_cents < entry) {
+              setError(`Fichas insuficientes. Necesitas al menos ${formatChips(entry)} fichas. Consulta en Billetera si aún tienes disponible tu recarga gratuita.`)
               setLoading(false)
               return
             }
@@ -450,7 +467,6 @@ function GameRoomSession() {
         joinedRoom.onLeave((code) => {
           if (cancelled() || activeRoom !== joinedRoom) return
           activeRoom = undefined
-          window.clearTimeout(syncTimeout)
           if (code === SEAT_RELEASED_CLOSE_CODE) return seatReleased()
           if (code === 1000) return
           reconnectDeadline(roomId)
@@ -479,7 +495,6 @@ function GameRoomSession() {
         let receivedCards = 0
         const completeSync = () => {
           if (expectedCards === undefined || (expectedCards > 0 && expectedCards !== receivedCards)) return
-          window.clearTimeout(syncTimeout)
           setIsReconnecting(false)
         }
 
@@ -521,7 +536,7 @@ function GameRoomSession() {
           }
           expectedCards = state.phase === 'LOBBY' || state.phase === 'STARTING'
             ? 0
-            : state.players.get(joinedRoom.sessionId)?.cardCount ?? 0
+            : state.players.get(joinedRoom.sessionId)?.cardCount
           completeSync()
           const prevPhase = prevPhaseRef.current;
           prevPhaseRef.current = state.phase;
@@ -670,11 +685,6 @@ function GameRoomSession() {
         // pero el mensaje puede llegar antes de que los listeners estén activos.
         // Este request-resync garantiza la entrega después de registrar todos los handlers.
         joinedRoom.send('request-resync')
-        if (savedToken || attempt.recovered) {
-          syncTimeout = window.setTimeout(() => {
-            if (!cancelled() && activeRoom === joinedRoom) joinedRoom.send('request-resync')
-          }, 5_000)
-        }
       } catch (err: unknown) {
         if (cancelled()) return
         setError(matchmakingMessage(err))
@@ -687,7 +697,6 @@ function GameRoomSession() {
     return () => {
       connection.abort()
       window.clearTimeout(start)
-      window.clearTimeout(syncTimeout)
       if (!abandonedRef.current) void activeRoom?.leave(false)
     }
   }, [roomId, router, entryAllowed, attempt])
@@ -695,7 +704,7 @@ function GameRoomSession() {
   async function checkRecovery() {
     const connection = connectionRef.current
     if (!connection || checking) return
-    setChecking(true)
+    setCheckingAttempt(attempt)
     setFeedback('')
     try {
       const result = await resolveRecoveredRoom(roomId)
@@ -708,6 +717,7 @@ function GameRoomSession() {
       } else {
         setNotice(null)
         setRecovery(result)
+        setSyncExpired(false)
         if (room?.roomId === result.recoveredRoomId) {
           room.send('request-resync')
         } else {
@@ -717,7 +727,7 @@ function GameRoomSession() {
     } catch {
       if (!connection.signal.aborted) setFeedback('No pudimos confirmar el estado. Revisa tu conexión.')
     } finally {
-      if (!connection.signal.aborted) setChecking(false)
+      if (!connection.signal.aborted) setCheckingAttempt(current => current === attempt ? null : current)
     }
   }
 
@@ -790,6 +800,7 @@ function GameRoomSession() {
   if (isReconnecting) {
     const review = recovery && recoverySecondsRemaining === 0 && recovery.status === 'recovery_pending'
     const stopped = review || notice === 'timeout' || notice === 'expired'
+    const retrySync = !stopped && room && syncExpired
     let title = 'Volviendo a tu mesa'
     let message = 'Sincronizando tu mesa...'
     if (review) {
@@ -804,6 +815,9 @@ function GameRoomSession() {
     } else if (notice === 'network') {
       title = 'Reconectando a tu mesa'
       message = 'Revisa tu conexión. Reintentaremos durante un máximo de 60 segundos.'
+    } else if (retrySync) {
+      title = 'Falta sincronizar tu mesa'
+      message = 'Aún no recibimos la partida completa. Puedes pedirla de nuevo sin salir de la mesa.'
     } else if (recovery) {
       message = recovery.status === 'resumed'
         ? 'Recuperando tu mesa... La mesa se reanudó.'
@@ -819,6 +833,10 @@ function GameRoomSession() {
         checking={checking}
         feedback={feedback}
         onCheck={stopped ? checkRecovery : undefined}
+        onRetry={retrySync ? () => {
+          room.send('request-resync')
+          setSyncExpired(false)
+        } : undefined}
         onExit={exitRecovery}
       />
     )

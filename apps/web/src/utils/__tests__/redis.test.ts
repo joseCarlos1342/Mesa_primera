@@ -3,6 +3,7 @@ let mockHeadersImpl: () => Promise<{ get: (name: string) => string | null }>
 
 class MockRedis {
   status = 'ready'
+  disconnect = jest.fn(() => { this.status = 'end' })
   connect = jest.fn<Promise<void>, []>()
   static publish = jest.fn()
   static setex = jest.fn()
@@ -120,6 +121,17 @@ describe('redis utils', () => {
     await expect(checkRateLimit('ip:2', 2, 60)).resolves.toEqual({ success: false, limit: 2, remaining: 0, reset: 60 })
   })
 
+  it('amplía el TTL solo si la referencia aún existe, sin recrear ni sobreescribir valores', async () => {
+    const { redis } = await loadRedisModule('redis://localhost:6380')
+    MockRedis.expire.mockResolvedValueOnce(1).mockResolvedValueOnce(0)
+    await expect(redis.expire('beta_sms:register:one', 600)).resolves.toBe(true)
+    await expect(redis.expire('beta_sms:register:one', 600)).resolves.toBe(false)
+    expect(MockRedis.expire).toHaveBeenCalledWith('beta_sms:register:one', 600)
+    expect(MockRedis.setex).not.toHaveBeenCalled()
+    const offline = await loadRedisModule()
+    await expect(offline.redis.expire('beta_sms:register:one', 600)).resolves.toBe(false)
+  })
+
   it('cae a memoria si Redis falla durante rate limit', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
     MockRedis.incr.mockRejectedValueOnce(new Error('ECONNREFUSED'))
@@ -158,6 +170,38 @@ describe('redis utils', () => {
     ready()
     expect((await results).every(limit => limit.success)).toBe(true)
     expect(MockRedis.eval).toHaveBeenCalledTimes(2)
+  })
+
+  it('corta una apertura sin respuesta, recupera la siguiente y no reenvía GETDEL', async () => {
+    const { redis, checkDistributedRateLimit } = await loadRedisModule('redis://localhost:6380')
+    jest.useFakeTimers()
+    try {
+      const client = redisInstances[0]
+      client.status = 'wait'
+      const pending = Promise.withResolvers<void>()
+      client.connect.mockImplementationOnce(() => {
+        client.status = 'connecting'
+        return pending.promise
+      })
+      const aborted = Promise.all([
+        expect(redis.consume('once')).rejects.toThrow('One-time value store unavailable'),
+        expect(checkDistributedRateLimit('sms', 1, 60)).rejects.toThrow('Distributed rate limiter unavailable'),
+      ])
+      await jest.advanceTimersByTimeAsync(3000)
+      expect(client.disconnect).toHaveBeenCalledTimes(1)
+      await aborted
+      expect(MockRedis.call).not.toHaveBeenCalled()
+      expect(MockRedis.eval).not.toHaveBeenCalled()
+      client.connect.mockResolvedValueOnce(undefined)
+      MockRedis.get.mockResolvedValueOnce('ready')
+      await expect(redis.get('ping')).resolves.toBe('ready')
+      expect(client.connect).toHaveBeenCalledTimes(2)
+      pending.resolve()
+      await Promise.resolve()
+      expect(MockRedis.call).not.toHaveBeenCalled()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('rechaza el envío si la conexión inicial de Redis falla', async () => {

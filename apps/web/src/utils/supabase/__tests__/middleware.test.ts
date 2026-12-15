@@ -15,7 +15,12 @@ jest.mock('@supabase/ssr', () => ({
 // Build a minimal NextResponse mock
 const mockRedirectHeaders = new Map<string, string>()
 const mockDeletedCookies: string[] = []
-const mockNextResponseCookies = { getAll: () => [{ name: 'sb-token', value: '', maxAge: 0 }], set: jest.fn(), delete: jest.fn((n: string) => mockDeletedCookies.push(n)) }
+const mockSetCookie = jest.fn()
+const mockNextResponseCookies = {
+  getAll: () => mockSetCookie.mock.calls.map(([name, value, options]) => ({ name, value, ...options })),
+  set: mockSetCookie,
+  delete: jest.fn((n: string) => mockDeletedCookies.push(n)),
+}
 
 jest.mock('next/server', () => {
   function MockNextResponse(body?: BodyInit | null, init?: ResponseInit) {
@@ -107,7 +112,13 @@ function mockSupabase(overrides: {
     }),
   }
 
-  ;(createServerClient as jest.Mock).mockReturnValue(supabase)
+  ;(createServerClient as jest.Mock).mockImplementation((_url, _key, { cookies }) => {
+    supabase.auth.signOut.mockImplementation(async () => {
+      cookies.setAll([{ name: 'sb-token', value: '', options: { path: '/', maxAge: 0 } }])
+      return {}
+    })
+    return supabase
+  })
   return supabase
 }
 
@@ -378,6 +389,14 @@ describe('middleware – profile completeness enforcement', () => {
     expect(res.headers.get('location')).toContain('/login/player')
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
     expect(res.cookies.set).toHaveBeenCalledWith(expect.objectContaining({ name: 'sb-token', maxAge: 0 }))
+  })
+
+  it('si falla la consulta del dispositivo bloquea el acceso sin cerrar sesiones válidas', async () => {
+    const supabase = mockSupabase({ user: { id: 'u' }, profileError: true })
+    const res = await updateSession(makeRequest('/dashboard', { session_device_id: 'active' }))
+    expect(res.status).toBe(503)
+    expect(supabase.auth.signOut).not.toHaveBeenCalled()
+    expect(supabase.from).toHaveBeenCalledTimes(1)
   })
 
   it('la ausencia de la cookie de dispositivo no permite saltarse el cierre de sesión', async () => {

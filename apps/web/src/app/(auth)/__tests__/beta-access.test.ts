@@ -14,7 +14,7 @@ jest.mock('@/lib/security/turnstile', () => ({ verifyTurnstile: jest.fn().mockRe
 jest.mock('../auth-actions-helpers', () => ({ enforceSessionPolicy: jest.fn() }))
 jest.mock('@/app/actions/anti-fraud', () => ({ enforceRateLimiting: jest.fn().mockResolvedValue({ success: true }) }))
 jest.mock('@/utils/redis', () => ({
-  redis: { setex: jest.fn(), get: jest.fn(), consume: jest.fn() },
+  redis: { setex: jest.fn(), get: jest.fn(), consume: jest.fn(), expire: jest.fn() },
   checkDistributedRateLimit: jest.fn(),
   getClientIp: jest.fn().mockResolvedValue('192.0.2.1'),
 }))
@@ -48,6 +48,7 @@ beforeEach(() => {
   ;(cookies as jest.Mock).mockResolvedValue({
     get: (name: string) => ({ value: cookie.get(name) }), set: write, delete: (name: string) => cookie.delete(name),
   })
+  ;(redis.expire as jest.Mock).mockImplementation(async key => store.has(key))
   ;(redis.get as jest.Mock).mockImplementation(async (key) => store.get(key) ?? null)
   ;(redis.setex as jest.Mock).mockImplementation(async (key, _, value) => { store.set(key, value); return 'OK' })
   ;(redis.consume as jest.Mock).mockImplementation(async (key) => {
@@ -242,4 +243,74 @@ it('un error de dispositivo o sanción bloquea el login incluso si existe la coo
 it('el cierre de sesión descarta destinos externos', async () => {
   await expect(actions.signOut('//external.invalid/')).rejects.toThrow('NEXT_REDIRECT')
   expect(redirect).toHaveBeenCalledWith('/login/player')
+})
+
+
+it('renueva la misma referencia y la cookie diez minutos después de reenviar el SMS', async () => {
+  await createAccount()
+  const id = cookie.get('beta_sms')
+  write.mockClear()
+  await expect(actions.resendOtp('register', form({}))).resolves.toEqual({ ok: true })
+  expect(redis.expire).toHaveBeenCalledWith('beta_sms:register:' + id, 600)
+  expect(redis.setex).toHaveBeenCalledTimes(1)
+  expect(write).toHaveBeenCalledWith('beta_sms', id, expect.objectContaining({ maxAge: 600, httpOnly: true }))
+  await verifyAccount()
+})
+
+it('un fallo del proveedor no amplía el plazo anterior', async () => {
+  await createAccount()
+  write.mockClear()
+  auth.signInWithOtp.mockResolvedValueOnce({ error: { message: 'timeout' } })
+  await expect(actions.resendOtp('register', form({}))).resolves.toHaveProperty('error')
+  expect(redis.expire).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('no recrea una referencia consumida mientras se enviaba el nuevo SMS', async () => {
+  await createAccount()
+  write.mockClear()
+  auth.signInWithOtp.mockImplementationOnce(async () => {
+    await redis.consume('beta_sms:register:' + cookie.get('beta_sms'))
+    return { error: null }
+  })
+  await expect(actions.resendOtp('register', form({}))).resolves.toHaveProperty('error')
+  expect(write).not.toHaveBeenCalled()
+  await expect(actions.verifyOtp(null, form(otp))).resolves.toHaveProperty('error')
+  expect(auth.verifyOtp).not.toHaveBeenCalled()
+})
+
+it('no confirma el reenvío si Redis no puede ampliar el plazo', async () => {
+  await createAccount()
+  write.mockClear()
+  jest.mocked(redis.expire).mockRejectedValueOnce(new Error('offline'))
+  await expect(actions.resendOtp('register', form({}))).resolves.toHaveProperty('error')
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('un fallo de rotación tras confirmar el PIN cierra solo la sesión local y muestra una salida recuperable', async () => {
+  await createAccount()
+  await verifyAccount()
+  write.mockClear()
+  jest.mocked(redirect).mockClear()
+  jest.mocked(enforceSessionPolicy).mockImplementationOnce(jest.requireActual('../auth-actions-helpers').enforceSessionPolicy)
+  rpc.mockImplementation(async name => ({ data: null, error: name === 'rotate_my_profile_device' ? { code: 'offline' } : null }))
+  await expect(actions.setPlayerPin(null, form(pin))).resolves.toEqual({ error: expect.stringMatching(/inicia sesión de nuevo/i) })
+  expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+  expect(write).not.toHaveBeenCalled()
+  expect(redirect).not.toHaveBeenCalled()
+})
+
+it('retoma un alta sin PIN desde otro navegador con un nuevo SMS sin volver a crear la cuenta', async () => {
+  await createAccount()
+  cookie.clear()
+  store.clear()
+  rpc.mockImplementation(async name => ({ data: name === 'user_has_pin' ? false : null, error: null }))
+  await expect(actions.checkPhoneHasPin(phone)).resolves.toBe(false)
+  await expect(actions.loginWithPhone(null, form({ phone }))).rejects.toThrow('NEXT_REDIRECT')
+  expect(auth.signInWithOtp).toHaveBeenLastCalledWith({ phone: '+57' + phone, options: { shouldCreateUser: false } })
+  await expect(actions.verifyOtp(null, form({ ...otp, flow: 'login-set-pin' }))).rejects.toThrow('NEXT_REDIRECT')
+  expect(redirect).toHaveBeenLastCalledWith('/register/player/pin')
+  await expect(actions.setPlayerPin(null, form(pin))).rejects.toThrow('NEXT_REDIRECT')
+  expect(rpc).toHaveBeenCalledWith('sync_my_auth_profile', { p_confirm_pin: true })
+  expect(redirect).toHaveBeenLastCalledWith('/dashboard')
 })

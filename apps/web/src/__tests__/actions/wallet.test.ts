@@ -22,6 +22,7 @@ const entry = {
   balance_after_cents: credit.balance_after, created_at: '2026-12-14T12:00:00Z',
 }
 const wallet = { currency: 'DEMO', balance_cents: 0 }
+const revision = { ...wallet, updated_at: '2026-12-14T12:00:00Z' }
 const query = {
   select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), in: jest.fn().mockReturnThis(),
   order: jest.fn().mockReturnThis(), limit: jest.fn(), lt: jest.fn().mockReturnThis(), maybeSingle: jest.fn(),
@@ -37,7 +38,7 @@ beforeEach(() => {
   ;(prepareBetaPlayer as jest.Mock).mockResolvedValue({ supabase: session, userId: 'player' })
   ;(checkDistributedRateLimit as jest.Mock).mockResolvedValue({ success: true })
   session.auth.getUser.mockResolvedValue({ data: { user: { id: 'player' } }, error: null })
-  query.maybeSingle.mockResolvedValue({ data: wallet, error: null })
+  query.maybeSingle.mockResolvedValue({ data: revision, error: null })
   query.limit.mockResolvedValue({ data: [entry], error: null })
   abortSignal.mockResolvedValue({ data: credit, error: null })
 })
@@ -47,7 +48,7 @@ describe('Billetera de prueba', () => {
     expect(actions).not.toHaveProperty('createDepositRequest')
     const result = await getWalletData()
     expect(result).toEqual({ wallet, transactions: [{ ...entry, status: 'completed' }] })
-    expect(session.from.mock.calls).toEqual([['wallets'], ['ledger']])
+    expect(session.from.mock.calls).toEqual([['wallets'], ['ledger'], ['wallets']])
     expect(query.eq).toHaveBeenCalledWith('user_id', 'player')
     expect(query.in).toHaveBeenCalledWith('type', ['demo_welcome', 'demo_recharge', 'demo_transfer'])
     expect(query.order).toHaveBeenCalledWith('sequence', { ascending: false })
@@ -155,4 +156,23 @@ it('no pierde un envío ni la recarga entre más de cien ingresos y oculta secue
 it('rechaza un movimiento de transferencia inválido', async () => {
   query.limit.mockResolvedValueOnce({ data: [{ ...entry, type: 'demo_transfer', amount_cents: 100001 }] })
   expect(await getWalletHistory()).toHaveProperty('error')
+})
+
+it('no mezcla el saldo anterior con el recibo de una recarga concurrente', async () => {
+  const changed = { ...wallet, balance_cents: credit.balance_after, updated_at: '2026-12-14T12:00:01Z' }
+  query.maybeSingle.mockResolvedValueOnce({ data: revision, error: null }).mockResolvedValue({ data: changed, error: null })
+  expect(await getWalletData()).toEqual({ wallet: { currency: changed.currency, balance_cents: changed.balance_cents }, transactions: [{ ...entry, status: 'completed' }] })
+  expect(query.limit).toHaveBeenCalledTimes(2)
+})
+
+it('no expone un saldo si sigue cambiando durante el segundo intento', async () => {
+  let revision = 0
+  query.maybeSingle.mockImplementation(async () => ({ data: { ...wallet, updated_at: new Date(++revision).toISOString() }, error: null }))
+  expect(await getWalletData()).toHaveProperty('error')
+  expect(query.limit).toHaveBeenCalledTimes(2)
+})
+
+it('reconoce el UUID normalizado de una recarga ingresada en mayúsculas', async () => {
+  expect(await claimBetaRecharge(operation.toUpperCase())).toHaveProperty('receipt')
+  expect(session.rpc).toHaveBeenCalledWith('claim_beta_credit', { p_kind: 'recharge', p_operation_id: operation })
 })

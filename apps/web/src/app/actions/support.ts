@@ -400,6 +400,11 @@ export async function uploadSupportAttachment(
     p_file_name: file.name.trim().slice(0, 255) || `adjunto.${ext}`,
   })
   if (insertError || attachment?.storage_path !== storagePath || !attachment.id) {
+    // Tras perder el acuse, la transacción aún podría estar abierta. Una
+    // consulta sin filas solo permite limpiar si ya se confirmó el rechazo SQL.
+    if (!['P0001', 'P0429', '42501', '23505', '23514'].includes(insertError?.code ?? '')) {
+      return { error: 'No fue posible registrar el adjunto' }
+    }
     try {
       // Un cliente SSR con cookies podría verificar la ausencia bajo la RLS del usuario.
       const { url, serviceRoleKey } = getAdminSupabaseEnv()

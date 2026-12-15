@@ -60,20 +60,27 @@ async function rejectSession(supabase: AuthClient, error: string) {
 
 // El dispositivo solo queda marcado si la base acepta la operación.
 async function finishPlayerLogin(supabase: AuthClient, userId: string, trustDevice: boolean) {
-  if (trustDevice) {
-    const deviceId = crypto.randomUUID()
+  const deviceId = trustDevice ? crypto.randomUUID() : null
+  if (deviceId) {
     const { error } = await supabase.rpc('register_trusted_device', {
       p_device_id: deviceId,
       p_trust_days: DEVICE_TRUST_DAYS,
     })
     if (error) return rejectSession(supabase, 'No se pudo confirmar el dispositivo. Inicia sesión de nuevo.')
+  }
+  try {
+    await enforceSessionPolicy(userId)
+  } catch {
+    // El helper ya intenta cerrar la sesión local cuando falla la rotación.
+    return { error: 'No se pudo registrar la sesión. Inicia sesión de nuevo.' }
+  }
+  if (deviceId) {
     const jar = await cookies()
     jar.set(DEVICE_COOKIE_NAME, deviceId, {
       httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
       path: '/', maxAge: DEVICE_COOKIE_MAX_AGE,
     })
   }
-  await enforceSessionPolicy(userId)
   await setAppLockBypassCookie()
   redirect('/dashboard')
 }
@@ -384,7 +391,8 @@ export async function resendOtp(flow: ResendOtpFlow, formData: FormData): Promis
   const { error } = await supabase.auth.signInWithOtp({
     phone: challenge.phone, options: { shouldCreateUser: false },
   })
-  return error ? { error: smsError(error.message) } : { ok: true }
+  if (error) return { error: smsError(error.message) }
+  return await challenge.renew() ? { ok: true } : { error: expired }
 }
 
 /**

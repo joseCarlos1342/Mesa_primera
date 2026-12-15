@@ -734,11 +734,12 @@ describe('support actions', () => {
 
   it.each([
     { data: { id: 'att-committed' }, error: null },
+    { data: null, error: null },
     { data: null, error: { message: 'timeout' } },
     {},
   ])('limpia solo si confirma que no se registró y conserva ante %j', async verification => {
     const ticket = { id: ticketId, status: 'pending', user_id: user.id }
-    const rpc = jest.fn().mockResolvedValueOnce({ data: false }).mockResolvedValue({ error: { message: 'cerrado' } })
+    const rpc = jest.fn().mockResolvedValueOnce({ data: false }).mockResolvedValue({ error: { code: 'P0001', message: 'cerrado' } })
     const upload = jest.fn().mockResolvedValue({ error: null })
     const remove = jest.fn().mockResolvedValue({ data: [], error: null })
     const maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null })

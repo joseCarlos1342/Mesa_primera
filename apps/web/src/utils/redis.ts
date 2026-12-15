@@ -40,8 +40,22 @@ if (redisClient && process.env.NODE_ENV !== 'production') {
 let firstConnection: Promise<void> | undefined
 
 function waitForRedis(client: Redis) {
-  if (client.status === 'wait' && !firstConnection) {
-    firstConnection = client.connect().finally(() => { firstConnection = undefined })
+  if (!firstConnection && (client.status === 'wait' || client.status === 'end')) {
+    // El plazo incluye la negociación posterior a TCP. Al vencer, solo otra
+    // petición podrá abrir una conexión nueva, sin repetir operaciones previas.
+    let timer: ReturnType<typeof setTimeout>
+    firstConnection = Promise.race([
+      client.connect(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Redis connection timed out'))
+          client.disconnect()
+        }, 3000)
+      }),
+    ]).finally(() => {
+      clearTimeout(timer)
+      firstConnection = undefined
+    })
   }
   return firstConnection
 }
@@ -85,6 +99,13 @@ export const redis = {
     if (!redisClient) return null
     await waitForRedis(redisClient)
     return redisClient.get(key)
+  },
+
+  // EXPIRE no crea la clave si ya venció o fue consumida por GETDEL.
+  async expire(key: string, seconds: number) {
+    if (!redisClient) return false
+    await waitForRedis(redisClient)
+    return await redisClient.expire(key, seconds) === 1
   },
 
   async consume(key: string) {
