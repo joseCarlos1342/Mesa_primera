@@ -154,7 +154,7 @@ También intervienen los siguientes puntos de entrada.
 | `pendingDeposits` | `deposit_requests` WHERE `status = 'pending'` |
 | `pendingWithdrawals` | `withdrawal_requests` WHERE `status = 'pending'` |
 | `activeUsers` | RPC `get_active_users_count()` |
-| `activeGames` | `GET {GAME_SERVER_URL}/matchmake/` → fallback DB |
+| `activeGames` | `getActiveGames()` cuenta mesas con jugadores. Si falla, se intenta una estimación con la base. |
 | `totalUsersBalance` | RPC `get_total_users_balance()` → fallback SUM de `wallets` |
 | `totalLedgerBalance` | RPC `get_ledger_net_balance()` → fallback cálculo en JS |
 | `totalRake` | `ledger` WHERE `type = 'rake'` AND `direction = 'debit'` |
@@ -496,7 +496,8 @@ type AdminDashboardStats = {
   fraudAccountsCount: number
   pendingDeposits: number
   pendingWithdrawals: number
-  activeGames: number
+  activeGames: number | null
+  activeGamesSource: "motor" | "estimacion" | "sin_datos"
   ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO"
   ledgerIntegrityDiff: number
   volume24h: number
@@ -684,19 +685,9 @@ Para que el admin pueda observar una sala sin ser un participante oficial, el si
 
 El admin interactúa con el Game Server de dos formas:
 
-### 8.1 Consulta del estado de salas (desde dashboard)
+### 8.1 Mesas en el resumen
 
-```typescript
-// admin-dashboard.ts
-const res = await fetch(`${gsUrl}/matchmake/`, {
-  next: { revalidate: 0 },
-  signal: AbortSignal.timeout(5000),
-})
-const rooms = await res.json() as any[]
-activeGamesCount = rooms.filter(r => r.clients > 0).length
-```
-
-Esta consulta usa el endpoint `/matchmake/` de Colyseus (sin autenticación especial) que devuelve metadata pública de las salas activas (no estado interno de partidas).
+El resumen usa `getActiveGames()`, la misma consulta protegida que Mesas. Cuenta las salas con al menos un jugador y excluye a los espectadores. Si falla, indica que el motor está sin confirmar y muestra una estimación de las partidas abiertas creadas en las últimas 24 horas. Si también falla la base, muestra «No disponible». Un cero requiere una consulta satisfactoria.
 
 ### 8.2 Mesas y supervisión en vivo
 

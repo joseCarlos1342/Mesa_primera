@@ -44,12 +44,13 @@ const baseStats: AdminDashboardStats = {
   totalUsersBalance: 1_500_000,
   fraudAccountsCount: 2,
   activeGames: 4,
+  activeGamesSource: 'estimacion',
   ledgerIntegrityStatus: 'OPERATIVO',
   ledgerIntegrityDiff: 0,
   ledgerReview: review,
   pendingSupport: 5,
   pendingAlerts: 6,
-  warnings: ['Game server /matchmake/ no responde — usando fallback DB'],
+  warnings: ['El recuento de mesas es una estimación.'],
   fetchedAt: '2026-05-25T12:00:00.000Z',
 }
 
@@ -99,13 +100,20 @@ describe('AdminPage', () => {
     if (activeUsers === null) expect(tile.queryByText('0')).not.toBeInTheDocument()
   })
 
+  it('distingue la ausencia de datos de un recuento de cero mesas', async () => {
+    mockStats.mockResolvedValue({ ...baseStats, activeGames: null, activeGamesSource: 'sin_datos', warnings: [] })
+    render(await AdminPage({}))
+    expect(screen.getByRole('link', { name: /mesas en curso/i })).toHaveTextContent('—')
+    expect(screen.getByLabelText('Estado Motor de juego')).toHaveTextContent('Sin datos')
+  })
+
   it('muestra colas pendientes, salud del sistema, KPIs y tendencias', async () => {
     render(await AdminPage({ searchParams: Promise.resolve({}) }))
 
     expect(mockMetrics).toHaveBeenCalledWith(7)
     expect(screen.getByRole('heading', { level: 1, name: 'Resumen' })).toBeInTheDocument()
     expect(screen.getByText('Actualizado 2026-05-25T12:00:00.000Z')).toBeInTheDocument()
-    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('Game server')
+    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('estimación')
 
     expect(screen.queryByRole('link', { name: /depósitos|retiros/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /incidentes de recovery/i })).toHaveTextContent('Al día')
@@ -164,6 +172,7 @@ describe('AdminPage', () => {
       ledgerIntegrityStatus: 'CRÍTICO',
       ledgerIntegrityDiff: 50,
       warnings: [],
+      activeGamesSource: 'motor',
       fetchedAt: '',
     })
 
