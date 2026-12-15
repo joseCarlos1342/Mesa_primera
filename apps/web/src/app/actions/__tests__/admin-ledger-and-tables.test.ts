@@ -150,6 +150,13 @@ describe('admin table actions', () => {
       else process.env.GAME_SERVER_URL = origin
     })
 
+    it('exige HTTPS para el motor fuera del entorno local', async () => {
+      process.env.GAME_SERVER_URL = 'http://motor.example.com'
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))
+      await expect(getActiveGames()).rejects.toThrow(/HTTPS/)
+      expect(send).not.toHaveBeenCalled()
+    })
+
     it('proyecta los potes y oculta los campos privados incluso ante una respuesta ampliada', async () => {
       const room = { id: 'r1', gameId: 'g1', status: 'playing', name: 'Mesa', max_players: 7,
         min_bet_cents: 5000000, main_pot_cents: 1500000, pique_pot_cents: 300000,

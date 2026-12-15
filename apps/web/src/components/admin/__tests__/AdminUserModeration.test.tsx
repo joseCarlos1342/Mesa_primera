@@ -113,6 +113,9 @@ describe('admin user moderation controls', () => {
 
     await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 150000, 'Bono manual autorizado', expect.any(String)))
     expect(await screen.findByText(/Ajuste de \+.*1.500 aplicado correctamente/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('0')).toBeDisabled()
+    expect(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42')).toBeDisabled()
+    expect(screen.getByRole('button', { name: /sumar/i })).toBeDisabled()
 
     act(() => {
       jest.advanceTimersByTime(1500)

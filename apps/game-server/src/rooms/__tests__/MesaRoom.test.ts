@@ -19473,11 +19473,29 @@ describe('MesaRoom via Colyseus Testing', () => {
       timer.clear();
     });
 
+    it('control administrativo mantiene el bloqueo hasta terminar la expulsión', async () => {
+      const { internalRoom, ids } = await activeHand('admin-expulsion-pendiente');
+      const approval = Promise.withResolvers<boolean>();
+      const cancellation = vi.spyOn(internalRoom, 'cancelActiveHand').mockReturnValueOnce(approval.promise);
+      const kick = internalRoom.adminControl(gameId, 'kick', ids[0]);
+      const overlapping = await internalRoom.adminControl(gameId, 'pause');
+      approval.resolve(false);
+      await expect(kick).resolves.toBe(false);
+      cancellation.mockRestore();
+      expect(overlapping).toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+    });
+
     it('control administrativo cancela antes de cerrar sin imputar una infracción', async () => {
       const { internalRoom } = await activeHand('admin-cierre');
       const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
-      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
-      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
+      const pending = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.cancelActiveHand>>>();
+      vi.mocked(SupabaseService.cancelActiveHand).mockReturnValueOnce(pending.promise);
+      const close = internalRoom.adminControl(gameId, 'close');
+      await vi.waitFor(() => expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1));
+      expect(stop).not.toHaveBeenCalled();
+      pending.resolve({ status: 'cancelled', refunds: [], balances: [] });
+      await expect(close).resolves.toBe(true);
       expect(SupabaseService.cancelActiveHand).toHaveBeenCalledWith(expect.objectContaining({ gameId, offenderUserId: null }));
       expect(stop).toHaveBeenCalledTimes(1);
       stop.mockRestore();

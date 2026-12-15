@@ -143,10 +143,15 @@ async function engineRequest(adminId: string, command: Record<string, string>) {
   const origin = process.env.GAME_SERVER_URL;
   const secret = process.env.INTERNAL_API_SECRET;
   if (!origin || !secret) throw new Error("Motor de mesas no configurado.");
+  const endpoint = new URL("/api/internal/admin/rooms", origin);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
+  if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) {
+    throw new Error("El motor de mesas requiere HTTPS fuera del entorno local.");
+  }
   const { checkDistributedRateLimit } = await import("@/utils/redis");
   const budget = await checkDistributedRateLimit(`admin-rooms:${adminId}`, 60, 60);
   if (!budget.success) throw new Error("No se puede procesar la solicitud en este momento.");
-  const response = await fetch(new URL("/api/internal/admin/rooms", origin), {
+  const response = await fetch(endpoint, {
     method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(35_000),
     headers: { "Content-Type": "application/json", "x-internal-secret": secret },
     body: JSON.stringify(command),

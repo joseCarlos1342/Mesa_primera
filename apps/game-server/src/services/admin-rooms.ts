@@ -17,9 +17,15 @@ export const adminRooms: RequestHandler = async (req, res) => {
     const rooms = await matchMaker.query({ name: "mesa" });
     const visible = rooms.filter(room => !room.private);
     if (action === "list") {
-      const results = await Promise.all(visible.map(room =>
+      // Una sala puede cerrarse después de la consulta al directorio.
+      const results = await Promise.allSettled(visible.map(room =>
         matchMaker.remoteRoomCall<MesaRoom>(room.roomId, "adminOverview")));
-      res.json({ ok: true, rooms: results.filter(Boolean) });
+      if (results.length && results.every(result => result.status === "rejected")) {
+        res.status(503).json({ ok: false });
+        return;
+      }
+      const summaries = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+      res.json({ ok: true, rooms: summaries });
       return;
     }
     if (!identifier(roomId) || !identifier(gameId) || !["pause", "resume", "close", "kick"].includes(action)

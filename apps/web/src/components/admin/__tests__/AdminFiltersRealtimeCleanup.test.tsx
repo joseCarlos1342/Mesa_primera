@@ -116,7 +116,9 @@ describe('admin filters, realtime and cleanup', () => {
 
     const dateInputs = document.querySelectorAll('input[type="date"]')
     fireEvent.change(dateInputs[1], { target: { value: '2026-05-20' } })
-    expect(push).toHaveBeenCalledWith(expect.stringContaining('dateTo=2026-05-20T23%3A59%3A59Z'))
+    expect(push).toHaveBeenLastCalledWith(expect.stringMatching(/dateTo=2026-05-20$/))
+    fireEvent.change(dateInputs[0], { target: { value: '2026-05-02' } })
+    expect(push).toHaveBeenLastCalledWith('?action=login&context=wallet&dateFrom=2026-05-02')
 
     fireEvent.click(screen.getByRole('button', { name: /limpiar/i }))
     expect(push).toHaveBeenCalledWith('?')

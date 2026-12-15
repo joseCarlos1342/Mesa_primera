@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from 'colyseus';
-import { handleAdminBan, handleAdminKick, handleAdminMute, handleAdminResolvePlayer, handleSanctionKick } from '../AdminCommand';
+import { handleDeleteRoom, handleAdminBan, handleAdminKick, handleAdminMute, handleAdminResolvePlayer, handleSanctionKick } from '../AdminCommand';
 import { redis } from '../../../services/redis';
 
 vi.mock('../../../services/redis', () => ({
@@ -88,6 +88,16 @@ describe('AdminCommand moderation guards', () => {
     vi.restoreAllMocks();
     process.env.REDIS_URL = 'redis://test';
     vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('informa al supervisor si el motor no confirma el cierre', async () => {
+    const admin = client('admin-session');
+    const adminControl = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('sin confirmación'));
+    const target = { ...room(), currentGameId: 'g1', adminControl } as unknown as AdminRoom;
+    await handleDeleteRoom(target, admin as unknown as Client, {});
+    expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'close_not_confirmed' });
+    await handleDeleteRoom(target, admin as unknown as Client, {});
+    expect(admin.send).toHaveBeenCalledTimes(2);
   });
 
   it.each(['kick', 'ban', 'sanción'])('rechaza %s durante una mano si la cancelación no se confirma', async (kind) => {

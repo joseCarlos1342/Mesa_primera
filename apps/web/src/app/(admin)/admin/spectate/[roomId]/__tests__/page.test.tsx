@@ -200,6 +200,14 @@ describe('SpectatePage', () => {
     expect(send).not.toHaveBeenCalledWith('admin:kick', expect.anything())
   })
 
+  it('avisa si no se pudo confirmar el cierre de la sala', async () => {
+    render(<SpectatePage />)
+    await waitFor(() => expect(stateHandler).toBeDefined())
+    emitState()
+    act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'close_not_confirmed' }) })
+    expect(screen.getByText(/No se confirmó el cierre/)).toBeInTheDocument()
+  })
+
   it('avisa que el jugador sigue en la mesa si el servidor bloquea la retirada en mano activa', async () => {
     render(<SpectatePage />)
     await waitFor(() => expect(stateHandler).toBeDefined())

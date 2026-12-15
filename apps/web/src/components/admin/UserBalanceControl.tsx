@@ -118,6 +118,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
               min="0"
               step="1000"
               value={amount}
+              disabled={isLoading || result?.type === 'success'}
               onChange={(e) => { setAmount(e.target.value); setResult(null) }}
               placeholder="0"
               className="font-mono tabular-nums"
@@ -129,6 +130,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
             <Textarea
               id={`balance-reason-${userId}`}
               value={reason}
+              disabled={isLoading || result?.type === 'success'}
               onChange={(e) => { setReason(e.target.value); setResult(null) }}
               placeholder="Ej: Corrección por error en mesa #42"
               rows={3}
