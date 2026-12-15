@@ -23,6 +23,10 @@ vi.mock('../ReplayFileService', () => ({}))
 
 describe('destino del motor de Beta 1', () => {
   beforeEach(() => {
+    vi.stubEnv('APP_URL', 'https://beta.example.org')
+    vi.stubEnv('MESA_BETA_WEB_ORIGIN', 'https://beta.example.org')
+    vi.stubEnv('INTERNAL_API_SECRET', 'a'.repeat(64))
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'b'.repeat(64))
     vi.stubEnv('REDIS_HOST', 'mesa-beta1-redis')
     vi.stubEnv('REDIS_PORT', '6380')
     vi.stubEnv('REDIS_PASSWORD', 'ensayo:/@')
@@ -81,6 +85,24 @@ describe('destino del motor de Beta 1', () => {
     vi.stubEnv('REDIS_HOST', host)
     vi.stubEnv('REDIS_URL', value)
     await expect(import('../../index')).rejects.toThrow('Destino Redis incompatible con Beta 1')
+    expect(cargaApp).not.toHaveBeenCalled()
+    expect(cargaColas).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { APP_URL: undefined },
+    { MESA_BETA_WEB_ORIGIN: 'https://otra.example.org' },
+    { APP_URL: 'https://primerariveradalos4ases.com', MESA_BETA_WEB_ORIGIN: 'https://primerariveradalos4ases.com' },
+    { SUPABASE_SERVICE_ROLE_KEY: ' ' },
+    { INTERNAL_API_SECRET: undefined },
+    { INTERNAL_API_SECRET: 'b'.repeat(64) },
+    { INTERNAL_API_SECRET: 'ensayo:/@' },
+  ])('frena una publicación incompleta antes de sustituir el motor, incluso sin push %#', async cambio => {
+    vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo')
+    vi.stubEnv('SUPABASE_URL', demo)
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', undefined)
+    for (const [key, value] of Object.entries(cambio)) vi.stubEnv(key, value)
+    await expect(import('../../index')).rejects.toThrow(/Configuración del motor incompatible con Beta 1/)
     expect(cargaApp).not.toHaveBeenCalled()
     expect(cargaColas).not.toHaveBeenCalled()
   })

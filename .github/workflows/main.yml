@@ -44,6 +44,8 @@ jobs:
           node-version: 24
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
+      - name: Probar la preparación local de Beta 1 sin credenciales externas
+        run: pnpm --filter game-server exec tsx --test ../../infra/vps/tests/prepare-beta1.test.mjs
       - name: Lint web
         run: pnpm --filter web lint
       - name: Design system lint

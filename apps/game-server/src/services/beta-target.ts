@@ -1,4 +1,4 @@
-import { assertBetaIntegrations } from './beta-integrations'
+import { assertBetaIntegrations, betaWebOrigin } from './beta-integrations'
 
 // Los cron y workers usan SUPABASE_URL directamente. No admitir la URL pública
 // como sustituto, para que todos los procesos apunten al mismo proyecto.
@@ -21,6 +21,13 @@ if (target === 'beta1-demo') {
   if (REDIS_HOST !== 'mesa-beta1-redis' || REDIS_PORT !== '6380' || !REDIS_PASSWORD ||
       REDIS_URL !== `redis://default:${encodeURIComponent(REDIS_PASSWORD)}@mesa-beta1-redis:6380`) {
     throw new Error('Destino Redis incompatible con Beta 1')
+  }
+  // Caddy recibe tráfico de la web incluso con push y voz desactivados.
+  // Fallar en la prueba sin red, antes de sustituir la imagen en servicio.
+  const credentials = [REDIS_PASSWORD, process.env.INTERNAL_API_SECRET, process.env.SUPABASE_SERVICE_ROLE_KEY]
+  if (!betaWebOrigin() || credentials.some(value => !value?.trim() || value !== value.trim())
+      || new Set(credentials).size !== credentials.length) {
+    throw new Error('Configuración del motor incompatible con Beta 1')
   }
   assertBetaIntegrations()
 } else {
