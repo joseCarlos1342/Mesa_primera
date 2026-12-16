@@ -1721,6 +1721,27 @@ La validación de juego sigue la identidad del asiento y mantiene el nivel reser
 
 **Antes del corte.** El ensayo de volúmenes locales no demuestra la restauración de Supabase Cloud. Mantener el proyecto actual intacto hasta autorizar y verificar la copia cifrada real de base y archivos, verificar dependencias externas, aclarar ECO-06 y contrastar referencias de Storage. Aplicar el [procedimiento de respaldo y reversión](../deployment/README.md#respaldo-de-beta-1) con el registro cerrado. Sin cambios de servicios remotos, publicación de imágenes ni despliegues. **NO-GO para apertura pública.**
 
+### 53.1. Referencias cortas de Beta 1 · 2026-12-15 · local
+
+La migración `20261216023333_referencias_beta1.sql` pertenece a la base exclusiva de Beta 1 y se aplica antes de habilitar la campaña. La primera apertura numera el catálogo activo por posición del lobby. Cada serie empieza en 1 y puede tener saltos si se revierte una transacción. Pausar la campaña, reintentar una operación o reconectar a un jugador conserva las referencias ya emitidas. Los registros previos mantienen sus identificadores anteriores.
+
+| Referencia | Qué identifica |
+|---|---|
+| `J-1` | Jugador al recibir la bienvenida. Se muestra por separado en el perfil. |
+| `BIE-1`, `REC-1` | Bienvenida y recarga gratuita, respectivamente. |
+| `TRF-1` | Un envío de fichas desde la billetera o la mesa. Ambas partes ven el mismo código. |
+| `M-1`, `SAL-1` | Mesa del catálogo y sala abierta en el motor. Otra sala de la misma mesa recibe otro número. |
+| `MAN-27`, `MAN-27/3` | Mano y tercer asiento de esa mano. La posición se guarda al confirmar la operación, incluidos reembolsos posteriores. |
+| `CAS-1` | Serie compartida por chat de soporte, reporte, reclamo y solicitud de ayuda en mesa. Las respuestas conservan el número del caso. |
+| `INV-1`, `INC-1`, `ALE-1` | Investigación, incidente de recuperación y alerta del servidor. |
+| `SAN-1`, `AUD-1`, `DIF-1` | Sanción, asiento de auditoría y difusión. |
+
+En Consultas, `trf1` y `TRF-1` encuentran ambos asientos del mismo envío. Para buscar un apodo coincidente se escribe `@trf1`. Un administrador con segundo factor puede consultar la mano al finalizar. Los códigos son etiquetas de seguimiento. La autorización, los UUID, las referencias financieras de idempotencia y los enlaces técnicos se conservan. La migración no reescribe el ledger.
+
+**Dinero real, propuesta pendiente para main.** Reservar `DEP` para depósitos, `RET` para retiros, `BON` para bonos, `AJU` para ajustes y `COMP` para compensaciones. La solicitud de depósito o retiro debe conservar su número hasta su resolución y vincularse al asiento confirmado. Conservar la referencia bancaria aparte. Para transferencias, vincular `TRF` al identificador de operación y mantener las dos contrapartidas. Esta migración de demostración no habilita ni numera pagos reales.
+
+**Validación local.** En la rama de referencias, 53 ensayos SQL cubrieron 30 migraciones. La recuperación desde el esquema anterior al panel reaplica todas las migraciones posteriores y compara el esquema final con el restaurado. La prueba de transferencia desde mesa exige que el recibo coincida con la referencia persistida después de perder una respuesta. El reintento conserva ese código, los dos asientos contables y el saldo total.
+
 ## 54. Recorrido del jugador y pausa de la campaña · 2026-12-14
 
 **Alcance.** La [CI de 714b5be](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49468600477) pasó sin publicar el motor. Faltaba comprobar que la web, Redis y Supabase funcionaran juntos desde el alta hasta la consulta de un reporte. Se usó una copia local de ese código con Next.js 16.4.6 en desarrollo, Chromium a 390 × 844 y un clon desechable de Supabase con el esquema 20261204000000 y 25 migraciones. El ensayo usó códigos de prueba locales, sin SMS ni Turnstile real. Solo se actualizó este seguimiento. Sin nuevas migraciones.

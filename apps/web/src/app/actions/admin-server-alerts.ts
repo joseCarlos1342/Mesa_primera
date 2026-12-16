@@ -1,11 +1,15 @@
 "use server";
 
+import { labels, tracked } from '@/lib/tracking'
 import { hasAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { z } from "zod";
 
 export type ServerAlert = {
+  display_reference?: string;
+  room_reference?: string;
+  game_reference?: string;
   id: string;
   severity: "critical" | "warning" | "info";
   category: string;
@@ -37,17 +41,28 @@ async function verifyAdmin() {
   return { supabase, userId: userData.user.id };
 }
 
-export async function getServerAlerts(limit = 100): Promise<ServerAlert[]> {
+export async function getServerAlerts(limit = 100, id?: string): Promise<ServerAlert[]> {
   const { supabase } = await verifyAdmin();
 
-  const { data, error } = await supabase
+  const query = supabase
     .from("server_alerts")
     .select("*")
     .order("created_at", { ascending: false })
     .limit(limit);
+  const { data, error } = await (id ? query.eq("id", z.uuid().parse(id)) : query);
 
   if (error) throw error;
-  return (data || []) as ServerAlert[];
+  const rows = (data || []) as ServerAlert[];
+  const [alerts, rooms, games] = await Promise.all([
+    tracked(supabase, 'alert', rows, row => row.id),
+    labels(supabase, 'room', rows.flatMap(row => row.room_id ? [row.room_id] : [])),
+    labels(supabase, 'game', rows.flatMap(row => row.game_id ? [row.game_id] : [])),
+  ]);
+  return alerts.map(alert => ({
+    ...alert,
+    room_reference: rooms.get(alert.room_id ?? ''),
+    game_reference: games.get(alert.game_id ?? ''),
+  }));
 }
 
 export async function resolveAlert(alertId: string): Promise<string> {

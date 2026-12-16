@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Send, MessageSquare, Clock, CheckCircle2, ChevronLeft, ChevronRight, PlusCircle, Lock, Paperclip, AlertTriangle } from 'lucide-react';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
+import { Reference } from '@/components/player/Reference';
 import { v4 as uuidv4 } from 'uuid';
 import {
   createSupportTicket,
@@ -64,6 +65,7 @@ const suggestionPrefix = '[Sugerencia de Beta 1] ';
 
 const issueCategoryOptions: ReadonlyArray<{ value: SupportIssueCategory; label: string; description: string }> = [
   { value: 'deposit_missing', label: 'Recarga de fichas', description: 'Un problema con tu recarga gratuita de la beta.' },
+  { value: 'transfer_missing', label: 'Envío de fichas', description: 'Un problema con las fichas que enviaste o recibiste.' },
   { value: 'table_error', label: 'Error en mesa o partida', description: 'Una incidencia durante el juego.' },
   { value: 'beta_bug', label: 'Sugerencia', description: 'Propón una mejora para la plataforma.' },
   { value: 'other', label: 'Otro problema', description: 'Cuéntanos qué ocurrió.' },
@@ -75,6 +77,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
   const [activeTicketId, setActiveTicketId] = useState<string | null>(initialTicketId || null);
   const [ticketStatus, setTicketStatus] = useState<SupportTicketStatus | null>(null);
   const [connectionVersion, setConnectionVersion] = useState(0);
+  const [chatReference, setChatReference] = useState<{ id: string; code: string }>();
   const [tickets, setTickets] = useState<TicketListItem[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [attachments, setAttachments] = useState<SupportAttachment[]>([]);
@@ -128,7 +131,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       if (!cancelled && result?.data) {
         setTickets(result.data.map(t => ({
           id: t.id,
-          title: (t.last_message_preview || 'Consulta').slice(0, 30) + ((t.last_message_preview?.length || 0) > 30 ? '...' : ''),
+          title: (t.display_reference ? t.display_reference + ' · ' : '') + (t.last_message_preview || 'Consulta').slice(0, 30) + ((t.last_message_preview?.length || 0) > 30 ? '...' : ''),
           date: new Date(t.created_at).toLocaleDateString(),
           status: t.status,
           lastMessage: t.last_message_preview || undefined,
@@ -171,6 +174,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     if (!activeTicketId || !isOpen || view !== 'chat') return;
     let cancelled = false;
     void getSupportTicket(activeTicketId).then(({ data }) => {
+      if (!cancelled && data?.display_reference) setChatReference({ id: activeTicketId, code: data.display_reference });
       if (!cancelled && data) setTicketStatus(current => advanceStatus(current, data.status));
     }).catch(() => undefined);
     return () => { cancelled = true; };
@@ -259,7 +263,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     setView('chat');
   };
 
-  const isFinancialIssue = issueCategory === 'deposit_missing';
+  const isFinancialIssue = issueCategory === 'deposit_missing' || issueCategory === 'transfer_missing';
   const isSuggestion = issueCategory === 'beta_bug';
   const issueLimit = isSuggestion ? 2000 - suggestionPrefix.length : 5000;
   const issueTooLong = issueMessage.length > issueLimit;
@@ -285,7 +289,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       }
 
       const ticketId = result.data.ticket_id;
-      setSelectedIssue({ id: ticketId, user_id: userId, category: issueCategory, description: message, transaction_reference: isFinancialIssue ? issueReference.trim() || null : null, table_reference: issueCategory === 'table_error' ? issueTableReference.trim() || null : null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      setSelectedIssue({ id: ticketId, display_reference: result.data.display_reference, user_id: userId, category: issueCategory, description: message, transaction_reference: isFinancialIssue ? issueReference.trim() || null : null, table_reference: issueCategory === 'table_error' ? issueTableReference.trim() || null : null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
       setIssueMessages([{ id: result.data.message_id, ticket_id: ticketId, message, from_admin: false, created_at: new Date().toISOString() }]);
       setIssueMessage('');
       setIssueReference('');
@@ -341,6 +345,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
         if (!result.data?.message_id) return;
         confirmedId = result.data.message_id;
         if (thread === conversation.current) {
+          if (result.data.display_reference) setChatReference({ id: ticketId, code: result.data.display_reference });
           draftTicket.current = false;
           setTicketStatus(current => advanceStatus(current, 'pending'));
           // La unión inicial pudo rechazarse mientras el ticket era un borrador.
@@ -653,7 +658,9 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       onClose={() => setIsOpen(false)}
       variant="full"
       title={headerTitle}
-      description={headerDescription}
+      description={view === 'chat' && chatReference && chatReference.id === activeTicketId
+        ? <Reference key={chatReference.id} code={chatReference.code} />
+        : headerDescription}
       closeLabel="Cerrar soporte"
       headerStart={backButton}
       footer={footer}
@@ -783,7 +790,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
               <label htmlFor="issue-reference" className="block text-base font-semibold text-text-premium">
                 Referencia del movimiento
               </label>
-              <input id="issue-reference" value={issueReference} onChange={(event) => setIssueReference(event.target.value)} required className={supportField} />
+              <input id="issue-reference" placeholder={issueCategory === 'transfer_missing' ? 'TRF-1' : 'REC-1'} value={issueReference} onChange={(event) => setIssueReference(event.target.value)} required className={supportField} />
               <p className="text-base text-[#bdb7a6]">
                 La encuentras en el detalle del movimiento, en tu Billetera. Si no tienes referencia, elige «Otro problema».
               </p>
@@ -794,7 +801,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
               <label htmlFor="issue-table" className="block text-base font-semibold text-text-premium">
                 Mesa
               </label>
-              <input id="issue-table" value={issueTableReference} onChange={(event) => setIssueTableReference(event.target.value)} required className={supportField} />
+              <input id="issue-table" placeholder="M-1 o MAN-27" value={issueTableReference} onChange={(event) => setIssueTableReference(event.target.value)} required className={supportField} />
             </div>
           ) : null}
           <div className="space-y-2">
@@ -829,8 +836,8 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
                 <IssueStatusTag status={selectedIssue.status} />
               </div>
               <p className="rounded-lg border border-[#8b6b2e]/40 bg-[#0a0a0a] p-4 text-lg leading-relaxed text-[#d9d3bf] [overflow-wrap:anywhere]">{selectedIssue.description}</p>
-              {selectedIssue.category === 'beta_bug' && (
-                <p className="select-text break-all text-base text-brand-gold-light">Referencia · {selectedIssue.id}</p>
+              {(selectedIssue.display_reference || selectedIssue.category === 'beta_bug') && (
+                <p className="select-text break-all text-base text-brand-gold-light">Referencia · {selectedIssue.display_reference ? <Reference code={selectedIssue.display_reference} /> : selectedIssue.id}</p>
               )}
               {selectedIssue.category === 'beta_bug' && selectedIssue.description.startsWith('[Voz beta · ') && (
                 <BetaVoicePlayer key={selectedIssue.id} ticketId={selectedIssue.id} />
@@ -888,7 +895,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
                     onClick={() => setSelectedIssue(issue)}
                     className="-mx-2 flex min-h-[4.5rem] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-[#1b0d08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
                   >
-                    <span className="min-w-0 flex-1 text-lg font-semibold text-text-premium">{issueCategoryLabel(issue)}</span>
+                    <span className="min-w-0 flex-1 text-lg font-semibold text-text-premium">{issue.display_reference && issue.display_reference + ' · '}{issueCategoryLabel(issue)}</span>
                     <IssueStatusTag status={issue.status} />
                     <ChevronRight className="h-5 w-5 shrink-0 text-[#c5a059]" aria-hidden="true" />
                   </button>
@@ -898,7 +905,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
           )}
         </div>
       ) : (
-        <div className="flex min-h-full flex-col gap-3 py-4" role="log" aria-label="Conversación con soporte">
+        <div className={`flex flex-col gap-3 py-4 ${messages.length === 0 ? 'min-h-full' : ''}`} role="log" aria-label="Conversación con soporte">
           {sendAlert}
           {messages.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">

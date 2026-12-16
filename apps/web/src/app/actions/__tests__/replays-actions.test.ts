@@ -666,6 +666,7 @@ describe('replay actions', () => {
     const rpc = jest.fn()
       .mockResolvedValueOnce({ data: null, error: { message: 'replay failed' } })
       .mockResolvedValueOnce({ data: ledger, error: null })
+      .mockResolvedValueOnce({ data: {}, error: null }) // etiquetas de los asientos
       .mockResolvedValueOnce({ data: [replay], error: null })
       .mockResolvedValueOnce({ data: null, error: { message: 'ledger failed' } })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({

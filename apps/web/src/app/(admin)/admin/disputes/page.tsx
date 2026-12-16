@@ -96,7 +96,7 @@ export default async function DisputesListPage(props: {
                   {d.investigation_type && <Badge className="font-mono">{d.investigation_type}</Badge>}
                   {d.support_ticket_id && <span className="text-[12px] text-adm-fg-subtle">Ticket vinculado</span>}
                 </div>
-                <h3 className="truncate text-[14px] font-medium text-adm-fg">{d.title}</h3>
+                <h3 className="truncate text-[14px] font-medium text-adm-fg">{d.display_reference && `${d.display_reference} · `}{d.title}</h3>
                 <p className="truncate text-[13px] text-adm-fg-muted">{d.description}</p>
               </div>
               <div className="shrink-0 text-right text-[12px] text-adm-fg-subtle">

@@ -1,5 +1,7 @@
 'use server'
 
+import { tracked } from '@/lib/tracking'
+
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { BETA_CREDIT_CENTS, betaTransferAmount } from '@/lib/beta-credits'
@@ -31,7 +33,7 @@ async function readMovements(supabase: Awaited<ReturnType<typeof createClient>>,
   // Puede haber tantos ingresos como jugadores. Paginar por secuencia evita que
   // una llegada concurrente desplace los recibos de recarga o de envío.
   const pageSize = 100
-  const transactions: (z.infer<typeof ledgerEntries>[number] & { status: string })[] = []
+  const transactions: (z.infer<typeof ledgerEntries>[number] & { status: string; display_reference?: string })[] = []
   const failed = { error: 'No pudimos confirmar tus movimientos de fichas.' }
   let before: number | undefined
   for (;;) {
@@ -44,7 +46,7 @@ async function readMovements(supabase: Awaited<ReturnType<typeof createClient>>,
     const { data, error } = await query.limit(pageSize)
     const entries = ledgerEntries.safeParse(data)
     if (error || !entries.success) return failed
-    for (const entry of entries.data) transactions.push({ ...entry, status: 'completed' })
+    for (const entry of await tracked(supabase, 'ledger', entries.data, row => row.id)) transactions.push({ ...entry, status: 'completed' })
     if (entries.data.length < pageSize) return { transactions }
     const cursor = z.int().positive().safeParse(data?.at(-1)?.sequence)
     if (!cursor.success || (before !== undefined && cursor.data >= before)) return failed
@@ -99,6 +101,7 @@ const rechargeReceipt = z.object({
   amount_cents: z.literal(BETA_CREDIT_CENTS),
   balance_after: z.int().min(BETA_CREDIT_CENTS),
   reference_id: z.string(),
+  display_reference: z.string().regex(/^REC-[1-9]\d*$/).nullish(),
   operation_id: z.uuid(),
 })
 
@@ -148,7 +151,7 @@ export async function claimBetaRecharge(operationId: unknown) {
     revalidatePath('/wallet')
     revalidatePath('/wallet/history')
     revalidatePath('/dashboard')
-    return { receipt: { id: parsed.data.ledger_id, balanceAfter: parsed.data.balance_after } }
+    return { receipt: { id: parsed.data.ledger_id, ...(parsed.data.display_reference && { display_reference: parsed.data.display_reference }), balanceAfter: parsed.data.balance_after } }
   } catch {
     return { error: uncertain }
   }

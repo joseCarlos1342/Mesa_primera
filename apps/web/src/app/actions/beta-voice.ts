@@ -1,5 +1,7 @@
 'use server'
 
+import { tracked } from '@/lib/tracking'
+
 import { createHash, randomUUID } from 'node:crypto'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { z } from 'zod'
@@ -93,7 +95,7 @@ export async function submitBetaVoice(input: unknown) {
     const confirmed = receipt.safeParse(data)
     if (!confirmed.success || !confirmed.data.path.startsWith(prefix)) return failed
     if (confirmed.data.path !== filename) await removeCopy()
-    return { data: { ticket_id: confirmed.data.ticket_id } }
+    return { data: (await tracked(auth.client, 'issue', [{ ticket_id: confirmed.data.ticket_id }], row => row.ticket_id))[0]! }
   } catch {
     return failed
   }

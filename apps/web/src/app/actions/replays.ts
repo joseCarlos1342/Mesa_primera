@@ -1,5 +1,6 @@
 "use server";
 
+import { labels, tracked } from "@/lib/tracking";
 import { hasAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
@@ -7,6 +8,8 @@ import { sanitizeReplayFrames } from "@/lib/replay-sanitizer";
 import { z } from "zod";
 
 export type PlayerReplay = {
+  display_reference?: string;
+  room_reference?: string;
   game_id: string;
   played_at: string;
   players: { userId: string; nickname: string; cards?: string; chips?: number }[];
@@ -16,6 +19,7 @@ export type PlayerReplay = {
 };
 
 export type MesaReplaySummary = {
+  display_reference?: string;
   room_id: string;
   table_name: string;
   first_played_at: string;
@@ -26,6 +30,7 @@ export type MesaReplaySummary = {
 };
 
 export type AdminReplay = {
+  display_reference?: string;
   game_id: string;
   played_at: string;
   players: { userId: string; nickname: string; cards?: string; chips?: number }[];
@@ -41,6 +46,7 @@ export type AdminReplaysSummary = {
 };
 
 export type ReplayDetail = {
+  display_reference?: string;
   id: string;
   game_id: string;
   created_at: string;
@@ -86,6 +92,7 @@ function replayDates(filters: ReplayFilters): { from: string | null; to: string 
 }
 
 export type ReplayLedgerEntry = {
+  display_reference?: string;
   id: string;
   user_id: string;
   type: string;
@@ -124,7 +131,7 @@ export async function getPlayerReplays(filtersInput: ReplayFilters = { period: "
     return [];
   }
 
-  return (data || []) as PlayerReplay[];
+  return tracked(supabase, 'game', (data || []) as PlayerReplay[], r => r.game_id);
 }
 
 export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplaysResult<MesaReplaySummary>> {
@@ -147,7 +154,7 @@ export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { perio
     return { ok: false, code: "unavailable" };
   }
 
-  return { ok: true, rows: data as MesaReplaySummary[] };
+  return { ok: true, rows: await tracked(supabase, 'room', data as MesaReplaySummary[], r => r.room_id) };
 }
 
 export async function getPlayerReplaysForRoom(roomId: string, filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplaysResult<PlayerReplay>> {
@@ -171,7 +178,11 @@ export async function getPlayerReplaysForRoom(roomId: string, filtersInput: Repl
     return { ok: false, code: "unavailable" };
   }
 
-  return { ok: true, rows: data as PlayerReplay[] };
+  const [games, rooms] = await Promise.all([
+    tracked(supabase, 'game', data as PlayerReplay[], r => r.game_id),
+    labels(supabase, 'room', [roomId]),
+  ]);
+  return { ok: true, rows: games.map(row => ({ ...row, room_reference: rooms.get(roomId) })) };
 }
 
 export async function getPlayerReplayDetail(gameId: string): Promise<PlayerReplayDetail | null> {
@@ -180,13 +191,14 @@ export async function getPlayerReplayDetail(gameId: string): Promise<PlayerRepla
   if (!user) return null;
 
   const { data, error } = await supabase.rpc("get_player_replay_detail", { p_game_id: gameId });
-  const detail = Array.isArray(data) ? data[0] : null;
+  const raw = Array.isArray(data) ? data[0] : null;
 
-  if (error || !detail) {
+  if (error || !raw) {
     console.error("[getPlayerReplayDetail] Error:", error);
     return null;
   }
 
+  const [detail] = await tracked(supabase, 'game', [raw as PlayerReplayDetail], r => r.game_id);
   // La RPC confirma participación y partida finalizada antes de acceder con
   // service_role. Solo en este contexto se muestran las manos registradas.
   const stored = await fetchStoredReplayFrames(gameId);
@@ -289,7 +301,7 @@ export async function getAllReplays(limit = 50, offset = 0): Promise<AdminReplay
     return [];
   }
 
-  return (data || []) as AdminReplay[];
+  return tracked(supabase, 'game', (data || []) as AdminReplay[], r => r.game_id);
 }
 
 export async function getAdminReplaysSummary(): Promise<AdminReplaysSummary | null> {
@@ -328,6 +340,7 @@ export async function getAdminReplayDetail(gameId: string): Promise<{ replay: Re
   // Hidratar frames/version desde el game server (filesystem VPS)
   let replay: ReplayDetail | null = (Array.isArray(replayRes.data) ? replayRes.data[0] : null) as ReplayDetail | null;
   if (replay) {
+    replay = (await tracked(supabase, 'game', [replay], r => r.game_id))[0]!;
     const stored = await fetchStoredReplayFrames(gameId);
     const fsDetail = stored ? null : await fetchReplayFromGameServer(gameId);
     if (stored) {
@@ -339,6 +352,6 @@ export async function getAdminReplayDetail(gameId: string): Promise<{ replay: Re
 
   return {
     replay,
-    ledger: (ledgerRes.data || []) as ReplayLedgerEntry[],
+    ledger: await tracked(supabase, 'ledger', (ledgerRes.data || []) as ReplayLedgerEntry[], row => row.id),
   };
 }

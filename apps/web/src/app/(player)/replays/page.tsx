@@ -67,7 +67,7 @@ export default async function PlayerReplaysPage({ searchParams }: { searchParams
                   href={`/replays/mesa/${encodeURIComponent(mesa.room_id)}${replayQuery(filters)}`}
                   icon={Film}
                   iconTone={net > 0 ? "credit" : "debit"}
-                  title={mesa.table_name || "Mesa"}
+                  title={[mesa.table_name || "Mesa", mesa.display_reference].filter(Boolean).join(" · ")}
                   meta={
                     <>
                       <span className="tabular-nums">

@@ -1,5 +1,8 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation'
+import Link from 'next/link'
+import { labels, tracked } from '@/lib/tracking'
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { getActiveGames } from '@/app/actions/admin-tables';
@@ -13,6 +16,8 @@ import { PageHeader, SectionHeading } from '@/components/admin/ui/page-header';
 import { cn } from '@/lib/utils';
 
 interface HelpRequest {
+  display_reference?: string;
+  room_reference?: string;
   id: string;
   user_id: string;
   room_id: string;
@@ -25,6 +30,14 @@ interface HelpRequest {
   admin_notes: string | null;
   // joined
   username?: string;
+}
+
+async function numberRequests(client: ReturnType<typeof createClient>, rows: HelpRequest[]) {
+  const [requests, rooms] = await Promise.all([
+    tracked(client, 'help', rows, row => row.id),
+    labels(client, 'room', rows.map(row => row.room_id)),
+  ]);
+  return requests.map(row => ({ ...row, room_reference: rooms.get(row.room_id) }));
 }
 
 const REASON_META: Record<string, { label: string; icon: typeof AlertTriangle; tone: Tone }> = {
@@ -56,6 +69,11 @@ function isCompleteHelpRequest(request: Partial<HelpRequest>): request is HelpRe
 }
 
 export default function AdminAlertsPage() {
+  const requestId = useSearchParams()?.get('request') || null;
+  return <HelpRequests key={requestId ?? 'all'} requestId={requestId} />;
+}
+
+function HelpRequests({ requestId }: { requestId: string | null }) {
   const [requests, setRequests] = useState<HelpRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'active' | 'all'>('active');
@@ -104,11 +122,13 @@ export default function AdminAlertsPage() {
         .order('created_at', { ascending: false })
         .limit(100);
 
-      if (filter === 'active') {
+      if (requestId) query.eq('id', requestId);
+      else if (filter === 'active') {
         query.in('status', ['pending', 'attending']);
       }
 
-      const { data } = await query;
+      const { data: rows } = await query;
+      const data = rows && await numberRequests(supabase, rows as HelpRequest[]);
       if (loadRequestId !== loadRequestIdRef.current) return;
       if (data) {
         // Fetch usernames
@@ -118,6 +138,7 @@ export default function AdminAlertsPage() {
           .select('id, username')
           .in('id', userIds);
 
+        if (loadRequestId !== loadRequestIdRef.current) return;
         const profileMap = new Map((profiles || []).map((p: { id: string; username: string }) => [p.id, p.username] as const));
         const loaded = data.map((r: HelpRequest) => ({ ...r, username: profileMap.get(r.user_id) || 'Desconocido' }));
         const reconciled = new Map<string, HelpRequest>(loaded.map((request: HelpRequest) => [request.id, request] as const));
@@ -131,6 +152,7 @@ export default function AdminAlertsPage() {
         });
         const reconciledRequests: HelpRequest[] = [...reconciled.values()];
         setRequests(reconciledRequests.filter((request) => {
+          if (requestId) return request.id === requestId;
           const hasRealtimeUpdate = realtimeRequestsRef.current.has(request.id);
           return !hasRealtimeUpdate || filterRef.current === 'all' || request.status === 'pending' || request.status === 'attending';
         }));
@@ -139,7 +161,7 @@ export default function AdminAlertsPage() {
       setLoading(false);
     }
     load();
-  }, [filter, supabase]);
+  }, [filter, supabase, requestId]);
 
   // Realtime subscription
   useEffect(() => {
@@ -149,6 +171,7 @@ export default function AdminAlertsPage() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'table_help_requests' },
         async (payload: { eventType: string; new: Record<string, unknown> }) => {
+          if (requestId && payload.new.id !== requestId) return;
           if (payload.eventType === 'INSERT') {
             const newReq = payload.new as unknown as HelpRequest;
             const existing = realtimeRequestsRef.current.get(newReq.id);
@@ -166,9 +189,10 @@ export default function AdminAlertsPage() {
               } catch {
                 // La alerta sigue siendo visible aunque el perfil ya no exista.
               }
+              const [numbered] = await numberRequests(supabase, [newReq]);
               const latestEvent = realtimeRequestsRef.current.get(newReq.id) || existing;
               const mergedRequest = {
-                ...newReq,
+                ...numbered,
                 ...latestEvent,
                 username: profile?.username || latestEvent?.username || 'Desconocido',
               } as HelpRequest;
@@ -176,7 +200,7 @@ export default function AdminAlertsPage() {
 
               setRequests(prev => {
                 const withoutDuplicate = prev.filter((request) => request.id !== newReq.id);
-                if (filterRef.current === 'active' && mergedRequest.status !== 'pending' && mergedRequest.status !== 'attending') {
+                if (!requestId && filterRef.current === 'active' && mergedRequest.status !== 'pending' && mergedRequest.status !== 'attending') {
                   return withoutDuplicate;
                 }
                 return [mergedRequest, ...withoutDuplicate];
@@ -184,7 +208,7 @@ export default function AdminAlertsPage() {
 
               // Play alert sound
               try {
-                const audio = new Audio('/sounds/alert.mp3');
+                const audio = new Audio('/sounds/notification.mp3');
                 audio.volume = 0.5;
                 audio.play().catch(() => {});
               } catch { /* audio play not critical */ }
@@ -197,7 +221,7 @@ export default function AdminAlertsPage() {
             realtimeRequestsRef.current.set(updated.id as string, { ...previousEvent, ...updated } as Partial<HelpRequest>);
             setRequests(prev => {
               const next = prev.map(r => r.id === updated.id ? { ...r, ...updated } : r);
-              if (filterRef.current === 'active') {
+              if (!requestId && filterRef.current === 'active') {
                 return next.filter((request) => request.status === 'pending' || request.status === 'attending');
               }
               return next;
@@ -208,7 +232,7 @@ export default function AdminAlertsPage() {
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
-  }, [supabase]);
+  }, [supabase, requestId]);
 
   async function updateStatus(id: string, status: 'attending' | 'resolved' | 'dismissed') {
     setUpdating(id);
@@ -276,9 +300,9 @@ export default function AdminAlertsPage() {
               <Card key={room.id} className="flex items-center gap-3 p-4">
                 <StatusDot tone="success" pulse />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-[12px] text-adm-fg-subtle">Mesa {room.id.split('-')[0]}</p>
+                  <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{room.display_reference ?? `Mesa ${room.id.split('-')[0]}`}</p>
                   <p className="mt-0.5 flex items-center gap-1.5 text-[14px] font-medium text-adm-fg">
-                    <Users className="size-3.5 text-adm-fg-muted" aria-hidden /> {room.players.length} jugadores
+                    <Users className="size-3.5 text-adm-fg-muted" aria-hidden /> {room.players.length} {room.players.length === 1 ? 'jugador' : 'jugadores'}
                   </p>
                   <p className="mt-0.5 text-[12px] text-adm-fg-muted">{room.status === 'paused' ? 'Pausada' : room.name}</p>
                 </div>
@@ -295,7 +319,7 @@ export default function AdminAlertsPage() {
         <SectionHeading
           id="requests-title"
           title="Llamadas al admin"
-          actions={
+          actions={requestId ? <Link href="/admin/alerts" className="text-sm text-adm-accent">Ver todas las solicitudes</Link> :
             <div role="group" aria-label="Filtro" className="inline-flex rounded-[6px] border border-adm-line-strong p-0.5">
               {(['active', 'all'] as const).map((value) => (
                 <button
@@ -357,8 +381,8 @@ export default function AdminAlertsPage() {
                         </span>
                       </div>
                       <p className="flex flex-wrap items-center gap-x-2 text-[13px]">
-                        <span className="font-medium text-adm-fg">{req.username}</span>
-                        <span className="break-all font-mono text-[12px] text-adm-fg-muted">Mesa: {req.room_id}</span>
+                        <span className="font-medium text-adm-fg">{req.display_reference && `${req.display_reference} · `}{req.username}</span>
+                        <span className="break-all font-mono text-[12px] text-adm-fg-muted">Sala {req.room_reference ?? req.room_id}</span>
                       </p>
                       {req.message && (
                         <p className="rounded-[6px] border border-adm-line bg-adm-surface-2 px-3 py-2 text-[13px] leading-relaxed text-adm-fg">

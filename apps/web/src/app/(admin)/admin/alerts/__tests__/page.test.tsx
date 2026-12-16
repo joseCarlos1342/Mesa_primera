@@ -4,6 +4,9 @@ import AdminAlertsPage from '../page'
 import { createClient } from '@/utils/supabase/client'
 import { getActiveGames } from '@/app/actions/admin-tables'
 
+let mockRequest = ''
+jest.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(mockRequest) }))
+
 jest.mock('@/utils/supabase/client', () => ({
   createClient: jest.fn(),
 }))
@@ -48,6 +51,7 @@ function makeHelpQuery() {
     order: jest.fn(() => query),
     limit: jest.fn(() => query),
     in: jest.fn(() => query),
+    eq: jest.fn(() => query),
     then: (resolve: (value: { data: HelpRequest[] }) => void) => {
       if (holdHelpLoads) {
         return new Promise<{ data: HelpRequest[] }>((finish) => {
@@ -126,6 +130,7 @@ const baseRequests: HelpRequest[] = [
 describe('AdminAlertsPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockRequest = ''
     realtimeHandler = undefined
     holdHelpLoads = false
     pendingHelpLoads = []
@@ -236,6 +241,20 @@ describe('AdminAlertsPage', () => {
     await waitFor(() => expect(mockRoomList).toHaveBeenCalledTimes(2))
   })
 
+  it('conserva solo la solicitud elegida aunque llegue resuelta o cambie otra', async () => {
+    mockRequest = 'request=req-pending'
+    helpRequests = [{ ...baseRequests[0]!, status: 'resolved' }]
+    render(<AdminAlertsPage />)
+    expect(await screen.findByText(/La mano anterior no cuadro/)).toBeVisible()
+    await act(async () => {
+      await realtimeHandler?.({ eventType: 'INSERT', new: { ...baseRequests[1]!, message: 'Otro aviso' } })
+      await realtimeHandler?.({ eventType: 'UPDATE', new: { id: 'req-attending', status: 'pending' } })
+      await realtimeHandler?.({ eventType: 'UPDATE', new: { id: 'req-pending', status: 'dismissed' } })
+    })
+    expect(screen.getByText(/La mano anterior no cuadro/)).toBeVisible()
+    expect(screen.queryByText(/Otro aviso/)).not.toBeInTheDocument()
+  })
+
   it('incorpora eventos realtime de insert y update', async () => {
     const play = jest.fn(() => Promise.resolve())
     const audioMock = jest.fn().mockImplementation(() => ({ volume: 0, play }))
@@ -265,7 +284,7 @@ describe('AdminAlertsPage', () => {
 
     expect(await screen.findByText('carla')).toBeInTheDocument()
     expect(screen.getByText('Juego Desleal')).toBeInTheDocument()
-    expect(audioMock).toHaveBeenCalledWith('/sounds/alert.mp3')
+    expect(audioMock).toHaveBeenCalledWith('/sounds/notification.mp3')
     expect(play).toHaveBeenCalled()
 
     await act(async () => {
@@ -469,7 +488,7 @@ describe('AdminAlertsPage', () => {
     })
 
     expect(await screen.findByText(/room-audio/)).toBeInTheDocument()
-    expect(audioMock).toHaveBeenCalledWith('/sounds/alert.mp3')
+    expect(audioMock).toHaveBeenCalledWith('/sounds/notification.mp3')
   })
 
   it('descarta una alerta sin nota administrativa', async () => {

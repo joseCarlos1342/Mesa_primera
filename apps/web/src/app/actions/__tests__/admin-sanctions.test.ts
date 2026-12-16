@@ -171,6 +171,7 @@ describe('admin sanctions actions', () => {
   it('obtiene sanciones activas por RPC y tolera respuesta null', async () => {
     const rpc = jest.fn()
       .mockResolvedValueOnce({ data: [{ id: 'sanction-1' }], error: null })
+      .mockResolvedValueOnce({ data: { 'sanction-1': 'SAN-1' }, error: null })
       .mockResolvedValueOnce({ data: null, error: null })
       .mockResolvedValueOnce({ data: null, error: { message: 'rpc failed' } })
     ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
@@ -178,7 +179,7 @@ describe('admin sanctions actions', () => {
       rpc,
     }))
 
-    await expect(getActiveSanctions('user-1')).resolves.toEqual([{ id: 'sanction-1' }])
+    await expect(getActiveSanctions('user-1')).resolves.toEqual([{ id: 'sanction-1', display_reference: 'SAN-1' }])
     await expect(getActiveSanctions('user-1')).resolves.toEqual([])
     await expect(getActiveSanctions('user-1')).rejects.toThrow('rpc failed')
     expect(rpc).toHaveBeenCalledWith('get_active_sanctions', { p_user_id: 'user-1' })

@@ -1,5 +1,6 @@
 "use server";
 
+import { tracked } from '@/lib/tracking'
 import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
@@ -10,6 +11,7 @@ import { revalidatePath } from "next/cache";
 export type SanctionType = 'full_suspension' | 'game_suspension' | 'permanent_ban';
 
 export type SanctionRecord = {
+  display_reference?: string;
   id: string;
   user_id: string;
   sanction_type: SanctionType;
@@ -70,7 +72,7 @@ export async function createSanction(
   // El trigger audit_admin_sanction confirmó la auditoría en la misma transacción.
 
   revalidatePath("/admin/users");
-  return { success: true, sanction: data as SanctionRecord };
+  return { success: true, sanction: (await tracked(supabase, 'sanction', [data as SanctionRecord], r => r.id))[0]! };
 }
 
 /**
@@ -99,13 +101,13 @@ export async function revokeSanction(
     const existing = await supabase.from("user_sanctions").select().eq("id", sanctionId).maybeSingle();
     if (existing.error || !existing.data?.revoked_at) throw new Error("No se pudo confirmar la revocación.");
     revalidatePath("/admin/users");
-    return { success: true, sanction: existing.data as SanctionRecord };
+    return { success: true, sanction: (await tracked(supabase, 'sanction', [existing.data as SanctionRecord], r => r.id))[0]! };
   }
 
   // El trigger audit_admin_sanction confirmó la auditoría en la misma transacción.
 
   revalidatePath("/admin/users");
-  return { success: true, sanction: data as SanctionRecord };
+  return { success: true, sanction: (await tracked(supabase, 'sanction', [data as SanctionRecord], r => r.id))[0]! };
 }
 
 /**
@@ -120,7 +122,7 @@ export async function getActiveSanctions(userId: string): Promise<SanctionRecord
   });
 
   if (error) throw new Error(error.message);
-  return (data || []) as SanctionRecord[];
+  return tracked(supabase, 'sanction', (data || []) as SanctionRecord[], r => r.id);
 }
 
 /**

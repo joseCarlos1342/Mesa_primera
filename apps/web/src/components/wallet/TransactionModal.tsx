@@ -1,5 +1,7 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
+
 import { PlayerSheet } from '@/components/player/PlayerSheet'
 import { Money, StatusTag } from '@/components/player/PlayerUI'
 import { formatTxDate, isCredit, transactionLabel, type PlayerTransaction } from '@/components/player/transactions'
@@ -39,7 +41,7 @@ export function TransactionModal({ transaction, isOpen, onClose }: TransactionMo
           </DetailRow>
         )}
         <DetailRow label="Referencia">
-          <span className="break-all font-mono text-[0.95rem] text-[#d9d3bf]">{transaction.id}</span>
+          <span className="break-all font-mono text-[0.95rem] text-[#d9d3bf]"><Reference code={transaction.display_reference ?? transaction.id} /></span>
         </DetailRow>
       </dl>
 

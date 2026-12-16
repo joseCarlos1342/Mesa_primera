@@ -17,7 +17,7 @@ export default async function RechargePage() {
       ) : (
         <RechargePanel
           currentBalance={wallet.balance_cents}
-          previous={previous && { id: previous.id, balanceAfter: previous.balance_after_cents }}
+          previous={previous && { id: previous.id, display_reference: previous.display_reference, balanceAfter: previous.balance_after_cents }}
         />
       )}
     </div>

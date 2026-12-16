@@ -54,7 +54,7 @@ describe('GananciasPage', () => {
   it('renderiza estadisticas, comisiones y paginacion', async () => {
     mockGetAdminRakeData.mockResolvedValue({
       entries: [
-        { id: 'rake-1', user_id: 'u1', game_id: 'game-1', table_id: 'table-1', amount_cents: 50000, metadata: {}, created_at: '2026-05-25T10:00:00.000Z', winner_username: 'Ana', win_amount: 950000 },
+        { id: 'rake-1', user_id: 'u1', game_id: 'game-1', game_reference: 'MAN-1', table_id: 'table-1', amount_cents: 50000, metadata: {}, created_at: '2026-05-25T10:00:00.000Z', winner_username: 'Ana', win_amount: 950000 },
         { id: 'rake-2', user_id: 'u2', game_id: null, table_id: null, amount_cents: 25000, metadata: {}, created_at: '2026-05-25T11:00:00.000Z', winner_username: 'Beto', win_amount: 0 },
       ],
       totalCount: 75,
@@ -68,8 +68,8 @@ describe('GananciasPage', () => {
     expect(screen.getByText('Total acumulado')).toBeInTheDocument()
     expect(screen.getByText('Historial de comisiones')).toBeInTheDocument()
     expect(screen.getAllByText('Ana')).toHaveLength(2)
-    expect(screen.getByTitle('game-1')).toHaveTextContent('game-1')
-    expect(screen.getByText('Partida game-1')).toBeInTheDocument()
+    expect(screen.getByTitle('game-1')).toHaveTextContent('MAN-1')
+    expect(screen.getByText('Partida MAN-1')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /rake diario: 2 puntos/i })).toBeInTheDocument()
     expect(screen.getAllByText((_, node) => node?.textContent === '500 fichas').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('Página 2 de 2 (75 registros)')).toBeInTheDocument()

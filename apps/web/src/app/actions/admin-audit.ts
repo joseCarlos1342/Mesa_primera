@@ -1,4 +1,5 @@
 import 'server-only'
+import { tracked } from '@/lib/tracking'
 import { hasAal2 } from './admin-guard'
 
 import { createClient } from '@/utils/supabase/server'
@@ -45,6 +46,7 @@ export async function logAdminAction(
 }
 
 export type AuditLogEntry = {
+  display_reference?: string
   id: string
   admin_id: string | null
   action: string
@@ -64,6 +66,7 @@ export type AuditLogEntry = {
 }
 
 export type AuditLogFilters = {
+  id?: string
   limit?: number
   action?: string
   context?: string
@@ -105,6 +108,7 @@ export async function getAuditLog(filters: AuditLogFilters | number = 200): Prom
       .select('id, admin_id, action, target_type, target_id, details, context, before_state, after_state, actor_kind, actor_label, ip_address, created_at')
       .order('created_at', { ascending: false, nullsFirst: false })
 
+    if (opts.id) query = query.eq('id', opts.id)
     if (opts.action) query = query.eq('action', opts.action)
     if (opts.context) query = query.eq('context', opts.context)
     if (opts.adminId) query = query.eq('admin_id', opts.adminId)
@@ -141,8 +145,9 @@ export async function getAuditLog(filters: AuditLogFilters | number = 200): Prom
     }
   }
 
-  return (entries || []).map((en: any) => {
-    const pInfo = adminMap[en.admin_id] || null
+  const numbered = await tracked(supabase, 'audit', entries, e => e.id)
+  return numbered.map((en) => {
+    const pInfo = en.admin_id ? adminMap[en.admin_id] ?? null : null
     return {
       ...en,
       admin: pInfo ? { display_name: pInfo.full_name || pInfo.username || 'Admin' } : null,

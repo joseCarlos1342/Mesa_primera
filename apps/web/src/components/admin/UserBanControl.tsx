@@ -192,7 +192,7 @@ export function UserBanControl({ userId, isBanned, userName, layout = 'default' 
                   <li key={sanction.id} className="flex items-start justify-between gap-3 p-3">
                     <div className="min-w-0">
                       <Badge tone="danger">{SANCTION_LABELS[sanction.sanction_type] || sanction.sanction_type}</Badge>
-                      <p className="mt-1.5 text-[13px] text-adm-fg">{sanction.reason}</p>
+                      <p className="mt-1.5 text-[13px] text-adm-fg">{sanction.display_reference && `${sanction.display_reference} · `}{sanction.reason}</p>
                       {sanction.expires_at ? (
                         <p className="mt-0.5 text-[12px] text-adm-fg-muted">
                           Expira: {new Date(sanction.expires_at).toLocaleDateString('es-CO', { dateStyle: 'medium' })}

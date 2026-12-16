@@ -139,7 +139,7 @@ export default function ReplayViewer({ params }: { params: Promise<{ gameId: str
             {playedAt && !Number.isNaN(playedAt.getTime()) && (
               <span className="tabular-nums">{DATE_FORMAT.format(playedAt)} · </span>
             )}
-            <span className="font-mono text-[#bdb7a6]">{replay.game_id?.substring(0, 8)}</span>
+            <span className="font-mono text-[#bdb7a6]">{replay.display_reference ?? replay.game_id?.substring(0, 8)}</span>
           </>
         }
       />

@@ -75,7 +75,7 @@ export default async function AdminTablesPage() {
                         <p className="truncate text-[14px] font-semibold text-adm-fg">{game.name}</p>
                         <Badge tone={status.tone}>{status.label}</Badge>
                       </div>
-                      <p className="mt-0.5 font-mono text-[12px] text-adm-fg-subtle">Sala {game.id.split("-")[0]}</p>
+                      <p className="mt-0.5 font-mono text-[12px] text-adm-fg-subtle">{game.table_reference && `${game.table_reference} · `}Sala {game.display_reference ?? game.id.split("-")[0]}</p>
                     </div>
                     <Link className="text-sm text-adm-accent" href={`/admin/spectate/${game.id}`}>Supervisar</Link>
                     <TableControls gameId={`${game.id}:${game.gameId}`} currentStatus={game.status} />
@@ -177,7 +177,7 @@ export default async function AdminTablesPage() {
               render: (table) => (
                 <div className="min-w-0">
                   <p className="truncate font-medium text-adm-fg">{table.name}</p>
-                  <p className="font-mono text-[12px] text-adm-fg-subtle">{table.id.substring(0, 8)}</p>
+                  <p id={`table-${table.id}`} className="font-mono text-[12px] text-adm-fg-subtle">{table.display_reference ?? table.id.substring(0, 8)}</p>
                 </div>
               ),
             },
@@ -215,7 +215,7 @@ export default async function AdminTablesPage() {
                   <Badge>{table.game_type}</Badge>
                 </div>
                 <p className="mt-0.5 font-mono text-[12px] tabular-nums text-adm-fg-muted">
-                  {table.max_players} jugadores · entrada {formatAdminChips(table.min_entry_cents || table.min_bet)}
+                  {table.display_reference && `${table.display_reference} · `}{table.max_players} jugadores · entrada {formatAdminChips(table.min_entry_cents || table.min_bet)}
                 </p>
               </div>
               <CreateTableModal table={table} />

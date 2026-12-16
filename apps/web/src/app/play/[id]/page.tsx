@@ -68,6 +68,7 @@ function GameRoomSession() {
   const router = useRouter()
   const roomId = params.id as string
 
+  const [references, setReferences] = useState<{ table?: string; game?: string }>({})
   const [room, setRoom] = useState<Room | null>(null)
   const [error, setError] = useState<string>('')
   const [loading, setLoading] = useState(true)
@@ -542,6 +543,7 @@ function GameRoomSession() {
             : state.players.get(joinedRoom.sessionId)?.cardCount
           completeSync()
           const prevPhase = prevPhaseRef.current;
+          if (state.phase === 'LOBBY' && prevPhase !== 'LOBBY') setReferences(old => ({ table: old.table }))
           prevPhaseRef.current = state.phase;
           // Limpiar opción de juego solo al salir de DECLARAR_JUEGO o volver a LOBBY
           // (evita borrar un mensaje privado que llega antes del patch de cambio de fase).
@@ -619,7 +621,9 @@ function GameRoomSession() {
         })
 
         // Configuración de la sala (chips deshabilitados, etc.)
-        joinedRoom.onMessage("room-config", (config: { disabledChips?: number[]; minEntry?: number }) => {
+        joinedRoom.onMessage("hand-reference", (codes: { table: string; game?: string }) => setReferences(codes))
+        joinedRoom.onMessage("room-config", (config: { disabledChips?: number[]; minEntry?: number; table?: string; game?: string }) => {
+          setReferences({ table: config.table, game: config.game })
           setMinEntry(config.minEntry ?? 5_000_000)
           setDisabledChips(config.disabledChips || []);
         })
@@ -833,7 +837,7 @@ function GameRoomSession() {
         isVisible
         title={title}
         message={message}
-        reference={recovery?.recoveredRoomId}
+        reference={references.game ?? references.table ?? recovery?.recoveredRoomId}
         playerId={supabaseUserId}
         checking={checking}
         feedback={feedback}
@@ -850,7 +854,7 @@ function GameRoomSession() {
   return (
     <div className={getPlayRoomShellClassName(phase)}>
       {/* HEADER */}
-      <GameHeader playerId={supabaseUserId} onMenuClick={leaveTable} />
+      <GameHeader tableCode={references.table} handCode={phase === 'LOBBY' ? undefined : references.game} playerId={supabaseUserId} onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
       {gameState.adminPaused && (
@@ -943,7 +947,7 @@ function GameRoomSession() {
           <TableHelpModal
             isOpen={showTableHelp}
             onClose={() => setShowTableHelp(false)}
-            roomId={roomId}
+            roomId={room.roomId}
             userId={supabaseUserId}
           />
         )}

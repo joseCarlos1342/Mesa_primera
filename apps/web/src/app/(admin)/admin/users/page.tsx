@@ -1,3 +1,4 @@
+import { normalizeReference } from '@/lib/tracking'
 import { Ban, ShieldAlert, Smartphone, Users } from "lucide-react";
 import Link from "next/link";
 import { formatAdminChips } from "@/lib/admin-format";
@@ -42,7 +43,7 @@ function Identity({ user }: { user: UserRow }) {
           <span className="truncate">{user.display_name}</span>
           {user.role === "admin" && <Badge tone="accent">Admin</Badge>}
         </p>
-        <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{user.phone || user.id.substring(0, 8)}</p>
+        <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{user.display_reference && `${user.display_reference} · `}{user.phone || user.id.substring(0, 8)}</p>
       </div>
     </div>
   );
@@ -125,6 +126,7 @@ export default async function AdminUsersPage(props: PageProps) {
   } else if (q) {
     users = users.filter(u =>
       u.display_name.toLowerCase().includes(q) ||
+      (u.display_reference && u.display_reference === normalizeReference(q)) ||
       (u.phone && u.phone.toLowerCase().includes(q)) ||
       u.id.toLowerCase().includes(q)
     );

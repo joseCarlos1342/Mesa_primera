@@ -70,6 +70,33 @@ describe('globalSearch', () => {
     ;(detectIdentifier as jest.Mock).mockImplementation(jest.requireActual('@/lib/detect-identifier').detectIdentifier)
   })
 
+  it('resuelve una transferencia por código y conserva ambos asientos', async () => {
+    const entries = ['76000000-0000-4000-8000-000000000001', '76000000-0000-4000-8000-000000000002']
+    const supabase = buildSupabase({ profiles: [profileRoleQuery('admin')] }, adminUser, [
+      { data: { kind: 'transfer', id: 'op', target: null, replay: null, created_at: '2026-12-15', entries } },
+    ])
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    const result = await globalSearch('trf1')
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_tracking_find', { p_reference: 'TRF-1' })
+    expect(result.data?.matches).toMatchObject(entries.map(id => ({ id, entity: 'ledger', display_reference: 'TRF-1' })))
+  })
+
+  it('muestra los códigos de jugador y caso al buscar un alias sin cambiar los enlaces', async () => {
+    const db = buildSupabase({
+      profiles: [profileRoleQuery('admin'), queryWithLimit([{ id: 'p1', username: 'ana', role: 'player' }])],
+      support_tickets: [queryWithInLimit([{ id: 't1', status: 'open' }])],
+      server_alerts: [queryWithInLimit([])],
+      admin_dispute_cases: [queryWithInLimit([])],
+    }, adminUser, [{ data: { p1: 'J-1' } }, { data: { t1: 'CAS-1' } }])
+    ;(createClient as jest.Mock).mockResolvedValue(db)
+    const result = await globalSearch('@ana')
+    expect(result.data?.matches).toMatchObject([
+      { id: 'p1', entity: 'user', display_reference: 'J-1' },
+      { id: 't1', entity: 'ticket', display_reference: 'CAS-1' },
+    ])
+    expect(db.rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'player', p_ids: ['p1'] })
+  })
+
   it('rechaza consulta vacía sin abrir cliente Supabase', async () => {
     await expect(globalSearch('   ')).resolves.toEqual({ error: 'Consulta vacía' })
 
@@ -216,4 +243,11 @@ describe('globalSearch', () => {
     })
     expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'global_search', 'search', 'sin datos', { detected_type: 'unknown', match_count: 0 })
   })
+})
+
+it('distingue códigos, movimientos de mano y alias explícitos', () => {
+  const { detectIdentifier: detect } = jest.requireActual('@/lib/detect-identifier')
+  for (const raw of ['trf1', ' TRF-1 ', 'TrF1']) expect(detect(raw)).toMatchObject({ type: 'reference', normalized: 'TRF-1' })
+  expect(detect('man27/3')).toMatchObject({ type: 'reference', normalized: 'MAN-27/3' })
+  for (const raw of ['@TRF1', 'CAS0', 'mar1', 'J-01']) expect(detect(raw).type).toBe('username')
 })

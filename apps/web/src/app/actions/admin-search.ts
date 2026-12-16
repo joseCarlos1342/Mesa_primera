@@ -6,6 +6,7 @@ import { formatAdminChips } from '@/lib/admin-format'
 
 import { createClient } from '@/utils/supabase/server'
 import { logAdminAction } from './admin-audit'
+import { findReference, labels } from '@/lib/tracking'
 import { detectIdentifier } from '@/lib/detect-identifier'
 import { z } from 'zod'
 import type {
@@ -174,6 +175,42 @@ async function searchByUsername(
   return matches
 }
 
+async function searchByReference(client: Awaited<ReturnType<typeof createClient>>, code: string): Promise<SearchMatch[]> {
+  const hit = await findReference(client, code)
+  if (!hit) return []
+  const base = { display_reference: code, detail: hit.created_at }
+  if (hit.entries.length) return hit.entries.map((id, index) => ({
+    ...base, entity: 'ledger', id, label: hit.kind === 'transfer'
+      ? (index === 0 ? 'Transferencia enviada' : 'Transferencia recibida') : 'Movimiento de fichas',
+  }))
+  if (hit.replay) return [{ ...base, entity: 'replay', id: hit.replay, target_id: hit.id, label: 'Repetición' }]
+  const names = {
+    player: 'Jugador', issue: 'Reporte o reclamo', ticket: 'Chat de soporte', help: 'Ayuda en mesa',
+    table: 'Mesa', room: 'Sala', game: 'Mano', incident: 'Recuperación', alert: 'Alerta',
+    sanction: 'Sanción', audit: 'Auditoría', broadcast: 'Comunicado', dispute: 'Investigación',
+  }
+  if (hit.kind === 'transfer' || hit.kind === 'ledger') return []
+  return [{ ...base, entity: hit.kind === 'player' ? 'user' : hit.kind, id: hit.id,
+    target_id: hit.target ?? undefined, label: names[hit.kind] }]
+}
+
+/** Las consultas por alias, UUID o semilla muestran las mismas referencias que la búsqueda exacta. */
+async function attachReferences(client: Awaited<ReturnType<typeof createClient>>, matches: SearchMatch[]) {
+  const entities = ['user', 'ticket', 'alert', 'dispute', 'ledger', 'replay'] as const
+  await Promise.all(entities.map(async entity => {
+    const rows = matches.filter(row => row.entity === entity)
+    const kind = entity === 'user' ? 'player' : entity === 'replay' ? 'game' : entity
+    const source = (row: SearchMatch) => entity === 'replay' ? row.target_id ?? row.id : row.id
+    const codes = await labels(client, kind, rows.map(source))
+    for (const row of rows) {
+      const code = codes.get(source(row))
+      if (!code) continue
+      row.display_reference = code
+      if (entity === 'replay') row.label = 'Repetición'
+    }
+  }))
+}
+
 // ─── Global Search ──────────────────────────────────────────
 
 export async function globalSearch(query: string): Promise<ActionResult<AdminSearchReport>> {
@@ -192,6 +229,9 @@ export async function globalSearch(query: string): Promise<ActionResult<AdminSea
 
   try {
     switch (detected.type) {
+      case 'reference':
+        matches = await searchByReference(supabase, detected.normalized)
+        break
       case 'uuid':
         matches = await searchByUuid(supabase, detected.normalized)
         break
@@ -212,6 +252,7 @@ export async function globalSearch(query: string): Promise<ActionResult<AdminSea
         }
         break
     }
+    if (detected.type !== 'reference') await attachReferences(supabase, matches)
   } catch {
     await logAdminAction(adminId, 'global_search_failed', 'search', normalizedQuery, {
       detected_type: detected.type,

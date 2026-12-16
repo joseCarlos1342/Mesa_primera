@@ -1,5 +1,6 @@
 'use server'
 
+import { tracked } from '@/lib/tracking'
 import { hasAal2 } from './admin-guard'
 
 import { createClient } from '@/utils/supabase/server'
@@ -251,7 +252,7 @@ export async function getDispute(
     .single()
 
   if (error) return { error: 'Investigación no encontrada' }
-  return { data: data as AdminDisputeCase }
+  return { data: (await tracked(supabase, 'dispute', [data as AdminDisputeCase], d => d.id))[0]! }
 }
 
 // ─── List Disputes ──────────────────────────────────────────
@@ -289,5 +290,5 @@ export async function listDisputes(
     .limit(Math.min(Math.max(limit, 1), 100))
 
   if (error) return { error: 'No fue posible cargar las investigaciones' }
-  return { data: (data || []) as AdminDisputeCase[] }
+  return { data: await tracked(supabase, 'dispute', (data || []) as AdminDisputeCase[], d => d.id) }
 }

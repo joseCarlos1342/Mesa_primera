@@ -24,6 +24,15 @@ describe('GameHeader', () => {
     })
   })
 
+  it('mantiene visibles ambos códigos y explica la mesa y mano en el menú', () => {
+    render(<GameHeader tableCode="M-1" handCode="MAN-27" />)
+    expect(screen.getByText('M-1')).toBeVisible()
+    expect(screen.getByText('MAN-27')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Contar un problema' })).toBeVisible()
+    openMenu()
+    expect(screen.getByText('Mesa 1 · Mano 27')).toBeVisible()
+  })
+
   it('reporta en la misma mesa, conserva el borrador y solo envía texto y origen fijo', async () => {
     const leave = jest.fn()
     const submit = jest.mocked(createSupportIssue)

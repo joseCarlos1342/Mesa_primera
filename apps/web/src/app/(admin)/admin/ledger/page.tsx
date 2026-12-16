@@ -45,12 +45,18 @@ export default async function AdminLedgerPage(props: { searchParams?: Promise<{ 
     );
   }
 
+  const playerCodes = new Map(users.map(user => [user.id, user.display_reference]))
+  const movements = entries.map(entry => ({
+    ...entry,
+    player_reference: entry.user_id ? playerCodes.get(entry.user_id) : undefined,
+  }))
+
   return (
     <div className="space-y-8">
       <LedgerRealtimeRefresh />
       {header}
       <LedgerUsersFilter users={users} />
-      <LedgerTransactionsFilter entries={entries} initialSearch={entryId} />
+      <LedgerTransactionsFilter key={entryId} entries={movements} initialSearch={entryId} />
     </div>
   );
 }

@@ -2,6 +2,9 @@ import { ledgerTypeLabel } from '../LedgerFilters'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { LedgerTransactionsFilter, LedgerUsersFilter } from '../LedgerFilters'
 
+const mockPush = jest.fn()
+jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }))
+
 const users = [
   {
     id: 'user-ana-1234567890',
@@ -100,6 +103,40 @@ const entriesWithUnknowns = [
 ]
 
 describe('Ledger filters', () => {
+  it('conserva la búsqueda local con Enter y consulta solo movimientos o UUID en el servidor', () => {
+    mockPush.mockClear()
+    render(<LedgerTransactionsFilter entries={entries} />)
+    const input = screen.getByPlaceholderText('Buscar...')
+    const submit = (value: string) => {
+      fireEvent.change(input, { target: { value } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    submit('Ana')
+    expect(screen.getAllByText('Ana Rivera').length).toBeGreaterThan(0)
+    submit('rechazado')
+    submit('J-1')
+    expect(mockPush).not.toHaveBeenCalled()
+    submit(' trf1 ')
+    submit('MAN-2/3')
+    submit('20000000-0000-4000-8000-000000000001')
+    expect(mockPush.mock.calls).toEqual([
+      ['/admin/ledger?q=TRF-1'], ['/admin/ledger?q=MAN-2%2F3'],
+      ['/admin/ledger?q=20000000-0000-4000-8000-000000000001'],
+    ])
+  })
+
+  it('muestra los códigos del jugador y la transferencia en la tabla y la tarjeta móvil', () => {
+    const transfer = { ...entries[0]!, type: 'demo_transfer', display_reference: 'TRF-1', player_reference: 'J-1' }
+    const similar = { ...transfer, id: 'entry-10', player_reference: 'J-10', display_reference: 'TRF-10' }
+    render(<LedgerTransactionsFilter entries={[transfer, similar, entries[1]!]} initialSearch="j1" />)
+    expect(screen.queryByText('J-10')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('Buscar...'), { target: { value: 'trf1' } })
+    expect(screen.queryByText('TRF-10')).not.toBeInTheDocument()
+    expect(screen.getAllByText('J-1')).toHaveLength(2)
+    expect(screen.getAllByText('TRF-1')).toHaveLength(2)
+    expect(screen.queryByText('user-ana')).not.toBeInTheDocument()
+  })
+
   it('filtra usuarios por nombre, username e id y recalcula total visible', () => {
     render(<LedgerUsersFilter users={users} />)
 

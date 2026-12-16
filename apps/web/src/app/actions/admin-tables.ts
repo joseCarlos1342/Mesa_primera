@@ -1,5 +1,6 @@
 "use server";
 
+import { tracked } from '@/lib/tracking'
 import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
@@ -32,6 +33,7 @@ export type TableFinancials = {
 };
 
 export type LobbyTable = {
+  display_reference?: string;
   id: string;
   name: string;
   game_type: string;
@@ -122,7 +124,8 @@ export async function getTablesList(category?: TableCategory) {
   const { data: tables, error } = await query;
 
   if (error) throw error;
-  return (tables || []).map(t => ({
+  const numbered = await tracked(supabase, 'table', tables ?? [], t => t.id);
+  return numbered.map(t => ({
     ...t,
     active_games: Array.isArray(t.games) ? (t.games[0] as any)?.count || 0 : (t.games as any)?.count || 0
   }));
@@ -131,6 +134,7 @@ export async function getTablesList(category?: TableCategory) {
 const roomKey = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const roomOverview = z.object({
   id: roomKey, gameId: roomKey, name: z.string(),
+  display_reference: z.string().optional(), table_reference: z.string().optional(),
   status: z.enum(["waiting", "playing", "paused", "review"]),
   max_players: z.number().int().positive(),
   min_bet_cents: z.number().int().nonnegative(),
@@ -447,6 +451,7 @@ export async function getLobbyTables(): Promise<{ common: LobbyTable[]; custom: 
     tables = (data || []) as LobbyTable[];
   }
 
+  tables = await tracked(supabase, 'table', tables, t => t.id);
   return {
     common: tables.filter(t => t.table_category === 'common'),
     custom: tables.filter(t => t.table_category === 'custom'),

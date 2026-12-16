@@ -1,5 +1,7 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
+
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Room } from '@colyseus/sdk'
 import { Send } from 'lucide-react'
@@ -17,6 +19,7 @@ type Request = { recipient: Recipient; amountCents: number; operationId: string 
 type Result = {
   success: boolean
   operationId?: string
+  display_reference?: string
   amountCents?: number
   senderBalanceAfter?: number
   retryable?: boolean
@@ -45,6 +48,7 @@ export function TransferModal({ balance, used, table, className }: Props) {
   const [destination, setDestination] = useState('')
   const [amount, setAmount] = useState('')
   const [request, setRequest] = useState<Request>()
+  const [reference, setReference] = useState<string>()
   const [confirmedBalance, setConfirmedBalance] = useState<number>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -164,6 +168,7 @@ export function TransferModal({ balance, used, table, className }: Props) {
         setError(uncertain)
         return
       }
+      setReference(result.display_reference)
       setConfirmedBalance(after)
       setStep('review')
     }, true)
@@ -241,7 +246,10 @@ export function TransferModal({ balance, used, table, className }: Props) {
               {done ? 'Enviaste' : 'Enviarás'} {formatChips(request.amountCents)} fichas a {request.recipient.username}
             </p>
             {done ? (
-              <p>Saldo al confirmar · {formatChips(confirmedBalance)} fichas</p>
+              <>
+                <p>Saldo al confirmar · {formatChips(confirmedBalance)} fichas</p>
+                {reference && <div>Referencia · <Reference code={reference} /></div>}
+              </>
             ) : (
               <p>Este es tu único envío de Beta 1. Una vez confirmado, no se puede deshacer.</p>
             )}
