@@ -175,13 +175,13 @@ describe('Admin Dashboard Server Actions', () => {
     const result = await getAdminDashboardStats();
     expect(getActiveGames).toHaveBeenCalledTimes(1);
     expect(getActiveGames).toHaveBeenCalledWith({ requireComplete: true });
-    expect(result).toMatchObject({ activeGames: 2, activeGamesSource: 'motor' });
+    expect(result).toMatchObject({ activeGames: 2, occupiedSeats: 3, activeGamesSource: 'motor' });
     expect(client.from).not.toHaveBeenCalledWith('games');
   });
 
   it('acepta cero si el motor confirmó que no hay mesas ocupadas', async () => {
     setupDashboardClient({});
-    expect(await getAdminDashboardStats()).toMatchObject({ activeGames: 0, activeGamesSource: 'motor' });
+    expect(await getAdminDashboardStats()).toMatchObject({ activeGames: 0, occupiedSeats: 0, activeGamesSource: 'motor' });
   });
 
   it('marca la estimación si falla la consulta al motor', async () => {
@@ -189,7 +189,7 @@ describe('Admin Dashboard Server Actions', () => {
     jest.mocked(getActiveGames).mockRejectedValue(new Error('detalle privado'));
     mockSupabase.gte.mockResolvedValueOnce({ count: 3, error: null });
     const result = await getAdminDashboardStats();
-    expect(result).toMatchObject({ activeGames: 3, activeGamesSource: 'estimacion' });
+    expect(result).toMatchObject({ activeGames: 3, occupiedSeats: null, activeGamesSource: 'estimacion' });
     expect(result.warnings).toContainEqual(expect.stringMatching(/estimación/i));
     expect(JSON.stringify(result)).not.toContain('detalle privado');
   });

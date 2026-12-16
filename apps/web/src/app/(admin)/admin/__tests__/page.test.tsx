@@ -44,6 +44,7 @@ const baseStats: AdminDashboardStats = {
   totalUsersBalance: 1_500_000,
   fraudAccountsCount: 2,
   activeGames: 4,
+  occupiedSeats: null,
   activeGamesSource: 'estimacion',
   ledgerIntegrityStatus: 'OPERATIVO',
   ledgerIntegrityDiff: 0,
@@ -110,6 +111,14 @@ describe('AdminPage', () => {
     expect(within(screen.getByLabelText('Estado Motor de juego')).getByText(text)).toBeInTheDocument()
   })
 
+  it.each([0, 1, 3])('prioriza los %i asientos del motor sobre las partidas registradas', async (occupiedSeats) => {
+    mockStats.mockResolvedValue({ ...baseStats, activeGames: occupiedSeats ? 1 : 0, occupiedSeats, activeGamesSource: 'motor' })
+    render(await AdminPage({}))
+    const tile = within(screen.getByRole('link', { name: /jugadores en mesa/i }))
+    expect(tile.getByText(String(occupiedSeats))).toBeInTheDocument()
+    expect(tile.queryByText('Estimación')).not.toBeInTheDocument()
+  })
+
   it('distingue la ausencia de datos de un recuento de cero mesas', async () => {
     mockStats.mockResolvedValue({ ...baseStats, activeGames: null, activeGamesSource: 'sin_datos', warnings: [] })
     render(await AdminPage({}))
@@ -137,6 +146,7 @@ describe('AdminPage', () => {
     expect(screen.getByLabelText('Estado Motor de juego')).toHaveAttribute('data-tone', 'warning')
 
     expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('7')
+    expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('Estimación')
     expect(screen.getByRole('link', { name: /^rake/i })).toHaveTextContent('+100%')
     expect(screen.getByRole('link', { name: /partidas jugadas/i })).toHaveTextContent('Sin periodo previo')
     expect(screen.getByRole('img', { name: /rake diario: 2 puntos/i })).toBeInTheDocument()
@@ -189,6 +199,7 @@ describe('AdminPage', () => {
     render(await AdminPage({ searchParams: Promise.resolve({ period: '30' }) }))
 
     expect(mockMetrics).toHaveBeenCalledWith(30)
+    expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('—')
     expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('get_admin_dashboard_metrics')
     expect(screen.getByLabelText('Estado Libro mayor')).toHaveAttribute('data-tone', 'danger')
     expect(screen.getByLabelText('Estado Libro mayor')).toHaveTextContent('Diferencia 0,5 fichas')

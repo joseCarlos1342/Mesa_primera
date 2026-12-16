@@ -100,6 +100,7 @@ export default async function AdminPage(props: PageProps) {
   const metrics: AdminDashboardMetrics | null = metricsResult.ok ? metricsResult.metrics : null;
   const warnings = [...(statsData.warnings ?? []), ...(metricsResult.ok ? [] : [metricsResult.warning])];
   const roomsLive = statsData.activeGamesSource === "motor";
+  const seats = statsData.occupiedSeats ?? metrics?.playersAtTables;
   const roomsValue = statsData.activeGames === null ? "—" : formatNumber(statsData.activeGames);
   const roomsDetail = statsData.activeGames === 1 ? "1 mesa con jugadores" : `${roomsValue} mesas con jugadores`;
 
@@ -217,7 +218,12 @@ export default async function AdminPage(props: PageProps) {
       <section aria-labelledby="now-title">
         <SectionHeading id="now-title" title="Ahora" />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-          <KpiTile label="Jugadores en mesa" value={formatNumber(metrics?.playersAtTables ?? 0)} href="/admin/tables" />
+          <KpiTile
+            label="Jugadores en mesa"
+            value={seats == null ? "—" : formatNumber(seats)}
+            hint={seats == null ? "No disponible" : statsData.occupiedSeats == null ? "Estimación" : undefined}
+            href="/admin/tables"
+          />
           <KpiTile
             label="Mesas en curso"
             value={roomsValue}
