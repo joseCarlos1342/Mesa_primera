@@ -43,7 +43,7 @@ done
 validate_secret_file() {
   local file="$1"
   local owner mode
-  [[ -f "$file" ]] || { echo "[mesa-beta1-deploy] Falta $file" >&2; exit 1; }
+  [[ -f "$file" && ! -L "$file" ]] || { echo "[mesa-beta1-deploy] Archivo inválido o ausente: $file" >&2; exit 1; }
   owner="$(stat -c '%U:%G' "$file")"
   mode="$(stat -c '%a' "$file")"
   if [[ "$owner" != "root:root" || "$mode" != "600" ]]; then
@@ -54,12 +54,13 @@ validate_secret_file() {
 
 readonly ENV_FILE_DEPLOY=/etc/mesa-beta1/deploy.env
 validate_secret_file "$ENV_FILE_DEPLOY"
+# Las instalaciones anteriores sin selector conservan la descarga autenticada.
+IMAGE_SOURCE=ghcr
+unset GHCR_USERNAME GHCR_TOKEN
 # shellcheck disable=SC1090
 source "$ENV_FILE_DEPLOY"
 
 : "${GHCR_OWNER:?GHCR_OWNER requerido}"
-: "${GHCR_USERNAME:?GHCR_USERNAME requerido}"
-: "${GHCR_TOKEN:?GHCR_TOKEN requerido}"
 
 valid_tag() {
   [[ "$1" =~ ^beta1-demo-sha-[0-9a-f]{40}$ ]]
@@ -79,7 +80,38 @@ for key in MESA_DEPLOY_CONFIG MESA_DEPLOY_LOCK_DIR CONTAINER_NAME DOCKER_NETWORK
 done
 
 IMAGE_TAG="${CLI_IMAGE_TAG:-$IMAGE_TAG}"
-readonly IMAGE_REF="ghcr.io/${GHCR_OWNER}/mesa-game-server-beta1-demo:${IMAGE_TAG}"
+readonly PACKAGE="ghcr.io/${GHCR_OWNER}/mesa-game-server-beta1-demo"
+case "$IMAGE_SOURCE" in
+  local)
+    if [[ "$GHCR_OWNER" != josecarlos1342 || -n "${GHCR_USERNAME:-}${GHCR_TOKEN:-}" ]]; then
+      echo "El modo local exige el propietario oficial y credenciales vacías." >&2
+      exit 1
+    fi
+    # Leer como datos. No ejecutar el manifiesto ni aceptar claves duplicadas.
+    readonly PINS=/etc/mesa-beta1/images.conf
+    validate_secret_file "$PINS"
+    owner="" digest=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      case "$line" in
+        GHCR_OWNER=*) [[ -z "$owner" && "$line" == "GHCR_OWNER=$GHCR_OWNER" ]] || exit 1
+          owner="$GHCR_OWNER" ;;
+        BRIDGE_DIGEST=*) [[ -z "$digest" && "$line" =~ ^BRIDGE_DIGEST=([0-9a-f]{64})$ ]] || exit 1
+          digest="${BASH_REMATCH[1]}" ;;
+        REDIS_DIGEST=*|TUNNEL_DIGEST=*) ;;
+        *) echo "Entrada desconocida en images.conf." >&2; exit 1 ;;
+      esac
+    done < "$PINS"
+    [[ -n "$owner" && -n "$digest" ]] || { echo "Falta el propietario o digest del puente." >&2; exit 1; }
+    IMAGE_REF="$PACKAGE@sha256:$digest"
+    ;;
+  ghcr)
+    : "${GHCR_USERNAME:?GHCR_USERNAME requerido}"
+    : "${GHCR_TOKEN:?GHCR_TOKEN requerido}"
+    IMAGE_REF="$PACKAGE:$IMAGE_TAG"
+    ;;
+  *) echo "Origen de imagen desconocido." >&2; exit 1 ;;
+esac
+readonly IMAGE_REF
 readonly CONTAINER_NAME=mesa-beta1-backend
 readonly DOCKER_NETWORK=mesa-beta1-internal
 readonly ENV_FILE=/etc/mesa-beta1/runtime.env
@@ -143,8 +175,6 @@ echo "[mesa-beta1-deploy] container = $CONTAINER_NAME"
 echo "──────────────────────────────────────────────────────────"
 
 # ── 1. Login a GHCR (read-only) ───────────────────────────────────────
-export DOCKER_CONFIG="$LOCK_DIR/docker-auth-$$"
-install -d -m 0700 "$DOCKER_CONFIG"
 cleanup() {
   docker logout ghcr.io >/dev/null 2>&1 || true
   if [[ -f "$DOCKER_CONFIG/config.json" ]]; then
@@ -152,8 +182,12 @@ cleanup() {
   fi
   rmdir "$DOCKER_CONFIG"
 }
-trap cleanup EXIT
-echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin >/dev/null
+if [[ "$IMAGE_SOURCE" == ghcr ]]; then
+  export DOCKER_CONFIG="$LOCK_DIR/docker-auth-$$"
+  install -d -m 0700 "$DOCKER_CONFIG"
+  trap cleanup EXIT
+  printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin >/dev/null
+fi
 
 # ── 2. Pull y comparación con la imagen realmente activa ─────────────
 validate_image() {
@@ -172,13 +206,15 @@ if grep -Fxq "$CONTAINER_NAME" <<<"$CONTAINERS"; then
   PREV_IMAGE="$(docker container inspect --format='{{.Image}}' "$CONTAINER_NAME")"
   PREV_REVISION="$(validate_image "$PREV_IMAGE" beta1-demo)" || { echo "Imagen previa ajena a la beta." >&2; exit 1; }
 fi
-docker pull "$IMAGE_REF"
+if [[ "$IMAGE_SOURCE" == ghcr ]]; then
+  docker pull "$IMAGE_REF"
+fi
 NEW_IMAGE="$(docker image inspect --format='{{.Id}}' "$IMAGE_REF")"
 NEW_REVISION="$(validate_image "$NEW_IMAGE" "$IMAGE_TAG")" || { echo "Imagen de destino incompatible." >&2; exit 1; }
 
 # Validar el módulo compilado sin red ni procesos de juego antes de detener la mesa.
 RUNTIME=(--env-file "$ENV_FILE" --env NODE_ENV=production --env REPLAY_STORAGE_DIR=/data/replays)
-docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+docker run --rm --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   "${RUNTIME[@]}" --env "MESA_ENGINE_VERSION=$NEW_REVISION" --entrypoint node "$NEW_IMAGE" -e '
     if (process.env.MESA_BETA_TARGET !== "beta1-demo") process.exit(1)
     require("./dist/services/beta-target.js")
@@ -191,7 +227,7 @@ fi
 
 run_container() {
   local image="$1" revision="$2"
-  docker run -d \
+  docker run -d --pull=never \
     --name "$CONTAINER_NAME" \
     --restart unless-stopped \
     --network "$DOCKER_NETWORK" \
