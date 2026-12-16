@@ -1723,7 +1723,7 @@ La validación de juego sigue la identidad del asiento y mantiene el nivel reser
 
 ### 53.1. Referencias cortas de Beta 1 · 2026-12-15 · local
 
-La migración `20261216023333_referencias_beta1.sql` pertenece a la base exclusiva de Beta 1 y se aplica antes de habilitar la campaña. La primera apertura numera el catálogo activo por posición del lobby. Cada serie empieza en 1 y puede tener saltos si se revierte una transacción. Pausar la campaña, reintentar una operación o reconectar a un jugador conserva las referencias ya emitidas. Los registros previos mantienen sus identificadores anteriores.
+La migración `20261216023333_referencias_beta1.sql` pertenece a la base exclusiva de Beta 1 y se aplica antes de habilitar la campaña. La primera apertura numera el catálogo activo por posición del lobby y asigna referencias a las manos aún abiertas para poder recuperar sus salas. Las partidas ya terminadas conservan su historial. Cada serie empieza en 1 y puede tener saltos si se revierte una transacción. Pausar la campaña, reintentar una operación o reconectar a un jugador conserva las referencias ya emitidas. Los registros previos mantienen sus identificadores anteriores.
 
 | Referencia | Qué identifica |
 |---|---|

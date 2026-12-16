@@ -52,8 +52,13 @@ BEGIN
     FOR t IN SELECT id FROM public.tables WHERE is_active
       ORDER BY lobby_slot NULLS LAST,sort_order,created_at,id LOOP
       INSERT INTO public.tracking_references(kind,source_id,display_reference)
-        VALUES ('table',t,public.tracking_next('M'));
+        VALUES ('table',t,public.tracking_next('M')) ON CONFLICT(kind,source_id) DO NOTHING;
     END LOOP;
+    -- Una mano anterior aún abierta necesita su código para recuperar la sala.
+    INSERT INTO public.tracking_references(kind,source_id,display_reference,game_id,table_id)
+      SELECT 'game',g.id,public.tracking_next('MAN'),g.id,g.table_id
+      FROM public.games g WHERE g.status='in_progress' ORDER BY g.id
+      ON CONFLICT(kind,source_id) DO NOTHING;
   END IF;
   RETURN NULL;
 END $$;
@@ -85,7 +90,8 @@ BEGIN
   END IF;
   IF EXISTS(SELECT FROM public.tracking_references WHERE kind=k AND source_id=source) THEN RETURN NULL; END IF;
   INSERT INTO public.tracking_references(kind,source_id,display_reference,owner_id,game_id,table_id)
-    VALUES(k,source,public.tracking_next(prefix),owner,game,catalog);
+    VALUES(k,source,public.tracking_next(prefix),owner,game,catalog)
+    ON CONFLICT(kind,source_id) DO NOTHING;
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION public.tracking_record() FROM PUBLIC,anon,authenticated,service_role;
@@ -140,15 +146,17 @@ BEGIN
   IF catalog IS NULL OR coalesce(length(p_room),0) NOT BETWEEN 1 AND 128 THEN
     RAISE EXCEPTION 'Mesa sin referencia'; END IF;
   IF p_game IS NOT NULL THEN
-    SELECT display_reference INTO STRICT hand FROM public.tracking_references
+    SELECT display_reference INTO hand FROM public.tracking_references
       WHERE kind='game' AND source_id=p_game::text AND table_id=p_table;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Partida sin referencia para esta mesa' USING ERRCODE='P0002'; END IF;
   END IF;
   IF NOT EXISTS (SELECT FROM public.tracking_references WHERE kind='room' AND source_id=p_room) THEN
     INSERT INTO public.tracking_references(kind,source_id,display_reference,table_id)
       VALUES ('room',p_room,public.tracking_next('SAL'),p_table) ON CONFLICT(kind,source_id) DO NOTHING;
   END IF;
-  SELECT display_reference INTO STRICT sala FROM public.tracking_references
+  SELECT display_reference INTO sala FROM public.tracking_references
     WHERE kind='room' AND source_id=p_room AND table_id=p_table;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Sala vinculada a otra mesa' USING ERRCODE='P0002'; END IF;
   RETURN jsonb_build_object('room',sala,'table',catalog,'game',hand);
 END $$;
 REVOKE ALL ON FUNCTION public.tracking_room(text,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
@@ -173,10 +181,11 @@ BEGIN
       WHEN r.kind='incident' THEN admin AND EXISTS(SELECT FROM public.game_recovery_incidents i
         JOIN public.games g ON g.id=i.game_id AND g.status='finished'
         WHERE i.id=r.source_id::uuid AND i.status IN ('cancelled_crash','manual_review','closed'))
-      WHEN r.kind='game' OR r.kind='ledger' AND r.game_id IS NOT NULL THEN
+      -- Los participantes ven la mano terminada. El desglose contable se reserva a auditoría.
+      WHEN r.kind='game' OR (r.kind='ledger' AND r.game_id IS NOT NULL) THEN
         EXISTS(SELECT FROM public.games g WHERE g.id=r.game_id AND g.status='finished')
-        AND (admin OR r.kind='game' AND EXISTS(SELECT FROM public.game_replays gr WHERE gr.game_id=r.game_id
-          AND gr.players @> jsonb_build_array(jsonb_build_object('userId',caller::text))))
+        AND (admin OR (r.kind='game' AND EXISTS(SELECT FROM public.game_replays gr WHERE gr.game_id=r.game_id
+          AND gr.players @> jsonb_build_array(jsonb_build_object('userId',caller::text)))))
       WHEN r.kind='room' THEN admin OR EXISTS(SELECT FROM public.game_replays gr
         JOIN public.games g ON g.id=gr.game_id AND g.status='finished'
         WHERE gr.room_id=r.source_id AND gr.players @> jsonb_build_array(jsonb_build_object('userId',caller::text)))

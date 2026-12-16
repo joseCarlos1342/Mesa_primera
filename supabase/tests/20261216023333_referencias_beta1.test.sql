@@ -10,8 +10,17 @@ GRANT USAGE ON SCHEMA auth TO authenticated;
 CREATE TRIGGER signup AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 INSERT INTO public.tables(id,name,game_type,max_players,lobby_slot)
   VALUES ('75000000-0000-4000-8000-000000000001','Uno','primera',3,1);
+-- Simula una mano creada antes de instalar la guarda de campaña, solo en este clon.
+ALTER TABLE public.games DISABLE TRIGGER beta_guard_new_game;
+INSERT INTO public.games(id,table_id,status) VALUES('77000000-0000-4000-8000-000000000001','75000000-0000-4000-8000-000000000001','in_progress');
+INSERT INTO public.games(id,table_id,status) VALUES('77000000-0000-4000-8000-000000000002','75000000-0000-4000-8000-000000000001','finished');
+ALTER TABLE public.games ENABLE TRIGGER beta_guard_new_game;
 INSERT INTO public.beta_campaign(target,enabled,starts_at,ends_at)
   VALUES ('local',true,now()-interval '1 hour',now()+interval '30 days');
+DO $$ BEGIN
+  IF public.tracking_room('sala','75000000-0000-4000-8000-000000000001','77000000-0000-4000-8000-000000000001')->>'game'
+    IS DISTINCT FROM 'MAN-1' THEN RAISE EXCEPTION 'No se recuperó la partida abierta antes de la campaña'; END IF;
+END $$;
 UPDATE public.beta_campaign SET enabled=false;
 UPDATE public.beta_campaign SET enabled=true;
 INSERT INTO auth.users(id,phone,phone_confirmed_at,encrypted_password)
@@ -55,12 +64,22 @@ BEGIN
   END LOOP;
 END $$;
 RESET ROLE;
-INSERT INTO public.games(id,table_id,status) VALUES('77000000-0000-4000-8000-000000000001','75000000-0000-4000-8000-000000000001','in_progress');
+UPDATE public.games SET status='in_progress' WHERE status='in_progress';
+DO $$ BEGIN
+  IF EXISTS(SELECT FROM public.tracking_references WHERE kind='game' AND source_id='77000000-0000-4000-8000-000000000002')
+    THEN RAISE EXCEPTION 'Se numeró el historial anterior'; END IF;
+END $$;
 DO $$ DECLARE g uuid:='77000000-0000-4000-8000-000000000001'; t uuid:='75000000-0000-4000-8000-000000000001';
 BEGIN
   IF public.tracking_room('sala',t)->>'table' IS DISTINCT FROM 'M-1'
     OR public.tracking_room('sala',t,g)->>'room' IS DISTINCT FROM 'SAL-1'
     OR public.tracking_room('otra',t,g)->>'game' IS DISTINCT FROM 'MAN-1' THEN RAISE EXCEPTION 'Sala y mesa'; END IF;
+  BEGIN
+    PERFORM public.tracking_room('sala',t,'77000000-0000-4000-8000-000000000002');
+    RAISE EXCEPTION 'Se aceptó una mano sin referencia';
+  EXCEPTION WHEN no_data_found THEN
+    IF SQLERRM <> 'Partida sin referencia para esta mesa' THEN RAISE; END IF;
+  END;
   PERFORM public.process_ledger_entry(auth.uid(),100000,'bet','debit',g,NULL,NULL,'bet-1');
   PERFORM public.process_ledger_entry(auth.uid(),100000,'refund','credit',g,NULL,NULL,'refund-1');
 END $$;

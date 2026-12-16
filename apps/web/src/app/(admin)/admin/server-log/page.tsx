@@ -33,10 +33,13 @@ const CATEGORY_LABELS: Record<string, string> = {
   system: "Sistema",
 };
 
-function mergeReferences(row: ServerAlert, extra?: ServerAlert): ServerAlert {
+function mergeAlert(row: ServerAlert, extra?: ServerAlert): ServerAlert {
   if (!extra) return row;
   return {
     ...row,
+    ...(!row.resolved && extra.resolved ? {
+      resolved: true, resolved_at: extra.resolved_at, resolved_by: extra.resolved_by,
+    } : {}),
     display_reference: row.display_reference ?? extra.display_reference,
     room_reference: row.room_reference ?? extra.room_reference,
     game_reference: row.game_reference ?? extra.game_reference,
@@ -68,7 +71,7 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
       setAlerts(live => {
         const initial = new Map(data.map(row => [row.id, row]));
         const merged = live.map(row => {
-          const item = mergeReferences(row, initial.get(row.id));
+          const item = mergeAlert(row, initial.get(row.id));
           initial.delete(row.id);
           return item;
         });
@@ -98,7 +101,7 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
           void getServerAlerts(1, row.id).then(rows => {
             const enriched = rows.find(a => a.id === row.id);
             if (!current || !enriched) return;
-            setAlerts(prev => prev.map(a => a.id === row.id ? mergeReferences(a, enriched) : a));
+            setAlerts(prev => prev.map(a => a.id === row.id ? mergeAlert(a, enriched) : a));
           }).catch(() => { /* Mantener el aviso original si falla la lectura opcional. */ });
         }
       )
