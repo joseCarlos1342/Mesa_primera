@@ -707,7 +707,13 @@ La web descarta firmas que tarden diez segundos o más desde la solicitud de aut
 
 Al expulsar, el motor comprueba también las retiradas pendientes de la misma cuenta en la sala, aunque el asiento actual no haya usado voz. Si la retirada de voz queda pendiente, el motor conserva en Redis la sala y la identidad aleatoria del asiento en `mesa:b1:voice-removals`. Consulta la cola cada 15 segundos. Los reintentos se reservan durante un minuto y se eliminan cuando LiveKit confirma la retirada. Con el corte explícito, un error 404 mantiene el asiento en la cola porque su ausencia por sí sola no acredita la revocación del token. Si el error persiste, revisar la configuración de LiveKit Cloud. Cuando un reintento confirma la retirada, Redis conserva el acuse de la sala y el asiento durante 24 horas para que otro motor pueda reconocerlo. Si falta el acuse, se vuelve a consultar al proveedor.
 
-La auditoría registra el resultado inicial si se confirma la escritura. Si ambos intentos de registrar `voice_pending` fallan, Mesas advierte que la auditoría está pendiente. Si también falla la cola, usar la sala y el asiento del aviso del motor para solicitar la revocación en LiveKit Cloud. Cerrar la incidencia solo después de confirmar la revocación y la ausencia de esa conexión. Dejar constancia del resultado y la hora. No repetir la expulsión de la cuenta.
+La auditoría registra el resultado inicial si se confirma la escritura. Si ambos intentos de registrar `voice_pending` fallan, Mesas advierte que la auditoría está pendiente. El aviso de voz pendiente cubre tanto los reintentos en cola como los fallos al encolarlos. Ante cada aviso, seguir estos pasos.
+
+1. Revisar el registro del motor a la hora del aviso. Buscar `[voz] No se pudo encolar una retirada pendiente.` y comprobar la sala y el asiento que figuran en esa entrada.
+2. Si aparece ese error, solicitar en LiveKit Cloud la revocación para esa sala y ese asiento. Si falta la entrada, comprobar que el consumidor esté operativo y confirmar la retirada. La ausencia del error por sí sola no demuestra que la conexión haya terminado.
+3. Cerrar la incidencia solo después de confirmar la revocación y la ausencia de esa conexión. Dejar constancia del resultado y la hora. No repetir la expulsión de la cuenta.
+
+El motor inicia el consumidor con el mismo cliente Redis que guarda las tareas, también cuando usa el valor predeterminado local. La demo publicada mantiene la validación obligatoria de su destino privado.
 
 **Cambio de versión de voz.** Antes de habilitar la emisión por asiento, detener la emisión de tokens anteriores y drenar las mesas. Esperar a que caduque el último token anterior y comprobar en LiveKit que no queden participantes de esa versión. La expiración del token no cierra conexiones abiertas. Si queda alguna, posponer el cambio. Habilitar la nueva web y el motor juntos. Aplicar la misma comprobación para revertir.
 

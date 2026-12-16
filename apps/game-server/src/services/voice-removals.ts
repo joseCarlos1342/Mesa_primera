@@ -103,7 +103,7 @@ export async function retryVoiceRemovals(): Promise<void> {
 }
 
 export function startVoiceRemovals(): () => void {
-  if (!process.env.REDIS_URL) return () => {};
+  // El productor y el consumidor comparten el cliente, también con el Redis local predeterminado.
   let running = false;
   const timer = setInterval(async () => {
     if (running) return;
