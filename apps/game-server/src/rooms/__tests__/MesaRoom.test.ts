@@ -20021,7 +20021,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       if (typeof cleanup !== 'function') throw new Error('Falta la limpieza del pique');
       const finished = vi.mocked(SupabaseService.finishGameSession).mockClear().mockResolvedValueOnce(false);
       const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
-      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe('unconfirmed');
       cleanup();
       await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
       expect(finished).toHaveBeenCalledTimes(2);
@@ -20039,7 +20039,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       internalRoom.recoveryGameSessionReady = true;
       const finished = vi.mocked(SupabaseService.finishGameSession).mockClear().mockResolvedValueOnce(false);
       const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
-      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe('unconfirmed');
       expect(internalRoom.financialReviewLocked).toBe(true);
       expect(stop).not.toHaveBeenCalled();
       await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(false);

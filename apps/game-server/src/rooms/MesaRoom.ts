@@ -1110,8 +1110,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         if (this.needsHandClose) {
           this.closingAwardsInFlight = true;
           try {
-            if (!await this.confirmHandClose(this.currentGameId, gameId)) return false;
-            if (this.roomDisposed || gameId !== this.adminHandId) return false;
+            // Una vez solicitado, el cierre puede haberse aplicado incluso sin acuse.
+            receipt.outcome = "unconfirmed";
+            if (!await this.confirmHandClose(this.currentGameId, gameId)) return receipt.outcome;
+            if (this.roomDisposed || gameId !== this.adminHandId) return receipt.outcome;
             if (retry && this.financialLockEpoch === pending?.lock) {
               this.financialLockState = false;
               this.pendingAdminClose = undefined;

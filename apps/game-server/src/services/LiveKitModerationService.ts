@@ -13,9 +13,10 @@ export class LiveKitModerationService {
     const apiSecret = process.env.LIVEKIT_API_SECRET;
     if (!url || !apiKey || !apiSecret || !roomName || !identity) return false;
 
+    const revokeSeat = identity.startsWith("seat-");
     try {
       const roomService = new RoomServiceClient(url, apiKey, apiSecret);
-      if (identity.startsWith("seat-")) {
+      if (revokeSeat) {
         // El margen cubre firmas en curso. Un asiento retirado nunca se reutiliza.
         const revokeTokenTs = BigInt(Math.floor(Date.now() / 1000) + 30);
         await roomService.removeParticipant(roomName, identity, { revokeTokenTs });
@@ -24,8 +25,9 @@ export class LiveKitModerationService {
       }
       return true;
     } catch (error) {
-      // La primera retirada pudo completarse aunque se perdiera su respuesta.
-      if (error instanceof Error && "status" in error && error.status === 404
+      // Con un corte explícito, LiveKit Cloud confirma incluso si no había conexión.
+      // Un 404 inesperado no confirma la revocación de un token de asiento sin usar.
+      if (!revokeSeat && error instanceof Error && "status" in error && error.status === 404
           && "code" in error && error.code === "not_found") return true;
       console.error("[LiveKitModerationService] Error expulsando participante:", error instanceof Error ? error.name : "unknown");
       return false;
