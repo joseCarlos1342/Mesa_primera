@@ -2,7 +2,7 @@ import type { Client } from 'colyseus';
 import { BetaSessionGuard } from '../services/SessionEnforcer';
 import { recordRoomEvent } from '../services/RoomObservability';
 import { MesaRoom } from './MesaRoom';
-import { cancelPendingPlayerReconnection } from './core/ConnectionManager';
+import { cancelPendingPlayerReconnection, reapplyVoiceMute } from './core/ConnectionManager';
 import { HAND_LIMIT_CENTS } from './core/hand-budget';
 import { MIN_BALANCE_CENTS } from './core/constants';
 import { SupabaseService } from '../services/SupabaseService';
@@ -59,7 +59,7 @@ const openTables = new Set<string>();
 export class BetaMesaRoom extends MesaRoom {
   private admissionClosed = false;
   private readonly joining = new Set<string>();
-  override readonly sessions: BetaSessionGuard = new BetaSessionGuard(this);
+  override readonly sessions: BetaSessionGuard = new BetaSessionGuard(this, reapplyVoiceMute);
 
   override async onAuth(client: Client, options: Record<string, unknown>) {
     if (options?.spectator === true) return super.onAuth(client, options);
@@ -81,6 +81,7 @@ export class BetaMesaRoom extends MesaRoom {
     // Reservar antes del primer await y contar cada identidad una sola vez.
     const occupied = new Set(this.joining);
     for (const player of this.state.players.values()) occupied.add(player.supabaseUserId);
+    if (options.returnOnly === true && !occupied.has(id)) throw new Error('No hay una reserva vigente para tu cuenta.');
     if (!occupied.has(id) && occupied.size >= this.state.maxPlayers) throw new Error('Mesa completa');
     this.joining.add(id);
     try {
@@ -111,6 +112,10 @@ export class BetaMesaRoom extends MesaRoom {
       this.references = await SupabaseService.trackingRoom(this.roomId, config.id, game);
       if (isDraining() || this.admissionClosed) throw new Error(invalidTable);
       await super.onCreate(config);
+      // Colyseus cuenta la reserva de reconexión como un cliente y bloquea
+      // joinById antes de onAuth. Un transporte adicional permite identificar
+      // al titular. Las plazas de juego siguen limitadas por state.maxPlayers.
+      this.maxClients = config.maxPlayers + 1;
       this.sessionHeartbeat = this.clock.setInterval(() => void this.sessions.reconcile(), 10_000);
       recordRoomEvent(this, 'room_created');
     } catch (error) {

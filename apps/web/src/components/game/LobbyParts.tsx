@@ -99,8 +99,9 @@ interface LobbyTableCardProps {
 /** Mesa del lobby sobre paño con canto de nogal: nombre, reglas, ocupación y una acción. */
 export function LobbyTableCard({ table, busy, disabled, onPlay, onClose }: LobbyTableCardProps) {
   const look = STATE_LOOK[table.state]
-  const full = table.state === 'full'
-  const action = full ? 'Mesa llena' : table.isPlaceholder ? 'Abrir mesa' : 'Entrar'
+  const returning = table.state === 'full' && table.occupied < table.capacity
+  const full = table.state === 'full' && !returning
+  const action = returning ? 'Recuperar mi plaza' : full ? 'Mesa llena' : table.isPlaceholder ? 'Abrir mesa' : 'Entrar'
   const headingId = `mesa-${table.key}`
   return (
     <article
@@ -189,7 +190,7 @@ export function toTableView(room: {
   const meta = (room.metadata ?? {}) as Record<string, unknown>
   const db = room._dbConfig
   const isPlaceholder = meta.isPlaceholder === true
-  const capacity = Number(room.maxClients || db?.max_players || 7)
+  const capacity = Number(meta.maxPlayers || room.maxClients || db?.max_players || 7)
   const occupied = isPlaceholder ? 0 : Number((meta.activePlayers as number | undefined) ?? room.clients ?? 0)
   const reserved = Number((meta.totalReservedSeats as number | undefined) ?? occupied)
   const disabledChips = Array.isArray(meta.disabledChips) ? meta.disabledChips.length : (db?.disabled_chips?.length ?? 0)

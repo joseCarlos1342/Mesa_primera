@@ -575,6 +575,15 @@ describe('GameRoomPage', () => {
     }
   )
 
+  it('limita la recuperación a una plaza existente aunque cambie el saldo', async () => {
+    sessionStorage.setItem('returnOnly_room-123', '1')
+    sessionStorage.setItem('minEntry_room-123', '7500000')
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).toHaveBeenCalledWith('room-123', expect.objectContaining({ returnOnly: true }))
+    expect(screen.queryByText(/Fichas insuficientes/)).toBeNull()
+  })
+
   it('muestra el mínimo de la mesa elegida cuando el saldo cambió tras salir del lobby', async () => {
     sessionStorage.setItem('minEntry_room-123', '7500000')
     render(<GameRoomPage />)

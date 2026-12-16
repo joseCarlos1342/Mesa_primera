@@ -297,6 +297,18 @@ describe('toTableView', () => {
     expect(view.state).toBe('full')
   })
 
+  it('no anuncia el transporte de reingreso como una plaza de juego', () => {
+    const view = toTableView({
+      roomId: 'full-return',
+      clients: 3,
+      maxClients: 5,
+      metadata: { maxPlayers: 4, activePlayers: 3, totalReservedSeats: 4 },
+    })
+
+    expect(view.capacity).toBe(4)
+    expect(view.state).toBe('full')
+  })
+
   it('reserved cae a occupied cuando no hay totalReservedSeats', () => {
     const view = toTableView({
       roomId: 'full-2',

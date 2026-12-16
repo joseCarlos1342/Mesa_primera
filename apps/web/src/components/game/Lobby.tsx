@@ -268,10 +268,13 @@ export function Lobby({ lobbyTables }: LobbyProps) {
 
   const playTable = async (room: LobbyRoomEntry) => {
     const view = toTableView(room as Parameters<typeof toTableView>[0])
-    if (!requireBalance(view.minEntryCents, view.name)) return
+    const returnOnly = view.state === 'full' && view.occupied < view.capacity
+    if (!returnOnly && !requireBalance(view.minEntryCents, view.name)) return
     if (!requireBrowserSupport()) return
 
     if (!view.isPlaceholder) {
+      if (returnOnly) sessionStorage.setItem(`returnOnly_${room.roomId}`, '1')
+      else sessionStorage.removeItem(`returnOnly_${room.roomId}`)
       sessionStorage.setItem(`minEntry_${room.roomId}`, String(view.minEntryCents))
       router.push(`/play/${room.roomId}`)
       return

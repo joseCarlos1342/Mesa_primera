@@ -70,7 +70,14 @@ export class BetaSessionGuard {
   private readonly restoring = new WeakMap<Client, Promise<boolean>>();
   private readonly refused = new WeakSet<Client>();
 
-  constructor(private readonly room: MesaRoom) {}
+  private readonly unavailable = new WeakSet<Player>();
+
+  constructor(
+    private readonly room: MesaRoom,
+    private readonly restoreVoice: (room: MesaRoom, player: Player, client: Client) => Promise<void>,
+  ) {}
+
+  isUnavailable(player: Player) { return this.unavailable.has(player); }
 
   isClosing(client: Client) { return this.closing.has(client); }
   wasRefused(client: Client) { return this.refused.has(client); }
@@ -94,7 +101,15 @@ export class BetaSessionGuard {
     const player = this.room.state.players.get(client.sessionId);
     const id = player?.supabaseUserId;
     if (!id || !player?.deviceId) return false;
-    const devices = await SupabaseService.getPlayerDevices([id]);
+    let devices = await SupabaseService.getPlayerDevices([id]);
+    if (devices?.get(id) === player.deviceId && this.room.mutedPlayerIds.has(id)
+        && this.room.state.players.get(client.sessionId) === player && !this.room.isDisposedForJoin) {
+      // onReconnect y el envío de cartas esperan juntos la última lectura.
+      await this.restoreVoice(this.room, player, client);
+      devices = await SupabaseService.getPlayerDevices([id]);
+    }
+    if (devices === null) this.unavailable.add(player);
+    else this.unavailable.delete(player);
     return this.isOpen(client) && !this.room.isDisposedForJoin
       && this.room.state.players.get(client.sessionId) === player
       && devices?.get(id) === player.deviceId;
@@ -114,6 +129,7 @@ export class BetaSessionGuard {
       for (const { key, player, client, id } of active) {
         if (room.isDisposedForJoin || !player.connected || room.state.players.get(key) !== player
           || room.clientMap.get(key) !== client || (devices && player.deviceId && devices.get(id) === player.deviceId)) continue;
+        if (devices === null) this.unavailable.add(player);
         this.closing.add(client);
         try {
           if (devices) client.send('ForceLogout', { message: 'La sesión de este dispositivo ya no está vigente.' });

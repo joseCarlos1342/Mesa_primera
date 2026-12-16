@@ -40,7 +40,7 @@ function recoveryExpired(recovered: RecoveredRoom) {
 }
 
 function clearSeatSession(roomId: string) {
-  for (const key of ['reconnectionToken', 'reconnectUntil', 'nickname', 'avatarUrl', 'chips', 'minEntry']) {
+  for (const key of ['reconnectionToken', 'reconnectUntil', 'nickname', 'avatarUrl', 'chips', 'minEntry', 'returnOnly']) {
     sessionStorage.removeItem(`${key}_${roomId}`)
   }
 }
@@ -369,6 +369,7 @@ function GameRoomSession() {
             avatarUrl = localStorage.getItem('avatarUrl') || 'as-oros';
           }
 
+          const returnOnly = sessionStorage.getItem(`returnOnly_${roomId}`) === '1'
           if (sbUser && !recovered) {
             const { data: wallet, error: walletError } = await supabase
               .from('wallets')
@@ -385,7 +386,7 @@ function GameRoomSession() {
             // El lobby conoce el mínimo de la mesa. En enlaces directos el motor
             // lo comprueba al reservar, sin asumir el valor de una mesa común.
             const entry = Number(sessionStorage.getItem(`minEntry_${roomId}`))
-            if (Number.isSafeInteger(entry) && entry > 0 && wallet.balance_cents < entry) {
+            if (!returnOnly && Number.isSafeInteger(entry) && entry > 0 && wallet.balance_cents < entry) {
               setError(`Fichas insuficientes. Necesitas al menos ${formatChips(entry)} fichas. Consulta en Billetera si aún tienes disponible tu recarga gratuita.`)
               setLoading(false)
               return
@@ -432,6 +433,7 @@ function GameRoomSession() {
             return
           }
           const joinOptions = {
+            ...(returnOnly && { returnOnly: true }),
             nickname: nick,
             deviceId: deviceId,
             avatarUrl: avatarUrl,

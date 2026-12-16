@@ -423,6 +423,19 @@ describe('Lobby', () => {
     expect(screen.queryByText('Mesa Extra')).not.toBeInTheDocument()
   })
 
+  it('permite intentar recuperar una plaza en gracia sin exigir otra entrada', async () => {
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
+    const roomsHandler = getHandler('rooms')
+    act(() => roomsHandler([{
+      roomId: 'reserved', clients: 3, maxClients: 5,
+      metadata: { tableName: 'Mesa #1', maxPlayers: 4, totalReservedSeats: 4, activePlayers: 3, minEntry: 999_000_000 },
+    }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Recuperar mi plaza' }))
+    expect(push).toHaveBeenCalledWith('/play/reserved')
+    expect(sessionStorage.getItem('returnOnly_reserved')).toBe('1')
+  })
+
   it('deshabilita entrada cuando la mesa activa está llena', async () => {
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
