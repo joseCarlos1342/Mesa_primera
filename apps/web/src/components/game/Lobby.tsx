@@ -266,9 +266,8 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     }
   }
 
-  const playTable = async (room: LobbyRoomEntry) => {
-    const view = toTableView(room as Parameters<typeof toTableView>[0])
-    const returnOnly = view.state === 'full' && view.occupied < view.capacity
+  const playTable = async (room: LobbyRoomEntry, view: ReturnType<typeof toTableView>) => {
+    const { returnOnly } = view
     if (!returnOnly && !requireBalance(view.minEntryCents, view.name)) return
     if (!requireBrowserSupport()) return
 
@@ -339,14 +338,14 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const renderTables = (list: LobbyRoomEntry[]) => (
     <ul className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
       {list.map((room) => {
-        const view = toTableView(room as Parameters<typeof toTableView>[0])
+        const view = toTableView(room as Parameters<typeof toTableView>[0], userProfile?.balance_cents)
         return (
           <li key={room.roomId}>
             <LobbyTableCard
               table={view}
               busy={busyKey === room.roomId}
               disabled={!userProfile || isAdmin || creating || offline}
-              onPlay={() => { void playTable(room) }}
+              onPlay={() => { void playTable(room, view) }}
             />
           </li>
         )
