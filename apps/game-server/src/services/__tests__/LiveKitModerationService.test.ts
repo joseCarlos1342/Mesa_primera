@@ -21,7 +21,7 @@ vi.mock("livekit-server-sdk", () => ({
 }));
 
 import { redis } from "../redis";
-import { clearPreviousVoices, retireVoiceSeat, retryVoiceRemovals, scheduleVoiceRemoval } from "../voice-removals";
+import { clearPreviousVoices, retireVoiceSeat, retryVoiceRemovals, scheduleVoiceRemoval, startVoiceRemovals } from "../voice-removals";
 vi.mock("../redis", () => ({
   redis: {
     zadd: vi.fn(), eval: vi.fn(), zrem: vi.fn().mockResolvedValue(1),
@@ -76,6 +76,23 @@ describe("LiveKitModerationService", () => {
       expect(removeParticipant).toHaveBeenCalledWith("mesa", seat, { revokeTokenTs: 1_800_000_030n });
     } finally {
       now.mockRestore();
+    }
+  });
+
+  it("procesa y detiene la cola también con la conexión Redis predeterminada", async () => {
+    vi.stubEnv("REDIS_URL", undefined);
+    vi.mocked(redis.eval).mockResolvedValue([]);
+    vi.useFakeTimers();
+    const stop = startVoiceRemovals();
+    try {
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(redis.eval).toHaveBeenCalledTimes(1);
+      stop();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(redis.eval).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+      vi.useRealTimers();
     }
   });
 
