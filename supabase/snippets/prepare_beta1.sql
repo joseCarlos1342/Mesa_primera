@@ -99,4 +99,9 @@ BEGIN
     FROM generate_series(1,3) n;
   INSERT INTO public.beta_campaign(target,enabled,starts_at,ends_at)
     VALUES(destino,false,inicio,inicio+interval '720 hours');
+  IF destino='beta1-demo' THEN
+    -- La apertura de la campaña no autoriza por sí sola el envío de SMS.
+    INSERT INTO public.beta_sms_limits(enabled,total_cap,day_cap,phone_cap)
+      VALUES(false,150,30,3);
+  END IF;
 END $$;

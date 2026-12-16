@@ -34,6 +34,20 @@ case "$ACTION" in
   *) echo "Uso: $0 [start|stop|status]" >&2; exit 2 ;;
 esac
 
+# Solo en un clon nuevo. Un reset de la base no sustituye la configuración
+# de un proceso de Auth que ya esté en marcha.
+SMS_RATE="${MESA_TEST_SMS_RATE:-}"
+if [[ -n "$SMS_RATE" ]]; then
+  [[ "$SMS_RATE" == 0 || "$SMS_RATE" == 30 ]] || { echo "Cuota de ensayo inválida" >&2; exit 1; }
+  if docker container inspect supabase_auth_Mesa_primera_local >/dev/null 2>&1; then
+    echo "Detén primero el clon local para ensayar la cuota de Auth." >&2
+    exit 1
+  fi
+  export TWILIO_ACCOUNT_SID=AC00000000000000000000000000000000
+  export TWILIO_VERIFY_SERVICE_SID=VA00000000000000000000000000000000
+  export TWILIO_AUTH_TOKEN=solo-ensayo-local
+fi
+
 [[ -f "$SCHEMA" ]] || { echo "Falta el dump de esquema: $SCHEMA" >&2; exit 1; }
 [[ "$REMOTE_VERSION" =~ ^[0-9]{14}$ ]] || { echo "Versión remota inválida: $REMOTE_VERSION" >&2; exit 1; }
 if grep -qE '^(COPY |INSERT INTO )' "$SCHEMA"; then
@@ -62,6 +76,25 @@ INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types) V
   ('issue-attachments','issue-attachments',false,10485760,ARRAY['image/jpeg','image/png','image/webp'])
 ON CONFLICT (id) DO NOTHING;
 SQL
+
+if [[ -n "$SMS_RATE" ]]; then
+  sed -i "s/^sms_sent = .*/sms_sent = $SMS_RATE/" "$WORK/supabase/config.toml"
+  cat >> "$WORK/supabase/config.toml" <<'TOML'
+
+[auth.hook.send_sms]
+enabled = true
+uri = "pg-functions://postgres/public/ensayo_sms_local"
+TOML
+  # Este receptor nunca entrega un mensaje ni registra su contenido.
+  cat >> "$WORK/supabase/migrations/00000000000001_base_local.sql" <<'SQL'
+CREATE FUNCTION public.ensayo_sms_local(event jsonb) RETURNS jsonb
+LANGUAGE sql SET search_path='' AS $$
+  SELECT '{"error":{"http_code":403,"message":"ensayo-sms-local"}}'::jsonb
+$$;
+REVOKE ALL ON FUNCTION public.ensayo_sms_local(jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.ensayo_sms_local(jsonb) TO supabase_auth_admin;
+SQL
+fi
 
 pending=0
 for f in "$ROOT"/supabase/migrations/*.sql; do

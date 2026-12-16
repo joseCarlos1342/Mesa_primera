@@ -28,7 +28,8 @@ TESTS = ROOT / 'supabase/tests'
 
 # Los contratos históricos que exigen depósitos, ajustes o transferencias
 # reales se ensayan sobre el último esquema que permite esas operaciones.
-BETA_ONLY = {'20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_reserve_seat.sql',
+BETA_ONLY = {'20261216024310_beta1_sms_admission.sql', '20261216030326_beta1_sms_budget.sql',
+             '20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_reserve_seat.sql',
              '20261214231006_beta1_demo_transfer.sql', '20261214234803_beta1_hand_limit.sql',
              '20261215010755_beta1_voice_reports.sql', '20261215013358_beta1_ledger_reconciliation.sql',
              '20261215015122_beta1_campaign_close.sql', '20261215031711_beta1_support_limits.sql',
@@ -92,9 +93,12 @@ SUITE = [
     ('20261215041003_beta1_settlement_review.test.sql', 'beta_settlement_review'),
     ('20261215041003_beta1_settlement_review_races.test.sql', 'beta_settlement_review_races'),
     ('20261215041003_beta1_preparation.test.sql', 'beta_preparation'),
+    ('20261216024310_beta1_sms_admission.test.sql', 'beta_sms'),
+    ('20261216024310_beta1_sms_admission_races.test.sql', 'beta_sms_races'),
+    ('20261216030326_beta1_sms_budget.test.sql', 'beta_sms_budget'),
 ]
 
-BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; CREATE ROLE supabase_auth_admin;
 CREATE SCHEMA extensions; CREATE SCHEMA auth; CREATE SCHEMA storage; CREATE PUBLICATION supabase_realtime;
 CREATE TABLE auth.users(id uuid PRIMARY KEY,instance_id uuid,aud text,role text,email text,created_at timestamptz,updated_at timestamptz,phone text,raw_user_meta_data jsonb);
 CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claims',true),'')::jsonb $$;

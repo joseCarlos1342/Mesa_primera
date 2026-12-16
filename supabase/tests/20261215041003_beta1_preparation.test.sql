@@ -51,6 +51,9 @@ BEGIN
     SELECT FROM public.beta_campaign WHERE target='beta1-demo' AND NOT enabled
       AND ends_at-starts_at=interval '720 hours'
   ) THEN RAISE EXCEPTION 'Preparación incompleta o abierta'; END IF;
+  IF NOT EXISTS (SELECT FROM public.beta_sms_limits WHERE NOT enabled
+                 AND total_cap=150 AND day_cap=30 AND phone_cap=3)
+  THEN RAISE EXCEPTION 'Falta el presupuesto SMS pausado'; END IF;
   BEGIN
     PERFORM pg_temp.prepare_beta1('beta1-demo',now()+interval '2 days');
     RAISE EXCEPTION 'Se permitió repetir la preparación';
