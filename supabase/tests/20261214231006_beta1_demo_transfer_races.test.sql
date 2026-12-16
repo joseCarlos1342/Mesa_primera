@@ -111,6 +111,9 @@ BEGIN
     PERFORM extensions.dblink_disconnect('second');
 
     delta:=CASE WHEN n=3 THEN 4900000 ELSE 5000000 END;
+    IF coalesce(original->>'display_reference','') !~ '^TRF-[1-9][0-9]*$'
+       OR (n=3 AND original->>'display_reference'=result->>'display_reference')
+    THEN RAISE EXCEPTION 'Referencias inconsistentes en carrera %',n; END IF;
     IF (SELECT count(*) FROM public.player_transfers WHERE sender_id IN (a,b)) <> (CASE WHEN n=3 THEN 2 ELSE 1 END)
       OR (SELECT count(*) FROM public.ledger WHERE user_id IN (a,b) AND type='demo_transfer') <> (CASE WHEN n=3 THEN 4 ELSE 2 END)
       OR (SELECT balance_cents FROM public.wallets WHERE user_id=a) IS DISTINCT FROM 1600000000-delta
