@@ -76,6 +76,10 @@ reviews:
 
   auto_review:
     enabled: true
+    # La rama predeterminada ya se revisa automáticamente.
+    base_branches:
+      - '^dev$'
+      - '^beta1-demo$'
     drafts: false
     ignore_title_keywords:
       - "WIP"
