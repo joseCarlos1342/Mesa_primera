@@ -20,7 +20,9 @@ vi.mock("livekit-server-sdk", () => ({
   },
 }));
 
+import { AlertService } from "../AlertService";
 import { redis } from "../redis";
+vi.mock("../AlertService", () => ({ AlertService: { emitAsync: vi.fn().mockResolvedValue(undefined) } }));
 import { clearPreviousVoices, retireVoiceSeat, retryVoiceRemovals, scheduleVoiceRemoval, startVoiceRemovals } from "../voice-removals";
 vi.mock("../redis", () => ({
   redis: {
@@ -121,6 +123,48 @@ describe("LiveKitModerationService", () => {
     expect(redis.zadd).toHaveBeenCalledTimes(1);
     expect(redis.zrem).toHaveBeenCalledTimes(1);
     expect(redis.zrem).toHaveBeenCalledWith(expect.stringContaining("voice-removals"), JSON.stringify([room.roomId, seat]));
+  });
+
+  it.each(["zadd", "setex", "zrem"] as const)("no bloquea la baja si %s deja de responder", async command => {
+    vi.useFakeTimers();
+    const seat = "seat-00000000-0000-4000-8000-000000000010";
+    const done = vi.fn();
+    try {
+      vi.mocked(redis[command]).mockReturnValueOnce(new Promise<never>(() => {}));
+      void retireVoiceSeat({ roomId: "mesa" }, "jugador", seat).then(done);
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(removeParticipant).toHaveBeenCalledTimes(1);
+      expect(done).toHaveBeenCalledWith(true);
+      expect(AlertService.emitAsync).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("eleva una alerta por asiento cuando falla la retirada y Redis no confirma la tarea", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000011";
+    const unavailable = new Error("offline");
+    vi.mocked(redis.zadd).mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable);
+    removeParticipant.mockRejectedValueOnce(unavailable);
+    await expect(retireVoiceSeat({ roomId: "mesa" }, "cuenta-privada", seat)).resolves.toBe(false);
+    expect(AlertService.emitAsync).toHaveBeenCalledWith(expect.objectContaining({
+      room_id: "mesa", severity: "critical", message: expect.stringContaining(seat),
+      dedupe_key: expect.stringContaining(seat),
+    }));
+    expect(JSON.stringify(vi.mocked(AlertService.emitAsync).mock.calls)).not.toContain("cuenta-privada");
+  });
+
+  it("permite al consumidor volver a consultar la cola tras una lectura sin respuesta", async () => {
+    vi.useFakeTimers();
+    vi.mocked(redis.eval).mockReturnValueOnce(new Promise<never>(() => {})).mockResolvedValue([]);
+    const stop = startVoiceRemovals();
+    try {
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(redis.eval).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 
   it("procesa y detiene la cola también con la conexión Redis predeterminada", async () => {
