@@ -295,6 +295,20 @@ describe('Admin Security Actions', () => {
     expect(createAdminClient).not.toHaveBeenCalled()
   })
 
+  it('conserva la confirmación y el destino tras fallar la auditoría de credenciales', async () => {
+    jest.mocked(createClient).mockResolvedValue(buildAdminSupabase() as unknown as Awaited<ReturnType<typeof createClient>>)
+    jest.mocked(createAdminClient).mockResolvedValue(buildAdminServiceSupabase() as unknown as Awaited<ReturnType<typeof createAdminClient>>)
+    const form = new FormData()
+    form.set('code', '654321')
+    form.set('password', 'NuevaClave123')
+    form.set('passwordConfirm', 'NuevaClave123')
+    jest.mocked(logAdminAction).mockRejectedValueOnce(new Error('sin acuse')).mockRejectedValueOnce(new Error('sin acuse'))
+    await expect(completeAdminPasswordReset(null, form)).resolves.toMatchObject({ success: expect.stringMatching(/auditoría/) })
+    await expect(resetAdminTotpFactor(null, form)).resolves.toMatchObject({
+      success: expect.stringMatching(/auditoría/), redirectTo: '/login/admin/mfa/setup?reset=1',
+    })
+  })
+
   it('updates the admin password from a recovery session and records the audit event', async () => {
     const supabase = buildAdminSupabase()
     const adminSupabase = buildAdminServiceSupabase()

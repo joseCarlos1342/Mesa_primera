@@ -28,7 +28,11 @@ type UserBanControlProps = {
   layout?: 'default' | 'mobile-split'
 }
 
-export function UserBanControl({ userId, isBanned, userName, layout = 'default' }: UserBanControlProps) {
+export function UserBanControl(props: UserBanControlProps) {
+  return <UserSanctions key={props.userId} {...props} />
+}
+
+function UserSanctions({ userId, isBanned, userName, layout = 'default' }: UserBanControlProps) {
   const [loading, setLoading] = useState(false);
   const [sanctions, setSanctions] = useState<SanctionRecord[]>([]);
   const sanctionsVersion = useRef(0)
@@ -118,6 +122,8 @@ export function UserBanControl({ userId, isBanned, userName, layout = 'default' 
       await revokeSanction(sanctionId);
       sanctionsVersion.current++
       setSanctions(prev => prev.filter(s => s.id !== sanctionId));
+      const refreshed = await getActiveSanctions(userId).catch(() => null)
+      if (refreshed) setSanctions(refreshed.filter(s => s.id !== sanctionId))
       router.refresh();
     } catch (e: any) {
       setResult({ type: 'error', message: `Error: ${e.message}` })

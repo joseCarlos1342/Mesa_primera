@@ -760,12 +760,18 @@ export async function redeemAdminRecoveryCode(prevState: unknown, formData: Form
   // y retirar el factor verificado de la misma identidad autenticada.
   const { createAdminClient } = await import('@/utils/supabase/server')
   const admin = await createAdminClient({ isolated: true })
-  const { data: consumed, error } = await admin.rpc('admin_consume_recovery_code', {
-    p_admin: user.id,
-    p_hash: hashAdminRecoveryCode(parsed.data),
-  })
-  if (error) return { error: 'No se pudo consumir el código de recuperación.' }
-  if (consumed !== true) return { error: 'Código de recuperación inválido o ya utilizado.' }
+  const attempt = { p_admin: user.id, p_hash: hashAdminRecoveryCode(parsed.data), p_attempt: crypto.randomUUID() }
+  const consume = async () => {
+    try {
+      const result = await admin.rpc('admin_consume_recovery_code', attempt)
+      return result.error ? null : result.data === true
+    } catch {
+      return null
+    }
+  }
+  const consumed = (await consume()) ?? await consume()
+  if (consumed === null) return { error: 'No se pudo consumir el código de recuperación.' }
+  if (!consumed) return { error: 'Código de recuperación inválido o ya utilizado.' }
 
   if (totpFactor) {
     const { error: removalError } = await admin.auth.admin.mfa.deleteFactor({ userId: user.id, id: totpFactor.id })

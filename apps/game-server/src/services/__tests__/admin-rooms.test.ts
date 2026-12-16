@@ -91,7 +91,7 @@ describe('control interno de salas', () => {
     call.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     expect((await request({ ...command, action: 'pause' })).status).toHaveBeenCalledWith(409)
     expect((await request({ ...command, playerId: 'p1' })).status).toHaveBeenCalledWith(200)
-    expect(call).toHaveBeenLastCalledWith('visible', 'adminControl', ['g1', 'kick', 'p1'])
+    expect(call).toHaveBeenLastCalledWith('visible', 'adminControlWithReceipt', ['g1', 'kick', 'p1', ticket])
     query.mockRejectedValueOnce(new Error())
     expect((await request({ action: 'list' })).status).toHaveBeenCalledWith(503)
   })

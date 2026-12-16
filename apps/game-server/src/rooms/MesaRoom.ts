@@ -470,6 +470,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Admin Moderation (spectator-only) ──
 
+    this.onMessage("admin:request-overview", (client) => {
+      if (this.spectators.get(client.sessionId) === client) this.sendOverview(client);
+    });
     this.onMessage("admin:resolve-player", async (client, message) => {
       await handleAdminResolvePlayer(this, client, message);
     });
@@ -905,28 +908,38 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     // Si nadie queda en la mesa, limpiar por si acaso
     if (this.state.players.size === 0) {
       this.resetRoomState();
-    } else if (discarding && !this.getPlayers().some(p => !p.isFolded && !p.isWaiting)) {
-      // Los asientos en espera no pueden heredar la mano. Si había dinero, la guarda anterior bloqueó.
-      this.cleanupRound();
-    } else if (finishPiqueReveal) {
-      handleDismissReveal(this, undefined, nextPiqueSeat);
-    } else if (leavingPiqueTurn && nextSeat && !this.financialReviewLocked && !this.recoveryLocked) {
+    } else if (!this.financialReviewLocked && !this.recoveryLocked) {
+      const emptyDiscard = discarding && !this.getPlayers().some(p => !p.isFolded && !p.isWaiting);
+      if (!emptyDiscard && !finishPiqueReveal && !leavingPiqueTurn && !pendingCanto
+          && !leavingOpeningBetTurn && !leavingDiscardTurn && !leavingLateTurn) return;
+      const startFrom = nextPiqueSeat ?? nextSeat;
       if (this.state.adminPaused) {
-        const start = this.seatOrder.indexOf(nextSeat);
-        this.deferredPiqueTurn = {
-          hand: this.adminHandId,
+        const start = Math.max(0, startFrom ? this.seatOrder.indexOf(startFrom) : 0);
+        this.deferredDeparture = {
+          hand: this.adminHandId, phase: this.state.phase,
           seats: [...this.seatOrder.slice(start), ...this.seatOrder.slice(0, start)]
             .map(sessionId => ({ sessionId, userId: this.state.players.get(sessionId)?.supabaseUserId })),
         };
         this.clearTurnTimer();
-      } else this.advanceTurnPhase2(nextSeat);
-    } else if ((pendingCanto || leavingOpeningBetTurn) && nextSeat) {
-      void this.advanceTurnBetting(nextSeat, this.getNextPhaseCallback('APUESTA_4_CARTAS'));
-    } else if (leavingDiscardTurn && !this.financialReviewLocked && !this.recoveryLocked) {
+      } else this.resumeDeparture(startFrom);
+    }
+  }
+
+  private resumeDeparture(nextSeat?: string) {
+    const phase = this.state.phase;
+    if ((phase === 'DESCARTE' || phase === 'COMPLETAR_DESCARTE')
+        && !this.getPlayers().some(p => !p.isFolded && !p.isWaiting)) {
+      this.cleanupRound();
+    } else if (phase === 'PIQUE_REVEAL') {
+      handleDismissReveal(this, undefined, nextSeat);
+    } else if (phase === 'PIQUE') {
+      this.advanceTurnPhase2(nextSeat);
+    } else if (phase === 'DESCARTE') {
       this.advanceTurnPhaseDescarte(nextSeat);
-    } else if (leavingLateTurn && !this.financialReviewLocked && !this.recoveryLocked) {
-      if (this.state.phase === 'DECLARAR_JUEGO') this.advanceTurnDeclarar(nextSeat);
-      else void this.advanceTurnBetting(nextSeat, this.getNextPhaseCallback(this.state.phase));
+    } else if (phase === 'DECLARAR_JUEGO') {
+      this.advanceTurnDeclarar(nextSeat);
+    } else if (phase === 'APUESTA_4_CARTAS' || this.isLateDecisionPhase) {
+      void this.advanceTurnBetting(nextSeat, this.getNextPhaseCallback(phase));
     }
   }
 
@@ -949,7 +962,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private seatHeartbeat?: (typeof this.clock.delayed)[number];
   private adminBusy = false;
   private pendingAdminClose?: { hand: string; lock: number };
-  private deferredPiqueTurn?: { hand: string; seats: { sessionId: string; userId?: string }[] };
+  private deferredDeparture?: { hand: string; phase: string; seats: { sessionId: string; userId?: string }[] };
   private readonly pausedTimers = new Set<(typeof this.clock.delayed)[number]>();
 
   // Solo datos operativos. Nunca serializar el estado, los eventos ni los objetos Player.
@@ -985,13 +998,17 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     super.broadcastBytes(type, message, this.playersOnly(options));
   }
 
-  private sendOverview() {
+  private sendOverview(requester?: Client) {
     if (!this.spectators.size || this.recoveryLocked || this.recoveryContext) return;
     const { players, phase, adminPaused } = this.state;
     const overview = {
       phase: adminPaused ? "PAUSA" : phase === "LOBBY" ? "LOBBY" : "EN JUEGO",
       players: Array.from(players, ([id, { nickname, connected }]) => ({ id, nickname, connected })),
     };
+    if (requester) {
+      requester.send("admin:overview", overview);
+      return;
+    }
     const next = JSON.stringify(overview);
     if (next === this.lastOverview) return;
     this.lastOverview = next;
@@ -1041,20 +1058,32 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     else {
       for (const timer of this.pausedTimers) if (timer.active) timer.resume();
       this.pausedTimers.clear();
-      const pending = this.deferredPiqueTurn;
-      this.deferredPiqueTurn = undefined;
-      if (pending && pending.hand === this.adminHandId && this.state.phase === 'PIQUE'
-          && !this.financialReviewLocked && !this.recoveryLocked && !this.roomDisposed) {
-        // Una reconexión durante la pausa puede reemplazar el id de sesión.
+      const pending = this.deferredDeparture;
+      this.deferredDeparture = undefined;
+      if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed) return;
+      if (pending && pending.hand === this.adminHandId && pending.phase === this.state.phase) {
+        // En pausa puede cambiar la sesión o salir también el relevo.
         const players = this.getPlayers();
         for (const { sessionId, userId } of pending.seats) {
           const next = userId ? players.find(player => player.supabaseUserId === userId) : this.state.players.get(sessionId);
           if (!next || next.isWaiting || !this.seatOrder.includes(next.id)) continue;
-          this.advanceTurnPhase2(next.id);
-          break;
+          this.resumeDeparture(next.id);
+          return;
         }
+        this.resumeDeparture();
+      } else if (this.turnTimer && !this.turnTimer.active && this.state.turnPlayerId) {
+        // La cola pudo descartar una autoacción ya vencida al entrar en pausa.
+        this.startTurnTimer();
       }
     }
+  }
+
+  // La sala confirma incluso si el proceso solicitante ya agotó su espera.
+  public async adminControlWithReceipt(gameId: string, action: string, playerId: string | undefined, ticket: string) {
+    const result = await this.adminControl(gameId, action, playerId);
+    const outcome = result === true ? "applied" : result === false ? "rejected" : result;
+    await SupabaseService.finishRoomCommand(ticket, outcome).catch(() => false);
+    return result;
   }
 
   public async adminControl(gameId: string, action: string, playerId?: string): Promise<boolean | "voice_pending" | "hand_cancelled" | "unconfirmed"> {
@@ -1229,7 +1258,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.pendingPiqueSettlement = null; // La base ya concilió ese pique, incluso si se perdió el acuse.
     this.piqueSettlementInFlight = undefined;
     this.financialLockState = false;
-    this.deferredPiqueTurn = undefined;
+    this.deferredDeparture = undefined;
     this.setAdminPause(false);
     this.resetRoomState({ refundedByLedger: true });
     this.state.lastAction = 'Mano cancelada por moderación. Se devolvieron los aportes.';

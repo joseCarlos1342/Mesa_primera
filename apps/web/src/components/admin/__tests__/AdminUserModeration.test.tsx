@@ -180,6 +180,19 @@ describe('admin user moderation controls', () => {
     expect(screen.queryByText('Ingresa un monto válido mayor a $0')).not.toBeInTheDocument()
   })
 
+  it('descarta las sanciones anteriores al pasar a otro usuario', async () => {
+    const { rerender } = render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sanciones/i }))
+    expect(await screen.findByText('Abuso de chat')).toBeInTheDocument()
+    mockGetActiveSanctions.mockRejectedValueOnce(new Error('fallo'))
+    rerender(<UserBanControl userId="user-2" userName="Beto" isBanned={false} />)
+    expect(screen.queryByText('Abuso de chat')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /revocar/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /sanciones/i }))
+    expect(await screen.findByText('No se pudieron consultar las sanciones.')).toBeInTheDocument()
+    expect(screen.queryByText('Abuso de chat')).not.toBeInTheDocument()
+  })
+
   it('lista sanciones activas y permite revocar una sancion', async () => {
     render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
 

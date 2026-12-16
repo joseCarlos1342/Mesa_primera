@@ -26,7 +26,7 @@ BEGIN
   IF public.is_admin() IS NOT TRUE OR auth.jwt()->>'aal' IS DISTINCT FROM 'aal2' THEN
     RAISE EXCEPTION 'Se requiere administrador con MFA' USING ERRCODE='42501';
   END IF;
-  IF p_content IS NULL OR length(btrim(p_content)) NOT BETWEEN 1 AND 50000
+  IF p_content IS NULL OR length(p_content) > 50000 OR btrim(p_content) = ''
      OR p_content ~* '</?[a-z][^>]*>' THEN
     RAISE EXCEPTION 'Anexo no válido' USING ERRCODE='22023';
   END IF;
@@ -62,7 +62,7 @@ END $$;
 REVOKE INSERT, UPDATE, DELETE ON public.game_participants,public.games FROM PUBLIC, anon, authenticated;
 REVOKE UPDATE, DELETE ON public.admin_audit_log FROM PUBLIC, anon, authenticated;
 CREATE POLICY audit_own_actor ON public.admin_audit_log AS RESTRICTIVE FOR INSERT TO authenticated
- WITH CHECK (actor_kind='admin' AND admin_id=(SELECT auth.uid()) AND (SELECT public.is_admin()));
+ WITH CHECK (action <> 'balance_adjusted' AND actor_kind='admin' AND admin_id=(SELECT auth.uid()) AND (SELECT public.is_admin()));
 
 -- La antigüedad por sí sola no demuestra que una mano se pueda cerrar.
 -- Solo se archivan esperas vacías sin aportes, jugadores ni recuperación.
@@ -230,23 +230,31 @@ REVOKE ALL ON FUNCTION public.admin_rotate_recovery_codes(uuid,text[]) FROM PUBL
 GRANT EXECUTE ON FUNCTION public.admin_rotate_recovery_codes(uuid,text[]) TO authenticated;
 
 -- El servidor comprueba la identidad, rol y límite antes de intentar el canje.
-CREATE FUNCTION public.admin_consume_recovery_code(p_admin uuid,p_hash text) RETURNS boolean
+ALTER TABLE public.admin_mfa_recovery_codes ADD COLUMN redemption_attempt uuid;
+CREATE FUNCTION public.admin_consume_recovery_code(p_admin uuid,p_hash text,p_attempt uuid DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE code_id uuid;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('recovery:'||p_admin::text));
-  UPDATE public.admin_mfa_recovery_codes SET consumed_at=now()
+  UPDATE public.admin_mfa_recovery_codes SET consumed_at=clock_timestamp(), redemption_attempt=p_attempt
     WHERE admin_id=p_admin AND code_hash=p_hash AND consumed_at IS NULL
       AND EXISTS (SELECT 1 FROM public.profiles WHERE id=p_admin AND role='admin')
     RETURNING id INTO code_id;
-  IF NOT FOUND THEN RETURN false; END IF;
+  IF NOT FOUND THEN
+    -- Solo el mismo intento generado por el servidor puede recuperar su acuse.
+    RETURN p_attempt IS NOT NULL AND EXISTS (
+      SELECT FROM public.admin_mfa_recovery_codes c JOIN public.profiles p ON p.id=c.admin_id
+      WHERE c.admin_id=p_admin AND p.role='admin' AND c.code_hash=p_hash
+        AND c.redemption_attempt=p_attempt AND c.consumed_at>clock_timestamp()-interval '60 seconds'
+    );
+  END IF;
   INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,context,target_type,target_id,details)
     VALUES(p_admin,'admin','admin_mfa_recovery_code_redeemed','security','admin_security',
       p_admin::text,jsonb_build_object('recovery_code_id',code_id));
   RETURN true;
 END $$;
-REVOKE ALL ON FUNCTION public.admin_consume_recovery_code(uuid,text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.admin_consume_recovery_code(uuid,text) TO service_role;
+REVOKE ALL ON FUNCTION public.admin_consume_recovery_code(uuid,text,uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_consume_recovery_code(uuid,text,uuid) TO service_role;
 
 -- Se conserva la edición del perfil propio. Solo una RPC puede cambiar el bloqueo.
 REVOKE UPDATE ON public.profiles FROM PUBLIC, anon, authenticated;

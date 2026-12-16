@@ -241,6 +241,7 @@ def main() -> None:
         if query("""SELECT to_regprocedure('public.admin_issue_room_command(jsonb)') IS NOT NULL
                      AND NOT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
                      AND NOT has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+                     AND NOT has_column_privilege('service_role','public.admin_mfa_recovery_codes','code_hash','SELECT')
                      AND NOT has_function_privilege('authenticated','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
                      AND has_function_privilege('service_role','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
                      AND has_function_privilege('authenticated','public.admin_approve_recovery_batch(uuid,text[])','EXECUTE')
@@ -250,6 +251,8 @@ def main() -> None:
                      AND has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text,uuid)','EXECUTE')""", 'admin_previous').strip() != 't':
             sys.exit('No se recuperaron los permisos de la edición nueva')
         print('OK reversión previa a escrituras y reaplicación del panel', flush=True)
+    elif args.restore_drill:
+        print('AVISO: no se ensayó la reversión del panel. Falta el esquema previo.', flush=True)
     print('ENSAYO COMPLETO')
 
 

@@ -97,7 +97,15 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
       const prior = confirmations.get(key);
       const entry = prior ? undefined : Array.from(room.state.players.entries()).find(([, player]) => player.supabaseUserId === proof.userId);
       if (entry) {
-        if (!await ensureRemovableDuringHand(room, client, entry[0])) {
+        const removable = await ensureRemovableDuringHand(room, client, entry[0]);
+        const confirmed = confirmations.get(key);
+        if (confirmed && confirmed.userId === proof.userId) {
+          const removed = await retireModeratedVoice(room, proof.userId, confirmed.voiceId, "sanction");
+          client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: true,
+            voiceRemoved: Boolean(confirmed.voiceId && confirmed.voiceId !== proof.userId && removed) });
+          return;
+        }
+        if (!removable) {
           client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
           return;
         }

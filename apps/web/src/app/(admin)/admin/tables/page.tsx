@@ -33,7 +33,7 @@ export default async function AdminTablesPage() {
   let games: Awaited<ReturnType<typeof getActiveGames>> = [];
   let tables: Awaited<ReturnType<typeof getTablesList>> = [];
   let financials: Awaited<ReturnType<typeof getTableFinancials>> = [];
-  const [live, catalog, totals] = await Promise.allSettled([getActiveGames(), getTablesList(), getTableFinancials()]);
+  const [live, catalog, totals] = await Promise.allSettled([getActiveGames({ requireComplete: true }), getTablesList(), getTableFinancials()]);
   if (live.status === "fulfilled") games = live.value;
   if (catalog.status === "fulfilled") tables = catalog.value;
   if (totals.status === "fulfilled") financials = totals.value;

@@ -76,7 +76,7 @@ export default async function AdminAuditPage({ searchParams }: { searchParams?: 
   }
 
   const formatDateTime = (iso: string) =>
-    new Date(iso).toLocaleString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    new Date(iso).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   const actor = (entry: (typeof entries)[number]) =>
     entry.actor_kind === 'system' ? (

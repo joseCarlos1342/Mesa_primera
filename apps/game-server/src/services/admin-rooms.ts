@@ -55,7 +55,7 @@ export const adminRooms: RequestHandler = async (req, res) => {
       return;
     }
     const result = visible.some(room => room.roomId === roomId)
-      && await matchMaker.remoteRoomCall<MesaRoom>(roomId, "adminControl", [gameId, action, playerId]);
+      && await matchMaker.remoteRoomCall<MesaRoom>(roomId, "adminControlWithReceipt", [gameId, action, playerId, ticket]);
     if (result === "hand_cancelled" || result === "unconfirmed") {
       const auditPending = !await recordOutcome(ticket, result);
       if (result === "hand_cancelled") res.status(409).json({ ok: false, handCancelled: true, auditPending });

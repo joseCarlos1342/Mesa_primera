@@ -1,4 +1,5 @@
 import { test as base, expect, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -102,11 +103,27 @@ test('el espectador solo recibe resúmenes durante el reparto de una mano', asyn
   const roomId = seats[0].roomId
   const route = `/admin/spectate/${roomId}`
   const phases = new Set<string>()
+  // Colyseus envía una instantánea inicial vacía. Construirla con el esquema de
+  // esta rama y su tsconfig evita aceptar una instantánea con datos de la mesa.
+  const blank = execFileSync(process.execPath, ['-e', `
+    const { require: load } = require('tsx/cjs/api')
+    const { GameState } = load('./src/schemas/GameState.ts', process.cwd() + '/package.json')
+    const { SchemaSerializer } = require('node:module').createRequire(require.resolve('colyseus'))('@colyseus/core')
+    const serializer = new SchemaSerializer()
+    serializer.reset(new GameState())
+    process.stdout.write(serializer.getFullState())
+  `], { cwd: path.join(REPO_ROOT, 'apps/game-server') })
   let forbidden = false
   page.on('websocket', socket => {
     if (!new URL(socket.url()).pathname.endsWith('/' + roomId)) return
+    let receivedInitial = false
     socket.on('framereceived', ({ payload }) => {
       if (typeof payload === 'string') return
+      if (payload[0] === Protocol.ROOM_STATE) {
+        if (receivedInitial || !blank.equals(payload)) forbidden = true
+        receivedInitial = true
+        return
+      }
       if (payload[0] === Protocol.ROOM_STATE_PATCH || payload[0] === Protocol.ROOM_DATA_BYTES) forbidden = true
       if (payload[0] !== Protocol.ROOM_DATA) return
       const cursor = { offset: 1 }
