@@ -47,6 +47,7 @@ export default function NewDisputePage() {
         return
       }
 
+      if (result.auditPending) window.alert('Expediente creado. Falta confirmar la auditoría. No repitas la operación.')
       router.push(`/admin/disputes/${result.data!.id}`)
     })
   }

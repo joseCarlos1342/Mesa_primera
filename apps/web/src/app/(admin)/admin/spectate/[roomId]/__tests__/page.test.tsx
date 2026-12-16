@@ -43,7 +43,7 @@ const mockJoinById = client.joinById as jest.MockedFunction<typeof client.joinBy
 const mockGenerateSupervisionToken = generateSupervisionToken as jest.MockedFunction<typeof generateSupervisionToken>
 const { createSanction: mockCreateSanction } = jest.requireMock('@/app/actions/admin-sanctions') as { createSanction: jest.Mock }
 
-let stateHandler: ((state: any) => void) | undefined
+let stateHandler: ((state: unknown) => void) | undefined
 let errorHandler: ((code: number, message?: string) => void) | undefined
 let leaveHandler: (() => void) | undefined
 const messageHandlers = new Map<string, (data: unknown) => void>()
@@ -54,9 +54,6 @@ function makeRoom() {
   return {
     send,
     leave,
-    onStateChange: jest.fn((handler) => {
-      stateHandler = handler
-    }),
     onError: jest.fn((handler) => {
       errorHandler = handler
     }),
@@ -64,6 +61,7 @@ function makeRoom() {
       leaveHandler = handler
     }),
     onMessage: jest.fn((type: string, handler: (data: unknown) => void) => {
+      if (type === 'admin:overview') stateHandler = handler
       messageHandlers.set(type, handler)
     }),
   }
@@ -72,32 +70,13 @@ function makeRoom() {
 function emitState(overrides: Record<string, unknown> = {}) {
   act(() => {
     stateHandler?.({
-      phase: 'PIQUE',
+      phase: 'EN JUEGO',
       pot: 1000,
       piquePot: 250,
-      dealerId: 'player-1',
-      lastAction: 'Ana subió la apuesta',
-      countdown: 12,
-      players: new Map([
-        ['player-1', {
-          id: 'player-1',
-          nickname: 'Ana',
-          supabaseUserId: 'user-1',
-          connected: true,
-          chips: 5000,
-          cardCount: 4,
-          isFolded: false,
-        }],
-        ['player-2', {
-          id: 'player-2',
-          nickname: 'Beto',
-          supabaseUserId: 'user-2',
-          connected: false,
-          chips: 1200,
-          cardCount: 0,
-          isFolded: true,
-        }],
-      ]),
+      players: [
+        { id: 'player-1', nickname: 'Ana', connected: true },
+        { id: 'player-2', nickname: 'Beto', connected: false },
+      ],
       ...overrides,
     })
   })
@@ -130,17 +109,18 @@ describe('SpectatePage', () => {
       supervisionToken: 'supervision-token',
     })
 
+    expect(send).toHaveBeenCalledWith('admin:request-overview')
     emitState()
 
     expect(await screen.findByRole('heading', { name: /modo espectador/i })).toBeInTheDocument()
-    expect(screen.getByText('PIQUE')).toBeInTheDocument()
-    expect(screen.getByText('$1250')).toBeInTheDocument()
-    expect(screen.getByText('Ana subió la apuesta')).toBeInTheDocument()
+    expect(screen.getByText('EN JUEGO')).toBeInTheDocument()
+    expect(screen.queryByText('$1250')).not.toBeInTheDocument()
+    expect(screen.queryByText('Ana subió la apuesta')).not.toBeInTheDocument()
     expect(screen.getByText(/Admin Blindness activo/)).toBeInTheDocument()
     expect(screen.getByText('Ana')).toBeInTheDocument()
     expect(screen.getByText('Beto')).toBeInTheDocument()
-    expect(screen.getByText('MANO')).toBeInTheDocument()
-    expect(screen.getByText('BOTADO')).toBeInTheDocument()
+    expect(screen.queryByText('MANO')).not.toBeInTheDocument()
+    expect(screen.queryByText('BOTADO')).not.toBeInTheDocument()
     expect(screen.getByTestId('voice-chat')).toHaveTextContent('Voice room-123 Soporte')
   })
 
@@ -149,7 +129,6 @@ describe('SpectatePage', () => {
     await waitFor(() => expect(stateHandler).toBeDefined())
     emitState()
 
-    // Beto is disconnected (connected: false, isFolded: true)
     const betoCard = screen.getByText('Beto').closest('.rounded-xl')
     expect(betoCard).toHaveClass('bg-adm-danger/10', 'border-adm-danger/30')
     expect(betoCard).toHaveClass('opacity-40')
@@ -162,6 +141,8 @@ describe('SpectatePage', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: /mute/i })[0])
     expect(send).toHaveBeenCalledWith('admin:mute', { playerId: 'player-1', reason: 'Moderación de voz' })
+    act(() => messageHandlers.get('admin:mute-failed')?.({ playerId: 'player-1' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo silenciar')
 
     fireEvent.click(screen.getAllByRole('button', { name: /kick/i })[0])
     expect(window.confirm).toHaveBeenCalledWith('¿Retirar a este jugador? La mano en curso se cancelará y se devolverán los aportes.')
@@ -195,16 +176,11 @@ describe('SpectatePage', () => {
     emitState({
       phase: 'LOBBY',
       piquePot: 0,
-      dealerId: 'missing-player',
-      lastAction: '',
-      players: new Map([['player-1', {
-        id: 'player-1', nickname: 'Ana', supabaseUserId: 'user-1', connected: true,
-        chips: 5000, cardCount: 0, isFolded: false,
-      }]]),
+      players: [{ id: 'player-1', nickname: 'Ana', connected: true }],
     })
 
     expect(screen.getByText('LOBBY')).toBeInTheDocument()
-    expect(screen.getByText('$1000')).toBeInTheDocument()
+    expect(screen.queryByText('$1000')).not.toBeInTheDocument()
     expect(screen.queryByText('Ana subió la apuesta')).not.toBeInTheDocument()
     expect(screen.queryByText('MANO')).not.toBeInTheDocument()
   })
@@ -225,6 +201,16 @@ describe('SpectatePage', () => {
     expect(send).not.toHaveBeenCalledWith('admin:kick', expect.anything())
   })
 
+  it('avisa si no se pudo confirmar el cierre de la sala', async () => {
+    render(<SpectatePage />)
+    await waitFor(() => expect(stateHandler).toBeDefined())
+    emitState()
+    act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'voice_not_confirmed' }) })
+    expect(screen.getByText(/no se confirmó la desconexión de voz/i)).toBeInTheDocument()
+    act(() => { messageHandlers.get('admin:moderation-blocked')?.({ reason: 'close_not_confirmed' }) })
+    expect(screen.getByText(/No se confirmó el cierre/)).toBeInTheDocument()
+  })
+
   it('avisa que el jugador sigue en la mesa si el servidor bloquea la retirada en mano activa', async () => {
     render(<SpectatePage />)
     await waitFor(() => expect(stateHandler).toBeDefined())
@@ -240,6 +226,23 @@ describe('SpectatePage', () => {
     expect(screen.getByText(/bloqueada para revisión manual/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /cerrar aviso/i }))
     expect(screen.queryByText(/no fue retirado/)).not.toBeInTheDocument()
+  })
+
+  it('muestra el resumen tardío y conserva una desconexión real', async () => {
+    jest.useFakeTimers()
+    try {
+      render(<SpectatePage />)
+      await waitFor(() => expect(stateHandler).toBeDefined())
+      act(() => { jest.advanceTimersByTime(10_000) })
+      expect(screen.getByText(/No se recibió el resumen/)).toBeVisible()
+      emitState()
+      expect(screen.getByText('Ana')).toBeVisible()
+      act(() => { leaveHandler?.() })
+      emitState()
+      expect(screen.getByText('Desconectado de la sala')).toBeVisible()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('muestra errores de conexion y desconexion', async () => {

@@ -1,7 +1,9 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
-import { logAdminAction } from "./admin-audit";
+import { z } from "zod";
 
 export type ServerAlert = {
   id: string;
@@ -31,6 +33,7 @@ async function verifyAdmin() {
     .single();
 
   if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
+  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
   return { supabase, userId: userData.user.id };
 }
 
@@ -47,17 +50,13 @@ export async function getServerAlerts(limit = 100): Promise<ServerAlert[]> {
   return (data || []) as ServerAlert[];
 }
 
-export async function resolveAlert(alertId: string): Promise<void> {
-  const { supabase, userId } = await verifyAdmin();
-
-  const { error } = await supabase
-    .from("server_alerts")
-    .update({ resolved: true, resolved_at: new Date().toISOString(), resolved_by: userId })
-    .eq("id", alertId);
-
-  if (error) throw error;
-
-  await logAdminAction(userId, 'alert_resolved', 'server_alert', alertId, {}, { context: 'alerts' });
+export async function resolveAlert(alertId: string): Promise<string> {
+  const { supabase } = await verifyAdmin();
+  const { data, error } = await supabase.rpc('admin_resolve_server_alert', { p_alert_id: z.uuid().parse(alertId) });
+  if (error || typeof data !== 'string' || !Number.isFinite(Date.parse(data))) {
+    throw new Error('No se pudo confirmar la resolución de la alerta.');
+  }
+  return data;
 }
 
 export async function getUnresolvedAlertCount(): Promise<number> {

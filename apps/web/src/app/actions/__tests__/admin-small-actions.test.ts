@@ -127,34 +127,20 @@ describe('admin server alert actions', () => {
     await expect(getServerAlerts()).rejects.toEqual({ message: 'Alertas no disponibles' })
   })
 
-  it('resuelve alertas y registra auditoría del admin', async () => {
-    const eq = jest.fn().mockResolvedValue({ error: null })
-    const update = jest.fn().mockReturnValue({ eq })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      server_alerts: [{ update }],
-    })
+  it('resuelve y audita la alerta en la misma transacción y devuelve la fecha confirmada', async () => {
+    const rpc = jest.fn().mockResolvedValue({ error: null, data: '2026-12-15T02:15:18Z' })
+    const supabase = { ...queuedSupabase({ profiles: [roleQuery('admin')] }), rpc }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(resolveAlert('alert-1')).resolves.toBeUndefined()
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({
-      resolved: true,
-      resolved_by: 'admin-123',
-    }))
-    expect(eq).toHaveBeenCalledWith('id', 'alert-1')
-    expect(logAdminAction).toHaveBeenCalledWith('admin-123', 'alert_resolved', 'server_alert', 'alert-1', {}, { context: 'alerts' })
+    const id = '71000000-0000-4000-8100-000000000010'
+    await expect(resolveAlert(id)).resolves.toEqual('2026-12-15T02:15:18Z')
+    expect(rpc).toHaveBeenCalledWith('admin_resolve_server_alert', { p_alert_id: id })
+    expect(logAdminAction).not.toHaveBeenCalled()
   })
 
-  it('propaga errores al resolver alertas', async () => {
-    const eq = jest.fn().mockResolvedValue({ error: { message: 'No se pudo resolver' } })
-    const update = jest.fn().mockReturnValue({ eq })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      server_alerts: [{ update }],
-    })
+  it.each([{ error: { message: 'No se pudo resolver' } }, { error: null, data: null }])('evita confirmar una alerta sin fecha de resolución', async result => {
+    const supabase = { ...queuedSupabase({ profiles: [roleQuery('admin')] }), rpc: jest.fn().mockResolvedValue(result) }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(resolveAlert('alert-1')).rejects.toEqual({ message: 'No se pudo resolver' })
+    await expect(resolveAlert('71000000-0000-4000-8100-000000000010')).rejects.toThrow(/confirmar/)
     expect(logAdminAction).not.toHaveBeenCalled()
   })
 
@@ -204,7 +190,7 @@ describe('admin settings actions', () => {
 
   it('devuelve el rulebook publicado desde site_settings', async () => {
     const single = jest.fn().mockResolvedValue({ data: { value: { content: 'Reglas vigentes' } }, error: null })
-    const eq = jest.fn().mockReturnValue({ single })
+    const eq = jest.fn().mockReturnValue({ maybeSingle: single })
     const select = jest.fn().mockReturnValue({ eq })
     const supabase = queuedSupabase({ site_settings: [{ select }] })
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
@@ -215,51 +201,28 @@ describe('admin settings actions', () => {
 
   it('devuelve string vacio cuando el rulebook no tiene contenido', async () => {
     const single = jest.fn().mockResolvedValue({ data: { value: {} }, error: null })
-    const eq = jest.fn().mockReturnValue({ single })
+    const eq = jest.fn().mockReturnValue({ maybeSingle: single })
     const select = jest.fn().mockReturnValue({ eq })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ site_settings: [{ select }] }))
 
     await expect(getRulebook()).resolves.toBe('')
   })
 
-  it('usa texto de carga si no puede leer el rulebook', async () => {
+  it('propaga el fallo de lectura sin inventar un anexo', async () => {
     const single = jest.fn().mockResolvedValue({ data: null, error: { message: 'not found' } })
-    const eq = jest.fn().mockReturnValue({ single })
+    const eq = jest.fn().mockReturnValue({ maybeSingle: single })
     const select = jest.fn().mockReturnValue({ eq })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ site_settings: [{ select }] }))
 
-    await expect(getRulebook()).resolves.toBe('Cargando reglas...')
+    await expect(getRulebook()).rejects.toEqual({ message: 'not found' })
   })
 
-  it('actualiza el rulebook como admin y audita antes/después', async () => {
-    const currentSingle = jest.fn().mockResolvedValue({ data: { value: { content: 'Reglas anteriores' } }, error: null })
-    const currentEq = jest.fn().mockReturnValue({ single: currentSingle })
-    const currentSelect = jest.fn().mockReturnValue({ eq: currentEq })
-    const upsert = jest.fn().mockResolvedValue({ error: null })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      site_settings: [{ select: currentSelect }, { upsert }],
-    })
-    ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(updateRulebook('Reglas nuevas')).resolves.toEqual({ success: true })
-    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'rulebook',
-      value: { content: 'Reglas nuevas' },
-      updated_by: 'admin-123',
-    }))
-    expect(logAdminAction).toHaveBeenCalledWith(
-      'admin-123',
-      'rulebook_updated',
-      'setting',
-      'rulebook',
-      { length: 'Reglas nuevas'.length },
-      expect.objectContaining({
-        context: 'settings',
-        before_state: { content: 'Reglas anteriores' },
-        after_state: { content: 'Reglas nuevas' },
-      })
-    )
+  it('publica el anexo y la auditoría en una sola transacción', async () => {
+    const rpc = jest.fn().mockResolvedValue({ error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }), rpc })
+    await expect(updateRulebook(' Reglas nuevas ')).resolves.toEqual({ success: true })
+    expect(rpc).toHaveBeenCalledWith('admin_publish_rulebook', { p_content: 'Reglas nuevas' })
+    expect(logAdminAction).not.toHaveBeenCalled()
   })
 
   it('rechaza actualizar rulebook sin usuario autenticado', async () => {
@@ -276,39 +239,9 @@ describe('admin settings actions', () => {
     await expect(updateRulebook('Reglas')).rejects.toThrow('Acceso denegado')
   })
 
-  it('audita contenido anterior null cuando no hay rulebook previo', async () => {
-    const currentSingle = jest.fn().mockResolvedValue({ data: null, error: null })
-    const currentEq = jest.fn().mockReturnValue({ single: currentSingle })
-    const currentSelect = jest.fn().mockReturnValue({ eq: currentEq })
-    const upsert = jest.fn().mockResolvedValue({ error: null })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      site_settings: [{ select: currentSelect }, { upsert }],
-    })
-    ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(updateRulebook('Reglas nuevas')).resolves.toEqual({ success: true })
-    expect(logAdminAction).toHaveBeenCalledWith(
-      'admin-123',
-      'rulebook_updated',
-      'setting',
-      'rulebook',
-      { length: 'Reglas nuevas'.length },
-      expect.objectContaining({ before_state: { content: null } }),
-    )
-  })
-
   it('propaga errores al guardar el rulebook', async () => {
-    const currentSingle = jest.fn().mockResolvedValue({ data: { value: { content: 'Antes' } }, error: null })
-    const currentEq = jest.fn().mockReturnValue({ single: currentSingle })
-    const currentSelect = jest.fn().mockReturnValue({ eq: currentEq })
-    const upsert = jest.fn().mockResolvedValue({ error: new Error('No se pudo guardar') })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      site_settings: [{ select: currentSelect }, { upsert }],
-    })
-    ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
+    const rpc = jest.fn().mockResolvedValue({ error: new Error('No se pudo guardar') })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }), rpc })
     await expect(updateRulebook('Reglas nuevas')).rejects.toThrow('No se pudo guardar')
     expect(logAdminAction).not.toHaveBeenCalled()
   })
@@ -341,6 +274,7 @@ describe('admin supervision actions', () => {
     const supabase = queuedSupabase({ profiles: [roleQuery('admin')] })
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
 
+    ;(redis.setex as jest.Mock).mockResolvedValueOnce('OK')
     await expect(generateSupervisionToken('room-1')).resolves.toEqual({ token: 'token-123' })
     expect(redis.setex).toHaveBeenCalledWith(
       'supervision:room-1:token-123',
@@ -348,6 +282,28 @@ describe('admin supervision actions', () => {
       JSON.stringify({ adminId: 'admin-123', roomId: 'room-1' })
     )
     expect(logAdminAction).toHaveBeenCalledWith('admin-123', 'supervision_token_generated', 'room', 'room-1', { token_ttl: 60 })
+  })
+
+  it('no concede ni registra acceso si Redis no confirma la reserva', async () => {
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))
+    ;(redis.setex as jest.Mock).mockResolvedValueOnce(null)
+    await expect(generateSupervisionToken('room-1')).rejects.toThrow(/confirmar la supervisión/)
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('rechaza identificadores de sala inválidos antes de reservar el acceso', async () => {
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))
+    await expect(generateSupervisionToken('sala:otra')).rejects.toThrow(/no válido/)
+    expect(redis.setex).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('no concede acceso si falla la consulta del segundo factor', async () => {
+    const db = queuedSupabase({ profiles: [roleQuery()] })
+    db.auth.mfa.getAuthenticatorAssuranceLevel.mockRejectedValueOnce(new Error('Sin conexión'))
+    ;(createClient as jest.Mock).mockResolvedValue(db)
+    await expect(generateSupervisionToken('room-1')).rejects.toThrow(/multifactor/)
+    expect(redis.setex).not.toHaveBeenCalled()
   })
 
   it('rechaza generar token de supervisión sin roomId', async () => {
@@ -382,4 +338,14 @@ describe('admin supervision actions', () => {
     await expect(generateSupervisionToken('room-1')).rejects.toThrow('Redis caido')
     expect(logAdminAction).not.toHaveBeenCalled()
   })
+})
+
+it.each(['aal1', null])('bloquea alertas y edición de reglas con nivel %s', async level => {
+  const auth = buildAuth()
+  auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: level } })
+  const db = queuedSupabase({ profiles: [roleQuery(), roleQuery()] }, auth)
+  ;(createClient as jest.Mock).mockResolvedValue(db)
+  await expect(resolveAlert('alert')).rejects.toThrow(/multifactor/)
+  await expect(updateRulebook('Reglas')).rejects.toThrow(/multifactor/)
+  expect(db.from.mock.calls.map(([name]) => name)).toEqual(['profiles', 'profiles'])
 })

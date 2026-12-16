@@ -36,23 +36,26 @@ function Stat({ icon: Icon, value, label, className }: { icon: typeof Mail; valu
 
 export default function BroadcastHistoryPage() {
   const [rows, setRows] = useState<BroadcastHistoryRow[]>([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     getBroadcastHistory(50)
       .then(setRows)
-      .catch(console.error)
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, []);
 
   return (
     <div>
-      <PageHeader title="Historial de broadcasts" description="Registro completo de todas las notificaciones enviadas." />
+      <PageHeader title="Historial de broadcasts" description="Últimos 50 avisos enviados y estado de las entregas." />
 
       {loading ? (
         <div className="space-y-3" aria-busy="true">
           {[0, 1, 2].map((key) => <Skeleton key={key} className="h-24 rounded-xl" />)}
         </div>
+      ) : failed ? (
+        <p role="alert" className="text-adm-danger">No se pudo cargar el historial de avisos.</p>
       ) : rows.length === 0 ? (
         <Card><EmptyState icon={<Bell />} title="No hay broadcasts enviados todavía." /></Card>
       ) : (

@@ -214,6 +214,21 @@ function betaTarget() {
 }
 
 export class SupabaseService {
+  static async claimRoomCommand(ticket: string, command: Record<string, string>): Promise<boolean> {
+    const { data, error } = await supabase.rpc('admin_claim_room_command', { p_ticket: ticket, p_command: command });
+    return error === null && data === true;
+  }
+
+  static async finishRoomCommand(ticket: string, outcome: 'applied' | 'voice_pending' | 'hand_cancelled' | 'rejected' | 'unconfirmed'): Promise<boolean> {
+    try {
+      const { data, error } = await supabase.rpc('admin_finish_room_command', { p_ticket: ticket, p_outcome: outcome });
+      return error === null && data === true;
+    } catch {
+      return false;
+    }
+  }
+
+
   static async getBetaTable(tableName: string): Promise<unknown> {
     if (!supabase) return null;
     try {
@@ -1345,7 +1360,7 @@ export class SupabaseService {
     if (!supabase || !gameId) return false;
     try {
       const { data, error } = await supabase.from('games').update({ status: 'finished' })
-        .eq('id', gameId).eq('status', 'in_progress').select('id,status')
+        .eq('id', gameId).in('status', ['in_progress', 'finished']).select('id,status')
         .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
       return !error && data?.id === gameId && data.status === 'finished';
     } catch {
@@ -1395,7 +1410,7 @@ export class SupabaseService {
           return { status: data.status, reason: data.reason };
         }
         // Un reintento idempotente devuelve la operación original.
-        if (data.status === 'cancelled' && (data.operation_id === input.operationId || data.idempotent === true)
+        if (data.status === 'cancelled' && data.operation_id === input.operationId
             && Array.isArray(data.refunds) && Array.isArray(data.balances)) {
           const refunds = data.refunds.map((r: { user_id?: unknown; amount_cents?: unknown }) => ({ userId: r?.user_id, amountCents: r?.amount_cents }));
           const balances = data.balances.map((b: { user_id?: unknown; balance_cents?: unknown; sequence?: unknown }) =>

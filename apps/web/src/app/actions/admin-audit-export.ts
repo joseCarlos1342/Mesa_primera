@@ -36,7 +36,10 @@ export async function exportAuditLog(
     e.ip_address ?? '',
   ])
 
-  const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`
+  const escapeCsv = (val: string) => {
+    const safe = /^\s*[=+@-]/.test(val) ? `'${val}` : val
+    return `"${safe.replace(/"/g, '""')}"`
+  }
   const csvLines = [
     headers.join(','),
     ...rows.map(r => r.map(v => escapeCsv(String(v))).join(',')),

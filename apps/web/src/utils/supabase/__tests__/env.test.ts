@@ -33,6 +33,27 @@ describe('supabase env resolver', () => {
     clearEnv()
   })
 
+  it('solo acepta configuración pública del navegador y conserva la recibida del servidor', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    const runtime = {
+      NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'publica-del-panel',
+      SUPABASE_SERVICE_ROLE_KEY: 'valor-ignorado',
+    }
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true, value: { __MESA_PRIMERA_RUNTIME_ENV__: runtime },
+    })
+    try {
+      expect(getPublicSupabaseEnv()).toEqual({ url: runtime.NEXT_PUBLIC_SUPABASE_URL, anonKey: 'publica-del-panel' })
+      expect(() => getAdminSupabaseEnv()).toThrow()
+      runtime.NEXT_PUBLIC_SUPABASE_ANON_KEY = ''
+      expect(() => getPublicSupabaseEnv()).toThrow()
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'window', original)
+      else Reflect.deleteProperty(globalThis, 'window')
+    }
+  })
+
   it('resuelve las claves nuevas (publishable/secret) cuando estan presentes', () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321'
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_new'

@@ -99,7 +99,10 @@ export default async function AdminPage(props: PageProps) {
 
   const metrics: AdminDashboardMetrics | null = metricsResult.ok ? metricsResult.metrics : null;
   const warnings = [...(statsData.warnings ?? []), ...(metricsResult.ok ? [] : [metricsResult.warning])];
-  const gameServerDown = warnings.some((warning) => warning.startsWith("Game server"));
+  const roomsLive = statsData.activeGamesSource === "motor";
+  const seats = statsData.occupiedSeats ?? metrics?.playersAtTables;
+  const roomsValue = statsData.activeGames === null ? "—" : formatNumber(statsData.activeGames);
+  const roomsDetail = statsData.activeGames === 1 ? "1 mesa con jugadores" : `${roomsValue} mesas con jugadores`;
 
   const { ledgerIntegrityStatus, ledgerIntegrityDiff, ledgerReview } = statsData;
   const ledgerTone: AdminStatusTone =
@@ -202,10 +205,11 @@ export default async function AdminPage(props: PageProps) {
             />
             <AdminStatusCard
               label="Motor de juego"
-              tone={gameServerDown ? "warning" : "success"}
-              title={gameServerDown ? "Sin respuesta" : "Operativo"}
-              detail={gameServerDown ? "Mesas estimadas desde la base de datos" : `${formatNumber(statsData.activeGames)} mesas con jugadores`}
-              tooltip={<p className="text-[12px]">Consulta en vivo al matchmaker de Colyseus. Si no responde, se cuentan las partidas abiertas de las últimas 24 h.</p>}
+              tone={roomsLive ? "success" : "warning"}
+              title={roomsLive ? "Operativo" : "Sin confirmar"}
+              detail={statsData.activeGames === null ? "Sin datos de mesas" : roomsLive
+                ? roomsDetail : "Partidas abiertas en las últimas 24 h"}
+              tooltip={<p className="text-[12px]">El motor informa de las mesas con jugadores. Si la consulta falla, se cuentan las partidas abiertas de las últimas 24 h.</p>}
             />
           </Card>
         </section>
@@ -214,8 +218,18 @@ export default async function AdminPage(props: PageProps) {
       <section aria-labelledby="now-title">
         <SectionHeading id="now-title" title="Ahora" />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-          <KpiTile label="Jugadores en mesa" value={formatNumber(metrics?.playersAtTables ?? 0)} href="/admin/tables" />
-          <KpiTile label="Mesas en curso" value={formatNumber(statsData.activeGames)} href="/admin/tables" />
+          <KpiTile
+            label="Jugadores en mesa"
+            value={seats == null ? "—" : formatNumber(seats)}
+            hint={seats == null ? "No disponible" : statsData.occupiedSeats == null ? "Estimación" : undefined}
+            href="/admin/tables"
+          />
+          <KpiTile
+            label={statsData.activeGamesSource === "estimacion" ? "Partidas abiertas" : "Mesas en curso"}
+            value={roomsValue}
+            hint={statsData.activeGames === null ? "No disponible" : roomsLive ? undefined : "Estimación"}
+            href="/admin/tables"
+          />
           <KpiTile
             label="Activos 24 h"
             value={statsData.activeUsers === null ? "—" : formatNumber(statsData.activeUsers)}

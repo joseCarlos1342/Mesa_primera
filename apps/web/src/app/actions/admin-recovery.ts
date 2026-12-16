@@ -1,5 +1,7 @@
 'use server'
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
@@ -126,6 +128,7 @@ async function verifyAdmin() {
     .single()
 
   if (profile?.role !== 'admin') throw new Error('Acceso denegado')
+  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
   return supabase
 }
 

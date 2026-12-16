@@ -1,6 +1,6 @@
 import { limitAttempts } from '../player-challenges'
 import { loginAdmin, loginWithPhone, redeemAdminRecoveryCode, registerAdmin, registerPlayer, verifyAdminTotp, checkPhoneHasPin } from '../auth-actions'
-import { createClient } from '@/utils/supabase/server'
+import { createAdminClient, createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { enforceSessionPolicy } from '../auth-actions-helpers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
@@ -37,6 +37,7 @@ jest.mock('next/headers', () => ({
 
 // Mock supabase server 
 jest.mock('@/utils/supabase/server', () => ({
+  createAdminClient: jest.fn(),
   createClient: jest.fn(),
 }))
 
@@ -243,95 +244,58 @@ describe('Auth Actions', () => {
   })
 
   describe('redeemAdminRecoveryCode', () => {
-    it('consumes a valid recovery code and redirects the admin back to TOTP setup', async () => {
-      const updateEq = jest.fn().mockReturnValue({
-        eq: jest.fn().mockResolvedValue({ error: null }),
+    function recoverySession() {
+      const form = new FormData()
+      form.set('code', 'ABCD-EFGH-JKLM')
+      const getUser = jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } })
+      const single = jest.fn().mockResolvedValue({ data: { role: 'admin' } })
+      const listFactors = jest.fn().mockResolvedValue({ data: { totp: [{ id: 'factor', status: 'verified' }] } })
+      const rpc = jest.fn().mockResolvedValue({ data: true })
+      const deleteFactor = jest.fn().mockResolvedValue({ error: null })
+      ;(createClient as jest.Mock).mockResolvedValue({
+        auth: { getUser, mfa: { listFactors } },
+        from: () => ({ select: () => ({ eq: () => ({ single }) }) }),
       })
-      const recoveryCodeQuery = {
-        eq: jest.fn().mockReturnThis(),
-        is: jest.fn().mockReturnThis(),
-        maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'recovery-1' }, error: null }),
-      }
+      ;(createAdminClient as jest.Mock).mockResolvedValue({ rpc, auth: { admin: { mfa: { deleteFactor } } } })
+      return { form, getUser, single, listFactors, rpc, deleteFactor }
+    }
 
-      const mockSupabase = {
-        auth: {
-          getUser: jest.fn().mockResolvedValue({
-            data: {
-              user: { id: 'admin-123', email: 'admin@mesa.test' },
-            },
-            error: null,
-          }),
-          mfa: {
-            listFactors: jest.fn().mockResolvedValue({
-              data: {
-                totp: [{ id: 'totp-1', factor_type: 'totp', status: 'verified' }],
-                phone: [],
-              },
-              error: null,
-            }),
-            unenroll: jest.fn().mockResolvedValue({ error: null }),
-          },
-        },
-        from: jest.fn((table: string) => {
-          if (table === 'profiles') {
-            return {
-              select: jest.fn().mockReturnThis(),
-              eq: jest.fn().mockReturnThis(),
-              single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
-            }
-          }
-
-          if (table === 'admin_mfa_recovery_codes') {
-            return {
-              select: jest.fn().mockReturnValue(recoveryCodeQuery),
-              update: jest.fn().mockReturnValue({
-                eq: updateEq,
-              }),
-            }
-          }
-
-          throw new Error(`Unexpected table ${table}`)
-        }),
-      }
-      ;(createClient as any).mockResolvedValue(mockSupabase)
-
-      const formData = new FormData()
-      formData.append('code', 'ABCD-EFGH-JKLM')
-
-      await redeemAdminRecoveryCode(null, formData)
-
-      expect(mockSupabase.auth.mfa.unenroll).toHaveBeenCalledWith({ factorId: 'totp-1' })
-      expect(updateEq).toHaveBeenCalledWith('id', 'recovery-1')
-      expect(redirect).toHaveBeenCalledWith('/login/admin/mfa/setup?recovery=1')
+    it('reintenta el mismo canje si se pierde la respuesta de la base', async () => {
+      const { form, rpc, deleteFactor } = recoverySession()
+      rpc.mockRejectedValueOnce(new Error('respuesta perdida'))
+      await redeemAdminRecoveryCode(null, form)
+      expect(rpc).toHaveBeenCalledTimes(2)
+      expect(rpc.mock.calls[0][1].p_attempt).toBeTruthy()
+      expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0])
+      expect(deleteFactor).toHaveBeenCalledTimes(1)
     })
 
-    it('rechaza recuperación admin sin sesión, sin rol admin o con código inválido', async () => {
-      const formData = new FormData()
-      formData.append('code', 'ABCD-EFGH-JKLM')
+    it('retira únicamente el factor de la identidad confirmada tras el canje', async () => {
+      const { form, rpc, deleteFactor, listFactors } = recoverySession()
+      await redeemAdminRecoveryCode(null, form)
+      expect(rpc).toHaveBeenCalledWith('admin_consume_recovery_code', { p_admin: 'admin-1', p_hash: 'hash:ABCD-EFGH-JKLM', p_attempt: expect.any(String) })
+      expect(deleteFactor).toHaveBeenCalledWith({ userId: 'admin-1', id: 'factor' })
+      expect(redirect).toHaveBeenCalledWith('/login/admin/mfa/setup?recovery=1')
+      listFactors.mockResolvedValueOnce({ data: { totp: [] } })
+      await redeemAdminRecoveryCode(null, form)
+      expect(deleteFactor).toHaveBeenCalledTimes(1)
+    })
 
-      ;(createClient as any).mockResolvedValueOnce({
-        auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null }, error: { message: 'missing' } }) },
-      })
-      await expect(redeemAdminRecoveryCode(null, formData)).resolves.toEqual({ error: expect.stringContaining('Sesión inválida') })
-
-      ;(createClient as any).mockResolvedValueOnce({
-        auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-123' } }, error: null }) },
-        from: jest.fn(() => ({
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({ data: { role: 'player' }, error: null }),
-        })),
-      })
-      await expect(redeemAdminRecoveryCode(null, formData)).resolves.toEqual({ error: 'Acceso denegado.' })
-
-      ;(createClient as any).mockResolvedValueOnce({
-        auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-123' } }, error: null }) },
-        from: jest.fn((table: string) => {
-          if (table === 'profiles') return { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }) }
-          return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(), maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }) }) }
-        }),
-      })
-      await expect(redeemAdminRecoveryCode(null, formData)).resolves.toEqual({ error: 'Código de recuperación inválido o ya utilizado.' })
+    it('rechaza sesión, rol, consulta de factores y canje fallidos sin retirar el TOTP', async () => {
+      const { form, getUser, single, listFactors, rpc, deleteFactor } = recoverySession()
+      getUser.mockResolvedValueOnce({ data: { user: null } })
+      await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('Sesión inválida') })
+      single.mockResolvedValueOnce({ data: { role: 'player' } })
+      await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: 'Acceso denegado.' })
+      listFactors.mockResolvedValueOnce({ error: new Error() })
+      await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('segundo factor') })
+      expect(rpc).not.toHaveBeenCalled()
+      rpc.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ error: new Error() }).mockResolvedValueOnce({ error: new Error() })
+      await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('ya utilizado') })
+      await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('consumir') })
+      expect(deleteFactor).not.toHaveBeenCalled()
+      deleteFactor.mockResolvedValueOnce({ error: new Error() })
+      await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('Código consumido') })
     })
 
     it('devuelve fieldErrors para un código de recuperación con formato inválido sin tocar Supabase', async () => {
@@ -360,72 +324,6 @@ describe('Auth Actions', () => {
       expect(createClient).not.toHaveBeenCalled()
     })
 
-    it('devuelve errores al consumir código o desenrolar factor TOTP', async () => {
-      const formData = new FormData()
-      formData.append('code', 'ABCD-EFGH-JKLM')
-      const buildRecoverySupabase = (consumeError: unknown, unenrollError: unknown = null) => ({
-        auth: {
-          getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-123' } }, error: null }),
-          mfa: {
-            listFactors: jest.fn().mockResolvedValue({ data: { totp: [{ id: 'totp-1', status: 'verified' }], phone: [] }, error: null }),
-            unenroll: jest.fn().mockResolvedValue({ error: unenrollError }),
-          },
-        },
-        from: jest.fn((table: string) => {
-          if (table === 'profiles') return { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }) }
-          if (table === 'admin_mfa_recovery_codes') {
-            return {
-              select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(), maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'recovery-1' }, error: null }) }),
-              update: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: consumeError }) }),
-            }
-          }
-          throw new Error(`Unexpected table ${table}`)
-        }),
-      })
-
-      ;(createClient as any).mockResolvedValueOnce(buildRecoverySupabase({ message: 'consume failed' }))
-      await expect(redeemAdminRecoveryCode(null, formData)).resolves.toEqual({ error: 'No se pudo consumir el código de recuperación.' })
-
-      ;(createClient as any).mockResolvedValueOnce(buildRecoverySupabase(null, { message: 'unenroll failed' }))
-      await expect(redeemAdminRecoveryCode(null, formData)).resolves.toEqual({ error: 'unenroll failed' })
-    })
-
-    it('canjea código de recuperación aunque no exista factor TOTP activo', async () => {
-      const formData = new FormData()
-      formData.append('code', 'ABCD-EFGH-JKLM')
-
-      const updateEq = jest.fn().mockResolvedValue({ error: null })
-      const recoveryCodeQuery = {
-        eq: jest.fn().mockReturnThis(),
-        is: jest.fn().mockReturnThis(),
-        maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'recovery-1' }, error: null }),
-      }
-      const supabase = {
-        auth: {
-          getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-123' } }, error: null }),
-          mfa: {
-            listFactors: jest.fn().mockResolvedValue({ data: { totp: [], phone: [] }, error: null }),
-            unenroll: jest.fn(),
-          },
-        },
-        from: jest.fn((table: string) => {
-          if (table === 'profiles') return { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }) }
-          if (table === 'admin_mfa_recovery_codes') {
-            return {
-              select: jest.fn().mockReturnValue(recoveryCodeQuery),
-              update: jest.fn().mockReturnValue({ eq: updateEq }),
-            }
-          }
-          throw new Error(`Unexpected table ${table}`)
-        }),
-      }
-      ;(createClient as any).mockResolvedValue(supabase)
-
-      await redeemAdminRecoveryCode(null, formData)
-
-      expect(supabase.auth.mfa.unenroll).not.toHaveBeenCalled()
-      expect(redirect).toHaveBeenCalledWith('/login/admin/mfa/setup?recovery=1')
-    })
   })
 
   describe('registerAdmin', () => {
@@ -462,9 +360,9 @@ describe('Auth Actions', () => {
       expect(signUp).toHaveBeenCalledWith(expect.objectContaining({
         email: 'admin@mesa.test',
         password: 'SecureP4ss!',
-        options: { data: { full_name: 'Admin Mesa', role: 'admin' } },
+        options: { data: { full_name: 'Admin Mesa' } },
       }))
-      expect(redirect).toHaveBeenCalledWith('/login/admin')
+      expect(redirect).toHaveBeenCalledWith('/login/admin?alta=pendiente')
     })
 
     it('valida email, contraseña y nombre antes de crear admin', async () => {

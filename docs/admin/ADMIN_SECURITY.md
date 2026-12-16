@@ -57,6 +57,20 @@ La autorización del administrador opera en **tres capas independientes** que se
 
 ## 2. Autenticación y MFA
 
+### Alta asistida y recuperación de acceso
+
+La invitación permite solicitar el alta. El perfil conserva el rol de jugador hasta la asignación externa por un operador autorizado. La aplicación cierra la sesión de registro y exige configurar o verificar TOTP antes de entrar al panel.
+
+La migración `20261215124930_admin_operaciones_b1.sql` restringe la lectura de los códigos a su recuento y reserva el canje al servidor. La rotación sustituye los ocho hashes y audita el lote en una sola transacción. El canje vincula el código de un solo uso al usuario autenticado y registra el consumo. No se copian los hashes ni los códigos al registro. La eliminación posterior del factor en Auth es una operación separada. Si falla, el código queda consumido y el panel avisa al operador.
+
+El middleware exige el segundo factor del administrador en `/api/admin/recovery/export` y `/api/livekit`. La confirmación de correo llega a su manejador incluso con una sesión iniciada. Las rutas del panel y del acceso administrativo omiten los componentes de métricas de navegación.
+
+Las consultas administrativas del motor usan el canal interno del servidor. La web solicita a PostgreSQL un permiso por orden mediante `admin_issue_room_command`. La función exige rol administrativo y AAL2. El motor necesita tanto la credencial interna como ese permiso de 30 segundos. Solo el motor puede consumirlo mediante `admin_claim_room_command`, que comprueba el rol vigente, coteja todos los campos y registra la intención en la misma transacción. La consulta de salas consume su permiso sin registrar el contenido de la sala. El navegador no recibe la credencial de ese canal. Una sala en recuperación queda excluida de la supervisión. El motor valida la mano vigente antes de ejecutar cada orden del panel de mesas.
+
+Cada cambio de mesa se vincula al operador mediante `commandId`. La auditoría registra la apertura y el resultado por separado. Una orden iniciada sin confirmación requiere consultar la sala y los registros antes de repetirla. Si LiveKit no confirmó la desconexión, el panel informa de la retirada del asiento y del estado pendiente de voz. La identidad de voz es aleatoria por asiento y se conserva durante la reconexión. La autorización de una entrada posterior genera una identidad distinta.
+
+La resolución de una alerta y su auditoría se confirman en una transacción. Si otro operador ya la resolvió, se devuelve la fecha registrada y se conserva al autor original.
+
 ### Proveedor y método
 
 | Aspecto | Detalle |
@@ -106,9 +120,10 @@ El middleware intercepta **toda petición a `/admin/*`**, incluido el path `/`. 
 
 - La recuperación de contraseña admin ya no depende de acceso manual a Supabase: el flujo público en `/login/admin/recovery` envía un enlace firmado al correo administrativo actual.
 - El enlace solo se materializa si `/api/auth/confirm` valida el `token_hash` emitido por Supabase Auth y redirige a `/login/admin/password`.
+- Si el enlace abre una sesión de primer factor, el formulario de nueva contraseña pide el código de la app autenticadora. El servidor valida el factor ya inscrito y vuelve a exigir AAL2 antes de actualizar la contraseña.
 - El cambio de correo desde `/admin/security` exige un código TOTP vigente antes de solicitar el cambio a Supabase Auth.
 - El reseteo del factor TOTP desde `/admin/security` también exige un código TOTP vigente; no existe un bypass silencioso del segundo factor.
-- `/admin/security` puede regenerar un lote de recovery codes de un solo uso; el lote anterior se invalida en la misma operación.
+- Para regenerar los ocho códigos de un solo uso en `/admin/security`, el servidor exige un TOTP nuevo. La sesión del administrador autoriza un lote concreto con el segundo factor verificado en los últimos dos minutos. El servidor solo puede aplicar ese lote una vez dentro del mismo plazo y carece de acceso directo a la tabla de códigos. El cambio invalida el lote anterior y registra la operación en una sola transacción.
 - `/login/admin/mfa` acepta recovery codes válidos para consumir el código, desinscribir el TOTP perdido y enviar al admin a `/login/admin/mfa/setup`.
 - La revocación de sesiones puede ejecutarse desde `/admin/security` en dos alcances: cerrar otras sesiones o forzar cierre global.
 
@@ -124,7 +139,7 @@ Si un admin pierde tanto el factor TOTP como los recovery codes, el flujo deja d
 
 ### Lo que no está permitido
 
-- No existe bypass de MFA bajo ninguna condición; la verificación es obligatoria en cada sesión nueva.
+- Las pruebas de acceso usan TOTP real. Las acciones protegidas verifican el nivel actual de la sesión aunque se omita una redirección en desarrollo.
 - Las cookies de sesión tienen una vida máxima de **7 días** (`maxAge: 604800`), tras los cuales el admin debe re-autenticarse.
 
 ---
@@ -286,7 +301,7 @@ aplica la misma separación mediante el primer segmento de `storage.objects.name
 
 #### Nivel 2 — Servidor de Juego (Colyseus)
 
-El Game Server expone el estado de las salas a través del protocolo Colyseus. El estado completo (incluyendo las cartas de los jugadores) **nunca se envía a clientes con rol admin**. El sistema genera un token de supervisión diferenciado (`generateSupervisionToken`) que restringe el estado visible del admin al conjunto de metadata pública (estado de la sala, jugadores presentes, montos del pote) sin exponer el estado privado de cada jugador.
+La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
 
 La sala privada de descarte recuperado no admite supervisión ni cuentas admin.
 `game_recovery_discard_actions` y `game_recovery_hand_steps` (descartes restantes
@@ -302,7 +317,7 @@ Los componentes de `TableControls` y la vista de supervisión no renderizan ning
 
 | Estado de la partida | Admin puede ver |
 |---|---|
-| En curso (`in_progress` o `waiting`) | Metadata: estado, jugadores, pote. No: cartas, acciones |
+| En curso (`in_progress` o `waiting`) | Solo estado general y asistentes. Se excluyen cartas, acciones y pozos |
 | Finalizada (`finished`) | Replay completo disponible en `/admin/replays` |
 
 En el historial de jugadores, `get_player_replay_detail` entrega las manos finales

@@ -33,11 +33,11 @@ describe('LiveKitAuthorizationService', () => {
   });
 
   it('consulta la room real con la identidad del usuario', async () => {
-    remoteRoomCall.mockResolvedValueOnce({ authorized: true, role: 'player' });
+    remoteRoomCall.mockResolvedValueOnce({ authorized: true, role: 'player', identity: 'seat-12345678-1234-4234-8234-123456789abc' });
 
     await expect(authorizeRoomVoice('room-1', 'user-1')).resolves.toEqual({
       authorized: true,
-      role: 'player',
+      role: 'player', identity: 'seat-12345678-1234-4234-8234-123456789abc',
     });
     expect(remoteRoomCall).toHaveBeenCalledWith(
       'room-1',
@@ -57,7 +57,7 @@ describe('LiveKitAuthorizationService', () => {
   it('devuelve 403 para secreto inválido sin consultar la room', async () => {
     const handler = createLiveKitAuthorizationHandler(async () => ({
       authorized: true,
-      role: 'player',
+      role: 'player', identity: 'seat-12345678-1234-4234-8234-123456789abc',
     }));
     const response = createResponse();
 

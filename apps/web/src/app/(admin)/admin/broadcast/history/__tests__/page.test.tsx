@@ -66,13 +66,10 @@ describe('BroadcastHistoryPage', () => {
     expect(await screen.findByText('No hay broadcasts enviados todavía.')).toBeInTheDocument()
   })
 
-  it('registra errores y termina el estado de carga', async () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+  it('distingue el error de un historial vacío', async () => {
     mockGetBroadcastHistory.mockRejectedValue(new Error('fallo historial'))
-
     render(<BroadcastHistoryPage />)
-
-    expect(await screen.findByText('No hay broadcasts enviados todavía.')).toBeInTheDocument()
-    expect(consoleError).toHaveBeenCalledWith(expect.any(Error))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar')
+    expect(screen.queryByText('No hay broadcasts enviados todavía.')).not.toBeInTheDocument()
   })
 })

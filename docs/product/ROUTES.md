@@ -42,7 +42,7 @@ En el panel, el jugador que entra desde el navegador ve la invitación a instala
 | `/login/admin/password` | Definicion de nueva password admin | Activa |
 | `/login/admin/mfa` | Verificacion MFA admin | Activa |
 | `/login/admin/mfa/setup` | Setup inicial de MFA admin | Activa |
-| `/register/admin` | Alta asistida de admin | Activa |
+| `/register/admin` | Alta asistida con invitación y asignación externa del rol | Activa |
 
 ## App jugador
 
@@ -78,7 +78,11 @@ En el panel, el jugador que entra desde el navegador ve la invitación a instala
 | `/admin/deposits` | Revisión de depósitos | Inhabilitada en demo (404) |
 | `/admin/withdrawals` | Revisión de retiros | Inhabilitada en demo (404) |
 | `/admin/ganancias` | Rake y metricas financieras | Activa |
-| `/admin/consultas` | Busqueda global | Activa |
+| `/admin/consultas` | Consultas y búsqueda global | Activa |
+| `/admin/consultas/archive` | Archivo de consultas | Activa |
+| `/admin/consultas/[issueId]` | Conversación y adjuntos de una consulta | Activa |
+| `/admin/recovery` | Incidentes de partidas terminadas | Activa |
+| `/admin/recovery/[gameId]/refunds` | Conciliación de devoluciones | Activa |
 | `/admin/disputes` | Investigaciones internas (URL legacy) | Activa |
 | `/admin/disputes/new` | Alta de investigación interna | Activa |
 | `/admin/disputes/[id]` | Expediente de investigación | Activa |
@@ -89,10 +93,10 @@ En el panel, el jugador que entra desde el navegador ve la invitación a instala
 | `/admin/support` | Soporte | Activa |
 | `/admin/alerts` | Alertas operativas | Activa |
 | `/admin/server-log` | Log operativo | Activa |
-| `/admin/rules` | Editor de reglamento | Activa |
+| `/admin/rules` | Anexo del local publicado en `/rules` | Activa |
 | `/admin/replays` | Replays admin | Activa |
 | `/admin/replays/[gameId]` | Replay individual admin | Activa |
-| `/admin/spectate/[roomId]` | Supervision en vivo | Activa |
+| `/admin/spectate/[roomId]` | Supervisión de presencia y voz, sin acceso a la mano | Activa |
 
 ## Notas de Mantenimiento
 

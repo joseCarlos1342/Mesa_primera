@@ -1,8 +1,9 @@
 "use server";
 
+import { ensureAdminWithAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
-import { logAdminAction } from "./admin-audit";
 
 // ─── Types ──────────────────────────────────────────────
 
@@ -34,19 +35,6 @@ export type SanctionInput = {
 
 // ─── Helpers ────────────────────────────────────────────
 
-async function ensureAdmin(supabase: any): Promise<string> {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) throw new Error("No autenticado");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  return userData.user.id;
-}
 
 // ─── Actions ────────────────────────────────────────────
 
@@ -61,7 +49,7 @@ export async function createSanction(
   if (!reason.trim()) throw new Error("El motivo es obligatorio");
 
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
   const { data, error } = await supabase
     .from("user_sanctions")
@@ -79,13 +67,7 @@ export async function createSanction(
 
   if (error) throw new Error(error.message);
 
-  await logAdminAction(adminId, "sanction_created", "user", userId, {
-    sanction_id: data.id,
-    sanction_type: sanctionType,
-    reason: reason.trim(),
-    expires_at: expiresAt || null,
-    source_room_id: sourceRoomId || null,
-  });
+  // El trigger audit_admin_sanction confirmó la auditoría en la misma transacción.
 
   revalidatePath("/admin/users");
   return { success: true, sanction: data as SanctionRecord };
@@ -98,7 +80,7 @@ export async function revokeSanction(
   sanctionId: string
 ): Promise<{ success: boolean; sanction?: SanctionRecord }> {
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
   const { data, error } = await supabase
     .from("user_sanctions")
@@ -107,15 +89,20 @@ export async function revokeSanction(
       revoked_by: adminId,
     })
     .eq("id", sanctionId)
+    .is("revoked_at", null)
     .select()
-    .single();
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
+  if (!data) {
+    // Otra solicitud pudo confirmar la revocación antes de nuestra escritura.
+    const existing = await supabase.from("user_sanctions").select().eq("id", sanctionId).maybeSingle();
+    if (existing.error || !existing.data?.revoked_at) throw new Error("No se pudo confirmar la revocación.");
+    revalidatePath("/admin/users");
+    return { success: true, sanction: existing.data as SanctionRecord };
+  }
 
-  await logAdminAction(adminId, "sanction_revoked", "user", data.user_id, {
-    sanction_id: sanctionId,
-    sanction_type: data.sanction_type,
-  });
+  // El trigger audit_admin_sanction confirmó la auditoría en la misma transacción.
 
   revalidatePath("/admin/users");
   return { success: true, sanction: data as SanctionRecord };
@@ -126,7 +113,7 @@ export async function revokeSanction(
  */
 export async function getActiveSanctions(userId: string): Promise<SanctionRecord[]> {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   const { data, error } = await supabase.rpc("get_active_sanctions", {
     p_user_id: userId,

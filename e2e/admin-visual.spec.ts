@@ -5,10 +5,10 @@ import { ensureAdminState, REPO_ROOT } from './helpers/admin-session'
 
 /**
  * Recorrido visual del panel admin (QA del rediseño).
- * Requiere los servicios locales en marcha (`pnpm run dev` y Redis) y `ADMIN_MFA_DEV_BYPASS=1` en apps/web/.env.local.
+ * Requiere los servicios locales en marcha (`pnpm run dev` y Redis) y una cuenta sintética con MFA.
  * Capturas en qa-artifacts/admin-visual/<tag>/<tema>/<viewport>/.
  *
- *   ADMIN_VISUAL_TAG=final pnpm exec playwright test e2e/admin-visual.spec.ts
+ *   ADMIN_VISUAL_TAG=final pnpm run test:e2e e2e/admin-visual.spec.ts
  */
 
 const TAG = process.env.ADMIN_VISUAL_TAG ?? 'current'
@@ -76,10 +76,18 @@ async function discoverDynamicRoutes(page: Page) {
   const found: string[] = []
   for (const source of DYNAMIC_SOURCES) {
     await page.goto(source.from)
-    const hrefs = await page.locator('a[href^="/admin/"]').evaluateAll((links) =>
-      links.map((link) => link.getAttribute('href') ?? ''),
-    )
-    const match = hrefs.find((href) => source.pattern.test(href))
+    const firstDetail = async () => {
+      const hrefs = await page.locator('a[href^="/admin/"]').evaluateAll((links) =>
+        links.map((link) => link.getAttribute('href') ?? ''),
+      )
+      return hrefs.find((href) => source.pattern.test(href))
+    }
+    if (!ONLY) {
+      await expect.poll(firstDetail, {
+        message: 'Falta un caso de prueba para el detalle de ' + source.from,
+      }).toBeDefined()
+    }
+    const match = await firstDetail()
     if (match) found.push(match)
   }
   return found
@@ -89,7 +97,7 @@ test.describe.configure({ mode: 'serial' })
 test.setTimeout(20 * 60_000)
 
 test('recorrido visual del admin', async ({ browser, baseURL }) => {
-  const statePath = await ensureAdminState(browser, { fresh: true })
+  const statePath = await ensureAdminState(browser, baseURL, { fresh: true })
   const host = new URL(baseURL ?? 'http://127.0.0.1:3000').hostname
   const problems: string[] = []
 
@@ -134,10 +142,20 @@ test('recorrido visual del admin', async ({ browser, baseURL }) => {
           problems.push(`[${theme}/${viewport.name}] ${route} redirigió a login`)
           continue
         }
-        if ((response?.status() ?? 200) >= 500) {
+        const disabled = ['/admin/deposits', '/admin/withdrawals'].includes(route)
+        const expected = disabled ? 404 : 200
+        if (response?.status() !== expected) {
           problems.push(`[${theme}/${viewport.name}] ${route} HTTP ${response?.status()}`)
         }
 
+        if (disabled) {
+          await expect(page.getByRole('heading', { name: 'Página no encontrada' })).toBeVisible()
+        }
+
+        if (response?.status() === 200 && await page.locator('[role="alert"], h1, h2')
+          .filter({ hasText: /no pudimos mostrar|no se pudo cargar esta sección|algo salió mal|error al cargar/i }).count()) {
+          problems.push(`[${theme}/${viewport.name}] ${route} mostró una pantalla de error`)
+        }
         const overflow = await page.evaluate(() => ({
           scroll: document.documentElement.scrollWidth,
           inner: window.innerWidth,
@@ -152,6 +170,5 @@ test('recorrido visual del admin', async ({ browser, baseURL }) => {
     }
   }
 
-  if (problems.length > 0) console.log(`\nProblemas detectados:\n${problems.join('\n')}`)
   expect(problems, problems.join('\n')).toEqual([])
 })

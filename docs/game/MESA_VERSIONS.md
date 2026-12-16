@@ -9,6 +9,10 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
+## v4.10.0-beta.1 · 2026-12-15 · propuesta local, sin publicar
+
+El control distingue la sala, el reparto y el lobby. El motor valida el destino y el recibo de cada reintento. Una nueva admisión tiene su propia identidad de voz. E-010 cubre ahora el cierre sin infractor y la retirada de un jugador. La pausa conserva los temporizadores de juego. El espectador recibe un resumen independiente por `admin:overview`. Se requiere desplegar juntos el motor y el panel compatibles.
+
 ## v4.9.0-beta.1 · 2026-12-14 · solo en la rama demo, sin desplegar
 
 **MINOR, E-018 y E-020.** `MesaRoom` confirma el cierre por separado del archivo de repetición, incluso en un final anticipado. `20261215041003_beta1_settlement_review.sql` impide confirmar una mano sin liquidar el total y comprueba los recibos de banda. La validación de juego sigue al titular al reconectar y el reparto lateral conserva el nivel principal reservado. La sincronización incluye las transferencias demo antes de adelantar el cursor por otro movimiento. Sin cambios en la gracia de 60 segundos.

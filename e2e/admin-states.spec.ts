@@ -11,7 +11,7 @@ mkdirSync(OUT, { recursive: true })
 for (const theme of ['dark', 'light'] as const) {
   test(`estados interactivos (${theme})`, async ({ browser, baseURL }) => {
     test.setTimeout(180_000)
-    const state = await ensureAdminState(browser)
+    const state = await ensureAdminState(browser, baseURL)
     const host = new URL(baseURL ?? 'http://127.0.0.1:3000').hostname
     const context = await browser.newContext({ storageState: state, viewport: { width: 1440, height: 900 }, colorScheme: theme })
     await context.addCookies([{ name: 'admin_theme', value: theme, domain: host, path: '/' }])

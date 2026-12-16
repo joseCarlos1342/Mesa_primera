@@ -1,3 +1,5 @@
+import { retireVoiceSeat } from '../../services/voice-removals';
+import { detachVoiceSeat, transferVoiceSeat, voiceIdentity } from '../voice-authorization';
 import { recordRoomEvent } from '../../services/RoomObservability';
 import { formatChips } from "./format-chips";
 import { randomUUID } from "node:crypto";
@@ -48,24 +50,24 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
   } catch {
     return;
   }
-  if (room.state.players.get(client.sessionId) !== player) return;
+  if (room.state.players.get(client.sessionId) !== player || !room.mutedPlayerIds.has(identity)) return;
   if (!persisted) {
     room.mutedPlayerIds.delete(identity);
-    await LiveKitModerationService.unmuteParticipant(room.roomId, identity);
-    if (room.state.players.get(client.sessionId) === player) {
+    await LiveKitModerationService.unmuteParticipant(room.roomId, voiceIdentity(player));
+    if (room.state.players.get(client.sessionId) === player && !room.mutedPlayerIds.has(identity)) {
       client.send("admin:unmuted", { playerId: client.sessionId });
     }
     return;
   }
-  await LiveKitModerationService.muteParticipant(room.roomId, identity);
-  if (room.state.players.get(client.sessionId) === player) {
+  await LiveKitModerationService.muteParticipant(room.roomId, voiceIdentity(player));
+  if (room.state.players.get(client.sessionId) === player && room.mutedPlayerIds.has(identity)) {
     client.send("admin:muted", { reason: "Silenciado por admin", muted: true });
   }
 }
 
 async function revokeVoiceParticipant(room: MesaRoom, player: Player): Promise<void> {
   if (!player.supabaseUserId) return;
-  await LiveKitModerationService.removeParticipant(room.roomId, player.supabaseUserId);
+  await retireVoiceSeat(room, player.supabaseUserId, detachVoiceSeat(room, player));
 }
 
 interface MesaMetadataLike {
@@ -121,7 +123,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     r.spectators.set(client.sessionId, client);
     r.spectatorAdminIds.set(client.sessionId, adminId);
     // Spectators do NOT get a Player schema entry and NEVER receive private cards (Admin Blindness)
-    client.send("spectator:joined", { roomId: r.roomId, phase: r.state.phase });
+    client.send("spectator:joined", { roomId: r.roomId });
     const mutedPlayerIds = Array.from(r.state.players.values())
       .filter((player) => r.mutedPlayerIds.has(player.supabaseUserId || player.id))
       .map((player) => player.id);
@@ -249,6 +251,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     newPlayer.deviceId = oldPlayer.deviceId;
     // Prefer fresh userId from options (fixes ghost players created without auth)
     newPlayer.supabaseUserId = options.userId || oldPlayer.supabaseUserId;
+    transferVoiceSeat(oldPlayer, newPlayer);
 
     if (!newPlayer.supabaseUserId) {
       AlertService.identity(requestedNickname, client.sessionId, r.roomId);
@@ -532,7 +535,8 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
 
   if (consented) {
     await revokeVoiceParticipant(r, player);
-    if (r.financialReviewLocked || r.recoveryLocked) return;
+    // Una sanción pudo retirar al jugador mientras se cerraba el audio.
+    if (r.financialReviewLocked || r.recoveryLocked || r.state.players.get(client.sessionId) !== player) return;
     r.removePlayer(client.sessionId);
     return;
   }

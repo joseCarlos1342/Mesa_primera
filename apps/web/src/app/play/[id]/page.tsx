@@ -79,6 +79,7 @@ function GameRoomSession() {
 
   // Game State
   const [gameState, setGameState] = useState({
+    adminPaused: false,
     players: [] as any[],
     phase: 'LOBBY',
     pot: 0,
@@ -510,6 +511,7 @@ function GameRoomSession() {
           })
 
           setGameState({
+            adminPaused: Boolean(state.adminPaused),
             phase: state.phase,
             pot: state.pot,
             piquePot: state.piquePot || 0,
@@ -851,7 +853,12 @@ function GameRoomSession() {
       <GameHeader playerId={supabaseUserId} onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
-      <main className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
+      {gameState.adminPaused && (
+        <p role="status" className="pointer-events-none fixed inset-0 z-40 grid place-items-center bg-surface-felt/90 p-6 text-center text-xl font-bold text-text-premium">
+          Mesa en pausa por moderación. Espera a que se reanude la partida.
+        </p>
+      )}
+      <main inert={gameState.adminPaused} className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
 
         {/* ── Banda / Error Notification Overlay ── */}
         {bandaEvent && (
@@ -916,17 +923,17 @@ function GameRoomSession() {
             onJuegoValidationResolved={() => setJuegoValidation(null)}
           />
         )}
-
-        {/* Voice Chat Component */}
-        {room && (
-          <div className="fixed bottom-24 right-4 landscape:bottom-16 landscape:right-2 z-50 landscape:scale-75 origin-bottom-right">
-            <VoiceChat
-              roomName={room.roomId}
-              username={players.find(p => p.id === room?.sessionId)?.nickname || 'Jugador'}
-            />
-          </div>
-        )}
       </main>
+
+      {/* El micrófono debe seguir disponible mientras el tablero está en pausa. */}
+      {room && (
+        <div className={`fixed bottom-24 right-4 landscape:bottom-16 landscape:right-2 landscape:scale-75 origin-bottom-right ${gameState.adminPaused ? 'z-[220]' : 'z-50'}`}>
+          <VoiceChat
+            roomName={room.roomId}
+            username={players.find(p => p.id === room?.sessionId)?.nickname || 'Jugador'}
+          />
+        </div>
+      )}
 
       {/* FOOTER - Solo visible en LOBBY para maximizar espacio de mesa en móviles */}
 

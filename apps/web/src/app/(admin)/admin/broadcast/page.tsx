@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, History, Send, Settings, ShieldAlert, Sparkles, Zap } from "lucide-react";
 import { sendBroadcast } from "@/app/actions/admin-broadcast";
 import type { BroadcastInput, BroadcastType } from "@/lib/broadcast";
@@ -30,22 +30,25 @@ export default function AdminBroadcastPage() {
     type: "system_announcement",
   });
 
+  useEffect(() => {
+    if (success === null) return;
+    const timer = setTimeout(() => setSuccess(null), 5000);
+    return () => clearTimeout(timer);
+  }, [success]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!confirm("¿Confirmas el envío masivo? Esta acción notificará a todos los usuarios registrados y no se puede deshacer.")) return;
+    if (loading || !confirm("¿Confirmas el envío masivo? Esta acción notificará a todos los jugadores y no se puede deshacer.")) return;
 
     setLoading(true);
     setSuccess(null);
     try {
       const result = await sendBroadcast(formData);
       setSuccess(result.audienceCount);
-      // Deja ver el resultado antes de limpiar el formulario
-      setTimeout(() => {
-        setFormData({ title: "", body: "", type: "system_announcement" });
-        setSuccess(null);
-      }, 5000);
-    } catch (error: any) {
-      alert("Error al enviar broadcast: " + error.message);
+      // Si se empezó otro aviso mientras llegaba la respuesta, conservarlo.
+      setFormData(current => current === formData ? { title: "", body: "", type: "system_announcement" } : current);
+    } catch (error: unknown) {
+      alert("Error al enviar broadcast: " + (error instanceof Error ? error.message : "No se pudo confirmar el envío."));
     } finally {
       setLoading(false);
     }
@@ -131,7 +134,7 @@ export default function AdminBroadcastPage() {
                 success !== null ? (
                   <span role="status" className="inline-flex items-center gap-1.5 text-adm-success">
                     <CheckCircle2 className="size-4" aria-hidden />
-                    <span>Broadcast Exitoso: enviado a <span className="font-mono">{success}</span> dispositivos.</span>
+                    <span><span className="font-mono">{success}</span> destinatarios en la aplicación.</span>
                   </span>
                 ) : (
                   "Se pedirá confirmación antes de enviar."
@@ -179,7 +182,7 @@ export default function AdminBroadcastPage() {
             <CardHeader title="Antes de enviar" />
             <CardBody className="pt-3">
               <ul className="space-y-2 text-[13px] text-adm-fg-muted">
-                <li><span className="font-medium text-adm-fg">Global:</span> llega al instante a los dispositivos activos.</li>
+                <li><span className="font-medium text-adm-fg">Global:</span> se publica en la bandeja de los jugadores.</li>
                 <li><span className="font-medium text-adm-fg">Bandeja:</span> queda en el historial de cada jugador.</li>
                 <li><span className="font-medium text-adm-fg">Sin spam:</span> resérvalo para avisos críticos.</li>
               </ul>

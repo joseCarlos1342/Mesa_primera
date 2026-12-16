@@ -60,6 +60,7 @@ export class LateralAward extends Schema {
 }
 
 export class GameState extends Schema {
+  @type("boolean") adminPaused = false;
   @type("string") phase: string = "LOBBY"; // LOBBY, STARTING, BARAJANDO, SORTEO_MANO, PIQUE_DEAL, PIQUE, PIQUE_REVEAL, COMPLETAR, APUESTA_4_CARTAS, JUEGO_VALIDACION, DESCARTE, COMPLETAR_DESCARTE, REVELAR_CARTA, CANTICOS, DECLARAR_JUEGO, GUERRA, GUERRA_JUEGO, SHOWDOWN, SHOWDOWN_WAIT
   @type({ map: Player }) players = new MapSchema<Player>();
   @type("string") dealerId: string = "";

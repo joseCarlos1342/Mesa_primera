@@ -27,7 +27,7 @@ describe('Admin Audit — logAdminAction contract', () => {
         single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
       }),
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }),
       },
     };
     (createClient as jest.Mock).mockResolvedValue(mockSupabase);
@@ -136,7 +136,7 @@ describe('Admin Audit — getAuditLog with filters', () => {
     mockSupabase = {
       from: jest.fn().mockReturnValue(chainMethods),
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }),
       },
     };
     (createClient as jest.Mock).mockResolvedValue(mockSupabase);

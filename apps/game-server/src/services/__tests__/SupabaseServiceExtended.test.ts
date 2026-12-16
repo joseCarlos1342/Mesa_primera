@@ -505,14 +505,14 @@ describe('SupabaseService — Extended Coverage', () => {
     [null, null, false],
     [null, { code: '23514' }, false],
   ])('cierre confirmado solo para la misma mano %j', async (data, error, expected) => {
-    const query = { update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+    const query = { in: vi.fn().mockReturnThis(), update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(), abortSignal: vi.fn().mockReturnThis(),
       maybeSingle: vi.fn().mockResolvedValue({ data, error }) };
     mockFrom.mockReturnValueOnce(query);
     await expect(SupabaseService.finishGameSession('mano')).resolves.toBe(expected);
     expect(query.update).toHaveBeenCalledWith({ status: 'finished' });
     expect(query.eq).toHaveBeenCalledWith('id', 'mano');
-    expect(query.eq).toHaveBeenCalledWith('status', 'in_progress');
+    expect(query.in).toHaveBeenCalledWith('status', ['in_progress', 'finished']);
   });
 
   describe('saveReplay', () => {
@@ -865,6 +865,18 @@ describe('SupabaseService — Extended Coverage', () => {
   });
 });
 
+describe('órdenes del panel de mesas', () => {
+  it('exige confirmación de PostgreSQL al autorizar y terminar cada orden', async () => {
+    mockRpc.mockReset().mockResolvedValueOnce({ data: true, error: null })
+      .mockResolvedValueOnce({ data: true, error: {} }).mockRejectedValueOnce(new Error())
+    await expect(SupabaseService.claimRoomCommand('id', { action: 'list' })).resolves.toBe(true)
+    expect(mockRpc).toHaveBeenCalledWith('admin_claim_room_command', { p_ticket: 'id', p_command: { action: 'list' } })
+    await expect(SupabaseService.finishRoomCommand('id', 'applied')).resolves.toBe(false)
+    expect(mockRpc).toHaveBeenCalledWith('admin_finish_room_command', { p_ticket: 'id', p_outcome: 'applied' })
+    await expect(SupabaseService.finishRoomCommand('id', 'rejected')).resolves.toBe(false)
+  })
+})
+
 describe('SupabaseService.cancelActiveHand (E-010)', () => {
   const gameId = '11111111-1111-4111-8111-111111111111';
   const operationId = '22222222-2222-4222-8222-222222222222';
@@ -885,7 +897,7 @@ describe('SupabaseService.cancelActiveHand (E-010)', () => {
   });
 
   it('acepta el recibo idempotente de un reintento', async () => {
-    mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: gameId, idempotent: true, refunds: [], balances: [] }, error: null });
+    mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: operationId, idempotent: true, refunds: [], balances: [] }, error: null });
     await expect(SupabaseService.cancelActiveHand(input)).resolves.toEqual({ status: 'cancelled', refunds: [], balances: [] });
   });
 
@@ -900,6 +912,7 @@ describe('SupabaseService.cancelActiveHand (E-010)', () => {
   it.each([
     ['error de red', () => mockRpc.mockRejectedValue(new Error('timeout'))],
     ['error de la RPC', () => mockRpc.mockResolvedValue({ data: null, error: { message: 'boom' } })],
+    ['recibo idempotente de otra operación', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: gameId, idempotent: true, refunds: [], balances: [] }, error: null })],
     ['operación distinta', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: gameId, refunds: [], balances: [] }, error: null })],
     ['importe inválido', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: operationId, refunds: [{ user_id: userId, amount_cents: -1 }], balances: [] }, error: null })],
     ['saldo inválido', () => mockRpc.mockResolvedValue({ data: { status: 'cancelled', operation_id: operationId, refunds: [], balances: [{ user_id: userId, balance_cents: 5, sequence: 0 }] }, error: null })],

@@ -16,7 +16,7 @@ function mockClient({ role = 'admin', user = { id: 'a' } as { id: string } | nul
     const result = Promise.resolve({ count: COUNTS[table] })
     return { select: () => ({ eq: () => result, in: () => result }) }
   })
-  ;(createClient as jest.Mock).mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user } }) }, from })
+  ;(createClient as jest.Mock).mockResolvedValue({ auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user } }) }, from })
   return from
 }
 

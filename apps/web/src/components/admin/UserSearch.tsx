@@ -14,6 +14,7 @@ export function UserSearch() {
   const [query, setQuery] = useState(searchParams.get("q") || "");
 
   useEffect(() => {
+    if (query === (searchParams.get("q") ?? "")) return;
     const timer = setTimeout(() => {
       startTransition(() => {
         const params = new URLSearchParams(searchParams.toString());
@@ -22,7 +23,8 @@ export function UserSearch() {
         } else {
           params.delete("q");
         }
-        router.replace(`${pathname}?${params.toString()}`);
+        const search = params.toString();
+        router.replace(search ? `${pathname}?${search}` : pathname);
       });
     }, 300); // 300ms debounce
 

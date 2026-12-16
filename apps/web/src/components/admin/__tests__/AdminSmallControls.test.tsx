@@ -73,6 +73,15 @@ describe('admin small controls', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  it('no vuelve a solicitar la lista si la búsqueda ya coincide con la URL', () => {
+    jest.useFakeTimers()
+    const { rerender } = render(<UserSearch />)
+    act(() => { jest.advanceTimersByTime(600) })
+    rerender(<UserSearch />)
+    act(() => { jest.advanceTimersByTime(600) })
+    expect(replace).not.toHaveBeenCalled()
+  })
+
   it('debouncea busqueda de usuarios preservando params existentes', () => {
     jest.useFakeTimers()
     render(<UserSearch />)

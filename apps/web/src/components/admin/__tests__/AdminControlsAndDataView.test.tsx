@@ -137,18 +137,27 @@ describe('admin controls and data view', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 
+  it('avisa de un registro pendiente y refresca sin repetir la orden', async () => {
+    mockSetGameStatus.mockResolvedValueOnce({ success: true, warning: 'Cambio aplicado, revisa la auditoría.' })
+    render(<TableControls gameId="game-1" currentStatus="playing" />)
+    fireEvent.click(screen.getByRole('button', { name: /pausar/i }))
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Cambio aplicado, revisa la auditoría.'))
+    expect(refresh).toHaveBeenCalled()
+    expect(mockSetGameStatus).toHaveBeenCalledTimes(1)
+  })
+
   it('pausa, reanuda y cierra sala con los argumentos correctos', async () => {
     const { rerender } = render(<TableControls gameId="game-1" currentStatus="playing" />)
 
     fireEvent.click(screen.getByRole('button', { name: /pausar/i }))
-    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'paused', 'Pausado por administrador.'))
+    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'paused'))
 
     rerender(<TableControls gameId="game-1" currentStatus="paused" />)
     fireEvent.click(screen.getByRole('button', { name: /reanudar/i }))
-    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'playing', undefined))
+    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'playing'))
 
     fireEvent.click(screen.getByRole('button', { name: /cerrar sala/i }))
-    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'closed_by_admin', undefined))
+    await waitFor(() => expect(mockSetGameStatus).toHaveBeenCalledWith('game-1', 'closed_by_admin'))
   })
 
   it('cancela cierre de sala y muestra error de cambio de estado', async () => {
@@ -207,6 +216,7 @@ describe('admin controls and data view', () => {
     await waitFor(() => expect(mockAppendIssueTicketMessage).toHaveBeenCalledWith('issue-1', 'Revisamos tu caso'))
     await waitFor(() => expect(response).toHaveValue(''))
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cerrar caso' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar caso' }))
     await waitFor(() => expect(mockCloseIssueTicket).toHaveBeenCalledWith('issue-1'))
 
@@ -223,6 +233,7 @@ describe('admin controls and data view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enviar respuesta' }))
     expect(await screen.findByText('No fue posible enviar la respuesta')).toBeInTheDocument()
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cerrar caso' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar caso' }))
     await waitFor(() => expect(mockCloseIssueTicket).toHaveBeenCalledWith('issue-1'))
     expect(await screen.findByText('No fue posible cerrar la consulta')).toBeInTheDocument()
