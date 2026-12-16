@@ -1,5 +1,23 @@
 # Despliegue Canonico
 
+## Durante Beta 1 · decisión del 2026-12-15
+
+Solo `beta1-demo` atenderá jugadores durante los 30 días. Se reutilizan `mesa-primera-web`, el dominio principal y el VPS existente. La instalación estable quedará detenida. El proyecto vacío de Vercel permanecerá reservado. Esta sección sustituye cualquier instrucción de despliegue automático de la versión estable durante el piloto.
+
+- `dev` nace de `main`. Reproducir allí los fallos compartidos con datos sintéticos, añadir la prueba de regresión y remitir las correcciones aprobadas a `main` por PR. Aplicar el cambio pertinente a la beta en otra PR. Los arreglos exclusivos de campaña se quedan en su rama.
+- Los cambios administrativos se validan en ambos esquemas. Mantener la moderación, MFA, privacidad y recuperación en ambos. Pagos reales solo en la variante estable. Nunca fusionar toda la demo hacia `dev` o `main`.
+- Los flujos de `dev` y `main` solo comprueban el código una vez integrados los controles. Antes de fusionar, comprobar también los ajustes efectivos de Vercel, GitHub y el temporizador del VPS. La configuración local no demuestra el estado remoto.
+- Supabase en línea es producción. Usar solo Supabase local para desarrollar y depurar. Al finalizar, mantener cerrado el juego hasta aprobar `main` contra un proyecto nuevo sin saldos ni cuentas de prueba. Restaurar la publicación estable mediante un cambio revisado y autorizado.
+
+### Orden para proteger las ramas
+
+1. Confirmar que Vercel ha bloqueado las vistas previas y la asignación automática al dominio, y que no se publicarán imágenes del motor desde las ramas estables. Coordinar el bloqueo de los automatismos del VPS. Estas operaciones requieren autorización.
+2. Tras validar y autorizar el primer envío de `dev`, comprobar que existen las tres ramas en GitHub. El [borrador de reglas](../../.github/rulesets/ramas.json) exige controles incluso al crear una rama. Guardar el archivo en Git no activa la política.
+3. Con autorización independiente, aplicar el borrador desde una cuenta administradora y consultar las reglas efectivas de cada rama. Comprobar que se impiden eliminación y envío forzado, que se exige PR con conversaciones resueltas y que no hay excepciones. Se permiten cero aprobaciones humanas para el equipo unipersonal.
+4. Comprobar que GitHub Actions informa de `Quality Gate` y `E2E smoke (Playwright)` para la revisión actualizada con la rama de destino. Integrar primero los controles de publicación y validar que no se ha desplegado nada antes de pasar a las PR funcionales.
+
+Consultar el seguimiento §62 y la guía de corte en la rama `beta1-demo`. Las siguientes instrucciones describen la instalación estable.
+
 Esta es la guia viva de despliegue de Mesa Primera. El stack operativo actual es:
 
 - Web en Vercel.
@@ -98,7 +116,7 @@ Notas:
   - [ ] **Transferencias P2P:** mantener `transfers_enabled = false` hasta validar el piloto.
   - [ ] **Recovery público (E-008):** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada).
 
-**Un push a `main` despliega.** Vercel publica Production en cada push a `main` y CI publica la imagen `mesa-game-server` en GHCR. Por eso el orden es: backup, `pnpm exec supabase db push`, push a `main` y despliegue en VPS vía `/usr/local/bin/mesa-deploy`. Para revisar cambios sin publicar, usar una rama aparte (Preview).
+**Advertencia de transición.** Hasta integrar y verificar los controles, un envío a `main` puede publicar en Vercel y generar una imagen en GHCR. Durante la campaña, comprobar que solo `beta1-demo` puede recibir tráfico y que las demás ramas ejecutan únicamente validaciones. No habilitar publicación automática al fusionar correcciones.
 
 ### Evidencia histórica (2026-12-01)
 
