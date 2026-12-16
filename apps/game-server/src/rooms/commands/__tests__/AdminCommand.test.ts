@@ -183,6 +183,8 @@ describe('AdminCommand moderation guards', () => {
   it.each(['kick', 'ban', 'sanción'])('%s en mano activa cancela la mano y después retira al jugador', async (kind) => {
     const r = room();
     r.state.phase = 'APUESTA_4_CARTAS';
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
     const order: string[] = [];
     r.cancelActiveHand.mockImplementation(async () => { order.push('cancel'); return true; });
     r.removePlayer.mockImplementation(() => { order.push('remove'); });
@@ -497,10 +499,27 @@ describe('AdminCommand moderation guards', () => {
     expect(r.state.lastAction).toBe('');
   });
 
+  it('avisa si falla la retirada por cuenta al banear y no encola esa identidad', async () => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(false);
+    vi.mocked(redis.zadd).mockClear();
+    await ban(r, admin, { playerId: 'p1' });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(r.roomId, 'user-p1');
+    expect(redis.zadd).not.toHaveBeenCalled();
+    expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'voice_not_confirmed' });
+    expect(r.removePlayer).toHaveBeenCalledTimes(1);
+  });
+
   it('ban elimina al jugador aunque no exista cliente conectado', async () => {
     const r = room({ clients: [] });
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
 
     await ban(r, client('admin-session'), { playerId: 'p1' });
+
+    expect(remove).toHaveBeenCalledExactlyOnceWith(r.roomId, 'user-p1');
 
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).toHaveBeenCalledWith('p1');
