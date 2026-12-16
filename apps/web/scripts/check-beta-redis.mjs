@@ -101,7 +101,7 @@ async function exerciseBridge() {
   const { redis: game, createRedisSubscriber } = await import('../../game-server/src/services/redis.ts')
   const restricted = game.duplicate({ username: 'beta-web', password: bridgePassword, enableReadyCheck: false })
   const subscriber = createRedisSubscriber()
-  const origin = 'https://redis-beta1.example.org'
+  const origin = 'https://redis-beta1.primerariveradalos4ases.com'
   const secret = randomBytes(32).toString('hex')
   const access = randomBytes(32).toString('hex')
   const gateway = createBridge(restricted, { origin, secret })
@@ -147,7 +147,7 @@ async function exerciseBridge() {
     }
     delete env.REDIS_URL
     delete env.REDIS_PASSWORD
-    Object.assign(env, { APP_URL: 'https://beta.example.org', MESA_BETA_TARGET: 'beta1-demo', MESA_BETA_REDIS_ORIGIN: origin,
+    Object.assign(env, { APP_URL: 'https://primerariveradalos4ases.com', MESA_BETA_TARGET: 'beta1-demo', MESA_BETA_REDIS_ORIGIN: origin,
       MESA_BETA_REDIS_KEY: secret, MESA_BETA_ACCESS_ID: 'prueba.access', MESA_BETA_ACCESS_SECRET: access })
     const { redis: web, checkDistributedRateLimit, checkRateLimit } = await import('../src/utils/redis.ts')
     const id = randomUUID()

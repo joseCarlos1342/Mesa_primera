@@ -22,7 +22,7 @@ if [[ ! -f /etc/mesa-beta1/deploy.env ]]; then
   cp "$SRC_DIR/deploy.env.example" /etc/mesa-beta1/deploy.env
   chown root:root /etc/mesa-beta1/deploy.env
   chmod 600 /etc/mesa-beta1/deploy.env
-  echo "[install] /etc/mesa-beta1/deploy.env creado desde plantilla. EDITAR antes de habilitar el timer."
+  echo "[install] /etc/mesa-beta1/deploy.env creado desde plantilla. EDITAR antes del primer despliegue manual."
 else
   echo "[install] /etc/mesa-beta1/deploy.env ya existe (no sobrescrito)."
 fi
@@ -57,6 +57,6 @@ echo "────────────────────────�
 echo "Listo. Pasos pendientes (manuales):"
 echo "  1. Completar /etc/mesa-beta1/deploy.env y /etc/mesa-beta1/runtime.env."
 echo "  2. Verificar: stat -c '%U:%G %a %n' /etc/mesa-beta1/*.env"
-echo "  3. Probar: systemctl start mesa-beta1-deploy.service"
-echo "  4. Habilitar timer: systemctl enable --now mesa-beta1-deploy.timer"
+echo "  3. Verificar revisión aprobada, motor estable detenido y ambos temporizadores deshabilitados."
+echo "  4. Con autorización, iniciar manualmente mesa-beta1-deploy.service."
 echo "──────────────────────────────────────────────────────────"

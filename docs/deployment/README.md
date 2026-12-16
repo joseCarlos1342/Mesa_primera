@@ -1,10 +1,12 @@
 # Despliegue Canonico
 
-> **Beta 1 · 2026-12-14.** La guía inferior describe la instalación estable. En `beta1-demo` rige el [procedimiento específico de publicación y reversión](vps_actualizacion_motor.md#beta-1). El instalador de esta rama solo gestiona la demo. La publicación automática está desactivada en la configuración local y los destinos remotos siguen pendientes de verificación.
+> **Beta 1 · 2026-12-15.** Se reutilizan el proyecto Vercel actual, el dominio principal y el VPS. Solo `beta1-demo` atenderá jugadores durante la campaña. Antes de publicar, aplicar el [procedimiento de corte y reversión](vps_actualizacion_motor.md#beta-1). La instalación estable se conserva detenida. Los controles locales no acreditan cambios en los proveedores.
 
 ## Respaldo de Beta 1
 
-Antes de reutilizar el proyecto actual, verificar la restauración en un destino aislado. El responsable del proyecto se reserva el restablecimiento. Un esquema, los secretos del flujo de pruebas y una copia en el propio proyecto son insuficientes. Según la [guía de respaldos de Supabase](https://supabase.com/docs/guides/platform/backups), el respaldo de PostgreSQL conserva metadatos de Storage y excluye los archivos. Revisar también las [limitaciones de clonación](https://supabase.com/docs/guides/platform/clone-project) y el [procedimiento de migración](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
+**Supabase en línea se trata como producción desde ahora.** Desarrollo y reproducción de fallos se hacen en [local](../testing/TESTING.md) con datos sintéticos. El propietario considera prescindibles las filas de desarrollo. Esto no autoriza un borrado ni un traslado de datos. Antes del corte, confirmar que se pueden reconstruir la base y los escenarios de prueba sin depender del proyecto en línea, revisar archivos y dependencias, detener escritores y comprobar el respaldo cifrado y su restauración aislada. Cuando se cumplan estos requisitos, avisar al propietario y facilitarle el procedimiento de limpieza del destino verificado. El restablecimiento lo realiza él. Se mantienen pendientes los permisos para copiar datos reales, restablecer y migrar.
+
+Según la [guía de respaldos de Supabase](https://supabase.com/docs/guides/platform/backups), el respaldo de PostgreSQL conserva metadatos de Storage y excluye los archivos. Revisar también las [limitaciones de clonación](https://supabase.com/docs/guides/platform/clone-project) y el [procedimiento de migración](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
 
 ### Inventario previo al corte
 
@@ -138,7 +140,7 @@ Notas:
   - [ ] **Transferencias P2P:** mantener `transfers_enabled = false` hasta validar el piloto.
   - [ ] **Recovery público (E-008):** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada).
 
-**Un push a `main` despliega.** Vercel publica Production en cada push a `main` y CI publica la imagen `mesa-game-server` en GHCR. Por eso el orden es: backup, `pnpm exec supabase db push`, push a `main` y despliegue en VPS vía `/usr/local/bin/mesa-deploy`. Para revisar cambios sin publicar, usar una rama aparte (Preview).
+**Advertencia de transición.** Hasta integrar y verificar los controles, un envío a `main` puede publicar en Vercel y generar una imagen en GHCR. Durante la campaña, comprobar que solo `beta1-demo` puede recibir tráfico y que las demás ramas ejecutan únicamente validaciones. No habilitar publicación automática al fusionar correcciones.
 
 ### Evidencia histórica (2026-12-01)
 

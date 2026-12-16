@@ -7,7 +7,7 @@ import { defaultGameServerOrigin } from '@/lib/security/csp'
 
 jest.mock('@ducanh2912/next-pwa', () => () => (config: unknown) => config)
 
-const motor = 'https://motor-beta.example.org'
+const motor = 'https://motor-beta.primerariveradalos4ases.com'
 const endpoints = ['GAME_SERVER_URL', 'SOCKET_URL', 'NEXT_PUBLIC_GAME_SERVER_URL', 'NEXT_PUBLIC_SOCKET_URL']
 const web = path.resolve(__dirname, '../..')
 
@@ -23,15 +23,16 @@ describe('publicación web exclusiva de Beta 1', () => {
     process.env = {
       NODE_ENV: 'production',
       VERCEL: '1',
+      VERCEL_ENV: 'production',
       VERCEL_GIT_COMMIT_REF: 'beta1-demo',
       VERCEL_PROJECT_ID: 'prj_demo',
       MESA_BETA_VERCEL_PROJECT_ID: 'prj_demo',
       MESA_BETA_TARGET: 'beta1-demo',
       NEXT_PUBLIC_SUPABASE_URL: BETA_SUPABASE_ORIGIN,
       MESA_BETA_GAME_ORIGIN: motor,
-      APP_URL: 'https://beta.example.org',
-      MESA_BETA_WEB_ORIGIN: 'https://beta.example.org',
-      MESA_BETA_REDIS_ORIGIN: 'https://redis-beta1.example.org',
+      APP_URL: 'https://primerariveradalos4ases.com',
+      MESA_BETA_WEB_ORIGIN: 'https://primerariveradalos4ases.com',
+      MESA_BETA_REDIS_ORIGIN: 'https://redis-beta1.primerariveradalos4ases.com',
       MESA_BETA_REDIS_KEY: 'a'.repeat(64),
       MESA_BETA_ACCESS_ID: 'cliente.access',
       MESA_BETA_ACCESS_SECRET: 's'.repeat(64),
@@ -54,7 +55,7 @@ describe('publicación web exclusiva de Beta 1', () => {
   it('la cabecera de origen de la web corresponde a la demo', async () => {
     const config = jest.requireActual('../../next.config').default
     const [general] = await config.headers()
-    expect(general.headers).toContainEqual({ key: 'Access-Control-Allow-Origin', value: 'https://beta.example.org' })
+    expect(general.headers).toContainEqual({ key: 'Access-Control-Allow-Origin', value: 'https://primerariveradalos4ases.com' })
   })
 
   it('permite la beta con rama, proyecto, Supabase y motor verificados', () => {
@@ -83,13 +84,13 @@ describe('publicación web exclusiva de Beta 1', () => {
     ['MESA_BETA_REDIS_ORIGIN', ''], ['MESA_BETA_REDIS_KEY', 'corta'],
     ['MESA_BETA_ACCESS_ID', ''], ['MESA_BETA_ACCESS_SECRET', ''],
     ['MESA_BETA_REDIS_ORIGIN', 'http://redis-beta1.example.org'],
-    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.example.org/otra'],
-    ['MESA_BETA_REDIS_ORIGIN', 'https://beta.example.org'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.primerariveradalos4ases.com/otra'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://primerariveradalos4ases.com'],
     ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.otra.example.com'],
-    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.example.org:1234'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.primerariveradalos4ases.com:1234'],
     ['REDIS_PASSWORD', 'incompatible'],
     ['MESA_BETA_REDIS_ORIGIN', 'https://game.primerariveradalos4ases.com'],
-    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.example.org@ajeno.example.org'],
+    ['MESA_BETA_REDIS_ORIGIN', 'https://redis-beta1.primerariveradalos4ases.com@ajeno.example.org'],
     ['REDIS_URL', 'rediss://default:prueba@redis.beta.example.org:6380'],
     ['REDIS_URL', 'redis://default:prueba@redis.beta.example.org:6380'],
     ['REDIS_URL', 'rediss://default:prueba@redis.estable.example.org:6380'],
@@ -105,7 +106,7 @@ describe('publicación web exclusiva de Beta 1', () => {
   })
 
   it.each([
-    ['APP_URL', 'MESA_BETA_WEB_ORIGIN', 'https://primerariveradalos4ases.com'],
+    ['APP_URL', 'MESA_BETA_WEB_ORIGIN', 'https://beta.primerariveradalos4ases.com'],
     ['APP_URL', 'MESA_BETA_WEB_ORIGIN', 'https://www.primerariveradalos4ases.com'],
     ['APP_URL', 'MESA_BETA_WEB_ORIGIN', 'https://mesa-primera-web.vercel.app'],
     ['NEXT_PUBLIC_ONESIGNAL_APP_ID', 'MESA_BETA_ONESIGNAL_APP_ID', 'c5e160be-6676-421a-9424-7a6943a55db7'],
@@ -142,6 +143,8 @@ describe('publicación web exclusiva de Beta 1', () => {
 
   it.each([
     ['VERCEL', '0'],
+    ['VERCEL_ENV', 'preview'],
+    ['VERCEL_GIT_COMMIT_REF', 'dev'],
     ['VERCEL_GIT_COMMIT_REF', 'main'],
     ['VERCEL_GIT_COMMIT_REF', 'Beta1-demo'],
     ['VERCEL_PROJECT_ID', 'prj_estable'],
@@ -156,7 +159,7 @@ describe('publicación web exclusiva de Beta 1', () => {
     expect(register).toThrow(/Beta 1/)
   })
 
-  it.each(['VERCEL', 'VERCEL_GIT_COMMIT_REF', 'VERCEL_PROJECT_ID', 'MESA_BETA_VERCEL_PROJECT_ID',
+  it.each(['VERCEL', 'VERCEL_ENV', 'VERCEL_GIT_COMMIT_REF', 'VERCEL_PROJECT_ID', 'MESA_BETA_VERCEL_PROJECT_ID',
     'MESA_BETA_GAME_ORIGIN', ...endpoints])('rechaza la publicación sin %s', key => {
     delete process.env[key]
     expect(cargarConfiguracion).toThrow(/Beta 1/)
@@ -171,6 +174,7 @@ describe('publicación web exclusiva de Beta 1', () => {
 
   it.each([
     'https://game.primerariveradalos4ases.com', defaultGameServerOrigin,
+    'https://motor-beta.otra.example.org', 'https://primerariveradalos4ases.com',
     'https://game.primerariveradalos4ases.com.', 'https://localhost', 'https://127.0.0.1',
     'http://beta.example.org', 'inválido', motor + '/', motor + '/sala', motor + '?test=1',
     'https://prueba@motor-beta.example.org',

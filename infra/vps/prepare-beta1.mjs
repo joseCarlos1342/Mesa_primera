@@ -22,7 +22,7 @@ export function prepare(zone, revision) {
       || labels.some(s => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))
       || !/^[a-f0-9]{40}$/.test(revision)) throw Error('Zona o revisión inválida')
 
-  const web = 'https://beta.' + zone
+  const web = 'https://' + zone
   const motor = 'motor-beta.' + zone
   const game = 'https://' + motor
   const enginePassword = secret()
@@ -40,7 +40,7 @@ export function prepare(zone, revision) {
     .replace('@ENGINE@',hash(enginePassword)).replace('@BRIDGE@',hash(bridgePassword))
   const deploy = readFileSync(join(here,'deploy.env.example'),'utf8')
     .replace(/^GHCR_OWNER=$/m, 'GHCR_OWNER=' + owner)
-    .replace(/^IMAGE_TAG=beta1-demo$/m,'IMAGE_TAG=beta1-demo-sha-' + revision)
+    .replace(/^IMAGE_TAG=$/m,'IMAGE_TAG=beta1-demo-sha-' + revision)
   if (!deploy.includes('IMAGE_TAG=beta1-demo-sha-' + revision + '\n')
       || !acl.includes('#' + hash(enginePassword)) || !acl.includes('#' + hash(bridgePassword)))
     throw Error('Plantilla incompatible con Beta 1')
@@ -111,6 +111,12 @@ export function savePrivate(out, files) {
   }
 }
 
+export function assertReleaseSource({ branch, status, zone }) {
+  if (zone !== 'primerariveradalos4ases.com') throw Error('La zona no corresponde al dominio principal')
+  if (branch !== 'beta1-demo' || status !== '')
+    throw Error('Se necesita una revisión limpia de beta1-demo')
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [zone, flag, ...extra] = process.argv.slice(2)
   if (!zone || extra.length || (flag && flag !== '--prepare')) {
@@ -118,10 +124,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const git = (...args) => execFileSync('git',args,{cwd:here,encoding:'utf8'}).trim()
   const revision = git('rev-parse','HEAD')
-  const files = prepare(zone,revision)
   if (flag) {
-    if (git('branch','--show-current') !== 'beta1-demo' || git('status','--porcelain'))
-      throw Error('Se necesita una revisión limpia de beta1-demo')
+    assertReleaseSource({
+      branch: git('branch', '--show-current'),
+      status: git('status', '--porcelain', '--untracked-files=normal'),
+      zone,
+    })
+  }
+  const files = prepare(zone, revision)
+  if (flag) {
     const out = join(homedir(),'.mesa-beta1-' + revision)
     savePrivate(out,files)
     process.stdout.write('Directorio privado creado en ' + out + '\n')

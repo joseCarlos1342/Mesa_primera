@@ -1,23 +1,21 @@
 import { createHash } from 'node:crypto'
 
-// Identificadores públicos anteriores. Un error al copiar ambas variables
-// no debe volver a habilitar la aplicación o el proyecto de voz estable.
-const stableWeb = new Set(['primerariveradalos4ases.com', 'www.primerariveradalos4ases.com', 'mesa-primera-web.vercel.app'])
+// La web usa el dominio principal solo con el destino de campaña verificado.
+const campaignWeb = 'https://primerariveradalos4ases.com'
 const stablePush = 'c5e160be-6676-421a-9424-7a6943a55db7'
 const stableVoice = 'mesaprimera-59x1pueh.livekit.cloud'
 
-function dedicatedHost(value: string | undefined, protocol: 'https:' | 'wss:'): string | null {
+function voiceHost(value: string | undefined): string | null {
   if (!value || !URL.canParse(value)) return null
   const { hostname, origin, protocol: actual } = new URL(value)
-  if (actual !== protocol || origin !== value || !hostname.includes('.') || hostname.endsWith('.')
+  if (actual !== 'wss:' || origin !== value || !hostname.includes('.') || hostname.endsWith('.')
       || hostname.endsWith('.localhost') || /^[\d.]+$/.test(hostname)) return null
   return hostname
 }
 
 export function betaWebOrigin(): string | null {
   const url = process.env.APP_URL
-  const host = dedicatedHost(url, 'https:')
-  return url && host && !stableWeb.has(host) && url === process.env.MESA_BETA_WEB_ORIGIN ? url : null
+  return url === campaignWeb && url === process.env.MESA_BETA_WEB_ORIGIN ? url : null
 }
 
 export function validPushId(id: string | undefined): boolean {
@@ -27,7 +25,7 @@ export function validPushId(id: string | undefined): boolean {
 
 export function betaVoiceOrigin(): string | null {
   const url = process.env.LIVEKIT_URL
-  const host = dedicatedHost(url, 'wss:')
+  const host = voiceHost(url)
   return process.env.MESA_BETA_TARGET === 'beta1-demo' && url && host && host !== stableVoice
     && url === process.env.MESA_BETA_LIVEKIT_URL ? url : null
 }

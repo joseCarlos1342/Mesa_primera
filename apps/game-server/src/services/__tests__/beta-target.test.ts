@@ -23,8 +23,8 @@ vi.mock('../ReplayFileService', () => ({}))
 
 describe('destino del motor de Beta 1', () => {
   beforeEach(() => {
-    vi.stubEnv('APP_URL', 'https://beta.example.org')
-    vi.stubEnv('MESA_BETA_WEB_ORIGIN', 'https://beta.example.org')
+    vi.stubEnv('APP_URL', 'https://primerariveradalos4ases.com')
+    vi.stubEnv('MESA_BETA_WEB_ORIGIN', 'https://primerariveradalos4ases.com')
     vi.stubEnv('INTERNAL_API_SECRET', 'a'.repeat(64))
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'b'.repeat(64))
     vi.stubEnv('REDIS_HOST', 'mesa-beta1-redis')
@@ -92,7 +92,7 @@ describe('destino del motor de Beta 1', () => {
   it.each([
     { APP_URL: undefined },
     { MESA_BETA_WEB_ORIGIN: 'https://otra.example.org' },
-    { APP_URL: 'https://primerariveradalos4ases.com', MESA_BETA_WEB_ORIGIN: 'https://primerariveradalos4ases.com' },
+    { APP_URL: 'https://beta.primerariveradalos4ases.com', MESA_BETA_WEB_ORIGIN: 'https://beta.primerariveradalos4ases.com' },
     { SUPABASE_SERVICE_ROLE_KEY: ' ' },
     { INTERNAL_API_SECRET: undefined },
     { INTERNAL_API_SECRET: 'b'.repeat(64) },
@@ -114,7 +114,7 @@ describe('destino del motor de Beta 1', () => {
     for (const [key, value] of Object.entries({
       MESA_BETA_TARGET: 'beta1-demo', SUPABASE_URL: demo,
       OPS_ALERT_WEBHOOK_URL: alert, MESA_BETA_ALERT_WEBHOOK_SHA256: createHash('sha256').update(alert).digest('hex'),
-      APP_URL: 'https://beta.example.org', MESA_BETA_WEB_ORIGIN: 'https://beta.example.org',
+      APP_URL: 'https://primerariveradalos4ases.com', MESA_BETA_WEB_ORIGIN: 'https://primerariveradalos4ases.com',
       MESA_BETA_ONESIGNAL_APP_ID: id, ONESIGNAL_APP_ID: id, NEXT_PUBLIC_ONESIGNAL_APP_ID: id, ONESIGNAL_REST_API_KEY: 'test',
       MESA_BETA_LIVEKIT_URL: 'wss://voz.beta.example.org', LIVEKIT_URL: 'wss://voz.beta.example.org',
       LIVEKIT_API_KEY: 'test', LIVEKIT_API_SECRET: 'test',

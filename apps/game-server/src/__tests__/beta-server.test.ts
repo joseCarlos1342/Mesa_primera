@@ -32,7 +32,7 @@ vi.mock('../services/ReplayFileService', () => ({
 }));
 
 const version = 'af'.repeat(20);
-const origin = 'https://beta.example.org';
+const origin = 'https://primerariveradalos4ases.com';
 const options = { tableName: 'Mesa 1', userId: 'jugador', accessToken: 'prueba' };
 function catalogRow(name: string) {
   return {

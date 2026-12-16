@@ -1,3 +1,4 @@
+export const BETA_WEB_HOST = 'primerariveradalos4ases.com'
 export const BETA_SUPABASE_ORIGIN = 'https://bhwchdzfvhhhuxovrqio.supabase.co'
 const incompatible = 'Destino Supabase incompatible con Beta 1'
 

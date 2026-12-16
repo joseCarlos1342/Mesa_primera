@@ -115,9 +115,25 @@ class Actualizador(unittest.TestCase):
             (self.root / command).symlink_to('/usr/bin/' + command)
 
         self.stub('sleep', 'exit 0')
+        self.stub('systemctl', '''
+[[ "$UNITS" != error ]] || exit 1
+case "$*" in
+  "show --property=ActiveState --value mesa-deploy.service") echo "$UPDATER" ;;
+  "show --property=ActiveState --value mesa-deploy.timer") echo "$TIMER" ;;
+  "show --property=ActiveState --value mesa-beta1-deploy.timer") echo "$BETA_TIMER" ;;
+  "show --property=UnitFileState --value mesa-deploy.timer") echo "$AUTOSTART" ;;
+  "show --property=UnitFileState --value mesa-beta1-deploy.timer") echo "$BETA_AUTOSTART" ;;
+  *) exit 1 ;;
+esac
+''')
         self.stub('stat', '[[ "$2" == "%a" ]] && echo 600 || echo root:root')
         self.stub('docker', '''
 case "$*" in
+  "ps --format {{.Names}}")
+    [[ "$STABLE" != error ]] || exit 1
+    if [[ "$STABLE" == yes || ( "$STABLE" == late && -f "$STATE.pull" ) ]]; then echo mesa-backend; fi
+    [[ "$FIRST" == yes ]] || echo mesa-beta1-backend ;;
+  "pull "*) echo ok > "$STATE.pull" ;;
   "ps "*) [[ "$FIRST" == yes ]] || echo mesa-beta1-backend ;;
   "container inspect "*) echo "$OLD" ;;
   "image inspect "*".Id"*) echo "$NEW" ;;
@@ -132,12 +148,13 @@ case "$*" in
 esac
 ''')
         self.stub('curl', '''
+if [[ ! -f "$STATE" && "$OFFLINE" == yes ]]; then exit 7; fi
 if [[ -f "$STATE" ]]; then
   if grep -q "$NEW" "$STATE" && [[ "$HEALTH" != 0 ]]; then exit "$HEALTH"; fi
   version="$OLD_REVISION"
   if grep -q "$NEW" "$STATE"; then version="${REPORTED:-$REVISION}"; fi
 fi
-echo '{"version":"'$version'","roomCountersReliable":true,"activeRooms":1,"activeGames":0,"activePlayers":'$PLAYERS'}'
+echo '{"version":"'$version'","roomCountersReliable":'$RELIABLE',"activeRooms":1,"activeGames":'$GAMES',"activePlayers":'$PLAYERS'}'
 ''')
 
     def stub(self, name, body):
@@ -152,11 +169,15 @@ echo '{"version":"'$version'","roomCountersReliable":true,"activeRooms":1,"activ
         config = self.root / 'etc/mesa-beta1'
         config.mkdir(parents=True, exist_ok=True)
         (config / 'deploy.env').write_text(
-            'DEPLOY_CHANNEL=beta1-demo\nIMAGE_TAG=beta1-demo\nGHCR_OWNER=prueba\n'
+            f'DEPLOY_CHANNEL=beta1-demo\nIMAGE_TAG={TAG}\nGHCR_OWNER=prueba\n'
             'GHCR_USERNAME=prueba\nGHCR_TOKEN=solo-simulacro\n' + settings)
         (config / 'runtime.env').touch()
+        (self.root / 'state.pull').unlink(missing_ok=True)
         self.trace.write_text('')
         env = dict(PATH=str(self.root), TRACE=str(self.trace), STATE=str(self.root / 'state'),
+                   OFFLINE='no', RELIABLE='true', GAMES='0',
+                   TIMER='inactive', BETA_TIMER='inactive', UPDATER='inactive', UNITS='ok',
+                   STABLE='no', AUTOSTART='disabled', BETA_AUTOSTART='disabled',
                    NEW=self.new, OLD=self.old, CHANNEL='beta1-demo', OLD_CHANNEL='beta1-demo',
                    REVISION=SHA, OLD_REVISION='d' * 40, PREFLIGHT='0', LAUNCH='0', PLAYERS='0', HEALTH='0', FIRST='no')
         result = subprocess.run(['/bin/bash', '-c', source, 'actualizador', *args], cwd=self.root,
@@ -195,6 +216,26 @@ echo '{"version":"'$version'","roomCountersReliable":true,"activeRooms":1,"activ
                 self.assertNotEqual(self.deploy('--force', '--image-tag=' + tag), 0)
                 self.assertNotIn('docker ', self.commands)
 
+    def test_corte_exclusivo_antes_de_consultar_ghcr(self):
+        for state in [dict(STABLE='yes'), dict(UPDATER='activating'), dict(TIMER='active'),
+                      dict(BETA_TIMER='active'), dict(AUTOSTART='enabled'), dict(BETA_AUTOSTART='enabled'),
+                      dict(UNITS='error'), dict(STABLE='error'), dict(TIMER='')]:
+            with self.subTest(state=state):
+                self.assertNotEqual(self.deploy('--force', FIRST='yes', **state), 0)
+                self.assertNotIn('docker login', self.commands)
+                self.assertNotIn('docker stop', self.commands)
+                self.assertEqual(self.launches(), [])
+
+    def test_revalida_motor_estable_despues_del_pull(self):
+        self.assertNotEqual(self.deploy('--force', STABLE='late'), 0)
+        self.assertNotIn('docker stop', self.commands)
+        self.assertEqual(self.launches(), [])
+
+    def test_exige_revision_fija_incluso_con_force(self):
+        self.assertNotEqual(self.deploy(settings='IMAGE_TAG=beta1-demo'), 0)
+        self.assertNotEqual(self.deploy('--force', '--image-tag', 'beta1-demo'), 0)
+        self.assertNotIn('docker login', self.commands)
+
     def test_bloqueo_antes_de_parar(self):
         for change in [dict(CHANNEL='main'), dict(OLD_CHANNEL='main'), dict(NEW=''), dict(OLD=''),
                        dict(REVISION='f' * 40), dict(REVISION=''), dict(PREFLIGHT='1')]:
@@ -207,13 +248,21 @@ echo '{"version":"'$version'","roomCountersReliable":true,"activeRooms":1,"activ
         self.assertEqual(self.deploy(PLAYERS='1'), 75)
         self.assertNotIn('docker stop', self.commands)
 
+    def test_no_interrumpe_partidas_ni_con_salud_incierta(self):
+        for state in [dict(PLAYERS='1'), dict(GAMES='1'), dict(OFFLINE='yes'),
+                      dict(RELIABLE='false'), dict(PLAYERS='-1'), dict(GAMES='0.5')]:
+            with self.subTest(state=state):
+                self.assertEqual(self.deploy('--force', **state), 75)
+                self.assertNotIn('docker stop', self.commands)
+                self.assertEqual(self.launches(), [])
+
     def test_primera_vez(self):
         self.assertEqual(self.deploy(FIRST='yes'), 0)
         self.assertNotIn('docker stop', self.commands)
         self.assertEqual(self.launches(), [self.new])
 
     def test_sin_cambios(self):
-        self.assertEqual(self.deploy(OLD=self.new), 0)
+        self.assertEqual(self.deploy(OLD=self.new, OLD_REVISION=SHA), 0)
         self.assertNotIn('docker stop', self.commands)
         self.assertEqual(self.launches(), [])
 
@@ -230,6 +279,7 @@ echo '{"version":"'$version'","roomCountersReliable":true,"activeRooms":1,"activ
         installer = (VPS / 'install.sh').read_text()
         service = (VPS / 'systemd/mesa-deploy.service').read_text()
         timer = (VPS / 'systemd/mesa-deploy.timer').read_text()
+        self.assertNotIn('enable --now mesa-beta1-deploy.timer', installer)
         self.assertIn('Unit=mesa-beta1-deploy.service', timer)
         self.assertIn('ExecStart=/usr/local/bin/mesa-beta1-deploy', service)
         self.assertIn('RuntimeDirectory=mesa-beta1-deploy', service)

@@ -1,20 +1,11 @@
-import { BETA_SUPABASE_ORIGIN, betaTargetError } from './beta-target'
-import { betaVoiceOrigin, defaultGameServerOrigin } from './csp'
+import { BETA_SUPABASE_ORIGIN, BETA_WEB_HOST as zone, betaTargetError } from './beta-target'
+import { betaVoiceOrigin } from './csp'
 
-const stableHosts = new Set([
-  'game.primerariveradalos4ases.com', new URL(defaultGameServerOrigin).hostname,
-  'primerariveradalos4ases.com', 'www.primerariveradalos4ases.com', 'mesa-primera-web.vercel.app',
-])
+// Un solo sitio público. El motor y el puente conservan orígenes distintos.
+const webOrigin = 'https://' + zone
+const gameOrigin = 'https://motor-beta.' + zone
+const redisOrigin = 'https://redis-beta1.' + zone
 const stablePush = 'c5e160be-6676-421a-9424-7a6943a55db7'
-
-function isDedicatedOrigin(origin: string | undefined): boolean {
-  if (!origin || !URL.canParse(origin)) return false
-  const url = new URL(origin)
-  return url.protocol === 'https:' && url.origin === origin
-    && url.hostname.includes('.') && !url.hostname.endsWith('.')
-    && !url.hostname.endsWith('.localhost') && !/^[\d.]+$/.test(url.hostname)
-    && !stableHosts.has(url.hostname)
-}
 
 // En Vercel el puerto y la contraseña de Redis nunca salen del VPS.
 // El origen del túnel tiene un nombre reservado y no comparte la web ni el juego.
@@ -25,11 +16,8 @@ export function validRedisDestination(local: boolean): boolean {
   const id = process.env.MESA_BETA_ACCESS_ID
   const secret = process.env.MESA_BETA_ACCESS_SECRET
   if (!local) {
-    const app = process.env.APP_URL
-    if (!app || !isDedicatedOrigin(app)) return false
-    const zone = new URL(app).hostname.split('.').slice(1).join('.')
-    return zone.includes('.') && !value && !process.env.REDIS_PASSWORD && !!origin && isDedicatedOrigin(origin)
-      && origin === 'https://redis-beta1.' + zone && origin !== app
+    return process.env.APP_URL === webOrigin && !value && !process.env.REDIS_PASSWORD
+      && origin === redisOrigin
       && origin !== process.env.MESA_BETA_GAME_ORIGIN
       && !!key && /^[0-9a-f]{64}$/.test(key) && key !== secret
       && !!id && /^[a-zA-Z0-9_-]+[.]access$/.test(id)
@@ -70,7 +58,8 @@ export function assertBetaPublication() {
   }
 
   const project = process.env.MESA_BETA_VERCEL_PROJECT_ID
-  if (process.env.VERCEL !== '1' || process.env.VERCEL_GIT_COMMIT_REF !== 'beta1-demo'
+  if (process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'production'
+      || process.env.VERCEL_GIT_COMMIT_REF !== 'beta1-demo'
       || !project || project !== project.trim() || project !== process.env.VERCEL_PROJECT_ID
       || process.env.MESA_BETA_TARGET !== 'beta1-demo') {
     throw new Error('Publicación web incompatible con Beta 1')
@@ -78,7 +67,7 @@ export function assertBetaPublication() {
   const error = betaTargetError(process.env.NEXT_PUBLIC_SUPABASE_URL)
   if (error) throw new Error(error)
 
-  if (!isDedicatedOrigin(process.env.APP_URL) || process.env.APP_URL !== process.env.MESA_BETA_WEB_ORIGIN) {
+  if (process.env.APP_URL !== webOrigin || process.env.APP_URL !== process.env.MESA_BETA_WEB_ORIGIN) {
     throw new Error('Origen web incompatible con Beta 1')
   }
   if (!validRedisDestination(false)) throw new Error('Destino Redis incompatible con Beta 1')
@@ -86,7 +75,7 @@ export function assertBetaPublication() {
 
   const origin = process.env.MESA_BETA_GAME_ORIGIN
   // Comparar las URLs públicas compiladas y las que Next recibe al arrancar.
-  if (!isDedicatedOrigin(origin) || origin !== process.env.GAME_SERVER_URL || origin !== process.env.SOCKET_URL
+  if (origin !== gameOrigin || origin !== process.env.GAME_SERVER_URL || origin !== process.env.SOCKET_URL
       || origin !== process.env.NEXT_PUBLIC_GAME_SERVER_URL || origin !== process.env.NEXT_PUBLIC_SOCKET_URL
       || origin !== Reflect.get(process.env, 'NEXT_PUBLIC_GAME_SERVER_URL')
       || origin !== Reflect.get(process.env, 'NEXT_PUBLIC_SOCKET_URL')) {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { parseEnv } from 'node:util'
-import { prepare, savePrivate } from '../prepare-beta1.mjs'
+import { prepare, savePrivate, assertReleaseSource } from '../prepare-beta1.mjs'
 import { assertBetaPublication } from '../../../apps/web/src/lib/security/beta-publication.ts'
 import { bridgeConfig } from '../../../apps/game-server/src/services/beta-bridge.ts'
 
@@ -17,7 +17,7 @@ test('solo genera nombres de la beta, revisión íntegra y alta cerrada', () => 
   const kit = build()
   const web = parseEnv(kit['vercel.template'])
   const motor = parseEnv(kit['runtime.template'])
-  assert.equal(web.APP_URL, 'https://beta.example.org')
+  assert.equal(web.APP_URL, 'https://example.org')
   assert.equal(web.BETA_REGISTRATION_MODE, 'closed')
   assert.equal(web.APP_URL, motor.APP_URL)
   assert.equal(motor.MESA_BETA_WEB_ORIGIN, web.MESA_BETA_WEB_ORIGIN)
@@ -60,10 +60,10 @@ test('los cuatro secretos internos son nuevos y quedan en su ámbito', () => {
 })
 
 test('comprueba con los validadores reales las tres configuraciones en memoria, sin red', async () => {
-  const kit = build()
+  const kit = prepare('primerariveradalos4ases.com', sha)
   const original = process.env
   try {
-    process.env = { ...parseEnv(kit['vercel.template']), VERCEL:'1', VERCEL_GIT_COMMIT_REF:'beta1-demo',
+    process.env = { ...parseEnv(kit['vercel.template']), VERCEL:'1', VERCEL_ENV:'production', VERCEL_GIT_COMMIT_REF:'beta1-demo',
       VERCEL_PROJECT_ID:'prj_simulado', MESA_BETA_VERCEL_PROJECT_ID:'prj_simulado',
       MESA_BETA_ACCESS_ID:'ensayo.access', MESA_BETA_ACCESS_SECRET:'s'.repeat(64) }
     assert.doesNotThrow(assertBetaPublication)
@@ -73,6 +73,16 @@ test('comprueba con los validadores reales las tres configuraciones en memoria, 
     process.env = { ...parseEnv(kit['runtime.template']), SUPABASE_SERVICE_ROLE_KEY:'ensayo' }
     await import('../../../apps/game-server/src/services/beta-target.ts')
   } finally { process.env = original }
+})
+
+test('solo permite escribir para una revisión limpia de la rama y la zona aprobadas', () => {
+  const source = { branch: 'beta1-demo', zone: 'primerariveradalos4ases.com', status: '' }
+  assert.doesNotThrow(() => assertReleaseSource(source))
+  for (const change of [
+    { branch: 'dev' }, { branch: 'main' }, { branch: '' },
+    { status: ' M README.md' }, { status: '?? temporal' }, { status: 'M  turbo.json' },
+    { zone: 'example.org' }, { zone: 'beta.' + source.zone }, { zone: source.zone + '.example.org' },
+  ]) assert.throws(() => assertReleaseSource({ ...source, ...change }), /revisión|zona/)
 })
 
 test('rechaza entradas ambiguas o que inyectarían directivas', () => {

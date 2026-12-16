@@ -5,8 +5,8 @@ describe('OneSignal provider', () => {
   const appId = '0c6b753e-61ba-47f5-9c9b-fa44272b45af';
   beforeEach(() => {
     vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
-    vi.stubEnv('APP_URL', 'https://beta.example.org');
-    vi.stubEnv('MESA_BETA_WEB_ORIGIN', 'https://beta.example.org');
+    vi.stubEnv('APP_URL', 'https://primerariveradalos4ases.com');
+    vi.stubEnv('MESA_BETA_WEB_ORIGIN', 'https://primerariveradalos4ases.com');
     vi.stubEnv('MESA_BETA_ONESIGNAL_APP_ID', appId);
     vi.stubEnv('ONESIGNAL_APP_ID', appId);
     vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', undefined);
@@ -25,9 +25,9 @@ describe('OneSignal provider', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each(['https://primerariveradalos4ases.com', 'https://www.primerariveradalos4ases.com',
+  it.each(['https://beta.primerariveradalos4ases.com', 'https://www.primerariveradalos4ases.com',
     'https://mesa-primera-web.vercel.app', 'http://beta.example.org', 'https://beta.example.org/login',
-    'https://example.org@beta.example.org', 'https://127.0.0.1'])('rechaza origen no dedicado %#', origin => {
+    'https://example.org@beta.example.org', 'https://127.0.0.1'])('rechaza origen ajeno a la campaña %#', origin => {
     vi.stubEnv('MESA_BETA_WEB_ORIGIN', origin);
     vi.stubEnv('APP_URL', origin);
     expect(isOneSignalConfigured()).toBe(false);
@@ -88,7 +88,7 @@ describe('OneSignal provider', () => {
       url?: string;
       data?: { url?: string };
     };
-    expect(requestBody.url).toBe('https://beta.example.org/wallet');
+    expect(requestBody.url).toBe('https://primerariveradalos4ases.com/wallet');
     expect(requestBody.data?.url).toBe('/wallet');
   });
 

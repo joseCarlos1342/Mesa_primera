@@ -41,6 +41,7 @@
         "MESA_BETA_LIVEKIT_URL",
         "MESA_BETA_VERCEL_PROJECT_ID",
         "VERCEL",
+        "VERCEL_ENV",
         "VERCEL_GIT_COMMIT_REF",
         "VERCEL_PROJECT_ID",
         "BETA_REGISTRATION_MODE",

@@ -7,7 +7,7 @@ describe('conexión privada de la web de Beta 1', () => {
   const env = process.env
   const original = global.fetch
   const key = 'd'.repeat(64)
-  const origin = 'https://redis-beta1.example.org'
+  const origin = 'https://redis-beta1.primerariveradalos4ases.com'
   const request = jest.fn()
 
   beforeEach(() => {
@@ -15,7 +15,7 @@ describe('conexión privada de la web de Beta 1', () => {
     request.mockReset()
     global.fetch = request
     process.env = {
-      NODE_ENV: 'production', MESA_BETA_TARGET: 'beta1-demo', APP_URL: 'https://beta.example.org',
+      NODE_ENV: 'production', MESA_BETA_TARGET: 'beta1-demo', APP_URL: 'https://primerariveradalos4ases.com',
       MESA_BETA_REDIS_ORIGIN: origin, MESA_BETA_REDIS_KEY: key,
       MESA_BETA_ACCESS_ID: 'cliente.access', MESA_BETA_ACCESS_SECRET: 'x'.repeat(64),
     }

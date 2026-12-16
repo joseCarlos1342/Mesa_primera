@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # mesa-beta1-deploy solo gestiona la demo. Las rutas y la red están reservadas.
-# El temporizador reintenta en otra ventana si la mesa tiene actividad.
-# --force permite forzar el recambio, nunca cambiar de canal ni omitir el ensayo.
+# Publicación manual por revisión, con los dos temporizadores deshabilitados.
+# --force solo permite reinstalar la misma imagen tras comprobar que no hay actividad.
 
 set -euo pipefail
 
@@ -62,7 +62,7 @@ source "$ENV_FILE_DEPLOY"
 : "${GHCR_TOKEN:?GHCR_TOKEN requerido}"
 
 valid_tag() {
-  [[ "$1" == beta1-demo || "$1" =~ ^beta1-demo-sha-[0-9a-f]{40}$ ]]
+  [[ "$1" =~ ^beta1-demo-sha-[0-9a-f]{40}$ ]]
 }
 
 if [[ "${DEPLOY_CHANNEL:-}" != beta1-demo || ! "$GHCR_OWNER" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
@@ -94,6 +94,30 @@ CONTAINER_NOFILE="${CONTAINER_NOFILE:-65536}"
 
 validate_secret_file "$ENV_FILE"
 
+# No detener servicios de la versión estable desde el instalador de la beta.
+# Fallar también si no se puede comprobar el estado o queda un reinicio programado.
+require_manual_cutover() {
+  local unit state containers
+  for unit in mesa-deploy.service mesa-deploy.timer mesa-beta1-deploy.timer; do
+    state="$(systemctl show --property=ActiveState --value "$unit")" || return 1
+    [[ "$state" == inactive ]] || return 1
+    if [[ "$unit" == *.timer ]]; then
+      state="$(systemctl show --property=UnitFileState --value "$unit")" || return 1
+      [[ "$state" == disabled || "$state" == masked ]] || return 1
+    fi
+  done
+  containers="$(docker ps --format '{{.Names}}')" || return 1
+  [[ $'\n'"$containers"$'\n' != *$'\nmesa-backend\n'* ]]
+}
+
+check_cutover() {
+  if ! require_manual_cutover; then
+    echo "[mesa-beta1-deploy] No se pudo confirmar el corte del motor estable y de ambos temporizadores." >&2
+    exit 75
+  fi
+}
+
+check_cutover
 if ! docker network inspect "$DOCKER_NETWORK" >/dev/null 2>&1; then
   echo "[mesa-beta1-deploy] Falta la red Docker privada $DOCKER_NETWORK. Créala durante el bootstrap del VPS." >&2
   exit 1
@@ -192,50 +216,34 @@ run_container() {
 
 health_is_reliable() {
   local health_json="$1"
-  jq -e '
-    .roomCountersReliable == true and
-    (.activeRooms | type == "number") and
-    (.activePlayers | type == "number") and
-    (.activeGames | type == "number")
+  jq -se '
+    length == 1 and (.[0] |
+      .roomCountersReliable == true and
+      ([.activeRooms, .activePlayers, .activeGames] |
+        all(type == "number" and isfinite and . >= 0 and . == floor)))
   ' >/dev/null <<<"$health_json"
 }
 
 # ── 3. Guardrail: chequear /health del contenedor activo ──────────────
+check_cutover
 RUNNING="$(docker ps --format '{{.Names}}')"
 if grep -Fxq "$CONTAINER_NAME" <<<"$RUNNING"; then
   [[ -n "$PREV_IMAGE" ]] || { echo "El contenedor cambió durante la validación." >&2; exit 1; }
   echo "[mesa-beta1-deploy] Verificando /health del contenedor activo..."
-  if ! HEALTH_JSON="$(curl -fsS --max-time 5 "$HEALTH_URL")"; then
-    if [[ "$FORCE" -ne 1 ]]; then
-      echo "[mesa-beta1-deploy] /health no respondió; aborto fail-closed." >&2
-      exit 75
-    fi
-    echo "[mesa-beta1-deploy] ⚠️ /health no respondió, pero --force permite continuar."
-  elif ! health_is_reliable "$HEALTH_JSON"; then
-    if [[ "$FORCE" -ne 1 ]]; then
-      echo "[mesa-beta1-deploy] /health no garantiza contadores fiables; aborto fail-closed." >&2
-      exit 75
-    fi
-    echo "[mesa-beta1-deploy] ⚠️ Contadores no fiables, pero --force permite continuar."
-  else
-    ACTIVE_PLAYERS="$(jq -r '.activePlayers' <<<"$HEALTH_JSON")"
-    ACTIVE_ROOMS="$(jq -r '.activeRooms' <<<"$HEALTH_JSON")"
-    ACTIVE_GAMES="$(jq -r '.activeGames' <<<"$HEALTH_JSON")"
-    if (( ACTIVE_PLAYERS > 0 || ACTIVE_GAMES > 0 )); then
-      if [[ "$FORCE" -eq 1 ]]; then
-        echo "[mesa-beta1-deploy] ⚠️ Hay jugadores/juegos activos pero --force permite continuar."
-      else
-        echo "[mesa-beta1-deploy] Guardrail: activePlayers=$ACTIVE_PLAYERS activeRooms=$ACTIVE_ROOMS activeGames=$ACTIVE_GAMES."
-        echo "[mesa-beta1-deploy] Aborto: esperar siguiente ventana o usar --force."
-        exit 75
-      fi
-    fi
+  if ! HEALTH_JSON="$(curl -fsS --max-time 5 "$HEALTH_URL")" || ! health_is_reliable "$HEALTH_JSON"; then
+    echo "[mesa-beta1-deploy] No se pudo confirmar la actividad. Se aplaza la actualización." >&2
+    exit 75
+  fi
+  if ! jq -e '.activePlayers == 0 and .activeGames == 0' >/dev/null <<<"$HEALTH_JSON"; then
+    echo "[mesa-beta1-deploy] Hay jugadores o partidas. Esperar a que termine la actividad." >&2
+    exit 75
   fi
 else
   echo "[mesa-beta1-deploy] No hay contenedor activo. Procediendo a primer arranque."
 fi
 
 # ── 4. Recrear el contenedor ──────────────────────────────────────────
+check_cutover
 echo "[mesa-beta1-deploy] Recreando contenedor..."
 
 if [[ -n "$PREV_IMAGE" ]]; then
