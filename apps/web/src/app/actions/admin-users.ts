@@ -2,7 +2,6 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
-import { logAdminAction } from "./admin-audit";
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -83,51 +82,29 @@ export async function getUsersList(): Promise<AdminUserView[]> {
   })) as AdminUserView[];
 }
 
-export async function adjustUserBalance(userId: string, deltaCents: number, reason: string) {
+export async function adjustUserBalance(userId: string, deltaCents: number, reason: string, operationId: string) {
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  await ensureAdmin(supabase);
 
+  if (!Number.isSafeInteger(deltaCents)) throw new Error('Monto no válido');
   if (deltaCents === 0) throw new Error("El monto debe ser diferente de cero");
   if (!reason.trim()) throw new Error("El motivo del ajuste es obligatorio");
 
-  const amountCents = Math.abs(deltaCents);
+  if (!operationId) throw new Error("Falta la referencia de la operación.");
 
   const { data, error } = await supabase.rpc('admin_adjust_user_balance', {
     p_user_id: userId,
     p_delta_cents: deltaCents,
+    p_operation_id: operationId,
     p_reason: reason.trim(),
   });
 
   if (error) throw new Error(error.message);
   if (data?.error) throw new Error(data.error);
 
-  // Notify the user about the balance adjustment
-  const formattedAmount = new Intl.NumberFormat('es-CO', {
-    style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 0,
-  }).format(amountCents / 100);
-
-  await supabase.from('notifications').insert({
-    user_id: userId,
-      type: 'balance_adjustment',
-      title: deltaCents > 0 ? 'Saldo Acreditado' : 'Saldo Debitado',
-      body: deltaCents > 0
-        ? `Se acreditaron ${formattedAmount} a tu cuenta. Motivo: ${reason.trim()}`
-        : `Se debitaron ${formattedAmount} de tu cuenta. Motivo: ${reason.trim()}`,
-      data: {
-        amount_cents: amountCents,
-        direction: deltaCents > 0 ? 'credit' : 'debit',
-        balance_after: data?.balance_after,
-      },
-  });
-
-  // Registrar en audit log
-  await logAdminAction(adminId, 'balance_adjusted', 'user', userId, {
-    delta_cents: deltaCents,
-    direction: deltaCents > 0 ? 'credit' : 'debit',
-    amount_cents: amountCents,
-    balance_after: data?.balance_after,
-    reason: reason.trim(),
-  })
+  if (data?.success !== true || !Number.isSafeInteger(data.balance_after)) {
+    throw new Error('La base no confirmó el ajuste. Consulta el libro mayor antes de repetirlo.');
+  }
 
   revalidatePath('/admin/users');
   return { success: true, balance_after: data?.balance_after };

@@ -8,7 +8,8 @@ jest.mock('@/app/actions/admin-tables', () => ({
   getTableFinancials: jest.fn(),
 }))
 
-jest.mock('@/components/admin/CreateTableModal', () => ({ CreateTableModal: () => <button>CREAR MESA</button> }))
+jest.mock('@/components/admin/TableActiveToggle', () => ({ TableActiveToggle: () => <button>Activar mesa</button> }))
+jest.mock('@/components/admin/CreateTableModal', () => ({ CreateTableModal: ({ table }: { table?: { id: string } }) => <button>{table ? 'Editar ' + table.id : 'CREAR MESA'}</button> }))
 jest.mock('@/components/admin/CleanupStaleGamesButton', () => ({ CleanupStaleGamesButton: () => <button>Limpiar huerfanas</button> }))
 jest.mock('@/components/admin/TableControls', () => ({ TableControls: ({ gameId, currentStatus }: { gameId: string; currentStatus: string }) => <button>Control {gameId} {currentStatus}</button> }))
 jest.mock('@/components/admin/PlayerControls', () => ({ PlayerControls: ({ gameId, playerId }: { gameId: string; playerId: string }) => <button>Jugador {gameId} {playerId}</button> }))
@@ -42,27 +43,21 @@ describe('AdminTablesPage', () => {
     jest.clearAllMocks()
     mockGetActiveGames.mockResolvedValue([
       {
+        gameId: 'g1',
         id: 'room-playing-1',
         name: 'Mesa en vivo',
         status: 'playing',
-        main_pot_cents: 200000,
-        pique_pot_cents: 50000,
         min_bet_cents: 100000,
         max_players: 7,
-        started_at: '2026-05-25T10:00:00.000Z',
-        created_by: 'admin-1',
-        players: [{ id: 'player-1', user_id: 'user-1', display_name: 'Ana', seat_number: 1, status: 'active', bet_current_cents: 20000 }],
+        players: [{ id: 'player-1', display_name: 'Ana', seat_number: 1, status: 'active' }],
       },
       {
+        gameId: 'g1',
         id: 'room-paused-1',
         name: 'Mesa pausada',
         status: 'paused',
-        main_pot_cents: 0,
-        pique_pot_cents: 0,
         min_bet_cents: 50000,
         max_players: 5,
-        started_at: '2026-05-25T10:30:00.000Z',
-        created_by: 'admin-1',
         players: [],
       },
     ])
@@ -124,33 +119,25 @@ describe('AdminTablesPage', () => {
     expect(screen.getByRole('button', { name: /Eliminar table-1 sm/ })).toBeInTheDocument()
   })
 
-  it('muestra estados vacios si fallan las cargas', async () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+  it('distingue un fallo del motor y financiero de un catálogo vacío', async () => {
     mockGetActiveGames.mockRejectedValueOnce(new Error('rooms down'))
     mockGetTableFinancials.mockRejectedValueOnce(new Error('finance down'))
-
+    mockGetTablesList.mockResolvedValueOnce([])
     render(await AdminTablesPage())
-
-    expect(screen.getByText('Sin partidas en vivo')).toBeInTheDocument()
-    expect(screen.getByText('Aún no hay resultados')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudieron consultar las salas')
+    expect(screen.getByText('No se pudieron cargar los resultados')).toBeInTheDocument()
     expect(screen.getByText('No hay mesas configuradas')).toBeInTheDocument()
-    expect(consoleError).toHaveBeenCalledWith('[AdminTablesPage] Error cargando juegos/mesas:', expect.any(Error))
-    expect(consoleError).toHaveBeenCalledWith('[AdminTablesPage] Error cargando financieros:', 'finance down')
-    consoleError.mockRestore()
   })
 
   it('renderiza el estado neutro cuando un game tiene status distinto a playing o paused', async () => {
     mockGetActiveGames.mockResolvedValueOnce([
       {
+        gameId: 'g1',
         id: 'room-waiting-1',
         name: 'Mesa en espera',
         status: 'waiting',
-        main_pot_cents: 0,
-        pique_pot_cents: 0,
         min_bet_cents: 100000,
         max_players: 7,
-        started_at: '2026-05-25T10:00:00.000Z',
-        created_by: 'admin-1',
         players: [],
       },
     ])
@@ -183,17 +170,11 @@ describe('AdminTablesPage', () => {
     expect(screen.getAllByText('Sin actividad').length).toBeGreaterThan(0)
   })
 
-  it('loguea el valor crudo del error si getTableFinancials rechaza con un valor sin .message', async () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    mockGetTableFinancials.mockRejectedValueOnce('plain string error')
-
+  it('separa el error del catálogo y no imprime el error del proveedor', async () => {
+    mockGetTablesList.mockRejectedValueOnce('error privado')
     render(await AdminTablesPage())
-
-    expect(consoleError).toHaveBeenCalledWith(
-      '[AdminTablesPage] Error cargando financieros:',
-      'plain string error',
-    )
-    consoleError.mockRestore()
+    expect(screen.getByText('No se pudo cargar el catálogo')).toBeInTheDocument()
+    expect(screen.queryByText('error privado')).not.toBeInTheDocument()
   })
 
   it('usa min_bet como fallback cuando min_entry_cents es 0', async () => {

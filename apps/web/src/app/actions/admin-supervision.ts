@@ -1,9 +1,10 @@
 "use server";
 
+import { ensureAdminWithAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { redis } from "@/utils/redis";
 import { logAdminAction } from "./admin-audit";
-import { ensureAdminWithAal2 } from "./admin-guard";
 
 const TOKEN_TTL_SECONDS = 60; // 1 minute — just enough for the client to connect
 
@@ -19,11 +20,16 @@ export async function generateSupervisionToken(roomId: string): Promise<{
   const adminId = await ensureAdminWithAal2(supabase);
 
   if (!roomId) throw new Error("roomId es obligatorio");
+  if (typeof roomId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(roomId)) {
+    throw new Error("Identificador de sala no válido.");
+  }
 
   const token = crypto.randomUUID();
   const payload = JSON.stringify({ adminId, roomId });
 
-  await redis.setex(`supervision:${roomId}:${token}`, TOKEN_TTL_SECONDS, payload);
+  const reserved = await redis.setex(`supervision:${roomId}:${token}`, TOKEN_TTL_SECONDS, payload);
+
+  if (reserved !== "OK") throw new Error("No se pudo confirmar la supervisión de la sala.");
 
   await logAdminAction(adminId, "supervision_token_generated", "room", roomId, {
     token_ttl: TOKEN_TTL_SECONDS,

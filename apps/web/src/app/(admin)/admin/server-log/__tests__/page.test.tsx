@@ -86,7 +86,7 @@ describe('ServerLogPage', () => {
     realtimeHandler = undefined
     setupRealtimeClient()
     mockGetServerAlerts.mockResolvedValue(alerts)
-    mockResolveAlert.mockResolvedValue()
+    mockResolveAlert.mockResolvedValue('2026-12-15T02:15:18Z')
   })
 
   it('carga alertas no resueltas con categorias, contador y sala/juego', async () => {
@@ -169,6 +169,19 @@ describe('ServerLogPage', () => {
     await waitFor(() => expect(mockResolveAlert).toHaveBeenCalledWith('alert-critical'))
     await waitFor(() => expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument())
     expect(screen.getByText('1 de 3')).toBeInTheDocument()
+  })
+
+  it('conserva la alerta y permite reintentar si falla su resolución', async () => {
+    mockResolveAlert.mockRejectedValueOnce(new Error('Sin confirmar'))
+    render(<ServerLogPage />)
+    await screen.findByText('Patron sospechoso')
+    fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
+    expect(await screen.findByRole('alert')).toHaveTextContent(/confirmar/)
+    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument())
+    expect(mockResolveAlert).toHaveBeenCalledTimes(2)
   })
 
   it('incorpora alertas realtime y limpia el canal al desmontar', async () => {

@@ -45,6 +45,24 @@ find "$WORK/supabase/migrations" -maxdepth 1 -name '*.sql' -delete
 sed 's/^project_id = .*/project_id = "Mesa_primera_local"/' "$ROOT/supabase/config.toml" > "$WORK/supabase/config.toml"
 cp "$SCHEMA" "$WORK/supabase/migrations/00000000000000_esquema_remoto.sql"
 
+# El volcado de estructura excluye los objetos gestionados de Auth y las filas
+# de Storage. Reponer solo los requisitos del ensayo, nunca usuarios ni sesiones.
+cat > "$WORK/supabase/migrations/00000000000001_base_local.sql" <<'SQL'
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='auth.users'::regclass
+                 AND tgname='on_auth_user_created') THEN
+    CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users
+      FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+  END IF;
+END $$;
+INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types) VALUES
+  ('deposits','deposits',false,NULL,NULL),
+  ('support-attachments','support-attachments',false,10485760,
+    ARRAY['image/jpeg','image/png','image/webp','image/gif','application/pdf']),
+  ('issue-attachments','issue-attachments',false,10485760,ARRAY['image/jpeg','image/png','image/webp'])
+ON CONFLICT (id) DO NOTHING;
+SQL
+
 pending=0
 for f in "$ROOT"/supabase/migrations/*.sql; do
   v="$(basename "$f" | cut -c1-14)"

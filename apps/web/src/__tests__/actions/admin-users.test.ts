@@ -168,19 +168,27 @@ describe('Admin Users Server Actions', () => {
   });
 
   describe('adjustUserBalance', () => {
+    it('rechaza montos fraccionarios y respuestas sin confirmación', async () => {
+      await expect(adjustUserBalance('user-1', 0.5, 'Ajuste', 'op-1')).rejects.toThrow('Monto no válido');
+      expect(mockSupabase.rpc).not.toHaveBeenCalled();
+      mockSupabase.rpc.mockResolvedValueOnce({ data: null, error: null });
+      await expect(adjustUserBalance('user-1', 5000, 'Ajuste', 'op-1')).rejects.toThrow('no confirmó');
+      expect(logAdminAction).not.toHaveBeenCalled();
+    });
     it('should call admin_adjust_user_balance RPC with positive delta', async () => {
-      const result = await adjustUserBalance('user-1', 5000, 'Bonificación por evento');
+      const result = await adjustUserBalance('user-1', 5000, 'Bonificación por evento', 'op-1');
 
       expect(mockSupabase.rpc).toHaveBeenCalledWith('admin_adjust_user_balance', {
         p_user_id: 'user-1',
         p_delta_cents: 5000,
+        p_operation_id: 'op-1',
         p_reason: 'Bonificación por evento',
       });
       expect(result.success).toBe(true);
     });
 
     it('should call admin_adjust_user_balance RPC with negative delta', async () => {
-      await adjustUserBalance('user-1', -3000, 'Corrección por error');
+      await adjustUserBalance('user-1', -3000, 'Corrección por error', 'op-1');
 
       expect(mockSupabase.rpc).toHaveBeenCalledWith('admin_adjust_user_balance', expect.objectContaining({
         p_user_id: 'user-1',
@@ -189,42 +197,20 @@ describe('Admin Users Server Actions', () => {
       }));
     });
 
-    it('should create a notification for the user after adjustment', async () => {
-      await adjustUserBalance('user-1', 5000, 'Premio');
-
-      expect(mockSupabase.from).toHaveBeenCalledWith('notifications');
-      expect(mockSupabase.insert).toHaveBeenCalledWith(expect.objectContaining({
-        user_id: 'user-1',
-        type: 'balance_adjustment',
-        title: 'Saldo Acreditado',
-      }));
-      expect(logAdminAction).toHaveBeenCalledWith(
-        'admin-id',
-        'balance_adjusted',
-        'user',
-        'user-1',
-        expect.objectContaining({ direction: 'credit', amount_cents: 5000, reason: 'Premio' })
-      );
+    it('la misma operación no crea avisos ni registros adicionales en la web', async () => {
+      await adjustUserBalance('user-1', 5000, 'Premio', 'op-1');
+      expect(mockSupabase.insert).not.toHaveBeenCalled();
+      expect(logAdminAction).not.toHaveBeenCalled();
       expect(revalidatePath).toHaveBeenCalledWith('/admin/users');
     });
 
-    it('should create debit notification with correct title', async () => {
-      await adjustUserBalance('user-1', -2000, 'Penalización');
-
-      expect(mockSupabase.insert).toHaveBeenCalledWith(expect.objectContaining({
-        user_id: 'user-1',
-        type: 'balance_adjustment',
-        title: 'Saldo Debitado',
-      }));
-    });
-
     it('should throw if delta is zero', async () => {
-      await expect(adjustUserBalance('user-1', 0, 'No aplica'))
+      await expect(adjustUserBalance('user-1', 0, 'No aplica', 'op-1'))
         .rejects.toThrow('El monto debe ser diferente de cero');
     });
 
     it('should throw if reason is empty', async () => {
-      await expect(adjustUserBalance('user-1', 1000, '   '))
+      await expect(adjustUserBalance('user-1', 1000, '   ', 'op-1'))
         .rejects.toThrow('El motivo del ajuste es obligatorio');
     });
 
@@ -234,7 +220,7 @@ describe('Admin Users Server Actions', () => {
         error: null,
       });
 
-      await expect(adjustUserBalance('user-1', -99999, 'Test'))
+      await expect(adjustUserBalance('user-1', -99999, 'Test', 'op-1'))
         .rejects.toThrow('Saldo insuficiente');
     });
 
@@ -244,7 +230,7 @@ describe('Admin Users Server Actions', () => {
         error: { message: 'Database connection lost' },
       });
 
-      await expect(adjustUserBalance('user-1', 1000, 'Test'))
+      await expect(adjustUserBalance('user-1', 1000, 'Test', 'op-1'))
         .rejects.toThrow('Database connection lost');
     });
 
@@ -254,7 +240,7 @@ describe('Admin Users Server Actions', () => {
         error: null,
       });
 
-      await expect(adjustUserBalance('user-1', 1000, 'Test'))
+      await expect(adjustUserBalance('user-1', 1000, 'Test', 'op-1'))
         .rejects.toThrow('Se requiere autenticación multifactor');
 
       expect(mockSupabase.rpc).not.toHaveBeenCalled();
@@ -267,7 +253,7 @@ describe('Admin Users Server Actions', () => {
         error: null,
       });
 
-      await expect(adjustUserBalance('user-1', 1000, 'Test'))
+      await expect(adjustUserBalance('user-1', 1000, 'Test', 'op-1'))
         .rejects.toThrow('Se requiere autenticación multifactor');
 
       expect(mockSupabase.rpc).not.toHaveBeenCalled();
@@ -276,7 +262,7 @@ describe('Admin Users Server Actions', () => {
     it('should reject non-admin users', async () => {
       mockSupabase.single.mockResolvedValue({ data: { role: 'player' }, error: null });
 
-      await expect(adjustUserBalance('user-1', 1000, 'Test'))
+      await expect(adjustUserBalance('user-1', 1000, 'Test', 'op-1'))
         .rejects.toThrow('Acceso denegado');
     });
   });

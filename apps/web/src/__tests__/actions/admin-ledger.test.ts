@@ -11,7 +11,7 @@ jest.mock('@/utils/supabase/server', () => ({
 function buildMockSupabase(overrides: Record<string, unknown> = {}) {
   const base = {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
     },
     from: jest.fn().mockReturnThis(),
     select: jest.fn().mockReturnThis(),

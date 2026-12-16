@@ -11,11 +11,12 @@ export function TableControls({ gameId, currentStatus }: { gameId: string, curre
   const router = useRouter();
 
   const handleStatusChange = async (newStatus: "playing" | "paused" | "closed_by_admin") => {
-    if (newStatus === "closed_by_admin" && !confirm("¿Estás seguro de cerrar esta sala y devolver las fichas a todos?")) return;
+    if (newStatus === "closed_by_admin" && !confirm("¿Cerrar sala? Se cancelará la mano y se devolverán los aportes pendientes. Se conservan los premios pagados y la banda.")) return;
     
     setLoading(true);
     try {
-      await setGameStatus(gameId, newStatus, newStatus === "paused" ? "Pausado por administrador." : undefined);
+      const result = await setGameStatus(gameId, newStatus);
+      if (result?.warning) alert(result.warning);
       router.refresh(); // Refresh the page to reflect new data
     } catch (e: any) {
       alert("Error al cambiar estado: " + e.message);

@@ -51,7 +51,7 @@ function profileRoleQuery(role: string | null) {
 function buildSupabase(tableQueues: Record<string, unknown[]>, user: typeof adminUser | null = adminUser, replayResults: unknown[] = []) {
   return {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user } }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user } }),
     },
     rpc: jest.fn(() => Promise.resolve(replayResults.shift() || { data: [], error: null })),
     from: jest.fn((table: string) => {

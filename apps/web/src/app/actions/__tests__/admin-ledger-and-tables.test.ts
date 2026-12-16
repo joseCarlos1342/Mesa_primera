@@ -23,13 +23,14 @@ import { revalidatePath } from 'next/cache'
 import { logAdminAction } from '../admin-audit'
 
 jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
+jest.mock('@/utils/redis', () => ({ checkDistributedRateLimit: async () => ({ success: true }) }))
 jest.mock('next/cache', () => ({ revalidatePath: jest.fn() }))
 jest.mock('../admin-audit', () => ({ logAdminAction: jest.fn() }))
 
 const adminUser = { id: 'admin-123' }
 
 function auth(user: { id: string } | null = adminUser, error: unknown = null) {
-  return { getUser: jest.fn().mockResolvedValue({ data: { user }, error }) }
+  return { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user }, error }) }
 }
 
 function roleQuery(role = 'admin') {
@@ -129,72 +130,105 @@ describe('admin table actions', () => {
     expect(eq).toHaveBeenCalledWith('table_category', 'common')
   })
 
-  it('enriches active games with profile names and playing/left status', async () => {
-    const gameOrder = jest.fn().mockResolvedValue({ data: [{ id: 'g1', status: 'waiting', started_at: 'now', tables: { id: 't1', name: 'Mesa', max_players: 7, min_bet: 1, created_by: 'admin-123' }, players: [{ id: 'p1', user_id: 'u1', left_at: null }, { id: 'p2', user_id: 'u2', left_at: 'later' }] }], error: null })
-    const gte = jest.fn().mockReturnValue({ order: gameOrder })
-    const inFilter = jest.fn().mockReturnValue({ gte })
-    const gamesSelect = jest.fn().mockReturnValue({ in: inFilter })
-    const profilesIn = jest.fn().mockResolvedValue({ data: [{ id: 'u1', full_name: 'Ana', username: 'ana' }] })
-    const profilesSelect = jest.fn().mockReturnValue({ in: profilesIn })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), { select: profilesSelect }], games: [{ select: gamesSelect }] }))
+  describe('motor de salas', () => {
+    const originalFetch = global.fetch
+    const secret = process.env.INTERNAL_API_SECRET
+    const origin = process.env.GAME_SERVER_URL
+    const ticket = '00000000-0000-4000-8000-000000000111'
+    const authorize = jest.fn()
+    const send = jest.fn()
 
-    const result = await getActiveGames()
-    expect(result[0].players).toEqual([
-      expect.objectContaining({ id: 'p1', display_name: 'Ana', status: 'playing' }),
-      expect.objectContaining({ id: 'p2', display_name: 'Desconocido', status: 'left' }),
-    ])
-  })
+    beforeEach(() => {
+      authorize.mockReset().mockResolvedValue({ data: ticket, error: null })
+      global.fetch = send.mockReset()
+      process.env.INTERNAL_API_SECRET = 'local-test'
+      process.env.GAME_SERVER_URL = 'http://127.0.0.1:2567'
+    })
 
-  it('returns an empty active games list without querying profiles', async () => {
-    const gameOrder = jest.fn().mockResolvedValue({ data: [], error: null })
-    const gte = jest.fn().mockReturnValue({ order: gameOrder })
-    const inFilter = jest.fn().mockReturnValue({ gte })
-    const gamesSelect = jest.fn().mockReturnValue({ in: inFilter })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [{ select: gamesSelect }] }))
+    afterEach(() => {
+      global.fetch = originalFetch
+      if (secret === undefined) delete process.env.INTERNAL_API_SECRET
+      else process.env.INTERNAL_API_SECRET = secret
+      if (origin === undefined) delete process.env.GAME_SERVER_URL
+      else process.env.GAME_SERVER_URL = origin
+    })
 
-    await expect(getActiveGames()).resolves.toEqual([])
-  })
+    it('exige HTTPS para el motor fuera del entorno local', async () => {
+      process.env.GAME_SERVER_URL = 'http://motor.example.com'
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))
+      await expect(getActiveGames()).rejects.toThrow(/HTTPS/)
+      expect(send).not.toHaveBeenCalled()
+    })
 
-  it('updates game status, kicks players and audits both actions', async () => {
-    const gameEq = jest.fn().mockResolvedValue({ error: null })
-    const gameUpdate = jest.fn().mockReturnValue({ eq: gameEq })
-    const playerGameEq = jest.fn().mockResolvedValue({ error: null })
-    const playerIdEq = jest.fn().mockReturnValue({ eq: playerGameEq })
-    const playerUpdate = jest.fn().mockReturnValue({ eq: playerIdEq })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()], games: [{ update: gameUpdate }], players: [{ update: playerUpdate }] }))
+    it('detiene el envío sin autorización y advierte de resultados parciales', async () => {
+      const db = queuedSupabase({ profiles: [roleQuery(), roleQuery(), roleQuery()] }, authorize)
+      ;(createClient as jest.Mock).mockResolvedValue(db)
+      authorize.mockResolvedValueOnce({ data: null, error: {} })
+      await expect(getActiveGames()).rejects.toThrow(/autorizar/)
+      expect(send).not.toHaveBeenCalled()
+      send.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, voicePending: true }) })
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, auditPending: true }) })
+      await expect(kickPlayer('r1:g1', 'p1')).resolves.toMatchObject({ success: true, warning: expect.stringMatching(/voz/) })
+      await expect(setGameStatus('r1:g1', 'paused')).resolves.toMatchObject({ success: true, warning: expect.stringMatching(/auditoría/) })
+    })
 
-    await expect(setGameStatus('g1', 'paused', 'maintenance')).resolves.toEqual({ success: true })
-    await expect(kickPlayer('g1', 'p1')).resolves.toEqual({ success: true })
-    expect(gameUpdate).toHaveBeenCalledWith({ status: 'paused', paused_by: 'admin-123', pause_reason: 'maintenance' })
-    expect(playerUpdate).toHaveBeenCalledWith({ status: 'expelled' })
-    expect(logAdminAction).toHaveBeenCalledWith('admin-123', 'player_kicked', 'player', 'p1', { game_id: 'g1' }, { context: 'tables' })
-  })
+    it.each([false, undefined])('reserva el recuento en vivo para listados completos, confirmación %s', async complete => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()] }, authorize))
+      send.mockResolvedValue({ ok: true, json: async () => ({ ok: true, complete, rooms: [] }) })
+      await expect(getActiveGames()).resolves.toEqual([])
+      await expect(getActiveGames({ requireComplete: true })).rejects.toThrow(/incompleta/)
+    })
 
-  it('resumes a paused game by clearing pause metadata', async () => {
-    const eq = jest.fn().mockResolvedValue({ error: null })
-    const update = jest.fn().mockReturnValue({ eq })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [{ update }] }))
+    it('excluye los potes y los campos privados incluso ante una respuesta ampliada', async () => {
+      const room = { id: 'r1', gameId: 'g1', status: 'playing', name: 'Mesa', max_players: 7,
+        min_bet_cents: 5000000,
+        players: [{ id: 'p1', display_name: 'Ana', status: 'Conectado', seat_number: 1 }] }
+      send.mockResolvedValue({ ok: true, json: async () => ({ ok: true, rooms: [{
+        ...room, main_pot_cents: 1500000, pique_pot_cents: 300000, lastAction: 'privada', players: [{ ...room.players[0], cards: 'privadas' }],
+      }] }) })
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      await expect(getActiveGames()).resolves.toEqual([room])
+    })
 
-    await expect(setGameStatus('g1', 'playing')).resolves.toEqual({ success: true })
-    expect(update).toHaveBeenCalledWith({ status: 'playing', paused_by: null, pause_reason: null })
-  })
+    it('explica una cancelación confirmada sin dar por completado el cierre ni la expulsión', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()] }, authorize))
+      send.mockResolvedValue({ ok: false, status: 409, json: async () => ({ ok: false, handCancelled: true, auditPending: true }) })
+      await expect(kickPlayer('r1:g1', 'p1')).resolves.toMatchObject({
+        success: false, warning: expect.stringMatching(/mano fue cancelada.*expulsión.*auditoría.*No repitas/i),
+      })
+      await expect(setGameStatus('r1:g1', 'closed_by_admin')).resolves.toMatchObject({
+        success: false, warning: expect.stringMatching(/mano fue cancelada.*cierre.*No repitas/i),
+      })
+      expect(send).toHaveBeenCalledTimes(2)
+    })
 
-  it('closes a game by admin without pause metadata and still audits reason', async () => {
-    const eq = jest.fn().mockResolvedValue({ error: null })
-    const update = jest.fn().mockReturnValue({ eq })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [{ update }] }))
+    it('conserva la advertencia si se interrumpe la lectura del acuse', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: true, json: async () => { throw new Error('corte') } })
+      await expect(setGameStatus('r1:g1', 'paused')).rejects.toThrow(/No repitas/)
+    })
 
-    await expect(setGameStatus('g1', 'closed_by_admin', 'mesa abandonada')).resolves.toEqual({ success: true })
-
-    expect(update).toHaveBeenCalledWith({ status: 'closed_by_admin' })
-    expect(logAdminAction).toHaveBeenCalledWith(
-      'admin-123',
-      'game_status_changed',
-      'game',
-      'g1',
-      { new_status: 'closed_by_admin', reason: 'mesa abandonada' },
-      { context: 'tables' }
-    )
+    it('reenvía órdenes a la mano correcta y audita únicamente las confirmadas', async () => {
+      const db = queuedSupabase({ profiles: Array.from({ length: 5 }, () => roleQuery()) }, authorize)
+      ;(createClient as jest.Mock).mockResolvedValue(db)
+      send.mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) })
+      await expect(setGameStatus('r1:g1', 'paused')).rejects.toThrow(/no confirmada/)
+      expect(logAdminAction).not.toHaveBeenCalled()
+      await setGameStatus('r1:g1', 'paused')
+      await setGameStatus('r1:g1', 'playing')
+      await kickPlayer('r1:g1', 'p1')
+      await setGameStatus('r1:g1', 'closed_by_admin')
+      expect(send.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
+        { action: 'pause', roomId: 'r1', gameId: 'g1' }, { action: 'pause', roomId: 'r1', gameId: 'g1' },
+        { action: 'resume', roomId: 'r1', gameId: 'g1' }, { action: 'kick', roomId: 'r1', gameId: 'g1', playerId: 'p1' },
+        { action: 'close', roomId: 'r1', gameId: 'g1' },
+      ])
+      expect(authorize).toHaveBeenCalledTimes(5)
+      expect(authorize).toHaveBeenCalledWith('admin_issue_room_command', { p_command: { action: 'kick', roomId: 'r1', gameId: 'g1', playerId: 'p1' } })
+      expect(send.mock.calls.every(([, options]) => options.headers['x-room-ticket'] === ticket)).toBe(true)
+      expect(logAdminAction).not.toHaveBeenCalled()
+      expect(db.from.mock.calls.every(([table]) => table === 'profiles')).toBe(true)
+    })
   })
 
   it('creates common and custom tables with validation and revalidation', async () => {
@@ -222,24 +256,39 @@ describe('admin table actions', () => {
     const single = jest.fn().mockResolvedValue({ data: { id: 't1', table_category: 'common', is_active: true }, error: null })
     const eqFetch = jest.fn().mockReturnValue({ single })
     const select = jest.fn().mockReturnValue({ eq: eqFetch })
-    const eqUpdate = jest.fn().mockResolvedValue({ error: null })
+    const eqUpdate = jest.fn().mockResolvedValue({ error: null, count: 1 })
     const update = jest.fn().mockReturnValue({ eq: eqUpdate })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()], tables: [{ select }, { update }] }))
 
     await expect(updateTable('t1', { min_entry_cents: 5000 })).rejects.toThrow('No se pueden modificar los parámetros financieros de una mesa común.')
     await expect(toggleTableActive('t1', false)).resolves.toEqual({ success: true })
-    expect(update).toHaveBeenCalledWith({ is_active: false })
+    expect(update).toHaveBeenCalledWith({ is_active: false }, { count: 'exact' })
+  })
+
+  it('actualiza la vista y distingue una operación aplicada si falla la auditoría', async () => {
+    const eq = jest.fn().mockResolvedValue({ error: null, count: 1 })
+    const update = jest.fn().mockReturnValue({ eq })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], tables: [{ update }] }))
+    jest.mocked(logAdminAction).mockRejectedValueOnce(new Error('sin acuse'))
+    await expect(toggleTableActive('t1', true)).resolves.toEqual({
+      success: true, warning: expect.stringContaining('No repitas'),
+    })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(revalidatePath).toHaveBeenCalledWith('/admin/tables')
+    expect(revalidatePath).toHaveBeenCalledWith('/lobby')
   })
 
   it('updates custom table parameters', async () => {
-    const single = jest.fn().mockResolvedValue({ data: { id: 't1', table_category: 'custom', is_active: true }, error: null })
+    const single = jest.fn().mockResolvedValue({ data: { id: 't1', table_category: 'custom', is_active: true, min_entry_cents: 4000000, min_pique_cents: 400000 }, error: null })
     const eqFetch = jest.fn().mockReturnValue({ single })
     const select = jest.fn().mockReturnValue({ eq: eqFetch })
-    const eqUpdate = jest.fn().mockResolvedValue({ error: null })
+    const match = jest.fn().mockReturnValue({ select: () => ({ single }) })
+    const eqUpdate = jest.fn().mockReturnValue({ match })
     const update = jest.fn().mockReturnValue({ eq: eqUpdate })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], tables: [{ select }, { update }] }))
 
     await expect(updateTable('t1', { min_entry_cents: 5_000_000, min_pique_cents: 500_000, disabled_chips: [100000] })).resolves.toEqual({ success: true })
+    expect(match).toHaveBeenCalledWith({ min_entry_cents: 4000000, min_pique_cents: 400000 })
     expect(update).toHaveBeenCalledWith({ min_entry_cents: 5_000_000, min_pique_cents: 500_000, disabled_chips: [100000] })
   })
 
@@ -247,7 +296,7 @@ describe('admin table actions', () => {
     const single = jest.fn().mockResolvedValue({ data: { id: 't1', table_category: 'common', is_active: true }, error: null })
     const eqFetch = jest.fn().mockReturnValue({ single })
     const select = jest.fn().mockReturnValue({ eq: eqFetch })
-    const eqUpdate = jest.fn().mockResolvedValue({ error: null })
+    const eqUpdate = jest.fn().mockReturnValue({ select: () => ({ single }) })
     const update = jest.fn().mockReturnValue({ eq: eqUpdate })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], tables: [{ select }, { update }] }))
 
@@ -270,22 +319,20 @@ describe('admin table actions', () => {
     const gamesIn = jest.fn().mockResolvedValue({ data: [{ id: 'g1' }], error: null })
     const gamesEq = jest.fn().mockReturnValue({ in: gamesIn })
     const gamesSelect = jest.fn().mockReturnValue({ eq: gamesEq })
-    const staleSelect = jest.fn().mockResolvedValue({ data: [{ id: 'old-g1' }, { id: 'old-g2' }], error: null })
-    const staleLt = jest.fn().mockReturnValue({ select: staleSelect })
-    const staleIn = jest.fn().mockReturnValue({ lt: staleLt })
-    const staleUpdate = jest.fn().mockReturnValue({ in: staleIn })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()], games: [{ select: gamesSelect }, { update: staleUpdate }] }))
+    const rpc = jest.fn().mockResolvedValue({ data: 2, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()], games: [{ select: gamesSelect }] }, rpc))
 
     await expect(deleteTable('t1')).rejects.toThrow('No se puede eliminar una mesa con juegos activos.')
     await expect(cleanupStaleGames()).resolves.toEqual({ success: true, cleaned: 2 })
-    expect(logAdminAction).toHaveBeenCalledWith('admin-123', 'stale_games_cleanup', 'system', 'games', { cleaned: 2 }, { context: 'tables' })
+    expect(rpc).toHaveBeenCalledWith('admin_cleanup_waiting_games')
+    expect(logAdminAction).not.toHaveBeenCalled()
   })
 
   it('deletes tables without active games and audits deletion', async () => {
     const gamesIn = jest.fn().mockResolvedValue({ data: [], error: null })
     const gamesEq = jest.fn().mockReturnValue({ in: gamesIn })
     const gamesSelect = jest.fn().mockReturnValue({ eq: gamesEq })
-    const deleteEq = jest.fn().mockResolvedValue({ error: null })
+    const deleteEq = jest.fn().mockResolvedValue({ error: null, count: 1 })
     const deleteFn = jest.fn().mockReturnValue({ eq: deleteEq })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [{ select: gamesSelect }], tables: [{ delete: deleteFn }] }))
 
@@ -308,11 +355,8 @@ describe('admin table actions', () => {
   })
 
   it('cleans zero stale games without writing an audit event', async () => {
-    const staleSelect = jest.fn().mockResolvedValue({ data: [], error: null })
-    const staleLt = jest.fn().mockReturnValue({ select: staleSelect })
-    const staleIn = jest.fn().mockReturnValue({ lt: staleLt })
-    const staleUpdate = jest.fn().mockReturnValue({ in: staleIn })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [{ update: staleUpdate }] }))
+    const rpc = jest.fn().mockResolvedValue({ data: 0, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, rpc))
 
     await expect(cleanupStaleGames()).resolves.toEqual({ success: true, cleaned: 0 })
 
@@ -334,11 +378,11 @@ describe('admin table actions', () => {
     await expect(getLobbyTables()).resolves.toEqual({ common: [{ id: 'c1', table_category: 'common' }], custom: [{ id: 'x1', table_category: 'custom' }] })
   })
 
-  it('returns empty financials when RPC migration is not deployed', async () => {
+  it('throws when RPC migration is not deployed', async () => {
     const rpc = jest.fn().mockResolvedValue({ data: null, error: { code: 'PGRST202' } })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, rpc))
 
-    await expect(getTableFinancials()).resolves.toEqual([])
+    await expect(getTableFinancials()).rejects.toEqual({ code: 'PGRST202' })
   })
 
   it('propagates lobby fallback query errors when RPC is unavailable', async () => {

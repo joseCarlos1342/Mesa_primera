@@ -20,6 +20,11 @@ export default defineConfig({
   testDir: './e2e',
   forbidOnly: !!process.env.CI,
   fullyParallel: true,
+  // Las sesiones con MFA comparten cuenta y se invalidan al cambiar de dispositivo.
+  projects: [
+    { name: 'admin', testMatch: '**/admin-*.spec.ts', workers: 1, fullyParallel: false },
+    { name: 'general', testIgnore: '**/admin-*.spec.ts' },
+  ],
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
   timeout: 30_000,

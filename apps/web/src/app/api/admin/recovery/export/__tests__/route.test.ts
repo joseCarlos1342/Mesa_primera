@@ -31,7 +31,7 @@ describe('GET /api/admin/recovery/export', () => {
     getUser.mockResolvedValue({ data: { user: { id: 'admin-1' } } })
     single.mockResolvedValue({ data: { role: 'admin' } })
     ;(createClient as jest.Mock).mockResolvedValue({
-      auth: { getUser },
+      auth: { getUser, mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' } }) } },
       from: jest.fn(() => ({
         select: jest.fn(() => ({ eq: jest.fn(() => ({ single })) })),
       })),

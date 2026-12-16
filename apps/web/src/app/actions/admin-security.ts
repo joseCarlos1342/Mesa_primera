@@ -11,7 +11,6 @@ import {
   flattenZodErrors,
 } from '@/lib/validations'
 import {
-  RECOVERY_CODE_COUNT,
   generateAdminRecoveryCodes,
   hashAdminRecoveryCode,
 } from '@/lib/admin-recovery-codes'
@@ -78,7 +77,7 @@ async function getRequestOrigin() {
 
 async function getAuthenticatedAdmin(
   supabase: SupabaseServerClient,
-  options: { requireAal2?: boolean } = {},
+  options: { requireAal2?: boolean; passwordResetTotp?: FormDataEntryValue | null } = {},
 ): Promise<AuthenticatedAdmin | AdminSecurityActionState> {
   const { data: userData, error: userError } = await supabase.auth.getUser()
 
@@ -110,7 +109,17 @@ async function getAuthenticatedAdmin(
     if (aalError || !aalData) {
       return { error: 'No se pudo verificar la autenticación multifactor.' }
     }
-    if (aalData.currentLevel !== 'aal2') {
+    // El enlace de recuperación inicia una sesión de primer factor.
+    if (aalData.currentLevel === 'aal1' && options.passwordResetTotp !== undefined) {
+      const otp = adminTotpVerificationSchema.safeParse({ code: options.passwordResetTotp })
+      if (!otp.success) return { fieldErrors: flattenZodErrors(otp.error) }
+      const verification = await verifyCurrentTotpCode(supabase, otp.data.code)
+      if ('error' in verification) return verification
+      const elevated = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+      if (elevated.error || elevated.data?.currentLevel !== 'aal2') {
+        return { error: 'Se requiere autenticación multifactor.' }
+      }
+    } else if (aalData.currentLevel !== 'aal2') {
       return { error: 'Se requiere autenticación multifactor.' }
     }
   } catch {
@@ -249,13 +258,13 @@ export async function completeAdminPasswordReset(
   }
 
   const supabase = await createClient()
-  const admin = await getAuthenticatedAdmin(supabase)
+  const admin = await getAuthenticatedAdmin(supabase, { passwordResetTotp: formData.get('code') })
 
   if (!hasAuthenticatedAdmin(admin)) {
     return admin
   }
 
-  const adminSupabase = await createAdminClient()
+  const adminSupabase = await createAdminClient({ isolated: true })
   const { error } = await adminSupabase.auth.admin.updateUserById(admin.user.id, {
     password: parsed.data.password,
   })
@@ -264,16 +273,21 @@ export async function completeAdminPasswordReset(
     return { error: error.message }
   }
 
-  await logAdminAction(
-    admin.user.id,
-    'admin_password_reset_completed',
-    'admin_security',
-    admin.user.id,
-    { email: admin.user.email ?? null },
-    { context: 'security' }
-  )
+  let warning = ''
+  try {
+    await logAdminAction(
+      admin.user.id,
+      'admin_password_reset_completed',
+      'admin_security',
+      admin.user.id,
+      { email: admin.user.email ?? null },
+      { context: 'security' }
+    )
+  } catch {
+    warning = ' Falta confirmar el registro de auditoría.'
+  }
 
-  return { success: 'Contraseña actualizada. Ya puedes volver al panel.' }
+  return { success: 'Contraseña actualizada. Ya puedes volver al panel.' + warning }
 }
 
 export async function requestAdminEmailChange(
@@ -311,19 +325,24 @@ export async function requestAdminEmailChange(
     return { error: error.message }
   }
 
-  await logAdminAction(
-    admin.user.id,
-    'admin_email_change_requested',
-    'admin_security',
-    admin.user.id,
-    {
-      current_email: admin.user.email ?? null,
-      requested_email: parsed.data.email,
-    },
-    { context: 'security' }
-  )
+  let warning = ''
+  try {
+    await logAdminAction(
+      admin.user.id,
+      'admin_email_change_requested',
+      'admin_security',
+      admin.user.id,
+      {
+        current_email: admin.user.email ?? null,
+        requested_email: parsed.data.email,
+      },
+      { context: 'security' }
+    )
+  } catch {
+    warning = ' Falta confirmar el registro de auditoría.'
+  }
 
-  return { success: 'Confirma el cambio desde el correo para completar la actualización.' }
+  return { success: 'Confirma el cambio desde el correo para completar la actualización.' + warning }
 }
 
 export async function resetAdminTotpFactor(
@@ -358,17 +377,22 @@ export async function resetAdminTotpFactor(
     return { error: error.message }
   }
 
-  await logAdminAction(
-    admin.user.id,
-    'admin_mfa_factor_removed',
-    'admin_security',
-    admin.user.id,
-    { factor_id: verification.factor.id, factor_type: 'totp' },
-    { context: 'security' }
-  )
+  let warning = ''
+  try {
+    await logAdminAction(
+      admin.user.id,
+      'admin_mfa_factor_removed',
+      'admin_security',
+      admin.user.id,
+      { factor_id: verification.factor.id, factor_type: 'totp' },
+      { context: 'security' }
+    )
+  } catch {
+    warning = ' Falta confirmar el registro de auditoría.'
+  }
 
   return {
-    success: 'Factor TOTP eliminado. Configúralo de nuevo para continuar.',
+    success: 'Factor TOTP eliminado. Configúralo de nuevo para continuar.' + warning,
     redirectTo: '/login/admin/mfa/setup?reset=1',
   }
 }
@@ -398,38 +422,21 @@ export async function rotateAdminRecoveryCodes(
   }
 
   const recoveryCodes = generateAdminRecoveryCodes()
-  const batchId = crypto.randomUUID()
-  const { error: deleteError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .delete()
-    .eq('admin_id', admin.user.id)
+  const unconfirmed = { error: 'No se pudo confirmar el estado de los códigos. Vuelve a regenerarlos antes de usar cualquier código de recuperación.' }
+  try {
+    const batch = { p_batch: crypto.randomUUID(), p_hashes: recoveryCodes.map(hashAdminRecoveryCode) }
+    const approval = await supabase.rpc('admin_approve_recovery_batch', batch)
+    if (approval.error) return unconfirmed
 
-  if (deleteError) {
-    return { error: deleteError.message }
+    const service = await createAdminClient({ isolated: true })
+    const { error } = await service.rpc('admin_rotate_recovery_codes_verified', {
+      p_admin_id: admin.user.id,
+      ...batch,
+    })
+    if (error) return unconfirmed
+  } catch {
+    return unconfirmed
   }
-
-  const { error: insertError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .insert(
-      recoveryCodes.map((recoveryCode) => ({
-        admin_id: admin.user.id,
-        batch_id: batchId,
-        code_hash: hashAdminRecoveryCode(recoveryCode),
-      }))
-    )
-
-  if (insertError) {
-    return { error: insertError.message }
-  }
-
-  await logAdminAction(
-    admin.user.id,
-    'admin_mfa_recovery_codes_rotated',
-    'admin_security',
-    admin.user.id,
-    { batch_id: batchId, count: RECOVERY_CODE_COUNT },
-    { context: 'security' }
-  )
 
   return {
     success: 'Códigos de recuperación regenerados. Guárdalos en un lugar seguro.',

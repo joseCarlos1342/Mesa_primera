@@ -13,7 +13,7 @@ export default function AdminRegisterPage() {
     <AdminAuthShell
       icon={UserPlus}
       title="Nuevo administrador"
-      description="Alta de cuenta del panel. Necesitas un token de invitación vigente."
+      description="Necesitas una invitación vigente. El acceso requiere aprobación externa y verificación en dos pasos."
     >
       {state?.error && <AdminAlert>{state.error}</AdminAlert>}
 

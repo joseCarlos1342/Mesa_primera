@@ -25,7 +25,7 @@ describe('listAdminIssueTickets', () => {
     const single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const roleQuery = { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => table === 'profiles' ? roleQuery : { select }),
     }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
@@ -37,7 +37,7 @@ describe('listAdminIssueTickets', () => {
   it('bloquea la bandeja para usuarios no administradores', async () => {
     const single = jest.fn().mockResolvedValue({ data: { role: 'player' }, error: null })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }),
     }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
@@ -55,7 +55,7 @@ describe('listAdminIssueTickets', () => {
     const roleSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const roleQuery = { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: roleSingle }) }) }
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => {
         if (table === 'profiles') return roleQuery
         return { select: jest.fn((_: string, options?: { head?: boolean }) => options?.head ? countSelect() : archivedSelect()) }
@@ -72,7 +72,7 @@ describe('listAdminIssueTickets', () => {
   it('rechaza la bandeja administrativa sin sesión antes de consultar perfiles', async () => {
     const from = jest.fn()
     ;(createClient as jest.Mock).mockResolvedValue({
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
       from,
     })
 
@@ -84,7 +84,7 @@ describe('listAdminIssueTickets', () => {
     const roleSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const limit = jest.fn().mockResolvedValue({ data: null, error: { message: 'internal query error' } })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => table === 'profiles'
         ? { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: roleSingle }) }) }
         : { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ order: jest.fn().mockReturnValue({ limit }) }) }) }),
@@ -98,7 +98,7 @@ describe('listAdminIssueTickets', () => {
     const roleSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const limit = jest.fn().mockResolvedValue({ data: null, error: null })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => table === 'profiles'
         ? { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: roleSingle }) }) }
         : { select: jest.fn().mockReturnValue({ in: jest.fn().mockReturnValue({ order: jest.fn().mockReturnValue({ limit }) }) }) }),
@@ -112,7 +112,7 @@ describe('listAdminIssueTickets', () => {
     const roleSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const countIn = jest.fn().mockResolvedValue({ count: null, error: { message: 'count failed' } })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => table === 'profiles'
         ? { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: roleSingle }) }) }
         : { select: jest.fn().mockReturnValue({ in: countIn }) }),
@@ -124,7 +124,7 @@ describe('listAdminIssueTickets', () => {
 
   it('rechaza la bandeja archivada cuando la sesión es anónima', async () => {
     ;(createClient as jest.Mock).mockResolvedValue({
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
     })
 
     await expect(listAdminArchivedIssueTickets()).resolves.toEqual({ error: 'No autenticado' })
@@ -133,7 +133,7 @@ describe('listAdminIssueTickets', () => {
   it('rechaza el conteo archivado para un usuario sin rol admin', async () => {
     const single = jest.fn().mockResolvedValue({ data: { role: 'player' }, error: null })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }),
     }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
@@ -146,7 +146,7 @@ describe('listAdminIssueTickets', () => {
     const messageOrder = jest.fn().mockResolvedValue({ data: null, error: { message: 'db error' } })
     const roleSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => {
         if (table === 'profiles') return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: roleSingle }) }) }
         if (table === 'issue_tickets') return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: ticketSingle }) }) }
@@ -165,7 +165,7 @@ describe('listAdminIssueTickets', () => {
     const attachments = [{ id: 'attachment-1', ticket_id: 'ticket-1', file_name: 'comprobante.png' }]
     const roleSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => {
         if (table === 'profiles') return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: roleSingle }) }) }
         if (table === 'issue_tickets') return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: issue, error: null }) }) }) }
@@ -185,7 +185,7 @@ describe('listAdminIssueTickets', () => {
     const order = jest.fn().mockReturnValue({ limit })
     const eq = jest.fn().mockReturnValue({ order })
     const select = jest.fn().mockReturnValue({ eq })
-    const supabase = { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) }, from: jest.fn().mockReturnValue({ select }) }
+    const supabase = { auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) }, from: jest.fn().mockReturnValue({ select }) }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
 
     await expect(listPlayerIssueTickets()).resolves.toEqual({ data: [{ id: 'issue-1', status: 'open' }] })
@@ -195,7 +195,7 @@ describe('listAdminIssueTickets', () => {
   it('mapea el fallo de lectura de reclamos propios', async () => {
     const limit = jest.fn().mockResolvedValue({ data: null, error: { message: 'player query failed' } })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ order: jest.fn().mockReturnValue({ limit }) }) }) }),
     }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
@@ -210,7 +210,7 @@ describe('listAdminIssueTickets', () => {
     const select = jest.fn().mockReturnValue({ eq })
     const from = jest.fn().mockReturnValue({ select })
     ;(createClient as jest.Mock).mockResolvedValue({
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       from,
     })
 
@@ -219,7 +219,7 @@ describe('listAdminIssueTickets', () => {
     expect(eq).toHaveBeenCalledWith('ticket_id', 'ticket-1')
     expect(order).toHaveBeenCalledWith('created_at', { ascending: true })
 
-    ;(createClient as jest.Mock).mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } })
+    ;(createClient as jest.Mock).mockResolvedValue({ auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } })
     await expect(getPlayerIssueMessages('ticket-1')).resolves.toEqual({ error: 'No autenticado' })
   })
 
@@ -231,7 +231,7 @@ describe('listAdminIssueTickets', () => {
     const select = jest.fn().mockReturnValue({ eq })
     const messagesQuery = { select }
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       from: jest.fn((table: string) => table === 'profiles'
         ? { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: roleSingle }) }) }
         : messagesQuery),
@@ -247,7 +247,7 @@ describe('listAdminIssueTickets', () => {
   it('agrega una respuesta administrativa con la RPC del caso', async () => {
     const rpc = jest.fn().mockResolvedValue({ data: { success: true, message_id: 'message-1' }, error: null })
     const single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
-    const supabase = { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) }, rpc, from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }) }
+    const supabase = { auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) }, rpc, from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }) }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
 
     await expect(appendIssueTicketMessage('123e4567-e89b-12d3-a456-426614174000', 'Estamos revisando el caso.')).resolves.toEqual({ data: { message_id: 'message-1' } })
@@ -260,7 +260,7 @@ describe('listAdminIssueTickets', () => {
 
     const rpc = jest.fn().mockResolvedValue({ data: { success: false, error: 'Caso cerrado' }, error: null })
     const single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
-    const supabase = { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) }, rpc, from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }) }
+    const supabase = { auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) }, rpc, from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }) }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
 
     await expect(appendIssueTicketMessage('ticket-1', 'Respuesta')).resolves.toEqual({ error: 'Caso cerrado' })
@@ -269,7 +269,7 @@ describe('listAdminIssueTickets', () => {
   it('rechaza respuestas administrativas sin sesión antes de ejecutar la RPC', async () => {
     const rpc = jest.fn()
     ;(createClient as jest.Mock).mockResolvedValue({
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: null } }) },
       rpc,
     })
 
@@ -284,7 +284,7 @@ describe('listAdminIssueTickets', () => {
       .mockResolvedValueOnce({ data: null, error: { message: 'detalle interno' } })
     const single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       rpc,
       from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single }) }) }),
     }
@@ -297,7 +297,7 @@ describe('listAdminIssueTickets', () => {
 
   it('permite al propietario cerrar su consulta', async () => {
     const rpc = jest.fn().mockResolvedValue({ data: { success: true }, error: null })
-    const supabase = { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) }, rpc, from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: { role: 'player' } }) }) }) }) }
+    const supabase = { auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) }, rpc, from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: { role: 'player' } }) }) }) }) }
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
 
     await expect(closeIssueTicket('123e4567-e89b-12d3-a456-426614174000')).resolves.toEqual({ data: undefined })
@@ -305,19 +305,19 @@ describe('listAdminIssueTickets', () => {
   })
 
   it('rechaza cierre anónimo y devuelve el mensaje seguro de la RPC', async () => {
-    const anonymous = { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } }
+    const anonymous = { auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } }
     ;(createClient as jest.Mock).mockResolvedValue(anonymous)
     await expect(closeIssueTicket('ticket-1')).resolves.toEqual({ error: 'No autenticado' })
 
     const rpc = jest.fn().mockResolvedValue({ data: null, error: { message: 'detalle interno' } })
-    ;(createClient as jest.Mock).mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) }, rpc })
+    ;(createClient as jest.Mock).mockResolvedValue({ auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) }, rpc })
     await expect(closeIssueTicket('ticket-1')).resolves.toEqual({ error: 'No fue posible cerrar la consulta' })
   })
 
   it('mapea el rechazo de dominio al cerrar una consulta', async () => {
     const rpc = jest.fn().mockResolvedValue({ data: { success: false, error: 'La consulta ya está cerrada' }, error: null })
     ;(createClient as jest.Mock).mockResolvedValue({
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       rpc,
     })
 
@@ -351,7 +351,7 @@ describe('listAdminIssueTickets', () => {
     const singleProfile = jest.fn().mockResolvedValue({ data: { role: 'player' } })
     const attachmentInsert = jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: null, error: { message: 'falló metadata' } }) }) })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       storage: { from: jest.fn().mockReturnValue({ upload, remove }) },
       from: jest.fn((table: string) => {
         if (table === 'issue_tickets') return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: singleTicket }) }) }
@@ -389,14 +389,14 @@ describe('listAdminIssueTickets', () => {
     formData.append('file', new File(['image'], 'imagen.png', { type: 'image/png' }))
     formData.append('description', 'Comprobante válido')
 
-    ;(createClient as jest.Mock).mockResolvedValueOnce({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } })
+    ;(createClient as jest.Mock).mockResolvedValueOnce({ auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } })
     await expect(uploadIssueTicketImage('ticket-1', formData)).resolves.toEqual({ error: 'No autenticado' })
 
     const ticket = jest.fn().mockResolvedValue({ data: { user_id: 'owner', status: 'open' } })
     const profile = jest.fn().mockResolvedValue({ data: { role: 'player' } })
     const storageFrom = jest.fn().mockReturnValue({ upload: jest.fn().mockResolvedValue({ error: { message: 'storage down' } }) })
     const base = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'other' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'other' } } }) },
       storage: { from: storageFrom },
       from: jest.fn((table: string) => ({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: table === 'issue_tickets' ? ticket : profile }) }) })),
     }
@@ -405,7 +405,7 @@ describe('listAdminIssueTickets', () => {
     expect(storageFrom).not.toHaveBeenCalled()
 
     ticket.mockResolvedValueOnce({ data: { user_id: 'other', status: 'closed' } })
-    ;(createClient as jest.Mock).mockResolvedValueOnce({ ...base, auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'other' } } }) } })
+    ;(createClient as jest.Mock).mockResolvedValueOnce({ ...base, auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'other' } } }) } })
     await expect(uploadIssueTicketImage('ticket-1', formData)).resolves.toEqual({ error: 'La consulta está cerrada' })
     expect(storageFrom).not.toHaveBeenCalled()
   })
@@ -417,7 +417,7 @@ describe('listAdminIssueTickets', () => {
     formData.append('file', new File(['image'], 'imagen.png', { type: 'image/png' }))
     formData.append('description', 'Comprobante válido')
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'owner' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'owner' } } }) },
       storage: { from: storageFrom },
       from: jest.fn((table: string) => ({
         select: jest.fn().mockReturnValue({
@@ -441,7 +441,7 @@ describe('listAdminIssueTickets', () => {
     const upload = jest.fn().mockResolvedValue({ error: null })
     const rpc = jest.fn().mockResolvedValue({ data: { success: true }, error: null })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       storage: { from: jest.fn().mockReturnValue({ upload }) },
       rpc,
       from: jest.fn((table: string) => {
@@ -469,7 +469,7 @@ describe('listAdminIssueTickets', () => {
     const rpc = jest.fn().mockResolvedValue({ data: { success: true }, error: null })
     const storageFrom = jest.fn().mockReturnValue({ upload })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-1' } } }) },
       storage: { from: storageFrom },
       rpc,
       from: jest.fn((table: string) => {
@@ -491,7 +491,7 @@ describe('listAdminIssueTickets', () => {
     const createSignedUrl = jest.fn().mockResolvedValue({ data: { signedUrl: 'https://signed.example/image.png' }, error: null })
     const attachment = { id: 'attachment-1', ticket_id: 'ticket-1', storage_path: 'player-1/ticket-1/image.png', uploaded_by: 'player-1', file_name: 'image.png', description: 'Comprobante', mime_type: 'image/png', size_bytes: 10, created_at: '2026-07-13T00:00:00Z' }
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       storage: { from: jest.fn().mockReturnValue({ createSignedUrl }) },
       from: jest.fn((table: string) => {
         if (table === 'issue_ticket_attachments') return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: attachment, error: null }) }) }) }
@@ -509,14 +509,14 @@ describe('listAdminIssueTickets', () => {
     const ticketQuery = { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: { user_id: 'owner' }, error: null }) }) }) }
     const profileQuery = { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: { role: 'player' }, error: null }) }) }) }
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'other' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'other' } } }) },
       from: jest.fn((table: string) => table === 'issue_ticket_attachments' ? attachmentQuery : table === 'issue_tickets' ? ticketQuery : profileQuery),
       storage: { from: jest.fn().mockReturnValue({ createSignedUrl: jest.fn().mockResolvedValue({ data: { signedUrl: null }, error: null }) }) },
     }
     ;(createClient as jest.Mock).mockResolvedValueOnce(supabase)
     await expect(getIssueTicketAttachmentUrl('attachment-1')).resolves.toEqual({ error: 'Acceso denegado' })
 
-    const ownerSupabase = { ...supabase, auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'owner' } } }) } }
+    const ownerSupabase = { ...supabase, auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'owner' } } }) } }
     ;(createClient as jest.Mock).mockResolvedValueOnce(ownerSupabase)
     await expect(getIssueTicketAttachmentUrl('attachment-1')).resolves.toEqual({ error: 'No fue posible abrir la imagen' })
   })
@@ -527,7 +527,7 @@ describe('listAdminIssueTickets', () => {
     const ticketEq = jest.fn().mockReturnValue({ single: ticketSingle })
     const ticketSelect = jest.fn().mockReturnValue({ eq: ticketEq })
     const supabase = {
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'owner' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'owner' } } }) },
       from: jest.fn((table: string) => table === 'issue_ticket_attachments'
         ? { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: attachment, error: null }) }) }) }
         : { select: ticketSelect }),
@@ -544,7 +544,7 @@ describe('listAdminIssueTickets', () => {
   it('mapea errores al listar adjuntos sin filtrar detalles de Supabase', async () => {
     const order = jest.fn().mockResolvedValue({ data: null, error: { message: 'attachment query failed' } })
     ;(createClient as jest.Mock).mockResolvedValue({
-      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
+      auth: { mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player-1' } } }) },
       from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ order }) }) }),
     })
 

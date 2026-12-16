@@ -213,6 +213,21 @@ export interface TransferFromTableResult {
 }
 
 export class SupabaseService {
+  static async claimRoomCommand(ticket: string, command: Record<string, string>): Promise<boolean> {
+    const { data, error } = await supabase.rpc('admin_claim_room_command', { p_ticket: ticket, p_command: command });
+    return error === null && data === true;
+  }
+
+  static async finishRoomCommand(ticket: string, outcome: 'applied' | 'voice_pending' | 'hand_cancelled' | 'rejected' | 'unconfirmed'): Promise<boolean> {
+    try {
+      const { data, error } = await supabase.rpc('admin_finish_room_command', { p_ticket: ticket, p_outcome: outcome });
+      return error === null && data === true;
+    } catch {
+      return false;
+    }
+  }
+
+
   /**
    * Indica si el jugador tiene una recarga enviada que el admin aún no resolvió.
    * Devuelve null si no se pudo consultar: la sala no debe tratarlo como "no hay".
@@ -304,7 +319,7 @@ export class SupabaseService {
     return !error;
   }
 
-  /** Asientos normales y recuperados: la supervisión usa otro camino, sin cartas. */
+  /** Los asientos normales y recuperados exigen rol de jugador. La supervisión se valida aparte. */
   static async validateRecoveryIdentity(accessToken: unknown, userId: string): Promise<boolean> {
     if (!userId) return false;
     const identity = await SupabaseService.getSocketIdentity(accessToken);
@@ -349,7 +364,7 @@ export class SupabaseService {
 
       return { userId, role: profile.role, ...SupabaseService.readVerifiedJwtClaims(accessToken, userId) };
     } catch (error) {
-      console.error('[SupabaseService] Error validating Socket.IO identity:', error);
+      console.error('[SupabaseService] Error al validar la identidad:', error instanceof Error ? error.name : 'unknown');
       return null;
     }
   }
@@ -1239,6 +1254,19 @@ export class SupabaseService {
     }
   }
 
+  /** El cierre administrativo también admite la confirmación previa del replay. */
+  static async finishGameSession(gameId: string): Promise<boolean> {
+    if (!supabase || !gameId) return false;
+    try {
+      const { data, error } = await supabase.from('games').update({ status: 'finished' })
+        .eq('id', gameId).in('status', ['in_progress', 'finished']).select('id,status')
+        .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+      return !error && data?.id === gameId && data.status === 'finished';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Initializes a game session with 'in_progress' status in the database.
    */
@@ -1282,7 +1310,7 @@ export class SupabaseService {
           return { status: data.status, reason: data.reason };
         }
         // Un reintento idempotente devuelve la operación original.
-        if (data.status === 'cancelled' && (data.operation_id === input.operationId || data.idempotent === true)
+        if (data.status === 'cancelled' && data.operation_id === input.operationId
             && Array.isArray(data.refunds) && Array.isArray(data.balances)) {
           const refunds = data.refunds.map((r: { user_id?: unknown; amount_cents?: unknown }) => ({ userId: r?.user_id, amountCents: r?.amount_cents }));
           const balances = data.balances.map((b: { user_id?: unknown; balance_cents?: unknown; sequence?: unknown }) =>

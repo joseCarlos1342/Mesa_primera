@@ -1,10 +1,11 @@
+import { rememberDepartedVoice, resolveVoiceAuthorization } from '../../voice-authorization';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from 'colyseus';
-import { handleAdminBan, handleAdminKick, handleAdminMute, handleAdminResolvePlayer, handleSanctionKick } from '../AdminCommand';
+import { handleDeleteRoom, handleAdminBan, handleAdminKick, handleAdminMute, handleAdminResolvePlayer, handleSanctionKick } from '../AdminCommand';
 import { redis } from '../../../services/redis';
 
 vi.mock('../../../services/redis', () => ({
-  redis: { setex: vi.fn().mockResolvedValue('OK'), del: vi.fn().mockResolvedValue(1), call: vi.fn() },
+  redis: { zadd: vi.fn().mockResolvedValue(1), setex: vi.fn().mockResolvedValue('OK'), del: vi.fn().mockResolvedValue(1), call: vi.fn() },
 }));
 
 type AdminRoom = Parameters<typeof handleAdminKick>[0];
@@ -90,6 +91,78 @@ describe('AdminCommand moderation guards', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
+  it.each([kick, ban])('retira la voz creada al reconectar durante la cancelación', async (moderate) => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
+    r.state.phase = 'PIQUE';
+    const pending = Promise.withResolvers<boolean>();
+    r.cancelActiveHand.mockReturnValueOnce(pending.promise);
+    const removal = moderate(r, admin, { playerId: 'p1' });
+    const next = { ...r.state.players.get('p1')!, id: 'new', connected: true };
+    r.state.players.delete('p1');
+    r.state.players.set('new', next);
+    const voice = resolveVoiceAuthorization([next], [], next.supabaseUserId);
+    pending.resolve(true);
+    await removal;
+    expect(r.removePlayer).toHaveBeenCalledWith('new');
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
+  });
+
+  it.each([true, false])('avisa si falla retirar la voz anterior al expulsar desde Mesas, con voz actual %s', async withVoice => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const { retireVoiceSeat } = await import('../../../services/voice-removals');
+    const current = Object.assign(r.state.players.get('p1')!, { connected: true });
+    const previous = resolveVoiceAuthorization([{ ...current }], [], current.supabaseUserId);
+    if (!previous.authorized || previous.role !== 'player') throw new Error('Sin voz anterior');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant')
+      .mockImplementation(async (_, id) => id !== previous.identity);
+    await retireVoiceSeat(r, current.supabaseUserId, previous.identity);
+    remove.mockClear();
+    if (withVoice) resolveVoiceAuthorization([current], [], current.supabaseUserId);
+    await kick(r, admin, { playerId: current.id });
+    expect(r.removePlayer).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith(r.roomId, previous.identity);
+    expect(remove).toHaveBeenCalledTimes(withVoice ? 2 : 1);
+    expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'voice_not_confirmed' });
+  });
+
+  it('la retirada tardía de voz solo afecta al asiento expulsado y se avisa del fallo', async () => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const reply = Promise.withResolvers<boolean>();
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockReturnValueOnce(reply.promise).mockResolvedValueOnce(false);
+    const first = Object.assign(r.state.players.get('p1')!, { connected: true });
+    const voice = resolveVoiceAuthorization([first], [], first.supabaseUserId);
+    const removal = kick(r, admin, { playerId: 'p1' });
+    const next = { ...first, id: 'new' };
+    r.state.players.set('new', next);
+    const admitted = resolveVoiceAuthorization([next], [], next.supabaseUserId);
+    reply.resolve(false);
+    await removal;
+    expect(voice).not.toEqual(admitted);
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(remove.mock.calls[1]).toEqual(remove.mock.calls[0]);
+    expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
+    expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'voice_not_confirmed' });
+    expect(redis.zadd).toHaveBeenCalledWith(expect.stringContaining('voice-removals'), 'NX', expect.any(Number),
+      JSON.stringify(['room-1', remove.mock.calls[0][1]]));
+  });
+
+  it('el mensaje heredado de cierre no puede autorizar devoluciones', async () => {
+    const admin = client('admin-session');
+    const adminControl = vi.fn().mockResolvedValue(true);
+    const target = { ...room(), adminHandId: 'g1', adminControl } as unknown as AdminRoom;
+    await handleDeleteRoom(target, admin as unknown as Client, {});
+    expect(adminControl).not.toHaveBeenCalled();
+    expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'close_not_confirmed' });
+  });
+
   it.each(['kick', 'ban', 'sanción'])('rechaza %s durante una mano si la cancelación no se confirma', async (kind) => {
     const r = room();
     r.state.phase = 'APUESTA_4_CARTAS';
@@ -110,6 +183,8 @@ describe('AdminCommand moderation guards', () => {
   it.each(['kick', 'ban', 'sanción'])('%s en mano activa cancela la mano y después retira al jugador', async (kind) => {
     const r = room();
     r.state.phase = 'APUESTA_4_CARTAS';
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
     const order: string[] = [];
     r.cancelActiveHand.mockImplementation(async () => { order.push('cancel'); return true; });
     r.removePlayer.mockImplementation(() => { order.push('remove'); });
@@ -211,6 +286,7 @@ describe('AdminCommand moderation guards', () => {
     r.state.players.clear();
     vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-1', roomId: 'room-1', userId: 'user-p1' }) as never);
     await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, payload);
+    expect(admin.send).toHaveBeenCalledWith('admin:sanction-kick-result', { requestId: 'req', kicked: false, voiceRemoved: false });
     vi.mocked(redis.call).mockRejectedValueOnce(new Error('Redis unavailable'));
     await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, payload);
     expect(admin.send).toHaveBeenCalledTimes(2);
@@ -218,16 +294,54 @@ describe('AdminCommand moderation guards', () => {
     expect(r.removePlayer).not.toHaveBeenCalled();
   });
 
-  it('revoca la voz usando la identidad verificada aunque el jugador ya no figure en el roster', async () => {
+  it.each([false, true])('revoca la voz usando la identidad verificada tras otra salida sin voz (%s)', async (rejoined) => {
     const r = room();
     const admin = client('admin-session');
+    const previous = { ...r.state.players.get('p1')!, connected: true };
+    const voice = resolveVoiceAuthorization([previous], [], previous.supabaseUserId);
+    rememberDepartedVoice(r, previous);
+    if (rejoined) rememberDepartedVoice(r, { ...previous });
     r.state.players.clear();
     const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
     const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
     vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-1', roomId: 'room-1', userId: 'user-p1' }) as never);
     await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });
-    expect(remove).toHaveBeenCalledWith('room-1', 'user-p1');
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(voice).toMatchObject({ identity: remove.mock.calls[0][1] });
+    expect(remove.mock.calls[0][1]).not.toBe(previous.supabaseUserId);
     expect(admin.send).toHaveBeenCalledWith('admin:sanction-kick-result', { requestId: 'req', kicked: false, voiceRemoved: true });
+  });
+
+  it('una sanción tardía exige retirar las dos conexiones de voz anteriores', async () => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const { retireVoiceSeat } = await import('../../../services/voice-removals');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant');
+    const first = { ...r.state.players.get('p1')!, connected: true };
+    const next = { ...first };
+    const a = resolveVoiceAuthorization([first], [], first.supabaseUserId);
+    const b = resolveVoiceAuthorization([next], [], next.supabaseUserId);
+    if (!a.authorized || a.role !== 'player' || !b.authorized || b.role !== 'player') throw new Error('Sin asiento');
+    rememberDepartedVoice(r, first);
+    remove.mockImplementation(async (_, identity) => identity === b.identity);
+    await retireVoiceSeat(r, first.supabaseUserId, a.identity);
+    rememberDepartedVoice(r, next);
+    r.state.players.clear();
+    const proof = JSON.stringify({ adminId: 'admin-1', roomId: r.roomId, userId: first.supabaseUserId });
+    const payload = { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' };
+    for (const confirmed of [false, true]) {
+      remove.mockClear();
+      if (confirmed) remove.mockResolvedValue(true);
+      vi.mocked(redis.call).mockResolvedValueOnce(proof as never);
+      await handleSanctionKick(r as unknown as AdminRoom, admin as unknown as Client, payload);
+      expect(admin.send).toHaveBeenLastCalledWith('admin:sanction-kick-result', {
+        requestId: 'req', kicked: false, voiceRemoved: confirmed,
+      });
+      expect(remove).toHaveBeenCalledWith(r.roomId, a.identity);
+      expect(remove).toHaveBeenCalledWith(r.roomId, b.identity);
+    }
+    expect(r.removePlayer).not.toHaveBeenCalled();
   });
 
   it('no consume el mandato mientras la sala está en recuperación', async () => {
@@ -385,10 +499,27 @@ describe('AdminCommand moderation guards', () => {
     expect(r.state.lastAction).toBe('');
   });
 
+  it('avisa si falla la retirada por cuenta al banear y no encola esa identidad', async () => {
+    const r = room();
+    const admin = client('admin-session');
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(false);
+    vi.mocked(redis.zadd).mockClear();
+    await ban(r, admin, { playerId: 'p1' });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(r.roomId, 'user-p1');
+    expect(redis.zadd).not.toHaveBeenCalled();
+    expect(admin.send).toHaveBeenCalledWith('admin:moderation-blocked', { reason: 'voice_not_confirmed' });
+    expect(r.removePlayer).toHaveBeenCalledTimes(1);
+  });
+
   it('ban elimina al jugador aunque no exista cliente conectado', async () => {
     const r = room({ clients: [] });
+    const { LiveKitModerationService } = await import('../../../services/LiveKitModerationService');
+    const remove = vi.spyOn(LiveKitModerationService, 'removeParticipant').mockResolvedValue(true);
 
     await ban(r, client('admin-session'), { playerId: 'p1' });
+
+    expect(remove).toHaveBeenCalledExactlyOnceWith(r.roomId, 'user-p1');
 
     expect(r.targetClient.leave).not.toHaveBeenCalled();
     expect(r.removePlayer).toHaveBeenCalledWith('p1');

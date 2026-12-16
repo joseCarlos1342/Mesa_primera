@@ -97,8 +97,29 @@ describe('admin user moderation controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
 
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 250000, 'Correccion soporte'))
+    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 250000, 'Correccion soporte', expect.any(String)))
     expect(await screen.findByText(/Ajuste de \+.*2.500 aplicado correctamente/)).toBeInTheDocument()
+  })
+
+  it('reutiliza el identificador sin confirmar aunque se intente otro ajuste entre medias', async () => {
+    mockAdjustUserBalance.mockRejectedValueOnce(new Error('Sin respuesta'))
+      .mockRejectedValueOnce(new Error('Motivo inválido'))
+    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000' } })
+    const send = (value: string) => {
+      fireEvent.change(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42'), { target: { value } })
+      fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
+    }
+    send('Corrección')
+    await screen.findByText('Sin respuesta')
+    send('Motivo alternativo')
+    await screen.findByText('Motivo inválido')
+    send('Corrección')
+    await screen.findByText(/aplicado correctamente/)
+    const [first, other, retry] = mockAdjustUserBalance.mock.calls
+    expect(first[3]).not.toBe(other[3])
+    expect(retry[3]).toBe(first[3])
   })
 
   it('debita saldo y muestra error de ajuste', async () => {
@@ -112,7 +133,7 @@ describe('admin user moderation controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /restar/i }))
 
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', -100000, 'Debito manual'))
+    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', -100000, 'Debito manual', expect.any(String)))
     expect(screen.getByText('Saldo insuficiente')).toBeInTheDocument()
   })
 
@@ -127,8 +148,11 @@ describe('admin user moderation controls', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /sumar/i }))
 
-    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 150000, 'Bono manual autorizado'))
+    await waitFor(() => expect(mockAdjustUserBalance).toHaveBeenCalledWith('user-1', 150000, 'Bono manual autorizado', expect.any(String)))
     expect(await screen.findByText(/Ajuste de \+.*1.500 aplicado correctamente/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('0')).toBeDisabled()
+    expect(screen.getByPlaceholderText('Ej: Corrección por error en mesa #42')).toBeDisabled()
+    expect(screen.getByRole('button', { name: /sumar/i })).toBeDisabled()
 
     act(() => {
       jest.advanceTimersByTime(1500)
@@ -156,6 +180,19 @@ describe('admin user moderation controls', () => {
     expect(screen.queryByText('Ingresa un monto válido mayor a $0')).not.toBeInTheDocument()
   })
 
+  it('descarta las sanciones anteriores al pasar a otro usuario', async () => {
+    const { rerender } = render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sanciones/i }))
+    expect(await screen.findByText('Abuso de chat')).toBeInTheDocument()
+    mockGetActiveSanctions.mockRejectedValueOnce(new Error('fallo'))
+    rerender(<UserBanControl userId="user-2" userName="Beto" isBanned={false} />)
+    expect(screen.queryByText('Abuso de chat')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /revocar/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /sanciones/i }))
+    expect(await screen.findByText('No se pudieron consultar las sanciones.')).toBeInTheDocument()
+    expect(screen.queryByText('Abuso de chat')).not.toBeInTheDocument()
+  })
+
   it('lista sanciones activas y permite revocar una sancion', async () => {
     render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
 
@@ -173,8 +210,9 @@ describe('admin user moderation controls', () => {
 
   it('crea sancion temporal y luego muestra resultado exitoso', async () => {
     jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-25T00:00:00.000Z').getTime())
+    const initial = Promise.withResolvers<SanctionRecord[]>()
     mockGetActiveSanctions
-      .mockResolvedValueOnce([])
+      .mockReturnValueOnce(initial.promise)
       .mockResolvedValueOnce([sanction])
 
     render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} layout="mobile-split" />)
@@ -196,6 +234,8 @@ describe('admin user moderation controls', () => {
       expiresAt: '2026-07-24T00:00:00.000Z',
     })))
     expect(await screen.findByText('Sanción aplicada exitosamente')).toBeInTheDocument()
+    await act(async () => { initial.resolve([]) })
+    expect(screen.getByText(sanction.reason)).toBeInTheDocument()
     expect(refresh).toHaveBeenCalled()
   })
 

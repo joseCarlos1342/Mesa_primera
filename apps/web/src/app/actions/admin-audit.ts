@@ -1,4 +1,5 @@
-'use server'
+import 'server-only'
+import { hasAal2 } from './admin-guard'
 
 import { createClient } from '@/utils/supabase/server'
 
@@ -27,7 +28,7 @@ export async function logAdminAction(
 
   const actor_kind = options.actor_kind ?? (adminId ? 'admin' : 'system')
 
-  await supabase.from('admin_audit_log').insert({
+  const { error } = await supabase.from('admin_audit_log').insert({
     admin_id: adminId,
     action,
     target_type: targetType,
@@ -40,6 +41,7 @@ export async function logAdminAction(
     actor_label: options.actor_label ?? null,
     ip_address: options.ip_address ?? null,
   })
+  if (error) throw new Error('No se confirmó el registro de auditoría. Comprueba el resultado antes de repetir la operación.')
 }
 
 export type AuditLogEntry = {
@@ -82,6 +84,7 @@ async function verifyAdmin() {
     .single()
 
   if (userRecord?.role !== 'admin') throw new Error('Acceso denegado')
+  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
   return supabase
 }
 
@@ -90,24 +93,40 @@ export async function getAuditLog(filters: AuditLogFilters | number = 200): Prom
 
   // Backward compat: accept plain number as limit
   const opts: AuditLogFilters = typeof filters === 'number' ? { limit: filters } : filters
-  const limit = opts.limit ?? 200
+  const limit = Number.isSafeInteger(opts.limit) ? Math.max(1, Math.min(opts.limit ?? 200, 5000)) : 200
 
   // admin_audit_log.admin_id references auth.users (not profiles),
   // so we fetch entries first, then resolve admin names from profiles separately.
-  let query = supabase
-    .from('admin_audit_log')
-    .select('id, admin_id, action, target_type, target_id, details, context, before_state, after_state, actor_kind, actor_label, ip_address, created_at')
-    .order('created_at', { ascending: false })
+  // El cursor evita desplazar la siguiente página si se registran acciones durante la exportación.
+  const entries: Omit<AuditLogEntry, 'admin'>[] = []
+  while (entries.length < limit) {
+    let query = supabase
+      .from('admin_audit_log')
+      .select('id, admin_id, action, target_type, target_id, details, context, before_state, after_state, actor_kind, actor_label, ip_address, created_at')
+      .order('created_at', { ascending: false, nullsFirst: false })
 
-  if (opts.action) query = query.eq('action', opts.action)
-  if (opts.context) query = query.eq('context', opts.context)
-  if (opts.adminId) query = query.eq('admin_id', opts.adminId)
-  if (opts.dateFrom) query = query.gte('created_at', opts.dateFrom)
-  if (opts.dateTo) query = query.lte('created_at', opts.dateTo)
+    if (opts.action) query = query.eq('action', opts.action)
+    if (opts.context) query = query.eq('context', opts.context)
+    if (opts.adminId) query = query.eq('admin_id', opts.adminId)
+    // Los días del panel corresponden a Bogotá. Una fecha sin hora incluye el día entero.
+    const day = /^\d{4}-\d{2}-\d{2}$/
+    if (opts.dateFrom) query = query.gte('created_at', day.test(opts.dateFrom) ? opts.dateFrom + 'T00:00:00-05:00' : opts.dateFrom)
+    if (opts.dateTo) query = query.lte('created_at', day.test(opts.dateTo) ? opts.dateTo + 'T23:59:59.999999-05:00' : opts.dateTo)
 
-  const { data: entries, error } = await query.limit(limit)
-
-  if (error) throw error
+    if (limit > 1000) query = query.order('id', { ascending: false })
+    const cursor = entries.at(-1)
+    if (cursor) {
+      const { created_at, id } = cursor
+      query = created_at
+        ? query.or(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id}),created_at.is.null`)
+        : query.is('created_at', null).lt('id', id)
+    }
+    const size = Math.min(limit - entries.length, 1000)
+    const { data, error } = await query.limit(size)
+    if (error) throw error
+    entries.push(...(data ?? []))
+    if (!data || data.length < size) break
+  }
 
   // Resolve admin names from profiles
   const adminIds = [...new Set((entries || []).map((e: any) => e.admin_id).filter(Boolean))]

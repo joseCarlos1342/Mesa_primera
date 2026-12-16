@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import AdminAuditPage, { dynamic, revalidate } from '../page'
 import { getAuditLog } from '@/app/actions/admin-audit'
 
+jest.mock('@/components/admin/AuditFilters', () => ({ AuditFilters: () => <div>Filtros</div> }))
+
 jest.mock('@/app/actions/admin-audit', () => ({
   getAuditLog: jest.fn(),
 }))
@@ -53,6 +55,32 @@ describe('AdminAuditPage', () => {
     expect(revalidate).toBe(0)
   })
 
+  it('distingue una cancelación confirmada de una orden rechazada', async () => {
+    mockGetAuditLog.mockResolvedValue([{
+      id: 'partial', created_at: '2026-12-15T12:00:00Z', admin_id: 'actor', actor_kind: 'admin',
+      actor_label: null, action: 'room_command_unconfirmed', target_type: 'room', target_id: 'mesa',
+      details: { action: 'close', gameId: 'mano', roomId: 'mesa', commandId: 'orden-2', outcome: 'hand_cancelled' },
+      context: 'tables', before_state: null, after_state: null, ip_address: null,
+    }])
+    render(await AdminAuditPage({}))
+    expect(screen.getByTestId('audit-card-partial')).toHaveTextContent('Mano cancelada')
+    expect(screen.queryByText('Orden rechazada')).not.toBeInTheDocument()
+  })
+
+  it('permite enlazar una expulsión parcial con su orden incluso en la tarjeta móvil', async () => {
+    mockGetAuditLog.mockResolvedValue([{
+      id: 'receipt', created_at: '2026-12-15T12:00:00Z', admin_id: 'actor', actor_kind: 'admin',
+      actor_label: null, action: 'player_kicked', target_type: 'room', target_id: 'mesa',
+      details: { action: 'kick', gameId: 'mano', roomId: 'mesa', playerId: 'jugador', commandId: 'orden-1', outcome: 'voice_pending' },
+      context: 'tables', before_state: null, after_state: null, ip_address: null,
+    }])
+    render(await AdminAuditPage({}))
+    expect(screen.getAllByText('Jugador retirado').length).toBeGreaterThan(0)
+    const card = screen.getByTestId('audit-card-receipt')
+    expect(card).toHaveTextContent('orden-1')
+    expect(card).toHaveTextContent('Voz sin confirmar')
+  })
+
   it('lista auditoria con acciones conocidas, sistema, objetivo y detalles truncados', async () => {
     mockGetAuditLog.mockResolvedValue([
       {
@@ -88,9 +116,10 @@ describe('AdminAuditPage', () => {
       },
     ])
 
-    render(await AdminAuditPage())
+    render(await AdminAuditPage({}))
 
-    expect(mockGetAuditLog).toHaveBeenCalledWith(200)
+    expect(mockGetAuditLog).toHaveBeenCalledWith({ limit: 200 })
+    expect(screen.getByText('Filtros')).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: /registro de auditoría/i })).toBeInTheDocument()
     expect(screen.getByText('2 Registros')).toBeInTheDocument()
     expect(screen.getAllByText('Depósito Aprobado')).toHaveLength(2)
@@ -105,7 +134,7 @@ describe('AdminAuditPage', () => {
   it('muestra empty state sin registros de auditoria', async () => {
     mockGetAuditLog.mockResolvedValue([])
 
-    render(await AdminAuditPage())
+    render(await AdminAuditPage({}))
 
     expect(screen.getByText('0 Registros')).toBeInTheDocument()
     expect(screen.getByText('No hay registros de auditoría.')).toBeInTheDocument()
@@ -148,7 +177,7 @@ describe('AdminAuditPage', () => {
     ]
     mockGetAuditLog.mockResolvedValue(rawEntries as unknown as Awaited<ReturnType<typeof getAuditLog>>)
 
-    render(await AdminAuditPage())
+    render(await AdminAuditPage({}))
 
     expect(screen.getAllByText('Configuración Cambiada')).toHaveLength(2)
     expect(screen.getAllByText('Admin').length).toBeGreaterThanOrEqual(2)
@@ -161,7 +190,7 @@ describe('AdminAuditPage', () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     mockGetAuditLog.mockRejectedValue(new Error('audit offline'))
 
-    render(await AdminAuditPage())
+    render(await AdminAuditPage({}))
 
     expect(screen.getByRole('heading', { name: /error al cargar auditoría/i })).toBeInTheDocument()
     expect(screen.getByText('audit offline')).toBeInTheDocument()
@@ -173,7 +202,7 @@ describe('AdminAuditPage', () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     mockGetAuditLog.mockRejectedValue('offline')
 
-    render(await AdminAuditPage())
+    render(await AdminAuditPage({}))
 
     expect(screen.getByRole('heading', { name: /error al cargar auditoría/i })).toBeInTheDocument()
     expect(screen.getByText('Error desconocido al cargar el registro de auditoría')).toBeInTheDocument()

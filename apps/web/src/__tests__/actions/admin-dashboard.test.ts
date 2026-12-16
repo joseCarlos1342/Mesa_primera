@@ -2,29 +2,24 @@
  * @jest-environment node
  */
 import { getAdminDashboardStats } from '@/app/actions/admin-dashboard';
+import { getActiveGames } from '@/app/actions/admin-tables';
 import { createClient } from '@/utils/supabase/server';
 
-// Mocking Supabase server client
+jest.mock('@/app/actions/admin-tables', () => ({ getActiveGames: jest.fn() }));
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
 }));
 
 describe('Admin Dashboard Server Actions', () => {
   let mockSupabase: any;
-  const originalFetch = global.fetch;
-
-  afterAll(() => {
-    global.fetch = originalFetch;
-  });
 
   beforeEach(() => {
     jest.resetAllMocks();
-    // Sin red en tests: el matchmaker se simula inaccesible salvo que el caso lo sobrescriba.
-    global.fetch = jest.fn().mockRejectedValue(new Error('network disabled in tests'));
+    jest.mocked(getActiveGames).mockResolvedValue([]);
 
     mockSupabase = {
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
       },
       from: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
@@ -97,8 +92,6 @@ describe('Admin Dashboard Server Actions', () => {
       if (rpcName === 'get_vault_status') return Promise.resolve({ data: { total_deposits: 10000, total_withdrawals: 0, vault_balance: 10000, coverage: 100 }, error: null });
       return Promise.resolve({ data: 0, error: null });
     });
-    // Mock fetch to avoid matchmake fallback warning
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve([]) });
 
     const result = await getAdminDashboardStats();
 
@@ -154,29 +147,60 @@ describe('Admin Dashboard Server Actions', () => {
     expect(result.warnings).toContainEqual(expect.stringContaining('get_vault_status'));
   });
 
-  it('should add warning when matchmake fetch fails', async () => {
-    mockSupabase.rpc.mockResolvedValue({ data: 0, error: null });
-    global.fetch = jest.fn().mockRejectedValue(new Error('fetch failed'));
-
+  it('cuenta solo salas con jugadores mediante la misma consulta protegida de Mesas', async () => {
+    const client = setupDashboardClient({ playersByRoom: [2, 0, 1] });
     const result = await getAdminDashboardStats();
+    expect(getActiveGames).toHaveBeenCalledTimes(1);
+    expect(getActiveGames).toHaveBeenCalledWith({ requireComplete: true });
+    expect(result).toMatchObject({ activeGames: 2, occupiedSeats: 3, activeGamesSource: 'motor' });
+    expect(client.from).not.toHaveBeenCalledWith('games');
+  });
 
-    expect(result.warnings).toContainEqual(expect.stringContaining('matchmake'));
+  it('acepta cero si el motor confirmó que no hay mesas ocupadas', async () => {
+    setupDashboardClient({});
+    expect(await getAdminDashboardStats()).toMatchObject({ activeGames: 0, occupiedSeats: 0, activeGamesSource: 'motor' });
+  });
+
+  it('marca la estimación si falla la consulta al motor', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: 0, error: null });
+    jest.mocked(getActiveGames).mockRejectedValue(new Error('detalle privado'));
+    mockSupabase.gte.mockResolvedValueOnce({ count: 3, error: null });
+    const result = await getAdminDashboardStats();
+    expect(result).toMatchObject({ activeGames: 3, occupiedSeats: null, activeGamesSource: 'estimacion' });
+    expect(result.warnings).toContainEqual(expect.stringMatching(/estimación/i));
+    expect(JSON.stringify(result)).not.toContain('detalle privado');
+  });
+
+  it('no inventa cero ni pierde el panel si fallan ambas fuentes', async () => {
+    mockSupabase.rpc.mockResolvedValue({ data: 0, error: null });
+    jest.mocked(getActiveGames).mockRejectedValue(new Error('motor'));
+    for (const failure of ['permiso', 'red']) {
+      if (failure === 'red') mockSupabase.gte.mockRejectedValueOnce(new Error('red'));
+      else mockSupabase.gte.mockResolvedValueOnce({ count: 8, error: { message: 'sin permiso' } });
+      expect(await getAdminDashboardStats()).toMatchObject({ activeGames: null, activeGamesSource: 'sin_datos' });
+    }
   });
 
   function setupDashboardClient({
     rpcResults = {},
     tables = {},
-    rooms = [],
+    playersByRoom = [],
   }: {
     rpcResults?: Record<string, { data: any; error?: any }>;
     tables?: Record<string, any>;
-    rooms?: Array<{ clients: number }>;
+    playersByRoom?: number[];
   }) {
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => rooms });
+    jest.mocked(getActiveGames).mockResolvedValue(playersByRoom.map((size, index) => ({
+      id: String(index), gameId: String(index), name: 'Mesa', status: 'playing',
+      max_players: 4, min_bet_cents: 0,
+      players: Array.from({ length: size }, (_, seat) => ({
+        id: String(seat), display_name: 'Jugador', seat_number: seat + 1, status: 'active',
+      })),
+    })));
 
     const client = {
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
       },
       rpc: jest.fn((name: string) => Promise.resolve(rpcResults[name] ?? { data: 0, error: null })),
       from: jest.fn((table: string) => {
@@ -258,7 +282,7 @@ describe('Admin Dashboard Server Actions', () => {
         ],
         volumeRows: [{ amount_cents: 500 }, { amount_cents: null }],
       },
-      rooms: [{ clients: 2 }, { clients: 0 }, { clients: 1 }],
+      playersByRoom: [2, 0, 1],
     });
 
     const result = await getAdminDashboardStats();

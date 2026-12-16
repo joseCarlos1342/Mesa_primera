@@ -44,10 +44,9 @@ BEGIN
 END $$;
 SET request.jwt.claims = '{"sub":"20000000-0000-4000-8000-000000000001","aal":"aal2"}';
 DO $$ DECLARE b uuid; n uuid; u uuid := '20000000-0000-4000-8000-000000000002'; BEGIN
-  INSERT INTO public.broadcast_messages(admin_id,type,title,body) VALUES(auth.uid(),'promo','T','B') RETURNING id INTO b;
-  INSERT INTO public.notifications(user_id,type,title,body,broadcast_id) VALUES(u,'promo','T','B',b) RETURNING id INTO n;
-  INSERT INTO public.broadcast_deliveries(broadcast_id,user_id,notification_id) VALUES(b,u,n);
+  b := (public.admin_send_broadcast('promo','T','B')->>'broadcastId')::uuid;
   PERFORM set_config('request.jwt.claims','{"sub":"20000000-0000-4000-8000-000000000002","aal":"aal2"}',true);
+  SELECT id INTO STRICT n FROM public.notifications WHERE user_id=u AND broadcast_id=b;
   UPDATE public.notifications SET read_at=now() WHERE id=n;
   IF NOT FOUND THEN RAISE EXCEPTION 'Jugador no puede marcar leído'; END IF;
   BEGIN
