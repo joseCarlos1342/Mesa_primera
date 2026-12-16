@@ -11,6 +11,10 @@ ROOT = VPS.parents[1]
 SHA = 'a' * 40
 PACKAGE = 'ghcr.io/prueba/mesa-game-server-beta1-demo'
 TAG = 'beta1-demo-sha-' + SHA
+OWNER = 'josecarlos1342'
+DIGEST = 'e' * 64
+PINS = f'GHCR_OWNER={OWNER}\nBRIDGE_DIGEST={DIGEST}\n'
+LOCAL = f'IMAGE_SOURCE=local\nGHCR_OWNER={OWNER}\nGHCR_USERNAME=\nGHCR_TOKEN=\n'
 
 
 class Publication(unittest.TestCase):
@@ -136,7 +140,7 @@ case "$*" in
   "pull "*) echo ok > "$STATE.pull" ;;
   "ps "*) [[ "$FIRST" == yes ]] || echo mesa-beta1-backend ;;
   "container inspect "*) echo "$OLD" ;;
-  "image inspect "*".Id"*) echo "$NEW" ;;
+  "image inspect "*".Id"*) [[ "$MISSING" != yes ]] || exit 1; echo "$NEW" ;;
   "image inspect "*"io.mesaprimera.channel"*)
     [[ "$*" == *"$OLD" ]] && echo "$OLD_CHANNEL" || echo "$CHANNEL" ;;
   "image inspect "*"org.opencontainers.image.revision"*)
@@ -162,7 +166,7 @@ echo '{"version":"'$version'","roomCountersReliable":'$RELIABLE',"activeRooms":1
         path.write_text('#!/bin/bash\n' + 'echo "' + name + ' $*" >> "$TRACE"\n' + body + '\nexit 0\n')
         path.chmod(0o700)
 
-    def deploy(self, *args, settings='', **options):
+    def deploy(self, *args, settings='', pins='', **options):
         source = (VPS / 'mesa-deploy.sh').read_text().replace('[[ "${EUID}" -ne 0 ]]', 'false')
         for prefix in ('/etc/mesa', '/run/mesa', '/srv/mesa', '/var/log/mesa'):
             source = source.replace(prefix, str(self.root) + prefix)
@@ -172,6 +176,7 @@ echo '{"version":"'$version'","roomCountersReliable":'$RELIABLE',"activeRooms":1
             f'DEPLOY_CHANNEL=beta1-demo\nIMAGE_TAG={TAG}\nGHCR_OWNER=prueba\n'
             'GHCR_USERNAME=prueba\nGHCR_TOKEN=solo-simulacro\n' + settings)
         (config / 'runtime.env').touch()
+        (config / 'images.conf').write_text(pins)
         (self.root / 'state.pull').unlink(missing_ok=True)
         self.trace.write_text('')
         env = dict(PATH=str(self.root), TRACE=str(self.trace), STATE=str(self.root / 'state'),
@@ -186,8 +191,52 @@ echo '{"version":"'$version'","roomCountersReliable":'$RELIABLE',"activeRooms":1
         self.assertNotIn('solo-simulacro', result.stdout + result.stderr + self.commands)
         return result.returncode
 
+    def test_local_por_digest_del_puente_sin_acceso_a_ghcr(self):
+        manifest = PINS + 'REDIS_DIGEST=' + 'a' * 64 + '\nTUNNEL_DIGEST=' + 'f' * 64 + '\n'
+        self.assertEqual(self.deploy(settings=LOCAL, pins=manifest), 0)
+        self.assertIn(f'ghcr.io/{OWNER}/mesa-game-server-beta1-demo@sha256:{DIGEST}', self.commands)
+        self.assertNotIn('docker login', self.commands)
+        self.assertNotIn('docker logout', self.commands)
+        self.assertNotIn('docker pull', self.commands)
+        self.assertIn('--network none', self.commands)
+        self.assertEqual(self.launches(), [self.new])
+        self.assertTrue(all('--pull=never' in line for line in self.commands.splitlines()
+                            if line.startswith('docker run ')))
+
+    def test_local_revierte_por_id_sin_descargar_y_aplaza_con_jugadores(self):
+        self.assertEqual(self.deploy(settings=LOCAL, pins=PINS, PLAYERS='1'), 75)
+        self.assertNotIn('docker stop', self.commands)
+        self.assertEqual(self.deploy(settings=LOCAL, pins=PINS, HEALTH='1'), 1)
+        self.assertEqual(self.launches(), [self.new, self.old])
+        self.assertNotIn('docker pull', self.commands)
+        self.assertNotIn('docker login', self.commands)
+
+    def test_local_rechaza_manifiesto_incompleto_ambiguo_o_ajeno(self):
+        for pins in ['', PINS[:-2], PINS.replace(OWNER, 'otro'), PINS + PINS,
+                     PINS + 'BRIDGE_DIGEST=' + DIGEST, PINS + 'OTRO=valor',
+                     PINS.replace(DIGEST, 'sha256:' + DIGEST), PINS.replace(DIGEST, 'g' * 64)]:
+            with self.subTest(pins=pins):
+                self.assertNotEqual(self.deploy(settings=LOCAL, pins=pins), 0)
+                self.assertNotIn('docker ', self.commands)
+
+    def test_local_sin_descarga_al_fallar_imagen_revision_o_corte(self):
+        for change in [dict(MISSING='yes'), dict(CHANNEL='main'), dict(REVISION='f' * 40),
+                       dict(STABLE='yes'), dict(TIMER='active'), dict(PREFLIGHT='1')]:
+            with self.subTest(change=change):
+                self.assertNotEqual(self.deploy(settings=LOCAL, pins=PINS, **change), 0)
+                for cmd in ['login', 'pull', 'stop', 'run -d']:
+                    self.assertNotIn('docker ' + cmd, self.commands)
+
+    def test_no_selecciona_modo_local_por_error_o_entorno(self):
+        for settings in ['IMAGE_SOURCE=otro', 'GHCR_TOKEN=', LOCAL + 'GHCR_USERNAME=otro',
+                         LOCAL + 'GHCR_TOKEN=otro', LOCAL + 'GHCR_OWNER=otro']:
+            with self.subTest(settings=settings):
+                self.assertNotEqual(self.deploy(settings=settings, pins=PINS, IMAGE_SOURCE='local'), 0)
+                self.assertNotIn('docker ', self.commands)
+
     def test_identidad_y_aislamiento(self):
         self.assertEqual(self.deploy('--image-tag', TAG), 0)
+        self.assertIn('docker login ghcr.io -u prueba --password-stdin', self.commands)
         self.assertIn('docker pull ' + PACKAGE + ':' + TAG, self.commands)
         self.assertIn('--network none', self.commands)
         self.assertIn('dist/services/beta-target.js', self.commands)

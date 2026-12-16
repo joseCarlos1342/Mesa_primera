@@ -26,6 +26,7 @@ test('solo genera nombres de la beta, revisión íntegra y alta cerrada', () => 
   }
   assert.equal(web.MESA_BETA_REDIS_ORIGIN, 'https://redis-beta1.example.org')
   assert.equal(parseEnv(kit['deploy.template']).IMAGE_TAG, 'beta1-demo-sha-' + sha)
+  assert.equal(parseEnv(kit['deploy.template']).IMAGE_SOURCE, 'local')
   assert.match(kit['Caddyfile.beta1'], /^motor-beta\.example\.org \{/)
   assert.match(kit['Caddyfile.beta1'], /socket\.io.*\n\s*reverse_proxy 127\.0\.0\.1:2668/)
   assert.match(kit['Caddyfile.beta1'], /127\.0\.0\.1:2667/)
