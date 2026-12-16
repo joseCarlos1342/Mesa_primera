@@ -132,6 +132,33 @@ type ClosingRefund = { userId: string; amount: number; origin: 'main' | 'pique' 
 export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }> {
   maxClients = 7;
   protected catalogTableId?: string;
+  public references?: { table: string; room: string; game?: string };
+
+  private sendHandReference() {
+    if (!this.references) return;
+    const { table, game } = this.references;
+    for (const [id, client] of this.clientMap) {
+      if (!this.state.players.has(id) || this.spectators.has(id)) continue;
+      try {
+        client.send('hand-reference', game ? { table, game } : { table });
+      } catch {
+        // Un cliente desconectado recibirá la referencia vigente al resincronizar.
+      }
+    }
+  }
+
+  private async publishHandReference(gameId: string) {
+    if (!this.catalogTableId || !this.references) return;
+    try {
+      const refs = await SupabaseService.trackingRoom(this.roomId, this.catalogTableId, gameId);
+      if (this.currentGameId !== gameId || this.roomDisposed || this.state.phase === 'LOBBY') return;
+      this.references = refs;
+      this.sendHandReference();
+    } catch {
+      // La mano ya existe. El fallo de lectura nunca vuelve a repartir ni a cobrar.
+      console.warn('[MesaRoom] Referencia de mano no disponible');
+    }
+  }
   public countdownTimer?: any;
   /** Timer de auto-acción: al expirar, el servidor ejecuta la acción por defecto del jugador. */
   public turnTimer?: any;
@@ -1052,6 +1079,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const { players, phase, maxPlayers, adminPaused } = this.state;
     return {
       id: this.roomId, gameId: this.adminHandId,
+      ...(this.references && { display_reference: this.references.room, table_reference: this.references.table }),
       name: this.metadata?.tableName || "Mesa",
       status: this.financialReviewLocked ? "review" : adminPaused ? "paused" : phase === "LOBBY" ? "waiting" : "playing",
       max_players: maxPlayers, min_bet_cents: this.metadata?.minEntry ?? MIN_BALANCE_CENTS,
@@ -1623,6 +1651,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.earlyAwardsPublished = false;
     this.apuesta4OriginalManoId = "";
     this.currentGameId = crypto.randomUUID();
+    if (this.references) {
+      this.references.game = undefined;
+      this.sendHandReference();
+    }
     this.piqueRoundNo = 0;
     this.piqueContributions.clear();
     this.piqueStaked.clear();
@@ -1725,6 +1757,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
           return;
         }
         this.recoveryGameSessionReady = true;
+        void this.publishHandReference(gameId);
         if (!this.pendingPiqueSettlement) void this.persistRecoveryCheckpoint();
       });
   }

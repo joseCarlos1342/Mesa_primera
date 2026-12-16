@@ -61,7 +61,7 @@ describe('ConsultasPage', () => {
     expect(visibleLabel).not.toBeNull()
     expect(visibleLabel?.className ?? '').toMatch(/hidden/)
     expect(visibleLabel?.className ?? '').toMatch(/sm:inline/)
-    expect(screen.getByText(/Ingresa un ID de transacción/)).toBeInTheDocument()
+    expect(screen.getByText(/Busca por referencia/)).toBeInTheDocument()
     expect(screen.getByText('ledger')).toBeInTheDocument()
     expect(screen.getByText('replay')).toBeInTheDocument()
     expect(screen.getByText('user')).toBeInTheDocument()
@@ -95,8 +95,29 @@ describe('ConsultasPage', () => {
     expect(screen.getByText('3 coincidencias encontradas')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /ledger movimiento inicial credit ledger-1/i })).toHaveAttribute('href', '/admin/ledger?q=ledger-1')
     expect(screen.getByRole('link', { name: /replay partida auditada seed replay-1/i })).toHaveAttribute('href', '/admin/replays/game-1')
-    expect(screen.getByRole('link', { name: /alert alerta activa critical alert-1/i })).toHaveAttribute('href', '/admin/server-log?q=alert-1')
+    expect(screen.getByRole('link', { name: /alert alerta activa critical alert-1/i })).toHaveAttribute('href', '/admin/server-log?id=alert-1')
     expect(screen.getByRole('link', { name: /abrir investigación/i })).toHaveAttribute('href', expect.stringContaining('/admin/disputes/new?q=abc-123'))
+  })
+
+  it('distingue los dos movimientos de TRF-1 y muestra la hora de Colombia', async () => {
+    const detail = '2026-12-16T03:37:49.167679+00:00'
+    mockGlobalSearch.mockResolvedValue({
+      data: {
+        query: 'trf1',
+        detected: { raw: 'trf1', type: 'reference', normalized: 'TRF-1' },
+        searched_at: detail,
+        matches: [
+          { entity: 'ledger', id: 'debit', label: 'Transferencia enviada', display_reference: 'TRF-1', detail },
+          { entity: 'ledger', id: 'credit', label: 'Transferencia recibida', display_reference: 'TRF-1', detail },
+        ],
+      },
+    })
+
+    render(await ConsultasPage({ searchParams: Promise.resolve({ q: 'trf1' }) }))
+
+    expect(screen.getByRole('link', { name: /enviada .*22:37.*TRF-1/ })).toHaveAttribute('href', '/admin/ledger?q=debit')
+    expect(screen.getByRole('link', { name: /recibida .*22:37.*TRF-1/ })).toHaveAttribute('href', '/admin/ledger?q=credit')
+    expect(screen.queryByText(detail)).not.toBeInTheDocument()
   })
 
   it('muestra empty state cuando la busqueda no tiene coincidencias', async () => {

@@ -33,7 +33,9 @@ function MenuItem({ icon: Icon, label, onSelect, tone = 'default' }: MenuItemPro
 const iconButton =
   'pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#8b6b2e]/70 bg-[#120806]/85 text-[#fdf0a6] shadow-[0_6px_14px_rgba(0,0,0,0.6)] transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light md:h-12 md:w-12 landscape:h-10 landscape:w-10 md:landscape:h-12 md:landscape:w-12'
 
-export function GameHeader({ onMenuClick, playerId }: { onMenuClick?: () => void, playerId?: string }) {
+export function GameHeader({ onMenuClick, playerId, tableCode, handCode }: {
+  onMenuClick?: () => void, playerId?: string, tableCode?: string, handCode?: string
+}) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [showExitConfirm, setShowExitConfirm] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -64,7 +66,7 @@ export function GameHeader({ onMenuClick, playerId }: { onMenuClick?: () => void
 
   return (
     <>
-      <header className="pointer-events-none absolute left-0 top-0 z-50 flex h-14 w-full items-center justify-between px-3 pt-[env(safe-area-inset-top,0px)] md:h-16 md:px-6 landscape:h-12 md:landscape:h-16">
+      <header className="pointer-events-none absolute left-0 top-0 z-50 flex h-14 w-full items-center px-3 pt-[env(safe-area-inset-top,0px)] md:h-16 md:px-6 landscape:h-12 md:landscape:h-16">
         <div className="relative z-10" ref={menuRef}>
           <button
             type="button"
@@ -84,6 +86,9 @@ export function GameHeader({ onMenuClick, playerId }: { onMenuClick?: () => void
               className="pointer-events-auto absolute left-0 top-[calc(100%+0.5rem)] flex max-h-[calc(100dvh-5rem)] w-64 flex-col overflow-y-auto rounded-xl border border-[#8b6b2e] bg-[#120806]/97 py-1.5 shadow-[0_20px_40px_-12px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(240,170,105,0.28)] motion-safe:animate-[toast-in_180ms_cubic-bezier(0.16,1,0.3,1)]"
             >
               <p className="px-4 pb-1.5 pt-1 font-display text-lg font-bold text-text-premium">Opciones de la mesa</p>
+              {tableCode && <p className="select-text px-4 pb-2 text-sm text-text-premium">
+                Mesa {tableCode.slice(2)}{handCode && ' · Mano ' + handCode.slice(4)}
+              </p>}
               <div className="border-t border-[#8b6b2e]/45" />
               <MenuItem icon={Mic} label="Audio de jugadores" onSelect={select(emit('open-player-audio-modal'))} />
               <MenuItem icon={HelpCircle} label="Reglas del juego" onSelect={select(emit('open-rules-modal'))} />
@@ -101,9 +106,15 @@ export function GameHeader({ onMenuClick, playerId }: { onMenuClick?: () => void
           )}
         </div>
 
-        <div className="absolute left-3 top-full md:left-6">
-          <BugReport key={playerId} playerId={playerId} origin="Mesa" />
+        <div className={handCode ? 'absolute left-2 top-full md:left-6' : 'ml-2'}>
+          <BugReport key={playerId} playerId={playerId} origin="Mesa" compact={!!handCode} />
         </div>
+        {tableCode && (
+          <div className="pointer-events-auto absolute right-1 top-1 max-w-[10%] select-text break-all rounded-lg bg-surface-wood px-1 py-1 text-center font-mono text-xs leading-tight text-text-premium">
+            <span className="block" aria-label={`Mesa ${tableCode.slice(2)}`}>{tableCode}</span>
+            {handCode && <span className="block" aria-label={`Mano ${handCode.slice(4)}`}>{handCode}</span>}
+          </div>
+        )}
       </header>
 
       <ConfirmDialog

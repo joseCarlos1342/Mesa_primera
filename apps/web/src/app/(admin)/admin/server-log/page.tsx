@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useTransition } from "react";
+import { useState, useEffect, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
 import { getServerAlerts, resolveAlert, type ServerAlert } from "@/app/actions/admin-server-alerts";
 import { createClient } from "@/utils/supabase/client";
@@ -33,34 +33,61 @@ const CATEGORY_LABELS: Record<string, string> = {
   system: "Sistema",
 };
 
+function mergeAlert(row: ServerAlert, extra?: ServerAlert): ServerAlert {
+  if (!extra) return row;
+  return {
+    ...row,
+    ...(!row.resolved && extra.resolved ? {
+      resolved: true, resolved_at: extra.resolved_at, resolved_by: extra.resolved_by,
+    } : {}),
+    display_reference: row.display_reference ?? extra.display_reference,
+    room_reference: row.room_reference ?? extra.room_reference,
+    game_reference: row.game_reference ?? extra.game_reference,
+  };
+}
+
 export default function ServerLogPage() {
   const searchParams = useSearchParams();
+  const alertId = searchParams?.get("id") || "";
+  const initialSearch = alertId || searchParams?.get("q") || "";
+  return <ServerLog key={JSON.stringify([alertId, initialSearch])} alertId={alertId} initialSearch={initialSearch} />;
+}
+
+function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch: string }) {
   const [alerts, setAlerts] = useState<ServerAlert[]>([]);
   const [resolutionError, setResolutionError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [showResolved, setShowResolved] = useState(false);
-  const [searchQuery, setSearchQuery] = useState(() => searchParams?.get("q") || "");
+  const [showResolved, setShowResolved] = useState(Boolean(alertId));
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [isPending, startTransition] = useTransition();
 
-  const loadAlerts = useCallback(async () => {
-    try {
-      const data = await getServerAlerts(200);
-      setAlerts(data);
-    } catch (err) {
-      console.error("Error loading alerts:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    loadAlerts();
-  }, [loadAlerts]);
+    let current = true;
+    const query = alertId ? getServerAlerts(1, alertId) : getServerAlerts(200);
+    void query.then(data => {
+      if (!current) return;
+      setAlerts(live => {
+        const initial = new Map(data.map(row => [row.id, row]));
+        const merged = live.map(row => {
+          const item = mergeAlert(row, initial.get(row.id));
+          initial.delete(row.id);
+          return item;
+        });
+        return [...merged, ...initial.values()].slice(0, 200);
+      });
+    }).catch(err => {
+      if (current) console.error("Error loading alerts:", err);
+    }).finally(() => {
+      if (current) setLoading(false);
+    });
+    return () => { current = false; };
+  }, [alertId]);
 
   // Realtime subscription
   useEffect(() => {
+    let current = true;
     const supabase = createClient();
     const channel = supabase
       .channel("server-alerts-realtime")
@@ -68,13 +95,20 @@ export default function ServerLogPage() {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "server_alerts" },
         (payload: { new: ServerAlert }) => {
-          setAlerts((prev) => [payload.new as ServerAlert, ...prev]);
+          const row = payload.new;
+          if (!current || (alertId && alertId !== row.id)) return;
+          setAlerts(prev => prev.some(a => a.id === row.id) ? prev : [row, ...prev].slice(0, 200));
+          void getServerAlerts(1, row.id).then(rows => {
+            const enriched = rows.find(a => a.id === row.id);
+            if (!current || !enriched) return;
+            setAlerts(prev => prev.map(a => a.id === row.id ? mergeAlert(a, enriched) : a));
+          }).catch(() => { /* Mantener el aviso original si falla la lectura opcional. */ });
         }
       )
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
-  }, []);
+    return () => { current = false; supabase.removeChannel(channel); };
+  }, [alertId]);
 
   const handleResolve = (alertId: string) => {
     startTransition(async () => {
@@ -95,8 +129,11 @@ export default function ServerLogPage() {
     if (severityFilter !== "all" && a.severity !== severityFilter) return false;
     if (categoryFilter !== "all" && a.category !== categoryFilter) return false;
     if (searchQuery) {
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
       return (
+          a.game_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
+          a.room_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
+          a.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
           a.title.toLowerCase().includes(q) ||
           (a.message || "").toLowerCase().includes(q) ||
           a.category.toLowerCase().includes(q) ||
@@ -187,14 +224,15 @@ export default function ServerLogPage() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={config.tone}>{config.label}</Badge>
                     <Badge>{CATEGORY_LABELS[alert.category] || alert.category}</Badge>
-                    <span className="font-mono text-[12px] text-adm-fg-subtle">{new Date(alert.created_at).toLocaleString("es-CO")}</span>
+                    <span className="font-mono text-[12px] text-adm-fg-subtle">{new Date(alert.created_at).toLocaleString("es-CO", { timeZone: "America/Bogota", hourCycle: "h23" })}</span>
                   </div>
-                  <h3 className="mt-1.5 text-[14px] font-medium text-adm-fg">{alert.title}</h3>
+                  <h3 className="mt-1.5 text-[14px] font-medium text-adm-fg">{alert.display_reference && <span className="mr-2 font-mono">{alert.display_reference}</span>}{alert.title}</h3>
                   {alert.message && <p className="mt-0.5 break-all text-[13px] text-adm-fg-muted">{alert.message}</p>}
-                  {alert.room_id && (
+                  {(alert.room_id || alert.game_id) && (
                     <p className="mt-1 break-all font-mono text-[12px] text-adm-fg-subtle">
-                      Sala: {alert.room_id}
-                      {alert.game_id ? ` • Juego: ${alert.game_id.substring(0, 8)}...` : ""}
+                      {alert.room_id && `Sala: ${alert.room_reference ?? alert.room_id}`}
+                      {alert.room_id && alert.game_id && " · "}
+                      {alert.game_reference ?? alert.game_id?.slice(0, 8)}
                     </p>
                   )}
                 </div>

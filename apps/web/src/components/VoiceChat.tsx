@@ -130,15 +130,15 @@ export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceCha
         {voice.status === 'error' ? (
           <div
             role="alert"
-            className="flex max-w-xs flex-col gap-2 rounded-lg border border-[#e74c3c]/70 bg-[#120806]/95 px-3 py-2 text-sm text-[#f6d5d0] shadow-[0_6px_14px_rgba(0,0,0,0.6)]"
+            className="flex max-w-xs flex-col gap-2 rounded-lg border border-[#e74c3c]/70 landscape:border-0 landscape:p-0 bg-[#120806]/95 px-3 py-2 text-sm text-[#f6d5d0] shadow-[0_6px_14px_rgba(0,0,0,0.6)]"
           >
-            <p>No se pudo conectar la voz. {voice.reason} Puedes seguir jugando sin voz.</p>
+            <p className="landscape:sr-only">No se pudo conectar la voz. {voice.reason} Puedes seguir jugando sin voz.</p>
             <button
               type="button"
               onClick={() => setAttempt((current) => current + 1)}
               className="inline-flex min-h-11 items-center justify-center self-start rounded-lg border border-[#8b6b2e]/80 px-4 text-base font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
             >
-              Reintentar
+              <span className="hidden landscape:inline">Sin voz ·&nbsp;</span>Reintentar
             </button>
           </div>
         ) : (

@@ -12,7 +12,7 @@ import { PageHeader, SectionHeading } from "@/components/admin/ui/page-header";
 
 const TYPE_TONE: Record<string, Tone> = { win: 'success', bet: 'danger', rake: 'info' };
 
-const formatTime = (iso: string) => new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const formatTime = (iso: string) => new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Bogota', hourCycle: 'h23' });
 
 export default async function AdminReplayDetailPage({ params }: { params: Promise<{ gameId: string }> }) {
   const { gameId } = await params;
@@ -55,9 +55,9 @@ export default async function AdminReplayDetailPage({ params }: { params: Promis
         title="Auditoría de partida"
         description={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-mono text-[12px]">ID: {gameId.substring(0, 12)}...</span>
+            <span className="font-mono text-[12px]">ID: {replay.display_reference ?? `${gameId.substring(0, 12)}…`}</span>
             <span>
-              {playedAt.toLocaleDateString('es-CO', { day: '2-digit', month: 'long', year: 'numeric' })} · {formatTime(replay.created_at)}
+              {playedAt.toLocaleDateString('es-CO', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Bogota' })} · {formatTime(replay.created_at)}
             </span>
           </span>
         }
@@ -68,7 +68,7 @@ export default async function AdminReplayDetailPage({ params }: { params: Promis
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4 [&_.truncate]:whitespace-normal [&_.truncate]:[overflow-wrap:anywhere]">
         <KpiTile
           label="Jugadores"
           value={players.length}
@@ -121,7 +121,7 @@ export default async function AdminReplayDetailPage({ params }: { params: Promis
         caption="Registros del ledger de la partida"
         columns={[
           { key: "time", header: "Hora", render: (entry) => <span className="font-mono text-[12px] text-adm-fg-muted">{formatTime(entry.created_at)}</span> },
-          { key: "user", header: "Usuario", render: (entry) => <span className="font-medium text-adm-fg">{nickname(entry.user_id)}</span> },
+          { key: "user", header: "Usuario", render: (entry) => <span className="font-medium text-adm-fg">{entry.display_reference && `${entry.display_reference} · `}{nickname(entry.user_id)}</span> },
           { key: "type", header: "Tipo", render: (entry) => <Badge tone={TYPE_TONE[entry.type] ?? 'neutral'} className="font-mono">{entry.type}</Badge> },
           {
             key: "debit",
@@ -148,8 +148,8 @@ export default async function AdminReplayDetailPage({ params }: { params: Promis
         renderCard={(entry) => (
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="truncate font-medium text-adm-fg">{nickname(entry.user_id)}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-adm-fg [overflow-wrap:anywhere]">{entry.display_reference && `${entry.display_reference} · `}{nickname(entry.user_id)}</span>
                 <Badge tone={TYPE_TONE[entry.type] ?? 'neutral'} className="font-mono">{entry.type}</Badge>
               </div>
               <p className="font-mono text-[12px] text-adm-fg-subtle">{formatTime(entry.created_at)}</p>

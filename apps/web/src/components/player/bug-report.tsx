@@ -1,7 +1,9 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
+
 import { useEffect, useState } from 'react'
-import { Bookmark, Mic, Square } from 'lucide-react'
+import { Bookmark, Flag, Mic, Square } from 'lucide-react'
 import { createSupportIssue } from '@/app/actions/support'
 import { useBetaRecorder } from '@/hooks/use-beta-recorder'
 import { reportKinds, reportLimit, reportUnconfirmed } from '@/lib/beta-report'
@@ -15,7 +17,7 @@ function clock(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map(part => String(part).padStart(2, '0')).join(':')
 }
 
-export function BugReport({ origin, playerId }: { readonly origin: Origin, readonly playerId?: string }) {
+export function BugReport({ origin, playerId, compact = false }: { readonly origin: Origin, readonly playerId?: string, readonly compact?: boolean }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [kind, setKind] = useState<string>(reportKinds[0])
@@ -75,7 +77,7 @@ export function BugReport({ origin, playerId }: { readonly origin: Origin, reado
         setErrorMessage('error' in result && result.error === reportLimit ? reportLimit : reportUnconfirmed)
         return
       }
-      setReference(result.data.ticket_id)
+      setReference(result.data.display_reference ?? result.data.ticket_id)
       if (marked) mark(false)
       setAttempt(null)
       recorder.discard()
@@ -95,11 +97,12 @@ export function BugReport({ origin, playerId }: { readonly origin: Origin, reado
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         className={`pointer-events-auto min-h-11 rounded-lg border border-brand-gold-dark bg-surface-wood font-semibold leading-tight text-text-premium hover:border-brand-gold hover:text-brand-gold-light focus-visible:ring-2 focus-visible:ring-brand-gold-light ${
-          inGame ? 'w-24 text-sm' : 'max-w-36 px-3 py-1.5 text-base'
+          compact ? 'grid size-11 place-items-center' : inGame ? 'w-24 text-sm' : 'max-w-36 px-3 py-1.5 text-base'
         }`}
       >
-        Contar un problema
-        {marked && <span className="block text-sm text-brand-gold-light">Reporte pendiente</span>}
+        {compact && <Flag className={marked ? 'fill-brand-gold text-brand-gold' : ''} aria-hidden="true" />}
+        <span className={compact ? 'sr-only' : undefined}>Contar un problema</span>
+        {marked && <span className={compact ? 'sr-only' : 'block text-sm text-brand-gold-light'}>Reporte pendiente</span>}
       </button>
       <PlayerSheet
         open={open}
@@ -128,7 +131,7 @@ export function BugReport({ origin, playerId }: { readonly origin: Origin, reado
         ))}
       >
         {reference ? (
-          <p role="status" className="break-words text-lg">Reporte enviado. Referencia: {reference}</p>
+          <p role="status" className="break-words text-lg">Reporte enviado. Referencia: <Reference code={reference} /></p>
         ) : (
           <div className="space-y-4">
             {inGame && marker && !marked && (

@@ -58,7 +58,7 @@ export default async function DisputeDetailPage({
   return (
     <div className="space-y-4">
       <PageHeader
-        title={dispute.title}
+        title={[dispute.display_reference, dispute.title].filter(Boolean).join(" · ")}
         actions={<div className="flex gap-1.5"><StatusBadge status={dispute.status} /><PriorityBadge priority={dispute.priority} /></div>}
       />
 

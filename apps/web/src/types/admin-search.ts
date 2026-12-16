@@ -2,7 +2,7 @@
 
 // ─── Identifier Detection ───────────────────────────────────
 
-export type IdentifierType = 'uuid' | 'seed' | 'username' | 'unknown'
+export type IdentifierType = 'uuid' | 'seed' | 'username' | 'reference' | 'unknown'
 
 export interface DetectedIdentifier {
   raw: string
@@ -13,10 +13,11 @@ export interface DetectedIdentifier {
 // ─── Search Report ──────────────────────────────────────────
 
 export interface SearchMatch {
-  entity: 'ledger' | 'deposit' | 'withdrawal' | 'replay' | 'user' | 'ticket' | 'alert' | 'dispute'
+  entity: 'ledger' | 'deposit' | 'withdrawal' | 'replay' | 'user' | 'ticket' | 'alert' | 'dispute' | 'issue' | 'help' | 'game' | 'room' | 'table' | 'incident' | 'sanction' | 'audit' | 'broadcast'
   id: string
   /** Identificador que requiere la ruta de destino cuando difiere de la clave primaria. */
   target_id?: string
+  display_reference?: string
   label: string
   /** Secondary info (e.g. amount, date, user) */
   detail: string | null
@@ -38,6 +39,7 @@ export type InvestigationSource = 'manual' | 'global_search' | 'server_alert' | 
 export type InvestigationOutcome = 'no_action' | 'warning' | 'sanction' | 'compensation'
 
 export interface AdminDisputeCase {
+  display_reference?: string
   id: string
   status: DisputeStatus
   priority: DisputePriority

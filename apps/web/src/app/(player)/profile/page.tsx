@@ -1,4 +1,7 @@
-'use client';
+'use client'
+
+import { labels } from '@/lib/tracking'
+import { Reference } from '@/components/player/Reference';
 
 import { useState, useEffect, useRef } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -22,6 +25,7 @@ export default function ProfilePage() {
   const supabase = createClient();
   const router = useRouter();
   const { isEnabled: lockEnabled, isSupported: lockSupported, enroll: enrollLock, disable: disableLock } = useAppLock();
+  const [playerCode, setPlayerCode] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -77,6 +81,15 @@ export default function ProfilePage() {
 
     loadData();
   }, [supabase, router]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let current = true;
+    void labels(supabase, 'player', [user.id]).then(codes => {
+      if (current) setPlayerCode(codes.get(user.id));
+    });
+    return () => { current = false; };
+  }, [supabase, user?.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -261,6 +274,7 @@ export default function ProfilePage() {
             onChange={handleAvatarUpload}
             disabled={saving}
           />
+          {playerCode && <div>Tu número de jugador · <Reference code={playerCode} /></div>}
           <ProfileStats stats={stats} />
           {user && <PushPreferences key={user.id} userId={user.id} />}
         </div>

@@ -20,6 +20,7 @@ export default function SpectatePage() {
   const params = useParams();
   const roomId = params.roomId as string;
 
+  const [reference, setReference] = useState<string>();
   const [room, setRoom] = useState<Room | null>(null);
   const [mutedPlayerIds, setMutedPlayerIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -46,8 +47,9 @@ export default function SpectatePage() {
     async function joinAsSpectator() {
       try {
         // Generate a one-time supervision token from the server
-        const { token } = await generateSupervisionToken(roomId);
+        const { token, display_reference } = await generateSupervisionToken(roomId);
         if (disposed) return;
+        setReference(display_reference);
         const joinedRoom = await client.joinById(roomId, {
           spectator: true,
           supervisionToken: token,
@@ -175,7 +177,7 @@ export default function SpectatePage() {
             </h1>
           </div>
           <p className="mt-1 text-sm text-adm-fg-muted">
-            Mesa: <span className="break-all font-mono text-xs tabular-nums text-adm-fg">{roomId}</span>
+            Mesa: <span className="break-all font-mono text-xs tabular-nums text-adm-fg">{reference ?? roomId}</span>
           </p>
         </div>
 

@@ -8,6 +8,7 @@ import { DirectionIcon, DirectionToggle, ledgerTypeLabel, LedgerStatusBadge, Sig
 import { Input, Select } from "@/components/admin/ui/field";
 
 type LedgerEntry = {
+  display_reference?: string;
   id: string;
   user_id: string | null;
   amount_cents: number;
@@ -24,7 +25,7 @@ type LedgerEntry = {
 const GAME_TYPES = ["win", "bet", "rake"];
 
 const formatDateTime = (iso: string) =>
-  new Date(iso).toLocaleString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  new Date(iso).toLocaleString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Bogota", hourCycle: "h23" });
 
 function ConceptCell({ entry }: { entry: LedgerEntry }) {
   return (
@@ -37,6 +38,7 @@ function ConceptCell({ entry }: { entry: LedgerEntry }) {
 }
 
 function RoomRef({ entry }: { entry: LedgerEntry }) {
+  if (entry.display_reference) return <span className="font-mono" title={entry.id}>{entry.display_reference}</span>;
   const meta = entry.metadata || {};
   if (meta.room_id) {
     return (
@@ -77,6 +79,7 @@ export function UserLedgerTable({ entries }: { entries: LedgerEntry[] }) {
         return (
           (e.description || "").toLowerCase().includes(q) ||
           (e.reference_id || "").toLowerCase().includes(q) ||
+          e.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
           (e.metadata?.table_name || "").toLowerCase().includes(q) ||
           (e.metadata?.room_id || "").toLowerCase().includes(q)
         );

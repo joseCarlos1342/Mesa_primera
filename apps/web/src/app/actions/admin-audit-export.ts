@@ -16,7 +16,7 @@ export async function exportAuditLog(
   const headers = [
     'id', 'created_at', 'action', 'context', 'actor_kind', 'actor_label',
     'admin_id', 'admin_name', 'target_type', 'target_id', 'details',
-    'before_state', 'after_state', 'ip_address',
+    'before_state', 'after_state', 'ip_address', 'display_reference',
   ]
 
   const rows = entries.map((e: AuditLogEntry) => [
@@ -34,6 +34,7 @@ export async function exportAuditLog(
     JSON.stringify(e.before_state ?? {}),
     JSON.stringify(e.after_state ?? {}),
     e.ip_address ?? '',
+    e.display_reference ?? '',
   ])
 
   const escapeCsv = (val: string) => {

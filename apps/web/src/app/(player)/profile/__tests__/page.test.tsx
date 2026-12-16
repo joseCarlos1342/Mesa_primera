@@ -132,6 +132,16 @@ describe('ProfilePage', () => {
     })
   })
 
+  it('permite usar el perfil antes de que llegue el número de jugador', async () => {
+    let finish!: (result: { data: Record<string, string> }) => void
+    supabase.rpc.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await renderLoadedProfile()
+    expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeInTheDocument()
+    expect(screen.queryByText('J-1')).not.toBeInTheDocument()
+    finish({ data: { 'user-1': 'J-1' } })
+    expect(await screen.findByRole('button', { name: 'Copiar J-1' })).toBeVisible()
+  })
+
   it('carga las categorías propias y confirma cada preferencia persistida', async () => {
     preferences.mockResolvedValueOnce({ data: [{ category: 'invites', enabled: false }], error: null })
     const row = { user_id: 'user-1', category: 'invites', enabled: true }
@@ -455,8 +465,8 @@ describe('ProfilePage', () => {
   })
 
   it('muestra error cuando falla la actualizacion de profiles con phoneOverride tras OTP', async () => {
-    supabase.rpc.mockResolvedValueOnce({ error: { message: 'DB offline' } })
     await renderLoadedProfile()
+    supabase.rpc.mockResolvedValueOnce({ error: { message: 'DB offline' } })
 
     fireEvent.change(screen.getByDisplayValue('+573000000000'), { target: { value: '3000000001' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))

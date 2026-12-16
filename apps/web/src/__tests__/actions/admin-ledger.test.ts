@@ -86,8 +86,11 @@ describe('Admin Ledger Server Actions', () => {
 
       const result = await getUsersWithBalances();
 
-      // Must call the RPC exactly once — the old N+1 pattern must be gone
-      expect(mockSupabase.rpc).toHaveBeenCalledTimes(1);
+      // Una agregación y una sola consulta de referencias para todo el lote.
+      expect(mockSupabase.rpc).toHaveBeenCalledTimes(2);
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('tracking_labels', {
+        p_kind: 'player', p_ids: summaryData.map(row => row.id),
+      });
       expect(mockSupabase.rpc).toHaveBeenCalledWith('get_admin_ledger_summary');
 
       // Must NOT call .from('ledger') at all — aggregation is server-side
@@ -159,7 +162,7 @@ describe('Admin Ledger Server Actions', () => {
       mockSupabase.limit.mockResolvedValue({
         data: [
           { id: 'entry-1', reference_id: '', user: [{ full_name: '', username: '' }] },
-          { id: 'entry-2', reference_id: 'game-2', user: [] },
+          { id: 'entry-2', game_id: 'game-2', reference_id: 'bet-2', user: [] },
         ],
         error: null,
       });

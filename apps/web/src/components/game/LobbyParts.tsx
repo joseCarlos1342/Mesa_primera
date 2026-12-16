@@ -70,6 +70,7 @@ export type TableState = 'free' | 'waiting' | 'full'
 export interface LobbyTableView {
   readonly key: string
   readonly name: string
+  readonly display_reference?: string
   readonly isPlaceholder: boolean
   readonly isCustom: boolean
   readonly occupied: number
@@ -108,16 +109,17 @@ export function LobbyTableCard({ table, busy, disabled, onPlay, onClose }: Lobby
       data-state={table.state}
       className={`${landing.felt} ${landing.rim} flex flex-col rounded-xl px-6 pb-6 pt-6 sm:px-7`}
     >
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <h3 id={headingId} className="font-display text-[1.875rem] font-bold leading-tight text-text-premium">
           {table.name}
+          {table.display_reference && <span className="ml-2 inline-block font-mono text-base">{table.display_reference}</span>}
         </h3>
         <span className={`mt-1.5 shrink-0 rounded-full border bg-[#0a0a0a]/40 px-2.5 py-0.5 text-sm font-semibold ${look.className}`}>
           {look.label}
         </span>
       </div>
 
-      <dl className="mt-4 grid grid-cols-3 gap-3 text-[#d9d3bf]">
+      <dl className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-3 text-[#d9d3bf]">
         <Fact label="Entrada" value={`${formatChips(table.minEntryCents)} fichas`} />
         <Fact label="Pique" value={`${formatChips(table.minPiqueCents)} fichas`} />
         <Fact label="Jugadores" value={`${table.occupied}/${table.capacity}`} />
@@ -171,7 +173,7 @@ function Fact({ label, value }: { readonly label: string; readonly value: string
   return (
     <div className="min-w-0">
       <dt className="text-sm text-[#bdb7a6]">{label}</dt>
-      <dd className="mt-0.5 truncate font-mono text-lg font-medium tabular-nums text-text-premium">{value}</dd>
+      <dd className="mt-0.5 font-mono text-base [overflow-wrap:anywhere] font-medium tabular-nums text-text-premium">{value}</dd>
     </div>
   )
 }
@@ -194,6 +196,7 @@ export function toTableView(room: {
   const isCustom = meta.isCustom === true || db?.table_category === 'custom'
   return {
     key: room.roomId,
+    display_reference: db?.display_reference,
     name: String(meta.tableName || db?.name || 'Mesa'),
     isPlaceholder,
     isCustom,

@@ -70,8 +70,8 @@ it('un fallo de tiempo real no duplica las notificaciones persistidas', async ()
 
 it('consulta los totales completos y no oculta un fallo de lectura', async () => {
   const rows = [{ id: 'id', audience_count: 1500, read_count: 1200, push_sent_count: 850, push_failed_count: 5 }]
-  rpc.mockResolvedValueOnce({ data: rows }).mockResolvedValueOnce({ data: null }).mockResolvedValue({ error: new Error('fallo') })
-  await expect(getBroadcastHistory()).resolves.toEqual(rows)
+  rpc.mockResolvedValueOnce({ data: rows }).mockResolvedValueOnce({ data: { id: 'DIF-1' } }).mockResolvedValueOnce({ data: null }).mockResolvedValue({ error: new Error('fallo') })
+  await expect(getBroadcastHistory()).resolves.toEqual([{ ...rows[0], display_reference: 'DIF-1' }])
   expect(rpc).toHaveBeenCalledWith('admin_broadcast_history', { p_limit: 50 })
   await expect(getBroadcastHistory(5)).resolves.toEqual([])
   await expect(getBroadcastHistory()).rejects.toThrow('fallo')

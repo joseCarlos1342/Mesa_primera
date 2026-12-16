@@ -16,6 +16,7 @@ import { ListRow, Money, StatusTag, normalizeStatus, type IconType } from './Pla
 /** Movimiento normalizado por `getWalletData` / `getWalletHistory`. */
 export interface PlayerTransaction {
   readonly id: string
+  readonly display_reference?: string
   readonly type: string
   readonly amount_cents: number | null
   readonly direction?: 'credit' | 'debit' | (string & {}) | null
@@ -116,7 +117,8 @@ export function TransactionRow({ tx, onSelect }: TransactionRowProps) {
       icon={transactionIcon(tx.type, credit)}
       iconTone={status === 'failed' ? 'danger' : credit ? 'credit' : 'debit'}
       title={label}
-      meta={<span className="tabular-nums">{formatTxDate(tx.created_at)}</span>}
+      className="max-[400px]:[&>span[aria-hidden]]:hidden"
+      meta={<span className="block whitespace-normal tabular-nums [overflow-wrap:anywhere]">{formatTxDate(tx.created_at)}{tx.display_reference && <span className="block font-mono">{tx.display_reference}</span>}</span>}
       trailing={
         <>
           <Money cents={tx.amount_cents} direction={credit ? 'credit' : 'debit'} className="text-lg font-semibold" />

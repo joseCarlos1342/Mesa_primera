@@ -3982,12 +3982,21 @@ describe.skipIf(!enabled)('E2E campaña demo (PostgreSQL real)', () => {
     onTestFinished(() => { transferResponse = undefined; });
     await handleBetaTransfer(next, seated, request);
     expect(beforeAck).toEqual([3_200_000_000, 1_600_000_000]);
-    expect(seated.send).toHaveBeenCalledWith('beta-transfer-result', {
+    const reference = sql(`select display_reference from public.tracking_references
+      where kind='transfer' and source_id=:'operationId'`, { operationId });
+    expect(reference).toMatch(/^TRF-[1-9]\d*$/);
+    const receipt = {
       operationId, amountCents: 5_000_000, senderBalanceAfter: 3_195_000_000, success: true,
-    });
+      display_reference: reference,
+    };
+    expect(seated.send).toHaveBeenCalledWith('beta-transfer-result', receipt);
     expect(calls.filter(c => c.name === 'transfer_beta_table').map(c => c.args.p_operation_id))
       .toEqual([operationId, operationId]);
+    const receipts = () => vi.mocked(seated.send).mock.calls.filter(([name]) => name === 'beta-transfer-result');
+    const beforeRetry = receipts().length;
     await handleBetaTransfer(next, seated, request);
+    expect(receipts()).toHaveLength(beforeRetry + 1);
+    expect(receipts().at(-1)).toEqual(['beta-transfer-result', receipt]);
     expect(next.state.players.get('next')?.chips).toBe(3_195_000_000);
     expect(next.state.players.get('recipient')?.chips).toBe(1_605_000_000);
     expect(sql(`select count(*) from public.ledger where type='demo_transfer' and user_id in (:'a',:'b')`, { a, b })).toBe('2');

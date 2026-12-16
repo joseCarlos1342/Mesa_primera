@@ -38,15 +38,15 @@ function getActionConfig(action: string) {
   }
 }
 
-type AuditParams = Partial<Record<'action' | 'context' | 'dateFrom' | 'dateTo', string>>;
+type AuditParams = Partial<Record<'id' | 'action' | 'context' | 'dateFrom' | 'dateTo', string>>;
 
 export default async function AdminAuditPage({ searchParams }: { searchParams?: Promise<AuditParams> }) {
   let entries: Awaited<ReturnType<typeof getAuditLog>> = [];
   let loadError: string | null = null;
 
   try {
-    const { action, context, dateFrom, dateTo } = await searchParams ?? {};
-    entries = await getAuditLog({ action, context, dateFrom, dateTo, limit: 200 });
+    const { id, action, context, dateFrom, dateTo } = await searchParams ?? {};
+    entries = await getAuditLog({ id, action, context, dateFrom, dateTo, limit: 200 });
   } catch (err: any) {
     console.error("[AdminAuditPage] Error cargando audit log:", err);
     loadError = err?.message || "Error desconocido al cargar el registro de auditoría";
@@ -143,7 +143,7 @@ export default async function AdminAuditPage({ searchParams }: { searchParams?: 
       <ResponsiveDataView
         caption="Registro de auditoría"
         columns={[
-          { key: "date", header: "Fecha", render: (entry) => <span className="whitespace-nowrap font-mono text-[12px] text-adm-fg-muted">{formatDateTime(entry.created_at)}</span> },
+          { key: "date", header: "Fecha", render: (entry) => <span className="whitespace-nowrap font-mono text-[12px] text-adm-fg-muted">{entry.display_reference && `${entry.display_reference} · `}{formatDateTime(entry.created_at)}</span> },
           { key: "admin", header: "Actor", render: actor },
           { key: "action", header: "Acción", render: action },
           { key: "target", header: "Objetivo", render: target },
@@ -157,7 +157,7 @@ export default async function AdminAuditPage({ searchParams }: { searchParams?: 
           <div className="space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               {action(entry)}
-              <span className="shrink-0 font-mono text-[12px] text-adm-fg-subtle">{formatDateTime(entry.created_at)}</span>
+              <span className="shrink-0 font-mono text-[12px] text-adm-fg-subtle">{entry.display_reference && `${entry.display_reference} · `}{formatDateTime(entry.created_at)}</span>
             </div>
             <div className="grid grid-cols-2 gap-3">
               {actor(entry)}

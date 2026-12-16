@@ -76,7 +76,7 @@ export default async function GananciasPage({
           {
             key: "game_id",
             header: "Partida",
-            render: (entry) => <span className="font-mono text-[12px] text-adm-fg-muted" title={entry.game_id ?? undefined}>{entry.game_id ? entry.game_id.slice(0, 8) : "—"}</span>,
+            render: (entry) => <span className="font-mono text-[12px] text-adm-fg-muted" title={entry.game_id ?? undefined}>{entry.game_reference ?? entry.game_id?.slice(0, 8) ?? "—"}</span>,
           },
           { key: "winner", header: "Ganador", render: (entry) => <span className="font-medium text-adm-fg">{entry.winner_username}</span> },
           {
@@ -146,7 +146,7 @@ export default async function GananciasPage({
                 <span>Premio {formatAdminChips(entry.win_amount || 0)}</span>
                 <span>Pozo {formatAdminChips((entry.win_amount || 0) + entry.amount_cents)}</span>
               </p>
-              {entry.game_id ? <p className="break-all font-mono text-[11px] text-adm-fg-subtle">Partida {entry.game_id}</p> : null}
+              {entry.game_id ? <p className="break-all font-mono text-[11px] text-adm-fg-subtle">Partida {entry.game_reference ?? entry.game_id}</p> : null}
             </div>
           );
         }}

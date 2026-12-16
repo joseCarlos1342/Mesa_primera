@@ -1,4 +1,7 @@
-'use client';
+'use client'
+
+import { labels } from '@/lib/tracking'
+import { Reference } from '@/components/player/Reference';
 
 import { useState, useEffect } from 'react';
 import { AlertTriangle, ShieldAlert, Wrench, HelpCircle, CheckCircle2, Send } from 'lucide-react';
@@ -27,7 +30,9 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
   const [reason, setReason] = useState<Reason | null>(null);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState<string>();
+  const [sentId, setSentId] = useState<string>();
+  const sent = Boolean(sentId);
   const [error, setError] = useState('');
   const [pendingRequest, setPendingRequest] = useState<{ id: string; reason: string; status: string; created_at: string } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -59,40 +64,52 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
     return () => { cancelled = true; };
   }, [isOpen, userId, roomId]);
 
+  const requestId = sentId ?? pendingRequest?.id;
+  useEffect(() => {
+    if (!isOpen || !requestId) return;
+    let current = true;
+    void labels(createClient(), 'help', [requestId]).then(codes => {
+      if (current) setCode(codes.get(requestId));
+    });
+    return () => { current = false; };
+  }, [isOpen, requestId]);
+
   // Reset state on close
   useEffect(() => {
     if (!isOpen) {
       setReason(null);
       setMessage('');
       setSending(false);
-      setSent(false);
+      setSentId(undefined);
+      setPendingRequest(null);
+      setCode(undefined);
       setError('');
     }
   }, [isOpen]);
 
   async function handleSubmit() {
-    if (!reason) return;
+    if (!reason || sending || sent || pendingRequest) return;
     setSending(true);
     setError('');
 
     const supabase = createClient();
-    const { error: insertError } = await supabase
+    const { data, error: insertError } = await supabase
       .from('table_help_requests')
       .insert({
         user_id: userId,
         room_id: roomId,
         reason,
         message: message.trim() || null,
-      });
+      }).select('id').single();
 
-    if (insertError) {
+    if (insertError || !data?.id) {
       setError('No se pudo enviar la solicitud. Intenta de nuevo.');
       setSending(false);
       return;
     }
 
+    setSentId(data.id);
     setSending(false);
-    setSent(true);
   }
 
   const statusLabel: Record<string, string> = {
@@ -116,7 +133,7 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
       open={isOpen}
       onClose={onClose}
       title="Llamar al admin"
-      description="Un administrador atenderá tu solicitud en esta mesa."
+      description={!loading && code ? <>Caso · <Reference code={code} /></> : 'Un administrador atenderá tu solicitud en esta mesa.'}
       closeLabel="Cerrar"
       footer={footer}
     >
@@ -144,8 +161,8 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
       )}
 
       {!loading && sent && (
-        <div role="status" className="flex flex-col items-center py-4 text-center">
-          <span aria-hidden="true" className="mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-[#2ecc71]/50 bg-[#0a2c20] text-[#5fd38d]">
+        <div role="status" className="flex flex-col items-center py-4 text-center [@media(max-height:480px)]:py-0">
+          <span aria-hidden="true" className="mb-4 flex [@media(max-height:480px)]:hidden h-16 w-16 items-center justify-center rounded-full border border-[#2ecc71]/50 bg-[#0a2c20] text-[#5fd38d]">
             <CheckCircle2 className="h-8 w-8" />
           </span>
           <p className="font-display text-[1.625rem] font-bold text-text-premium">Solicitud enviada</p>

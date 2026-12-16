@@ -17,7 +17,7 @@ function setupSupabase({
   insertError = null,
   selectDeferred = false,
 }: { pendingRequest?: any; insertError?: any; selectDeferred?: boolean } = {}) {
-  insertMock.mockResolvedValue({ error: insertError })
+  insertMock.mockReturnValue({ select: () => ({ single: async () => ({ data: { id: 'help-1' }, error: insertError }) }) })
 
   const limitMock = jest.fn().mockImplementation(() =>
     selectDeferred
@@ -126,8 +126,12 @@ describe('TableHelpModal', () => {
 
   it('crea una nueva solicitud, muestra "Enviando…" y el estado "Solicitud enviada"', async () => {
     setupSupabase()
-    let resolveInsert: (value: { error: null }) => void = () => {}
-    insertMock.mockImplementation(() => new Promise((resolve) => { resolveInsert = resolve }))
+    const rpc = jest.fn(() => new Promise(() => {}))
+    mockCreateClient.mockReturnValue({ from: fromMock, rpc } as never)
+    let resolveInsert: (value: { data: { id: string }; error: null }) => void = () => {}
+    insertMock.mockReturnValue({ select: () => ({
+      single: () => new Promise((resolve) => { resolveInsert = resolve }),
+    }) })
 
     const onClose = jest.fn()
     render(<TableHelpModal isOpen onClose={onClose} roomId="room-1" userId="user-1" />)
@@ -140,7 +144,7 @@ describe('TableHelpModal', () => {
     // Mientras la inserción está en vuelo, el botón muestra el estado de envío.
     expect(await screen.findByRole('button', { name: 'Enviando…' })).toBeInTheDocument()
 
-    resolveInsert({ error: null })
+    resolveInsert({ data: { id: 'help-1' }, error: null })
 
     await waitFor(() => {
       expect(insertMock).toHaveBeenCalledWith({
@@ -152,6 +156,9 @@ describe('TableHelpModal', () => {
       expect(screen.getByText('Solicitud enviada')).toBeInTheDocument()
     })
 
+    expect(rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'help', p_ids: ['help-1'] })
+    expect(screen.queryByRole('button', { name: 'Enviar solicitud' })).not.toBeInTheDocument()
+    expect(insertMock).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Volver a la mesa' }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })

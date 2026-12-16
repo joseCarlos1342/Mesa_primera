@@ -4,6 +4,8 @@ import { useState, useMemo } from "react";
 import { Search, ArrowUpRight, ArrowDownLeft } from "lucide-react";
 import { formatAdminChips } from "@/lib/admin-format";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { detectIdentifier } from "@/lib/detect-identifier";
 import { ResponsiveDataView } from "@/components/admin/ResponsiveDataView";
 import { Badge, type Tone } from "@/components/admin/ui/badge";
 import { buttonClasses } from "@/components/admin/ui/button";
@@ -13,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 type UserWithBalance = {
   id: string;
+  display_reference?: string;
   display_name: string;
   username: string | null;
   balance: number;
@@ -23,6 +26,9 @@ type UserWithBalance = {
 
 type LedgerEntry = {
   id: string;
+  display_reference?: string;
+  player_reference?: string;
+  game_id?: string | null;
   user_id: string | null;
   amount_cents: number;
   direction: "credit" | "debit";
@@ -104,7 +110,7 @@ export function DirectionToggle({ value, onChange }: { value: string; onChange: 
 }
 
 const formatDateTime = (iso: string) =>
-  new Date(iso).toLocaleString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  new Date(iso).toLocaleString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Bogota", hourCycle: "h23" });
 
 export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
   const [search, setSearch] = useState("");
@@ -114,6 +120,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
     const q = search.toLowerCase();
     return users.filter(
       (u) =>
+        u.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
         u.display_name.toLowerCase().includes(q) ||
         (u.username || "").toLowerCase().includes(q) ||
         u.id.toLowerCase().startsWith(q)
@@ -153,7 +160,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
             render: (user) => (
               <div className="min-w-0">
                 <p className="truncate font-medium text-adm-fg">{user.display_name}</p>
-                <p className="font-mono text-[12px] text-adm-fg-subtle">{user.id.substring(0, 8)}</p>
+                <p className="font-mono text-[12px] text-adm-fg-subtle">{user.display_reference ?? user.id.substring(0, 8)}</p>
               </div>
             ),
           },
@@ -184,6 +191,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="truncate font-medium text-adm-fg">{user.display_name}</p>
+                {user.display_reference && <p className="font-mono text-[12px] text-adm-fg-muted">{user.display_reference}</p>}
                 <p className="text-[12px] text-adm-fg-subtle">{user.last_activity ? formatDateTime(user.last_activity) : "Sin actividad"}</p>
               </div>
               <p className={cn("shrink-0 text-[15px]", balanceClass(user.balance))}>{formatAdminChips(user.balance)}</p>
@@ -202,6 +210,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
 export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entries: LedgerEntry[]; initialSearch?: string }) {
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [directionFilter, setDirectionFilter] = useState<string>("all");
+  const router = useRouter();
   const [searchQuery, setSearchQuery] = useState(initialSearch);
 
   const types = useMemo(() => [...new Set(entries.map((e) => e.type))], [entries]);
@@ -211,12 +220,15 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
       if (typeFilter !== "all" && e.type !== typeFilter) return false;
       if (directionFilter !== "all" && e.direction !== directionFilter) return false;
       if (searchQuery) {
-        const q = searchQuery.toLowerCase();
+        const q = searchQuery.trim().toLowerCase();
         return (
           (e.user?.display_name || "").toLowerCase().includes(q) ||
           (e.description || "").toLowerCase().includes(q) ||
           (e.user_id || "").toLowerCase().startsWith(q) ||
-          e.id.toLowerCase() === q ||
+          e.player_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
+          e.id.toLowerCase() === q || e.game_id?.toLowerCase() === q ||
+          e.display_reference?.toLowerCase().replace("-", "").split("/")[0] === q.replace("-", "") ||
+          e.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
           (e.reference_id || "").toLowerCase() === q
         );
       }
@@ -228,7 +240,7 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
     entry.user_id ? (
       <div className="min-w-0">
         <p className="truncate font-medium text-adm-fg">{entry.user?.display_name || "Desconocido"}</p>
-        <p className="font-mono text-[12px] text-adm-fg-subtle">{entry.user_id.substring(0, 8)}</p>
+        <p className="font-mono text-[12px] text-adm-fg-subtle">{entry.player_reference ?? entry.user_id.substring(0, 8)}</p>
       </div>
     ) : (
       <span className="text-[12px] text-adm-fg-muted">Sistema de Beta 1</span>
@@ -244,6 +256,14 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
             <Input
               leading={<Search />}
               type="search"
+              onKeyDown={event => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                const { type, normalized } = detectIdentifier(searchQuery);
+                if (!searchQuery.trim() && initialSearch) router.push('/admin/ledger');
+                else if (type === 'uuid' || (type === 'reference' && /^(BIE|REC|TRF|MAN)-/.test(normalized))) {
+                  router.push('/admin/ledger?q=' + encodeURIComponent(normalized));
+                }
+              }}
               aria-label="Buscar movimiento"
               placeholder="Buscar..."
               value={searchQuery}
@@ -271,7 +291,7 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
             render: (entry) => (
               <div className="flex items-center gap-2">
                 <DirectionIcon direction={entry.direction} />
-                <span className="font-medium text-adm-fg">{ledgerTypeLabel(entry.type)}</span>
+                <span className="font-medium text-adm-fg">{ledgerTypeLabel(entry.type)} {entry.display_reference && <code title={entry.id}>{entry.display_reference}</code>}</span>
                 <LedgerStatusBadge status={entry.status} />
               </div>
             ),
@@ -285,12 +305,13 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
         emptyMessage="No hay registros que coincidan con los filtros."
         renderCard={(entry) => (
           <div className="space-y-2">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <DirectionIcon direction={entry.direction} />
-                <span className="truncate font-medium text-adm-fg">{ledgerTypeLabel(entry.type)}</span>
-                <LedgerStatusBadge status={entry.status} />
-              </div>
+            <div className="flex items-center gap-2">
+              <DirectionIcon direction={entry.direction} />
+              <span className="font-medium text-adm-fg">{ledgerTypeLabel(entry.type)}</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {entry.display_reference && <code className="break-all" title={entry.id}>{entry.display_reference}</code>}
+              <LedgerStatusBadge status={entry.status} />
               <SignedAmount cents={entry.amount_cents} direction={entry.direction} />
             </div>
             <div className="flex items-end justify-between gap-3">

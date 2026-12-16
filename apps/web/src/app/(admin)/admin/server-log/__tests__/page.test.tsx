@@ -9,6 +9,9 @@ jest.mock('@/app/actions/admin-server-alerts', () => ({
   resolveAlert: jest.fn(),
 }))
 
+let mockParams = ''
+jest.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(mockParams) }))
+
 jest.mock('@/utils/supabase/client', () => ({
   createClient: jest.fn(),
 }))
@@ -28,6 +31,9 @@ const alerts: ServerAlert[] = [
     title: 'Patron sospechoso',
     message: 'Dos jugadores comparten dispositivo.',
     metadata: {},
+    display_reference: 'ALE-1',
+    room_reference: 'SAL-1',
+    game_reference: 'MAN-1',
     room_id: 'room-1',
     game_id: 'game-abcdefgh1234',
     player_id: 'player-1',
@@ -83,6 +89,7 @@ function setupRealtimeClient() {
 describe('ServerLogPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockParams = ''
     realtimeHandler = undefined
     setupRealtimeClient()
     mockGetServerAlerts.mockResolvedValue(alerts)
@@ -100,7 +107,8 @@ describe('ServerLogPage', () => {
     expect(screen.queryByText('Heartbeat recuperado')).not.toBeInTheDocument()
     expect(screen.getAllByText('CRÍTICO').length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByText('Identidad').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText(/Sala: room-1/)).toHaveTextContent('Juego: game-abc...')
+    expect(screen.getByText(/Sala: SAL-1/)).toHaveTextContent('MAN-1')
+    expect(screen.getByText(/ALE-1/)).toBeVisible()
     expect(screen.getByText('2 de 3')).toBeInTheDocument()
   })
 
@@ -183,6 +191,50 @@ describe('ServerLogPage', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument())
     expect(mockResolveAlert).toHaveBeenCalledTimes(2)
+  })
+
+  it('descarta una carga anterior y actualiza los filtros al navegar a una alerta resuelta', async () => {
+    let finish!: (data: ServerAlert[]) => void
+    mockParams = 'id=alert-warning'
+    mockGetServerAlerts.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce([alerts[2]!])
+    const { rerender } = render(<ServerLogPage />)
+    mockParams = 'id=alert-resolved'
+    rerender(<ServerLogPage />)
+    expect(await screen.findByText('Heartbeat recuperado')).toBeVisible()
+    await act(async () => finish([alerts[1]!]))
+    expect(screen.getByPlaceholderText('Buscar en alertas...')).toHaveValue('alert-resolved')
+    expect(screen.getByText('Heartbeat recuperado')).toBeVisible()
+    expect(screen.queryByText('Documento pendiente')).not.toBeInTheDocument()
+  })
+
+  it('recupera las referencias iniciales si el aviso llegó primero y falló la lectura en vivo', async () => {
+    let finish!: (data: ServerAlert[]) => void
+    mockGetServerAlerts.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('Consulta en vivo interrumpida'))
+    render(<ServerLogPage />)
+    const incoming = { ...alerts[0]!, display_reference: undefined, room_reference: undefined, game_reference: undefined }
+    await act(async () => realtimeHandler?.({ new: incoming }))
+    await act(async () => finish([{ ...alerts[0]!, resolved: true, resolved_at: '2026-12-15T10:00:00Z' }]))
+    fireEvent.change(screen.getByPlaceholderText('Buscar en alertas...'), { target: { value: 'ale1' } })
+    expect(screen.queryByText('ALE-1')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /mostrar resueltas/i }))
+    expect(screen.queryByRole('button', { name: /resolver/i })).not.toBeInTheDocument()
+    expect(screen.getByText('ALE-1')).toBeVisible()
+    expect(screen.getByText(/Sala: SAL-1/)).toHaveTextContent('MAN-1')
+  })
+
+  it('numera alertas nuevas y conserva la partida histórica sin código', async () => {
+    mockGetServerAlerts.mockResolvedValueOnce([])
+    render(<ServerLogPage />)
+    await screen.findByPlaceholderText('Buscar en alertas...')
+    const incoming = { ...alerts[0]!, display_reference: undefined, room_reference: undefined, game_reference: undefined }
+    mockGetServerAlerts.mockResolvedValueOnce([{ ...incoming, display_reference: 'ALE-2', room_reference: 'SAL-2' }])
+    await act(async () => realtimeHandler?.({ new: incoming }))
+    expect(mockGetServerAlerts).toHaveBeenCalledWith(1, incoming.id)
+    fireEvent.change(screen.getByPlaceholderText('Buscar en alertas...'), { target: { value: 'ale2' } })
+    expect(screen.getByText('ALE-2')).toBeVisible()
+    expect(screen.getByText(/Sala: SAL-2/)).toHaveTextContent('game-abc')
   })
 
   it('incorpora alertas realtime y limpia el canal al desmontar', async () => {

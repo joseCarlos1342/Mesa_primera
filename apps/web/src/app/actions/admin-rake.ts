@@ -1,11 +1,13 @@
 "use server";
 
+import { labels } from "@/lib/tracking";
 import { hasAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 
 export interface RakeEntry {
+  game_reference?: string;
   id: string;
   user_id: string;
   game_id: string | null;
@@ -87,8 +89,10 @@ export async function getAdminRakeData(page: number = 1, pageSize: number = 50) 
     }
   }
 
+  const gameCodes = await labels(supabase, 'game', gameIds.filter((id): id is string => Boolean(id)));
   const entries: RakeEntry[] = (rakeEntries || []).map(e => ({
     ...e,
+    game_reference: e.game_id ? gameCodes.get(e.game_id) : undefined,
     winner_username: usernameMap[e.user_id] || "Desconocido",
     win_amount: e.game_id ? winEntries[e.game_id] || 0 : 0,
   }));

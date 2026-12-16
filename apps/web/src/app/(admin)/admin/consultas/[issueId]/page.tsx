@@ -28,10 +28,11 @@ export default async function IssueTicketPage({ params }: { params: Promise<{ is
   const messages = await getAdminIssueMessages(issue.id)
 
   const facts: Array<[string, React.ReactNode]> = [
+    ['Caso', issue.display_reference ?? issue.id],
     ['Referencia', <span key="ref" className="font-mono">{issue.transaction_reference || '—'}</span>],
     ['Mesa', <span key="table" className="font-mono">{issue.table_reference || '—'}</span>],
     ['Jugador', <Link key="player" href={`/admin/ledger/${issue.user_id}`} className="font-medium text-adm-accent hover:underline">Ver historial financiero</Link>],
-    ['Momento reportado', new Date(issue.occurred_at).toLocaleString('es-CO')],
+    ['Momento reportado', new Date(issue.occurred_at).toLocaleString('es-CO', { timeZone: 'America/Bogota', hourCycle: 'h23' })],
   ]
 
   return (

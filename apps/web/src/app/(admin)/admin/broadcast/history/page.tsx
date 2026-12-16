@@ -40,7 +40,9 @@ export default function BroadcastHistoryPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    getBroadcastHistory(50)
+    const id = new URLSearchParams(window.location.search).get("id");
+    const history = id ? getBroadcastHistory(1, id) : getBroadcastHistory(50);
+    history
       .then(setRows)
       .catch(() => setFailed(true))
       .finally(() => setLoading(false));
@@ -70,7 +72,7 @@ export default function BroadcastHistoryPage() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="truncate text-[14px] font-medium text-adm-fg">{row.title}</h3>
+                    <h3 className="truncate text-[14px] font-medium text-adm-fg">{row.display_reference && `${row.display_reference} · `}{row.title}</h3>
                     <span className="shrink-0 font-mono text-[12px] text-adm-fg-subtle">{relativeTime(row.created_at)}</span>
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-[13px] text-adm-fg-muted">{row.body}</p>

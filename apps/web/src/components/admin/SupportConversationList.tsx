@@ -249,7 +249,7 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
                     </span>
                     <span className="mt-1.5 flex items-center gap-2">
                       <Badge tone={STATUS_TONES[ticket.status]}>{STATUS_LABELS[ticket.status]}</Badge>
-                      <span className="font-mono text-[11px] text-adm-fg-subtle">Ticket: {ticket.id.slice(0, 8)}</span>
+                      <span className="font-mono text-[11px] text-adm-fg-subtle">Ticket: {ticket.display_reference ?? ticket.id.slice(0, 8)}</span>
                       {ticket.awaitingResponse && <StatusDot tone="danger" pulse label="Esperando respuesta" className="ml-auto" />}
                     </span>
                   </span>
@@ -294,7 +294,7 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
                 <h3 className="truncate text-[15px] font-semibold text-adm-fg">{activeTicket.user?.full_name || 'Chat Principal'}</h3>
                 <p className="flex items-center gap-1.5 text-[12px] text-adm-fg-muted">
                   <StatusDot tone={activeTicket.status === 'finalized' ? 'neutral' : 'success'} />
-                  <span>Sesión #{activeTicket.id.slice(0, 8)} · {STATUS_LABELS[activeTicket.status]}</span>
+                  <span>Sesión #{activeTicket.display_reference ?? activeTicket.id.slice(0, 8)} · {STATUS_LABELS[activeTicket.status]}</span>
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">

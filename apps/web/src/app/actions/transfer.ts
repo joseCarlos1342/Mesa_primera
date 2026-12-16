@@ -22,6 +22,7 @@ const recipientSchema = z.object({ id: z.uuid(), username: aliasSchema })
 const requestSchema = z.object({ operationId: z.uuid().toLowerCase(), recipientId: z.uuid().toLowerCase(), amountCents: betaTransferAmount })
 const receiptSchema = z.object({
   success: z.literal(true), idempotent: z.boolean(), sender_id: z.uuid(), recipient_id: z.uuid(),
+  display_reference: z.string().regex(/^TRF-[1-9]\d*$/).nullish(),
   operation_id: z.uuid(), amount_cents: betaTransferAmount, sender_balance_after: z.int().min(5_000_000),
 })
 
@@ -114,7 +115,7 @@ export async function sendBetaTransfer(operation: string, recipient: string, amo
     revalidatePath('/wallet')
     revalidatePath('/wallet/history')
     revalidatePath('/dashboard')
-    return { success: true as const, operationId, amountCents, senderBalanceAfter: receipt.data.sender_balance_after }
+    return { success: true as const, operationId, amountCents, display_reference: receipt.data.display_reference ?? undefined, senderBalanceAfter: receipt.data.sender_balance_after }
   } catch {
     return uncertain
   }

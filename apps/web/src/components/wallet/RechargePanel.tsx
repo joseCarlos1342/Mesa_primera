@@ -1,5 +1,7 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
+
 import Link from 'next/link'
 import { useRef, useState } from 'react'
 import { CheckCircle2, Gift } from 'lucide-react'
@@ -9,7 +11,7 @@ import { playerButton, playerTextLink } from '@/components/player/PlayerUI'
 import { BETA_CREDIT_CENTS } from '@/lib/beta-credits'
 import { formatChips } from '@/utils/format'
 
-type Receipt = { id: string; balanceAfter: number }
+type Receipt = { id: string; display_reference?: string; balanceAfter: number }
 
 export function RechargePanel({ currentBalance, previous }: {
   currentBalance: number
@@ -58,7 +60,7 @@ export function RechargePanel({ currentBalance, previous }: {
             <dt>Saldo al confirmar la recarga</dt>
             <dd className="font-mono">{formatChips(receipt.balanceAfter)} fichas</dd>
             <dt>Referencia</dt>
-            <dd className="break-all font-mono text-base">{receipt.id}</dd>
+            <dd className="break-all font-mono text-base"><Reference code={receipt.display_reference ?? receipt.id} /></dd>
           </dl>
           <Link href="/wallet" className={`${playerButton.primary} w-full`}>Volver a la billetera</Link>
         </div>

@@ -995,7 +995,7 @@ describe('SupportChat', () => {
   })
 
   it('mantiene el socket al confirmar el alta y se une tras persistir la consulta', async () => {
-    const receipt = deferred<{ data: { message_id: string; ticket_id: string } }>()
+    const receipt = deferred<{ data: { message_id: string; ticket_id: string; display_reference: string } }>()
     ;(createSupportTicket as jest.Mock).mockReturnValueOnce(receipt.promise)
     ;(getSupportTicket as jest.Mock).mockResolvedValueOnce({ error: 'Ticket aún no creado' })
     ;(getSupportTicketHistory as jest.Mock).mockResolvedValue({ data: { messages: [], attachments: [] } })
@@ -1010,7 +1010,8 @@ describe('SupportChat', () => {
     fireEvent.change(input, { target: { value: 'Consulta de prueba' } })
     fireEvent.submit(input.closest('form')!)
     expect(socket.emit).not.toHaveBeenCalled()
-    await act(async () => receipt.resolve({ data: { message_id: 'msg-new', ticket_id: 'uuid-ticket' } }))
+    await act(async () => receipt.resolve({ data: { message_id: 'msg-new', ticket_id: 'uuid-ticket', display_reference: 'CAS-1' } }))
+    expect(screen.getByRole('button', { name: 'Copiar CAS-1' }).closest('header')).toBeInTheDocument()
     expect(socket.emit).toHaveBeenCalledWith('support:ticket-created', expect.objectContaining({ ticketId: 'uuid-ticket' }))
     expect(socket.disconnect).not.toHaveBeenCalled()
     expect(socket.emit).toHaveBeenCalledWith('support:join', 'uuid-ticket')
@@ -1020,6 +1021,7 @@ describe('SupportChat', () => {
     ;(uuid as jest.Mock).mockReturnValueOnce('otro-ticket')
     fireEvent.click(await screen.findByRole('button', { name: 'Nueva consulta' }))
     await waitFor(() => expect(getSupportTicket).toHaveBeenCalledWith('otro-ticket'))
+    expect(screen.queryByText('CAS-1')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar soporte' }))
     expect(socket.disconnect).not.toHaveBeenCalled()
     expect(socket.emit).toHaveBeenCalledWith('support:leave', 'uuid-ticket')

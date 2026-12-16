@@ -70,6 +70,7 @@ export function handleRequestResync(room: MesaRoom, client: Client): void {
   // Reenviar también la configuración una vez que el cliente confirma sus handlers.
   const meta = r.metadata as MesaMetadataLike;
   client.send("room-config", {
+    ...(r.references && { table: r.references.table, game: r.state.phase === 'LOBBY' ? undefined : r.references.game }),
     disabledChips: meta?.disabledChips || [],
     minEntry: meta?.minEntry || MIN_BALANCE_CENTS,
     minPique: r.state.minPique,

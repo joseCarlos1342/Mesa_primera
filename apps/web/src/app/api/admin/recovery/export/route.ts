@@ -64,8 +64,8 @@ export async function GET(request: Request) {
       from: query.from,
       to: query.to,
     } satisfies Omit<RecoveryIncidentFilters, 'cursor'>)
-    const header = ['roomId', 'gameId', 'cause', 'status', 'resolutionReason', 'completedRefunds', 'totalRefunds', 'detectedAt', 'resolvedAt']
-    const csv = [header.join(','), ...rows.map((row) => [row.roomId, row.gameId, row.cause, row.status, row.resolutionReason, row.completedRefunds, row.totalRefunds, row.detectedAt, row.resolvedAt].map(escapeCsv).join(','))].join('\r\n')
+    const header = ['roomId', 'gameId', 'cause', 'status', 'resolutionReason', 'completedRefunds', 'totalRefunds', 'detectedAt', 'resolvedAt', 'display_reference', 'gameReference', 'roomReference']
+    const csv = [header.join(','), ...rows.map((row) => [row.roomId, row.gameId, row.cause, row.status, row.resolutionReason, row.completedRefunds, row.totalRefunds, row.detectedAt, row.resolvedAt, row.display_reference ?? '', row.gameReference ?? '', row.roomReference ?? ''].map(escapeCsv).join(','))].join('\r\n')
 
     return new NextResponse(csv, {
       headers: {

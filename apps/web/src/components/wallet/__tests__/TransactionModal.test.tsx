@@ -23,3 +23,14 @@ it('muestra referencia y saldo histórico en fichas y nunca abre comprobantes he
   rerender(<TransactionModal transaction={null} isOpen onClose={close} />)
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+it('copia la referencia corta sin exponer el UUID', async () => {
+  const writeText = jest.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  const receipt = { ...tx, display_reference: 'REC-1' }
+  render(<TransactionModal transaction={receipt} isOpen onClose={jest.fn()} />)
+  expect(screen.getByRole('dialog')).not.toHaveTextContent(tx.id)
+  fireEvent.click(screen.getByRole('button', { name: 'Copiar REC-1' }))
+  expect(await screen.findByText('Copiado')).toBeVisible()
+  expect(writeText).toHaveBeenCalledWith('REC-1')
+})

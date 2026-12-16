@@ -36,6 +36,18 @@ class DatosDelEnsayo(unittest.TestCase):
                 rehearse.public_data(dump)
 
 
+class SeparacionDeCampana(unittest.TestCase):
+    def test_referencias_se_aplican_solo_al_clon_de_beta(self):
+        destinos = []
+
+        def registrar(nombre, _sql, db='postgres'):
+            if '20261216023333_referencias_beta1.sql' in nombre:
+                destinos.append(db)
+
+        rehearse.apply_migrations(registrar, '20261204000000', stable_db='postgres', beta_db='demo')
+        self.assertEqual(destinos, ['demo'])
+
+
 class EsquemaRestaurado(unittest.TestCase):
     def test_agrupacion_de_between_no_cambia_el_control(self):
         original = b'    CONSTRAINT limite CHECK ((((valor >= 1) AND (valor <= 10)) AND ((valor % 2) = 0)))'
