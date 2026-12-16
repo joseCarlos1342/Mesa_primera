@@ -4,7 +4,7 @@ import { redis } from "./redis";
 const key = "mesa:b1:voice-removals";
 const seatId = /^seat-[0-9a-f-]{36}$/;
 
-// Solo los reintentos dejan un acuse temporal. La ausencia de la tarea nunca
+// Cada retirada confirmada deja un acuse temporal. La ausencia de la tarea nunca
 // basta para afirmar que el proveedor revocó el acceso.
 const receiptKey = (room: string, identity: string) => key + ":confirmed:" + JSON.stringify([room, identity]);
 
@@ -16,7 +16,7 @@ async function confirmed(room: string, identity: string): Promise<boolean> {
   }
 }
 
-async function confirmRetry(room: string, identity: string) {
+async function confirmRemoval(room: string, identity: string) {
   // Guardar antes de borrar. Si se pierde el último acuse, el siguiente
   // consumidor solo tendrá que limpiar la tarea.
   await redis.setex(receiptKey(room, identity), 86_400, "1");
@@ -25,12 +25,14 @@ async function confirmRetry(room: string, identity: string) {
 
 // La cola privada solo guarda una sala y un identificador efímero de asiento.
 // Nunca reintentar contra la cuenta, que puede haber vuelto a entrar.
-export async function scheduleVoiceRemoval(room: string, identity: string): Promise<void> {
-  if (!seatId.test(identity)) return;
+export async function scheduleVoiceRemoval(room: string, identity: string): Promise<boolean> {
+  if (!seatId.test(identity)) return false;
   try {
     await redis.zadd(key, "NX", Date.now() + 15_000, JSON.stringify([room, identity]));
+    return true;
   } catch {
     console.error("[voz] No se pudo encolar una retirada pendiente.", { room, seat: identity });
+    return false;
   }
 }
 
@@ -46,30 +48,35 @@ export async function retireVoiceSeat(room: VoiceRoom, userId: string, identity:
     seats.delete(identity);
     return true;
   }
-  if (seatId.test(identity)) {
+  const isSeat = seatId.test(identity);
+  let queued = false;
+  if (isSeat) {
     seats.set(identity, userId);
     pending.set(room, seats);
+    // Si el motor cae esperando a LiveKit, otro consumidor puede terminar la baja.
+    // Si falla Redis, intentar la revocación inmediata de todos modos.
+    queued = await scheduleVoiceRemoval(room.roomId, identity);
   }
   for (let i = 0; i < attempts; i++) {
     try {
       if (await LiveKitModerationService.removeParticipant(room.roomId, identity)) {
         seats.delete(identity);
-        if (retry) {
+        if (isSeat) {
           try {
-            await confirmRetry(room.roomId, identity);
+            await confirmRemoval(room.roomId, identity);
           } catch { /* LiveKit ya confirmó. La cola puede repetir la retirada del mismo asiento. */ }
         }
         return true;
       }
     } catch { /* Reintentar solo contra la identidad original. */ }
   }
-  if (seatId.test(identity)) {
+  if (isSeat) {
     // Otra retirada pudo confirmarse mientras esperábamos a LiveKit.
     if (!seats.has(identity) || await confirmed(room.roomId, identity)) {
       seats.delete(identity);
       return true;
     }
-    await scheduleVoiceRemoval(room.roomId, identity);
+    if (!queued) await scheduleVoiceRemoval(room.roomId, identity);
   }
   return false;
 }
@@ -97,7 +104,7 @@ export async function retryVoiceRemovals(): Promise<void> {
     if (await confirmed(room, identity)) {
       await redis.zrem(key, entry);
     } else if (await LiveKitModerationService.removeParticipant(room, identity)) {
-      await confirmRetry(room, identity);
+      await confirmRemoval(room, identity);
     }
   }));
 }
