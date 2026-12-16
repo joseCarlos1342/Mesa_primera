@@ -1,6 +1,7 @@
 import { AccessToken } from 'livekit-server-sdk';
 import { NextRequest, NextResponse } from 'next/server';
 
+import { validRedisDestination } from '@/lib/security/beta-publication';
 import { betaVoiceOrigin } from '@/lib/security/csp';
 import { createClient } from '@/utils/supabase/server';
 import { checkDistributedRateLimit, getClientIp, redis } from '@/utils/redis';
@@ -66,7 +67,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'El servicio de voz no está disponible.' }, { status: 503 });
     }
 
-    if (!process.env.REDIS_URL?.trim()) {
+    if (!validRedisDestination(false)) {
       return NextResponse.json({ error: 'No se pudo verificar el estado de moderación.' }, { status: 503 });
     }
 
