@@ -414,6 +414,19 @@ export class SupabaseService {
     }
   }
 
+  /** false indica sustitución o baja. null impide decidir mientras no responda la base. */
+  static async recoverBetaSeat(userId: string, roomId: string, leaseId: string, device: string): Promise<boolean | null> {
+    if (!supabase) return null;
+    try {
+      const { data, error } = await supabase.rpc('recover_beta_seat', {
+        p_user_id: userId, p_room_id: roomId, p_lease_id: leaseId, p_device: device,
+      }).abortSignal(AbortSignal.timeout(5_000));
+      return !error && typeof data === 'boolean' ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Solo confirma reservas vigentes de esta sala. Nunca crea ni recupera una plaza perdida. */
   static async renewTableSeats(roomId: string, userIds: string[]): Promise<boolean> {
     if (!supabase || userIds.length === 0) return false;

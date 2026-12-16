@@ -13,7 +13,7 @@ import { redis } from "../../services/redis";
 import { MIN_BALANCE_CENTS, COLYSEUS_CONSENTED_CLOSE_CODE } from "./constants";
 import { activeDealContains, discardDepartureRequiresReview, hasActiveDeal, lockInterruptedDeal, transferDealParticipant } from './DealParticipants';
 import { getWalletCursor, hasWalletCursor, setWalletCursor, syncPlayerWallet } from './WalletSync';
-import { hasBetaSeat, trackBetaSeat } from './TableSeats';
+import { betaSeatLease, trackBetaSeat } from './TableSeats';
 import { transferWaitingSeat } from './WaitingRoom';
 import { mainDepartureRequiresReview, separatePiqueDepartureRequiresReview } from './PotManager';
 
@@ -175,8 +175,14 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   if (process.env.NODE_ENV !== 'test' && !process.env.VITEST && options.userId) {
     if (returning) {
       // Recuperar un asiento propio durante una pausa no abre una plaza nueva.
-      if (hasBetaSeat(r, options.userId) && !await SupabaseService.renewTableSeats(r.roomId, [options.userId])) {
-        throw new Error('No se pudo confirmar la reserva de Beta 1.');
+      const lease = betaSeatLease(r, options.userId);
+      if (lease) {
+        const confirmed = r.sessions
+          ? deviceId && await SupabaseService.recoverBetaSeat(options.userId, r.roomId, lease, deviceId)
+          : await SupabaseService.renewTableSeats(r.roomId, [options.userId]);
+        if (!confirmed || lease !== betaSeatLease(r, options.userId)) {
+          throw new Error('No se pudo confirmar la reserva de Beta 1.');
+        }
       }
       const snapshot = await SupabaseService.getWalletSnapshot(options.userId);
       if (!snapshot) throw new Error('No se pudo verificar el saldo de la cuenta');
@@ -654,7 +660,20 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
         }
         // Tras una caída prolongada, el titular dispone de una ventana de
         // reingreso autenticado. Comprobar de nuevo antes de retirar la plaza.
-        if (!outageAtExpiry || devices.get(player.supabaseUserId) !== player.deviceId) break;
+        const id = player.supabaseUserId;
+        if (!outageAtExpiry || !player.deviceId || devices.get(id) !== player.deviceId) break;
+        // El latido ordinario no recupera reservas caducadas. La base
+        // comprueba dispositivo y reserva original en una sola transacción.
+        const lease = betaSeatLease(r, id);
+        if (lease) {
+          const confirmed = await SupabaseService.recoverBetaSeat(id, r.roomId, lease, player.deviceId);
+          if (!stillPending() || betaSeatLease(r, id) !== lease) return;
+          if (confirmed === null) {
+            await waitForReturn(pending, 5_000);
+            continue;
+          }
+          if (!confirmed) break;
+        }
         outageAtExpiry = false;
         await waitForReturn(pending, 60_000);
       }

@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchMaker, type Client } from 'colyseus';
 import app from '../app.config';
+import { trackBetaSeat } from '../rooms/core/TableSeats';
 import { cancelPendingPlayerReconnection } from '../rooms/core/ConnectionManager';
 import type { BetaMesaRoom } from '../rooms/BetaMesaRoom';
 import type { MesaRoom } from '../rooms/MesaRoom';
@@ -25,6 +26,8 @@ vi.mock('../services/SupabaseService', () => ({
     trackingRoom: vi.fn(async () => ({ table: 'M-1', room: 'SAL-1' })),
     getBetaTable: vi.fn(async (name: string) => catalogRow(name)),
     getRecoveryTable: vi.fn(async () => catalogRow('Mesa 1')),
+    getWalletSnapshot: vi.fn(async () => ({ balanceCents: 1000, cursor: 1 })),
+    recoverBetaSeat: vi.fn(async () => true),
     releaseTableSeats: vi.fn(async () => true),
   },
 }));
@@ -477,8 +480,32 @@ describe('Beta 1: sesión única', () => {
     }
   });
 
+  it.each([true, false, null])('solo restituye al titular con reserva confirmada (%s)', async confirmed => {
+    const { room, player } = await seat();
+    player.connected = false;
+    player.chips = 1000;
+    room.clientMap.delete('s');
+    trackBetaSeat(room, 'jugador', 'original');
+    vi.stubEnv('VITEST', undefined);
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.mocked(SupabaseService.recoverBetaSeat).mockResolvedValueOnce(confirmed);
+    const next = { sessionId: 'vuelta', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    const joining = room.onJoin(next, { ...options, deviceId: 'actual', returnOnly: true });
+    if (confirmed) {
+      await joining;
+      expect(room.state.players.get('vuelta')).toMatchObject({ connected: true, chips: 1000 });
+    } else {
+      await expect(joining).rejects.toThrow(/reserva/);
+      expect(room.state.players.get('s')).toBe(player);
+      expect(next.send).not.toHaveBeenCalled();
+    }
+    expect(SupabaseService.recoverBetaSeat).toHaveBeenCalledExactlyOnceWith('jugador', room.roomId, 'original', 'actual');
+  });
+
   it('la caída de Auth no liquida la plaza al expirar la espera nativa', async () => {
     const { room, client, player } = await seat();
+    trackBetaSeat(room, 'jugador', 'original');
+    const recover = vi.mocked(SupabaseService.recoverBetaSeat).mockResolvedValueOnce(null);
     const remove = vi.spyOn(room, 'removePlayer');
     vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(null);
     await room.sessions.reconcile();
@@ -490,8 +517,11 @@ describe('Beta 1: sesión única', () => {
       expect(remove).not.toHaveBeenCalled();
       expect(room.state.players.get('s')).toBe(player);
       expect(room.clientMap.has('s')).toBe(false);
+      expect(recover).not.toHaveBeenCalled();
       vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'actual']]));
-      await vi.advanceTimersByTimeAsync(6_000);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(recover).toHaveBeenCalledTimes(2);
+      expect(recover).toHaveBeenCalledWith('jugador', room.roomId, 'original', 'actual');
       expect(remove).not.toHaveBeenCalled();
       expect(player.connected).toBe(false);
       await vi.advanceTimersByTimeAsync(60_000);

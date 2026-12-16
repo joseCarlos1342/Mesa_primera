@@ -42,4 +42,21 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.rotate_my_profile_device() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.rotate_my_profile_device() TO authenticated;
+-- Solo el motor puede reactivar la misma reserva tras una interrupción.
+-- Serializar con las entradas y las recargas. Nunca insertar ni cambiar el titular.
+CREATE FUNCTION public.recover_beta_seat(
+  p_user_id uuid, p_room_id text, p_lease_id uuid, p_device text
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  PERFORM 1 FROM public.profiles WHERE id=p_user_id AND role='player' AND is_banned IS FALSE
+    AND last_device_id=nullif(p_device,'') FOR SHARE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM pg_advisory_xact_lock(('x'||left(replace(p_user_id::text,'-',''),16))::bit(64)::bigint);
+  UPDATE public.table_seats SET last_seen_at=greatest(last_seen_at,clock_timestamp())
+    WHERE user_id=p_user_id AND room_id=p_room_id AND beta_lease_id=p_lease_id;
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.recover_beta_seat(uuid,text,uuid,text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.recover_beta_seat(uuid,text,uuid,text) TO service_role;
 COMMIT;
