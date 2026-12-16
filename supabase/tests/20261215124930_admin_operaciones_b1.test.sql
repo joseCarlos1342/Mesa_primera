@@ -75,6 +75,14 @@ BEGIN
  THEN RAISE EXCEPTION 'Se permite crear difusiones sin confirmar las entregas'; END IF;
  IF (public.admin_send_broadcast('promo','Título','Mensaje')->>'audienceCount')::int IS DISTINCT FROM 1
  THEN RAISE EXCEPTION 'Audiencia incorrecta'; END IF;
+ BEGIN
+   INSERT INTO public.notifications(user_id,type,title,body,broadcast_id)
+     VALUES(a,'promo','Título','Mensaje',(SELECT id FROM public.broadcast_messages WHERE admin_id=a AND title='Título'));
+   RAISE EXCEPTION 'Se admitió una entrega fuera de la audiencia y sin recibo';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ IF has_table_privilege('authenticated','public.notifications','INSERT')
+    OR has_table_privilege('anon','public.notifications','INSERT')
+ THEN RAISE EXCEPTION 'La entrega directa sigue habilitada'; END IF;
  IF NOT EXISTS(SELECT 1 FROM public.admin_broadcast_history(50) WHERE audience_count=1 AND read_count=0)
  THEN RAISE EXCEPTION 'Historial incorrecto'; END IF;
  BEGIN

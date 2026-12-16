@@ -21,9 +21,12 @@ vi.mock("livekit-server-sdk", () => ({
 }));
 
 import { redis } from "../redis";
-import { retryVoiceRemovals, scheduleVoiceRemoval } from "../voice-removals";
+import { clearPreviousVoices, retireVoiceSeat, retryVoiceRemovals, scheduleVoiceRemoval } from "../voice-removals";
 vi.mock("../redis", () => ({
-  redis: { zadd: vi.fn(), eval: vi.fn(), zrem: vi.fn().mockResolvedValue(1) },
+  redis: {
+    zadd: vi.fn(), eval: vi.fn(), zrem: vi.fn().mockResolvedValue(1),
+    get: vi.fn().mockResolvedValue(null), setex: vi.fn().mockResolvedValue("OK"),
+  },
 }));
 
 import { LiveKitModerationService } from "../LiveKitModerationService";
@@ -86,6 +89,39 @@ describe("LiveKitModerationService", () => {
     } finally {
       now.mockRestore();
     }
+  });
+
+  it("la sala reconoce la retirada que confirmó otro motor sin volver a reclamar el asiento", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000005";
+    const room = { roomId: "mesa" };
+    const entry = JSON.stringify([room.roomId, seat]);
+    removeParticipant.mockRejectedValueOnce(new Error("offline"));
+    await expect(retireVoiceSeat(room, "jugador", seat)).resolves.toBe(false);
+    vi.mocked(redis.eval).mockResolvedValue([entry]);
+    await retryVoiceRemovals();
+    expect(redis.setex).toHaveBeenCalledWith(expect.stringContaining(seat), expect.any(Number), "1");
+    const [receipt] = vi.mocked(redis.setex).mock.calls[0];
+    expect(receipt).not.toContain("jugador");
+    vi.mocked(redis.get).mockResolvedValueOnce("1");
+    removeParticipant.mockClear();
+    await expect(clearPreviousVoices(room, "jugador", "nuevo")).resolves.toBe(true);
+    await expect(clearPreviousVoices(room, "jugador", "nuevo")).resolves.toBe(true);
+    expect(redis.get).toHaveBeenCalledWith(receipt);
+    expect(removeParticipant).not.toHaveBeenCalled();
+    expect(redis.zadd).toHaveBeenCalledTimes(1);
+  });
+
+  it("recupera el borrado de la cola sin repetir una revocación confirmada", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000006";
+    const entry = JSON.stringify(["mesa", seat]);
+    vi.mocked(redis.eval).mockResolvedValue([entry]);
+    vi.mocked(redis.zrem).mockRejectedValueOnce(new Error("offline"));
+    await expect(retryVoiceRemovals()).rejects.toThrow("offline");
+    expect(redis.setex).toHaveBeenCalledWith(expect.stringContaining(seat), 86_400, "1");
+    vi.mocked(redis.get).mockResolvedValueOnce("1");
+    await retryVoiceRemovals();
+    expect(redis.zrem).toHaveBeenCalledTimes(2);
+    expect(removeParticipant).toHaveBeenCalledTimes(1);
   });
 
   it("mantiene el asiento pendiente si el proveedor responde 404 al corte de revocación", async () => {
