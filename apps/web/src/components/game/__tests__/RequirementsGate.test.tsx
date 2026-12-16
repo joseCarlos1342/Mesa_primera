@@ -90,6 +90,18 @@ describe('RequirementsGate', () => {
     expect(screen.queryByRole('button', { name: 'Permitir micrófono y avisos' })).not.toBeInTheDocument()
   })
 
+  it('no ofrece pedir permisos ni instalar cuando solo falla un requisito técnico indispensable y marca opcionales', () => {
+    mockCheck([
+      item({ id: 'https', state: 'fail', mandatory: true, label: 'Conexión segura' }),
+      item({ id: 'microphone', state: 'fail', mandatory: false, label: 'Micrófono' }),
+      item({ id: 'app', state: 'pending', mandatory: false, label: 'App instalada' }),
+    ])
+    render(<RequirementsGate><div /></RequirementsGate>)
+    expect(screen.queryByRole('button', { name: 'Permitir micrófono y avisos' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Instalar la app' })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Opcional')).toHaveLength(2)
+  })
+
   it('no ofrece pedir permisos si el dispositivo es insuficiente', () => {
     mockCheck([item({ id: 'device', state: 'fail' })])
     render(<RequirementsGate><div /></RequirementsGate>)

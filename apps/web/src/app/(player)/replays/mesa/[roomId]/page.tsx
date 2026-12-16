@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Film, TrendingDown, Trophy } from "lucide-react";
 import { getPlayerReplaysForRoom, type ReplayFilters } from "@/app/actions/replays";
+import { ReplayListError } from "@/components/replay/ReplayListError";
 import { EmptyState, ListRow, Money, PageHeader, RowList, playerButton } from "@/components/player/PlayerUI";
 import { REPLAY_PERIODS, periodLabel, replayQuery } from "@/components/replay/ReplayFilters";
 
@@ -23,7 +24,8 @@ export default async function MesaDetailPage({ params, searchParams }: Props) {
     from: typeof query.from === "string" ? query.from : undefined,
     to: typeof query.to === "string" ? query.to : undefined,
   };
-  const replays = await getPlayerReplaysForRoom(roomId, filters);
+  const result = await getPlayerReplaysForRoom(roomId, filters);
+  const replays = result.ok ? result.rows : [];
 
   return (
     <div className="max-w-4xl">
@@ -31,14 +33,20 @@ export default async function MesaDetailPage({ params, searchParams }: Props) {
         back={{ href: `/replays${replayQuery(filters)}`, label: "Repeticiones" }}
         title="Partidas de la mesa"
         lead={
-          <>
-            {replays.length} {replays.length === 1 ? "partida" : "partidas"} · {periodLabel(filters.period)} · mesa{" "}
-            <span className="font-mono text-[#bdb7a6]">{roomId.substring(0, 8)}</span>
-          </>
+          result.ok ? (
+            <>
+              {replays.length} {replays.length === 1 ? "partida" : "partidas"} · {periodLabel(filters.period)} · mesa{" "}
+              <span className="font-mono text-[#bdb7a6]">{roomId.substring(0, 8)}</span>
+            </>
+          ) : (
+            "No pudimos mostrar el resumen de esta mesa."
+          )
         }
       />
 
-      {replays.length === 0 ? (
+      {!result.ok ? (
+        <ReplayListError code={result.code} roomId={roomId} />
+      ) : replays.length === 0 ? (
         <EmptyState
           icon={Film}
           title="No hay partidas grabadas"

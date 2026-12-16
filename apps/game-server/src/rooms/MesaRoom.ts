@@ -1,4 +1,4 @@
-import { Room, Client } from "colyseus";
+import { Room, Client, SchemaSerializer } from "colyseus";
 import { GameState, LateralAward, Player } from "../schemas/GameState";
 import { SupabaseService, type RecoveryFinancialEvidence, type RecoveryFinancialExpectation } from "../services/SupabaseService";
 import { AlertService } from "../services/AlertService";
@@ -12,7 +12,7 @@ import {
   separatePiqueDepartureRequiresReview, winnerStakeAtLevel,
 } from "./core/PotManager";
 import { activeDealContains, discardDepartureRequiresReview, lockInterruptedDeal, startDealGeneration } from "./core/DealParticipants";
-import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleAdminBan, handleDeleteRoom, handleAdminResolvePlayer, handleSanctionKick } from "./commands/AdminCommand";
+import { removeModeratedPlayer, handleAdminKick, handleAdminMute, handleAdminUnmute, handleAdminBan, handleDeleteRoom, handleAdminResolvePlayer, handleSanctionKick } from "./commands/AdminCommand";
 import { handleProposePique, handleVotePique } from "./commands/PiqueVotingCommand";
 import { handleLookupPlayer } from "./commands/LookupCommand";
 import { handleTransfer } from "./commands/TransferCommand";
@@ -46,7 +46,9 @@ import { SnapshotBuilder, type AnimationHint, type StateLike } from "../services
 import { MIN_BALANCE_CENTS, COLYSEUS_CONSENTED_CLOSE_CODE, TURN_TIMEOUT_SECONDS, SHOWDOWN_TIMEOUT_SECONDS, MAX_LEDGER_ENTRY_CENTS } from "./core/constants";
 import { isRecoverableGamePhase, stableJson, type RecoveryRoomContext } from "../services/RecoveryPolicy";
 import { isRecoverySnapshotV1 } from "./core/RecoverySnapshot";
-import { resolveVoiceAuthorization, type VoiceAuthorizationResult } from "./voice-authorization";
+import { rememberDepartedVoice, resolveVoiceAuthorization, type VoiceAuthorizationResult } from "./voice-authorization";
+
+type CancellationReceipt = { outcome?: "hand_cancelled" | "unconfirmed" };
 
 export interface MesaMetadata {
   tableName: string;
@@ -191,8 +193,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private earlyAwardsPublished = false;
   private uncalledRefundInFlight = false;
   /** E-010: operación de cancelación pendiente; se reutiliza al reintentar. */
-  private pendingHandCancellation: { gameId: string; operationId: string } | null = null;
-  private handCancellationInFlight: Promise<boolean> | null = null;
+  private pendingHandCancellation: { gameId: string; operationId: string; target: string | null; reason: string } | null = null;
+  private handCancellationInFlight: { run: Promise<boolean>; receipt: CancellationReceipt } | null = null;
   /** Espectadores admin (no reciben cartas, solo observan estado público). */
   public spectators = new Map<string, Client>();
   /** Identidad Supabase de cada espectador admin activo, indexada por sesión. */
@@ -379,95 +381,98 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Subscribe to single-session kick events ──
     setupSessionKickListener(this);
-    startTableSeatHeartbeat(this);
+    this.seatHeartbeat = startTableSeatHeartbeat(this);
 
     this.onMessage("delete-room", async (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
-      handleDeleteRoom(this, client, message);
+      if (this.recoveryLocked || (this.financialReviewLocked && !this.hasPendingHandCancellation())) return;
+      await handleDeleteRoom(this, client, message);
     });
 
     this.onMessage("toggleReady", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleToggleReady(this, client, message);
     });
 
     // ── Pique Fijo: Propuesta y Votación Democrática ──
 
     this.onMessage("propose_pique", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleProposePique(this, client, message);
     });
 
     this.onMessage("vote_pique", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleVotePique(this, client, message);
     });
 
     // ── Sala de espera: jugador sin saldo ──
     this.onMessage("broke-choice", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       void handleBrokeChoice(this, client, message);
     });
     this.onMessage("spectator-vote", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleSpectatorVote(this, client, message);
     });
     this.onMessage("recharge-wait-vote", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleRechargeWaitVote(this, client, message);
     });
 
     // Abandono explícito: el jugador decidió irse voluntariamente
     this.onMessage("abandon", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleAbandon(this, client);
     });
 
     this.onMessage("action", async (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       await handlePlayerAction(this, client, message);
     });
 
     this.onMessage("dismiss-reveal", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleDismissReveal(this, client);
     });
 
     // ── Llevo Juego: jugador que pasó con juego reclama el pique durante DESCARTE ──
     this.onMessage("llevo-juego", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleLlevoJuego(this, client);
     });
 
     // ── Resolución inmediata de Llevo Juego / No Llevo en cualquier fase de apuestas ──
     this.onMessage("paso-juego-response", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handlePasoJuegoResponse(this, client, message);
     });
 
     // ── Respuesta a la re-pregunta de juego tras all-check con juego detectado ──
     this.onMessage("juego-validation-response", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleJuegoValidationResponse(this, client, message);
     });
 
     this.onMessage("dismiss-showdown", (client) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleDismissShowdown(this, client);
     });
 
     this.onMessage("declarar-juego", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleDeclararJuego(this, client, message);
     });
 
     this.onMessage("show-muck", (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
       handleShowMuck(this, client, message);
     });
 
     // ── Admin Moderation (spectator-only) ──
 
+    this.onMessage("admin:request-overview", (client) => {
+      if (this.spectators.get(client.sessionId) === client) this.sendOverview(client);
+    });
     this.onMessage("admin:resolve-player", async (client, message) => {
       await handleAdminResolvePlayer(this, client, message);
     });
@@ -713,7 +718,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   async onJoin(client: Client, options: any) {
-    return handleConnectionJoin(this, client, options);
+    if (options?.spectator === true) {
+      this.observers.add(client);
+      if (this.recoveryLocked || this.recoveryContext) throw new Error("Supervisión no disponible");
+    }
+    await handleConnectionJoin(this, client, options);
+    if (this.observers.has(client)) this.lastOverview = "";
   }
 
   async onAuth(_client: Client, options: any) {
@@ -828,6 +838,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     // Transferir mientras el asiento saliente aún ancla el orden circular.
     if (this.state.phase !== 'LOBBY' && this.state.activeManoId === sessionId) this.transferMano();
     const removedUserId = this.state.players.get(sessionId)?.supabaseUserId;
+    if (leavingPlayer) rememberDepartedVoice(this, leavingPlayer);
     this.state.players.delete(sessionId);
     this.clientMap.delete(sessionId);
     if (removedUserId) {
@@ -897,20 +908,38 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     // Si nadie queda en la mesa, limpiar por si acaso
     if (this.state.players.size === 0) {
       this.resetRoomState();
-    } else if (discarding && !this.getPlayers().some(p => !p.isFolded && !p.isWaiting)) {
-      // Los asientos en espera no pueden heredar la mano. Si había dinero, la guarda anterior bloqueó.
+    } else if (!this.financialReviewLocked && !this.recoveryLocked) {
+      const emptyDiscard = discarding && !this.getPlayers().some(p => !p.isFolded && !p.isWaiting);
+      if (!emptyDiscard && !finishPiqueReveal && !leavingPiqueTurn && !pendingCanto
+          && !leavingOpeningBetTurn && !leavingDiscardTurn && !leavingLateTurn) return;
+      const startFrom = nextPiqueSeat ?? nextSeat;
+      if (this.state.adminPaused) {
+        const start = Math.max(0, startFrom ? this.seatOrder.indexOf(startFrom) : 0);
+        this.deferredDeparture = {
+          hand: this.adminHandId, phase: this.state.phase,
+          seats: [...this.seatOrder.slice(start), ...this.seatOrder.slice(0, start)]
+            .map(sessionId => ({ sessionId, userId: this.state.players.get(sessionId)?.supabaseUserId })),
+        };
+        this.clearTurnTimer();
+      } else this.resumeDeparture(startFrom);
+    }
+  }
+
+  private resumeDeparture(nextSeat?: string) {
+    const phase = this.state.phase;
+    if ((phase === 'DESCARTE' || phase === 'COMPLETAR_DESCARTE')
+        && !this.getPlayers().some(p => !p.isFolded && !p.isWaiting)) {
       this.cleanupRound();
-    } else if (finishPiqueReveal) {
-      handleDismissReveal(this, undefined, nextPiqueSeat);
-    } else if (leavingPiqueTurn && nextSeat && !this.financialReviewLocked && !this.recoveryLocked) {
+    } else if (phase === 'PIQUE_REVEAL') {
+      handleDismissReveal(this, undefined, nextSeat);
+    } else if (phase === 'PIQUE') {
       this.advanceTurnPhase2(nextSeat);
-    } else if ((pendingCanto || leavingOpeningBetTurn) && nextSeat) {
-      void this.advanceTurnBetting(nextSeat, this.getNextPhaseCallback('APUESTA_4_CARTAS'));
-    } else if (leavingDiscardTurn && !this.financialReviewLocked && !this.recoveryLocked) {
+    } else if (phase === 'DESCARTE') {
       this.advanceTurnPhaseDescarte(nextSeat);
-    } else if (leavingLateTurn && !this.financialReviewLocked && !this.recoveryLocked) {
-      if (this.state.phase === 'DECLARAR_JUEGO') this.advanceTurnDeclarar(nextSeat);
-      else void this.advanceTurnBetting(nextSeat, this.getNextPhaseCallback(this.state.phase));
+    } else if (phase === 'DECLARAR_JUEGO') {
+      this.advanceTurnDeclarar(nextSeat);
+    } else if (phase === 'APUESTA_4_CARTAS' || this.isLateDecisionPhase) {
+      void this.advanceTurnBetting(nextSeat, this.getNextPhaseCallback(phase));
     }
   }
 
@@ -930,32 +959,246 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * jugador (lobby o cancelación confirmada). Ante cualquier otra respuesta la
    * mesa queda bloqueada para revisión y no se toca ninguna ficha.
    */
+  private seatHeartbeat?: (typeof this.clock.delayed)[number];
+  private adminBusy = false;
+  private pendingAdminClose?: { hand: string; lock: number };
+  private deferredDeparture?: { hand: string; phase: string; seats: { sessionId: string; userId?: string }[] };
+  private readonly pausedTimers = new Set<(typeof this.clock.delayed)[number]>();
+
+  // Solo datos operativos. Nunca serializar el estado, los eventos ni los objetos Player.
+  // La supervisión usa mensajes explícitos, nunca el esquema ni los eventos de juego.
+  // Marcar antes de validar el token también cubre la espera de Redis.
+  private readonly observers = new WeakSet<Client>();
+  private lastOverview = "";
+
+  public override setSerializer(serializer: Parameters<Room<{ state: GameState }>["setSerializer"]>[0]) {
+    if (serializer instanceof SchemaSerializer) {
+      const blank = new SchemaSerializer<GameState>();
+      blank.reset(new GameState());
+      const full = serializer.getFullState.bind(serializer);
+      const patches = serializer.applyPatches.bind(serializer);
+      serializer.getFullState = (client, timing) => client && this.observers.has(client)
+        ? blank.getFullState(client, timing) : full(client, timing);
+      serializer.applyPatches = (clients, state, timing) =>
+        patches(clients.filter(client => !this.observers.has(client)), state, timing);
+    }
+    super.setSerializer(serializer);
+  }
+
+  private playersOnly(options: Parameters<Room["broadcastBytes"]>[2] = {}) {
+    const excluded = options.except ? [options.except].flat() : [];
+    return { ...options, except: [...excluded, ...this.clients.filter(client => this.observers.has(client))] };
+  }
+
+  public override broadcast(type: string | number, message?: unknown, options?: Parameters<Room["broadcastBytes"]>[2]) {
+    super.broadcast(type, message, this.playersOnly(options));
+  }
+
+  public override broadcastBytes(type: string | number, message: Uint8Array, options: Parameters<Room["broadcastBytes"]>[2]) {
+    super.broadcastBytes(type, message, this.playersOnly(options));
+  }
+
+  private sendOverview(requester?: Client) {
+    if (!this.spectators.size || this.recoveryLocked || this.recoveryContext) return;
+    const { players, phase, adminPaused } = this.state;
+    const overview = {
+      phase: adminPaused ? "PAUSA" : phase === "LOBBY" ? "LOBBY" : "EN JUEGO",
+      players: Array.from(players, ([id, { nickname, connected }]) => ({ id, nickname, connected })),
+    };
+    if (requester) {
+      requester.send("admin:overview", overview);
+      return;
+    }
+    const next = JSON.stringify(overview);
+    if (next === this.lastOverview) return;
+    this.lastOverview = next;
+    for (const client of this.spectators.values()) client.send("admin:overview", overview);
+  }
+
+  // Los reinicios de pique conservan la partida contable. Las órdenes del
+  // panel solo son válidas para el reparto que el operador vio en el listado.
+  public get adminHandId(): string {
+    // El lobby conserva el id contable incluso cuando se aborta un pique.
+    if (this.state.phase === "LOBBY") return `lobby_${this.currentGameId}`;
+    return this.piqueRestartCount ? `${this.currentGameId}_${this.piqueRestartCount}` : this.currentGameId;
+  }
+
+  public adminOverview() {
+    if (this.recoveryContext || this.recoveryLocked || this.roomDisposed) return null;
+    const { players, phase, maxPlayers, adminPaused } = this.state;
+    return {
+      id: this.roomId, gameId: this.adminHandId,
+      name: this.metadata?.tableName || "Mesa",
+      status: this.financialReviewLocked ? "review" : adminPaused ? "paused" : phase === "LOBBY" ? "waiting" : "playing",
+      max_players: maxPlayers, min_bet_cents: this.metadata?.minEntry ?? MIN_BALANCE_CENTS,
+      players: Array.from(players.entries(), ([id, player], index) => ({
+        id, display_name: player.nickname, seat_number: index + 1,
+        status: player.connected ? "Conectado" : "Reconectando",
+      })),
+    };
+  }
+
+  public onBeforePatch() {
+    // Una operación asíncrona puede terminar la mano mientras la mesa está en pausa.
+    if (this.state.adminPaused && this.state.phase === "LOBBY") this.setAdminPause(false);
+    this.sendOverview();
+    if (!this.state.adminPaused) return;
+    // También se pausan temporizadores creados por operaciones asíncronas en curso.
+    for (const timer of this.clock.delayed) {
+      if (timer.active && !timer.paused && timer !== this.seatHeartbeat) {
+        this.pausedTimers.add(timer);
+        timer.pause();
+      }
+    }
+  }
+
+  private setAdminPause(paused: boolean) {
+    this.state.adminPaused = paused;
+    if (paused) this.onBeforePatch();
+    else {
+      for (const timer of this.pausedTimers) if (timer.active) timer.resume();
+      this.pausedTimers.clear();
+      const pending = this.deferredDeparture;
+      this.deferredDeparture = undefined;
+      if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed) return;
+      if (pending && pending.hand === this.adminHandId && pending.phase === this.state.phase) {
+        // En pausa puede cambiar la sesión o salir también el relevo.
+        const players = this.getPlayers();
+        for (const { sessionId, userId } of pending.seats) {
+          const next = userId ? players.find(player => player.supabaseUserId === userId) : this.state.players.get(sessionId);
+          if (!next || next.isWaiting || !this.seatOrder.includes(next.id)) continue;
+          this.resumeDeparture(next.id);
+          return;
+        }
+        this.resumeDeparture();
+      } else if (this.turnTimer && !this.turnTimer.active && this.state.turnPlayerId) {
+        // La cola pudo descartar una autoacción ya vencida al entrar en pausa.
+        this.startTurnTimer();
+      }
+    }
+  }
+
+  // La sala confirma incluso si el proceso solicitante ya agotó su espera.
+  public async adminControlWithReceipt(gameId: string, action: string, playerId: string | undefined, ticket: string) {
+    const result = await this.adminControl(gameId, action, playerId);
+    const outcome = result === true ? "applied" : result === false ? "rejected" : result;
+    await SupabaseService.finishRoomCommand(ticket, outcome).catch(() => false);
+    return result;
+  }
+
+  public async adminControl(gameId: string, action: string, playerId?: string): Promise<boolean | "voice_pending" | "hand_cancelled" | "unconfirmed"> {
+    const pending = this.pendingAdminClose;
+    const retry = action === "close" && pending?.hand === gameId && pending?.lock === this.financialLockEpoch
+      && this.financialReviewLocked && this.handAwardsPublished && this.state.phase !== "LOBBY";
+    if (this.adminBusy || this.roomDisposed || this.recoveryLocked || this.recoveryContext || this.closingAwardsInFlight ||
+        gameId !== this.adminHandId || (this.financialReviewLocked && !retry && !this.hasPendingHandCancellation())) return false;
+    this.adminBusy = true;
+    // La base puede cancelar la mano aunque después no se pueda cerrar o expulsar.
+    const receipt: CancellationReceipt = {};
+    const cancel = (id: string | null, reason: string) => this.cancelActiveHand(id, reason, receipt);
+    try {
+      if (action === "pause" || action === "resume") {
+        if (this.financialReviewLocked || this.closingRefundInFlight || this.ledgerWritesInFlight ||
+            this.piqueSettlementInFlight || this.state.phase === "LOBBY") return false;
+        this.setAdminPause(action === "pause");
+        return true;
+      }
+      if (action === "kick" && playerId) {
+        const removed = await removeModeratedPlayer(this, playerId, cancel);
+        return removed || receipt.outcome || false;
+      }
+      if (action !== "close" || this.closingRefundInFlight) return false;
+      if (this.handAwardsPublished && this.state.phase !== "LOBBY") {
+        if (this.ledgerWritesInFlight || this.pendingPiqueSettlement ||
+            this.apuesta4PiqueClosing || this.piqueSettlementInFlight || this.hasPendingHandCancellation()) return false;
+        // El replay puede seguir guardándose. Confirmar el cierre sin repetir los premios.
+        const closingGame = this.currentGameId;
+        this.closingAwardsInFlight = true;
+        try {
+          // Una vez solicitado, el cierre puede haberse aplicado incluso sin acuse.
+          receipt.outcome = "unconfirmed";
+          const finished = await SupabaseService.finishGameSession(closingGame).catch(() => false);
+          if (this.roomDisposed || closingGame !== this.currentGameId) return receipt.outcome;
+          if (!finished) {
+            if (this.financialReviewLocked) return receipt.outcome;
+            this.lockForFinancialReview('Mesa bloqueada: no se confirmó el cierre de la mano.');
+            this.pendingAdminClose = { hand: gameId, lock: this.financialLockEpoch };
+            void AlertService.recoveryManualReview(closingGame, this.roomId).catch(() => undefined);
+            return receipt.outcome;
+          }
+          if (retry && this.financialLockEpoch === pending?.lock) {
+            this.financialLockState = false;
+            this.pendingAdminClose = undefined;
+          }
+          this.recoveryGameSessionReady = false;
+        } finally {
+          this.closingAwardsInFlight = false;
+        }
+        this.cleanupRound();
+      } else if (this.state.phase !== "LOBBY" && !await cancel(null, "Cierre administrativo de sala")) {
+        return receipt.outcome ?? false;
+      }
+      if (this.financialReviewLocked || this.roomDisposed || this.state.phase !== "LOBBY") return receipt.outcome ?? false;
+      await this.disconnect();
+      return true;
+    } catch (error) {
+      if (receipt.outcome) return receipt.outcome;
+      throw error;
+    } finally {
+      this.adminBusy = false;
+    }
+  }
+
   public hasPendingHandCancellation(): boolean {
     return this.pendingHandCancellation?.gameId === this.currentGameId && Boolean(this.currentGameId);
   }
 
-  public cancelActiveHand(offenderSessionId: string, reason: string): Promise<boolean> {
-    // Dos órdenes simultáneas comparten la misma cancelación.
-    if (this.handCancellationInFlight) return this.handCancellationInFlight;
-    const run = this.runHandCancellation(offenderSessionId, reason);
-    this.handCancellationInFlight = run;
-    void run.finally(() => { if (this.handCancellationInFlight === run) this.handCancellationInFlight = null; }).catch(() => undefined);
+  public cancelActiveHand(offenderSessionId: string | null, reason: string, receipt?: CancellationReceipt): Promise<boolean> {
+    // En una reconexión cambia la sesión, pero la orden sigue perteneciendo al mismo usuario.
+    const target = offenderSessionId === null ? null
+      : this.state.players.get(offenderSessionId)?.supabaseUserId || `session:${offenderSessionId}`;
+    const pending = this.pendingHandCancellation;
+    if (pending && (pending.gameId !== this.currentGameId || pending.target !== target || pending.reason !== reason)) {
+      return Promise.resolve(false);
+    }
+    const active = this.handCancellationInFlight;
+    if (active) {
+      if (!pending) return Promise.resolve(false);
+      if (!receipt) return active.run;
+      return active.run.finally(() => { receipt.outcome = active.receipt.outcome; });
+    }
+    const progress = receipt ?? {};
+    const run = this.runHandCancellation(offenderSessionId, reason, target, progress);
+    this.handCancellationInFlight = { run, receipt: progress };
+    void run.finally(() => { if (this.handCancellationInFlight?.run === run) this.handCancellationInFlight = null; }).catch(() => undefined);
     return run;
   }
 
-  private async runHandCancellation(offenderSessionId: string, reason: string): Promise<boolean> {
-    if (this.closingRefundInFlight) return false;
+  private async runHandCancellation(
+    offenderSessionId: string | null, reason: string, target: string | null, receipt: CancellationReceipt,
+  ): Promise<boolean> {
+    if (this.closingRefundInFlight || this.closingAwardsInFlight) return false;
     if (this.state.phase === 'LOBBY') return true;
+    // La fila de la partida debe existir antes de pedir una cancelación contable.
+    if (this.state.phase === 'BARAJANDO' && this.recoveryGameCreation && !this.recoveryGameSessionReady) return false;
     if (this.declarationLateral) {
       this.lockDeclarationLateral();
       return false;
     }
     const gameId = this.currentGameId;
-    const offender = this.state.players.get(offenderSessionId);
-    if (!offender || !gameId || this.roomDisposed || this.recoveryLocked || this.restoredGameId === gameId) return false;
+    const offender = offenderSessionId === null ? null : this.state.players.get(offenderSessionId);
+    if ((offenderSessionId !== null && !offender) || !gameId || this.roomDisposed || this.recoveryLocked || this.restoredGameId === gameId) return false;
     const retry = this.pendingHandCancellation?.gameId === gameId ? this.pendingHandCancellation : null;
     if (this.financialReviewLocked && !retry) return false;
-    const pending = retry ?? { gameId, operationId: crypto.randomUUID() };
+    // El sorteo inicial todavía no tiene fila en games. Solo se puede cancelar
+    // localmente si no existen cartas, aportes o escrituras pendientes.
+    if (this.state.phase === 'STARTING' && this.introBeforeGameCreation === gameId && !retry) {
+      const participant = this.getPlayers().find(player => activeDealContains(this, player));
+      if (!participant) return false;
+      this.cancelUnwrittenIntro(participant);
+      return this.introBeforeGameCreation === undefined;
+    }
+    const pending = retry ?? { gameId, operationId: crypto.randomUUID(), target, reason };
     this.pendingHandCancellation = pending;
     this.lockForFinancialReview('Mano en pausa: moderación en curso.');
     this.clearShowdownAutoTimer();
@@ -989,9 +1232,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       return true;
     }
 
+    receipt.outcome = "unconfirmed";
     const result = await SupabaseService.cancelActiveHand({
-      gameId, operationId: pending.operationId, offenderUserId: offender.supabaseUserId || null, reason,
+      gameId, operationId: pending.operationId, offenderUserId: offender?.supabaseUserId || null, reason,
     });
+    if (result.status === "cancelled") receipt.outcome = "hand_cancelled";
+    else if (result.status !== "uncertain") delete receipt.outcome;
     if (this.currentGameId !== gameId || this.roomDisposed) return false;
     if (result.status !== 'cancelled') {
       return blocked(result.status === 'uncertain'
@@ -1012,6 +1258,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.pendingPiqueSettlement = null; // La base ya concilió ese pique, incluso si se perdió el acuse.
     this.piqueSettlementInFlight = undefined;
     this.financialLockState = false;
+    this.deferredDeparture = undefined;
+    this.setAdminPause(false);
     this.resetRoomState({ refundedByLedger: true });
     this.state.lastAction = 'Mano cancelada por moderación. Se devolvieron los aportes.';
     return true;
@@ -1266,7 +1514,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * La acción depende de la fase y del estado del jugador.
    */
   private executeTimeoutAction() {
-    this.turnTimer = undefined;
+    // Conservar el reloj vencido hasta el próximo cambio de turno permite
+    // distinguir una autoacción descartada por pausa de un turno sin reloj.
     if (this.recoveryLocked || this.financialReviewLocked) return;
     if (this.state.phase === 'PIQUE_REVEAL' && !this.pendingLlevoJuegoPlayerId) {
       handleDismissReveal(this);
@@ -1438,6 +1687,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     startDealGeneration(this);
     this.introBeforeGameCreation = undefined;
     this.state.phase = 'LOBBY';
+    this.setAdminPause(false);
     this.state.isFirstGame = true;
     this.state.lastAction = 'Sorteo cancelado antes del reparto.';
     this.state.turnPlayerId = '';
@@ -1715,7 +1965,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         void AlertService.settlementFailed("pique", pending.winnerUserId, pending.gameId, `pique_settlement_uncertain op=${pending.operationId}`, this.roomId);
         return;
       }
-      await new Promise<void>(resolve => this.clock.setTimeout(resolve, delay));
+      // La pausa del reloj de juego no debe detener la conciliación del ledger.
+      // canContinue vuelve a validar la partida y el estado de la sala al despertar.
+      await new Promise<void>(resolve => setTimeout(resolve, delay));
     }
   }
 
@@ -2244,8 +2496,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.state.turnPlayerId = '';
     const phase = this.state.phase;
     this.clock.setTimeout(() => {
+      // Solo cleanupRound consume la evidencia del premio al confirmar el cierre.
       if (!this.apuesta4CleanupPending) return;
-      this.apuesta4CleanupPending = false;
       if (this.currentGameId === gameId && this.state.phase === phase
           && !this.financialReviewLocked && !this.recoveryLocked) this.cleanupRound();
     }, 3000);

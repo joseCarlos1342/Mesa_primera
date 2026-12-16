@@ -36,6 +36,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 export default function ServerLogPage() {
   const searchParams = useSearchParams();
   const [alerts, setAlerts] = useState<ServerAlert[]>([]);
+  const [resolutionError, setResolutionError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -77,10 +78,15 @@ export default function ServerLogPage() {
 
   const handleResolve = (alertId: string) => {
     startTransition(async () => {
-      await resolveAlert(alertId);
-      setAlerts((prev) =>
-        prev.map((a) => (a.id === alertId ? { ...a, resolved: true, resolved_at: new Date().toISOString() } : a))
-      );
+      setResolutionError(false);
+      try {
+        const resolvedAt = await resolveAlert(alertId);
+        setAlerts((prev) =>
+          prev.map((a) => (a.id === alertId ? { ...a, resolved: true, resolved_at: resolvedAt } : a))
+        );
+      } catch {
+        setResolutionError(true);
+      }
     });
   };
 
@@ -121,6 +127,9 @@ export default function ServerLogPage() {
   return (
     <div className="space-y-4">
       {header}
+      {resolutionError && (
+        <p role="alert" className="text-sm text-adm-danger">No se pudo confirmar la resolución. Vuelve a intentarlo.</p>
+      )}
 
       <div className="flex flex-col gap-2 rounded-xl border border-adm-line bg-adm-surface p-3 lg:flex-row lg:items-center">
         <Input

@@ -8,6 +8,7 @@ import { emitBroadcastToClients } from "./services/socket";
 import { isDraining } from "./runtime-state";
 import { isInternalRequest } from "./services/internal-api";
 import { getRecoveryHealth, recoveryMetrics } from "./services/RecoveryObservability";
+import { adminRooms } from "./services/admin-rooms";
 import { createLiveKitAuthorizationHandler } from "./services/LiveKitAuthorizationService";
 
 export default defineServer({
@@ -119,6 +120,7 @@ export default defineServer({
             res.json({ ok: true });
         });
 
+        app.post("/api/internal/admin/rooms", adminRooms);
         app.post("/api/internal/livekit/authorize", createLiveKitAuthorizationHandler());
 
         app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {

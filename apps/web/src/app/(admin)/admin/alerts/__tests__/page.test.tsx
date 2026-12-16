@@ -2,19 +2,13 @@ import { act } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import AdminAlertsPage from '../page'
 import { createClient } from '@/utils/supabase/client'
-import { client as colyseusClient } from '@/lib/colyseus'
+import { getActiveGames } from '@/app/actions/admin-tables'
 
 jest.mock('@/utils/supabase/client', () => ({
   createClient: jest.fn(),
 }))
 
-jest.mock('@/lib/colyseus', () => ({
-  client: {
-    http: {
-      get: jest.fn(),
-    },
-  },
-}))
+jest.mock('@/app/actions/admin-tables', () => ({ getActiveGames: jest.fn() }))
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -35,7 +29,7 @@ type HelpRequest = {
 }
 
 const mockCreateClient = createClient as jest.MockedFunction<typeof createClient>
-const mockRoomList = colyseusClient.http.get as jest.MockedFunction<typeof colyseusClient.http.get>
+const mockRoomList = getActiveGames as jest.MockedFunction<typeof getActiveGames>
 
 const removeChannel = jest.fn()
 const update = jest.fn()
@@ -146,7 +140,7 @@ describe('AdminAlertsPage', () => {
     ]
     update.mockReturnValue({ eq: jest.fn(() => Promise.resolve({ error: null })) })
     mockCreateClient.mockReturnValue(makeSupabaseClient() as unknown as ReturnType<typeof createClient>)
-    mockRoomList.mockResolvedValue({ data: [{ roomId: 'room-alpha-1', clients: 3, metadata: { phase: 'PIQUE' } }] } as Awaited<ReturnType<typeof colyseusClient.http.get>>)
+    mockRoomList.mockResolvedValue([{ id: 'room-alpha-1', name: 'PIQUE', players: [{}, {}, {}] }] as Awaited<ReturnType<typeof getActiveGames>>)
   })
 
   afterEach(() => {
@@ -195,7 +189,7 @@ describe('AdminAlertsPage', () => {
 
     render(<AdminAlertsPage />)
 
-    expect(await screen.findByText('Sin mesas activas')).toBeInTheDocument()
+    expect(await screen.findByText('Motor no disponible')).toBeInTheDocument()
     expect(screen.getByText('Sin alertas activas')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /historial/i }))
 
@@ -226,7 +220,7 @@ describe('AdminAlertsPage', () => {
   })
 
   it('tolera que el catálogo de salas no tenga datos', async () => {
-    mockRoomList.mockResolvedValue({ data: undefined } as Awaited<ReturnType<typeof colyseusClient.http.get>>)
+    mockRoomList.mockResolvedValue([])
 
     render(<AdminAlertsPage />)
 

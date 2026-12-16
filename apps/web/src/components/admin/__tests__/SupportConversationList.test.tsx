@@ -25,11 +25,17 @@ jest.mock('@/utils/avatars', () => ({
 
 const mockIo = io as jest.MockedFunction<typeof io>
 const mockCloseSupportTicket = closeSupportTicket as jest.MockedFunction<typeof closeSupportTicket>
-const mockGetSession = jest.fn().mockResolvedValue({ data: { session: { access_token: 'token-admin' } } })
+const session = { access_token: 'token-admin', user: { id: 'admin-1' } }
+let mockAuth: (event: string, value: typeof session | null) => void
+const mockOnAuth = (callback: typeof mockAuth) => {
+  mockAuth = callback
+  callback('INITIAL_SESSION', session)
+  return { data: { subscription: { unsubscribe: jest.fn() } } }
+}
 const originalAudio = global.Audio
 
 jest.mock('@/utils/supabase/client', () => ({
-  createClient: jest.fn(() => ({ auth: { getSession: mockGetSession } })),
+  createClient: jest.fn(() => ({ auth: { onAuthStateChange: mockOnAuth } })),
 }))
 
 type SocketHandler = (payload: never) => void
@@ -43,6 +49,7 @@ function createSocketMock() {
     }),
     emit: jest.fn(),
     disconnect: jest.fn(),
+    removeAllListeners: jest.fn(() => handlers.clear()),
     trigger(event: string, payload: unknown) {
       act(() => handlers.get(event)?.(payload as never))
     },
@@ -141,6 +148,17 @@ describe('SupportConversationList', () => {
     expect(screen.getByText(/Sesión #ticket-a · Atendido/)).toBeInTheDocument()
   })
 
+  it('renueva el token admin y desconecta al cerrar sesión sin aceptar otra identidad', async () => {
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    await waitFor(() => expect(mockIo).toHaveBeenCalled())
+    mockAuth('TOKEN_REFRESHED', { ...session, access_token: 'nuevo' })
+    expect(mockIo).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ auth: { accessToken: 'nuevo' } }))
+    mockAuth('SIGNED_OUT', null)
+    mockAuth('SIGNED_IN', { access_token: 'otro', user: { id: 'otro' } })
+    expect(socket.disconnect).toHaveBeenCalledTimes(2)
+    expect(mockIo).toHaveBeenCalledTimes(2)
+  })
+
   it('usa runtime socket URL y muestra fallbacks de usuario sin nombre', async () => {
     ;(window as Window & typeof globalThis & { __MESA_PRIMERA_RUNTIME_ENV__?: { NEXT_PUBLIC_SOCKET_URL: string } }).__MESA_PRIMERA_RUNTIME_ENV__ = {
       NEXT_PUBLIC_SOCKET_URL: 'https://socket.runtime.test',
@@ -160,13 +178,15 @@ describe('SupportConversationList', () => {
     expect(screen.getByText('Chat Principal')).toBeInTheDocument()
   })
 
-  it('permite cerrar la vista seleccionada sin cerrar el ticket', () => {
+  it.each(['móvil', 'escritorio'])('vuelve a la bandeja en %s sin cerrar el ticket', vista => {
     render(<SupportConversationList adminId="admin-1" initialTickets={[ticket({ id: 'ticket-view-close' })]} />)
 
     fireEvent.click(screen.getByText('Ana Mesa'))
     expect(screen.getByTestId('support-chat')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByTitle('Cerrar vista'))
+    fireEvent.click(vista === 'móvil'
+      ? screen.getByRole('button', { name: 'Volver a la bandeja' })
+      : screen.getByTitle('Cerrar vista'))
 
     expect(screen.getByText('Centro de Comando')).toBeInTheDocument()
     expect(mockCloseSupportTicket).not.toHaveBeenCalled()

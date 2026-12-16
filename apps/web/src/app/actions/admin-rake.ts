@@ -1,5 +1,7 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 
@@ -37,6 +39,7 @@ export async function getAdminRakeData(page: number = 1, pageSize: number = 50) 
     .single();
 
   if (userRecord?.role !== "admin") redirect("/dashboard");
+  if (!await hasAal2(supabase)) redirect("/login/admin/mfa");
 
   // Fetch rake entries with pagination
   const from = (page - 1) * pageSize;

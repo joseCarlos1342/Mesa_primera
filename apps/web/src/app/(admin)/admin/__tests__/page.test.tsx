@@ -42,6 +42,8 @@ const baseStats: AdminDashboardStats = {
   pendingDeposits: 3,
   pendingWithdrawals: 1,
   activeGames: 4,
+  occupiedSeats: null,
+  activeGamesSource: 'estimacion',
   ledgerIntegrityStatus: 'OPERATIVO',
   ledgerIntegrityDiff: 0,
   volume24h: 0,
@@ -52,7 +54,7 @@ const baseStats: AdminDashboardStats = {
   vaultBalance: 2_000_000,
   vaultTotalDeposits: 2_500_000,
   vaultTotalWithdrawals: 500_000,
-  warnings: ['Game server /matchmake/ no responde — usando fallback DB'],
+  warnings: ['El recuento de mesas es una estimación.'],
   fetchedAt: '2026-05-25T12:00:00.000Z',
 }
 
@@ -102,13 +104,38 @@ describe('AdminPage', () => {
     if (activeUsers === null) expect(tile.queryByText('0')).not.toBeInTheDocument()
   })
 
+  it.each([
+    [0, '0 mesas con jugadores'],
+    [1, '1 mesa con jugadores'],
+    [2, '2 mesas con jugadores'],
+  ] as const)('muestra el recuento en vivo de %i mesas', async (activeGames, text) => {
+    mockStats.mockResolvedValue({ ...baseStats, activeGames, activeGamesSource: 'motor', warnings: [] })
+    render(await AdminPage({}))
+    expect(within(screen.getByLabelText('Estado Motor de juego')).getByText(text)).toBeInTheDocument()
+  })
+
+  it.each([0, 1, 3])('prioriza los %i asientos del motor sobre las partidas registradas', async (occupiedSeats) => {
+    mockStats.mockResolvedValue({ ...baseStats, activeGames: occupiedSeats ? 1 : 0, occupiedSeats, activeGamesSource: 'motor' })
+    render(await AdminPage({}))
+    const tile = within(screen.getByRole('link', { name: /jugadores en mesa/i }))
+    expect(tile.getByText(String(occupiedSeats))).toBeInTheDocument()
+    expect(tile.queryByText('Estimación')).not.toBeInTheDocument()
+  })
+
+  it('distingue la ausencia de datos de un recuento de cero mesas', async () => {
+    mockStats.mockResolvedValue({ ...baseStats, activeGames: null, activeGamesSource: 'sin_datos', warnings: [] })
+    render(await AdminPage({}))
+    expect(screen.getByRole('link', { name: /mesas en curso/i })).toHaveTextContent('—')
+    expect(screen.getByLabelText('Estado Motor de juego')).toHaveTextContent('Sin datos')
+  })
+
   it('muestra colas pendientes, salud del sistema, KPIs y tendencias', async () => {
     render(await AdminPage({ searchParams: Promise.resolve({}) }))
 
     expect(mockMetrics).toHaveBeenCalledWith(7)
     expect(screen.getByRole('heading', { level: 1, name: 'Resumen' })).toBeInTheDocument()
     expect(screen.getByText('Actualizado 2026-05-25T12:00:00.000Z')).toBeInTheDocument()
-    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('Game server')
+    expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('estimación')
 
     const deposits = screen.getByRole('link', { name: /depósitos por aprobar/i })
     expect(deposits).toHaveAttribute('href', '/admin/deposits')
@@ -126,6 +153,7 @@ describe('AdminPage', () => {
     expect(screen.getByLabelText('Estado Motor de juego')).toHaveAttribute('data-tone', 'warning')
 
     expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('7')
+    expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('Estimación')
     expect(screen.getByRole('link', { name: /^rake/i })).toHaveTextContent('+100%')
     expect(screen.getByRole('link', { name: /partidas jugadas/i })).toHaveTextContent('Sin periodo previo')
     expect(screen.getByText('1 h 35 min')).toBeInTheDocument()
@@ -140,12 +168,14 @@ describe('AdminPage', () => {
       ledgerIntegrityDiff: 50,
       vaultStatus: 'DESCONOCIDO',
       warnings: [],
+      activeGamesSource: 'motor',
       fetchedAt: '',
     })
 
     render(await AdminPage({ searchParams: Promise.resolve({ period: '30' }) }))
 
     expect(mockMetrics).toHaveBeenCalledWith(30)
+    expect(screen.getByRole('link', { name: /jugadores en mesa/i })).toHaveTextContent('—')
     expect(screen.getByLabelText('Advertencias dashboard')).toHaveTextContent('get_admin_dashboard_metrics')
     expect(screen.getByLabelText('Estado Bóveda')).toHaveAttribute('data-tone', 'neutral')
     expect(screen.getByLabelText('Estado Bóveda')).toHaveTextContent('Sin lectura disponible')

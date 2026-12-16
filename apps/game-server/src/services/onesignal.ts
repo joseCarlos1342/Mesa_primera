@@ -28,8 +28,8 @@ function internalPath(value: unknown): string | undefined {
 }
 
 function getOneSignalConfig() {
-  const appId = process.env.ONESIGNAL_APP_ID || process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID;
-  const apiKey = process.env.ONESIGNAL_REST_API_KEY;
+  const appId = (process.env.ONESIGNAL_APP_ID || process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID)?.trim();
+  const apiKey = process.env.ONESIGNAL_REST_API_KEY?.trim();
 
   if (process.env.ONESIGNAL_APP_ID && process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
     && process.env.ONESIGNAL_APP_ID !== process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID) {
@@ -41,6 +41,15 @@ function getOneSignalConfig() {
   }
 
   return { appId, apiKey };
+}
+
+export function isOneSignalConfigured(): boolean {
+  try {
+    getOneSignalConfig();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function sendOneSignalPush(userId: string, payload: PushPayload, idempotencyKey?: string): Promise<string> {

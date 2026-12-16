@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockRpc } = vi.hoisted(() => {
+const { mockRpc, getUser, single } = vi.hoisted(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
   process.env.SUPABASE_URL = "http://localhost:54321";
-  return { mockRpc: vi.fn() };
+  return { mockRpc: vi.fn(), getUser: vi.fn(), single: vi.fn() };
 });
 
 vi.mock("@supabase/supabase-js", () => ({
-  createClient: vi.fn(() => ({ rpc: mockRpc })),
+  createClient: vi.fn(() => ({
+    rpc: mockRpc, auth: { getUser },
+    from: () => ({ select: () => ({ eq: () => ({ single }) }) }),
+  })),
 }));
 
 vi.mock("../ReplayFileService", () => ({
@@ -23,6 +26,19 @@ import { createHash } from 'node:crypto';
 import { stableJson } from '../RecoveryPolicy';
 import type { RecoverySnapshotV1 } from '../../rooms/MesaRoom';
 import {boot} from '@colyseus/testing';
+
+describe('identidad del asiento de jugador', () => {
+  it('exige rol player confirmado y el mismo usuario autenticado, también en recovery', async () => {
+    getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null });
+    for (const role of ['admin', null, 'player']) {
+      single.mockResolvedValue({ data: { role }, error: null });
+      expect(await SupabaseService.validateRecoveryIdentity('token', 'u1')).toBe(role === 'player');
+    }
+    expect(await SupabaseService.validateRecoveryIdentity('token', 'u2')).toBe(false);
+    single.mockResolvedValue({ data: null, error: { message: 'offline' } });
+    expect(await SupabaseService.validateRecoveryIdentity('token', 'u1')).toBe(false);
+  });
+});
 
 describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
   const input = {

@@ -17,14 +17,21 @@ const maybeSingle = jest.fn()
 const updateEq = jest.fn()
 const upload = jest.fn()
 const getPublicUrl = jest.fn()
+const preferences = jest.fn()
+const savePreference = jest.fn()
+const preferenceResult = jest.fn()
 
 jest.mock('@/app/actions/profile', () => ({
   updateMyProfile: (...args: unknown[]) => updateMyProfile(...args),
 }))
 
 const supabase = {
+  rpc: jest.fn().mockResolvedValue({ error: null }),
   auth: { getUser, updateUser, verifyOtp, signOut },
-  from: jest.fn(() => ({
+  from: jest.fn((table: string) => table === 'push_preferences' ? {
+    select: jest.fn().mockReturnValue({ eq: preferences }),
+    upsert: savePreference,
+  } : ({
     select: jest.fn().mockReturnValue({
       eq: jest.fn().mockReturnValue({ maybeSingle }),
     }),
@@ -102,6 +109,8 @@ function typeOtp(code: string) {
 describe('ProfilePage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    preferences.mockResolvedValue({ data: [], error: null })
+    savePreference.mockReturnValue({ select: () => ({ single: preferenceResult }) })
     jest.useRealTimers()
     getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'jugador@mesa.test' } } })
     maybeSingle.mockResolvedValue({ data: profile, error: null })
@@ -120,6 +129,39 @@ describe('ProfilePage', () => {
       enroll: jest.fn().mockResolvedValue({ ok: true }),
       disable: jest.fn(),
     })
+  })
+
+  it('carga las categorías propias y confirma cada preferencia persistida', async () => {
+    preferences.mockResolvedValueOnce({ data: [{ category: 'invites', enabled: false }], error: null })
+    const row = { user_id: 'user-1', category: 'invites', enabled: true }
+    preferenceResult.mockResolvedValueOnce({ data: row, error: null })
+    await renderLoadedProfile()
+    const invites = await screen.findByRole('checkbox', { name: 'Invitaciones a jugar' })
+    expect(preferences).toHaveBeenCalledWith('user_id', 'user-1')
+    expect(invites).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Billetera y transferencias' })).toBeChecked()
+    fireEvent.click(invites)
+    expect(savePreference).toHaveBeenCalledWith(row, { onConflict: 'user_id,category' })
+    await waitFor(() => expect(invites).toBeChecked())
+  })
+
+  it('no inventa preferencias si falla la carga y permite reintentar', async () => {
+    preferences.mockRejectedValueOnce(new Error('offline'))
+    await renderLoadedProfile()
+    expect(await screen.findByText('No se pudieron cargar tus preferencias.')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByRole('checkbox', { name: 'Invitaciones a jugar' })).toBeChecked()
+  })
+
+  it.each([null, { user_id: 'otro', category: 'invites', enabled: false }])('rechaza confirmaciones incompletas o ajenas: %j', async data => {
+    preferenceResult.mockResolvedValueOnce({ data, error: null })
+    await renderLoadedProfile()
+    const invites = await screen.findByRole('checkbox', { name: 'Invitaciones a jugar' })
+    fireEvent.click(invites)
+    expect(await screen.findByText('No se pudo confirmar el cambio. Inténtalo de nuevo.')).toBeInTheDocument()
+    expect(invites).toBeChecked()
+    expect(invites).toBeEnabled()
   })
 
   it('redirige a login si no hay usuario autenticado', async () => {
@@ -170,6 +212,7 @@ describe('ProfilePage', () => {
       token: '123456',
       type: 'phone_change',
     }))
+    await waitFor(() => expect(supabase.rpc).toHaveBeenCalledWith('sync_my_auth_profile'))
     await waitFor(() => expect(updateEq).toHaveBeenCalledWith('id', 'user-1'))
     expect(await screen.findByText('¡Perfil actualizado con éxito!')).toBeInTheDocument()
   })
@@ -411,7 +454,7 @@ describe('ProfilePage', () => {
   })
 
   it('muestra error cuando falla la actualizacion de profiles con phoneOverride tras OTP', async () => {
-    updateEq.mockResolvedValueOnce({ error: { message: 'DB offline' } })
+    supabase.rpc.mockResolvedValueOnce({ error: { message: 'DB offline' } })
     await renderLoadedProfile()
 
     fireEvent.change(screen.getByDisplayValue('+573000000000'), { target: { value: '3000000001' } })

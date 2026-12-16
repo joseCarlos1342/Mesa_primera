@@ -12,7 +12,17 @@ const MARKDOWN_HELP: Array<[string, string]> = [
 ];
 
 export default async function AdminRulesPage() {
-  const initialRules = await getRulebook();
+  const initialRules = await getRulebook().catch(() => null);
+  if (initialRules === null) {
+    return (
+      <Card>
+        <CardBody>
+          <p role="alert">No se pudo leer el reglamento. El editor queda bloqueado para conservar el texto actual.</p>
+          <a className="underline" href="/admin/rules">Volver a cargar</a>
+        </CardBody>
+      </Card>
+    );
+  }
 
   return (
     <div>

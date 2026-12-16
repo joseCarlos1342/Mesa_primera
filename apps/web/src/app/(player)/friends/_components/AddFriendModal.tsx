@@ -15,7 +15,6 @@ interface AddFriendModalProps {
 interface FoundUser {
   id: string;
   username: string;
-  full_name?: string | null;
   avatar_url?: string | null;
   level?: number;
 }
@@ -53,13 +52,13 @@ export function AddFriendModal({ isOpen, onClose }: AddFriendModalProps) {
   };
 
   return (
-    <PlayerSheet open={isOpen} onClose={onClose} title="Agregar amigo" description="Búscalo por nombre, apodo o celular." closeLabel="Cerrar búsqueda">
+    <PlayerSheet open={isOpen} onClose={onClose} title="Agregar amigo" description="Búscalo por su apodo." closeLabel="Cerrar búsqueda">
       <form onSubmit={handleSearch} className="flex items-start gap-2 pt-1" role="search">
         <div className="min-w-0 flex-1">
           <AuthField
             label="Buscar jugador"
             type="search"
-            placeholder="Nombre, apodo o teléfono..."
+            placeholder="Apodo del jugador"
             value={query}
             data-autofocus
             onChange={(e) => setQuery(e.target.value)}
@@ -92,7 +91,7 @@ export function AddFriendModal({ isOpen, onClose }: AddFriendModalProps) {
                   <PlayerAvatar avatar={u.avatar_url} name={u.username} size={44} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-lg font-semibold text-text-premium">{u.username}</p>
-                    <p className="truncate text-base text-[#bdb7a6]">{u.full_name || `Nivel ${u.level}`}</p>
+                    <p className="truncate text-base text-[#bdb7a6]">Nivel {u.level}</p>
                   </div>
                   {isSent ? (
                     <span className="inline-flex min-h-12 items-center gap-1.5 text-base font-semibold text-[#7fe0a6]">

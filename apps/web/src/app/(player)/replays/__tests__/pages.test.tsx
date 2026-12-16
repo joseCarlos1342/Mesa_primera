@@ -1,8 +1,14 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import PlayerReplaysPage from '../page'
 import MesaDetailPage from '../mesa/[roomId]/page'
 import ReplayViewer from '../[gameId]/page'
 import { getPlayerMesaReplays, getPlayerReplayDetail, getPlayerReplaysForRoom } from '@/app/actions/replays'
+
+const mockRefresh = jest.fn()
+jest.mock('next/navigation', () => ({
+  ...jest.requireActual('next/navigation'),
+  useRouter: () => ({ refresh: mockRefresh }),
+}))
 
 jest.mock('@/app/actions/replays', () => ({
   getPlayerMesaReplays: jest.fn(),
@@ -74,7 +80,7 @@ describe('player replay pages', () => {
   })
 
   it('muestra el estado vacío cuando el jugador no tiene mesas grabadas', async () => {
-    mockGetPlayerMesaReplays.mockResolvedValue([] as never)
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: true, rows: [] } as never)
 
     render(await PlayerReplaysPage({ searchParams: Promise.resolve({}) }))
 
@@ -86,7 +92,7 @@ describe('player replay pages', () => {
   })
 
   it('ofrece "Ir a las mesas" en el estado vacío con el periodo total y sin rango', async () => {
-    mockGetPlayerMesaReplays.mockResolvedValue([] as never)
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: true, rows: [] } as never)
 
     render(await PlayerReplaysPage({ searchParams: Promise.resolve({ period: 'all' }) }))
 
@@ -94,7 +100,7 @@ describe('player replay pages', () => {
   })
 
   it('ofrece "Ver todas" en el estado vacío cuando el periodo no es el total', async () => {
-    mockGetPlayerMesaReplays.mockResolvedValue([] as never)
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: true, rows: [] } as never)
 
     render(await PlayerReplaysPage({ searchParams: Promise.resolve({ period: '30d' }) }))
 
@@ -102,7 +108,7 @@ describe('player replay pages', () => {
   })
 
   it('lista mesas jugadas con jugadores únicos, resultado y enlace al detalle', async () => {
-    mockGetPlayerMesaReplays.mockResolvedValue([mesaReplay] as never)
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: true, rows: [mesaReplay] } as never)
 
     render(await PlayerReplaysPage({ searchParams: Promise.resolve({}) }))
 
@@ -119,10 +125,13 @@ describe('player replay pages', () => {
   })
 
   it('usa el nombre de mesa por defecto y resultado negativo o neutro', async () => {
-    mockGetPlayerMesaReplays.mockResolvedValue([
-      { ...mesaReplay, room_id: 'room-loss-123456', table_name: null, players: [], total_net_result: -75000, game_count: 1 },
-      { ...mesaReplay, room_id: 'room-even-123456', table_name: '', players: null, total_net_result: 0, game_count: 1 },
-    ] as never)
+    mockGetPlayerMesaReplays.mockResolvedValue({
+      ok: true,
+      rows: [
+        { ...mesaReplay, room_id: 'room-loss-123456', table_name: null, players: [], total_net_result: -75000, game_count: 1 },
+        { ...mesaReplay, room_id: 'room-even-123456', table_name: '', players: null, total_net_result: 0, game_count: 1 },
+      ],
+    } as never)
 
     render(await PlayerReplaysPage({ searchParams: Promise.resolve({}) }))
 
@@ -133,7 +142,7 @@ describe('player replay pages', () => {
   })
 
   it('lista una sola mesa en singular y aplica un periodo válido del query', async () => {
-    mockGetPlayerMesaReplays.mockResolvedValue([{ ...mesaReplay, game_count: 1 }] as never)
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: true, rows: [{ ...mesaReplay, game_count: 1 }] } as never)
 
     render(await PlayerReplaysPage({ searchParams: Promise.resolve({ period: '90d' }) }))
 
@@ -148,7 +157,7 @@ describe('player replay pages', () => {
   })
 
   it('aplica fechas personalizadas del query al listar mesas', async () => {
-    mockGetPlayerMesaReplays.mockResolvedValue([] as never)
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: true, rows: [] } as never)
 
     render(
       await PlayerReplaysPage({
@@ -159,8 +168,69 @@ describe('player replay pages', () => {
     expect(mockGetPlayerMesaReplays).toHaveBeenCalledWith({ period: '7d', from: '2026-01-01', to: '2026-02-01' })
   })
 
+  it('no muestra "0 mesas jugadas" y ofrece reintento con los filtros si falla la RPC', async () => {
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: false, code: 'unavailable' } as never)
+
+    render(await PlayerReplaysPage({ searchParams: Promise.resolve({ period: '30d' }) }))
+
+    expect(screen.queryByText(/0 mesas jugadas/)).not.toBeInTheDocument()
+    expect(screen.queryByText('No hay partidas en este periodo')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/no pudimos cargar tus mesas jugadas/i)
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    expect(mockRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('trata una respuesta nula de la RPC como fallo, no como lista vacía', async () => {
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: false, code: 'unavailable' } as never)
+
+    render(await PlayerReplaysPage({ searchParams: Promise.resolve({}) }))
+
+    expect(screen.queryByText('No hay partidas en este periodo')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('ofrece iniciar sesión cuando no hay sesión', async () => {
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: false, code: 'unauthenticated' } as never)
+
+    render(await PlayerReplaysPage({ searchParams: Promise.resolve({}) }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/sesión/i)
+    expect(screen.getByRole('link', { name: /iniciar sesión/i })).toHaveAttribute('href', '/login/player')
+  })
+
+  it('ofrece una salida segura con filtros inválidos sin conservarlos', async () => {
+    mockGetPlayerMesaReplays.mockResolvedValue({ ok: false, code: 'invalid_filters' } as never)
+
+    render(await PlayerReplaysPage({ searchParams: Promise.resolve({ from: 'fecha-mala' }) }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/filtros|fechas/i)
+    expect(screen.getByRole('link', { name: /elegir otras fechas/i })).toHaveAttribute('href', '/replays')
+  })
+
+  it('al reintentar pide refrescar la ruta y muestra las mesas tras la nueva consulta', async () => {
+    mockGetPlayerMesaReplays.mockResolvedValueOnce({ ok: false, code: 'unavailable' } as never)
+
+    const props = { searchParams: Promise.resolve({ period: 'all' }) }
+    const { rerender } = render(await PlayerReplaysPage(props))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    mockGetPlayerMesaReplays.mockResolvedValueOnce({ ok: true, rows: [mesaReplay] } as never)
+    mockRefresh.mockImplementationOnce(async () => rerender(await PlayerReplaysPage(props)))
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    await screen.findByText('Mesa Dorada')
+    expect(mockGetPlayerMesaReplays).toHaveBeenCalledTimes(2)
+    expect(mockGetPlayerMesaReplays).toHaveBeenLastCalledWith(expect.objectContaining({ period: 'all' }))
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('Mesa Dorada')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /mesa dorada/i })).toHaveAttribute(
+      'href',
+      '/replays/mesa/room-alpha-123456?period=all',
+    )
+  })
+
   it('muestra el estado vacío del detalle de mesa sin partidas', async () => {
-    mockGetPlayerReplaysForRoom.mockResolvedValue([] as never)
+    mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: true, rows: [] } as never)
 
     render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-empty' }) }))
 
@@ -169,7 +239,7 @@ describe('player replay pages', () => {
   })
 
   it('aplica el periodo y rango del query al detalle de mesa y muestra rivales', async () => {
-    mockGetPlayerReplaysForRoom.mockResolvedValue([roomGameReplay] as never)
+    mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: true, rows: [roomGameReplay] } as never)
 
     render(
       await MesaDetailPage({
@@ -189,7 +259,7 @@ describe('player replay pages', () => {
   })
 
   it('lista partidas de una mesa con victoria, bote y enlace al replay', async () => {
-    mockGetPlayerReplaysForRoom.mockResolvedValue([roomGameReplay] as never)
+    mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: true, rows: [roomGameReplay] } as never)
 
     render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-alpha-123456' }) }))
 
@@ -202,13 +272,16 @@ describe('player replay pages', () => {
   })
 
   it('tolera jugadores nulos y resultado neutro en el detalle de mesa', async () => {
-    mockGetPlayerReplaysForRoom.mockResolvedValue([{
-      ...roomGameReplay,
-      game_id: 'game-neutro',
-      is_winner: false,
-      players: null,
-      net_result: 0,
-    }] as never)
+    mockGetPlayerReplaysForRoom.mockResolvedValue({
+      ok: true,
+      rows: [{
+        ...roomGameReplay,
+        game_id: 'game-neutro',
+        is_winner: false,
+        players: null,
+        net_result: 0,
+      }],
+    } as never)
 
     render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-x' }) }))
 
@@ -218,19 +291,93 @@ describe('player replay pages', () => {
   })
 
   it('lista derrota de mesa sin rivales visibles', async () => {
-    mockGetPlayerReplaysForRoom.mockResolvedValue([{
-      ...roomGameReplay,
-      game_id: 'game-loss',
-      is_winner: false,
-      players: [],
-      net_result: -30000,
-    }] as never)
+    mockGetPlayerReplaysForRoom.mockResolvedValue({
+      ok: true,
+      rows: [{
+        ...roomGameReplay,
+        game_id: 'game-loss',
+        is_winner: false,
+        players: [],
+        net_result: -30000,
+      }],
+    } as never)
 
     render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-loss-123456' }) }))
 
     expect(screen.getByText('Perdiste')).toBeInTheDocument()
     expect(screen.getByText('−$300')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /perdiste/i })).toHaveAttribute('href', '/replays/game-loss')
+  })
+
+  it('no muestra "0 partidas" y ofrece reintento con filtros y sala codificada si falla la RPC', async () => {
+    mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: false, code: 'unavailable' } as never)
+
+    render(
+      await MesaDetailPage({
+        params: Promise.resolve({ roomId: 'sala/uno 1' }),
+        searchParams: Promise.resolve({ period: '90d', from: '2026-01-01' }),
+      }),
+    )
+
+    expect(mockGetPlayerReplaysForRoom).toHaveBeenCalledWith('sala/uno 1', {
+      period: '90d',
+      from: '2026-01-01',
+      to: undefined,
+    })
+    expect(screen.queryByText(/0 partidas/)).not.toBeInTheDocument()
+    expect(screen.queryByText('No hay partidas grabadas')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/no pudimos cargar/i)
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    expect(mockRefresh).toHaveBeenCalledTimes(1)
+    // La vuelta al listado conserva los filtros y no la sala.
+    expect(screen.getByRole('link', { name: /repeticiones/i })).toHaveAttribute(
+      'href',
+      '/replays?period=90d&from=2026-01-01',
+    )
+  })
+
+  it('ofrece iniciar sesión en el detalle de mesa cuando no hay sesión', async () => {
+    mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: false, code: 'unauthenticated' } as never)
+
+    render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-1' }) }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/sesión/i)
+    expect(screen.getByRole('link', { name: /iniciar sesión/i })).toHaveAttribute('href', '/login/player')
+  })
+
+  it('sale a la mesa sin filtros si el periodo o las fechas no son válidos', async () => {
+    mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: false, code: 'invalid_filters' } as never)
+
+    render(
+      await MesaDetailPage({
+        params: Promise.resolve({ roomId: 'sala/uno 1' }),
+        searchParams: Promise.resolve({ from: 'fecha-mala' }),
+      }),
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/filtros|fechas/i)
+    expect(screen.getByRole('link', { name: /elegir otras fechas/i })).toHaveAttribute(
+      'href',
+      '/replays/mesa/sala%2Funo%201',
+    )
+  })
+
+  it('reintenta el detalle de la misma mesa tras un fallo', async () => {
+    mockGetPlayerReplaysForRoom.mockResolvedValueOnce({ ok: false, code: 'unavailable' } as never)
+
+    const props = { params: Promise.resolve({ roomId: 'room-1' }) }
+    const { rerender } = render(await MesaDetailPage(props))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    mockGetPlayerReplaysForRoom.mockResolvedValueOnce({ ok: true, rows: [roomGameReplay] } as never)
+    mockRefresh.mockImplementationOnce(async () => rerender(await MesaDetailPage(props)))
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    await screen.findByText('Ganaste')
+    expect(mockGetPlayerReplaysForRoom).toHaveBeenCalledTimes(2)
+    expect(mockGetPlayerReplaysForRoom).toHaveBeenLastCalledWith('room-1', expect.any(Object))
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('Ganaste')).toBeInTheDocument()
   })
 
   it('el visor muestra el estado vacío cuando no encuentra el replay', async () => {

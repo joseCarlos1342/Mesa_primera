@@ -42,6 +42,7 @@ describe('POST /api/livekit', () => {
       ok: true,
       authorized: true,
       role: 'player',
+      identity: 'seat-12345678-1234-4234-8234-123456789abc',
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     mockCreateClient.mockResolvedValue({
       auth: {
@@ -72,6 +73,23 @@ describe('POST /api/livekit', () => {
     process.env = originalEnv
   })
 
+  it('descarta una firma demorada cuando ya caducó la autorización del asiento', async () => {
+    const clock = jest.spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      toJwt.mockImplementationOnce(async () => {
+        clock.mockReturnValue(10_001)
+        return 'livekit-jwt'
+      })
+      const response = await POST(new Request('https://mesa.test/api/livekit', {
+        method: 'POST', body: JSON.stringify({ room: 'mesa-1' }),
+      }) as Parameters<typeof POST>[0])
+      expect(response.status).toBe(503)
+      expect(await response.json()).not.toHaveProperty('token')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('retorna token y url derivando identidad desde la sesión autenticada', async () => {
     const request = new Request('https://mesa.test/api/livekit', {
       method: 'POST',
@@ -84,7 +102,7 @@ describe('POST /api/livekit', () => {
     expect(response.status).toBe(200)
     expect(body).toEqual({ token: 'livekit-jwt', url: 'wss://voice.example.test' })
     expect(AccessToken).toHaveBeenCalledWith('api-key', 'api-secret', {
-      identity: 'user-auth-1',
+      identity: 'seat-12345678-1234-4234-8234-123456789abc',
       name: 'Ana Mesa',
       ttl: '5m',
     })
@@ -156,6 +174,17 @@ describe('POST /api/livekit', () => {
       body: JSON.stringify({ room: 'mesa-1' }),
     }) as any)
 
+    expect(response.status).toBe(503)
+    expect(AccessToken).not.toHaveBeenCalled()
+  })
+
+  it('rechaza la voz de un jugador sin identidad de asiento', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true, authorized: true, role: 'player',
+    }), { status: 200 }))
+    const response = await POST(new Request('https://mesa.test/api/livekit', {
+      method: 'POST', body: JSON.stringify({ room: 'mesa-1' }),
+    }) as any)
     expect(response.status).toBe(503)
     expect(AccessToken).not.toHaveBeenCalled()
   })

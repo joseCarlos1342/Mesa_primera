@@ -15,7 +15,8 @@ export function DeleteTableButton({ tableId }: { tableId: string; size?: "sm" | 
     if (!confirm("¿Eliminar configuración de mesa?")) return;
     setPending(true);
     try {
-      await deleteTable(tableId);
+      const result = await deleteTable(tableId);
+      if (result?.warning) alert(result.warning);
       router.refresh();
     } catch (err: any) {
       alert("Error: " + err.message);

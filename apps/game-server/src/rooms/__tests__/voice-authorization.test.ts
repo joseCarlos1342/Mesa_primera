@@ -11,7 +11,15 @@ describe('resolveVoiceAuthorization', () => {
     expect(resolveVoiceAuthorization(players, [], 'player-connected')).toEqual({
       authorized: true,
       role: 'player',
+      identity: expect.stringMatching(/^seat-[a-f0-9-]{36}$/),
     });
+  });
+
+  it('separa el audio de dos admisiones consecutivas del mismo usuario', () => {
+    const voice = (seat: VoiceAuthorizationPlayer) => resolveVoiceAuthorization([seat], [], 'player-connected');
+    const first = voice(players[0]);
+    expect(voice(players[0])).toEqual(first);
+    expect(voice({ ...players[0] })).not.toEqual(first);
   });
 
   it('rechaza jugadores desconectados aunque conserven el asiento', () => {

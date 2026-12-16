@@ -43,7 +43,7 @@ function buildSupabase({
 }) {
   return {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user }, error: userError }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user }, error: userError }),
     },
     from: jest.fn((table: string) => {
       const query = tableQueues[table]?.shift()
@@ -108,13 +108,7 @@ describe('admin sanctions actions', () => {
       expires_at: null,
       metadata: {},
     })
-    expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'sanction_created', 'user', 'user-1', {
-      sanction_id: 'sanction-1',
-      sanction_type: 'game_suspension',
-      reason: 'Abandono reiterado',
-      expires_at: null,
-      source_room_id: null,
-    })
+    expect(logAdminAction).not.toHaveBeenCalled()
     expect(revalidatePath).toHaveBeenCalledWith('/admin/users')
   })
 
@@ -136,9 +130,10 @@ describe('admin sanctions actions', () => {
   it('revoca sanción con timestamp actual, auditoría y revalidación', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-06-08T12:00:00.000Z'))
     const sanction = { id: 'sanction-1', user_id: 'user-1', sanction_type: 'full_suspension' }
-    const single = jest.fn().mockResolvedValue({ data: sanction, error: null })
-    const select = jest.fn().mockReturnValue({ single })
-    const eq = jest.fn().mockReturnValue({ select })
+    const maybeSingle = jest.fn().mockResolvedValue({ data: sanction, error: null })
+    const select = jest.fn().mockReturnValue({ maybeSingle })
+    const is = jest.fn().mockReturnValue({ select })
+    const eq = jest.fn().mockReturnValue({ is })
     const update = jest.fn().mockReturnValue({ eq })
     ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
       tableQueues: {
@@ -149,14 +144,28 @@ describe('admin sanctions actions', () => {
 
     await expect(revokeSanction('sanction-1')).resolves.toEqual({ success: true, sanction })
 
+    expect(is).toHaveBeenCalledWith('revoked_at', null)
     expect(update).toHaveBeenCalledWith({ revoked_at: '2026-06-08T12:00:00.000Z', revoked_by: 'admin-1' })
     expect(eq).toHaveBeenCalledWith('id', 'sanction-1')
-    expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'sanction_revoked', 'user', 'user-1', {
-      sanction_id: 'sanction-1',
-      sanction_type: 'full_suspension',
-    })
+    expect(logAdminAction).not.toHaveBeenCalled()
     expect(revalidatePath).toHaveBeenCalledWith('/admin/users')
     jest.useRealTimers()
+  })
+
+  it('devuelve la primera revocación sin sustituir al administrador', async () => {
+    const sanction = { id: 'sanction-1', revoked_at: '2026-06-07T12:00:00.000Z', revoked_by: 'admin-2' }
+    const query = {
+      update: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValueOnce({ data: null, error: null })
+        .mockResolvedValueOnce({ data: sanction, error: null }),
+    }
+    ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
+      tableQueues: { profiles: [roleQuery('admin')], user_sanctions: [query, query] },
+    }))
+    await expect(revokeSanction('sanction-1')).resolves.toEqual({ success: true, sanction })
+    expect(query.update).toHaveBeenCalledTimes(1)
+    expect(query.eq).toHaveBeenCalledWith('id', 'sanction-1')
   })
 
   it('obtiene sanciones activas por RPC y tolera respuesta null', async () => {

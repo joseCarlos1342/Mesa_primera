@@ -4,6 +4,8 @@
 import { getAdminDashboardStats } from '@/app/actions/admin-dashboard'
 import { createClient } from '@/utils/supabase/server'
 
+jest.mock('@/app/actions/admin-tables', () => ({ getActiveGames: async () => [] }))
+
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
 }))
@@ -83,7 +85,7 @@ describe('Admin dashboard support counter', () => {
 
     ;(createClient as jest.Mock).mockResolvedValue({
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
       },
       from: jest.fn((table: string) => makeQueryBuilder(table, queriedTables)),
       rpc: jest.fn((name: string) => {
@@ -101,7 +103,6 @@ describe('Admin dashboard support counter', () => {
       __queriedTables: queriedTables,
     })
 
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => [] }) as jest.Mock
   })
 
   it('counts only pending support tickets and ignores unresolved rows from finalized chats', async () => {

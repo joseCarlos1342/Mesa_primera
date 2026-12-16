@@ -31,7 +31,8 @@
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
         "TURNSTILE_SECRET_KEY",
-        "PUBLIC_DEV_HOST"
+        "PUBLIC_DEV_HOST",
+        "PLAYER_REGISTRATION_MODE"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [
@@ -51,6 +52,7 @@
       "dependsOn": ["^check-types"]
     },
     "dev": {
+      "env": ["ADMIN_MFA_DEV_BYPASS"],
       "cache": false,
       "persistent": true
     },

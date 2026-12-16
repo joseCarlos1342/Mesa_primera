@@ -1,13 +1,27 @@
 'use server'
 
+import { createClient as createServiceClient } from '@supabase/supabase-js'
+import { getAdminSupabaseEnv } from '@/utils/supabase/env'
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
+import { hasAal2 } from './admin-guard'
 
 // ─── Types ───────────────────────────────────────────────────
 
 export type SupportTicketStatus = 'pending' | 'attended' | 'finalized'
 const supportIssueCategories = ['deposit_missing', 'transfer_missing', 'withdrawal_missing', 'table_error', 'other'] as const
 const supportTicketStatusSchema = z.enum(['pending', 'attended', 'finalized'])
+const ticketIdSchema = z.string().uuid()
+const messageSchema = z.string().trim().min(1, 'El mensaje no puede estar vacío').max(5000, 'El mensaje es demasiado largo')
+const attachmentExtensions = new Map([
+  ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['image/gif', 'gif'], ['application/pdf', 'pdf'],
+])
+// Antes se usaba Date.now() y el último segmento del nombre (incluso el nombre entero sin punto).
+const attachmentPath = z.string().max(1024).refine(path => {
+  const [uploader, ticket, file, extra] = path.split('/')
+  return extra === undefined && ticketIdSchema.safeParse(uploader).success && ticketIdSchema.safeParse(ticket).success &&
+    (/^[a-f0-9-]{1,36}\.(jpg|png|webp|gif|pdf)$/.test(file) || /^\d{13}\.[a-zA-Z0-9_ ()-]+$/.test(file))
+})
 export type SupportIssueCategory = (typeof supportIssueCategories)[number]
 
 const supportIssueSchema = z.object({
@@ -81,9 +95,11 @@ async function getAuthenticatedUser() {
   return { supabase, user, error: null } as const
 }
 
-async function isCallerAdmin(supabase: Awaited<ReturnType<typeof createClient>>) {
-  const { data } = await supabase.rpc('is_admin' as never) as { data: boolean | null }
-  return data === true
+async function supportAccess(supabase: Awaited<ReturnType<typeof createClient>>) {
+  const { data, error } = await supabase.rpc('is_admin')
+  if (error || typeof data !== 'boolean') return { error: 'Acceso denegado' } as const
+  if (data && !await hasAal2(supabase)) return { error: 'Se requiere autenticación multifactor' } as const
+  return { admin: data, error: null } as const
 }
 
 export async function createSupportIssue(input: z.input<typeof supportIssueSchema>): Promise<ActionResult<{ ticket_id: string; message_id: string }>> {
@@ -100,7 +116,7 @@ export async function createSupportIssue(input: z.input<typeof supportIssueSchem
     p_transaction_reference: issue.transactionReference || null,
     p_table_reference: issue.tableReference || null,
     p_occurred_at: issue.occurredAt || null,
-  }) as { data: { success: boolean; error?: string; ticket_id?: string; message_id?: string } | null; error: { message: string } | null }
+  }) as { data: { success: boolean; code?: string; error?: string; ticket_id?: string; message_id?: string } | null; error: { message: string } | null }
 
   if (error) return { error: 'No fue posible registrar el reclamo' }
   if (!data?.success || !data.ticket_id || !data.message_id) return { error: 'No fue posible registrar el reclamo' }
@@ -113,7 +129,8 @@ export async function resolveSupportIssueAdjustment(input: z.input<typeof suppor
 
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
-  if (!await isCallerAdmin(supabase)) return { error: 'Acceso denegado' }
+  const { admin, error: denied } = await supportAccess(supabase)
+  if (!admin) return { error: denied || 'Acceso denegado' }
 
   const adjustment = parsed.data
   const { data, error } = await supabase.rpc('resolve_support_issue_adjustment', {
@@ -133,40 +150,16 @@ export async function createSupportTicket(ticketId: string, message: string): Pr
   const { supabase, user, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
 
-  const trimmed = message.trim()
-  if (!trimmed) return { error: 'El mensaje no puede estar vacío' }
-  if (trimmed.length > 5000) return { error: 'El mensaje es demasiado largo' }
-
-  // Create ticket
-  const { error: tError } = await supabase
-    .from('support_tickets')
-    .insert({
-      id: ticketId,
-      user_id: user.id,
-      status: 'pending',
-      last_message_from: 'player',
-      last_message_preview: trimmed.slice(0, 100),
-      message_count: 1,
-    })
-
-  if (tError) return { error: 'No fue posible crear el ticket' }
-
-  // Insert first message
-  const { data: msg, error: mError } = await supabase
-    .from('support_messages')
-    .insert({
-      user_id: user.id,
-      message: trimmed,
-      from_admin: false,
-      ticket_id: ticketId,
-      is_resolved: false,
-    })
-    .select('id')
-    .single()
-
-  if (mError) return { error: 'No fue posible guardar el mensaje' }
-
-  return { data: { ticket_id: ticketId, message_id: msg.id } }
+  if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  const parsed = messageSchema.safeParse(message)
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
+  const { data, error } = await supabase.rpc('create_support_ticket', {
+    p_ticket_id: ticketId, p_message: parsed.data,
+  })
+  if (error || data?.success !== true || data.ticket_id !== ticketId || !ticketIdSchema.safeParse(data.message_id).success) {
+    return { error: 'No fue posible crear el ticket' }
+  }
+  return { data: { ticket_id: ticketId, message_id: data.message_id } }
 }
 
 // ─── Append Message ─────────────────────────────────────────
@@ -178,25 +171,25 @@ export async function appendSupportMessage(
   const { supabase, user, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
 
-  const trimmed = message.trim()
-  if (!trimmed) return { error: 'El mensaje no puede estar vacío' }
-  if (trimmed.length > 5000) return { error: 'El mensaje es demasiado largo' }
-
-  const admin = await isCallerAdmin(supabase)
+  if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  const parsed = messageSchema.safeParse(message)
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
+  const { admin, error: denied } = await supportAccess(supabase)
+  if (denied) return { error: denied }
 
   // Use RPC for atomic ticket validation + message insert
   const { data, error } = await supabase.rpc('append_support_message', {
     p_ticket_id: ticketId,
-    p_message: trimmed,
+    p_message: parsed.data,
     p_from_admin: admin,
-  }) as { data: { success: boolean; error?: string; message_id?: string; from?: string } | null; error: any }
+  }) as { data: { success: boolean; message_id?: string; from?: string } | null; error: unknown }
 
   if (error) return { error: 'No fue posible enviar el mensaje' }
-  if (!data?.success) return { error: 'No fue posible enviar el mensaje' }
+  if (!data?.success || !data.message_id) return { error: 'No fue posible enviar el mensaje' }
 
   return {
     data: {
-      message_id: data.message_id!,
+      message_id: data.message_id,
       from: (data.from as 'player' | 'admin') || (admin ? 'admin' : 'player'),
     },
   }
@@ -210,12 +203,14 @@ export async function closeSupportTicket(
   const { supabase, user, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
 
-  const admin = await isCallerAdmin(supabase)
+  if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  const { admin, error: denied } = await supportAccess(supabase)
+  if (denied) return { error: denied }
 
   const { data, error } = await supabase.rpc('close_support_ticket', {
     p_ticket_id: ticketId,
     p_role: admin ? 'admin' : 'player',
-  }) as { data: { success: boolean; error?: string; closed_by_role?: string } | null; error: any }
+  }) as { data: { success: boolean; closed_by_role?: string } | null; error: unknown }
 
   if (error) return { error: 'No fue posible cerrar el ticket' }
   if (!data?.success) return { error: 'No fue posible cerrar el ticket' }
@@ -229,6 +224,9 @@ export async function getSupportTicket(ticketId: string): Promise<ActionResult<S
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
 
+  if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  const { error: denied } = await supportAccess(supabase)
+  if (denied) return { error: denied }
   const { data, error } = await supabase
     .from('support_tickets')
     .select('*')
@@ -248,7 +246,10 @@ export async function getSupportTicketHistory(ticketId: string): Promise<ActionR
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
 
-  const [msgResult, attResult] = await Promise.all([
+  if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  const { error: denied } = await supportAccess(supabase)
+  if (denied) return { error: denied }
+  const [msgResult, attResult] = await Promise.allSettled([
     supabase
       .from('support_messages')
       .select('*')
@@ -261,12 +262,13 @@ export async function getSupportTicketHistory(ticketId: string): Promise<ActionR
       .order('created_at', { ascending: true }),
   ])
 
-  if (msgResult.error) return { error: 'No fue posible cargar el historial' }
+  if (msgResult.status === 'rejected' || msgResult.value.error) return { error: 'No fue posible cargar el historial' }
+  const attachments = attResult.status === 'fulfilled' && !attResult.value.error ? attResult.value.data : []
 
   return {
     data: {
-      messages: (msgResult.data || []) as SupportMessage[],
-      attachments: (attResult.data || []) as SupportAttachment[],
+      messages: (msgResult.value.data || []) as SupportMessage[],
+      attachments: (attachments || []) as SupportAttachment[],
     },
   }
 }
@@ -289,10 +291,13 @@ export async function listUserTickets(): Promise<ActionResult<SupportTicket[]>> 
 
 // ─── List All Tickets (admin) ───────────────────────────────
 
-export async function listAllTickets(filter?: SupportTicketStatus): Promise<ActionResult<Array<SupportTicket & { user: { username: string; full_name: string; avatar_url: string | null } }>>> {
+type AdminSupportTicket = SupportTicket & { user: { username: string; full_name: string; avatar_url: string | null } }
+
+export async function listAllTickets(filter?: SupportTicketStatus): Promise<ActionResult<AdminSupportTicket[]>> {
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
-  if (!await isCallerAdmin(supabase)) return { error: 'Acceso denegado' }
+  const { admin, error: denied } = await supportAccess(supabase)
+  if (!admin) return { error: denied || 'Acceso denegado' }
   if (filter !== undefined && !supportTicketStatusSchema.safeParse(filter).success) {
     return { error: 'Filtro de tickets inválido' }
   }
@@ -309,7 +314,7 @@ export async function listAllTickets(filter?: SupportTicketStatus): Promise<Acti
   const { data, error } = await query
 
   if (error) return { error: 'No fue posible cargar los tickets' }
-  return { data: data as any }
+  return { data: (data ?? []) as unknown as AdminSupportTicket[] }
 }
 
 // ─── Upload Attachment ──────────────────────────────────────
@@ -321,21 +326,23 @@ export async function uploadSupportAttachment(
   const { supabase, user, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
 
-  const file = formData.get('file') as File | null
-  if (!file) return { error: 'No se proporcionó archivo' }
+  if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  const file = formData instanceof FormData && formData.get('file')
+  if (!(file instanceof File) || !file.size) return { error: 'No se proporcionó archivo' }
 
   // Validate file
-  const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf']
+  const ext = attachmentExtensions.get(file.type)
   const MAX_SIZE = 10 * 1024 * 1024 // 10 MB
 
-  if (!ALLOWED_TYPES.includes(file.type)) {
+  if (!ext) {
     return { error: 'Tipo de archivo no permitido. Solo imágenes (JPG, PNG, WebP, GIF) y PDF.' }
   }
   if (file.size > MAX_SIZE) {
     return { error: 'El archivo no puede superar 10 MB' }
   }
 
-  // Check ticket exists and is open
+  const { admin, error: denied } = await supportAccess(supabase)
+  if (denied) return { error: denied }
   const { data: ticket, error: tErr } = await supabase
     .from('support_tickets')
     .select('id, status, user_id')
@@ -345,14 +352,12 @@ export async function uploadSupportAttachment(
   if (tErr || !ticket) return { error: 'Ticket no encontrado' }
   if (ticket.status === 'finalized') return { error: 'El ticket está finalizado' }
 
-  const admin = await isCallerAdmin(supabase)
   if (ticket.user_id !== user.id && !admin) {
     return { error: 'No autorizado' }
   }
 
   // Upload to storage
-  const ext = file.name.split('.').pop() || 'bin'
-  const storagePath = `${user.id}/${ticketId}/${Date.now()}.${ext}`
+  const storagePath = `${user.id}/${ticketId}/${crypto.randomUUID()}.${ext}`
 
   const { error: uploadError } = await supabase.storage
     .from('support-attachments')
@@ -360,27 +365,41 @@ export async function uploadSupportAttachment(
 
   if (uploadError) return { error: 'No fue posible subir el adjunto' }
 
-  // Record metadata
-  const { data: attachment, error: insertError } = await supabase
-    .from('support_attachments')
-    .insert({
-      ticket_id: ticketId,
-      uploaded_by: user.id,
-      storage_path: storagePath,
-      file_name: file.name.slice(0, 255),
-      mime_type: file.type,
-      size_bytes: file.size,
-    })
-    .select()
-    .single()
-
-  if (insertError) return { error: 'No fue posible registrar el adjunto' }
-
-  // Update counter
-  await supabase
-    .from('support_tickets')
-    .update({ attachment_count: (ticket as any).attachment_count + 1, updated_at: new Date().toISOString() })
-    .eq('id', ticketId)
+  const register = async () => supabase.rpc('register_support_attachment', {
+    p_ticket_id: ticketId,
+    p_storage_path: storagePath,
+    p_file_name: file.name.trim().slice(0, 255) || `adjunto.${ext}`,
+  })
+  const result = await register().catch(() => null)
+  const attachment = result?.data
+  if (!result || result.error || attachment?.storage_path !== storagePath || !attachment.id) {
+    try {
+      // Un cliente SSR con cookies podría verificar la ausencia bajo la RLS del usuario.
+      const { url, serviceRoleKey } = getAdminSupabaseEnv()
+      const adminClient = createServiceClient(url, serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      })
+      // Confirmar que la fila no se persistió antes de eliminar el objeto en Storage
+      // (evita borrar un adjunto ya registrado si solo se perdió la respuesta de red).
+      const { data: existing, error: verifyError } = await adminClient
+        .from('support_attachments')
+        .select('id,ticket_id,message_id,uploaded_by,storage_path,file_name,mime_type,size_bytes,created_at')
+        .eq('storage_path', storagePath)
+        .maybeSingle()
+      if (verifyError === null && existing?.id && existing.storage_path === storagePath
+        && existing.ticket_id === ticketId && existing.uploaded_by === user.id) {
+        return { data: existing }
+      }
+      // Tras un corte, la transacción puede seguir abierta aunque todavía no se vea la fila.
+      const rejected = ['P0001', '42501', '23505', '23514'].includes(result?.error?.code ?? '')
+      if (rejected && verifyError === null && existing === null) {
+        await adminClient.storage.from('support-attachments').remove([storagePath])
+      }
+    } catch {
+      // Limpieza best-effort; no ocultar el error real de registro.
+    }
+    return { error: 'No fue posible registrar el adjunto' }
+  }
 
   return { data: attachment as SupportAttachment }
 }
@@ -391,20 +410,22 @@ export async function getSupportAttachmentUrl(storagePath: string): Promise<Acti
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
 
-  if (!storagePath || typeof storagePath !== 'string' || storagePath.includes('..')) {
+  if (!attachmentPath.safeParse(storagePath).success) {
     return { error: 'Ruta de adjunto inválida' }
   }
 
-  const hasControlChars = Array.from(storagePath).some((c) => {
-    const codePoint = c.codePointAt(0) ?? 0;
-    return codePoint <= 31;
-  });
-
-  if (hasControlChars) return { error: 'Ruta de adjunto inválida' }
+  const { error: denied } = await supportAccess(supabase)
+  if (denied) return { error: denied }
+  const { data: attachment, error: lookupError } = await supabase
+    .from('support_attachments')
+    .select('storage_path')
+    .eq('storage_path', storagePath)
+    .single()
+  if (lookupError || attachment?.storage_path !== storagePath) return { error: 'No se pudo generar la URL del adjunto' }
 
   const { data, error } = await supabase.storage
     .from('support-attachments')
-    .createSignedUrl(storagePath, 3600)
+    .createSignedUrl(storagePath, 300)
 
   if (error || !data?.signedUrl) return { error: 'No se pudo generar la URL del adjunto' }
   return { data: data.signedUrl }

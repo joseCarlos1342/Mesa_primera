@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
+import { checkRateLimit } from '@/utils/redis'
 import {
   registerPlayerSchema,
   loginPlayerSchema,
@@ -19,7 +20,6 @@ import { hashAdminRecoveryCode } from '@/lib/admin-recovery-codes'
 import crypto from 'crypto'
 import { enforceSessionPolicy } from './auth-actions-helpers'
 import { normalizePhone } from '@/lib/phone'
-import { logAdminAction } from '@/app/actions/admin-audit'
 import { verifyTurnstile } from '@/lib/security/turnstile'
 
 const DEVICE_COOKIE_NAME = 'device_trusted_id'
@@ -241,6 +241,12 @@ async function provisionMissingPhoneAuthUser(phone: string) {
   return { recovered: true as const, reason: 'created' as const }
 }
 
+const registrationClosed = 'El registro está cerrado temporalmente. Inténtalo más tarde.'
+
+function registrationOpen() {
+  return (process.env.PLAYER_REGISTRATION_MODE ?? 'open').trim().toLowerCase() === 'open'
+}
+
 /**
  * Inicia el proceso de REGISTRO para un nuevo jugador.
  */
@@ -251,10 +257,12 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   const rl = await enforceRateLimiting('register_player', 3, 300)
   if (!rl.success) return { error: rl.error }
 
+  if (!registrationOpen()) return { error: registrationClosed }
+
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()
   const nickname = (formData.get('nickname') as string ?? '').trim()
-  const avatarId = formData.get('avatarId') as string
+  const avatarId = ((formData.get('avatarId') as string | null) ?? '').trim() || 'as-oros'
 
   const parsed = registerPlayerSchema.safeParse({ phone: rawPhone, fullName, nickname })
   if (!parsed.success) {
@@ -505,20 +513,8 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
   // Route based on flow
   switch (flow) {
     case 'register': {
-      // Phone verified — save it to profiles now (use user's own client; RLS allows self-update)
-      const { error: phoneErr } = await supabase
-        .from('profiles')
-        .update({ phone })
-        .eq('id', data.user.id)
-      if (phoneErr) {
-        console.error('[VERIFY_OTP] Error saving phone to profile for %s: code=%s message=%s', data.user.id, phoneErr.code, phoneErr.message)
-      }
-      // Confirm phone in auth.users (admin API — needs service_role)
-      const { createAdminClient } = await import('@/utils/supabase/server')
-      const adminSupabase = await createAdminClient()
-      await adminSupabase.auth.admin.updateUserById(data.user.id, {
-        phone_confirm: true,
-      })
+      const { error: phoneErr } = await supabase.rpc('sync_my_auth_profile')
+      if (phoneErr) return { error: 'No se pudo guardar el teléfono confirmado. Intenta de nuevo.' }
       return redirect(`/register/player/pin`)
     }
 
@@ -549,6 +545,55 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
       return redirect('/dashboard')
     }
   }
+}
+
+const RESEND_OTP_FLOWS = ['register', 'login', 'login-set-pin', 'device-verify', 'recovery'] as const
+export type ResendOtpFlow = (typeof RESEND_OTP_FLOWS)[number]
+
+/**
+ * Reenvía un código OTP por SMS para un flujo de verificación ya iniciado.
+ * Nunca crea usuarios nuevos (`shouldCreateUser: false`) y aplica cuotas por IP y teléfono.
+ */
+export async function resendOtp(
+  rawPhone: string,
+  flow: ResendOtpFlow = 'login',
+): Promise<{ ok: true } | { error: string }> {
+  if (!RESEND_OTP_FLOWS.includes(flow)) {
+    return { error: 'Flujo de verificación inválido.' }
+  }
+  if (flow === 'register' && !registrationOpen()) {
+    return { error: registrationClosed }
+  }
+
+  const phone = normalizePhone((rawPhone ?? '').trim())
+  if (!/^\+[0-9]{10,15}$/.test(phone)) {
+    return { error: 'Número de teléfono inválido.' }
+  }
+
+  const rlIp = await enforceRateLimiting('resend_otp', 3, 300)
+  if (!rlIp.success) return { error: rlIp.error ?? 'Demasiados intentos. Espera antes de volver a intentar.' }
+
+  // Cuota por teléfono independiente de la IP para evitar abuso distribuido (CWE-799).
+  const rlPhone = await checkRateLimit(`rate_limit:resend_otp_phone:${phone}`, 1, 60)
+  if (!rlPhone.success) return { error: 'Espera 60 segundos antes de solicitar otro código.' }
+
+  const supabase = await createClient()
+  const { error } = await supabase.auth.signInWithOtp({
+    phone,
+    options: { shouldCreateUser: false },
+  })
+
+  if (error) {
+    if (isSupabaseLegacyKeyDisabled(error.message)) {
+      return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
+    }
+    if (isOtpProviderDisabled(error.message)) {
+      return { error: 'El servicio de SMS no está disponible en este momento. Inténtalo más tarde.' }
+    }
+    return { error: 'No pudimos reenviar el código. Inténtalo de nuevo en unos momentos.' }
+  }
+
+  return { ok: true }
 }
 
 /**
@@ -628,20 +673,21 @@ export async function registerAdmin(prevState: unknown, formData: FormData) {
 
   const supabase = await createClient()
 
-  const { error } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email: parsed.data.email,
     password: parsed.data.password,
     options: {
       data: {
-        full_name: parsed.data.fullName,
-        role: 'admin'
+        full_name: parsed.data.fullName
       }
     }
   })
 
   if (error) return { error: error.message }
   
-  redirect('/login/admin')
+  // El alta asistida nunca concede el rol. Auth local puede abrir una sesión de jugador.
+  if (data?.session) await supabase.auth.signOut({ scope: 'local' })
+  redirect('/login/admin?alta=pendiente')
 }
 
 export async function verifyAdminTotp(prevState: unknown, formData: FormData) {
@@ -691,7 +737,6 @@ export async function redeemAdminRecoveryCode(prevState: unknown, formData: Form
   }
 
   const supabase = await createClient()
-  await supabase.auth.getUser()
 
   const { data: { user }, error: userError } = await supabase.auth.getUser()
   if (userError || !user) {
@@ -708,52 +753,30 @@ export async function redeemAdminRecoveryCode(prevState: unknown, formData: Form
     return { error: 'Acceso denegado.' }
   }
 
-  const codeHash = hashAdminRecoveryCode(parsed.data)
-  const { data: recoveryCode, error: recoveryCodeError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .select('id')
-    .eq('admin_id', user.id)
-    .eq('code_hash', codeHash)
-    .is('consumed_at', null)
-    .maybeSingle()
-
-  if (recoveryCodeError || !recoveryCode) {
-    return { error: 'Código de recuperación inválido o ya utilizado.' }
-  }
-
-  const { error: consumeError } = await supabase
-    .from('admin_mfa_recovery_codes')
-    .update({ consumed_at: new Date().toISOString() })
-    .eq('id', recoveryCode.id)
-
-  if (consumeError) {
-    return { error: 'No se pudo consumir el código de recuperación.' }
-  }
-
-  const { data: factors } = await supabase.auth.mfa.listFactors()
-  const totpFactor = factors?.totp?.find((factor) => factor.status === 'verified') ?? factors?.totp?.[0]
-
-  if (totpFactor) {
-    const { error: unenrollError } = await supabase.auth.mfa.unenroll({
-      factorId: totpFactor.id,
-    })
-
-    if (unenrollError) {
-      return { error: unenrollError.message }
+  const { data: factors, error: factorsError } = await supabase.auth.mfa.listFactors()
+  if (factorsError || !factors) return { error: 'No se pudo verificar el segundo factor.' }
+  const totpFactor = factors.totp?.find(factor => factor.status === 'verified')
+  // El usuario todavía está en AAL1. Solo el servidor puede canjear un código
+  // y retirar el factor verificado de la misma identidad autenticada.
+  const { createAdminClient } = await import('@/utils/supabase/server')
+  const admin = await createAdminClient({ isolated: true })
+  const attempt = { p_admin: user.id, p_hash: hashAdminRecoveryCode(parsed.data), p_attempt: crypto.randomUUID() }
+  const consume = async () => {
+    try {
+      const result = await admin.rpc('admin_consume_recovery_code', attempt)
+      return result.error ? null : result.data === true
+    } catch {
+      return null
     }
   }
+  const consumed = (await consume()) ?? await consume()
+  if (consumed === null) return { error: 'No se pudo consumir el código de recuperación.' }
+  if (!consumed) return { error: 'Código de recuperación inválido o ya utilizado.' }
 
-  await logAdminAction(
-    user.id,
-    'admin_mfa_recovery_code_redeemed',
-    'admin_security',
-    user.id,
-    {
-      factor_id: totpFactor?.id ?? null,
-      recovery_code_id: recoveryCode.id,
-    },
-    { context: 'security' }
-  )
+  if (totpFactor) {
+    const { error: removalError } = await admin.auth.admin.mfa.deleteFactor({ userId: user.id, id: totpFactor.id })
+    if (removalError) return { error: 'Código consumido. No se pudo retirar el factor. Usa otro código o solicita asistencia.' }
+  }
 
   redirect('/login/admin/mfa/setup?recovery=1')
 }
@@ -859,21 +882,14 @@ export async function setPlayerPin(prevState: unknown, formData: FormData) {
     password: parsed.data.pin,
   })
 
-  if (error) {
-    console.error('[AUTH_ERROR] Error al configurar PIN para %s: %s', user.id, error.message)
+  // Auth puede haber guardado la clave antes de que fallara la RPC de perfil.
+  // Solo el código explícito de clave idéntica permite repetir la sincronización.
+  if (error && error.code !== 'same_password') {
     return { error: 'No se pudo configurar la clave. Intenta de nuevo.' }
   }
 
-  // Mark profile as having a PIN (user's own client — RLS allows self-update)
-  const { error: profileError } = await supabase
-    .from('profiles')
-    .update({ has_pin: true })
-    .eq('id', user.id)
-
-  if (profileError) {
-    console.error('[AUTH_ERROR] Error al marcar has_pin para %s: code=%s message=%s', user.id, profileError.code, profileError.message)
-    // PIN was set but flag wasn't — don't block the user, just log it
-  }
+  const { error: profileError } = await supabase.rpc('sync_my_auth_profile', { p_confirm_pin: true })
+  if (profileError) return { error: 'La clave se guardó, pero no se pudo sincronizar el perfil.' }
 
   // Register this device as trusted
   await registerTrustedDevice(user.id)
@@ -993,6 +1009,8 @@ export async function checkPhoneHasPin(phone: string): Promise<boolean | null> {
 export async function completeGoogleRegistration(prevState: unknown, formData: FormData) {
   const rl = await enforceRateLimiting('complete_google_reg', 3, 300)
   if (!rl.success) return { error: rl.error }
+
+  if (!registrationOpen()) return { error: registrationClosed }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()

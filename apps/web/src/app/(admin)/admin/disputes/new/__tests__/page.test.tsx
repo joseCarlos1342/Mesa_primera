@@ -41,6 +41,7 @@ describe('NewDisputePage', () => {
     fireEvent.change(screen.getByLabelText('Tipo de investigación'), { target: { value: 'collusion' } })
     fireEvent.change(screen.getByLabelText('Prioridad'), { target: { value: 'critical' } })
     fireEvent.change(screen.getByLabelText(/jugadores relacionados/i), { target: { value: '11111111-1111-4111-8111-111111111111' } })
+    fireEvent.change(screen.getByLabelText('Sala (opcional)'), { target: { value: ' sala-1 ' } })
     fireEvent.change(screen.getByLabelText(/id de partida terminada/i), { target: { value: '22222222-2222-4222-8222-222222222222' } })
     fireEvent.click(screen.getByRole('button', { name: 'Crear investigación' }))
 
@@ -53,7 +54,7 @@ describe('NewDisputePage', () => {
       source_query: 'ledger-1',
       subject_user_ids: ['11111111-1111-4111-8111-111111111111'],
       game_id: '22222222-2222-4222-8222-222222222222',
-      room_id: undefined,
+      room_id: 'sala-1',
     }))
     expect(push).toHaveBeenCalledWith('/admin/disputes/dispute-1')
   })

@@ -1,5 +1,19 @@
 # Guia de Testing
 
+## Entorno de desarrollo durante Beta 1
+
+Usar una base local desechable con datos sintéticos. El proyecto en línea está reservado a los jugadores. Un informe de fallo se reproduce sin descargar cuentas, fichas ni grabaciones. No ejecutar volcados remotos para las pruebas habituales.
+
+Con el esquema privado de la estación de desarrollo, aplicar todas las migraciones posteriores a la versión que contiene esa copia. Si se usa otra base de esquema, verificar primero su versión.
+
+```bash
+export MESA_SCHEMA="$HOME/.local/share/mesa-primera/esquemas/20261204000000.sql"
+export MESA_REMOTE_VERSION=20261204000000
+python3 -B supabase/rehearsal/rehearse.py --schema "$MESA_SCHEMA" --after "$MESA_REMOTE_VERSION" --restore-drill
+```
+
+El ensayo anterior arranca PostgreSQL aislado. Para pruebas de Auth y Storage utilizar el lanzador Docker solo con el proyecto local libre. Las ramas comparten puertos y nombre de proyecto. Evitar el reinicio del clon de otro trabajo.
+
 ## Stack Real
 
 | Area | Herramienta | Uso |
@@ -62,10 +76,20 @@ gh secret set MESA_SCHEMA_DUMP_2 < /tmp/mesa-schema-ab
 gh secret set MESA_SCHEMA_DUMP_3 < /tmp/mesa-schema-ac
 ```
 
-Tras cada `db push` hay que refrescar el dump y `supabase/rehearsal/remote-version`.
+Al cambiar la base de referencia de CI, actualizar conjuntamente la copia de estructura y `supabase/rehearsal/remote-version`. Mantener la referencia estable separada de la campaña.
 Los jobs nunca corren en `pull_request`: el código de un PR podría leer esos secrets.
 
 ## E2E de Playwright en CI
+
+Para el panel, usar una cuenta sintética con rol asignado y TOTP verificado. Inyectar `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` y `E2E_ADMIN_TOTP_SECRET` únicamente en el proceso de prueba. No publicar el estado de sesión ni capturas del alta o de los códigos.
+
+- `pnpm run test:e2e e2e/admin-visual.spec.ts` recorre los temas claro y oscuro en 390, 768 y 1440 píxeles. El recorrido completo exige un caso para cada detalle dinámico.
+- `pnpm run test:e2e e2e/admin-blindness.spec.ts` se ejecuta solo en local con una mesa de prueba y tres jugadores sintéticos con saldo. Pasar al proceso `E2E_ADMIN_DEAL` como JSON con el nombre de la mesa en `tableName` y tres sesiones en `players`, cada una con `userId` y `accessToken` efímero. No guardar las sesiones en el repositorio ni imprimirlas. La prueba crea su propia sala, conecta al espectador antes del reparto, confirma que los tres jugadores recibieron cartas y comprueba la supervisión hasta pausar y cerrar esa misma sala. La prueba de `MesaRoom` comprueba también el contenido recibido por el cliente y la separación de los eventos de revelación.
+- El ensayo SQL incluye `20261215135700_admin_operaciones_estable.test.sql`. La migración de B1 usa la versión `20261215124930` y la de estable usa `20261215135700`. Cada una valida la presencia o ausencia de `public.beta_campaign` antes de cambiar el esquema. Se ensayan por separado con el motor y el panel de su edición. Usar el esquema local ya disponible, la versión correspondiente a ese esquema y `--restore-drill`. El ensayo de recuperación ejecuta por separado la matriz de PostgreSQL y Colyseus.
+
+La migración de órdenes de estable es `20261215155114_admin_room_commands_estable.sql`. Le sigue `20261215165302_admin_recovery_estable.sql`, que reserva al servidor la rotación de códigos tras verificar el TOTP. La migración `20261215231252_admin_recovery_proof_estable.sql` vincula esa verificación al administrador y al contenido del lote. La prueba comprueba que una autorización caducada, alterada o ya consumida no permita cambiar los códigos. Si el esquema de partida es anterior a `20261215135700`, `--restore-drill` también guarda y restaura la copia previa al panel en `admin_previous`, verifica los permisos anteriores y reaplica las cuatro migraciones. Con `--after 20261215135700` o posterior solo se ensaya la restauración del esquema migrado. La prueba de concurrencia exige un único consumo del permiso y una sola confirmación del resultado.
+
+Para publicar, mantener el acceso cerrado hasta comprobar en conjunto el esquema, la web y el motor de la edición. Conservar los identificadores de las versiones anteriores y la copia verificada. Si falla el corte antes de admitir escrituras, recuperar la copia en un destino aislado y comprobar allí el acceso, los códigos de respaldo, la difusión y las funciones financieras de la edición antes de volver al conjunto anterior. Tras admitir escrituras, cerrar el acceso, conservar los recibos nuevos y conciliar el libro mayor. Reparar hacia adelante o aplicar una migración compensatoria ensayada. Volver solo a la web anterior deja operaciones incompatibles con los nuevos permisos.
 
 CI ejecuta solo los specs que funcionan sin backend (`e2e/landing.spec.ts` y
 `e2e/admin-auth-theme.spec.ts`) contra un servidor web con variables placeholder.
@@ -77,12 +101,13 @@ server, y se corre manualmente en QA.
 Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Para tener Auth, REST y Storage locales con el esquema de producción:
 
 ```bash
-pnpm exec supabase db dump --linked -f supabase/rehearsal/schema.sql   # remoto, solo lectura, con permiso
+# Con MESA_SCHEMA y MESA_REMOTE_VERSION del ensayo local ya exportadas.
+export MESA_SB_WORKDIR="$HOME/.cache/mesa-supabase-$(git branch --show-current)"
 bash supabase/rehearsal/local_supabase.sh          # arranca (o resetea) en 127.0.0.1:54321-54324
 bash supabase/rehearsal/local_supabase.sh stop
 ```
 
-El script arma un proyecto aparte en `~/.cache/mesa-supabase-local` con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Tras un `db push`, actualiza `remote-version` y vuelve a sacar el dump.
+El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/mesa-supabase-local`) con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Actualizar la versión y la copia de estructura juntas solo durante un mantenimiento autorizado.
 
 ## E2E de recuperación tras una caída
 

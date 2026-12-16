@@ -1,3 +1,4 @@
+import { AuditFilters } from "@/components/admin/AuditFilters";
 import { getAuditLog } from "@/app/actions/admin-audit";
 import { ScrollText, UserCog, CreditCard, Ban, Unlock, Sliders, MessageSquare, Bot } from "lucide-react";
 import { Badge, type Tone } from "@/components/admin/ui/badge";
@@ -11,6 +12,12 @@ export const revalidate = 0;
 const ACTION_CONFIG: Record<string, { label: string; tone: Tone; icon: any }> = {
   deposit_approved:      { label: 'Depósito Aprobado',     tone: 'success', icon: CreditCard },
   deposit_rejected:      { label: 'Depósito Rechazado',    tone: 'danger', icon: CreditCard },
+  room_command_started: { label: 'Orden de mesa iniciada', tone: 'neutral', icon: UserCog },
+  room_command_unconfirmed: { label: 'Orden sin confirmar', tone: 'warning', icon: UserCog },
+  room_command_rejected: { label: 'Orden rechazada', tone: 'danger', icon: UserCog },
+  game_status_changed: { label: 'Estado de sala actualizado', tone: 'accent', icon: UserCog },
+  player_kicked: { label: 'Jugador retirado', tone: 'warning', icon: UserCog },
+  alert_resolved: { label: 'Alerta resuelta', tone: 'success', icon: UserCog },
   transaction_approved:  { label: 'Transacción Aprobada',  tone: 'success', icon: CreditCard },
   transaction_rejected:  { label: 'Transacción Rechazada', tone: 'danger', icon: CreditCard },
   withdrawal_approved:   { label: 'Retiro Aprobado',       tone: 'warning', icon: CreditCard },
@@ -31,12 +38,15 @@ function getActionConfig(action: string) {
   }
 }
 
-export default async function AdminAuditPage() {
+type AuditParams = Partial<Record<'action' | 'context' | 'dateFrom' | 'dateTo', string>>;
+
+export default async function AdminAuditPage({ searchParams }: { searchParams?: Promise<AuditParams> }) {
   let entries: Awaited<ReturnType<typeof getAuditLog>> = [];
   let loadError: string | null = null;
 
   try {
-    entries = await getAuditLog(200);
+    const { action, context, dateFrom, dateTo } = await searchParams ?? {};
+    entries = await getAuditLog({ action, context, dateFrom, dateTo, limit: 200 });
   } catch (err: any) {
     console.error("[AdminAuditPage] Error cargando audit log:", err);
     loadError = err?.message || "Error desconocido al cargar el registro de auditoría";
@@ -66,7 +76,7 @@ export default async function AdminAuditPage() {
   }
 
   const formatDateTime = (iso: string) =>
-    new Date(iso).toLocaleString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    new Date(iso).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   const actor = (entry: (typeof entries)[number]) =>
     entry.actor_kind === 'system' ? (
@@ -101,19 +111,27 @@ export default async function AdminAuditPage() {
       <span className="text-adm-fg-subtle">—</span>
     );
 
+  const detailValue = (key: string, value: unknown) => {
+    if (key === 'outcome' && value === 'voice_pending') return 'Voz sin confirmar';
+    if (key === 'outcome' && value === 'hand_cancelled') return 'Mano cancelada. Orden pendiente de revisión';
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  };
+
   const details = (entry: (typeof entries)[number]) => {
     const values = entry.details || {};
     const keys = Object.keys(values);
+    const roomCommand = entry.target_type === 'room' && typeof values.commandId === 'string';
+    const limit = roomCommand ? 6 : 4;
     if (keys.length === 0) return <span className="text-[12px] text-adm-fg-subtle">Sin detalles</span>;
     return (
       <dl className="space-y-0.5 text-[12px]">
-        {Object.entries(values).slice(0, 4).map(([key, val]) => (
+        {Object.entries(values).slice(0, limit).map(([key, val]) => (
           <div key={key} className="flex gap-2">
             <dt className="shrink-0 text-adm-fg-muted">{key.replace(/_/g, ' ')}:</dt>
-            <dd className="break-all font-mono text-adm-fg">{typeof val === 'object' ? JSON.stringify(val) : String(val)}</dd>
+            <dd className="break-all font-mono text-adm-fg">{detailValue(key, val)}</dd>
           </div>
         ))}
-        {keys.length > 4 && <p className="text-adm-fg-subtle">+{keys.length - 4} más...</p>}
+        {keys.length > limit && <p className="text-adm-fg-subtle">+{keys.length - limit} más...</p>}
       </dl>
     );
   };
@@ -121,6 +139,7 @@ export default async function AdminAuditPage() {
   return (
     <div>
       {header}
+      <div className="mb-4"><AuditFilters /></div>
       <ResponsiveDataView
         caption="Registro de auditoría"
         columns={[

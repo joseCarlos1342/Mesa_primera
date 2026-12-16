@@ -257,6 +257,58 @@ describe('Admin Security Actions', () => {
     })
   })
 
+  it.each([
+    ['válido', 'aal2', true],
+    ['sin elevar la sesión', 'aal1', false],
+    ['rechazado', 'aal2', false],
+  ] as const)('recupera la contraseña con TOTP %s y exige AAL2 antes de escribir', async (estado, nivel, permite) => {
+    const supabase = buildAdminSupabase()
+    const service = buildAdminServiceSupabase()
+    const mfa = supabase.auth.mfa
+    mfa.getAuthenticatorAssuranceLevel
+      .mockResolvedValueOnce({ data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null })
+      .mockResolvedValueOnce({ data: { currentLevel: nivel, nextLevel: 'aal2' }, error: null })
+    if (estado === 'rechazado') mfa.verify.mockResolvedValueOnce({ error: { message: 'inválido' } })
+    jest.mocked(createClient).mockResolvedValue(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    jest.mocked(createAdminClient).mockResolvedValue(service as unknown as Awaited<ReturnType<typeof createAdminClient>>)
+    const form = new FormData()
+    form.set('password', 'NuevaClave123')
+    form.set('passwordConfirm', 'NuevaClave123')
+    form.set('code', '123456')
+    const result = await completeAdminPasswordReset(null, form)
+    expect(mfa.verify).toHaveBeenCalledWith({ factorId: 'totp-1', challengeId: 'challenge-1', code: '123456' })
+    expect(service.auth.admin.updateUserById).toHaveBeenCalledTimes(permite ? 1 : 0)
+    expect(result).toHaveProperty(permite ? 'success' : 'error')
+  })
+
+  it('no inicia la verificación de una sesión recuperada si falta el código de la app', async () => {
+    const supabase = buildAdminSupabase()
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({
+      data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null,
+    })
+    jest.mocked(createClient).mockResolvedValue(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    const form = new FormData()
+    form.set('password', 'NuevaClave123')
+    form.set('passwordConfirm', 'NuevaClave123')
+    await expect(completeAdminPasswordReset(null, form)).resolves.toHaveProperty('fieldErrors.code')
+    expect(supabase.auth.mfa.challenge).not.toHaveBeenCalled()
+    expect(createAdminClient).not.toHaveBeenCalled()
+  })
+
+  it('conserva la confirmación y el destino tras fallar la auditoría de credenciales', async () => {
+    jest.mocked(createClient).mockResolvedValue(buildAdminSupabase() as unknown as Awaited<ReturnType<typeof createClient>>)
+    jest.mocked(createAdminClient).mockResolvedValue(buildAdminServiceSupabase() as unknown as Awaited<ReturnType<typeof createAdminClient>>)
+    const form = new FormData()
+    form.set('code', '654321')
+    form.set('password', 'NuevaClave123')
+    form.set('passwordConfirm', 'NuevaClave123')
+    jest.mocked(logAdminAction).mockRejectedValueOnce(new Error('sin acuse')).mockRejectedValueOnce(new Error('sin acuse'))
+    await expect(completeAdminPasswordReset(null, form)).resolves.toMatchObject({ success: expect.stringMatching(/auditoría/) })
+    await expect(resetAdminTotpFactor(null, form)).resolves.toMatchObject({
+      success: expect.stringMatching(/auditoría/), redirectTo: '/login/admin/mfa/setup?reset=1',
+    })
+  })
+
   it('updates the admin password from a recovery session and records the audit event', async () => {
     const supabase = buildAdminSupabase()
     const adminSupabase = buildAdminServiceSupabase()
@@ -783,84 +835,33 @@ describe('Admin Security Actions', () => {
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'global' })
   })
 
-  it('rotates admin recovery codes only after verifying the current TOTP code', async () => {
-    const deleteEq = jest.fn().mockResolvedValue({ error: null })
-    const insert = jest.fn().mockResolvedValue({ error: null })
-    const supabase = buildAdminSupabase({
-      from: jest.fn((table: string) => {
-        if (table === 'profiles') {
-          return {
-            select: jest.fn().mockReturnThis(),
-            eq: jest.fn().mockReturnThis(),
-            single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
-          }
-        }
-
-        if (table === 'admin_mfa_recovery_codes') {
-          return {
-            delete: jest.fn().mockReturnValue({
-              eq: deleteEq,
-            }),
-            insert,
-          }
-        }
-
-        throw new Error(`Unexpected table ${table}`)
-      }),
-    })
-    ;(createClient as any).mockResolvedValue(supabase)
-
+  it('rota el lote completo con hashes después de comprobar el TOTP', async () => {
+    const rpc = jest.fn().mockResolvedValue({ error: null })
+    const approve = jest.fn().mockResolvedValue({ error: null })
+    const supabase = buildAdminSupabase({ rpc: approve })
+    jest.mocked(createAdminClient).mockResolvedValue({ rpc } as unknown as Awaited<ReturnType<typeof createAdminClient>>)
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
     const formData = new FormData()
-    formData.append('code', '111222')
-
+    formData.set('code', '123456')
     const result = await rotateAdminRecoveryCodes(null, formData)
-
-    expect(result).toEqual({
-      success: 'Códigos de recuperación regenerados. Guárdalos en un lugar seguro.',
-      recoveryCodes: ['ABCD-EFGH-JKLM', 'NPQR-STUV-WXYZ'],
+    expect(supabase.auth.mfa.verify).toHaveBeenCalled()
+    expect(createAdminClient).toHaveBeenCalledWith({ isolated: true })
+    expect(rpc).toHaveBeenCalledWith('admin_rotate_recovery_codes_verified', {
+      p_admin_id: 'admin-123',
+      p_batch: expect.any(String), p_hashes: ['hash:ABCD-EFGH-JKLM', 'hash:NPQR-STUV-WXYZ'],
     })
-    expect(supabase.auth.mfa.verify).toHaveBeenCalledWith({
-      factorId: 'totp-1',
-      challengeId: 'challenge-1',
-      code: '111222',
-    })
-    expect(deleteEq).toHaveBeenCalledWith('admin_id', 'admin-123')
-    expect(insert).toHaveBeenCalledWith([
-      expect.objectContaining({ admin_id: 'admin-123', code_hash: 'hash:ABCD-EFGH-JKLM' }),
-      expect.objectContaining({ admin_id: 'admin-123', code_hash: 'hash:NPQR-STUV-WXYZ' }),
-    ])
-  })
-
-  it('returns delete errors when rotating admin recovery codes fails before insert', async () => {
-    const deleteEq = jest.fn().mockResolvedValue({ error: { message: 'No se pudo limpiar' } })
-    const insert = jest.fn()
-    const supabase = buildAdminSupabase({
-      from: jest.fn((table: string) => {
-        if (table === 'profiles') {
-          return {
-            select: jest.fn().mockReturnThis(),
-            eq: jest.fn().mockReturnThis(),
-            single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
-          }
-        }
-
-        if (table === 'admin_mfa_recovery_codes') {
-          return {
-            delete: jest.fn().mockReturnValue({ eq: deleteEq }),
-            insert,
-          }
-        }
-
-        throw new Error(`Unexpected table ${table}`)
-      }),
-    })
-    ;(createClient as any).mockResolvedValue(supabase)
-
-    const formData = new FormData()
-    formData.append('code', '111222')
-
-    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual({ error: 'No se pudo limpiar' })
-    expect(insert).not.toHaveBeenCalled()
+    expect(result.recoveryCodes).toEqual(['ABCD-EFGH-JKLM', 'NPQR-STUV-WXYZ'])
+    const { p_batch, p_hashes } = rpc.mock.calls[0][1]
+    expect(approve).toHaveBeenCalledWith('admin_approve_recovery_batch', { p_batch, p_hashes })
+    expect(approve.mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[0])
+    approve.mockResolvedValueOnce({ error: new Error('La sesión no autorizó el lote') })
+    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual({ error: expect.any(String) })
+    expect(rpc).toHaveBeenCalledTimes(1)
+    rpc.mockResolvedValueOnce({ error: new Error('fallo') })
+    const unknown = { error: expect.stringContaining('Vuelve a regenerarlos antes de usar') }
+    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual(unknown)
+    rpc.mockRejectedValueOnce(new Error('sin conexión'))
+    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual(unknown)
   })
 
   it('returns field errors when rotating recovery codes with invalid TOTP code format', async () => {
@@ -876,38 +877,6 @@ describe('Admin Security Actions', () => {
 
     await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toHaveProperty('fieldErrors.code')
     expect(createClient).not.toHaveBeenCalled()
-  })
-
-  it('returns insert errors when rotating admin recovery codes cannot store new codes', async () => {
-    const deleteEq = jest.fn().mockResolvedValue({ error: null })
-    const insert = jest.fn().mockResolvedValue({ error: { message: 'No se pudo guardar' } })
-    const supabase = buildAdminSupabase({
-      from: jest.fn((table: string) => {
-        if (table === 'profiles') {
-          return {
-            select: jest.fn().mockReturnThis(),
-            eq: jest.fn().mockReturnThis(),
-            single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
-          }
-        }
-
-        if (table === 'admin_mfa_recovery_codes') {
-          return {
-            delete: jest.fn().mockReturnValue({ eq: deleteEq }),
-            insert,
-          }
-        }
-
-        throw new Error(`Unexpected table ${table}`)
-      }),
-    })
-    ;(createClient as any).mockResolvedValue(supabase)
-
-    const formData = new FormData()
-    formData.append('code', '111222')
-
-    await expect(rotateAdminRecoveryCodes(null, formData)).resolves.toEqual({ error: 'No se pudo guardar' })
-    expect(logAdminAction).not.toHaveBeenCalled()
   })
 
   it('does not rotate recovery codes without an authenticated admin', async () => {

@@ -9,6 +9,7 @@ import { Input, Select } from './ui/field'
 
 const CONTEXTS = [
   { value: '', label: 'Todos' },
+  { value: 'security', label: 'Seguridad' },
   { value: 'wallet', label: 'Financiero' },
   { value: 'tables', label: 'Mesas' },
   { value: 'communications', label: 'Comunicaciones' },
@@ -23,9 +24,11 @@ export function AuditFilters() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [isPending, startTransition] = useTransition()
+  const [failed, setFailed] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
 
   const currentAction = searchParams.get('action') ?? ''
+  const [draft, setDraft] = useState<string | null>(null)
   const currentContext = searchParams.get('context') ?? ''
   const currentDateFrom = searchParams.get('dateFrom') ?? ''
   const currentDateTo = searchParams.get('dateTo') ?? ''
@@ -47,12 +50,14 @@ export function AuditFilters() {
   }
 
   function clearFilters() {
+    setDraft(null)
     startTransition(() => {
       router.push('?')
     })
   }
 
   async function handleExport(format: 'csv' | 'json') {
+    setFailed(false)
     setIsExporting(true)
     try {
       const filters: Record<string, string | number> = { limit: 5000 }
@@ -71,6 +76,8 @@ export function AuditFilters() {
       a.download = `audit-log-${new Date().toISOString().slice(0, 10)}.${format}`
       a.click()
       URL.revokeObjectURL(url)
+    } catch {
+      setFailed(true)
     } finally {
       setIsExporting(false)
     }
@@ -80,7 +87,8 @@ export function AuditFilters() {
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-adm-line bg-adm-surface p-3">
-      <div className="flex items-center justify-between gap-2">
+      {failed && <p role="alert" className="text-adm-danger">No se pudo exportar el registro.</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-[13px] font-medium text-adm-fg">
           <Filter className="size-4 text-adm-fg-muted" aria-hidden />
           Filtros
@@ -103,7 +111,9 @@ export function AuditFilters() {
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label htmlFor="audit-action" className={label}>Acción</label>
-          <Input id="audit-action" type="text" placeholder="ej: broadcast_sent" value={currentAction} onChange={(e) => applyFilters({ action: e.target.value })} className="font-mono" />
+          <Input id="audit-action" type="text" placeholder="ej: broadcast_sent" value={draft ?? currentAction}
+            onChange={(e) => { setDraft(e.target.value); applyFilters({ action: e.target.value }) }}
+            onBlur={() => setDraft(null)} className="font-mono" />
         </div>
         <div>
           <label htmlFor="audit-context" className={label}>Contexto</label>
@@ -117,11 +127,11 @@ export function AuditFilters() {
         </div>
         <div>
           <label htmlFor="audit-from" className={label}>Desde</label>
-          <Input id="audit-from" type="date" value={currentDateFrom} onChange={(e) => applyFilters({ dateFrom: e.target.value ? `${e.target.value}T00:00:00Z` : '' })} />
+          <Input id="audit-from" type="date" value={currentDateFrom.slice(0, 10)} onChange={(e) => applyFilters({ dateFrom: e.target.value })} />
         </div>
         <div>
           <label htmlFor="audit-to" className={label}>Hasta</label>
-          <Input id="audit-to" type="date" value={currentDateTo} onChange={(e) => applyFilters({ dateTo: e.target.value ? `${e.target.value}T23:59:59Z` : '' })} />
+          <Input id="audit-to" type="date" value={currentDateTo.slice(0, 10)} onChange={(e) => applyFilters({ dateTo: e.target.value })} />
         </div>
       </div>
 

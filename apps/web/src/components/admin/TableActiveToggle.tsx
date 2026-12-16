@@ -16,7 +16,8 @@ export function TableActiveToggle({ tableId, isActive }: { tableId: string; isAc
 
     setLoading(true);
     try {
-      await toggleTableActive(tableId, !isActive);
+      const result = await toggleTableActive(tableId, !isActive);
+      if (result?.warning) alert(result.warning);
       router.refresh();
     } catch (e: any) {
       alert(`Error al ${action}: ${e.message}`);

@@ -86,6 +86,7 @@ vi.mock('../../services/SupabaseService', () => {
       getExternalWalletMovements: vi.fn().mockResolvedValue([]),
       lookupUserByPhone: vi.fn().mockResolvedValue({ success: true, userId: 'u-found', name: 'Found User' }),
       saveReplay: vi.fn().mockResolvedValue(undefined),
+      finishGameSession: vi.fn().mockResolvedValue(true),
       createGameSession: vi.fn().mockResolvedValue(undefined),
       validateSupervisionToken: vi.fn().mockResolvedValue({ valid: true, adminId: 'admin-1' }),
        validateRecoveryIdentity: vi.fn().mockResolvedValue(true),
@@ -1555,7 +1556,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(internalRoom.pendingPiqueSettlement?.operationId).toBe(calls[0].operationId);
     });
 
-    it('reintenta con la misma clave tras un resultado incierto y aplica una sola vez', async () => {
+    it.each([false, true])('reintenta con la misma clave tras un resultado incierto y aplica una sola vez (pausa: %s)', async paused => {
       const { room, internalRoom, ids, players } = await createMesaTestContext(colyseus, {
         tableId: 'banda-incierto-luego-confirmado', playerCount: 3,
       });
@@ -1566,16 +1567,32 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[0].chips = 9_500_000;
       players.forEach((player, i) => { player.isFolded = i !== 0; });
       internalRoom.piquePassPlayerIds = new Set([ids[1], ids[2]]);
+      if (paused) await expect(internalRoom.adminControl(internalRoom.currentGameId, 'pause')).resolves.toBe(true);
       const delays = MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS;
-      MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS = [1, 1];
+      const retryDelay = 60_001;
+      MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS = [retryDelay];
+      const schedule = vi.spyOn(globalThis, 'setTimeout');
       const settle = vi.mocked(SupabaseService.settlePiqueRestart);
       settle.mockClear();
       // La primera respuesta se pierde (el commit pudo ocurrir); la segunda confirma idempotente.
       settle.mockResolvedValueOnce({ status: 'uncertain', error: 'socket hang up' } as never)
         .mockResolvedValueOnce({ status: 'confirmed', idempotent: true, refundCents: 500_000, bandaTotalCents: 400_000, pendingTotalCents: 0 } as never);
       try {
-        await internalRoom.restartPique();
-      } finally { MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS = delays; }
+        const pending = internalRoom.restartPique();
+        await vi.waitFor(() => expect(schedule).toHaveBeenCalledWith(expect.any(Function), retryDelay));
+        const index = schedule.mock.calls.findIndex(([, delay]) => delay === retryDelay);
+        const [retry] = schedule.mock.calls[index];
+        clearTimeout(schedule.mock.results[index].value);
+        expect(settle).toHaveBeenCalledTimes(1);
+        internalRoom.onBeforePatch();
+        retry();
+        await vi.waitFor(() => expect(settle).toHaveBeenCalledTimes(2));
+        if (paused) await internalRoom.adminControl(internalRoom.adminOverview().gameId, 'resume');
+        await pending;
+      } finally {
+        schedule.mockRestore();
+        MesaRoom.PIQUE_SETTLEMENT_RETRY_DELAYS_MS = delays;
+      }
       expect(settle).toHaveBeenCalledTimes(2);
       expect(settle.mock.calls[0][0].operationId).toBe(settle.mock.calls[1][0].operationId);
       expect(players.map(player => player.chips)).toEqual([10_400_000, 9_800_000, 9_800_000]);
@@ -7098,10 +7115,34 @@ describe('MesaRoom via Colyseus Testing', () => {
       const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-sup-ok' });
       const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-sup1', userId: 'supa-sup1', chips: 10_000_000 });
 
-      // Default mock returns { valid: true }
+      room.state.bottomCard = 'privada-inicial';
       const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
-      await new Promise(r => setTimeout(r, 100));
-
+      const overview = vi.fn();
+      const reveal = vi.fn();
+      admin.onMessage('admin:overview', overview);
+      admin.onMessage('pique-fold-reveal', reveal);
+      await vi.waitFor(() => expect(overview).toHaveBeenCalled());
+      expect(admin.state.bottomCard).toBeFalsy();
+      expect(admin.state.players.size).toBe(0);
+      overview.mockClear();
+      room.state.players.get(p1.sessionId)!.nickname = 'Cambio visible';
+      room.state.bottomCard = 'privada-posterior';
+      room.state.lastAction = 'datos de la mano';
+      room.broadcast('pique-fold-reveal', { cards: ['privada-posterior'] });
+      room.state.pot = 123;
+      await vi.waitFor(() => expect(p1.state.bottomCard).toBe('privada-posterior'));
+      await vi.waitFor(() => expect(overview).toHaveBeenCalled());
+      expect(admin.state.pot).toBeFalsy();
+      expect(admin.state.bottomCard).toBeFalsy();
+      expect(admin.state.lastAction).toBeFalsy();
+      for (const [summary] of overview.mock.calls) {
+        expect(Object.keys(summary).sort()).toEqual(['phase', 'players']);
+        expect(summary.players).toEqual([{
+          id: expect.any(String), nickname: expect.any(String), connected: expect.any(Boolean),
+        }]);
+      }
+      expect(JSON.stringify(overview.mock.calls)).not.toMatch(/privada|lastAction|bottomCard|supabaseUserId|cards|datos de la mano/);
+      expect(reveal).not.toHaveBeenCalled();
       expect(room.state.players.size).toBe(1); // spectator not counted as player
     });
 
@@ -8385,6 +8426,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       room.state.dealerId = ids[0];
       room.state.piquePot = 1_500_001;
       internalRoom.currentGameId = 'qa-l4-pique-empate';
+      // El mock es compartido por las salas. Simular una liquidación tardía de otra partida.
+      await SupabaseService.awardPot('otro-jugador', 100, 0, 'otra-partida');
 
       const hands = ['2-O,3-O,5-O,4-C', '7-O,6-C,5-E,1-B', '7-C,6-O,5-B,1-E', '2-E,3-E,4-B,6-B'];
       internalRoom.deck = createDeck().filter(card => !hands.flatMap(hand => hand.split(',')).includes(card));
@@ -8393,8 +8436,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[2].passedWithJuego = true;
       players[1].isFolded = true;
       players[2].isFolded = true;
-      players[1].supabaseUserId = 'supa-p2';
-      players[2].supabaseUserId = 'supa-p3';
+      players[1].supabaseUserId = 'qa-l4-pique-empate-p2';
+      players[2].supabaseUserId = 'qa-l4-pique-empate-p3';
 
       const p2Before = players[1].chips;
       const p3Before = players[2].chips;
@@ -8409,11 +8452,17 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(room.state.piquePot).toBe(0);
       expect(players[1].chips - p2Before).toBe(712_451);
       expect(players[2].chips - p3Before).toBe(712_450);
-      expect(SupabaseService.awardPot).toHaveBeenCalledTimes(2);
-      expect(SupabaseService.awardPot).toHaveBeenCalledWith('supa-p2', 712_451, 37_550, internalRoom.currentGameId,
-        undefined, expect.objectContaining({ operationId: expect.stringMatching(/^pique-split-/) }));
-      expect(SupabaseService.awardPot).toHaveBeenCalledWith('supa-p3', 712_450, 37_550, internalRoom.currentGameId,
-        undefined, expect.objectContaining({ operationId: expect.stringMatching(/^pique-split-/) }));
+      const awards = vi.mocked(SupabaseService.awardPot).mock.calls.filter(
+        ([userId, , , gameId]) => gameId === internalRoom.currentGameId
+          || userId === players[1].supabaseUserId || userId === players[2].supabaseUserId,
+      );
+      const receipt = expect.objectContaining({ operationId: expect.stringMatching(/^pique-split-/), requireReceipt: true });
+      expect(awards).toHaveLength(2);
+      expect(awards).toEqual(expect.arrayContaining([
+        ['qa-l4-pique-empate-p2', 712_451, 37_550, internalRoom.currentGameId, undefined, receipt],
+        ['qa-l4-pique-empate-p3', 712_450, 37_550, internalRoom.currentGameId, undefined, receipt],
+      ]));
+      expect(awards[0][5]?.operationId).not.toBe(awards[1][5]?.operationId);
       expect(players.map(p => p.cards)).toEqual([hands[0], '', '', hands[3]]);
       expect([...internalRoom.deck, ...players.flatMap(p => p.cards.split(',').filter(Boolean))].sort()).toEqual(createDeck().sort());
     });
@@ -8885,7 +8934,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       disconnectSpy.mockRestore();
     });
 
-    it('permite delete-room solo a un spectator admin validado', async () => {
+    it('rechaza el cierre directo incluso desde un espectador validado', async () => {
       const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-delete-admin' });
 
       await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-d2', userId: 'supa-d2', chips: 10_000_000 });
@@ -8899,7 +8948,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       admin.send('delete-room', { adminToken: 'test-token' });
       await new Promise(r => setTimeout(r, 200));
 
-      expect(disconnectSpy).toHaveBeenCalledTimes(1);
+      expect(disconnectSpy).not.toHaveBeenCalled();
       disconnectSpy.mockRestore();
     });
   });
@@ -19408,6 +19457,407 @@ describe('MesaRoom via Colyseus Testing', () => {
       vi.mocked(SupabaseService.cancelActiveHand).mockReset();
       return ctx;
     }
+
+    it('control administrativo libera la pausa si se cancela el sorteo antes del reparto', async () => {
+      const { internalRoom, players } = await createMesaTestContext(colyseus, { tableId: 'admin-sorteo', playerCount: 3 });
+      players.forEach(p => { p.isReady = true; });
+      internalRoom.startNewGame();
+      const id = internalRoom.currentGameId;
+      expect(internalRoom.state.phase).toBe('STARTING');
+      await expect(internalRoom.adminControl(id, 'pause')).resolves.toBe(true);
+      internalRoom.cancelUnwrittenIntro(players[0]);
+      expect(internalRoom.state.phase).toBe('LOBBY');
+      expect(internalRoom.adminOverview().status).toBe('waiting');
+      await expect(internalRoom.adminControl(id, 'pause')).resolves.toBe(false);
+    });
+
+    it('control administrativo descarta una pausa si otra operación ya volvió al lobby', async () => {
+      const { internalRoom } = await activeHand('admin-pausa-finalizada');
+      const timer = internalRoom.clock.setTimeout(() => {}, 5000);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.state.phase = 'LOBBY';
+      internalRoom.onBeforePatch();
+      expect(internalRoom.state.adminPaused).toBe(false);
+      expect(timer.paused).toBe(false);
+      timer.clear();
+    });
+
+    it('control administrativo pausa y reanuda los temporizadores sin publicar manos', async () => {
+      const { internalRoom, players } = await activeHand('admin-pausa');
+      players[0].cards = 'privado';
+      const timer = internalRoom.clock.setTimeout(() => {}, 5000);
+      const snapshot = internalRoom.adminOverview();
+      expect(snapshot).toMatchObject({ status: 'playing' });
+      expect(snapshot).not.toHaveProperty('main_pot_cents');
+      expect(snapshot).not.toHaveProperty('pique_pot_cents');
+      expect(JSON.stringify(snapshot)).not.toContain('privado');
+      expect(snapshot.players[0]).not.toHaveProperty('roundBet');
+      await expect(internalRoom.adminControl('obsoleta', 'pause')).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      expect(timer.paused).toBe(true);
+      expect(internalRoom.adminOverview().status).toBe('paused');
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(timer.paused).toBe(false);
+      timer.clear();
+    });
+
+    it('control administrativo mantiene el bloqueo hasta terminar la expulsión', async () => {
+      const { internalRoom, ids } = await activeHand('admin-expulsion-pendiente');
+      const approval = Promise.withResolvers<boolean>();
+      const cancellation = vi.spyOn(internalRoom, 'cancelActiveHand').mockReturnValueOnce(approval.promise);
+      const kick = internalRoom.adminControl(gameId, 'kick', ids[0]);
+      const overlapping = await internalRoom.adminControl(gameId, 'pause');
+      approval.resolve(false);
+      await expect(kick).resolves.toBe(false);
+      cancellation.mockRestore();
+      expect(overlapping).toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+    });
+
+    it('control administrativo rechaza órdenes de un reparto anterior de la misma partida', async () => {
+      const { internalRoom } = await activeHand('admin-reparto-anterior');
+      const previous = internalRoom.adminOverview().gameId;
+      internalRoom.piqueRestartCount++;
+      await expect(internalRoom.adminControl(previous, 'close')).resolves.toBe(false);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      await expect(internalRoom.adminControl(internalRoom.adminOverview().gameId, 'pause')).resolves.toBe(true);
+    });
+
+    it('control administrativo invalida el cierre anterior al volver al lobby sin cambiar de partida', async () => {
+      const { internalRoom } = await activeHand('admin-pique-abortado');
+      const previous = internalRoom.adminHandId;
+      internalRoom.piqueRestartCount++;
+      expect(internalRoom.adminHandId).not.toBe(previous);
+      internalRoom.piqueRestartCount = 0;
+      internalRoom.state.phase = 'LOBBY';
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      await expect(internalRoom.adminControl(previous, 'close')).resolves.toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      await expect(internalRoom.adminControl(internalRoom.adminOverview().gameId, 'close')).resolves.toBe(true);
+      stop.mockRestore();
+    });
+
+    it('control administrativo no cruza ni comparte órdenes de cancelación incompatibles', async () => {
+      const { internalRoom, ids } = await activeHand('admin-orden-distinta');
+      const reply = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.cancelActiveHand>>>();
+      const cancel = vi.mocked(SupabaseService.cancelActiveHand);
+      cancel.mockReturnValueOnce(reply.promise).mockResolvedValue({ status: 'cancelled', refunds: [], balances: [] });
+      const first = internalRoom.cancelActiveHand(ids[0], 'Retiro administrativo del jugador');
+      const concurrent = internalRoom.cancelActiveHand(ids[1], 'Retiro administrativo del jugador');
+      reply.resolve({ status: 'uncertain' });
+      await expect(first).resolves.toBe(false);
+      expect(concurrent).not.toBe(first);
+      await expect(concurrent).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'kick', ids[1])).resolves.toBe(false);
+      await expect(internalRoom.cancelActiveHand(ids[0], 'Otra causa')).resolves.toBe(false);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await expect(internalRoom.cancelActiveHand(ids[0], 'Retiro administrativo del jugador')).resolves.toBe(true);
+      expect(cancel.mock.calls[1][0]).toEqual(cancel.mock.calls[0][0]);
+    });
+
+    it('control administrativo espera el alta de la partida sin bloquear ni cancelar premios en vuelo', async () => {
+      const { room, internalRoom } = await activeHand('admin-pago-en-vuelo');
+      room.state.phase = 'BARAJANDO';
+      internalRoom.recoveryGameCreation = Promise.resolve();
+      internalRoom.recoveryGameSessionReady = false;
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      expect(internalRoom.financialReviewLocked).toBe(false);
+      internalRoom.recoveryGameSessionReady = true;
+      room.state.phase = 'APUESTA_4_CARTAS';
+      internalRoom.closingAwardsInFlight = true;
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(false);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      internalRoom.closingAwardsInFlight = false;
+    });
+
+    it('control administrativo difiere la salida en apuesta de cuatro cartas', async () => {
+      const { room, internalRoom, players } = await activeHand('pausa-apuesta');
+      room.state.phase = 'APUESTA_4_CARTAS';
+      room.state.pot = 0;
+      players.forEach((p: { totalMainBet: number }) => { p.totalMainBet = 0; });
+      const [first, next] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnBetting').mockResolvedValue(undefined);
+      await internalRoom.adminControl(gameId, 'pause');
+      internalRoom.removePlayer(first);
+      expect(advance).not.toHaveBeenCalled();
+      await internalRoom.adminControl(gameId, 'resume');
+      expect(advance).toHaveBeenCalledExactlyOnceWith(next, expect.any(Function));
+      advance.mockRestore();
+    });
+
+    it('control administrativo resuelve el pique al reanudar sin relevo', async () => {
+      const { room, internalRoom, players } = await activeHand('pausa-sin-relevo');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((p: { totalMainBet: number }) => { p.totalMainBet = 0; });
+      const [first, next, last] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      room.state.players.get(last)!.isWaiting = true;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await internalRoom.adminControl(gameId, 'pause');
+      internalRoom.removePlayer(first);
+      internalRoom.removePlayer(next);
+      expect(advance).not.toHaveBeenCalled();
+      await internalRoom.adminControl(gameId, 'resume');
+      expect(advance).toHaveBeenCalledExactlyOnceWith(undefined);
+      advance.mockRestore();
+    });
+
+    it('control administrativo repone el reloj vencido si se descartó la autoacción', async () => {
+      const { room, internalRoom } = await activeHand('pausa-reloj');
+      room.state.phase = 'PIQUE';
+      room.state.turnPlayerId = internalRoom.seatOrder[0];
+      internalRoom.startTurnTimer();
+      const queue = Promise.withResolvers<void>();
+      internalRoom.actionQueue = queue.promise;
+      internalRoom.turnTimer.clear();
+      internalRoom.executeTimeoutAction();
+      expect(internalRoom.actionQueue).not.toBe(queue.promise);
+      await internalRoom.adminControl(gameId, 'pause');
+      queue.resolve();
+      await internalRoom.actionQueue;
+      expect(internalRoom.turnTimer?.active).not.toBe(true);
+      await internalRoom.adminControl(gameId, 'resume');
+      expect(internalRoom.turnTimer?.active).toBe(true);
+    });
+
+    it('control administrativo difiere el relevo si vence la gracia durante la pausa', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-gracia');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first, next] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(advance).toHaveBeenCalledExactlyOnceWith(next);
+      advance.mockRestore();
+    });
+
+    it('control administrativo conserva el turno tras reconectar al siguiente jugador en pausa', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-sesion');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first, next] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      const player = room.state.players.get(next)!;
+      room.state.players.delete(next);
+      player.id = 'nueva-sesion';
+      room.state.players.set(player.id, player);
+      internalRoom.seatOrder[internalRoom.seatOrder.indexOf(next)] = player.id;
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(advance).toHaveBeenCalledExactlyOnceWith(player.id);
+      advance.mockRestore();
+    });
+
+    it('control administrativo salta el asiento que volvió como jugador en espera', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-espera');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first, next, third] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      const player = room.state.players.get(next)!;
+      room.state.players.delete(next);
+      player.id = 'en-espera';
+      player.isWaiting = true;
+      room.state.players.set(player.id, player);
+      internalRoom.seatOrder[internalRoom.seatOrder.indexOf(next)] = player.id;
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(true);
+      expect(advance).toHaveBeenCalledExactlyOnceWith(third);
+      advance.mockRestore();
+    });
+
+    it('control administrativo descarta el turno diferido al cancelar la mano', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-pausa-cancelada');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((player: { totalMainBet: number }) => { player.totalMainBet = 0; });
+      const [first] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(true);
+      internalRoom.removePlayer(first);
+      expect(room.state.players.has(first)).toBe(false);
+      expect(advance).not.toHaveBeenCalled();
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'cancelled', refunds: [], balances: [] });
+      await expect(internalRoom.cancelActiveHand(null, 'Cierre administrativo de sala')).resolves.toBe(true);
+      expect(advance).not.toHaveBeenCalled();
+      expect(room.state.phase).toBe('LOBBY');
+      advance.mockRestore();
+    });
+
+    it.each([true, false])('control administrativo espera confirmación de cierre tras el premio (%s)', async (confirmed) => {
+      const { room, internalRoom } = await activeHand('admin-espera-premio');
+      room.state.phase = 'SHOWDOWN';
+      internalRoom.earlyAwardsPublished = true;
+      const approval = Promise.withResolvers<boolean>();
+      vi.mocked(SupabaseService.finishGameSession).mockReturnValueOnce(approval.promise);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      const close = internalRoom.adminControl(gameId, 'close');
+      internalRoom.cleanupRound();
+      expect(stop).not.toHaveBeenCalled();
+      expect(room.state.phase).toBe('SHOWDOWN');
+      approval.resolve(confirmed);
+      await expect(close).resolves.toBe(confirmed ? true : 'unconfirmed');
+      expect(stop).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+      expect(internalRoom.financialReviewLocked).toBe(!confirmed);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      stop.mockRestore();
+    });
+
+    it.each(['SHOWDOWN', 'APUESTA_4_CARTAS'] as const)('control administrativo no cancela ni reembolsa un premio en %s', async (phase) => {
+      const { room, internalRoom } = await activeHand('admin-cierre-premiado');
+      room.state.phase = phase;
+      internalRoom.earlyAwardsPublished = true;
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.refundPlayer).mockClear();
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(SupabaseService.refundPlayer).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      stop.mockRestore();
+    });
+
+    it('control administrativo conserva el cierre pendiente cuando vence la limpieza visual del pique', async () => {
+      const { room, internalRoom, players } = await activeHand('admin-cierre-limpieza');
+      room.state.pot = 0;
+      players.forEach(player => { player.totalMainBet = 0; });
+      internalRoom.recoveryGameSessionReady = true;
+      const timer = vi.spyOn(internalRoom.clock, 'setTimeout');
+      await internalRoom.finishApuesta4WithoutOpponents([players[0]], 'pique');
+      const cleanup = timer.mock.calls.find(([, delay]) => delay === 3000)?.[0];
+      timer.mockRestore();
+      if (typeof cleanup !== 'function') throw new Error('Falta la limpieza del pique');
+      const finished = vi.mocked(SupabaseService.finishGameSession).mockClear().mockResolvedValueOnce(false);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe('unconfirmed');
+      cleanup();
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
+      expect(finished).toHaveBeenCalledTimes(2);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(internalRoom.financialReviewLocked).toBe(false);
+      expect(internalRoom.apuesta4CleanupPending).toBe(false);
+      stop.mockRestore();
+    });
+
+    it.each([true, false])('control administrativo reintenta solo el cierre sin quitar un bloqueo ajeno (%s)', async (alsoBlocked) => {
+      const { room, internalRoom } = await activeHand('admin-reintento-premiado');
+      room.state.phase = 'SHOWDOWN';
+      internalRoom.earlyAwardsPublished = true;
+      internalRoom.recoveryGameSessionReady = true;
+      const finished = vi.mocked(SupabaseService.finishGameSession).mockClear().mockResolvedValueOnce(false);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe('unconfirmed');
+      expect(internalRoom.financialReviewLocked).toBe(true);
+      expect(stop).not.toHaveBeenCalled();
+      await expect(internalRoom.adminControl(gameId, 'resume')).resolves.toBe(false);
+      await expect(internalRoom.adminControl('otro', 'close')).resolves.toBe(false);
+      if (alsoBlocked) internalRoom.lockForFinancialReview('Otra comprobación pendiente');
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(!alsoBlocked);
+      expect(finished).toHaveBeenCalledTimes(alsoBlocked ? 1 : 2);
+      expect(stop).toHaveBeenCalledTimes(alsoBlocked ? 0 : 1);
+      expect(internalRoom.financialReviewLocked).toBe(alsoBlocked);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      stop.mockRestore();
+    });
+
+    it('control administrativo cierra un sorteo sin partida ni desembolsos pendientes', async () => {
+      const { internalRoom, players } = await createMesaTestContext(colyseus, { tableId: 'admin-cierre-intro', playerCount: 3 });
+      players.forEach(p => { p.isReady = true; });
+      internalRoom.startNewGame();
+      expect(internalRoom.state.phase).toBe('STARTING');
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.cancelActiveHand).mockReset().mockResolvedValue({ status: 'manual_review', reason: 'game_not_found' });
+      await expect(internalRoom.adminControl(internalRoom.currentGameId, 'close')).resolves.toBe(true);
+      expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
+      expect(stop).toHaveBeenCalledTimes(1);
+      stop.mockRestore();
+    });
+
+    it('control administrativo cancela antes de cerrar sin imputar una infracción', async () => {
+      const { internalRoom } = await activeHand('admin-cierre');
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      const pending = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.cancelActiveHand>>>();
+      vi.mocked(SupabaseService.cancelActiveHand).mockReturnValueOnce(pending.promise);
+      const close = internalRoom.adminControl(gameId, 'close');
+      await vi.waitFor(() => expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1));
+      expect(stop).not.toHaveBeenCalled();
+      pending.resolve({ status: 'cancelled', refunds: [], balances: [] });
+      await expect(close).resolves.toBe(true);
+      expect(SupabaseService.cancelActiveHand).toHaveBeenCalledWith(expect.objectContaining({ gameId, offenderUserId: null }));
+      expect(stop).toHaveBeenCalledTimes(1);
+      stop.mockRestore();
+    });
+
+    it.each(['kick', 'close'])('distingue una mano ya cancelada si otro proceso bloquea durante %s', async action => {
+      const { internalRoom, ids, players } = await activeHand('cancel-confirmed-' + action);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.cancelActiveHand).mockImplementationOnce(async () => {
+        internalRoom.financialReviewLocked = true;
+        return { status: 'cancelled', refunds: [], balances: [{ userId: players[0].supabaseUserId, balanceCents: 999, sequence: 4 }] };
+      });
+      try {
+        await expect(internalRoom.adminControl(gameId, action, ids[1])).resolves.toBe('hand_cancelled');
+        expect(players[0].chips).toBe(999);
+        expect(internalRoom.financialReviewLocked).toBe(true);
+        expect(internalRoom.state.players.has(ids[1])).toBe(true);
+        expect(stop).not.toHaveBeenCalled();
+        await expect(internalRoom.adminControl(gameId, action, ids[1])).resolves.toBe(false);
+        expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1);
+      } finally {
+        stop.mockRestore();
+      }
+    });
+
+    it('comparte el acuse si la misma cancelación ya se está procesando', async () => {
+      const { internalRoom, ids } = await activeHand('cancel-shared-receipt');
+      const reply = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.cancelActiveHand>>>();
+      vi.mocked(SupabaseService.cancelActiveHand).mockReturnValueOnce(reply.promise);
+      const pending = internalRoom.cancelActiveHand(ids[1], 'Retiro administrativo del jugador');
+      await vi.waitFor(() => expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1));
+      const kick = internalRoom.adminControl(gameId, 'kick', ids[1]);
+      internalRoom.financialReviewLocked = true;
+      reply.resolve({ status: 'cancelled', refunds: [], balances: [] });
+      await expect(pending).resolves.toBe(false);
+      await expect(kick).resolves.toBe('hand_cancelled');
+      expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1);
+    });
+
+    it('no afirma rechazo ni cancelación sin acuse del ledger', async () => {
+      const { internalRoom } = await activeHand('cancel-unconfirmed');
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'uncertain' });
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe('unconfirmed');
+      expect(internalRoom.financialReviewLocked).toBe(true);
+    });
+
+    it('control administrativo no desconecta sin confirmación contable', async () => {
+      const { internalRoom } = await activeHand('admin-cierre-bloqueado');
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'manual_review', reason: 'pot_already_paid' });
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      stop.mockRestore();
+    });
 
     it('devuelve los aportes confirmados, vuelve al lobby y desbloquea la mesa', async () => {
       const { room, internalRoom, ids, players } = await activeHand('cancel-ok');

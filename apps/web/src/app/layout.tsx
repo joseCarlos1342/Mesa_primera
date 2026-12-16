@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from 'next/headers'
 import localFont from "next/font/local";
-import { SpeedInsights } from '@vercel/speed-insights/next';
 import { VercelAnalytics } from '@/components/VercelAnalytics';
 import { ClientErrorSuppressor } from "@/components/ClientErrorSuppressor";
 import { PWAIconUpdateNotice } from "@/components/PWAIconUpdateNotice";
@@ -317,7 +316,6 @@ export default async function RootLayout({
         </FramerMotionProvider>
         {/* Cubre landing, player y mesa; se oculta solo en /admin. */}
         <PWAIconUpdateNotice />
-        <SpeedInsights />
         <VercelAnalytics />
       </body>
     </html>

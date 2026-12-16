@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { createClient } from '@/utils/supabase/client';
-import { client as colyseusClient } from '@/lib/colyseus';
+import { getActiveGames } from '@/app/actions/admin-tables';
 import { AlertTriangle, ShieldAlert, Wrench, HelpCircle, Clock, CheckCircle2, XCircle, Eye, Tv, Users, Gamepad2, RefreshCw } from 'lucide-react';
 import { Badge, StatusDot, type Tone } from '@/components/admin/ui/badge';
 import { Button, ButtonLink } from '@/components/admin/ui/button';
@@ -61,7 +61,8 @@ export default function AdminAlertsPage() {
   const [filter, setFilter] = useState<'active' | 'all'>('active');
   const [updating, setUpdating] = useState<string | null>(null);
   const [notesInput, setNotesInput] = useState<Record<string, string>>({});
-  const [activeRooms, setActiveRooms] = useState<any[]>([]);
+  const [activeRooms, setActiveRooms] = useState<Awaited<ReturnType<typeof getActiveGames>>>([]);
+  const [roomsError, setRoomsError] = useState(false);
   const [roomsLoading, setRoomsLoading] = useState(true);
   const filterRef = useRef(filter);
   const realtimeRequestsRef = useRef(new Map<string, Partial<HelpRequest>>());
@@ -75,11 +76,12 @@ export default function AdminAlertsPage() {
   const fetchRooms = useCallback(async () => {
     try {
       setRoomsLoading(true);
-      const response = await colyseusClient.http.get('/matchmake/mesa');
-      setActiveRooms(response.data ?? []);
+      setActiveRooms(await getActiveGames({ requireComplete: true }));
+      setRoomsError(false);
     } catch (e) {
       console.warn('[Alerts] Error fetching rooms:', e);
       setActiveRooms([]);
+      setRoomsError(true);
     } finally {
       setRoomsLoading(false);
     }
@@ -262,7 +264,7 @@ export default function AdminAlertsPage() {
             </Button>
           }
         />
-        {roomsLoading && activeRooms.length === 0 ? (
+        {roomsError ? <p role="alert">Motor no disponible</p> : roomsLoading && activeRooms.length === 0 ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
             {[0, 1, 2].map((key) => <Skeleton key={key} className="h-[104px] rounded-xl" />)}
           </div>
@@ -271,16 +273,16 @@ export default function AdminAlertsPage() {
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {activeRooms.map((room) => (
-              <Card key={room.roomId} className="flex items-center gap-3 p-4">
+              <Card key={room.id} className="flex items-center gap-3 p-4">
                 <StatusDot tone="success" pulse />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-[12px] text-adm-fg-subtle">Mesa {room.roomId.split('-')[0]}</p>
+                  <p className="truncate font-mono text-[12px] text-adm-fg-subtle">Mesa {room.id.split('-')[0]}</p>
                   <p className="mt-0.5 flex items-center gap-1.5 text-[14px] font-medium text-adm-fg">
-                    <Users className="size-3.5 text-adm-fg-muted" aria-hidden /> {room.clients || 0} jugadores
+                    <Users className="size-3.5 text-adm-fg-muted" aria-hidden /> {room.players.length} jugadores
                   </p>
-                  <p className="mt-0.5 text-[12px] text-adm-fg-muted">{room.metadata?.phase || 'Activa'}</p>
+                  <p className="mt-0.5 text-[12px] text-adm-fg-muted">{room.status === 'paused' ? 'Pausada' : room.name}</p>
                 </div>
-                <ButtonLink href={`/admin/spectate/${room.roomId}`} size="sm" icon={<Tv aria-hidden />}>
+                <ButtonLink href={`/admin/spectate/${room.id}`} size="sm" icon={<Tv aria-hidden />}>
                   Supervisar
                 </ButtonLink>
               </Card>

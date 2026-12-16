@@ -1,5 +1,8 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
+import { getActiveGames } from "./admin-tables";
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 
@@ -11,7 +14,9 @@ export type AdminDashboardStats = {
   fraudAccountsCount: number;
   pendingDeposits: number;
   pendingWithdrawals: number;
-  activeGames: number;
+  activeGames: number | null;
+  occupiedSeats: number | null;
+  activeGamesSource: "motor" | "estimacion" | "sin_datos";
   ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO";
   ledgerIntegrityDiff: number;
   volume24h: number;
@@ -44,6 +49,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   if (userRecord?.role !== "admin") {
     redirect("/dashboard");
   }
+  if (!await hasAal2(supabase)) redirect("/login/admin/mfa");
 
   const warnings: string[] = [];
 
@@ -66,25 +72,32 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     ? activeUsersCount
     : null;
 
-  // Fetch active rooms from Colyseus matchmaker API (real-time, not stale DB records)
-  let activeGamesCount = 0;
+  // Usar la misma consulta protegida de Mesas. Los espectadores no ocupan asiento.
+  let activeGames: number | null = null;
+  let occupiedSeats: number | null = null;
+  let activeGamesSource: AdminDashboardStats["activeGamesSource"] = "sin_datos";
   try {
-    const gsUrl = process.env.GAME_SERVER_URL || process.env.NEXT_PUBLIC_GAME_SERVER_URL || 'https://vps24726.cubepath.net';
-    const res = await fetch(`${gsUrl}/matchmake/`, { next: { revalidate: 0 }, signal: AbortSignal.timeout(5000) });
-    if (res.ok) {
-      const rooms = await res.json() as any[];
-      // Only count rooms with at least 1 client (real active games)
-      activeGamesCount = rooms.filter((r: any) => r.clients > 0).length;
-    }
+    const rooms = await getActiveGames({ requireComplete: true });
+    activeGames = rooms.filter(room => room.players.length > 0).length;
+    occupiedSeats = rooms.reduce((total, room) => total + room.players.length, 0);
+    activeGamesSource = "motor";
   } catch {
-    warnings.push('Game server /matchmake/ no responde — usando fallback DB');
-    // Fallback: count recent in-progress games in DB (created within last 24h)
-    const { count } = await supabase
-      .from("games")
-      .select("*", { count: "exact", head: true })
-      .in("status", ["waiting", "in_progress"])
-      .gte("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
-    activeGamesCount = count || 0;
+    try {
+      const { count, error } = await supabase
+        .from("games")
+        .select("id", { count: "exact", head: true })
+        .in("status", ["waiting", "in_progress"])
+        .gte("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+      if (!error && count !== null && Number.isSafeInteger(count) && count >= 0) {
+        activeGames = count;
+        activeGamesSource = "estimacion";
+      }
+    } catch {
+      // Mantener el resto del panel disponible si tampoco se pudo consultar la base.
+    }
+    warnings.push(activeGames === null
+      ? "No se pudo confirmar el número de mesas en curso."
+      : "El recuento de mesas es una estimación basada en las partidas abiertas de las últimas 24 horas.");
   }
 
   // Financial Integrity Check
@@ -215,7 +228,9 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     fraudAccountsCount: fraudUserIds.size,
     pendingDeposits: pendingDepositsCount || 0,
     pendingWithdrawals: pendingWithdrawalsCount || 0,
-    activeGames: activeGamesCount || 0,
+    activeGames,
+    occupiedSeats,
+    activeGamesSource,
     ledgerIntegrityStatus,
     ledgerIntegrityDiff,
     volume24h,

@@ -1,3 +1,4 @@
+import { getRulebook } from '@/app/actions/admin-settings'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 import PublicRulesPage, { metadata } from '@/app/rules/page'
@@ -245,4 +246,15 @@ describe('RulebookAccordion', () => {
     expect(within(glossary).getByText('Rake:')).toBeInTheDocument()
     expect(within(glossary).getByText(/comisión del 5% sobre el pozo adjudicado/)).toBeInTheDocument()
   })
+})
+
+jest.mock('@/app/actions/admin-settings', () => ({ getRulebook: jest.fn(async () => '') }))
+
+it('publica el anexo aparte de las reglas oficiales y escapa etiquetas', async () => {
+  jest.mocked(getRulebook).mockResolvedValueOnce('# Horario de prueba\n- **Lunes**\n<script>texto</script>')
+  render(<PublicRulesPage />)
+  const local = within(await screen.findByRole('region', { name: 'Anexo del local' }))
+  expect(local.getByRole('heading', { name: 'Horario de prueba' })).toBeInTheDocument()
+  expect(local.getByRole('listitem')).toHaveTextContent('Lunes')
+  expect(local.getByText('<script>texto</script>')).toBeInTheDocument()
 })

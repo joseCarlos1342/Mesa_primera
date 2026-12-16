@@ -24,6 +24,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
   const [isLoading, setIsLoading] = useState(false)
   const [result, setResult] = useState<AdjustResult | null>(null)
   const [isMounted, setIsMounted] = useState(false)
+  const pendingOperations = useRef(new Map<string, string>())
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -39,14 +40,21 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
   const parsedAmount = Math.round(Number(amount) * 100)
 
   const handleAdjust = async (isAdd: boolean) => {
-    if (parsedAmount <= 0) return setResult({ type: 'error', message: 'Ingresa un monto válido mayor a $0' })
+    if (isLoading || result?.type === 'success') return
+    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) return setResult({ type: 'error', message: 'Ingresa un monto válido mayor a $0' })
     if (!reason.trim()) return setResult({ type: 'error', message: 'El motivo del ajuste es obligatorio' })
 
     setIsLoading(true)
     setResult(null)
     try {
       const delta = isAdd ? parsedAmount : -parsedAmount
-      await adjustUserBalance(userId, delta, reason.trim())
+      const key = JSON.stringify([userId, delta, reason.trim()])
+      // Un error de red puede llegar después de que la base confirme el asiento.
+      // Conservar cada referencia aunque se intente otro ajuste mientras tanto.
+      const operationId = pendingOperations.current.get(key) ?? crypto.randomUUID()
+      pendingOperations.current.set(key, operationId)
+      await adjustUserBalance(userId, delta, reason.trim(), operationId)
+      pendingOperations.current.delete(key)
       setResult({ type: 'success', message: `Ajuste de ${isAdd ? '+' : '-'}${formatCurrency(parsedAmount)} aplicado correctamente` })
       setTimeout(() => {
         setIsOpen(false)
@@ -63,7 +71,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
   }
 
   const handleClose = () => {
-    if (isLoading) return
+    if (isLoading || result?.type === 'success') return
     setIsOpen(false)
     setAmount('')
     setReason('')
@@ -92,10 +100,10 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
         }
         footer={
           <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
-            <Button disabled={isLoading} onClick={() => handleAdjust(false)} icon={isLoading ? <Loader2 className="animate-spin" aria-hidden /> : <TrendingDown aria-hidden />}>
+            <Button disabled={isLoading || result?.type === 'success'} onClick={() => handleAdjust(false)} icon={isLoading ? <Loader2 className="animate-spin" aria-hidden /> : <TrendingDown aria-hidden />}>
               Restar
             </Button>
-            <Button variant="primary" disabled={isLoading} onClick={() => handleAdjust(true)} icon={isLoading ? <Loader2 className="animate-spin" aria-hidden /> : <TrendingUp aria-hidden />}>
+            <Button variant="primary" disabled={isLoading || result?.type === 'success'} onClick={() => handleAdjust(true)} icon={isLoading ? <Loader2 className="animate-spin" aria-hidden /> : <TrendingUp aria-hidden />}>
               Sumar
             </Button>
           </div>
@@ -113,6 +121,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
               min="0"
               step="1000"
               value={amount}
+              disabled={isLoading || result?.type === 'success'}
               onChange={(e) => { setAmount(e.target.value); setResult(null) }}
               placeholder="0"
               className="font-mono tabular-nums"
@@ -124,6 +133,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
             <Textarea
               id={`balance-reason-${userId}`}
               value={reason}
+              disabled={isLoading || result?.type === 'success'}
               onChange={(e) => { setReason(e.target.value); setResult(null) }}
               placeholder="Ej: Corrección por error en mesa #42"
               rows={3}

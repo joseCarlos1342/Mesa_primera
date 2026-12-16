@@ -23,6 +23,8 @@ const notMock = jest.fn()
 const eqMock = jest.fn()
 const selectMock = jest.fn()
 const fromMock = jest.fn()
+const updateMock = jest.fn()
+const readEq = jest.fn()
 const mockCreateClient = createClient as jest.MockedFunction<typeof createClient>
 
 function setupSupabase(data: any[] = []) {
@@ -33,7 +35,9 @@ function setupSupabase(data: any[] = []) {
   orderMock.mockReturnValue({ limit: limitMock })
   limitMock.mockResolvedValue({ data })
   selectMock.mockReturnValue({ eq: eqMock })
-  fromMock.mockReturnValue({ select: selectMock })
+  readEq.mockReturnThis()
+  updateMock.mockReturnValue({ eq: readEq, is: jest.fn().mockResolvedValue({ error: null }) })
+  fromMock.mockReturnValue({ select: selectMock, update: updateMock })
   mockCreateClient.mockReturnValue({ from: fromMock } as never)
 }
 
@@ -83,6 +87,9 @@ describe('BroadcastBanner', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(screen.getByText(/servidor activo/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /cerrar anuncio/i }))
+    expect(updateMock).toHaveBeenCalledWith({ read_at: expect.any(String) })
+    expect(readEq).toHaveBeenCalledWith('user_id', 'user-1')
+    expect(readEq).toHaveBeenCalledWith('broadcast_id', 'b1')
 
     await waitFor(() => {
       expect(sessionStorage.getItem('dismissed-broadcasts')).toContain('b1')
@@ -187,6 +194,7 @@ describe('BroadcastBanner', () => {
     await waitFor(() => {
       expect(sessionStorage.getItem('dismissed-broadcasts')).toContain('unknown-type')
     })
+    expect(updateMock).not.toHaveBeenCalled()
   })
 
   it('no consulta Supabase sin userId', () => {

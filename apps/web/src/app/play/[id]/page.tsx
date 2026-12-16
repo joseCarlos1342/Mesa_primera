@@ -27,6 +27,7 @@ import { EMPTY_LOBBY, type WaitingRoomLobby } from '@/components/game/BrokeLobby
 import { TableHelpModal } from '@/components/game/TableHelpModal'
 import { GameTransferModal } from '@/components/game/TransferModal'
 import { RequirementsGate } from '@/components/game/RequirementsGate'
+import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
 import { WaitingRoom } from '@/components/game/WaitingRoom'
 import { TableSurface } from '@/components/game/TableSurface'
 import { getPlayRoomShellClassName } from './play-room-shell'
@@ -43,6 +44,24 @@ function clearSeatSession(roomId: string) {
 }
 
 export default function GameRoomPage() {
+  const router = useRouter()
+  const { id } = useParams()
+  function exitGate() {
+    try {
+      if (typeof id === 'string') clearSeatSession(id)
+    } catch {
+      // El propio bloqueo puede deberse a que sessionStorage no está disponible.
+    }
+    router.push('/lobby')
+  }
+  return (
+    <RequirementsGate onExit={exitGate}>
+      <GameRoomSession />
+    </RequirementsGate>
+  )
+}
+
+function GameRoomSession() {
   const params = useParams()
   const router = useRouter()
   const roomId = params.id as string
@@ -60,6 +79,7 @@ export default function GameRoomPage() {
 
   // Game State
   const [gameState, setGameState] = useState({
+    adminPaused: false,
     players: [] as any[],
     phase: 'LOBBY',
     pot: 0,
@@ -442,6 +462,7 @@ export default function GameRoomPage() {
           })
 
           setGameState({
+            adminPaused: Boolean(state.adminPaused),
             phase: state.phase,
             pot: state.pot,
             piquePot: state.piquePot || 0,
@@ -610,6 +631,7 @@ export default function GameRoomPage() {
           sessionStorage.removeItem(`reconnectionToken_${roomId}`);
           // El login muestra el aviso de sesión iniciada en otro dispositivo (?kicked=true).
           void data;
+          void logoutOneSignalUser();
           joinedRoom?.leave(true);
           router.push('/login/player?kicked=true');
         })
@@ -691,8 +713,7 @@ export default function GameRoomPage() {
   }
 
   return (
-    <RequirementsGate onExit={leaveTable}>
-      <div className={getPlayRoomShellClassName(phase)}>
+    <div className={getPlayRoomShellClassName(phase)}>
 
         {/* ── ORIENTATION WARNING (global, cubre LOBBY y GAME) ── */}
       {isPortrait && (
@@ -711,7 +732,12 @@ export default function GameRoomPage() {
       <GameHeader onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
-      <main className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
+      {gameState.adminPaused && (
+        <p role="status" className="pointer-events-none fixed inset-0 z-40 grid place-items-center bg-surface-felt/90 p-6 text-center text-xl font-bold text-text-premium">
+          Mesa en pausa por moderación. Espera a que se reanude la partida.
+        </p>
+      )}
+      <main inert={gameState.adminPaused} className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
 
         {/* ── Banda / Error Notification Overlay ── */}
         {bandaEvent && (
@@ -776,17 +802,17 @@ export default function GameRoomPage() {
             onJuegoValidationResolved={() => setJuegoValidation(null)}
           />
         )}
-
-        {/* Voice Chat Component */}
-        {room && (
-          <div className="fixed bottom-24 right-4 landscape:bottom-16 landscape:right-2 z-50 landscape:scale-75 origin-bottom-right">
-            <VoiceChat
-              roomName={room.roomId}
-              username={players.find(p => p.id === room?.sessionId)?.nickname || 'Jugador'}
-            />
-          </div>
-        )}
       </main>
+
+      {/* El micrófono debe seguir disponible mientras el tablero está en pausa. */}
+      {room && (
+        <div className={`fixed bottom-24 right-4 landscape:bottom-16 landscape:right-2 landscape:scale-75 origin-bottom-right ${gameState.adminPaused ? 'z-[220]' : 'z-50'}`}>
+          <VoiceChat
+            roomName={room.roomId}
+            username={players.find(p => p.id === room?.sessionId)?.nickname || 'Jugador'}
+          />
+        </div>
+      )}
 
       {/* FOOTER - Solo visible en LOBBY para maximizar espacio de mesa en móviles */}
 
@@ -821,6 +847,5 @@ export default function GameRoomPage() {
           />
         )}
       </div>
-    </RequirementsGate>
   )
 }

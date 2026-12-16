@@ -27,6 +27,9 @@ TESTS = ROOT / 'supabase/tests'
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261215231252_admin_recovery_proof_estable.test.sql', 'recovery_proof'),
+    ('20261215155114_admin_room_commands_estable_races.test.sql', 'room_commands'),
+    ('20261215135700_admin_operaciones_estable.test.sql', 'admin_operaciones'),
     ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'postgres'),
     ('20261119040000_record_recovery_next_turn.test.sql', 'nextturn_test'),
     ('20261121000000_resumed_lease.test.sql', 'nextturn_test'),
@@ -45,11 +48,21 @@ SUITE = [
     ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
     ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
     ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
+    ('20261213000000_profile_privacy.test.sql', 'profile_privacy_test'),
+    ('20261213184434_admin_aal2_guards.test.sql', 'aal2_races'),
+    ('20261213185901_replay_rpc_only.test.sql', 'replay_rpc_test'),
+    ('20261214034732_notification_read_state.test.sql', 'notification_read_test'),
+    ('20261214135829_push_delivery_preferences.test.sql', 'push_preferences_test'),
+    ('20261214133855_player_notification_events.test.sql', 'player_events_test'),
+    ('20261214135834_support_atomic_ticket.test.sql', 'support_atomic_test'),
+    ('20261214144134_notification_health.test.sql', 'notification_health_test'),
+    ('20261214153000_complete_player_signup_profile.test.sql', 'signup_profile_test'),
+    ('20261214185003_support_ticket_retry_races.test.sql', 'support_retry_races'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
 CREATE SCHEMA extensions; CREATE SCHEMA auth; CREATE SCHEMA storage; CREATE PUBLICATION supabase_realtime;
-CREATE TABLE auth.users(id uuid PRIMARY KEY,instance_id uuid,aud text,role text,email text,created_at timestamptz,updated_at timestamptz,phone text);
+CREATE TABLE auth.users(id uuid PRIMARY KEY,instance_id uuid,aud text,role text,email text,created_at timestamptz,updated_at timestamptz,phone text,raw_user_meta_data jsonb);
 CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claims',true),'')::jsonb $$;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT (auth.jwt()->>'sub')::uuid $$;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT auth.jwt()->>'role' $$;
@@ -164,6 +177,8 @@ def main() -> None:
 
     pending = sorted(p for p in MIGRATIONS.glob('*.sql') if p.name.split('_')[0] > args.after)
     for path in pending:
+        if args.restore_drill and path.name == '20261215135700_admin_operaciones_estable.sql':
+            subprocess.run([pg / 'pg_dump', '-Fc', '-f', tmp / 'admin_before.dump', 'postgres'], check=True)
         run(f'{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}', path.read_text())
     print(f'   {len(pending)} migraciones aplicadas', flush=True)
 
@@ -201,6 +216,43 @@ def main() -> None:
         if fingerprints('restored', base_tables) != snapshot:
             sys.exit('La restauración no reproduce el contenido migrado')
         print('OK pg_dump -Fc / pg_restore reproduce el contenido migrado', flush=True)
+    # Antes de abrir escrituras, probar la vuelta al contrato inmediatamente anterior
+    # al panel. El respaldo se restaura en otra base sin tocar la que ya se migró.
+    prior = tmp / 'admin_before.dump'
+    if args.restore_drill and prior.exists():
+        subprocess.run([pg / 'createdb', '-T', 'template0', 'admin_previous'], check=True)
+        subprocess.run([pg / 'pg_restore', '--single-transaction', '--exit-on-error', '-d', 'admin_previous', prior],
+                       check=True)
+        legacy = """SELECT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
+            AND has_table_privilege('authenticated','public.broadcast_deliveries','INSERT')
+            AND has_table_privilege('authenticated','public.admin_mfa_recovery_codes','INSERT')
+            AND has_table_privilege('authenticated','public.admin_mfa_recovery_codes','DELETE')
+            AND has_table_privilege('authenticated','public.admin_mfa_recovery_codes','UPDATE')
+            AND has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+            AND to_regprocedure('public.admin_issue_room_command(jsonb)') IS NULL
+            AND to_regclass('public.beta_campaign') IS NULL
+            AND has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text)','EXECUTE')"""
+        if query(legacy, 'admin_previous').strip() != 't':
+            sys.exit('La copia previa no admite el contrato anterior del panel')
+        # Las mismas migraciones deben poder aplicarse a la copia recuperada.
+        for name in ('20261215135700_admin_operaciones_estable.sql','20261215155114_admin_room_commands_estable.sql',
+                     '20261215165302_admin_recovery_estable.sql', '20261215231252_admin_recovery_proof_estable.sql'):
+            run(f'reaplicación de {name}', (MIGRATIONS / name).read_text(), 'admin_previous')
+        if query("""SELECT to_regprocedure('public.admin_issue_room_command(jsonb)') IS NOT NULL
+                     AND NOT has_table_privilege('authenticated','public.broadcast_messages','INSERT')
+                     AND NOT has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
+                     AND NOT has_column_privilege('service_role','public.admin_mfa_recovery_codes','code_hash','SELECT')
+                     AND NOT has_function_privilege('authenticated','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
+                     AND has_function_privilege('service_role','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
+                     AND has_function_privilege('authenticated','public.admin_approve_recovery_batch(uuid,text[])','EXECUTE')
+                     AND NOT has_table_privilege('service_role','public.admin_mfa_recovery_codes','INSERT,UPDATE,DELETE')
+                     AND NOT has_function_privilege('authenticated','public.admin_claim_room_command(uuid,jsonb)','EXECUTE')
+                     AND NOT has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text)','EXECUTE')
+                     AND has_function_privilege('authenticated','public.admin_adjust_user_balance(uuid,integer,text,uuid)','EXECUTE')""", 'admin_previous').strip() != 't':
+            sys.exit('No se recuperaron los permisos de la edición nueva')
+        print('OK reversión previa a escrituras y reaplicación del panel', flush=True)
+    elif args.restore_drill:
+        print('AVISO: no se ensayó la reversión del panel. Falta el esquema previo.', flush=True)
     print('ENSAYO COMPLETO')
 
 

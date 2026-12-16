@@ -76,6 +76,15 @@ describe('Admin recovery and password reset pages', () => {
     expect(screen.queryByRole('link', { name: /volver/i })).not.toBeInTheDocument()
   })
 
+  it('pide el código de recuperación TOTP e indica si su formato es incorrecto', async () => {
+    mockUseActionState.mockReturnValue([{ fieldErrors: { code: 'Ingresa seis dígitos' } }, formAction, false])
+    render(<AdminPasswordResetPage />)
+    const code = await screen.findByLabelText('Código de la app autenticadora')
+    expect(code).toHaveAttribute('autocomplete', 'one-time-code')
+    expect(code).toHaveAttribute('maxlength', '6')
+    expect(screen.getByRole('alert')).toHaveTextContent('Ingresa seis dígitos')
+  })
+
   it('redirects to admin login after a successful password reset', async () => {
     mockUseActionState.mockReturnValue([
       { success: 'Contraseña actualizada. Ya puedes volver al panel.' },

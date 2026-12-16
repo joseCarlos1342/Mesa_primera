@@ -8,6 +8,7 @@ type OneSignalClient = {
     appId: string;
     serviceWorkerPath: string;
     serviceWorkerParam: { scope: string };
+    promptOptions: { slidedown: { prompts: [{ type: 'push'; autoPrompt: false }] } };
   }): Promise<void>;
   login(externalId: string): Promise<void>;
   logout(): Promise<void>;
@@ -19,6 +20,9 @@ type OneSignalClient = {
   User: {
     PushSubscription: {
       optedIn: boolean;
+      id: string | null;
+      addEventListener(event: 'change', listener: () => void): void;
+      removeEventListener(event: 'change', listener: () => void): void;
       optIn(): Promise<void>;
     };
   };
@@ -37,18 +41,121 @@ type OneSignalPushOptInProps = {
   appearance?: 'player' | 'admin';
 };
 
+const LOGOUT_TIMEOUT_MS = 1_500;
+const IDENTITY_OP_TIMEOUT_MS = 10_000;
+
 let activeOneSignalClient: OneSignalClient | null = null;
+let activeUserId: string | null = null;
+let desiredUserId: string | null = null;
+let identityEpoch = 0;
+let loginInFlight = false;
+const initialized = new WeakMap<OneSignalClient, Promise<void>>();
+let identityQueue = Promise.resolve();
+
+function withTimeout(promise: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+function withIdentityLock(operation: () => Promise<void>) {
+  identityQueue = identityQueue.then(operation).catch(() => undefined);
+  return identityQueue;
+}
+
+async function applyIdentity(client: OneSignalClient, target: string | null, confirmed?: () => void) {
+  activeUserId = null;
+  loginInFlight = target !== null;
+  let released = false;
+  try {
+    const operation = target === null ? client.logout() : client.login(target);
+    // El plazo libera la cola, pero solo la promesa real confirma la identidad.
+    await withTimeout(operation.then(() => {
+      activeUserId = target;
+      if (target === desiredUserId) {
+        confirmed?.();
+      } else if (released) {
+        // El SDK terminó fuera de orden. Releer el destino al recuperar el turno.
+        void withIdentityLock(() => applyIdentity(client, desiredUserId));
+      }
+    }), IDENTITY_OP_TIMEOUT_MS);
+  } finally {
+    released = true;
+    loginInFlight = false;
+  }
+}
+
+function subscribed(client: OneSignalClient) {
+  const subscription = client.User.PushSubscription;
+  return subscription.optedIn && Boolean(subscription.id);
+}
+
+function deferClient(callback: (client: OneSignalClient) => Promise<void>) {
+  window.OneSignalDeferred ??= [];
+  window.OneSignalDeferred.push(callback);
+  if (document.querySelector('script[data-onesignal-sdk]')) return;
+  const script = document.createElement('script');
+  script.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+  script.async = true;
+  script.dataset.onesignalSdk = 'true';
+  document.head.appendChild(script);
+}
+
+async function ensureInitialized(client: OneSignalClient, appId: string) {
+  let ready = initialized.get(client);
+  if (!ready) {
+    ready = client.init({
+      appId, serviceWorkerPath: '/sw.js', serviceWorkerParam: { scope: '/' },
+      promptOptions: { slidedown: { prompts: [{ type: 'push', autoPrompt: false }] } },
+    });
+    initialized.set(client, ready);
+  }
+  try {
+    await ready;
+  } catch (error) {
+    if (initialized.get(client) === ready) initialized.delete(client);
+    throw error;
+  }
+}
 
 export async function logoutOneSignalUser(): Promise<void> {
+  desiredUserId = null;
+  const myEpoch = ++identityEpoch;
   const client = activeOneSignalClient;
   activeOneSignalClient = null;
-  if (!client) return;
+  activeUserId = null;
+  const close = async (sdk: OneSignalClient) => {
+    await initialized.get(sdk);
+    await withIdentityLock(async () => {
+      if (myEpoch === identityEpoch) await applyIdentity(sdk, null);
+    });
+  };
 
-  try {
-    await client.logout();
-  } catch {
-    // Supabase sign-out must continue even if OneSignal is unavailable.
+  if (client) {
+    const task = close(client).catch(() => undefined);
+    if (!loginInFlight) await withTimeout(task, LOGOUT_TIMEOUT_MS);
+    return;
   }
+
+  // Tras recargar /play puede persistir una identidad aunque no se haya montado el CTA.
+  if (typeof window === 'undefined') return;
+  const appId = getAppId();
+  if (!appId) return;
+  const task = new Promise<void>((resolve) => {
+    deferClient(async sdk => {
+      if (myEpoch === identityEpoch) {
+        await ensureInitialized(sdk, appId).then(() => close(sdk)).catch(() => undefined);
+      }
+      resolve();
+    });
+  });
+  await withTimeout(task, LOGOUT_TIMEOUT_MS).catch(() => undefined);
 }
 
 function getAppId(): string | null {
@@ -61,51 +168,57 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
   const [oneSignal, setOneSignal] = useState<OneSignalClient | null>(null);
   const [supported, setSupported] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission>('default');
+  const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setOneSignal(null);
+    setError(null);
     if (!userId) return;
     const appId = getAppId();
     if (!appId) return;
+    desiredUserId = userId;
+    const myEpoch = ++identityEpoch;
     let cancelled = false;
     let initializedClient: OneSignalClient | null = null;
 
-    const init = (client: OneSignalClient) => {
-      void client.init({
-        appId,
-        serviceWorkerPath: '/sw.js',
-        serviceWorkerParam: { scope: '/' },
-      }).then(async () => {
-        await client.login(userId);
-        if (cancelled) {
-          await client.logout();
-          return;
-        }
+    const syncSubscription = () => {
+      if (!initializedClient || cancelled) return;
+      setPermission(initializedClient.Notifications.permissionNative);
+      setActive(subscribed(initializedClient));
+      setError(null);
+    };
+    const init = async (client: OneSignalClient) => {
+      if (cancelled || myEpoch !== identityEpoch) return;
+      if (activeOneSignalClient !== client) activeUserId = null;
+      activeOneSignalClient = client;
+      try {
+        await ensureInitialized(client, appId);
+      } catch {
+        return;
+      }
+      const confirmed = () => {
+        if (cancelled || myEpoch !== identityEpoch) return;
         initializedClient = client;
-        activeOneSignalClient = client;
         setOneSignal(client);
         setSupported(client.Notifications.isPushSupported());
-        setPermission(client.Notifications.permissionNative);
-      }).catch(() => undefined);
+        client.User.PushSubscription.addEventListener('change', syncSubscription);
+        syncSubscription();
+      };
+      await withIdentityLock(async () => {
+        if (cancelled || myEpoch !== identityEpoch) return;
+        if (activeUserId === userId) return confirmed();
+        if (activeUserId) await applyIdentity(client, null);
+        if (myEpoch === identityEpoch) await applyIdentity(client, userId, confirmed);
+      });
     };
 
-    window.OneSignalDeferred = window.OneSignalDeferred || [];
-    window.OneSignalDeferred.push(init);
-
-    if (document.querySelector('script[data-onesignal-sdk]')) return;
-    const script = document.createElement('script');
-    script.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
-    script.async = true;
-    script.dataset.onesignalSdk = 'true';
-    document.head.appendChild(script);
+    deferClient(init);
 
     return () => {
       cancelled = true;
-      if (initializedClient && activeOneSignalClient === initializedClient) {
-        activeOneSignalClient = null;
-        void initializedClient.logout().catch(() => undefined);
-      }
+      initializedClient?.User.PushSubscription.removeEventListener('change', syncSubscription);
     };
   }, [userId]);
 
@@ -114,9 +227,17 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
     setBusy(true);
     setError(null);
     try {
-      await oneSignal.Notifications.requestPermission();
-      await oneSignal.User.PushSubscription.optIn();
+      if (oneSignal.Notifications.permissionNative === 'default') {
+        await oneSignal.Notifications.requestPermission();
+      }
+      if (oneSignal.Notifications.permissionNative !== 'granted') {
+        setError('El navegador no concedió permiso para enviar avisos.');
+        return;
+      }
+      if (!subscribed(oneSignal)) await oneSignal.User.PushSubscription.optIn();
       setPermission(oneSignal.Notifications.permissionNative);
+      setActive(subscribed(oneSignal));
+      if (!subscribed(oneSignal)) setError('La suscripción aún no se ha confirmado. Inténtalo de nuevo.');
     } catch {
       setError('No fue posible activar las notificaciones. Inténtalo de nuevo.');
     } finally {
@@ -124,7 +245,7 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
     }
   };
 
-  if (!oneSignal || !supported || permission !== 'default') return null;
+  if (!oneSignal || !supported || permission === 'denied' || (permission === 'granted' && active)) return null;
 
   return (
     <div className="flex items-center gap-2">

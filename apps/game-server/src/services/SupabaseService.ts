@@ -152,6 +152,8 @@ export interface ExpireRecoveryIncidentInput {
 export interface SocketIdentity {
   userId: string;
   role: 'admin' | 'player';
+  aal?: 'aal1' | 'aal2' | null;
+  exp?: number;
 }
 
 export interface WalletSnapshot {
@@ -211,6 +213,21 @@ export interface TransferFromTableResult {
 }
 
 export class SupabaseService {
+  static async claimRoomCommand(ticket: string, command: Record<string, string>): Promise<boolean> {
+    const { data, error } = await supabase.rpc('admin_claim_room_command', { p_ticket: ticket, p_command: command });
+    return error === null && data === true;
+  }
+
+  static async finishRoomCommand(ticket: string, outcome: 'applied' | 'voice_pending' | 'hand_cancelled' | 'rejected' | 'unconfirmed'): Promise<boolean> {
+    try {
+      const { data, error } = await supabase.rpc('admin_finish_room_command', { p_ticket: ticket, p_outcome: outcome });
+      return error === null && data === true;
+    } catch {
+      return false;
+    }
+  }
+
+
   /**
    * Indica si el jugador tiene una recarga enviada que el admin aún no resolvió.
    * Devuelve null si no se pudo consultar: la sala no debe tratarlo como "no hay".
@@ -302,16 +319,30 @@ export class SupabaseService {
     return !error;
   }
 
-  /** Verifica en Supabase Auth la identidad usada exclusivamente en recovery. */
+  /** Los asientos normales y recuperados exigen rol de jugador. La supervisión se valida aparte. */
   static async validateRecoveryIdentity(accessToken: unknown, userId: string): Promise<boolean> {
-    if (!supabaseKey || typeof accessToken !== "string" || !userId) return false;
+    if (!userId) return false;
+    const identity = await SupabaseService.getSocketIdentity(accessToken);
+    return identity?.role === 'player' && identity.userId === userId;
+  }
 
+  /** Solo se leen claims del mismo JWT validado por Supabase Auth. */
+  private static readVerifiedJwtClaims(accessToken: string, expectedUserId: string): Pick<SocketIdentity, 'aal' | 'exp'> {
+    const parts = accessToken.split('.');
+    if (parts.length !== 3) return { aal: null };
     try {
-      const { data, error } = await supabase.auth.getUser(accessToken);
-      return !error && data.user?.id === userId;
-    } catch (error) {
-      console.error("[SupabaseService] Error validating recovery identity:", error);
-      return false;
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+        aal?: unknown;
+        sub?: unknown;
+        exp?: unknown;
+      };
+      if (payload.sub !== expectedUserId) return { aal: null };
+      return {
+        aal: payload.aal === 'aal2' || payload.aal === 'aal1' ? payload.aal : null,
+        exp: typeof payload.exp === 'number' && Number.isSafeInteger(payload.exp) ? payload.exp : undefined,
+      };
+    } catch {
+      return { aal: null };
     }
   }
 
@@ -331,15 +362,15 @@ export class SupabaseService {
         .single();
       if (profileError || (profile?.role !== 'admin' && profile?.role !== 'player')) return null;
 
-      return { userId, role: profile.role };
+      return { userId, role: profile.role, ...SupabaseService.readVerifiedJwtClaims(accessToken, userId) };
     } catch (error) {
-      console.error('[SupabaseService] Error validating Socket.IO identity:', error);
+      console.error('[SupabaseService] Error al validar la identidad:', error instanceof Error ? error.name : 'unknown');
       return null;
     }
   }
 
   static async canAccessSupportTicket(ticketId: string, identity: SocketIdentity): Promise<boolean> {
-    if (identity.role === 'admin') return true;
+    if (identity.role === 'admin') return identity.aal === 'aal2';
     if (!supabase) return false;
 
     const { data, error } = await supabase
@@ -1223,6 +1254,19 @@ export class SupabaseService {
     }
   }
 
+  /** El cierre administrativo también admite la confirmación previa del replay. */
+  static async finishGameSession(gameId: string): Promise<boolean> {
+    if (!supabase || !gameId) return false;
+    try {
+      const { data, error } = await supabase.from('games').update({ status: 'finished' })
+        .eq('id', gameId).in('status', ['in_progress', 'finished']).select('id,status')
+        .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+      return !error && data?.id === gameId && data.status === 'finished';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Initializes a game session with 'in_progress' status in the database.
    */
@@ -1266,7 +1310,7 @@ export class SupabaseService {
           return { status: data.status, reason: data.reason };
         }
         // Un reintento idempotente devuelve la operación original.
-        if (data.status === 'cancelled' && (data.operation_id === input.operationId || data.idempotent === true)
+        if (data.status === 'cancelled' && data.operation_id === input.operationId
             && Array.isArray(data.refunds) && Array.isArray(data.balances)) {
           const refunds = data.refunds.map((r: { user_id?: unknown; amount_cents?: unknown }) => ({ userId: r?.user_id, amountCents: r?.amount_cents }));
           const balances = data.balances.map((b: { user_id?: unknown; balance_cents?: unknown; sequence?: unknown }) =>

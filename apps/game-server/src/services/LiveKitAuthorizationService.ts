@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { matchMaker } from 'colyseus';
 import type { MesaRoom } from '../rooms/MesaRoom';
-import { resolveVoiceAuthorization, type VoiceAuthorizationResult } from '../rooms/voice-authorization';
+import type { VoiceAuthorizationResult } from '../rooms/voice-authorization';
 import { isInternalRequest } from './internal-api';
 
 const ROOM_ID_PATTERN = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -12,10 +12,11 @@ function isValidRequestValue(value: unknown): value is string {
 
 function isVoiceAuthorizationResult(value: unknown): value is VoiceAuthorizationResult {
   if (!value || typeof value !== 'object' || !('authorized' in value)) return false;
-  const result = value as { authorized?: unknown; role?: unknown };
+  const result = value as { authorized?: unknown; role?: unknown; identity?: unknown };
   if (result.authorized === false) return true;
   return result.authorized === true
-    && (result.role === 'player' || result.role === 'admin_spectator');
+    && (result.role === 'admin_spectator' || (result.role === 'player' && typeof result.identity === 'string'
+      && /^seat-[a-f0-9-]{36}$/.test(result.identity)));
 }
 
 export async function authorizeRoomVoice(

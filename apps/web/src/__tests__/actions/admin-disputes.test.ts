@@ -39,7 +39,7 @@ jest.mock('@/app/actions/admin-search', () => ({
 function buildMockSupabase(overrides: Record<string, unknown> = {}) {
   const base = {
     auth: {
-      getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
+      mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
     },
     from: jest.fn().mockReturnThis(),
     select: jest.fn().mockReturnThis(),
@@ -401,6 +401,13 @@ describe('Admin Disputes Server Actions', () => {
 
       ;(globalSearch as jest.Mock).mockResolvedValueOnce({ data: { matches: [] } })
       await expect(createDispute({ title: 'Caso', description: 'Descripción', priority: 'medium', source_query: 'evidencia' })).resolves.toEqual({ error: 'No fue posible crear la investigación' })
+    })
+
+    it('conserva el expediente confirmado si falla la auditoría posterior', async () => {
+      mockSupabase.rpc.mockResolvedValue({ data: { success: true, id: 'd-confirmado' }, error: null })
+      jest.mocked(logAdminAction).mockRejectedValueOnce(new Error('fallo de auditoría'))
+      await expect(createDispute({ title: 'Caso confirmado', description: 'Descripción del caso', priority: 'medium' }))
+        .resolves.toMatchObject({ data: { id: 'd-confirmado' }, auditPending: true })
     })
 
     it('resuelve la evidencia en servidor y crea una investigación mediante RPC', async () => {

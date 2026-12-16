@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useActionState, useState, useTransition } from 'react'
+import { Suspense, useActionState, useEffect, useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { loginWithPin, loginWithPhone, checkPhoneHasPin } from '../../auth-actions'
 import { getPasskeyLoginOptions, verifyPasskeyLogin } from '../../passkey-actions'
@@ -9,6 +9,7 @@ import { Fingerprint } from 'lucide-react'
 import { phoneSchema, pinSchema } from '@/lib/validations'
 import { startAuthentication } from '@simplewebauthn/browser'
 import { setAuthBypass } from '@/lib/app-lock-session'
+import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
 import { GoogleSignInButton } from '@/components/auth/google-sign-in-button'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
 import { AuthShell } from '@/components/auth/AuthShell'
@@ -35,6 +36,11 @@ function PlayerLoginContent() {
   const searchParams = useSearchParams()
   const wasKicked = searchParams.get('kicked') === 'true'
   const oauthError = searchParams.get('error')
+
+  useEffect(() => {
+    // Desvincular push ante cierre forzado por sesión única (middleware o ForceLogout).
+    if (wasKicked) void logoutOneSignalUser()
+  }, [wasKicked])
 
   const isPending = isPinPending || isOtpPending
 

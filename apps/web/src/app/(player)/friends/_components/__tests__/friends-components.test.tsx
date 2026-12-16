@@ -81,7 +81,7 @@ describe('friends player components', () => {
   it('exige al menos 3 caracteres antes de buscar', async () => {
     render(<AddFriendModal isOpen onClose={jest.fn()} />)
 
-    const input = screen.getByPlaceholderText('Nombre, apodo o teléfono...')
+    const input = screen.getByPlaceholderText('Apodo del jugador')
     fireEvent.change(input, { target: { value: 'ju' } })
     // Pista de longitud mínima visible y botón deshabilitado.
     expect(screen.getByText('Escribe al menos 3 letras o números.')).toBeInTheDocument()
@@ -98,12 +98,12 @@ describe('friends player components', () => {
 
     render(<AddFriendModal isOpen onClose={jest.fn()} />)
 
-    const input = screen.getByPlaceholderText('Nombre, apodo o teléfono...')
+    const input = screen.getByPlaceholderText('Apodo del jugador')
     fireEvent.change(input, { target: { value: 'jug' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
 
     expect(await screen.findByText('jugadorUno')).toBeInTheDocument()
-    expect(screen.getByText('Jugador Uno')).toBeInTheDocument()
+    expect(screen.queryByText('Jugador Uno')).not.toBeInTheDocument()
     expect(screen.getByTestId('avatar-svg')).toBeInTheDocument()
     expect(searchUsers).toHaveBeenCalledWith('jug')
 
@@ -120,7 +120,7 @@ describe('friends player components', () => {
     ])
 
     render(<AddFriendModal isOpen onClose={jest.fn()} />)
-    const input = screen.getByPlaceholderText('Nombre, apodo o teléfono...')
+    const input = screen.getByPlaceholderText('Apodo del jugador')
     fireEvent.change(input, { target: { value: 'sin' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
 
@@ -134,7 +134,7 @@ describe('friends player components', () => {
     ;(sendFriendRequest as jest.Mock).mockResolvedValue({ success: false, error: 'Ya son amigos' })
 
     render(<AddFriendModal isOpen onClose={jest.fn()} />)
-    const input = screen.getByPlaceholderText('Nombre, apodo o teléfono...')
+    const input = screen.getByPlaceholderText('Apodo del jugador')
     fireEvent.change(input, { target: { value: 'jug' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Enviar solicitud a jugadorUno' }))
@@ -149,7 +149,7 @@ describe('friends player components', () => {
     ;(sendFriendRequest as jest.Mock).mockResolvedValue({ success: false })
 
     render(<AddFriendModal isOpen onClose={jest.fn()} />)
-    const input = screen.getByPlaceholderText('Nombre, apodo o teléfono...')
+    const input = screen.getByPlaceholderText('Apodo del jugador')
     fireEvent.change(input, { target: { value: 'jug' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Enviar solicitud a jugadorUno' }))
@@ -160,7 +160,7 @@ describe('friends player components', () => {
   it('muestra mensaje sin resultados cuando la busqueda no encuentra jugadores', async () => {
     render(<AddFriendModal isOpen onClose={jest.fn()} />)
 
-    const input = screen.getByPlaceholderText('Nombre, apodo o teléfono...')
+    const input = screen.getByPlaceholderText('Apodo del jugador')
     fireEvent.change(input, { target: { value: 'zzz' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
 

@@ -47,7 +47,7 @@ describe('Admin Sanctions Server Actions', () => {
 
     mockSupabase = {
       auth: {
-        getUser: jest.fn().mockResolvedValue({ data: { user: { id: ADMIN_ID } } }),
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: ADMIN_ID } } }),
       },
       from: jest.fn((table: string) => {
         if (table === 'profiles') return profileChain;
@@ -234,7 +234,7 @@ describe('Admin Sanctions Server Actions', () => {
     it('should update sanction with revoked_at and revoked_by', async () => {
       const sanctionChain = buildMockChain({ data: null, error: null });
       const selectAfterUpdate = jest.fn().mockReturnValue({
-        single: jest.fn().mockResolvedValue({
+        maybeSingle: jest.fn().mockResolvedValue({
           data: {
             id: 'sanction-1',
             user_id: USER_ID,
@@ -255,6 +255,7 @@ describe('Admin Sanctions Server Actions', () => {
 
       const result = await revokeSanction('sanction-1');
 
+      expect(sanctionChain.is).toHaveBeenCalledWith('revoked_at', null);
       expect(result.success).toBe(true);
       expect(result.sanction!.revoked_at).toBeDefined();
       expect(result.sanction!.revoked_by).toBe(ADMIN_ID);

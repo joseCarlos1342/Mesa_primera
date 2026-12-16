@@ -1,5 +1,7 @@
 "use server";
 
+import { hasAal2 } from './admin-guard'
+
 import { createClient } from "@/utils/supabase/server";
 import { sanitizeReplayFrames } from "@/lib/replay-sanitizer";
 import { z } from "zod";
@@ -97,6 +99,11 @@ export type ReplayLedgerEntry = {
 
 // ─── Player Actions ─────────────────────────────────────────
 
+/** Resultado cerrado de los listados de repeticiones del jugador. */
+export type PlayerReplaysResult<T> =
+  | { readonly ok: true; readonly rows: T[] }
+  | { readonly ok: false; readonly code: "invalid_filters" | "unauthenticated" | "unavailable" };
+
 export async function getPlayerReplays(filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplay[]> {
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
   if (!parsedFilters.success) return [];
@@ -120,12 +127,12 @@ export async function getPlayerReplays(filtersInput: ReplayFilters = { period: "
   return (data || []) as PlayerReplay[];
 }
 
-export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { period: "7d" }): Promise<MesaReplaySummary[]> {
+export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplaysResult<MesaReplaySummary>> {
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
-  if (!parsedFilters.success) return [];
+  if (!parsedFilters.success) return { ok: false, code: "invalid_filters" };
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
+  if (!user) return { ok: false, code: "unauthenticated" };
 
   const dates = replayDates(parsedFilters.data);
   const { data, error } = await supabase.rpc("get_player_replays_by_mesa", {
@@ -135,20 +142,20 @@ export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { perio
     p_to: dates.to,
   });
 
-  if (error) {
-    console.error("[getPlayerMesaReplays] Error:", error);
-    return [];
+  if (error || !Array.isArray(data)) {
+    if (error) console.error("[getPlayerMesaReplays] Error:", error);
+    return { ok: false, code: "unavailable" };
   }
 
-  return (data || []) as MesaReplaySummary[];
+  return { ok: true, rows: data as MesaReplaySummary[] };
 }
 
-export async function getPlayerReplaysForRoom(roomId: string, filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplay[]> {
+export async function getPlayerReplaysForRoom(roomId: string, filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplaysResult<PlayerReplay>> {
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
-  if (!parsedFilters.success) return [];
+  if (!parsedFilters.success) return { ok: false, code: "invalid_filters" };
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
+  if (!user) return { ok: false, code: "unauthenticated" };
 
   const dates = replayDates(parsedFilters.data);
   const { data, error } = await supabase.rpc("get_player_replays_for_room", {
@@ -159,12 +166,12 @@ export async function getPlayerReplaysForRoom(roomId: string, filtersInput: Repl
     p_to: dates.to,
   });
 
-  if (error) {
-    console.error("[getPlayerReplaysForRoom] Error:", error);
-    return [];
+  if (error || !Array.isArray(data)) {
+    if (error) console.error("[getPlayerReplaysForRoom] Error:", error);
+    return { ok: false, code: "unavailable" };
   }
 
-  return (data || []) as PlayerReplay[];
+  return { ok: true, rows: data as PlayerReplay[] };
 }
 
 export async function getPlayerReplayDetail(gameId: string): Promise<PlayerReplayDetail | null> {
@@ -198,7 +205,7 @@ export async function getPlayerReplayDetail(gameId: string): Promise<PlayerRepla
 async function fetchStoredReplayFrames(gameId: string): Promise<{ version: 1 | 2; frames: any[] } | null> {
   try {
     const { createAdminClient } = await import("@/utils/supabase/server");
-    const admin = await createAdminClient();
+    const admin = await createAdminClient({ isolated: true });
     const { data, error } = await admin
       .from("game_replay_frames")
       .select("version, frames")
@@ -265,6 +272,7 @@ async function verifyAdmin() {
     .single();
 
   if (profile?.role !== "admin") throw new Error("No autorizado");
+  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
   return supabase;
 }
 
