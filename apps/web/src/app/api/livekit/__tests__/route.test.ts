@@ -86,6 +86,23 @@ describe('POST /api/livekit', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
+  it('descarta una firma demorada cuando ya caducó la autorización del asiento', async () => {
+    const clock = jest.spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      toJwt.mockImplementationOnce(async () => {
+        clock.mockReturnValue(10_001)
+        return 'livekit-jwt'
+      })
+      const response = await POST(new Request('https://mesa.test/api/livekit', {
+        method: 'POST', body: JSON.stringify({ room: 'mesa-1' }),
+      }) as Parameters<typeof POST>[0])
+      expect(response.status).toBe(503)
+      expect(await response.json()).not.toHaveProperty('token')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('bloquea el envío del secreto interno si el motor cambió', async () => {
     process.env.GAME_SERVER_URL = 'https://otra.example.test'
     const response = await POST(new Request('https://mesa.test/api/livekit', {

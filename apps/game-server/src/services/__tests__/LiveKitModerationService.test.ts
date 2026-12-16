@@ -21,9 +21,9 @@ vi.mock("livekit-server-sdk", () => ({
 }));
 
 import { redis } from "../redis";
-import { retryVoiceRemovals } from "../voice-removals";
+import { retryVoiceRemovals, scheduleVoiceRemoval } from "../voice-removals";
 vi.mock("../redis", () => ({
-  redis: { eval: vi.fn(), zrem: vi.fn().mockResolvedValue(1) },
+  redis: { zadd: vi.fn(), eval: vi.fn(), zrem: vi.fn().mockResolvedValue(1) },
 }));
 
 import { LiveKitModerationService } from "../LiveKitModerationService";
@@ -57,10 +57,35 @@ describe("LiveKitModerationService", () => {
     vi.mocked(redis.eval).mockResolvedValue([entry]);
     removeParticipant.mockRejectedValueOnce(new Error("offline"));
     await retryVoiceRemovals();
-    expect(removeParticipant).toHaveBeenCalledWith("mesa", seat);
+    expect(removeParticipant).toHaveBeenCalledWith("mesa", seat, { revokeTokenTs: expect.any(BigInt) });
     expect(redis.zrem).not.toHaveBeenCalled();
     await retryVoiceRemovals();
     expect(redis.zrem).toHaveBeenCalledWith(expect.stringContaining("voice-removals"), entry);
+  });
+
+  it("identifica solo la sala y el asiento si Redis no puede registrar el reintento", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000003";
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(redis.zadd).mockRejectedValueOnce(new Error("offline"));
+    try {
+      await scheduleVoiceRemoval("mesa", "cuenta");
+      await scheduleVoiceRemoval("mesa", seat);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("retirada"), { room: "mesa", seat });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("revoca también los tokens de asiento recién emitidos o aún sin usar", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000002";
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_900);
+    try {
+      await expect(LiveKitModerationService.removeParticipant("mesa", seat)).resolves.toBe(true);
+      expect(removeParticipant).toHaveBeenCalledWith("mesa", seat, { revokeTokenTs: 1_800_000_030n });
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("un asiento ya ausente confirma el retiro sin volver a expulsar", async () => {

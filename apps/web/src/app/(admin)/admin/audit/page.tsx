@@ -111,6 +111,12 @@ export default async function AdminAuditPage({ searchParams }: { searchParams?: 
       <span className="text-adm-fg-subtle">—</span>
     );
 
+  const detailValue = (key: string, value: unknown) => {
+    if (key === 'outcome' && value === 'voice_pending') return 'Voz sin confirmar';
+    if (key === 'outcome' && value === 'hand_cancelled') return 'Mano cancelada. Orden pendiente de revisión';
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  };
+
   const details = (entry: (typeof entries)[number]) => {
     const values = entry.details || {};
     const keys = Object.keys(values);
@@ -122,7 +128,7 @@ export default async function AdminAuditPage({ searchParams }: { searchParams?: 
         {Object.entries(values).slice(0, limit).map(([key, val]) => (
           <div key={key} className="flex gap-2">
             <dt className="shrink-0 text-adm-fg-muted">{key.replace(/_/g, ' ')}:</dt>
-            <dd className="break-all font-mono text-adm-fg">{key === 'outcome' && val === 'voice_pending' ? 'Voz sin confirmar' : typeof val === 'object' ? JSON.stringify(val) : String(val)}</dd>
+            <dd className="break-all font-mono text-adm-fg">{detailValue(key, val)}</dd>
           </div>
         ))}
         {keys.length > limit && <p className="text-adm-fg-subtle">+{keys.length - limit} más...</p>}

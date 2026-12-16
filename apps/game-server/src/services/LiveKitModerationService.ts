@@ -15,7 +15,13 @@ export class LiveKitModerationService {
 
     try {
       const roomService = new RoomServiceClient(url, apiKey, apiSecret);
-      await roomService.removeParticipant(roomName, identity);
+      if (identity.startsWith("seat-")) {
+        // El margen cubre firmas en curso. Un asiento retirado nunca se reutiliza.
+        const revokeTokenTs = BigInt(Math.floor(Date.now() / 1000) + 30);
+        await roomService.removeParticipant(roomName, identity, { revokeTokenTs });
+      } else {
+        await roomService.removeParticipant(roomName, identity);
+      }
       return true;
     } catch (error) {
       // La primera retirada pudo completarse aunque se perdiera su respuesta.

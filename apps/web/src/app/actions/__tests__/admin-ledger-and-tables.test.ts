@@ -203,6 +203,18 @@ describe('admin table actions', () => {
       await expect(getActiveGames()).resolves.toEqual([room])
     })
 
+    it('explica una cancelación confirmada sin dar por completado el cierre ni la expulsión', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()] }, authorize))
+      send.mockResolvedValue({ ok: false, status: 409, json: async () => ({ ok: false, handCancelled: true, auditPending: true }) })
+      await expect(kickPlayer('r1:g1', 'p1')).resolves.toMatchObject({
+        success: false, warning: expect.stringMatching(/mano fue cancelada.*expulsión.*auditoría.*No repitas/i),
+      })
+      await expect(setGameStatus('r1:g1', 'closed_by_admin')).resolves.toMatchObject({
+        success: false, warning: expect.stringMatching(/mano fue cancelada.*cierre.*No repitas/i),
+      })
+      expect(send).toHaveBeenCalledTimes(2)
+    })
+
     it('conserva la advertencia si se interrumpe la lectura del acuse', async () => {
       ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
       send.mockResolvedValueOnce({ ok: true, json: async () => { throw new Error('corte') } })

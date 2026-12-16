@@ -72,9 +72,10 @@ CREATE OR REPLACE FUNCTION public.admin_finish_room_command(p_ticket uuid,p_outc
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE actor uuid; cmd jsonb; event_name text;
 BEGIN
-  IF p_outcome IS NULL OR p_outcome NOT IN ('applied','voice_pending','rejected','unconfirmed') THEN RETURN false; END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('applied','voice_pending','hand_cancelled','rejected','unconfirmed') THEN RETURN false; END IF;
   DELETE FROM public.admin_room_commands WHERE id=p_ticket AND claimed_at IS NOT NULL
     AND (p_outcome <> 'voice_pending' OR command->>'action'='kick')
+    AND (p_outcome <> 'hand_cancelled' OR command->>'action' IN ('close','kick'))
     RETURNING admin_id,command INTO actor,cmd;
   IF NOT FOUND THEN
     -- Un acuse perdido admite el mismo resultado sin duplicar la auditoría.
@@ -82,7 +83,8 @@ BEGIN
       WHERE details->>'commandId'=p_ticket::text AND details->>'outcome'=p_outcome
         AND action IN ('player_kicked','game_status_changed','room_command_rejected','room_command_unconfirmed'));
   END IF;
-  event_name := CASE WHEN p_outcome IN ('rejected','unconfirmed') THEN 'room_command_'||p_outcome
+  event_name := CASE WHEN p_outcome='hand_cancelled' THEN 'room_command_unconfirmed'
+                     WHEN p_outcome IN ('rejected','unconfirmed') THEN 'room_command_'||p_outcome
                      WHEN cmd->>'action'='kick' THEN 'player_kicked' ELSE 'game_status_changed' END;
   INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,context,target_type,target_id,details)
     VALUES(actor,'admin',event_name,'tables','room',cmd->>'roomId',

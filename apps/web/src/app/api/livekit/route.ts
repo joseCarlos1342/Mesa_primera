@@ -102,6 +102,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'No se pudo verificar la disponibilidad del servicio.' }, { status: 503 });
     }
 
+    const authorizationStart = performance.now();
     let authorizationResponse: Response;
     try {
       authorizationResponse = await fetch(
@@ -163,6 +164,12 @@ export async function POST(request: NextRequest) {
     at.addGrant({ roomJoin: true, room: roomName, canPublish: !isMuted });
 
     const token = await at.toJwt();
+    if (performance.now() - authorizationStart >= 10_000) {
+      return NextResponse.json(
+        { error: 'La autorización de voz venció. Vuelve a conectar.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
 
     return NextResponse.json({ token, url: wsUrl }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e: unknown) {

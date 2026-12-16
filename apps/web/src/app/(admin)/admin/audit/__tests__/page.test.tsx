@@ -55,6 +55,18 @@ describe('AdminAuditPage', () => {
     expect(revalidate).toBe(0)
   })
 
+  it('distingue una cancelación confirmada de una orden rechazada', async () => {
+    mockGetAuditLog.mockResolvedValue([{
+      id: 'partial', created_at: '2026-12-15T12:00:00Z', admin_id: 'actor', actor_kind: 'admin',
+      actor_label: null, action: 'room_command_unconfirmed', target_type: 'room', target_id: 'mesa',
+      details: { action: 'close', gameId: 'mano', roomId: 'mesa', commandId: 'orden-2', outcome: 'hand_cancelled' },
+      context: 'tables', before_state: null, after_state: null, ip_address: null,
+    }])
+    render(await AdminAuditPage({}))
+    expect(screen.getByTestId('audit-card-partial')).toHaveTextContent('Mano cancelada')
+    expect(screen.queryByText('Orden rechazada')).not.toBeInTheDocument()
+  })
+
   it('permite enlazar una expulsión parcial con su orden incluso en la tarjeta móvil', async () => {
     mockGetAuditLog.mockResolvedValue([{
       id: 'receipt', created_at: '2026-12-15T12:00:00Z', admin_id: 'actor', actor_kind: 'admin',
