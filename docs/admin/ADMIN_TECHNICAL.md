@@ -687,7 +687,7 @@ El admin interactúa con el Game Server de dos formas:
 
 ### 8.1 Mesas en el resumen
 
-El resumen usa `getActiveGames()`, la misma consulta protegida que Mesas. Cuenta las salas con al menos un jugador y excluye a los espectadores. Si falla, indica que el motor está sin confirmar y muestra una estimación de las partidas abiertas creadas en las últimas 24 horas. Si también falla la base, muestra «No disponible». Un cero requiere una consulta satisfactoria.
+El resumen usa `getActiveGames()`, la misma consulta protegida que Mesas. Cuenta las salas con al menos un jugador y excluye a los espectadores. Si alguna sala falla al responder o el motor no confirma la lista completa, el resumen muestra el estado «Sin confirmar» y una estimación de las partidas abiertas creadas en las últimas 24 horas. Si también falla la base, muestra «No disponible». Un cero requiere una consulta satisfactoria. Mesas y Alertas conservan los resúmenes disponibles incluso si otra sala falla.
 
 ### 8.2 Mesas y supervisión en vivo
 
@@ -697,7 +697,9 @@ El acceso por WebSocket exige una reserva confirmada en Redis. La supervisión r
 
 El permiso de sala admite 60 emisiones por administrador y minuto en PostgreSQL, incluso si se solicita fuera de la web. Repetir un acuse idéntico devuelve la confirmación original. Una segunda revocación de sanción conserva la fecha y el autor de la primera.
 
-Si la retirada de voz queda pendiente, el motor conserva en Redis la sala y la identidad aleatoria del asiento en `mesa:b1:voice-removals`. Consulta la cola cada 15 segundos. Los reintentos se reservan durante un minuto y se eliminan al confirmar la retirada o la ausencia en LiveKit. La auditoría conserva el resultado inicial. Si Redis también falla, revisar el aviso del motor y comprobar la sala en LiveKit. No repetir la expulsión de la cuenta.
+Una reconexión durante los 60 segundos de gracia conserva la identidad de voz. Cuando empieza una retirada, el motor separa la identidad del jugador antes de esperar a LiveKit. Si el jugador recupera su asiento, recibe una identidad nueva y los reintentos siguen apuntando a la anterior.
+
+Al expulsar, el motor comprueba también las retiradas pendientes de la misma cuenta en la sala, aunque el asiento actual no haya usado voz. Si la retirada de voz queda pendiente, el motor conserva en Redis la sala y la identidad aleatoria del asiento en `mesa:b1:voice-removals`. Consulta la cola cada 15 segundos. Los reintentos se reservan durante un minuto y se eliminan al confirmar la retirada o la ausencia en LiveKit. La auditoría conserva el resultado inicial. Si Redis también falla, revisar el aviso del motor y comprobar la sala en LiveKit. No repetir la expulsión de la cuenta.
 
 **Cambio de versión de voz.** Antes de habilitar la emisión por asiento, detener la emisión de tokens anteriores y drenar las mesas. Esperar a que caduque el último token anterior y comprobar en LiveKit que no queden participantes de esa versión. La expiración del token no cierra conexiones abiertas. Si queda alguna, posponer el cambio. Habilitar la nueva web y el motor juntos. Aplicar la misma comprobación para revertir.
 

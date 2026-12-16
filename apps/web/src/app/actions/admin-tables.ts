@@ -164,15 +164,16 @@ async function engineRequest(command: Record<string, string>) {
     body: JSON.stringify(command),
   }).catch(() => null);
   const receipt = response?.ok ? await response.json().catch(() => null) : null;
-  const result = z.object({ ok: z.literal(true), rooms: z.array(roomOverview).optional(),
+  const result = z.object({ ok: z.literal(true), complete: z.boolean().optional(), rooms: z.array(roomOverview).optional(),
     voicePending: z.boolean().optional(), auditPending: z.boolean().optional() }).safeParse(receipt);
   if (!result.success) throw new Error("Operación no confirmada. No repitas la orden sin revisar la sala y la auditoría.");
   return result.data;
 }
 
-export async function getActiveGames(): Promise<AdminGameView[]> {
-  const { rooms } = await engineRequest({ action: "list" });
+export async function getActiveGames(options: { requireComplete?: boolean } = {}): Promise<AdminGameView[]> {
+  const { rooms, complete } = await engineRequest({ action: "list" });
   if (!rooms) throw new Error("No se recibió la lista de salas.");
+  if (options.requireComplete && complete !== true) throw new Error("Lista de salas incompleta.");
   return rooms;
 }
 

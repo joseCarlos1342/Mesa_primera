@@ -86,7 +86,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   let activeGames: number | null = null;
   let activeGamesSource: AdminDashboardStats["activeGamesSource"] = "sin_datos";
   try {
-    const rooms = await getActiveGames();
+    const rooms = await getActiveGames({ requireComplete: true });
     activeGames = rooms.filter(room => room.players.length > 0).length;
     activeGamesSource = "motor";
   } catch {

@@ -1,4 +1,4 @@
-import { resolveVoiceAuthorization } from '../voice-authorization';
+import { departedVoice, resolveVoiceAuthorization } from '../voice-authorization';
 import { describe, expect, it, vi } from 'vitest';
 import { Room, type Client } from 'colyseus';
 import type { MesaRoom } from '../MesaRoom';
@@ -286,6 +286,64 @@ describe('ConnectionManager reconexión', () => {
     expect(data.state.dealerId).toBe('p1');
     expect(data.checkStartCountdown).not.toHaveBeenCalled();
     expect(data.noteRecoveryRosterChange).toHaveBeenCalledOnce();
+  });
+
+  it.each([4000, 1006])('no transfiere la voz en retirada al recuperar el asiento tras salir con %i', async code => {
+    const { data, room, oldClient, reject } = setup();
+    Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
+    const player = Object.assign(new Player(), { id: 'p1', connected: true, supabaseUserId: 'user-1' });
+    data.state.players.set('p1', player);
+    const original = resolveVoiceAuthorization([player], [], 'user-1');
+    if (!original.authorized || original.role !== 'player') throw new Error('Sin voz inicial');
+    const removal = Promise.withResolvers<boolean>();
+    const remove = vi.mocked(LiveKitModerationService.removeParticipant).mockClear().mockReturnValueOnce(removal.promise);
+    vi.mocked(redis.zadd).mockClear();
+    const leaving = handleConnectionLeave(room, oldClient, code);
+    if (code === 1006) {
+      expect(data.allowReconnection).toHaveBeenCalledWith(oldClient, 60);
+      reject(new Error('expirada'));
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(data.roomId, original.identity));
+      removal.resolve(false);
+      await leaving;
+    }
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await handleConnectionJoin(room, joined, { userId: 'user-1' });
+    const current = resolveVoiceAuthorization(room.state.players.values(), [], 'user-1');
+    removal.resolve(false);
+    await leaving;
+    expect(current).toMatchObject({ authorized: true, role: 'player', identity: expect.stringMatching(/^seat-/) });
+    expect(current).not.toEqual(original);
+    expect(departedVoice(room, 'user-1')).toBe(original.identity);
+    expect(redis.zadd).toHaveBeenCalledWith(expect.any(String), 'NX', expect.any(Number),
+      JSON.stringify([data.roomId, original.identity]));
+    expect(remove).toHaveBeenCalledExactlyOnceWith(data.roomId, original.identity);
+    expect(data.state.players.has('p1')).toBe(false);
+    expect(data.state.players.get('p3')?.connected).toBe(true);
+  });
+
+  it('el reemplazo de sesión mantiene la voz si no comenzó ninguna retirada', async () => {
+    const { data, room } = setup();
+    Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
+    const player = Object.assign(new Player(), { id: 'p1', connected: true, supabaseUserId: 'user-1' });
+    data.state.players.set('p1', player);
+    const original = resolveVoiceAuthorization([player], [], 'user-1');
+    player.connected = false;
+    const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await handleConnectionJoin(room, joined, { userId: 'user-1' });
+    expect(resolveVoiceAuthorization(room.state.players.values(), [], 'user-1')).toEqual(original);
+    expect(departedVoice(room, 'user-1')).toBeUndefined();
+  });
+
+  it('conserva la voz al reconectar dentro de la gracia sin iniciar una retirada', async () => {
+    const { data, room, oldClient, player, resolve, newClient } = setup();
+    data.recoveryLocked = true;
+    const original = resolveVoiceAuthorization([player], [], 'user-1');
+    const remove = vi.mocked(LiveKitModerationService.removeParticipant).mockClear();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(resolveVoiceAuthorization([player], [], 'user-1')).toEqual(original);
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('revalida el roster tras marcar conectado el transporte nativo sin sincronizar saldo durante recuperación', async () => {
