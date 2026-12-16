@@ -177,7 +177,7 @@ MESA_TEST_SIGNUP_CLOSED=1 python3 -B supabase/rehearsal/beta_local.py
 bash supabase/rehearsal/local_supabase.sh stop
 ```
 
-Para probar el registro autorizado, iniciar después el clon normal. Ese recorrido incluye dos sesiones de Auth para el mismo jugador y comprueba que la anterior no puede volver a registrar su dispositivo. Las pruebas del motor en `beta-server.test.ts` usan dos clientes WebSocket locales y simulan el perfil confirmado por Supabase.
+Para probar el registro autorizado, iniciar después el clon normal. Ese recorrido sustituye una sesión de Auth, cierra la nueva y verifica que la anterior sigue sin poder registrar su dispositivo. Después comprueba que un nuevo ingreso sí funciona. Las pruebas del motor en `beta-server.test.ts` usan dos clientes WebSocket locales y simulan el perfil confirmado por Supabase.
 
 ### Pausa de SMS en Auth local
 

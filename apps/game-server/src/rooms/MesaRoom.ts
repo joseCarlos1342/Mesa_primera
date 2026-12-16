@@ -1011,6 +1011,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * jugador (lobby o cancelación confirmada). Ante cualquier otra respuesta la
    * mesa queda bloqueada para revisión y no se toca ninguna ficha.
    */
+  protected sessionHeartbeat?: (typeof this.clock.delayed)[number];
   private seatHeartbeat?: (typeof this.clock.delayed)[number];
   private adminBusy = false;
   private pendingAdminClose?: { hand: string; lock: number };
@@ -1098,7 +1099,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     if (!this.state.adminPaused) return;
     // También se pausan temporizadores creados por operaciones asíncronas en curso.
     for (const timer of this.clock.delayed) {
-      if (timer.active && !timer.paused && timer !== this.seatHeartbeat) {
+      if (timer.active && !timer.paused && timer !== this.seatHeartbeat && timer !== this.sessionHeartbeat) {
         this.pausedTimers.add(timer);
         timer.pause();
       }

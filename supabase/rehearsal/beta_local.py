@@ -122,8 +122,12 @@ def alta_controlada():
     siguiente = api(rotar, nueva['access_token'], {})
     exigir(actual != siguiente, 'rotación con otra sesión de Auth')
     api(rotar, token, {}, denegar=True)
-    token = nueva['access_token']
-    print('OK dos sesiones de Auth, huellas distintas y rechazo de la anterior')
+    api('/auth/v1/logout?scope=local', nueva['access_token'], {}, metodo='POST')
+    exigir(api('/auth/v1/user', token)['id'] == sesion['user']['id'], 'la sesión anterior sigue en Auth')
+    api(rotar, token, {}, denegar=True)
+    token = api('/auth/v1/token?grant_type=password', anon, {'phone': data['phone'], 'password': clave})['access_token']
+    exigir(api(rotar, token, {}) not in (actual, siguiente), 'ingreso posterior al cierre local')
+    print('OK rechazo de la sesión desplazada antes y después del cierre local y acceso posterior')
     for referencia, esperado in [(dispositivo, True), (str(uuid.uuid4()), False)]:
         exigir(api('/rest/v1/rpc/is_device_trusted', token,
                    {'p_phone': data['phone'], 'p_device_id': referencia}) is esperado, 'reconocimiento de dispositivo')

@@ -32,4 +32,30 @@ DO $$ DECLARE claims jsonb := current_setting('request.jwt.claims')::jsonb; actu
     RAISE EXCEPTION 'Una sesión desplazada volvió a tomar el control';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
+-- Auth elimina la fila de la sesión ganadora al cerrar sesión en ese dispositivo.
+RESET ROLE;
+DELETE FROM auth.sessions WHERE id='20000000-0000-4000-8000-000000000002';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  BEGIN
+    PERFORM public.rotate_my_profile_device();
+    RAISE EXCEPTION 'La sesión anterior recuperó el control tras cerrar la más reciente';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+INSERT INTO auth.sessions(id,user_id,created_at) VALUES
+ ('20000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000001',now() + interval '1 minute');
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"20000000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal1"}';
+DO $$ BEGIN
+  BEGIN
+    PERFORM 1 FROM public.beta_session_fence;
+    RAISE EXCEPTION 'Lectura de la fecha de sesión permitida';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    DELETE FROM public.beta_session_fence;
+    RAISE EXCEPTION 'Borrado de la fecha de sesión permitido';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  IF public.rotate_my_profile_device() IS NULL THEN RAISE EXCEPTION 'No pudo entrar una sesión posterior'; END IF;
+END $$;
 ROLLBACK;

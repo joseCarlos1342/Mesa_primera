@@ -93,7 +93,7 @@ export class BetaMesaRoom extends MesaRoom {
       this.references = await SupabaseService.trackingRoom(this.roomId, config.id, game);
       if (isDraining() || this.admissionClosed) throw new Error(invalidTable);
       await super.onCreate(config);
-      this.clock.setInterval(() => void this.sessions.reconcile(), 10_000);
+      this.sessionHeartbeat = this.clock.setInterval(() => void this.sessions.reconcile(), 10_000);
       recordRoomEvent(this, 'room_created');
     } catch (error) {
       this.releaseSlot();

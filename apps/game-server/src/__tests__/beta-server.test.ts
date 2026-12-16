@@ -343,6 +343,22 @@ describe('Beta 1: sesión única', () => {
     expect(next.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
   });
 
+  it('expulsa también durante la pausa administrativa si se pierde el aviso', async () => {
+    const { room, client } = await seat();
+    const gameplay = vi.fn();
+    room.clock.setTimeout(gameplay, 1_000);
+    room.state.phase = 'DESCARTE';
+    room.state.adminPaused = true;
+    room.onBeforePatch();
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValueOnce(new Map([['jugador', 'nuevo']]));
+    for (const timer of [...room.clock.delayed]) if (!timer.paused) timer.tick(10_001);
+    await Promise.resolve();
+    expect(gameplay).not.toHaveBeenCalled();
+    expect(room.state.adminPaused).toBe(true);
+    expect(client.send).toHaveBeenCalledWith('ForceLogout', expect.any(Object));
+    expect(client.leave).toHaveBeenCalledWith(4001, expect.any(String));
+  });
+
   it('un aviso tardío no expulsa al dispositivo vigente', async () => {
     const { room, client } = await seat();
     room.redisSub?.emit('message', 'session_kick', JSON.stringify({ userId: 'jugador', deviceId: 'anterior' }));
