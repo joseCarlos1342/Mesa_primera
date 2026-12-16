@@ -16,6 +16,7 @@ vi.mock('../services/SupabaseService', () => ({
     validateRecoveryIdentity: vi.fn(async () => true),
     checkTableAccess: vi.fn(async () => ({ blocked: false })),
     canJoinBeta: vi.fn(async () => true),
+    trackingRoom: vi.fn(async () => ({ table: 'M-1', room: 'SAL-1' })),
     getBetaTable: vi.fn(async (name: string) => catalogRow(name)),
     getRecoveryTable: vi.fn(async () => catalogRow('Mesa 1')),
     releaseTableSeats: vi.fn(async () => true),
@@ -69,6 +70,7 @@ describe('admisión por la sala registrada en el motor', () => {
       ...options, maxPlayers: 7, minEntry: 1, minPique: 1, disabledChips: [], isCustom: false,
     });
     const room = matchMaker.getLocalRoomById(created.roomId) as MesaRoom;
+    expect(room.references).toMatchObject({ table: 'M-1', room: 'SAL-1' });
     expect(room.maxClients).toBe(4);
     expect(room.state.maxPlayers).toBe(4);
     expect(room.state.minPique).toBe(1_000_000);

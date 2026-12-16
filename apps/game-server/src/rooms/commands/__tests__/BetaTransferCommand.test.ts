@@ -205,3 +205,11 @@ it('limita los intentos en la misma plaza incluso al cambiar de operación y abr
     now.mockRestore();
   }
 })
+
+it('envía al emisor el código persistido de la transferencia', async () => {
+  const { send, reply } = setup()
+  const receipt = { ...done, display_reference: 'TRF-1' }
+  rpc.mockResolvedValueOnce(receipt)
+  await send()
+  expect(reply()).toMatchObject({ success: true, display_reference: 'TRF-1' })
+})

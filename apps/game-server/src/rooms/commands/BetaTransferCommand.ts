@@ -121,7 +121,7 @@ export async function handleBetaTransfer(room: MesaRoom, client: Client, message
     applyConfirmed(room, senderId, senderLease, result.sender);
     applyConfirmed(room, recipientId, recipientLease, result.recipient);
     client.send('beta-transfer-result', {
-      success: true, operationId, amountCents, senderBalanceAfter: result.sender.balanceCents,
+      success: true, operationId, amountCents, display_reference: result.display_reference, senderBalanceAfter: result.sender.balanceCents,
     });
   } finally {
     room.transfersInFlight--;

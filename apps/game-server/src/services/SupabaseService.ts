@@ -173,7 +173,7 @@ export interface BetaTransferRequest {
 }
 
 type BetaTransferResult =
-  | { success: true; idempotent: boolean; sender: WalletSnapshot; recipient: WalletSnapshot }
+  | { success: true; idempotent: boolean; display_reference?: string; sender: WalletSnapshot; recipient: WalletSnapshot }
   | { success: false; error: string; retryable: boolean };
 
 export interface WalletMovement {
@@ -228,6 +228,16 @@ export class SupabaseService {
     }
   }
 
+
+  static async trackingRoom(roomId: string, tableId: string, gameId?: string) {
+    if (!supabase) throw new Error('Mesa sin referencia');
+    const { data, error } = await supabase.rpc('tracking_room', {
+      p_room: roomId, p_table: tableId, p_game: gameId ?? null,
+    }).abortSignal(AbortSignal.timeout(5000));
+    if (error || !/^M-[1-9]\d*$/.test(data?.table) || !/^SAL-[1-9]\d*$/.test(data?.room)
+        || (gameId && !/^MAN-[1-9]\d*$/.test(data?.game))) throw new Error('Mesa sin referencia');
+    return { table: String(data.table), room: String(data.room), game: gameId ? String(data.game) : undefined };
+  }
 
   static async getBetaTable(tableName: string): Promise<unknown> {
     if (!supabase) return null;
@@ -377,6 +387,7 @@ export class SupabaseService {
         || data.sender_cursor === data.recipient_cursor) return uncertain;
       return {
         success: true, idempotent: data.idempotent,
+        display_reference: typeof data.display_reference === 'string' && /^TRF-[1-9]\d*$/.test(data.display_reference) ? data.display_reference : undefined,
         sender: { balanceCents: data.sender_balance_after, cursor: data.sender_cursor },
         recipient: { balanceCents: data.recipient_balance_after, cursor: data.recipient_cursor },
       };

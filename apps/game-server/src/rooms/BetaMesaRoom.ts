@@ -65,6 +65,11 @@ export class BetaMesaRoom extends MesaRoom {
     this.catalogTableId = config.id;
     this.maxClients = config.maxPlayers;
     try {
+      const recovered = 'recovery' in config ? config.recovery : undefined;
+      const game = recovered && 'currentGameId' in recovered && typeof recovered.currentGameId === 'string'
+        ? recovered.currentGameId : undefined;
+      this.references = await SupabaseService.trackingRoom(this.roomId, config.id, game);
+      if (isDraining() || this.admissionClosed) throw new Error(invalidTable);
       await super.onCreate(config);
       recordRoomEvent(this, 'room_created');
     } catch (error) {

@@ -7489,9 +7489,14 @@ describe('MesaRoom via Colyseus Testing', () => {
       internalRoom.startPhase1Sorteo = vi.fn();
       internalRoom.startPhase2Pique = vi.fn();
       room.state.isFirstGame = false; // Skip sorteo
+      internalRoom.references = { table: 'M-1', room: 'SAL-1', game: 'MAN-1' };
+      const send = vi.spyOn(internalRoom.clientMap.get(ids[0]), 'send');
 
       internalRoom.startNewGame();
 
+      expect(send).toHaveBeenCalledWith('hand-reference', { table: 'M-1' });
+      expect(internalRoom.references.game).toBeUndefined();
+      send.mockRestore();
       expect(room.state.pot).toBe(0);
       expect(room.state.piquePot).toBe(0);
       expect(room.state.currentMaxBet).toBe(0);
