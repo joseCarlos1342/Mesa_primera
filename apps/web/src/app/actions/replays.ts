@@ -97,6 +97,11 @@ export type ReplayLedgerEntry = {
 
 // ─── Player Actions ─────────────────────────────────────────
 
+/** Resultado cerrado de los listados de repeticiones del jugador. */
+export type PlayerReplaysResult<T> =
+  | { readonly ok: true; readonly rows: T[] }
+  | { readonly ok: false; readonly code: "invalid_filters" | "unauthenticated" | "unavailable" };
+
 export async function getPlayerReplays(filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplay[]> {
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
   if (!parsedFilters.success) return [];
@@ -120,12 +125,12 @@ export async function getPlayerReplays(filtersInput: ReplayFilters = { period: "
   return (data || []) as PlayerReplay[];
 }
 
-export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { period: "7d" }): Promise<MesaReplaySummary[]> {
+export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplaysResult<MesaReplaySummary>> {
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
-  if (!parsedFilters.success) return [];
+  if (!parsedFilters.success) return { ok: false, code: "invalid_filters" };
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
+  if (!user) return { ok: false, code: "unauthenticated" };
 
   const dates = replayDates(parsedFilters.data);
   const { data, error } = await supabase.rpc("get_player_replays_by_mesa", {
@@ -135,20 +140,20 @@ export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { perio
     p_to: dates.to,
   });
 
-  if (error) {
-    console.error("[getPlayerMesaReplays] Error:", error);
-    return [];
+  if (error || !Array.isArray(data)) {
+    if (error) console.error("[getPlayerMesaReplays] Error:", error);
+    return { ok: false, code: "unavailable" };
   }
 
-  return (data || []) as MesaReplaySummary[];
+  return { ok: true, rows: data as MesaReplaySummary[] };
 }
 
-export async function getPlayerReplaysForRoom(roomId: string, filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplay[]> {
+export async function getPlayerReplaysForRoom(roomId: string, filtersInput: ReplayFilters = { period: "7d" }): Promise<PlayerReplaysResult<PlayerReplay>> {
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
-  if (!parsedFilters.success) return [];
+  if (!parsedFilters.success) return { ok: false, code: "invalid_filters" };
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
+  if (!user) return { ok: false, code: "unauthenticated" };
 
   const dates = replayDates(parsedFilters.data);
   const { data, error } = await supabase.rpc("get_player_replays_for_room", {
@@ -159,12 +164,12 @@ export async function getPlayerReplaysForRoom(roomId: string, filtersInput: Repl
     p_to: dates.to,
   });
 
-  if (error) {
-    console.error("[getPlayerReplaysForRoom] Error:", error);
-    return [];
+  if (error || !Array.isArray(data)) {
+    if (error) console.error("[getPlayerReplaysForRoom] Error:", error);
+    return { ok: false, code: "unavailable" };
   }
 
-  return (data || []) as PlayerReplay[];
+  return { ok: true, rows: data as PlayerReplay[] };
 }
 
 export async function getPlayerReplayDetail(gameId: string): Promise<PlayerReplayDetail | null> {

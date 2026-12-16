@@ -40,6 +40,7 @@ describe('sendBroadcast', () => {
 
     mockSupabase = {
       auth: {
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) },
         getUser: jest.fn().mockResolvedValue({
           data: { user: { id: 'admin-1' } },
           error: null,
@@ -58,6 +59,17 @@ describe('sendBroadcast', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('bloquea el envío antes de consultar la audiencia con AAL1', async () => {
+    setupAdminCalls();
+    mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({
+      data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null,
+    });
+    await expect(sendBroadcast({ type: 'security', title: 'Aviso', body: 'Mensaje' }))
+      .rejects.toThrow('Se requiere autenticación multifactor');
+    expect(mockSupabase.from).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   function setupAdminCalls() {
@@ -326,6 +338,7 @@ describe('getBroadcastHistory', () => {
 
     mockSupabase = {
       auth: {
+        mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) },
         getUser: jest.fn().mockResolvedValue({
           data: { user: { id: 'admin-1' } },
           error: null,
@@ -335,6 +348,13 @@ describe('getBroadcastHistory', () => {
     };
 
     (createClient as jest.Mock).mockResolvedValue(mockSupabase);
+  });
+
+  it('no consulta el historial si falla la verificación MFA', async () => {
+    setupAdminAndHistory([], [], []);
+    mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockRejectedValueOnce(new Error('MFA no disponible'));
+    await expect(getBroadcastHistory()).rejects.toThrow('Se requiere autenticación multifactor');
+    expect(mockSupabase.from).toHaveBeenCalledTimes(1);
   });
 
   function setupAdminAndHistory(broadcasts: any[], deliveries: any[], readNotifs: any[]) {

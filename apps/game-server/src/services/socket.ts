@@ -1,6 +1,5 @@
-import { Server as SocketIOServer, Namespace } from "socket.io";
+import { Server as SocketIOServer, type Namespace, type Socket } from "socket.io";
 import { createServer } from "http";
-import { enqueuePushNotification } from "./push-notifications";
 import { SupabaseService, type SocketIdentity } from "./SupabaseService";
 
 let notifNamespace: Namespace | null = null;
@@ -9,6 +8,54 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 function isTicketId(value: unknown): value is string {
     return typeof value === 'string' && UUID_PATTERN.test(value);
+}
+
+function isCurrent(identity: SocketIdentity | null): identity is SocketIdentity & { exp: number } {
+    return !!identity && typeof identity.exp === 'number' && Number.isSafeInteger(identity.exp)
+        && identity.exp * 1000 > Date.now()
+        && (identity.role === 'player' || (identity.role === 'admin' && identity.aal === 'aal2'));
+}
+
+async function authenticate(socket: Socket, next: (error?: Error) => void) {
+    try {
+        const identity = await SupabaseService.getSocketIdentity(socket.handshake.auth?.accessToken);
+        if (!isCurrent(identity)) return next(new Error("unauthorized"));
+        socket.data.identity = identity;
+    } catch {
+        return next(new Error("unauthorized"));
+    }
+    next();
+}
+
+function scheduleExpiry(socket: Socket) {
+    let timer: NodeJS.Timeout;
+    function check() {
+        const identity: SocketIdentity = socket.data.identity;
+        if (!isCurrent(identity)) {
+            socket.disconnect();
+            return false;
+        }
+        const delay = Math.min(identity.exp * 1000 - Date.now(), 2_147_483_647);
+        timer = setTimeout(check, delay).unref();
+        return true;
+    }
+    socket.on('disconnect', () => clearTimeout(timer));
+    return check();
+}
+
+// El event loop puede retrasar el temporizador. Validar también al entregar,
+// incluso cuando el destinatario es un lector pasivo.
+function deliver(namespace: Namespace, event: string, payload: unknown, rooms?: string[], exclude?: string) {
+    // Un administrador puede pertenecer a la consulta y a la bandeja a la vez.
+    const ids = rooms
+        ? new Set(rooms.flatMap(room => [...(namespace.adapter.rooms.get(room) ?? [])]))
+        : namespace.sockets.keys();
+    for (const id of ids) {
+        const recipient = namespace.sockets.get(id);
+        if (!recipient || id === exclude) continue;
+        if (isCurrent(recipient.data.identity)) recipient.emit(event, payload);
+        else recipient.disconnect();
+    }
 }
 
 /** Broadcast a notification to all connected clients in /notifications */
@@ -23,26 +70,8 @@ export function emitBroadcastToClients(payload: {
         console.warn("[Socket.IO] /notifications namespace not initialized");
         return;
     }
-    notifNamespace.emit("notification", payload);
+    deliver(notifNamespace, "notification", payload);
     console.log(`[Socket.IO] Broadcast emitted to /notifications:`, payload.broadcastId);
-}
-
-/** Enqueue push notifications for a list of user IDs */
-export async function enqueueBroadcastPush(
-    userIds: string[],
-    payload: { title: string; body: string; broadcastId: string }
-) {
-    let queued = 0;
-    for (const uid of userIds) {
-        try {
-            await enqueuePushNotification(uid, payload);
-            queued++;
-        } catch (e) {
-            console.error(`[Socket.IO] Failed to enqueue push for ${uid}:`, e);
-        }
-    }
-    console.log(`[Socket.IO] Queued push for ${queued}/${userIds.length} users`);
-    return queued;
 }
 
 export function initializeSocketIOServer() {
@@ -57,39 +86,35 @@ export function initializeSocketIOServer() {
     // --- Support Chat Namespace ---
     const supportNamespace = io.of("/support");
 
-    supportNamespace.use(async (socket, next) => {
-        try {
-            const auth = socket.handshake.auth;
-            const accessToken = auth && typeof auth === 'object' && 'accessToken' in auth
-                ? (auth as { accessToken?: unknown }).accessToken
-                : undefined;
-            const identity = await SupabaseService.getSocketIdentity(accessToken);
-            if (!identity) {
-                next(new Error("unauthorized"));
-                return;
-            }
-            socket.data.identity = identity;
-            next();
-        } catch {
-            next(new Error("unauthorized"));
-        }
-    });
+    supportNamespace.use(authenticate);
 
     supportNamespace.on("connection", (socket) => {
+        if (!scheduleExpiry(socket)) return;
         const identity = socket.data.identity as SocketIdentity;
+        const active = () => socket.connected && isCurrent(identity);
+        const authorized = async (ticketId: string) => active() && isTicketId(ticketId)
+            && await SupabaseService.canAccessSupportTicket(ticketId, identity) && active();
         console.log(`[Socket.IO] New connection in /support: ${socket.id}`);
 
-        if (identity.role === 'admin') socket.join('support:admins');
+        if (identity.role === 'admin' && identity.aal === 'aal2') socket.join('support:admins');
 
-        // Player/Admin joins their ticket room for scoped broadcasts
+        // Una salida o un reintento invalida la autorización en curso de esa consulta.
+        const pendingJoins = new Map<string, symbol>();
         socket.on("support:join", async (ticketId: string) => {
-            if (!isTicketId(ticketId) || !await SupabaseService.canAccessSupportTicket(ticketId, identity)) return;
-            socket.join(`ticket:${ticketId}`);
-            console.log(`[Socket.IO] ${socket.id} joined ticket:${ticketId}`);
+            if (!isTicketId(ticketId)) return;
+            const request = Symbol();
+            pendingJoins.set(ticketId, request);
+            try {
+                if (!await authorized(ticketId) || !active() || pendingJoins.get(ticketId) !== request) return;
+                socket.join(`ticket:${ticketId}`);
+            } finally {
+                if (pendingJoins.get(ticketId) === request) pendingJoins.delete(ticketId);
+            }
         });
 
         socket.on("support:leave", (ticketId: string) => {
             if (!isTicketId(ticketId)) return;
+            pendingJoins.delete(ticketId);
             socket.leave(`ticket:${ticketId}`);
         });
 
@@ -101,13 +126,13 @@ export function initializeSocketIOServer() {
         }) => {
             if (!data || typeof data !== 'object') return;
             if (identity.role !== 'player' || !isTicketId(data.ticketId)) return;
-            if (!await SupabaseService.canAccessSupportTicket(data.ticketId, identity)) return;
-            supportNamespace.to('support:admins').emit("support:ticket-created", {
+            if (!await authorized(data.ticketId) || !active()) return;
+            deliver(supportNamespace, "support:ticket-created", {
                 ticketId: data.ticketId,
                 userId: identity.userId,
                 username: typeof data.username === 'string' ? data.username.slice(0, 120) : '',
                 preview: typeof data.preview === 'string' ? data.preview.slice(0, 200) : '',
-            });
+            }, ['support:admins']);
         });
 
         // Message appended (player or admin) — broadcast to ticket room
@@ -122,11 +147,10 @@ export function initializeSocketIOServer() {
         }) => {
             if (!data || typeof data !== 'object') return;
             if (!isTicketId(data.ticketId) || typeof data.messageId !== 'string') return;
-            if (!await SupabaseService.canAccessSupportTicket(data.ticketId, identity)) return;
+            if (!await authorized(data.ticketId)) return;
             const event = await SupabaseService.getSupportMessageEvent(data.messageId, data.ticketId, identity);
-            if (!event) return;
-            socket.to(`ticket:${data.ticketId}`).emit("support:message-created", event);
-            supportNamespace.to('support:admins').emit("support:message-created", event);
+            if (!event || !active()) return;
+            deliver(supportNamespace, "support:message-created", event, [`ticket:${data.ticketId}`, 'support:admins'], socket.id);
         });
 
         // Ticket attended (auto-transition when admin replies)
@@ -135,11 +159,10 @@ export function initializeSocketIOServer() {
         }) => {
             if (!data || typeof data !== 'object') return;
             if (identity.role !== 'admin' || !isTicketId(data.ticketId)) return;
-            if (!await SupabaseService.canAccessSupportTicket(data.ticketId, identity)) return;
+            if (!await authorized(data.ticketId)) return;
             const state = await SupabaseService.getSupportTicketEventState(data.ticketId);
-            if (state?.status !== 'attended' || state.lastMessageFrom !== 'admin') return;
-            socket.to(`ticket:${data.ticketId}`).emit("support:ticket-attended", data);
-            supportNamespace.to('support:admins').emit("support:ticket-attended", data);
+            if (!active() || state?.status !== 'attended' || state.lastMessageFrom !== 'admin') return;
+            deliver(supportNamespace, "support:ticket-attended", data, [`ticket:${data.ticketId}`, 'support:admins'], socket.id);
         });
 
         // Ticket finalized (bilateral close)
@@ -148,12 +171,11 @@ export function initializeSocketIOServer() {
             closedByRole?: "player" | "admin";
         }) => {
             if (!data || typeof data !== 'object') return;
-            if (!isTicketId(data.ticketId) || !await SupabaseService.canAccessSupportTicket(data.ticketId, identity)) return;
+            if (!await authorized(data.ticketId)) return;
             const state = await SupabaseService.getSupportTicketEventState(data.ticketId);
-            if (state?.status !== 'finalized' || state.closedByRole !== identity.role) return;
+            if (!active() || state?.status !== 'finalized' || state.closedByRole !== identity.role) return;
             const event = { ticketId: data.ticketId, closedByRole: state.closedByRole };
-            socket.to(`ticket:${data.ticketId}`).emit("support:ticket-finalized", event);
-            supportNamespace.to('support:admins').emit("support:ticket-finalized", event);
+            deliver(supportNamespace, "support:ticket-finalized", event, [`ticket:${data.ticketId}`, 'support:admins'], socket.id);
         });
 
         // Attachment added
@@ -163,46 +185,26 @@ export function initializeSocketIOServer() {
             mimeType: string;
         }) => {
             if (!data || typeof data !== 'object') return;
-            if (!isTicketId(data.ticketId) || !await SupabaseService.canAccessSupportTicket(data.ticketId, identity)) return;
-            socket.to(`ticket:${data.ticketId}`).emit("support:attachment-added", data);
+            if (!await authorized(data.ticketId) || !active()) return;
+            deliver(supportNamespace, "support:attachment-added", data, [`ticket:${data.ticketId}`], socket.id);
         });
 
-        socket.on("disconnect", () => {
-            console.log(`[Socket.IO] Disconnected from /support: ${socket.id}`);
-        });
     });
 
     // --- Notifications Namespace ---
     notifNamespace = io.of("/notifications");
-    notifNamespace.use(async (socket, next) => {
-        try {
-            const auth = socket.handshake.auth;
-            const accessToken = auth && typeof auth === 'object' && 'accessToken' in auth
-                ? (auth as { accessToken?: unknown }).accessToken
-                : undefined;
-            const identity = await SupabaseService.getSocketIdentity(accessToken);
-            if (!identity) {
-                next(new Error("unauthorized"));
-                return;
-            }
-            socket.data.identity = identity;
-            next();
-        } catch {
-            next(new Error("unauthorized"));
-        }
-    });
+    notifNamespace.use(authenticate);
     notifNamespace.on("connection", (socket) => {
+        if (!scheduleExpiry(socket)) return;
         console.log(`[Socket.IO] New connection in /notifications: ${socket.id}`);
 
         socket.on("register", () => {
             const identity = socket.data.identity as SocketIdentity;
+            if (!socket.connected || !isCurrent(identity)) return;
             socket.join(identity.userId);
             console.log(`[Socket.IO] User ${identity.userId} registered for notifications`);
         });
 
-        socket.on("disconnect", () => {
-            console.log(`[Socket.IO] Disconnected from /notifications: ${socket.id}`);
-        });
     });
 
     const PORT = process.env.SOCKET_PORT || 2568;

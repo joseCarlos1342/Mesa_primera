@@ -25,6 +25,7 @@ type RuntimePublicEnvName =
   | PublicKeyName
   | 'NEXT_PUBLIC_TURNSTILE_SITE_KEY'
   | 'NEXT_PUBLIC_ONESIGNAL_APP_ID'
+  | 'NEXT_PUBLIC_SOCKET_URL'
 
 declare global {
   interface Window {

@@ -1,4 +1,3 @@
-import crypto from 'crypto'
 import { cookies } from 'next/headers'
 import { enforceSessionPolicy } from '../auth-actions-helpers'
 import { redis } from '@/utils/redis'
@@ -21,18 +20,16 @@ jest.mock('@/utils/redis', () => ({
 }))
 
 function buildSupabase() {
-  const eq = jest.fn().mockResolvedValue({ error: null })
-  const update = jest.fn().mockReturnValue({ eq })
-  const from = jest.fn().mockReturnValue({ update })
-
-  return { from, update, eq }
+  return {
+    auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'user-123' } } }), signOut: jest.fn() },
+    rpc: jest.fn().mockResolvedValue({ data: 'device-123', error: null }),
+  }
 }
 
 describe('enforceSessionPolicy', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     ;(cookies as jest.Mock).mockResolvedValue({ set: cookieSet })
-    jest.spyOn(crypto, 'randomUUID').mockReturnValue('device-123' as `${string}-${string}-${string}-${string}-${string}`)
   })
 
   afterEach(() => {
@@ -53,9 +50,7 @@ describe('enforceSessionPolicy', () => {
       path: '/',
       maxAge: 60 * 60 * 24 * 30,
     })
-    expect(supabase.from).toHaveBeenCalledWith('profiles')
-    expect(supabase.update).toHaveBeenCalledWith({ last_device_id: 'device-123', is_online: true })
-    expect(supabase.eq).toHaveBeenCalledWith('id', 'user-123')
+    expect(supabase.rpc).toHaveBeenCalledWith('rotate_my_profile_device')
     expect(redis.publish).toHaveBeenCalledWith(
       'session_kick',
       JSON.stringify({ userId: 'user-123', deviceId: 'device-123' }),
@@ -71,7 +66,22 @@ describe('enforceSessionPolicy', () => {
     await expect(enforceSessionPolicy('user-123')).resolves.toBeUndefined()
 
     expect(cookieSet).toHaveBeenCalledWith('session_device_id', 'device-123', expect.any(Object))
-    expect(supabase.eq).toHaveBeenCalledWith('id', 'user-123')
+    expect(supabase.rpc).toHaveBeenCalledWith('rotate_my_profile_device')
     expect(warnSpy).toHaveBeenCalledWith('[SESSION_POLICY] Redis publish failed:', 'Redis offline')
+  })
+
+  it('no rota la sesión ajena ni publica sin confirmación de la base', async () => {
+    const supabase = buildSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    await expect(enforceSessionPolicy('otro')).rejects.toThrow()
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    supabase.rpc.mockResolvedValue({ data: null, error: new Error('offline') })
+    await expect(enforceSessionPolicy('user-123')).rejects.toThrow()
+    expect(cookieSet).not.toHaveBeenCalled()
+    expect(redis.publish).not.toHaveBeenCalled()
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    supabase.rpc.mockRejectedValueOnce(new Error('offline'))
+    await expect(enforceSessionPolicy('user-123')).rejects.toThrow()
+    expect(supabase.auth.signOut).toHaveBeenCalledTimes(3)
   })
 })

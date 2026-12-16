@@ -75,11 +75,10 @@ describe('updateMyProfile', () => {
 
     expect(result).toEqual({ success: true })
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({
+      {
         username: 'AnaMesa',
         full_name: 'Ana Mesa',
-        updated_at: expect.any(String),
-      })
+      }
     )
   })
 

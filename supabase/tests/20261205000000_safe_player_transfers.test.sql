@@ -69,6 +69,10 @@ DO $$ DECLARE r jsonb; r2 jsonb; op uuid := gen_random_uuid(); a0 bigint := tt.b
   IF r2->>'success' IS DISTINCT FROM 'true' OR NOT (r2->>'idempotent')::boolean
      OR r2->>'sender_balance_after' <> r->>'sender_balance_after' THEN RAISE EXCEPTION '3 reintento: %', r2; END IF;
   IF tt.ledger_rows(op) <> 2 OR tt.balance('c') <> a0 - 500000 THEN RAISE EXCEPTION '3: el reintento escribió'; END IF;
+  IF (SELECT count(*) FROM public.notifications n JOIN public.notification_outbox o ON o.notification_id=n.id
+      WHERE n.type='transfer_received' AND n.user_id=tt.id('d') AND o.user_id=n.user_id
+        AND n.data='{"url":"/wallet"}'::jsonb) <> 1
+    THEN RAISE EXCEPTION '3: aviso de transferencia ausente o duplicado'; END IF;
   r2 := tt.as_wallet('c', op, 'd', 600000);
   IF r2->>'error' IS DISTINCT FROM 'La operación ya existe con otros datos' THEN RAISE EXCEPTION '3 otros datos: %', r2; END IF;
   r2 := tt.as_wallet('e', op, 'd', 500000);

@@ -45,11 +45,21 @@ SUITE = [
     ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
     ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
     ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
+    ('20261213000000_profile_privacy.test.sql', 'profile_privacy_test'),
+    ('20261213184434_admin_aal2_guards.test.sql', 'aal2_races'),
+    ('20261213185901_replay_rpc_only.test.sql', 'replay_rpc_test'),
+    ('20261214034732_notification_read_state.test.sql', 'notification_read_test'),
+    ('20261214135829_push_delivery_preferences.test.sql', 'push_preferences_test'),
+    ('20261214133855_player_notification_events.test.sql', 'player_events_test'),
+    ('20261214135834_support_atomic_ticket.test.sql', 'support_atomic_test'),
+    ('20261214144134_notification_health.test.sql', 'notification_health_test'),
+    ('20261214153000_complete_player_signup_profile.test.sql', 'signup_profile_test'),
+    ('20261214185003_support_ticket_retry_races.test.sql', 'support_retry_races'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
 CREATE SCHEMA extensions; CREATE SCHEMA auth; CREATE SCHEMA storage; CREATE PUBLICATION supabase_realtime;
-CREATE TABLE auth.users(id uuid PRIMARY KEY,instance_id uuid,aud text,role text,email text,created_at timestamptz,updated_at timestamptz,phone text);
+CREATE TABLE auth.users(id uuid PRIMARY KEY,instance_id uuid,aud text,role text,email text,created_at timestamptz,updated_at timestamptz,phone text,raw_user_meta_data jsonb);
 CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claims',true),'')::jsonb $$;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT (auth.jwt()->>'sub')::uuid $$;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT auth.jwt()->>'role' $$;

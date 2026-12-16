@@ -134,47 +134,31 @@ describe('Admin Users Server Actions', () => {
     it('should correctly update banning details when banning a user', async () => {
       await toggleBanStatus('user-1', true, 'Cheating detected');
 
-      expect(mockSupabase.update).toHaveBeenCalledWith(expect.objectContaining({
-        is_banned: true,
-        ban_reason: 'Cheating detected',
-        banned_by: 'admin-id'
-      }));
-      expect(mockSupabase.eq).toHaveBeenCalledWith('id', 'user-1');
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('set_player_ban', {
+        p_user_id: 'user-1', p_banned: true, p_reason: 'Cheating detected',
+      });
     });
 
     it('should correctly clear ban details when unbanning a user', async () => {
       await toggleBanStatus('user-1', false);
 
-      expect(mockSupabase.update).toHaveBeenCalledWith(expect.objectContaining({
-        is_banned: false,
-        ban_reason: null,
-        banned_at: null,
-        banned_by: null
-      }));
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('set_player_ban', {
+        p_user_id: 'user-1', p_banned: false, p_reason: null,
+      });
     });
 
-    it('usa motivo por defecto al banear y registra auditoria accionable', async () => {
+    it('usa motivo por defecto y deja la auditoría en la transacción SQL', async () => {
       await toggleBanStatus('user-2', true);
 
-      expect(mockSupabase.update).toHaveBeenCalledWith(expect.objectContaining({
-        is_banned: true,
-        ban_reason: 'Violación de términos del local.',
-        banned_by: 'admin-id',
-      }));
-      expect(logAdminAction).toHaveBeenCalledWith(
-        'admin-id',
-        'user_banned',
-        'user',
-        'user-2',
-        { is_banned: true, ban_reason: null }
-      );
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('set_player_ban', {
+        p_user_id: 'user-2', p_banned: true, p_reason: 'Violación de términos del local.',
+      });
+      expect(logAdminAction).not.toHaveBeenCalled();
       expect(revalidatePath).toHaveBeenCalledWith('/admin/users');
     });
 
     it('propaga errores de actualizacion y no audita cambios fallidos', async () => {
-      mockSupabase.eq
-        .mockReturnValueOnce(mockSupabase)
-        .mockResolvedValueOnce({ error: new Error('update failed') });
+      mockSupabase.rpc.mockResolvedValueOnce({ error: new Error('update failed') });
 
       await expect(toggleBanStatus('user-1', false)).rejects.toThrow('update failed');
 

@@ -135,39 +135,16 @@ export async function adjustUserBalance(userId: string, deltaCents: number, reas
 
 export async function toggleBanStatus(userId: string, is_banned: boolean, ban_reason?: string) {
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  await ensureAdmin(supabase);
 
-  const updateData: any = { is_banned };
-  
-  if (is_banned) {
-    updateData.ban_reason = ban_reason || "Violación de términos del local.";
-    updateData.banned_at = new Date().toISOString();
-    updateData.banned_by = adminId;
-  } else {
-    updateData.ban_reason = null;
-    updateData.banned_at = null;
-    updateData.banned_by = null;
-  }
-
-  const { error } = await supabase
-    .from("profiles")
-    .update(updateData)
-    .eq("id", userId);
+  const { error } = await supabase.rpc("set_player_ban", {
+    p_user_id: userId,
+    p_banned: is_banned,
+    p_reason: is_banned ? ban_reason || "Violación de términos del local." : null,
+  });
 
   if (error) throw error;
 
-  // Registrar en audit log
-  await logAdminAction(
-    adminId,
-    is_banned ? 'user_banned' : 'user_unbanned',
-    'user',
-    userId,
-    {
-      is_banned,
-      ban_reason: ban_reason || null,
-    }
-  )
-  
   revalidatePath('/admin/users');
   return { success: true };
 }

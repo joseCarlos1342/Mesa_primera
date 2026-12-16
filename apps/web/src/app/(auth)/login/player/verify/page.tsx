@@ -2,10 +2,11 @@
 
 import { useSearchParams } from 'next/navigation'
 import { useActionState, Suspense } from 'react'
-import { verifyOtp } from '../../../auth-actions'
+import { verifyOtp, type ResendOtpFlow } from '../../../auth-actions'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { CodeInput } from '@/components/auth/CodeInput'
-import { AuthAlert, AuthButton, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
+import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
+import { OtpResendControl } from '@/components/auth/OtpResendControl'
 
 function VerifyContent() {
   const searchParams = useSearchParams()
@@ -41,12 +42,11 @@ function VerifyContent() {
       </form>
 
       <AuthFooter>
-        <p>
-          ¿Problemas con el SMS?{' '}
-          <button type="button" className={authTextLink}>
-            Reintentar envío
-          </button>
-        </p>
+        <OtpResendControl
+          phone={phone}
+          flow={(flow === 'register' || flow === 'login-set-pin' || flow === 'device-verify' || flow === 'recovery' ? flow : 'login') as ResendOtpFlow}
+          changePhoneHref="/login/player"
+        />
       </AuthFooter>
     </AuthShell>
   )

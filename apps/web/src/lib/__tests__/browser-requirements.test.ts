@@ -1,5 +1,6 @@
 import {
 	evaluateRequirements,
+	getBlockingBrowserRequirements,
 	hasBlockingRequirements,
 	isInAppBrowser,
 	isIOSUserAgent,
@@ -92,45 +93,67 @@ describe('evaluateRequirements', () => {
 		expect(hasBlockingRequirements(items)).toBe(false)
 	})
 
-	it('en iOS la app instalada es obligatoria: sin ella bloquea', () => {
-		const items = evaluateRequirements({ ...baseEnv, isIOS: true, standalone: false }, granted)
-		expect(item(items, 'app').mandatory).toBe(true)
-		expect(item(items, 'app').state).toBe('pending')
-		expect(hasBlockingRequirements(items)).toBe(true)
-	})
-
-	it('en iOS sin app instalada que además no soporta push, explica instalar la app', () => {
+	it('en iOS Safari sin app instalada ni push NO bloquea la entrada (UX-01)', () => {
 		const items = evaluateRequirements(
-			{ ...baseEnv, isIOS: true, standalone: false, hasPushManager: false },
-			granted
+			{ ...baseEnv, isIOS: true, standalone: false, hasPushManager: false, hasServiceWorker: false },
+			{ microphone: 'pending', notifications: 'unavailable' }
 		)
-		expect(item(items, 'push').hint).toMatch(/Instala la app/)
+		expect(item(items, 'app').mandatory).toBe(false)
+		expect(item(items, 'app').state).toBe('pending')
+		expect(item(items, 'push').mandatory).toBe(false)
+		expect(item(items, 'push').hint).toMatch(/instala la app/i)
+		expect(hasBlockingRequirements(items)).toBe(false)
 	})
 
-	it('sin WebRTC o micrófono del navegador falla el chat de voz', () => {
+	it('rechazar micrófono, notificaciones, voz o audio no bloquea el juego (UX-02)', () => {
+		const items = evaluateRequirements(
+			{
+				...baseEnv,
+				hasRTCPeerConnection: false,
+				hasGetUserMedia: false,
+				hasAudioContext: false,
+				hasNotificationApi: false,
+				hasServiceWorker: false,
+				hasPushManager: false,
+			},
+			{ microphone: 'denied', notifications: 'denied' }
+		)
+		for (const id of ['webrtc', 'microphone', 'audio', 'notifications', 'push']) {
+			expect(item(items, id).mandatory).toBe(false)
+			expect(item(items, id).state).toBe('fail')
+		}
+		expect(hasBlockingRequirements(items)).toBe(false)
+	})
+
+	it('sin WebRTC o micrófono del navegador falla el chat de voz sin bloquear', () => {
 		const items = evaluateRequirements({ ...baseEnv, hasGetUserMedia: false }, granted)
 		expect(item(items, 'webrtc').state).toBe('fail')
+		expect(item(items, 'webrtc').mandatory).toBe(false)
+		expect(hasBlockingRequirements(items)).toBe(false)
 	})
 
-	it('micrófono pendiente queda pendiente; denegado falla', () => {
+	it('micrófono pendiente queda pendiente; denegado falla sin bloquear', () => {
 		expect(
 			item(evaluateRequirements(baseEnv, { ...granted, microphone: 'pending' }), 'microphone').state
 		).toBe('pending')
 		const denied = evaluateRequirements(baseEnv, { ...granted, microphone: 'denied' })
 		expect(item(denied, 'microphone').state).toBe('fail')
+		expect(item(denied, 'microphone').mandatory).toBe(false)
 		expect(item(denied, 'microphone').hint).toMatch(/ajustes/)
+		expect(hasBlockingRequirements(denied)).toBe(false)
 	})
 
-	it('micrófono no disponible explica que hace falta https', () => {
+	it('micrófono no disponible explica que hace falta https y sigue siendo opcional', () => {
 		const items = evaluateRequirements(baseEnv, { ...granted, microphone: 'unavailable' })
 		expect(item(items, 'microphone').hint).toMatch(/https/)
+		expect(item(items, 'microphone').mandatory).toBe(false)
 	})
 
-	it('notificaciones denegadas o no disponibles fallan', () => {
-		expect(
-			item(evaluateRequirements(baseEnv, { ...granted, notifications: 'denied' }), 'notifications')
-				.state
-		).toBe('fail')
+	it('notificaciones denegadas o no disponibles fallan sin bloquear', () => {
+		const denied = evaluateRequirements(baseEnv, { ...granted, notifications: 'denied' })
+		expect(item(denied, 'notifications').state).toBe('fail')
+		expect(item(denied, 'notifications').mandatory).toBe(false)
+		expect(hasBlockingRequirements(denied)).toBe(false)
 		expect(
 			item(
 				evaluateRequirements(baseEnv, { ...granted, notifications: 'unavailable' }),
@@ -139,7 +162,7 @@ describe('evaluateRequirements', () => {
 		).toMatch(/no soporta/)
 	})
 
-	it('sin audio, websocket, push o almacenamiento se bloquea', () => {
+	it('sin websocket o almacenamiento bloquea; sin audio o push no bloquea', () => {
 		const items = evaluateRequirements(
 			{
 				...baseEnv,
@@ -153,18 +176,28 @@ describe('evaluateRequirements', () => {
 		for (const id of ['audio', 'websocket', 'push', 'storage']) {
 			expect(item(items, id).state).toBe('fail')
 		}
+		expect(item(items, 'websocket').mandatory).toBe(true)
+		expect(item(items, 'storage').mandatory).toBe(true)
+		expect(item(items, 'audio').mandatory).toBe(false)
+		expect(item(items, 'push').mandatory).toBe(false)
+		expect(getBlockingBrowserRequirements({ ...baseEnv, hasWebSocket: false, hasStorage: false }).map((i) => i.id))
+			.toEqual(['websocket', 'storage'])
 	})
 
-	it('dispositivo con pocos núcleos, memoria o heap falla', () => {
+	it('dispositivo con pocos núcleos, memoria o heap advierte sin bloquear (UX-13)', () => {
 		const cores = evaluateRequirements({ ...baseEnv, hardwareConcurrency: MIN_CORES - 1 }, granted)
 		expect(item(cores, 'device').state).toBe('fail')
+		expect(item(cores, 'device').mandatory).toBe(false)
 		expect(item(cores, 'device').hint).toMatch(/núcleos/)
+		expect(hasBlockingRequirements(cores)).toBe(false)
 
 		const mem = evaluateRequirements({ ...baseEnv, deviceMemoryGb: MIN_DEVICE_MEMORY_GB - 1 }, granted)
 		expect(item(mem, 'device').state).toBe('fail')
+		expect(hasBlockingRequirements(mem)).toBe(false)
 
 		const heap = evaluateRequirements({ ...baseEnv, jsHeapSizeLimitMb: MIN_JS_HEAP_MB - 1 }, granted)
 		expect(item(heap, 'device').state).toBe('fail')
+		expect(hasBlockingRequirements(heap)).toBe(false)
 	})
 
 	it('sin datos de dispositivo (null) no se bloquea', () => {

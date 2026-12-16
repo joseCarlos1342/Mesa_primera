@@ -61,8 +61,16 @@ jest.mock('@/components/game/TableHelpModal', () => ({
   TableHelpModal: ({ isOpen, roomId, userId, onClose }: { isOpen: boolean; roomId: string; userId: string; onClose: () => void }) => isOpen ? <button onClick={onClose}>Ayuda {roomId} {userId}</button> : null,
 }))
 
+let mockGateBlocked = false
 jest.mock('@/components/game/RequirementsGate', () => ({
-  RequirementsGate: ({ children }: { children: React.ReactNode }) => <div data-testid="requirements-gate">{children}</div>,
+  RequirementsGate: ({ children, onExit }: { children: React.ReactNode; onExit?: () => void }) =>
+    mockGateBlocked ? (
+      <div role="dialog" data-testid="requirements-gate-blocked">
+        {onExit && <button type="button" onClick={onExit}>Volver a las mesas</button>}
+      </div>
+    ) : (
+      <div data-testid="requirements-gate">{children}</div>
+    ),
 }))
 
 jest.mock('@/lib/colyseus', () => ({
@@ -1102,5 +1110,25 @@ describe('GameRoomPage', () => {
     })
 
     expect(screen.queryByText('Sincronizando tu mesa...')).not.toBeInTheDocument()
+  })
+
+  it('no reserva ni recupera asiento en Colyseus cuando RequirementsGate bloquea (UX-03)', async () => {
+    mockGateBlocked = true
+    sessionStorage.setItem('reconnectionToken_room-123', 'saved-token')
+    try {
+      render(<GameRoomPage />)
+      await act(async () => {
+        jest.advanceTimersByTime(500)
+      })
+      expect(screen.getByTestId('requirements-gate-blocked')).toBeInTheDocument()
+      expect(mockJoinById).not.toHaveBeenCalled()
+      expect(mockReconnect).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Volver a las mesas' }))
+      expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+      expect(push).toHaveBeenCalledWith('/lobby')
+    } finally {
+      mockGateBlocked = false
+    }
   })
 })

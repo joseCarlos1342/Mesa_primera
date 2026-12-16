@@ -169,6 +169,23 @@ export function BroadcastBanner({ userId }: { userId: string }) {
     });
   }, [persistDismissed]);
 
+  // Solo el cierre explícito cuenta como lectura. Si no persiste, el descarte
+  // sigue siendo local a la sesión y no alteramos el contador de la bandeja.
+  const closeAnnouncement = async (broadcastId: string) => {
+    handleDismiss(broadcastId);
+    if (!userId) return;
+    try {
+      await createClient()
+        .from('notifications')
+        .update({ read_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .eq('broadcast_id', broadcastId)
+        .is('read_at', null);
+    } catch {
+      // La bandeja sigue siendo la fuente de verdad si se perdió la conexión.
+    }
+  };
+
   if (!visible) return null;
 
   const config = TYPE_CONFIG[visible.type] || TYPE_CONFIG.system_announcement;
@@ -192,7 +209,7 @@ export function BroadcastBanner({ userId }: { userId: string }) {
           </div>
           <button
             type="button"
-            onClick={() => handleDismiss(visible.broadcastId)}
+            onClick={() => void closeAnnouncement(visible.broadcastId)}
             className="-mr-2 -mt-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#d9d3bf] transition-colors hover:bg-[#35180f] hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
             aria-label="Cerrar anuncio"
           >

@@ -6,7 +6,8 @@ import { verifyOtp } from '../../../auth-actions'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { REGISTER_STEPS } from '@/components/auth/AuthStepper'
 import { CodeInput } from '@/components/auth/CodeInput'
-import { AuthAlert, AuthButton, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
+import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
+import { OtpResendControl } from '@/components/auth/OtpResendControl'
 
 function VerifyContent() {
   const searchParams = useSearchParams()
@@ -42,12 +43,7 @@ function VerifyContent() {
       </form>
 
       <AuthFooter>
-        <p>
-          ¿Problemas con el SMS?{' '}
-          <button type="button" className={authTextLink}>
-            Reintentar envío
-          </button>
-        </p>
+        <OtpResendControl phone={phone} flow="register" changePhoneHref="/register/player" />
       </AuthFooter>
     </AuthShell>
   )

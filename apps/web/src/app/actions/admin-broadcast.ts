@@ -1,9 +1,32 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
+import { ensureAdminWithAal2 } from "./admin-guard";
 import { BROADCAST_TYPES, type BroadcastInput, type BroadcastResult } from "@/lib/broadcast";
+
+const playerNotice = z.object({
+  playerId: z.string().uuid(),
+  body: z.string().trim().min(1).max(1000),
+});
+
+export async function sendPlayerNotice(playerId: string, body: string) {
+  const supabase = await createClient();
+  await ensureAdminWithAal2(supabase);
+  const parsed = playerNotice.safeParse({ playerId, body });
+  if (!parsed.success) throw new Error("Mensaje o destinatario inválido.");
+  // La RPC limita frecuencia y audita en la misma transacción que la bandeja.
+  const { data, error } = await supabase.rpc("notify_user", {
+    p_user_id: parsed.data.playerId,
+    p_type: "admin_message",
+    p_title: "Mensaje de administración",
+    p_body: parsed.data.body,
+  });
+  if (error || !data) throw new Error("No se pudo confirmar el mensaje.");
+  return { success: true };
+}
 
 export type BroadcastHistoryRow = {
   id: string;
@@ -41,20 +64,6 @@ function normalizeBroadcastInput(data: BroadcastInput): BroadcastInput {
   return { ...data, title, body };
 }
 
-async function ensureAdmin(supabase: any) {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) throw new Error("No autenticado");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  return userData.user.id;
-}
-
 export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResult> {
   if (!isBroadcastType(data.type)) {
     throw new Error("Tipo inválido");
@@ -67,7 +76,7 @@ export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResu
   }
 
   const supabase = await createClient();
-  const adminId = await ensureAdmin(supabase);
+  const adminId = await ensureAdminWithAal2(supabase);
 
   // Fetch all player IDs (excluding admins if preferred, but usually broadcast is for everyone)
   const { data: users, error: fetchError } = await supabase
@@ -179,7 +188,7 @@ export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResu
 
 export async function getBroadcastHistory(limit = 50): Promise<BroadcastHistoryRow[]> {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   const { data: broadcasts, error } = await supabase
     .from("broadcast_messages")

@@ -6,6 +6,7 @@ import { verifyOtp } from '../../../auth-actions'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { CodeInput } from '@/components/auth/CodeInput'
 import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
+import { OtpResendControl } from '@/components/auth/OtpResendControl'
 
 function DeviceVerifyContent() {
   const searchParams = useSearchParams()
@@ -40,7 +41,8 @@ function DeviceVerifyContent() {
       </form>
 
       <AuthFooter>
-        <p>Este dispositivo será recordado por 30 días. No necesitarás verificar nuevamente desde aquí.</p>
+        <p className="mb-3">Este dispositivo será recordado por 30 días. No necesitarás verificar nuevamente desde aquí.</p>
+        <OtpResendControl phone={phone} flow="device-verify" changePhoneHref="/login/player" />
       </AuthFooter>
     </AuthShell>
   )
