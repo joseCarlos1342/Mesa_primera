@@ -3,8 +3,8 @@
 > **Fecha de la auditoría:** 2026-12-13
 > **Rama:** `main` · **HEAD auditado:** `dc5a548` · **Motor:** `v4.3.0`
 > **Modalidad inicial:** auditoría de solo lectura. Los hallazgos históricos se conservan abajo.
-> **Corte del 2026-12-14 · NO-GO.** §25 recoge las reglas de la demo con duración revisable y sustituye las propuestas anteriores de recarga diaria y bloqueo de toda transferencia. Ver §24 para los commits locales, §23 para soporte y §19–21 para el PR #4. Ver presupuesto y criterios de revisión en §27. §28 reserva el Supabase actual para la beta y un proyecto nuevo para producción real. §29 verifica el destino de Supabase al arrancar. §30 añade controles de campaña y fichas en SQL local. §31 conecta el registro, el inicio, la billetera, el lobby y el motor con la campaña. §32 habilita la recarga única y cierra los pagos reales en la aplicación demo. §33 conecta el envío único de fichas desde billetera y sala de espera. §34 aplica el máximo acumulado de 100.000 fichas por jugador y mano. §35 adapta la portada, el acceso, las guías públicas, las reglas y las condiciones a la demo. La separación operativa sigue pendiente.
-> **Última verificación.** §§54–60 documentan el recorrido local, las correcciones de la PR #4, la conciliación histórica, la revisión remota, la conexión privada, la preparación local y la creación del proyecto web vacío. El restablecimiento y la recarga de SMS por sí solos no habilitan la apertura.
+> **Corte del 2026-12-15 · `beta1-demo` · NO-GO.** §25 recoge las reglas de la demo con duración revisable y sustituye las propuestas anteriores de recarga diaria y bloqueo de toda transferencia. Ver §24 para los commits locales, §23 para soporte y §19–21 para el PR #4. Ver presupuesto y criterios de revisión en §27. §28 reserva el Supabase actual para la beta y un proyecto nuevo para producción real. §29 verifica el destino de Supabase al arrancar. §30 añade controles de campaña y fichas en SQL local. §31 conecta el registro, el inicio, la billetera, el lobby y el motor con la campaña. §32 habilita la recarga única y cierra los pagos reales en la aplicación demo. §33 conecta el envío único de fichas desde billetera y sala de espera. §34 aplica el máximo acumulado de 100.000 fichas por jugador y mano. §35 adapta la portada, el acceso, las guías públicas, las reglas y las condiciones a la demo. La separación operativa sigue pendiente.
+> **Última verificación.** §61 resume qué se probó y qué falta para abrir. La cuenta y el servicio de Twilio Verify coinciden con Supabase. Ya no se detectan códigos fijos de prueba. Siguen habilitadas las altas telefónicas en Auth. Falta comprobar el cierre en el proveedor y probar un SMS real.
 > **Publicación.** §40 separa la configuración local de `beta1-demo` de la de `main`. La publicación automática de la demo queda desactivada por defecto. §60 confirma el proyecto web independiente. Faltan Access, el túnel, el motor de la demo y la prueba conjunta de los servicios. Sigue el **NO-GO**.
 > **Servicios.** §41 aísla push, voz y alarmas externas. §58 valida la coordinación por HTTPS con Redis local y permisos separados. OPS-01 continúa abierto hasta probar el túnel entre Vercel y el VPS.
 > **Objetivo de aprendizaje.** §36 implementa la guía opcional de Inicio y §37 habilita los reportes de voz o texto de §26 en local. Pendientes las pruebas físicas y el despliegue.
@@ -595,7 +595,9 @@ Código:
 Vercel, Supabase y proveedores:
 
 - [ ] Validar entrega real de SMS en números colombianos.
-- [ ] Confirmar proveedor, cuotas y límites de gasto.
+- [x] Confirmar la cuenta y el servicio de Twilio Verify, la confirmación telefónica y la retirada de códigos fijos (§61).
+- [ ] Verificar el cierre de altas directas en Auth durante el corte (§61).
+- [ ] Confirmar cuotas y límites de gasto.
 - [ ] Validar recuperación de cuenta.
 - [ ] Confirmar configuración de Google OAuth si se habilita.
 - [ ] Confirmar Turnstile y dominios autorizados.
@@ -1806,3 +1808,20 @@ La validación de juego sigue la identidad del asiento y mantiene el nivel reser
 **Ensayo local.** Se validaron los tres orígenes confirmados con el preparador de §59 y credenciales simuladas. Sin ID del proyecto o sin credenciales de Access, la validación web bloqueó la publicación. Con los valores simulados, el registro permaneció cerrado. El borrador privado de Access limita la política a un token de servicio. En seis casos simulados de enrutamiento solo se admitió el nombre de coordinación con la ruta exacta. La prueba local no acredita el filtrado real del proveedor.
 
 **NO-GO.** OPS-01 sigue abierto. Completar la [coordinación privada](../deployment/vps_actualizacion_motor.md#coordinación-privada-entre-vercel-y-el-vps) con autorizaciones separadas. Verificar que la web y el motor usen el mismo Redis, probar fallos y reversión y conservar el cierre de altas. Siguen pendientes las verificaciones de §57, el respaldo con restauración y los permisos para migraciones y despliegues. Sin cambios en Supabase, VPS, DNS ni la rama estable.
+
+## 61. Estado de apertura y verificación telefónica · 2026-12-15
+
+**NO-GO.** El recorrido de §54 se probó con cuentas y audio simulados. La campaña de tres mesas de §53 sigue siendo un ensayo local. No hay un entorno de Beta 1 publicado para jugadores.
+
+**Código publicado.** La [CI de `a71cd10`](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49679586335) aprobó calidad y las pruebas de humo de Playwright en `beta1-demo`. Se omitió la publicación de la imagen. La [PR #4](https://github.com/joseCarlos1342/Mesa_primera/pull/4) sigue abierta hacia `main`. En `8e5dddf` los 23 hilos estaban resueltos y pasaron calidad, Playwright, Semgrep y CodeRabbit. Las correcciones de soporte se incorporaron a la demo en §55.
+
+**Acceso telefónico.** Se volvió a comprobar la integración tras el cambio de cuenta del proveedor. La consulta de servicios con Twilio CLI 7.3.0 funcionó tras los errores de §57. La comparación de solo lectura con Supabase CLI 3.6.0 confirmó la misma cuenta y servicio Verify de seis dígitos, confirmación telefónica activa y ausencia de códigos de prueba. Auth aún permite altas por teléfono. El bloqueo de la web por sí solo no acredita el cierre de altas directas. No se enviaron SMS ni se verificó la entrega.
+
+**Cambios locales.** La actualización de Supabase CLI de 2.122.1 a 3.6.0 en `package.json` y `pnpm-lock.yaml` queda fuera de la CI citada. Pasaron TypeScript en web y motor, lint web y las seis pruebas del preparador. Antes de publicar el cambio, revisar las dependencias transitivas y la excepción antigua de `pnpm-workspace.yaml` y repetir la validación completa. Sin migraciones nuevas ni aplicadas en este bloque.
+
+**Pendientes para abrir**
+
+1. Comprobar el cierre de altas directas en Supabase durante el corte. Verificar cuotas, control de gasto, Turnstile, recuperación, correo y MFA. Probar con autorización el envío y la validación de un código en Colombia.
+2. Completar Access, el túnel privado y el aislamiento del motor y Redis en el VPS (§§58–60). Access sigue desactivado y los tres nombres siguen sin registros DNS. El proyecto web de Vercel mantiene Node 24.x, sin Git, variables ni despliegues.
+3. Con autorización previa, respaldar y restaurar en aislamiento la base real y Storage. Resolver la conservación de archivos de §56. Actualizar el inventario de migraciones (23 pendientes en §57), ensayar su aplicación y verificar la conciliación por cuenta y global antes de abrir. Mantener intacto el proyecto actual hasta verificar la restauración.
+4. Con los permisos de despliegue, validar el entorno cerrado en teléfonos físicos. Probar registro controlado, fichas, voz, privacidad, reconexión y actualización de la PWA. Ensayar carga, alertas y reversión. Mantener apagadas las integraciones opcionales sin validar. Asignar responsable de los reportes y revisar el piloto de tres mesas antes de abrir al público.
