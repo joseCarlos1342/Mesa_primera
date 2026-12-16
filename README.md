@@ -197,20 +197,20 @@ infra/            Unidades de despliegue del servidor de juego
 
 ## Puesta en marcha
 
-**Requisitos:** Node.js 24 LTS, pnpm 11, Docker (para Redis) y un proyecto de Supabase.
+Para desarrollo se requieren Node.js 24, pnpm 11, Docker, Redis y una copia privada de solo estructura de Supabase con su versión de migración comprobada. El proyecto en línea se reserva a la campaña. Ejecutar desde el checkout correspondiente y consultar la [guía de pruebas](docs/testing/TESTING.md).
 
 ```bash
-git clone https://github.com/joseCarlos1342/Mesa_primera.git
-cd Mesa_primera
-pnpm install
-
-docker compose up -d                # Redis en el puerto 6380
-cp .env.example apps/web/.env.local # completar con tus credenciales
-cp .env.example apps/game-server/.env       # el motor lee .env
-
-pnpm exec supabase db push          # aplica las migraciones al proyecto enlazado
-pnpm run dev                        # web :3000 y motor :2567 con Turborepo
+pnpm install --frozen-lockfile
+docker compose up -d
+# Ejemplo para el esquema ya verificado en la estación de desarrollo.
+export MESA_SCHEMA="$HOME/.local/share/mesa-primera/esquemas/20261204000000.sql"
+export MESA_REMOTE_VERSION=20261204000000
+export MESA_SB_WORKDIR="$HOME/.cache/mesa-supabase-$(git branch --show-current)"
+# Solo con el clon libre. Este comando puede reiniciar el proyecto Docker local.
+bash supabase/rehearsal/local_supabase.sh
 ```
+
+Configurar las dos aplicaciones con la URL local `http://127.0.0.1:54321` y las claves del clon, usando la plantilla pública como referencia. Mantener las claves de servicio en el servidor. Verificar el destino de Redis y ejecutar `pnpm run dev`. No compartir la salida de la CLI ni apuntar las pruebas al proyecto en línea.
 
 Las variables necesarias están documentadas en [`.env.example`](.env.example). No se versiona ningún archivo `.env` con valores reales.
 
@@ -234,13 +234,13 @@ pnpm --filter game-server exec tsc --noEmit -p tsconfig.json
 pnpm test:e2e
 ```
 
-CI (GitHub Actions) ejecuta lint, typechecks, las dos suites con sus umbrales de cobertura y el build en cada push a `main`. Si todo pasa, publica una imagen inmutable del motor en GHCR. Los hooks de Husky ejecutan las suites y validan el mensaje con commitlint antes de cada commit.
+Durante Beta 1, `dev` integra correcciones y `main` recibe las que superan la revisión. Solo `beta1-demo` puede atender jugadores. Configurar la [publicación controlada](docs/deployment/README.md) antes de integrar. Validar lint, tipos, cobertura, compilación y pruebas de navegador en cada entrega. Los hooks locales ejecutan las suites y validan el mensaje. Usar [Supabase local](docs/testing/TESTING.md) para desarrollar y reproducir fallos. El proyecto en línea está reservado a la campaña.
 
 ## Estado del proyecto
 
 | Área | Estado |
 | :--- | :--- |
-| Landing y registro | Publicados |
+| Web y registro | Portada pública previa. Apertura de Beta 1 pendiente de validación. |
 | Motor de juego, ledger y panel admin | Implementados y probados; aún no abiertos a jugadores reales |
 | Recuperación tras caída | En revisión manual; reanudación con dinero desactivada |
 | Transferencias entre jugadores | Desactivadas |

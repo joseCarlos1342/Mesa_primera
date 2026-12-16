@@ -4,8 +4,9 @@
 > **Rama:** `main` · **HEAD auditado:** `dc5a548` · **Motor:** `v4.3.0`
 > **Modalidad inicial:** auditoría de solo lectura. Los hallazgos históricos se conservan abajo.
 > **Corte del 2026-12-15 · `beta1-demo` · NO-GO.** §25 recoge las reglas de la demo con duración revisable y sustituye las propuestas anteriores de recarga diaria y bloqueo de toda transferencia. Ver §24 para los commits locales, §23 para soporte y §19–21 para el PR #4. Ver presupuesto y criterios de revisión en §27. §28 reserva el Supabase actual para la beta y un proyecto nuevo para producción real. §29 verifica el destino de Supabase al arrancar. §30 añade controles de campaña y fichas en SQL local. §31 conecta el registro, el inicio, la billetera, el lobby y el motor con la campaña. §32 habilita la recarga única y cierra los pagos reales en la aplicación demo. §33 conecta el envío único de fichas desde billetera y sala de espera. §34 aplica el máximo acumulado de 100.000 fichas por jugador y mano. §35 adapta la portada, el acceso, las guías públicas, las reglas y las condiciones a la demo. La separación operativa sigue pendiente.
-> **Última verificación.** §61 resume qué se probó y qué falta para abrir. La cuenta y el servicio de Twilio Verify coinciden con Supabase. Ya no se detectan códigos fijos de prueba. Siguen habilitadas las altas telefónicas en Auth. Falta comprobar el cierre en el proveedor y probar un SMS real.
-> **Publicación.** §40 separa la configuración local de `beta1-demo` de la de `main`. La publicación automática de la demo queda desactivada por defecto. §60 confirma el proyecto web independiente. Faltan Access, el túnel, el motor de la demo y la prueba conjunta de los servicios. Sigue el **NO-GO**.
+> **Decisión vigente · §62.** Una sola versión pública durante 30 días. Se reutilizan el dominio principal, el proyecto Vercel actual y el VPS. Supabase en línea queda reservado a la campaña y se trata como producción desde ahora. Solo pruebas locales con datos sintéticos. Este acuerdo sustituye la segunda web propuesta en §§40 y 57–61.
+> **Estado de publicación.** Se ensayaron las revisiones de administración y las referencias en copias aisladas (§63.1). La integración en GitHub y la transición de proveedores (§64) siguen pendientes. No abrir ni limpiar la base todavía.
+> **Acceso · §65.5.** Twilio entregó un SMS de Verify a un destino colombiano previamente verificado. Quedan pendientes la aprobación del perfil de la cuenta, la confirmación del código de la aplicación, el coste de una verificación exitosa y la prueba completa en el entorno cerrado.
 > **Servicios.** §41 aísla push, voz y alarmas externas. §58 valida la coordinación por HTTPS con Redis local y permisos separados. OPS-01 continúa abierto hasta probar el túnel entre Vercel y el VPS.
 > **Objetivo de aprendizaje.** §36 implementa la guía opcional de Inicio y §37 habilita los reportes de voz o texto de §26 en local. Pendientes las pruebas físicas y el despliegue.
 > **Integridad de fichas.** §38 incorpora la conciliación global en SQL, motor y panel de `beta1-demo`. OPS-08 verificado en local. §56 explica el descuadre histórico de ECO-06. Queda pendiente verificar una base de campaña limpia y conservar el histórico.
@@ -1825,3 +1826,218 @@ La validación de juego sigue la identidad del asiento y mantiene el nivel reser
 2. Completar Access, el túnel privado y el aislamiento del motor y Redis en el VPS (§§58–60). Access sigue desactivado y los tres nombres siguen sin registros DNS. El proyecto web de Vercel mantiene Node 24.x, sin Git, variables ni despliegues.
 3. Con autorización previa, respaldar y restaurar en aislamiento la base real y Storage. Resolver la conservación de archivos de §56. Actualizar el inventario de migraciones (23 pendientes en §57), ensayar su aplicación y verificar la conciliación por cuenta y global antes de abrir. Mantener intacto el proyecto actual hasta verificar la restauración.
 4. Con los permisos de despliegue, validar el entorno cerrado en teléfonos físicos. Probar registro controlado, fichas, voz, privacidad, reconexión y actualización de la PWA. Ensayar carga, alertas y reversión. Mantener apagadas las integraciones opcionales sin validar. Asignar responsable de los reportes y revisar el piloto de tres mesas antes de abrir al público.
+
+## 62. Tres ramas y una única versión pública · 2026-12-15
+
+**Decisión de José.** La beta será la única versión pública durante 720 horas desde la apertura efectiva. Se mantiene el nombre `beta1-demo`. La duración puede revisarse mediante decisión explícita. No se activa la versión comercial al vencer el plazo. Las decisiones anteriores que exigían dos portadas o dos motores simultáneos se conservan como histórico.
+
+| Rama permanente | Función y recorrido de cambios | Publicación durante la campaña |
+|---|---|---|
+| `dev` | Copia local de `main` creada en `be418e2`. Reproducir fallos compartidos, añadir pruebas y validar las correcciones. | Solo desarrollo y pruebas locales. |
+| `main` | Rama predeterminada. Recibir por PR los cambios de `dev` ya validados y revisados. | Sin publicación. Conservar para la edición comercial. |
+| `beta1-demo` | Mantener las fichas, guías, reportes de campaña y restricciones demo. Adaptar por PR solo las correcciones que afecten a los participantes. | Única rama autorizable en la web y el motor. |
+
+**Control de cambios.** Mantener ramas temporales por incidencia. No fusionar toda la demo a estable ni publicar cambios comerciales en la beta. Antes de integrar, bloquear despliegues automáticos y vistas previas, proteger las tres ramas contra eliminación y envío forzado y exigir PR, conversaciones resueltas, calidad y humo de navegador. Evitar exigir un segundo revisor humano en un equipo de una persona. Verificar en GitHub y en los proveedores que el cambio de controles entró en vigor. La protección de una rama no cubre los despliegues manuales.
+
+**Administración.** La corrección compartida se entrega en las dos variantes. La [PR #4](https://github.com/joseCarlos1342/Mesa_primera/pull/4) de privacidad y soporte y la [PR #6](https://github.com/joseCarlos1342/Mesa_primera/pull/6) de administración estable deben pasar por `dev` antes de `main`. La [PR #5](https://github.com/joseCarlos1342/Mesa_primera/pull/5) sigue dirigida a `beta1-demo`. Revisar la equivalencia de permisos, moderación, MFA, recuperación, voz, trazabilidad y privacidad en cada esquema. Mantener el dinero real fuera de la beta. Coordinar las resoluciones con los trabajos en curso. No trasladar migraciones completas de una variante a otra.
+
+**Infraestructura acordada.** Seguir la [guía de corte](../deployment/vps_actualizacion_motor.md#beta-1). La única portada estará en `primerariveradalos4ases.com`, proyecto `mesa-primera-web`. Reservar vacío `mesa-primera-beta1`. Prescindir de `beta.` para la web. Conservar `motor-beta` y `redis-beta1` como destinos técnicos, con Redis privado detrás de Access. En el VPS actual detener el motor y el temporizador estables durante el corte. Conservar los recursos necesarios para revertir. Publicar cada revisión solo tras validación y autorización. No reutilizar credenciales en bloque.
+
+**Datos.** El propietario declara prescindibles las filas de desarrollo. Usar [Supabase local](../testing/TESTING.md#desarrollo-durante-beta-1) para desarrollar, depurar, reproducir reportes y ensayar migraciones sin datos de jugadores. Antes de la limpieza, verificar la reconstrucción local, el inventario de dependencias, el corte de escrituras y la [restauración aislada del respaldo real](../deployment/README.md#respaldo-de-beta-1). Avisar al propietario cuando se cumplan estos requisitos y entregarle los pasos específicos para el proyecto comprobado. Se reserva la ejecución de la limpieza. No hay permiso para copiar datos personales, borrar, reiniciar ni migrar en remoto. El juego comercial partirá de un proyecto Supabase nuevo sin identidades, sesiones, audios ni fichas de prueba.
+
+**Atención de reportes.** Registrar referencia, revisión, gravedad, reproducción sintética, causa, prueba, ramas afectadas, versiones entregadas y verificación. Ante P0 de seguridad, privacidad o saldo, pausar la función, corregir inmediatamente, revisar y validar antes de reabrir. Priorizar P1 de acceso o juego en 24 horas. Agrupar P2 semanalmente y evaluar P3 para la edición comercial. En emergencias corregir primero la beta y trasladar los cambios compartidos a `dev` y `main`. Revisar semanalmente actividad agregada, consumo de fichas, abandono, reportes, reconexión, capacidad y costes de SMS. Designar responsable antes del piloto.
+
+**Trabajo local.** En `dev` se preparó CI de solo lectura sin publicación de imágenes y se desactivó el despliegue Git en `apps/web/vercel.json`. En `beta1-demo`, `beta-publication.ts`, `beta-integrations.ts`, `turbo.json` y `prepare-beta1.mjs` comprueban la identidad del destino y usan el dominio principal con orígenes técnicos separados. Se actualizó la plantilla pública. Supabase CLI 3.6.0 en `package.json` y `pnpm-lock.yaml` requiere `local_smtp` en `supabase/config.toml`. Se retiraron las excepciones de 2.122.1 de `pnpm-workspace.yaml`. Sin migraciones nuevas ni aplicadas en línea.
+
+**Validación local.** Dos controles de publicación en `dev`. En la beta pasaron 84 pruebas web dirigidas, 96 del motor, 14 de publicación, seis del preparador, Redis por HTTPS con ACL, tipos, lint, diseño y compilación. Se detectaron 68 pruebas de navegador y se ejecutaron 11 de humo. Cobertura aprobada con 2.999 pruebas web y 2.093 del motor. El trabajo ordinario omite 1.874 casos de recuperación con PostgreSQL. El ensayo adicional con `recovery_e2e.py --recovery-only` aprobó los dos escenarios seleccionados. No se ejecutaron los otros 1.872. El descubrimiento de Playwright se verificó tras corregir lanzadores locales que apuntaban al checkout de la PR #4.
+
+**Ensayos de datos.** En `dev` se ejecutaron 18 pruebas SQL. En la beta, 49 pruebas SQL y tres restauraciones para cada una de las versiones de esquema 20261203000000 y 20261204000000. La primera copia estaba fechada el día 4 pero aún no contenía el disparador de solo inserción. Al declarar su versión correcta se aplicó la migración pendiente y quedó verificado el bloqueo. El clon Docker de la segunda copia aplicó 25 migraciones locales y pasó registro, fichas, soporte, adjuntos, WAV privado y conciliación. Se detuvo el clon. Estas cifras no describen las migraciones pendientes en línea ni demuestran la recuperación de Supabase Cloud.
+
+**Estado del bloque 62 · abierto.** El último commit local de seguimiento es `80a56a7`. La rama `dev` y los cambios siguientes permanecen locales. El proyecto actual de Vercel aún seguía a `main` con asignación automática de dominio en la lectura previa. GitHub aún no mostraba protección en las ramas. Antes del primer envío, confirmar permisos y validar el bloqueo efectivo de despliegues. Hacer una PR de controles de publicación antes de trasladar los cambios funcionales. Al conciliar el archivo `apps/web/vercel.json` de la PR #4, conservar desactivados todos los despliegues por Git. Revalidar las suites al cambiar de base.
+
+## 63. Compatibilidad de las PR de soporte y administración · 2026-12-15 · ensayo local
+
+**Alcance.** Se compararon las revisiones publicadas sin cambiar las PR ni los trabajos de administración y vídeo. Las PR #4 y #6 siguen apuntando a `main` hasta autorizar el cambio de base. La PR #5 apunta a `beta1-demo`. Revisar de nuevo los hilos de CodeRabbit y CI al actualizar cada revisión.
+
+| Revisiones ensayadas con esquema local 20261204000000 | Resultado |
+|---|---|
+| #4 `8e5dddf` y #6 `e37a0c1` por separado | 28 y 21 pruebas SQL aprobadas respectivamente. |
+| #5 `d7dbc0e` con `beta1-demo` en `80a56a7` | Simulación sin conflictos de Git. Pasaron 52 pruebas SQL y el ensayo de restauración. |
+| #4 junto a #6 | Cuatro conflictos de código y pruebas web. Las migraciones combinadas sin adaptar fallan al crear de nuevo `public.set_player_ban`. |
+| #4 junto a #6 con adaptación SQL temporal | Pasaron 31 pruebas SQL y la restauración. La adaptación solo se aplicó en un clon desechable. Quedan pendientes la resolución web y la revisión de los responsables antes de fusionar. |
+
+**Resolución probada para la integración estable.** La función de bloqueo repetida en `20261213000000_profile_privacy.sql` y `20261215135700_admin_operaciones_estable.sql` es idéntica en estas revisiones. Mantener una sola definición. Limitar la edición directa del perfil a `username`, `full_name` y `avatar_url` para evitar recuperar permisos sobre teléfono y campos internos. El caso positivo de difusión de la prueba AAL2 debe ejercer `admin_send_broadcast` y verificar la entrega como jugador. Conservar las pruebas negativas de escritura directa y lectura sin MFA. Comprobar antes que la migración propuesta para integración no se haya publicado en ningún destino. No reescribir migraciones aplicadas.
+
+**Pendientes de integración.** Resolver `admin-broadcast.ts`, `admin-supervision.ts`, `admin-broadcast.test.ts` y `admin-small-actions.test.ts` sin perder las garantías de ninguna revisión. Repetir los ensayos sobre los commits definitivos y validar la administración en ambas variantes. No confundir una simulación de SQL con una PR lista para fusionar.
+
+### 63.1. Revisión de administración y referencias · 2026-12-15 · copias locales
+
+Las revisiones [#5](https://github.com/joseCarlos1342/Mesa_primera/pull/5) y [#6](https://github.com/joseCarlos1342/Mesa_primera/pull/6) estaban abiertas. La [CI de la demo](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49709926374) y la [CI estable](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49709923805) cubren sus respectivos commits. Los ensayos combinados de esta sección son locales, con esquema de partida `20261204000000` y datos sintéticos. Las cifras son por combinación y no se suman.
+
+| Combinación | Evidencia y límites |
+|---|---|
+| #5 `2cf8eef` y #6 `a16b5bc` separadas | 52 y 21 pruebas SQL respectivamente. Sigue pendiente conciliar los hilos de revisión en GitHub. |
+| `beta1-demo` local, #5 y `feat/referencias-beta1` local | 32 migraciones, 56 pruebas SQL y restauración. Pasaron 3.082 pruebas web, 2.173 del motor y 1.874 con PostgreSQL, TypeScript de ambos, lint y diseño. |
+| #4 `8e5dddf` y #6 `a16b5bc` con adaptación temporal | 17 migraciones, 31 pruebas SQL y restauración, 2.855 pruebas web, 1.029 pruebas dirigidas del motor y 1.873 con PostgreSQL, TypeScript de ambos y lint. La propuesta no está aplicada en GitHub. |
+
+**GitHub · 2026-12-16.** Las tres PR permanecían abiertas sobre los mismos commits. GitHub las mostraba combinables individualmente con sus bases. Se contaron 37 conversaciones sin resolver en #5 y 32 en #6, de ellas 14 y 9 respectivamente sin marca de obsolescencia. La #4 tenía cero. Son hilos de revisión y requieren clasificación antes de cerrar el trabajo. La compatibilidad individual de #4 y #6 con `main` no garantiza que sean compatibles entre sí.
+
+**Administración.** La última corrección de #5 cubre el silencio durante la reconexión y el resultado de la expulsión. Se revisaron los [dos casos de cambio externo de rol](https://github.com/joseCarlos1342/Mesa_primera/pull/6#pullrequestreview-6364441780). Aplicar el [procedimiento de sesiones y voz](../admin/ADMIN_SECURITY.md#cambio-manual-de-rol-con-sesiones-activas) en ambas ramas. Sigue pendiente la comprobación con LiveKit. La revisión parcial de #6 y el límite de revisión automática de #5 impiden tratar la cobertura como completa.
+
+**Referencias.** Se revisaron los cambios frente a los diez avisos de la revisión estándar y muestras de las pruebas visuales con cuentas ficticias. La copia combinada conserva el control de conversación y la referencia del caso en el chat de soporte. La prueba con PostgreSQL detectó que el recibo esperado en el motor omitía la referencia de transferencia. Ahora exige que el código coincida con el guardado y se conserve tras reintentar. La comprobación adicional de esquema detectó que la reaplicación desde el estado previo al panel omitía las dos migraciones de SMS. Se corrigió el ensayo en la rama de referencias. En la combinación se reaplicaron las siete migraciones posteriores a la copia y coincidieron los esquemas.
+
+**CodeRabbit · 2026-12-16.** Tras la interrupción de la revisión completa, se revisaron en profundidad por directorio 82 archivos web, 10 del motor y la migración de referencias. Sin hallazgos en el motor. La advertencia de SQL se refería al ensayo anterior a los cambios locales. La migración ya estaba en `BETA_ONLY`. Se comprobó el fallo al omitirla en memoria y se añadió una prueba de separación. En la web se reprodujeron tres fallos. Se unificó la hora de Bogotá entre lista y detalle de repeticiones, se conservaron las referencias al combinar alertas en vivo y se limitó la búsqueda remota al pulsar Enter a movimientos y UUID. Pasaron los 24 casos dirigidos y las 3.028 pruebas web de la rama de referencias. Las capturas de la revisión visual previa no incluyen estas correcciones.
+
+**Publicación simulada.** La compilación de Next.js 16.4.6 con las variables sintéticas de CI y la comprobación de destino local pasaron. Se completaron sin reintentos los 11 casos de Playwright de portada y acceso administrativo. La compilación avisa de la obsolescencia de Edge Runtime. Revisar la transición del runtime por separado. El servidor de prueba se limitó a la interfaz local y se detuvo al terminar.
+
+**Estable.** A los cuatro conflictos web de §63 se añade `SupabaseService.ts`. La simulación conservó la validación del rol de jugador y la lectura de identidad y segundo factor del mismo token ya validado. Se mantuvieron los avisos individuales, la difusión por RPC con segundo factor y la confirmación de Redis en supervisión. Se probó el ajuste SQL de §63. Repetir en una rama de integración basada en `dev` y revisar la propuesta antes de llevarla a `main`. La demo, las referencias de campaña y las cuotas de SMS quedan fuera de esa combinación.
+
+## 64. Comprobaciones de infraestructura y cambio de motor · 2026-12-15 · abierto
+
+**Continuación de §62.** En `dev` se preparó `.github/rulesets/ramas.json` para proteger las tres ramas. Exige PR, conversaciones resueltas, rama actualizada y los resultados de GitHub Actions de calidad y navegador. Impide eliminar las ramas y los envíos forzados. El archivo sigue local. Primero hay que bloquear despliegues automáticos, autorizar el primer envío de `dev` y comprobar que existe en GitHub. Después, aplicar las reglas con autorización y verificar su efecto antes de integrar cambios funcionales.
+
+**Coordinación con §63.** La repetición local figura en §63.1. Comprobar de nuevo la revisión que se vaya a publicar. La [CI de main en be418e2](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49448442775/job/152215579627) falló en la prueba del pique dividido entre jugadores empatados. La PR #4 incluye un ajuste para ese caso en `0c1f629`. Repetir la prueba sobre la base integrada. La CI de `beta1-demo` en `a71cd10` pasó calidad y navegador y omitió la publicación. No cubre los cambios locales posteriores.
+
+| Lectura del entorno | Pendiente para el corte |
+|---|---|
+| GitHub aún no mostraba protecciones en las dos ramas publicadas ni la variable de publicación de imágenes de la demo. | Verificar las reglas efectivas de las tres ramas y mantener la publicación cerrada. |
+| El proyecto Vercel actual seguía a `main` con asignación automática del dominio. No se acreditó el bloqueo de vistas previas. | Confirmar las condiciones del plan, bloquear automatismos, preparar las variables de campaña y validar la promoción manual con la misma revisión que el motor. |
+| El actualizador estable seguía programado. Los puertos previstos para la demo estaban libres al consultar. | Tras autorización, cerrar admisiones, terminar partidas y detener el motor y los automatismos estables. Medir memoria y carga con el servicio vecino y tres mesas antes de ampliar. |
+| No se encontró el túnel de la beta ni los registros técnicos previstos. Access seguía sin habilitar. | Configurar con autorización Access, el túnel y los destinos técnicos. Probar desde Vercel tanto el acceso autorizado como la denegación sin credenciales. OPS-01 sigue abierto. |
+
+**Cambios en la beta.** La [guía de publicación controlada](../deployment/vps_actualizacion_motor.md#publicación-controlada) exige revisión fija para instalar y revertir. El preparador solo escribe para el dominio principal desde una copia limpia de `beta1-demo`. El actualizador comprueba el corte del motor estable y ambos temporizadores antes de acceder a GHCR y antes de sustituir el contenedor. Incluso con `--force`, aplaza el recambio si detecta jugadores, partidas o contadores inciertos. Mantener cerradas las admisiones durante el cambio y respetar los 60 segundos de reconexión.
+
+**Validación local.** Pasaron tres pruebas de controles en `dev`, 18 de publicación y siete del preparador en la beta. Se verificaron la sintaxis de Bash, las unidades de systemd con una copia ejecutable temporal, los tres servicios de Compose sin puertos publicados y la coordinación HTTPS con Redis local y ACL separadas. La simulación del dominio principal preparó siete archivos en memoria. El ensayo de reversión usó servicios simulados. Falta comprobar la reversión en destino. Sin cambios en las PR, los proveedores ni la base remota.
+
+## 65. Acceso, recuperación y control de SMS · 2026-12-15 · abierto
+
+**Lectura de configuración.** El proyecto de Supabase coincide con la cuenta de Twilio y el servicio Verify elegidos para la beta. Se confirmó el formato de seis dígitos, la confirmación telefónica y la ausencia de códigos de prueba. El cliente oficial de Twilio confirmó saldo disponible. El comando de listado de saldo devolvía un resultado vacío. Las cuotas de Auth y la espera de 60 segundos por teléfono en la web no fijan un presupuesto monetario. Aún falta verificar el control del gasto y la entrega real en Colombia.
+
+**Altas y recuperación.** El dominio principal coincide con la URL del sitio. Las altas directas por teléfono y correo y el proveedor Google aún están habilitados. La preparación local de la web mantiene el registro cerrado. Durante el corte, cerrar también las altas de Auth, revisar la vinculación de identidades y retirar redirecciones de desarrollo y comodines innecesarios. Confirmar que funcionan las rutas de recuperación y confirmación del administrador en el dominio definitivo. Supabase permite inscribir y verificar TOTP. Falta demostrar el acceso con segundo factor en el entorno de campaña.
+
+**Turnstile.** Se encontró un widget para el dominio principal y los nombres de ambas variables de producción en Vercel. Queda por demostrar que las claves corresponden al mismo widget. En `beta1-demo`, el servidor exige éxito booleano, dominio exacto y acción esperada según [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/). Distingue registro, PIN, acceso por teléfono, recuperación y reenvío. El widget cambia al pasar de PIN a SMS. Se descartan tokens de más de 2.048 caracteres antes de la petición. La comprobación web solo cubre los formularios de la aplicación.
+
+**Validación local.** Se reprodujeron 14 fallos antes de la corrección. Pasaron los 27 casos dirigidos y las 256 suites web con 3.013 pruebas, incluidas las de MFA y recuperación. También pasaron TypeScript, lint, diseño y las siete pruebas del preparador. Chromium local, con el widget simulado y la red limitada a la máquina local, confirmó las acciones de PIN, registro, recuperación y reenvío tras la espera de 60 segundos. La transición de PIN a SMS se comprobó en la prueba del componente. No se enviaron SMS ni correos ni se modificaron los proveedores o las PR.
+
+**Antes de abrir, por orden**
+
+1. Con autorización y durante el mantenimiento, cerrar las altas directas y comprobar que una cuenta existente conserva su acceso. Mantener desactivados los proveedores ajenos a la campaña. Preparar el acceso administrativo y su recuperación antes de retirar métodos antiguos.
+2. Aplicar y comprobar en destino la restricción de altas ensayada en §65.1. El alta de jugador actual usa `shouldCreateUser: true`. Mantener bloqueada toda creación en Auth impediría también el registro legítimo. Si se usa [CAPTCHA en Auth](https://supabase.com/docs/guides/auth/auth-captcha), adaptar y ensayar los flujos afectados antes de activarlo. Un token ya consumido por la web no se puede volver a usar.
+3. Asignar responsable y comprobar la recepción de avisos y la pausa de §65.2. Revalidar los controles de §65.3 antes de abrir. Comprobar con autorización un OTP colombiano y su coste. Probar el rechazo de un desafío Turnstile repetido, recuperación del PIN, correo, TOTP y código de recuperación de un solo uso en el destino cerrado.
+4. Repetir las pruebas con las PR definitivas de §63. Mantener el estado NO-GO mientras falte evidencia del control de altas, la recuperación o el gasto.
+
+### 65.1. Registro autorizado, SMS y dispositivos · 2026-12-15 · local
+
+**Decisión.** Reservar SMS para confirmar la cuenta, completar un alta sin PIN, verificar un dispositivo desconocido, recuperar una clave o cambiar el número. Un reenvío requiere un desafío vigente. Para un acceso ordinario con PIN y dispositivo reconocido no se pide ni reserva otro código. El registro enlaza directamente con Inicio. La confianza dura 30 días y requiere tanto la cookie como el registro en la base.
+
+**Control del alta.** La migración exclusiva de la demo `20261216024310_beta1_sms_admission.sql` incorpora el [hook previo a la creación del usuario](https://supabase.com/docs/guides/auth/auth-hooks/before-user-created-hook). El servidor reserva el envío tras comprobar el formulario, el acceso a la beta y la campaña. Solo el rol del servicio puede reservar. Auth consume una autorización de alta para el mismo teléfono en un máximo de 90 segundos. La reserva caducada, repetida o emitida para otro uso no habilita un alta. El hook está configurado únicamente en local. Antes del piloto, preparar la administración por la vía autorizada y comprobar su recuperación. Con altas cerradas, verificar la migración y activar expresamente `public.beta_before_signup` en Auth antes de permitir nuevas altas de jugador. Mantener bloqueadas las vías ajenas al piloto.
+
+**Control de consumo.** La web exige una reserva atómica también para recuperar el PIN, vincular dispositivos, reenviar y solicitar el cambio de celular. La tabla `beta_sms_limits` nace vacía. Sin configuración o con `enabled=false` se bloquean las peticiones de envío de la web. La preparación de §65.2 deja pausados los topes de intentos para toda la campaña (`total_cap`), las últimas 24 horas (`day_cap`) y cada celular durante esas 24 horas (`phone_cap`). No reutilizar los valores sintéticos del ensayo. Un intento reservado cuenta aunque falle la entrega. El historial guarda la huella del número con una sal privada. No borrar intentos ni rotar la sal para pausar. Mantener la espera de 60 segundos entre códigos del mismo teléfono.
+
+**Límite de la protección.** Los topes cuentan solicitudes de la web. La creación de cuentas se filtra en Auth. Las peticiones directas a Auth de cuentas existentes requieren controles adicionales del proveedor antes de abrir. Los topes de §65.2 requieren medir el coste real en Colombia y ensayar las alertas y la suspensión en destino. El saldo en dólares por sí solo no determina cuántos SMS pueden enviarse.
+
+**Instalación.** Al entrar en `/dashboard` desde el navegador se invita a instalar el juego. Se conserva la oferta nativa si apareció antes del acceso. Si el navegador no la ofrece o falla, se muestran instrucciones para Android, iPhone, iPad, Mac o computador. El aviso puede cerrarse para esa sesión. Se oculta al instalar o al abrir en modo independiente. Comprobar en equipos físicos el traspaso de sesión entre navegador y aplicación. Si no comparten almacenamiento se puede requerir otra vinculación.
+
+**Ensayos.** Se aplicaron 26 migraciones a una copia local de estructura de la versión `20261204000000`. Pasaron 51 pruebas SQL, incluida la competencia por el último cupo, y el ensayo de restauración. En Docker se verificaron rechazo directo, alta con permiso, OTP simulado, PIN, reconocimiento de dispositivo, fichas, soporte, voz y conciliación. Chromium recorrió registro, acceso conocido, espera de 60 segundos, vinculación de otro dispositivo y nuevo acceso. Hubo dos reservas en total. Se comprobó el aviso a 390 y 1280 píxeles sin desbordamiento horizontal. El ensayo de navegador usó datos sintéticos, sin Turnstile real ni SMS. Se detuvieron los servicios locales del ensayo. Pasaron las 3.022 pruebas web de 256 suites, los umbrales de cobertura, TypeScript, lint, diseño, las seis pruebas del preparador de PostgreSQL y la compilación. Next.js avisó sobre la futura retirada de Edge Runtime.
+
+### 65.2. Presupuesto de SMS para 30 días · 2026-12-15 · local
+
+**Estimación.** Presupuesto de 20 USD. La consulta de precios de la cuenta para Colombia coincidió con la [tarifa pública de SMS](https://www.twilio.com/en-us/sms/pricing/co) de 0,0592 USD por segmento para el cálculo. [Verify](https://www.twilio.com/en-us/verify/pricing) añade 0,05 USD por verificación exitosa. Presupuestar todos los envíos, incluidos los reintentos. Confirmar ruta, segmentos, cargos adicionales y consumo de otros servicios antes de abrir.
+
+| Supuesto | Coste estimado en USD |
+| --- | ---: |
+| Una verificación exitosa con un segmento | 0,1092 |
+| Una verificación exitosa con dos segmentos en total | 0,1684 |
+| 21 jugadores con un segmento y un éxito cada uno | 2,29 |
+| 120 verificaciones exitosas con 30 reenvíos, 150 segmentos en total | 14,88 |
+| 150 envíos de un segmento con 150 éxitos | 16,38 |
+| 150 envíos de dos segmentos con 150 éxitos | 25,26 |
+
+Con un segmento por éxito, sin recargos ni otros consumos, cabrían 183 verificaciones. A cinco por día el saldo duraría unos 36 días y a diez duraría 18. Con dos segmentos por éxito cabrían 118. El margen de 3,62 USD del plan de 150 intentos depende de confirmar el primer supuesto. Si falla, pausar y recalcular antes de invitar jugadores.
+
+**Topes de la web.** La migración exclusiva de la demo `20261216030326_beta1_sms_budget.sql` limita las reservas. La preparación de `beta1-demo` en `supabase/snippets/prepare_beta1.sql` fija los máximos con los envíos desactivados. Habilitar SMS exige autorización independiente y comprobar los controles en destino.
+
+- Hasta 150 intentos por campaña, 30 en cualquier periodo de 24 horas y 3 por celular en esas mismas 24 horas, entre todos los usos. Mantener los 60 segundos de espera en la web.
+- Hasta 120 intentos de registro. Al abrir hay 21 para tres mesas de siete. Cada 24 horas completas se liberan 3 o 4 más, hasta el día 30. El cupo acumulado es `21 + floor(99 × min(días completos, 29) / 29)`. El saldo sin usar se acumula. Una prórroga conserva los máximos.
+- Hasta 30 intentos independientes para vincular, completar el acceso, recuperar el PIN, cambiar el número y reenviar. Están disponibles desde el inicio, sujetos a los límites compartidos. Si se agotan, no se pueden usar las altas para esos fines. El acceso con PIN desde un dispositivo reconocido sigue disponible.
+- Cada reserva cuenta incluso si falla el proveedor. Un intento no garantiza un jugador registrado. La pausa conserva los contadores y la sal.
+
+**Seguimiento.** Designar a una persona de operaciones antes del piloto. Comparar a diario y después de cada lote el gasto real en Twilio desde la apertura con estos totales agregados del operador. La consulta no devuelve teléfonos, huellas ni permisos de alta.
+
+```sql
+SELECT count(*) AS reservas,
+       count(*) FILTER (WHERE purpose='register') AS altas,
+       count(*) FILTER (WHERE purpose<>'register') AS otros,
+       count(*) FILTER (WHERE requested_at>now()-interval '24 hours') AS ultimas_24h,
+       round(count(*) * 0.1092, 2) AS usd_si_un_segmento_y_un_exito_por_reserva
+FROM public.beta_sms_attempts;
+```
+
+**Respuesta prevista.** A los 10 USD de gasto acumulado, revisar segmentos, reenvíos y proyección hasta el cierre. A los 15 USD, detener invitaciones y cerrar nuevas altas. A los 17 USD o ante consumo inexplicado, pausar los envíos de la web con `beta_sms_limits.enabled=false` y suspender también los envíos directos en el proveedor por la vía autorizada. Confirmar el cese del gasto y conservar el acceso con PIN de los dispositivos reconocidos. Conciliar y obtener autorización antes de reabrir.
+
+**Lectura previa a §65.3.** No se encontraron [avisos de uso](https://www.twilio.com/docs/usage/api/usage-trigger) ni [límites personalizados de Verify](https://www.twilio.com/docs/verify/api/service-rate-limits) en la consulta de solo lectura. Los avisos son asíncronos. Medir el acumulado de campaña aunque cambie el mes. El [adaptador público de Supabase Auth](https://github.com/supabase/auth/blob/master/internal/api/sms_provider/twilio_verify.go) inicia Verify con destino y canal, sin las claves de límites personalizados. Comprobar la versión en destino y exigir evidencia de que se filtran las solicitudes directas. Verificar la pausa efectiva para cuentas existentes que contacten con Auth directamente. La cuota de la web no impone un tope de facturación a Twilio. La prueba de una verificación real requiere autorización aparte.
+
+**Ensayo.** Se reprodujeron el adelanto de altas y el doble consumo del último cupo inicial. Con la corrección pasaron 52 pruebas SQL sobre 27 migraciones, las seis pruebas del preparador y la restauración local de la campaña sintética. Se simularon los 30 días, los límites compartidos, la pausa y dos conexiones simultáneas. Sin cambios remotos ni SMS reales.
+
+### 65.3. Avisos de gasto y protección de Verify · 2026-12-15 · Twilio
+
+**Gasto acumulado.** Se verificaron en la consola y por API tres [avisos de consumo](https://www.twilio.com/docs/usage/api/usage-trigger) por correo al titular. Cada uno se dispara una vez por el coste total de la cuenta (`totalprice`, `price`, USD), sin reinicio al cambiar de mes o año. El gasto histórico era cero al configurarlos. Las pruebas previas y otros productos cuentan. Se retiraron los avisos anuales provisionales. No se ha comprobado la entrega de los correos.
+
+| Gasto | Respuesta manual del responsable |
+| ---: | --- |
+| 10 USD | Revisar proyección, costes y reenvíos. |
+| 15 USD | Suspender invitaciones y cerrar registros. |
+| 17 USD | Pausar los envíos por la web y el proveedor según §65.2. |
+
+**Presupuesto.** Los avisos pueden llegar con retraso y no detienen el servicio. La recarga automática inicial se desactivó en §65.4. El aviso independiente por saldo bajo permanece activo. Mantener la estimación de §65.2 sin deducir las [unidades promocionales](https://www.twilio.com/docs/usage/trials) hasta comprobar su vigencia y aplicación a Verify en Colombia.
+
+**Tráfico de Verify.** El servicio ya tenía [Fraud Guard](https://www.twilio.com/docs/verify/preventing-toll-fraud/sms-fraud-guard) en nivel Standard y Colombia hereda ese nivel. Se cambiaron los [permisos geográficos](https://www.twilio.com/docs/verify/preventing-toll-fraud/verify-geo-permissions) de la cuenta. Tras recargar la consola se comprobaron 249 destinos. Solo Colombia permite el canal conjunto SMS/RCS. Los 249 destinos tienen voz bloqueada. La aplicación solicita SMS. Revisar excepciones de la lista segura antes del piloto y mantener los controles de Auth para números colombianos.
+
+**Pendiente.** Comprobar la entrega y el coste de un OTP autorizado, la respuesta de emergencia de §65.2 y el control de solicitudes directas a Auth. No se enviaron códigos ni se provocó gasto para disparar los avisos.
+
+### 65.4. Recarga automática desactivada y ensayo de recuperación · 2026-12-15
+
+**Twilio.** Con autorización del titular se canceló la recarga automática del grupo de facturación. Tras recargar la consola se confirmó que sigue desactivada. Permanecen el aviso por saldo inferior a 5 USD y los tres avisos acumulados de §65.3, comprobados por API. No se provocó gasto ni se enviaron códigos. Si el saldo queda negativo Twilio puede suspender el servicio. Mantener la pausa prevista a los 17 USD y no esperar a agotar el saldo.
+
+**Jugador.** En el clon Docker con las 27 migraciones de la beta se comprobó que pausar la reserva de SMS impide solicitar un cupo de recuperación y conserva la entrada con PIN en el dispositivo reconocido. Al reanudar, la recuperación simulada cambió el PIN del mismo jugador. Auth rechazó la clave anterior y aceptó la nueva. Se contaron dos reservas en total, una para el registro y otra para recuperar el PIN. Se repitieron economía, soporte, audio y conciliación. Esto no demuestra la pausa de peticiones directas a Auth.
+
+**Administración.** Se repitió el ensayo desde una estructura vacía de datos, con las 27 migraciones de la beta y las cuatro del panel en la revisión local `2cf8eef` de `fix/admin-b1`, sin fusionar ramas. El [ensayo opcional de recuperación](../testing/TESTING.md#supabase-local-con-el-esquema-real) comprobó un enlace generado en memoria, cambio de contraseña, rechazo de aprobación del lote sin segundo factor, TOTP válido, autorización de un solo uso y canje único de un código por el servidor. El usuario no pudo llamar directamente a la operación de canje. Se retiró el factor perdido de la identidad sintética y se confirmó uno nuevo. El clon aislado se detuvo. Falta repetir el flujo con el panel definitivo, el correo y las redirecciones del dominio de campaña.
+
+**Turnstile.** Pasaron 150 pruebas de seis suites web y las seis del preparador local. La prueba de recuperación comprueba que la web consulta Siteverify de nuevo y rechaza la respuesta simulada [`timeout-or-duplicate`](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/). Siguen pendientes el desafío real en destino cerrado, el cierre de altas directas, el control de envíos de cuentas existentes y el OTP colombiano autorizado.
+
+### 65.5. Entrega de Verify en Colombia · 2026-12-15 · hora de Bogotá
+
+**Cuenta y destino.** Twilio rechazó el destino sin verificar con el [error 21608](https://www.twilio.com/docs/api/errors/21608). El titular confirmó el teléfono mediante el trámite previo de Twilio. Falta acreditar un [perfil principal de cumplimiento aprobado](https://www.twilio.com/docs/trust-hub/profiles/primary-compliance-profiles) para enviar a jugadores que no estén verificados individualmente por Twilio. Antes de invitar jugadores, comprobar el estado del perfil y probar un destino autorizado sin alta previa en la consola.
+
+**Prueba.** A las 23:01 se solicitó un solo SMS de Mesa Primera directamente al servicio Verify. El intento figura entregado en Colombia y sin conversión. La validación del teléfono de la cuenta es independiente del canje del código del juego. No se probó el inicio de sesión de extremo a extremo por Supabase. Sin reenvíos, llamadas ni pruebas al segundo destino.
+
+**Consumo conciliado · 2026-12-16 a las 07:31 de Bogotá.** El intento muestra 0,0592 USD. La primera lectura posterior al envío no reflejaba cambios. Transcurridas más de ocho horas, el panel pasó de 130 a 129 SMS incluidos. Quedaban 52 de 52 verificaciones y 20 USD. La API informó de un gasto acumulado de 0 USD. En la ventana de prueba se consumió un SMS gratuito. El contador es agregado y hubo una comprobación previa del número. No se ha medido el coste de un canje exitoso ni se garantiza cobertura para otros destinos. Mantener el presupuesto de §65.2 sin deducir las promociones y pausar a 17 USD.
+
+**Regresión del aviso y límites.** La revisión estándar de los cambios web de la beta detectó que volver desde el perfil y cerrar el aviso antes de 1,5 segundos podía volver a mostrarlo. El fallo se reprodujo y se canceló el temporizador al cerrar. Se añadieron pruebas independientes para la denegación por usuario y por número antes de reservar o pedir un SMS de cambio de teléfono. Pasaron 21 casos dirigidos y 3.026 pruebas web de la beta sin integrar, además de TypeScript, lint y diseño. CodeRabbit no informó de hallazgos en los cuatro archivos del motor ni en las dos migraciones SMS revisadas.
+
+### 65.6. Pausa de emergencia de SMS · 2026-12-16 · solo Docker
+
+**Resultado.** Dos clones independientes con 32 migraciones de la beta, panel y referencias pasaron el [ensayo de pausa](../testing/TESTING.md#pausa-de-sms-en-auth-local), incluida la recuperación del administrador. Con las reservas web suspendidas, una cuenta existente aún podía solicitar un OTP o cambiar de teléfono directamente a través de Auth. Con cuota de control de 30 SMS por hora, ambas solicitudes alcanzaron el receptor simulado (HTTP 403). Con `sms_sent=0`, Auth local v2.199.0 las detuvo antes (HTTP 429). Se mantuvieron el acceso con contraseña y los contadores. No hubo envíos a Twilio. Los números del [mapa de prueba](https://github.com/supabase/auth/blob/v2.199.0/internal/api/phone.go) omiten este recorrido.
+
+**Condición para el piloto.** Validar con autorización que el proyecto alojado acepta la [cuota de Auth](https://supabase.com/docs/guides/auth/rate-limits) `rate_limit_sms_sent=0` y que preserva el PIN. La medida afecta a todo el proyecto. Desactivar el proveedor telefónico completo impidió el acceso con PIN en local. Antes de usar la pausa de §65.2, registrar el valor original y ensayar la reversión. Confirmar el bloqueo de ambas operaciones y el cese del consumo en Twilio. Tras conciliar y obtener permiso, restaurar el valor original antes de reabrir las reservas. Mientras se permitan envíos, queda pendiente controlar las solicitudes directas de cuentas existentes. No se cambió Supabase Cloud.
+
+### 65.7. Administración con MFA y reparto local · 2026-12-16
+
+**Entornos.** Se probaron dos combinaciones temporales con datos sintéticos. La beta reunió el panel de la PR #5, las referencias y el trabajo local de `beta1-demo` con 32 migraciones. La estable reunió las PR #4 y #6 con las correcciones de integración y 17 migraciones. La estable declara Supabase CLI 2. Para ejecutar su clon con la CLI 3.6.0 se cambió `inbucket` por `local_smtp` solo en la copia temporal y se desactivaron OAuth de Google y los envíos de SMS locales. Ningún cambio en los servicios alojados.
+
+**Sesión, sala y auditoría.** En cada combinación pasaron 27 pruebas Playwright de seguridad, estados interactivos y privacidad con un trabajador, TOTP y tres jugadores. Se verificó el canal del espectador durante reparto, pausa y cierre. En cada clon quedó una partida finalizada con una cancelación, dos órdenes iniciadas y dos resultados auditados, sin órdenes pendientes. No hubo diferencia entre los saldos y el libro mayor en ese corte. Los clones se detuvieron y las sesiones de prueba se descartaron.
+
+**Corrección reproducida.** Antes del reparto, el resumen mostraba una mesa ocupada con cero jugadores porque consultaba partidas registradas para contar jugadores. Ambas ramas del panel usan ahora la misma lista completa del motor para contar mesas y asientos. Si falta esa lista, se identifica la estimación de la base o se indica que no hay datos. Se reprodujeron ocho fallos por variante y las pruebas dirigidas pasaron tras la corrección. Las suites web de las combinaciones locales pasaron con 3.085 pruebas en beta y 2.858 en estable, además de TypeScript, lint, diseño y compilación. CodeRabbit completó la revisión profunda de los cuatro archivos de la beta sin hallazgos. Se comprobó que las líneas añadidas y eliminadas coinciden en ambas ramas.
+
+**Recorrido visual B1.** Se prepararon repeticiones, consultas, investigación, incidente y sala ficticios para cubrir las páginas de detalle. La ejecución final de `admin-visual.spec.ts` pasó con 28 páginas en tres tamaños y dos temas, 168 capturas. La vista móvil confirmó un jugador y una mesa en espera. No se probó audio real. De las 23 conversaciones sobre líneas vigentes en las dos PR de administración, 21 tienen evidencia local y dos requieren validar el micrófono en pausa y la retirada de voz con LiveKit. Queda integrar las correcciones, comprobar CI y resolver los hilos en GitHub.
+
+### Próximos bloques y criterio de apertura
+
+- [ ] **64. Infraestructura.** Comprobar el proyecto Vercel actual, el plan de alojamiento, Access, túnel y Redis. Validar la reversión en el VPS antes del corte.
+- [ ] **65. Identidad.** Verificar cierre de altas en Auth, Turnstile, MFA y recuperación en destino. Completar el canje en la aplicación, comprobar el coste por éxito, la admisión de destinos nuevos y el control y la pausa de solicitudes directas en el proyecto alojado.
+- [ ] **66. Base.** Autorizar y verificar el respaldo y la restauración real. Confirmar el inventario y avisar al propietario antes de la limpieza. Recalcular las migraciones, ensayarlas y solicitar aprobación independiente para aplicarlas.
+- [ ] **67–69. Apertura.** Despliegue cerrado y autorizado de web y motor, dispositivos físicos, carga, reconexión, alarmas y reversión. Piloto de tres mesas. Registrar autorización y hora efectiva de apertura.
+- [ ] **70. Operación.** Revisar reportes semanalmente, entregar las correcciones por lotes y atender los fallos críticos de inmediato.
+- [ ] **71. Cierre.** Cerrar altas y nuevas partidas, liquidar, conciliar y preservar el historial. Mostrar la portada de cierre hasta la aprobación comercial. Validar `main` con un Supabase nuevo, retirar sesiones y cachés de campaña y recuperar la publicación estable solo con aprobación separada.
+
+**Decisión actual · NO-GO.** Las actuaciones remotas de §§65.3–65.5 se limitaron a Twilio. Sin fusiones, publicación ni limpieza de la base.

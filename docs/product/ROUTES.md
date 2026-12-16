@@ -13,7 +13,7 @@ Mapa de rutas reales segun `apps/web/src/app`.
 | `/security-policy` | Politica de seguridad publica | Activa |
 | `/primera-riverada-los-4-ases` | Landing SEO/campana | Activa |
 
-**Solo en la rama local `beta1-demo`.** La portada explica las fichas y las operaciones únicas en `/#promo`. Los accesos de jugador enlazan ese resumen. La finalización del perfil de Google permite desplegarlo sin salir del formulario. En Inicio, el enlace apunta a `/rules#tiempo-y-dinero`. El apartado `/#tutoriales` contiene el vídeo de registro y siete guías escritas. Los recursos anteriores con instrucciones de pagos se conservan en `apps/web/archivo-multimedia/`, fuera de `public/`.
+**Solo en la rama local `beta1-demo`.** La portada explica las fichas y las operaciones únicas en `/#promo`. Los accesos de jugador enlazan ese resumen. La demo no ofrece acceso con Google. En Inicio, el enlace apunta a `/rules#tiempo-y-dinero`. El apartado `/#tutoriales` contiene el vídeo de registro y siete guías escritas. Los recursos anteriores con instrucciones de pagos se conservan en `apps/web/archivo-multimedia/`, fuera de `public/`.
 
 ## Auth jugador
 
@@ -28,6 +28,10 @@ Mapa de rutas reales segun `apps/web/src/app`.
 | `/recovery` | Recuperacion de cuenta jugador | Activa |
 | `/recovery/verify` | Verificacion OTP de recuperacion | Activa |
 | `/recovery/pin` | Reasignacion de PIN | Activa |
+
+Tras confirmar el teléfono y guardar el PIN, el jugador entra en `/dashboard` con la sesión ya iniciada. El reconocimiento del dispositivo dura 30 días. Mientras la cookie y la confirmación en la base sigan vigentes, se entra con el PIN sin otro SMS. Un navegador distinto, borrar datos o perder la confianza puede exigir verificar el dispositivo de nuevo.
+
+En el panel, el jugador que entra desde el navegador ve la invitación a instalar 4 Ases. Si el navegador ofrece el instalador, el botón lo abre. En los demás casos hay instrucciones por plataforma. Al cerrar el aviso se respeta la decisión durante ese inicio de sesión. La app abierta en modo independiente no muestra la invitación.
 
 ## Auth admin
 

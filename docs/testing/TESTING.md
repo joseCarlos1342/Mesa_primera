@@ -25,6 +25,21 @@ pnpm --filter web exec tsc --noEmit -p tsconfig.json
 pnpm --filter game-server exec tsc --noEmit -p tsconfig.json
 ```
 
+## Desarrollo durante Beta 1
+
+El Supabase en línea queda reservado a la campaña y se trata como producción. Para corregir errores en `dev` o `beta1-demo`, usar una copia privada de **solo estructura** y usuarios, fichas y adjuntos sintéticos. Nunca utilizar sesiones, audios ni filas del servicio público. Los volcados remotos descritos más abajo son operaciones extraordinarias de mantenimiento sujetas a autorización. El desarrollo habitual no los requiere.
+
+En la estación de trabajo queda una base de esquema verificada hasta `20261204000000`. Su versión determina qué migraciones se aplican. No deducirla de la fecha del archivo. El lanzador puede reiniciar un clon existente. Verificar antes que ninguna otra sesión use el proyecto Docker `Mesa_primera_local` ni los puertos 54321–54324. Usar un solo clon a la vez y preparar el esquema de la rama que se esté probando.
+
+```bash
+export MESA_SCHEMA="$HOME/.local/share/mesa-primera/esquemas/20261204000000.sql"
+export MESA_REMOTE_VERSION=20261204000000
+export MESA_SB_WORKDIR="$HOME/.cache/mesa-supabase-$(git branch --show-current)"
+python3 -B supabase/rehearsal/rehearse.py --schema "$MESA_SCHEMA" --after "$MESA_REMOTE_VERSION" --restore-drill
+```
+
+Ejecutar desde la raíz de `beta1-demo`. Para las pruebas de Auth, REST y Storage seguir la sección de Supabase local, conservando la misma pareja de esquema y versión. No publicar el esquema ni las credenciales que pueda imprimir la CLI.
+
 ## Ensayo de migraciones
 
 Antes de `supabase db push`, ensayar las migraciones pendientes sobre el esquema
@@ -86,7 +101,7 @@ gh secret set MESA_SCHEMA_DUMP_2 < /tmp/mesa-schema-ab
 gh secret set MESA_SCHEMA_DUMP_3 < /tmp/mesa-schema-ac
 ```
 
-Tras cada `db push` hay que refrescar el dump y `supabase/rehearsal/remote-version`.
+Al cambiar la base de referencia de CI, actualizar conjuntamente la copia de estructura y `supabase/rehearsal/remote-version`. Mantener la referencia estable separada de la campaña.
 Los jobs nunca corren en `pull_request`: el código de un PR podría leer esos secrets.
 
 ## Aislamiento de la publicación de Beta 1
@@ -121,17 +136,42 @@ El resto se ejecuta en la QA con sus servicios y sesiones de prueba. Consultar l
 Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Para tener Auth, REST y Storage locales con el esquema de producción:
 
 ```bash
-# MESA_SCHEMA y MESA_REMOTE_VERSION deben corresponder al mismo volcado.
-# Para un volcado nuevo autorizado, indicar la ruta privada y la versión verificada.
-export MESA_SCHEMA=/ruta/fuera/del/repo/schema.sql MESA_REMOTE_VERSION=20261206000000
+# Usar la pareja de estructura y versión del ensayo local anterior.
+export MESA_SCHEMA="$HOME/.local/share/mesa-primera/esquemas/20261204000000.sql"
+export MESA_REMOTE_VERSION=20261204000000
+export MESA_SB_WORKDIR="$HOME/.cache/mesa-supabase-$(git branch --show-current)"
 bash supabase/rehearsal/local_supabase.sh          # arranca (o resetea) en 127.0.0.1:54321-54324
 python3 -B supabase/rehearsal/beta_local.py        # solo en un clon recién creado
 bash supabase/rehearsal/local_supabase.sh stop
 ```
 
-El script arma un proyecto aparte en `~/.cache/mesa-supabase-local` con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Tras un `db push`, actualiza `remote-version` y vuelve a sacar el dump.
+El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/mesa-supabase-local`) con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Actualizar la versión y la copia de estructura juntas solo durante un mantenimiento autorizado.
 
-En el clon, `local_supabase.sh` repone el disparador de alta y tres contenedores privados que el esquema no trae. `beta_local.py` exige el proyecto Docker local vacío. Carga la preparación del piloto, comprueba que no puede iniciarla dos veces, abre solo el clon y crea dos cuentas con contraseña aleatoria mediante Auth local. Usa REST y Storage reales del clon, no llama a SMS ni a otros proveedores. Verifica los límites por cuenta, adjuntos y voz, cierra en `finally` y exige una conciliación completa. Repetir en un clon nuevo. No utilizar las credenciales impresas por la CLI fuera del entorno local ni publicar su salida.
+En el clon, `local_supabase.sh` repone el disparador de alta y tres contenedores privados que el esquema no trae. `beta_local.py` exige el proyecto Docker local vacío. Carga la preparación del piloto, comprueba que no puede iniciarla dos veces, abre solo el clon y crea dos cuentas con contraseña aleatoria mediante Auth local. Para la primera cuenta exige el rechazo de un alta sin autorización y usa el permiso de alta, el mapa de códigos de prueba local y el hook `beta_before_signup`. Verifica que el PIN permite reconocer el dispositivo registrado y distinguir otro. Pausa la reserva de SMS y comprueba que se conserva el acceso con PIN. Al reanudar recupera el PIN con un código simulado y exige que el anterior se rechace. La segunda cuenta se prepara con el cliente de servicio local. Usa REST y Storage del clon sin enviar mensajes. No copiar la configuración de teléfonos de prueba al servicio remoto. Verifica los límites por cuenta, adjuntos y voz, cierra en `finally` y exige una conciliación completa. Repetir en un clon nuevo. No utilizar las credenciales impresas por la CLI fuera del entorno local ni publicar su salida.
+
+Si el clon incluye también las migraciones del panel B1 con `admin_approve_recovery_batch`, sustituir la invocación de `beta_local.py` del bloque anterior por la siguiente en el clon recién creado.
+
+```bash
+MESA_TEST_ADMIN_RECOVERY=1 python3 -B supabase/rehearsal/beta_local.py
+```
+
+Tras la conciliación se crea una identidad sintética de administración en el clon. El ensayo genera el enlace de recuperación en memoria, lo canjea una vez y comprueba el rechazo al repetirlo. Verifica contraseña, TOTP, aprobación del lote con segundo factor, canje de un solo uso por el servidor y sustitución del factor perdido. Falla si falta la migración. Este recorrido prueba Auth y las RPC con sesiones locales. La entrega por SMTP, la interfaz del panel y las redirecciones públicas se comprueban por separado. Detener el clon al acabar, también si falla el ensayo.
+
+### Pausa de SMS en Auth local
+
+Usar la estructura y las variables del ensayo anterior con un directorio desechable y sin otro clon activo. Elegir primero `30` y repetir desde cero con `0`. Detener solo el clon propio al acabar cada recorrido, incluso si falla. El comando de parada descarta los datos locales.
+
+```bash
+cuota=30
+MESA_TEST_SMS_RATE="$cuota" bash supabase/rehearsal/local_supabase.sh start
+# Continuar solo si el arranque terminó correctamente.
+MESA_TEST_SMS_RATE="$cuota" python3 -B supabase/rehearsal/beta_local.py
+bash supabase/rehearsal/local_supabase.sh stop
+```
+
+Con las migraciones del panel B1 se puede añadir `MESA_TEST_ADMIN_RECOVERY=1` a la línea de Python. La cuota es por hora en Auth. El valor 30 solo sirve de control. El límite de la web por 24 horas es independiente.
+
+El ensayo activa un [receptor de SMS](https://supabase.com/docs/guides/auth/auth-hooks/send-sms-hook) de PostgreSQL en la copia de trabajo. Usa credenciales ficticias y comprueba la configuración efectiva de Docker antes de solicitar códigos para una cuenta sintética fuera de `test_otp`. Con reservas pausadas, tanto la solicitud de código como el cambio de teléfono deben llegar al receptor local y devolver su rechazo HTTP 403 con cuota 30. Con cuota cero, Auth debe responder HTTP 429 antes del receptor. En ambos casos se exige acceso con contraseña y el mismo número de reservas. No trasladar este receptor a Supabase Cloud.
 
 ## E2E de recuperación tras una caída
 

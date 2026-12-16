@@ -158,6 +158,16 @@ VALUES (
 
 La versión original del trigger tomaba el rol desde `raw_user_meta_data->>'role'`, lo que permitía que un cliente malicioso enviara `role: "admin"` al momento del registro y obtuviera privilegios elevados sin autorización. La remediación en `20260305000005` elimina completamente esa posibilidad.
 
+### Cambio manual de rol con sesiones activas
+
+Usar una cuenta separada para administrar. La asignación de rol es externa y requiere un operador autorizado. Los controles de acceso del panel y del motor no garantizan la retirada inmediata de permisos emitidos anteriormente. Antes de cambiar un rol en el piloto o en la versión estable, seguir este procedimiento.
+
+1. Detener nuevas conexiones de esa cuenta. Confirmar que ha salido de todas las mesas y que no quedan asientos en periodo de reconexión o recuperación. Si queda uno bloqueado, conservarlo y resolver el incidente antes de elevar el rol. No liberar fichas ni modificar el ledger manualmente.
+2. Cerrar la supervisión y las sesiones anteriores. Confirmar en LiveKit que la conexión terminó y que las credenciales antiguas no permiten reconectar ni publicar audio. Esperar la expiración de permisos vigentes si no pueden retirarse. No basta con cerrar la pestaña.
+3. Solo entonces efectuar el cambio autorizado y abrir una sesión nueva. Exigir segundo factor para administrar. Verificar los permisos del nuevo rol y registrar la comprobación sin credenciales. Si falla una verificación, aplazar el cambio.
+
+Este procedimiento mitiga los dos casos de la [revisión de administración estable](https://github.com/joseCarlos1342/Mesa_primera/pull/6#pullrequestreview-6364441780). Falta demostrar la retirada efectiva en dispositivos físicos y automatizar la exclusión de sesiones incompatibles antes de permitir cambios de rol en caliente.
+
 ### Riesgo de escalada por RLS
 
 La política original `"Users can update own profile"` sobre `profiles` permitía que un jugador se asignara el rol `admin` mediante un `UPDATE` de su propio perfil. La migración `20260305000005` la reemplaza con una política endurecida que bloquea cualquier cambio al campo `role`:
