@@ -1086,14 +1086,16 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         const closingGame = this.currentGameId;
         this.closingAwardsInFlight = true;
         try {
+          // Una vez solicitado, el cierre puede haberse aplicado incluso sin acuse.
+          receipt.outcome = "unconfirmed";
           const finished = await SupabaseService.finishGameSession(closingGame).catch(() => false);
-          if (this.roomDisposed || closingGame !== this.currentGameId) return false;
+          if (this.roomDisposed || closingGame !== this.currentGameId) return receipt.outcome;
           if (!finished) {
-            if (this.financialReviewLocked) return false;
+            if (this.financialReviewLocked) return receipt.outcome;
             this.lockForFinancialReview('Mesa bloqueada: no se confirmó el cierre de la mano.');
             this.pendingAdminClose = { hand: gameId, lock: this.financialLockEpoch };
             void AlertService.recoveryManualReview(closingGame, this.roomId).catch(() => undefined);
-            return false;
+            return receipt.outcome;
           }
           if (retry && this.financialLockEpoch === pending?.lock) {
             this.financialLockState = false;

@@ -76,7 +76,19 @@ describe("LiveKitModerationService", () => {
     }
   });
 
-  it("un asiento ya ausente confirma el retiro sin volver a expulsar", async () => {
+  it("mantiene el asiento pendiente si el proveedor responde 404 al corte de revocación", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000004";
+    const entry = JSON.stringify(["mesa", seat]);
+    vi.mocked(redis.eval).mockResolvedValue([entry]);
+    removeParticipant.mockRejectedValueOnce(Object.assign(new Error("missing"), { status: 404, code: "not_found" }));
+    await retryVoiceRemovals();
+    expect(removeParticipant).toHaveBeenCalledWith("mesa", seat, { revokeTokenTs: expect.any(BigInt) });
+    expect(redis.zrem).not.toHaveBeenCalled();
+    await retryVoiceRemovals();
+    expect(redis.zrem).toHaveBeenCalledWith(expect.stringContaining("voice-removals"), entry);
+  });
+
+  it("la ausencia de una conexión anterior sin asiento confirma su retirada inmediata", async () => {
     removeParticipant.mockRejectedValueOnce(Object.assign(new Error("missing"), { status: 404, code: "not_found" }));
     await expect(LiveKitModerationService.removeParticipant("mesa", "asiento")).resolves.toBe(true);
   });
