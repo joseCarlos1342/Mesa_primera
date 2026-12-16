@@ -117,7 +117,7 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
         kicked = confirmations.get(key)?.userId === proof.userId;
       }
       const voiceId = confirmations.get(key)?.voiceId ?? departedVoice(room, proof.userId);
-      const removed = await retireModeratedVoice(room, proof.userId, voiceId);
+      const removed = await retireModeratedVoice(room, proof.userId, voiceId, "sanction");
       // El acuse de sanción requiere una identidad concreta, incluso sin asiento activo.
       voiceRemoved = Boolean(voiceId && voiceId !== proof.userId) && removed;
     }
@@ -143,9 +143,15 @@ export async function handleAdminKick(room: MesaRoom, _client: Client, message: 
 
 // Una cuenta puede tener bajas pendientes aunque el último asiento nunca usara voz.
 // Comprobar todos los asientos conocidos sin volver a expulsar al jugador.
-async function retireModeratedVoice(room: MesaRoom, userId: string, voiceId?: string, attempts = 1) {
+async function retireModeratedVoice(
+  room: MesaRoom, userId: string, voiceId: string | undefined, action: "ban" | "kick" | "sanction",
+) {
+  // El baneo también retira la identidad de cuenta de las sesiones anteriores al cambio de formato.
+  // Una identidad de cuenta nunca se encola para un reintento diferido.
   const [current, previous] = await Promise.all([
-    voiceId && voiceId !== userId ? retireVoiceSeat(room, userId, voiceId, attempts) : true,
+    voiceId && (voiceId !== userId || action === "ban")
+      ? retireVoiceSeat(room, userId, voiceId, action === "kick" ? 2 : 1)
+      : true,
     clearPreviousVoices(room, userId, voiceId ?? ""),
   ]);
   return current && previous;
@@ -166,7 +172,7 @@ export async function removeModeratedPlayer(r: MesaRoom, requestedId: string): P
   cancelPendingPlayerReconnection(r, targetId);
   r.removePlayer(targetId);
   if (targetClient) targetClient.leave(ADMIN_KICK_CLOSE_CODE, "Kicked by admin");
-  if (!await retireModeratedVoice(r, active.supabaseUserId, voiceIdentity(active), 2)) return "voice_pending";
+  if (!await retireModeratedVoice(r, active.supabaseUserId, voiceIdentity(active), "kick")) return "voice_pending";
   return true;
 }
 
@@ -271,7 +277,7 @@ export async function handleAdminBan(room: MesaRoom, _client: Client, message: A
   cancelPendingPlayerReconnection(room, targetId);
   r.removePlayer(targetId);
   if (targetClient) targetClient.leave(4002, "Banned by admin");
-  if (target.supabaseUserId && !await retireModeratedVoice(r, target.supabaseUserId, voiceIdentity(active))) {
+  if (target.supabaseUserId && !await retireModeratedVoice(r, target.supabaseUserId, voiceIdentity(active), "ban")) {
     _client.send("admin:moderation-blocked", { reason: "voice_not_confirmed" });
   }
 }
