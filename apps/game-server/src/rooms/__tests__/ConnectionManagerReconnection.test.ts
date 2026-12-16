@@ -352,6 +352,26 @@ describe('ConnectionManager reconexión', () => {
     }
   });
 
+  it('permite reintentar el audio tras retirar el silencio aunque LiveKit esté desconectado', async () => {
+    const { data, room, oldClient } = setup();
+    const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
+    data.spectators.set('admin', admin);
+    data.clientMap.set('p1', oldClient);
+    data.mutedPlayerIds.add('user-1');
+    vi.mocked(redis.del).mockResolvedValueOnce(1);
+    vi.mocked(LiveKitModerationService.unmuteParticipant).mockResolvedValueOnce(false);
+    vi.stubEnv('REDIS_URL', 'redis://test');
+    try {
+      await handleAdminUnmute(room, admin, { playerId: 'p1' });
+      expect(oldClient.send).toHaveBeenCalledExactlyOnceWith('admin:unmuted', { playerId: 'p1' });
+      expect(admin.send).toHaveBeenCalledWith('admin:unmute-failed', { playerId: 'p1' });
+      expect(admin.send).not.toHaveBeenCalledWith('admin:unmuted', expect.anything());
+      expect(admin.send).toHaveBeenCalledWith('admin:moderation-state', { mutedPlayerIds: [] });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each([true, false])('solo reactiva el asiento vigente tras confirmar el borrado en Redis (%s)', async confirmed => {
     const { data, room, oldClient } = setup();
     const player = Object.assign(new Player(), { id: 'p1', connected: true, supabaseUserId: 'user-1' });

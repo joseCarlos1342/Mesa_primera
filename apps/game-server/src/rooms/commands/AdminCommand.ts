@@ -257,12 +257,14 @@ export async function handleAdminUnmute(room: MesaRoom, _client: Client, message
   r.mutedPlayerIds.delete(muteKey);
   const sessionId = currentSessionOf(r, targetId, muteKey);
   const active = sessionId ? r.state.players.get(sessionId) : undefined;
+  // El cliente debe poder pedir otro token aunque haya perdido la conexión de audio.
+  // La confirmación al administrador sí depende de LiveKit.
+  if (sessionId && active) r.clientMap.get(sessionId)?.send("admin:unmuted", { playerId: sessionId });
   const identity = active && voiceIdentity(active);
   const restored = identity && await LiveKitModerationService.unmuteParticipant(r.roomId, identity).catch(() => false);
   const currentId = currentSessionOf(r, targetId, muteKey);
   const current = currentId ? r.state.players.get(currentId) : undefined;
   if (restored && currentId && current && voiceIdentity(current) === identity && !r.mutedPlayerIds.has(muteKey)) {
-    r.clientMap.get(currentId)?.send("admin:unmuted", { playerId: currentId });
     _client.send("admin:unmuted", { playerId: currentId });
   } else {
     _client.send("admin:unmute-failed", { playerId: targetId });
