@@ -11,7 +11,6 @@ import { CrashRecoveryService } from "./services/CrashRecoveryService";
 import { installCrashProcessHandlers } from "./services/CrashProcessHandlers";
 import { startVoiceRemovals } from "./services/voice-removals";
 import { startNotificationDispatcher } from "./services/notification-dispatcher";
-import { pushWorker } from "./workers/push.worker";
 import { ReplayFileService } from "./services/ReplayFileService";
 
 // Fallback WebSocket para el runtime Node 24 con Colyseus 0.18.
@@ -87,7 +86,6 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
         }
 
         await Promise.allSettled([
-            pushWorker.close(),
             ledgerWorker.close(),
             ledgerQueue.close(),
             ledgerQueueEvents.close(),

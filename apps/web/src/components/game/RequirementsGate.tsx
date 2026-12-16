@@ -26,7 +26,14 @@ function RequirementRow({ item }: { item: RequirementItem }) {
 		<li className="flex items-start gap-3 border-b border-[#8b6b2e]/30 py-3 last:border-b-0">
 			<span className="mt-0.5 shrink-0">{icon}</span>
 			<div className="min-w-0">
-				<p className="text-lg font-semibold text-text-premium">{item.label}</p>
+				<div className="flex flex-wrap items-center gap-2">
+					<p className="text-lg font-semibold text-text-premium">{item.label}</p>
+					{!item.mandatory && (
+						<span className="rounded-full border border-[#8b6b2e]/50 px-2 py-0.5 text-xs font-semibold text-[#bdb7a6]">
+							Opcional
+						</span>
+					)}
+				</div>
 				<p className="text-base text-[#bdb7a6]">{item.hint}</p>
 			</div>
 		</li>
@@ -43,11 +50,13 @@ export function RequirementsGate({ children, onExit }: RequirementsGateProps) {
 	const [showIOSGuide, setShowIOSGuide] = useState(false)
 
 	const appItem = items.find((item) => item.id === "app")
-	const needsInstall = appItem?.state !== "pass"
 	const inAppBlocked = items.find((item) => item.id === "browser")?.state === "fail"
-	const deviceBlocked = items.find((item) => item.id === "device")?.state === "fail"
-	// Sin salida razonable (dispositivo insuficiente): no tiene sentido pedir permisos.
-	const canStillTry = !inAppBlocked && !deviceBlocked
+	const deviceBlocked = items.find((item) => item.id === "device" && item.mandatory)?.state === "fail"
+	const needsPermission = items.some(
+		(item) => item.mandatory && item.state !== "pass" && (item.id === "microphone" || item.id === "notifications")
+	)
+	const canRequestPermissions = !inAppBlocked && !deviceBlocked && needsPermission
+	const needsInstall = appItem?.state !== "pass" && !inAppBlocked && !deviceBlocked && (needsPermission || Boolean(appItem?.mandatory))
 	const isIOS = isIOSUserAgent(navigator.userAgent)
 
 	useEffect(() => {
@@ -88,8 +97,8 @@ export function RequirementsGate({ children, onExit }: RequirementsGateProps) {
 					Antes de sentarte a la mesa
 				</h1>
 				<p className="mt-2 text-lg text-[#d9d3bf]">
-					Necesitamos tu micrófono, los avisos y un navegador compatible para que la mesa
-					funcione bien.
+					Tu navegador no cumple un requisito indispensable para conectarse a la mesa. El micrófono,
+					la voz y los avisos son opcionales.
 				</p>
 
 				<ul className="mt-5 rounded-xl border border-[#8b6b2e]/70 bg-[#120806] px-4 py-1">
@@ -98,7 +107,7 @@ export function RequirementsGate({ children, onExit }: RequirementsGateProps) {
 					))}
 				</ul>
 
-				{canStillTry && (
+				{canRequestPermissions && (
 					<button
 						type="button"
 						onClick={handleRequest}
@@ -111,7 +120,7 @@ export function RequirementsGate({ children, onExit }: RequirementsGateProps) {
 					</button>
 				)}
 
-				{needsInstall && canStillTry && (
+				{needsInstall && (
 					<button
 						type="button"
 						onClick={() => setShowIOSGuide(true)}

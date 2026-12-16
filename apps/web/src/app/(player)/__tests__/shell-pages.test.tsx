@@ -42,8 +42,8 @@ jest.mock('@/components/dashboard/PlayerDashboard', () => ({
 }))
 
 jest.mock('@/components/game/Lobby', () => ({
-  Lobby: ({ lobbyTables }: { lobbyTables: { common: unknown[]; custom: unknown[] } }) => (
-    <div data-testid="lobby">Comunes: {lobbyTables.common.length} Custom: {lobbyTables.custom.length}</div>
+  Lobby: ({ lobbyTables }: { lobbyTables?: { common: unknown[]; custom: unknown[] } }) => (
+    <div data-testid="lobby">{lobbyTables ? `Comunes: ${lobbyTables.common.length} Custom: ${lobbyTables.custom.length}` : 'Sin configuración'}</div>
   ),
 }))
 
@@ -119,13 +119,13 @@ describe('player shell pages', () => {
     expect(screen.getByTestId('lobby')).toHaveTextContent('Comunes: 1 Custom: 2')
   })
 
-  it('lobby cae a listas vacías si falla la carga de mesas', async () => {
+  it('lobby distingue una carga fallida de listas vacías', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     mockGetLobbyTables.mockRejectedValue(new Error('redis offline'))
 
     render(await LobbyPage())
 
-    expect(screen.getByTestId('lobby')).toHaveTextContent('Comunes: 0 Custom: 0')
+    expect(screen.getByTestId('lobby')).toHaveTextContent('Sin configuración')
     expect(consoleError).toHaveBeenCalledWith('[LobbyPage] Error fetching lobby tables:', expect.any(Error))
     consoleError.mockRestore()
   })

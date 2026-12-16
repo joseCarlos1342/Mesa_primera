@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/navigation'
 import { UserBalanceControl } from '../UserBalanceControl'
 import { UserBanControl } from '../UserBanControl'
+import { UserMessageControl } from '../UserMessageControl'
+import { sendPlayerNotice } from '@/app/actions/admin-broadcast'
+jest.mock('@/app/actions/admin-broadcast', () => ({ sendPlayerNotice: jest.fn() }))
 import { adjustUserBalance } from '@/app/actions/admin-users'
 import { createSanction, getActiveSanctions, revokeSanction, type SanctionRecord } from '@/app/actions/admin-sanctions'
 
@@ -41,6 +44,19 @@ const sanction: SanctionRecord = {
 }
 
 describe('admin user moderation controls', () => {
+  it('conserva el mensaje si falla y confirma solo la bandeja del jugador elegido', async () => {
+    ;(sendPlayerNotice as jest.Mock).mockRejectedValueOnce(new Error('privado')).mockResolvedValueOnce({ success: true })
+    render(<UserMessageControl userId="user-1" userName="Ana" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mensaje para Ana' }))
+    const field = screen.getByRole('textbox', { name: 'Mensaje' })
+    fireEvent.change(field, { target: { value: 'Hola' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('privado')
+    expect(field).toHaveValue('Hola')
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Guardado en la bandeja de Ana')
+    expect(sendPlayerNotice).toHaveBeenCalledWith('user-1', 'Hola')
+  })
   const refresh = jest.fn()
 
   beforeEach(() => {

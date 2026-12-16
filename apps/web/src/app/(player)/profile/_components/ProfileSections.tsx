@@ -3,10 +3,11 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
+import { createClient } from '@/utils/supabase/client';
 import { BookOpen, Camera, ChevronRight, FileText, Fingerprint, MessageCircle, Smartphone } from 'lucide-react';
 import { PlayerAvatar } from '@/components/player/PlayerAvatar';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
-import { Section, playerTextLink } from '@/components/player/PlayerUI';
+import { Section, mutedText, playerTextLink } from '@/components/player/PlayerUI';
 import { getInstalledPlatform } from '@/lib/pwa/installed-platform';
 import type { PlayerStats } from '@/app/actions/stats';
 import manifest from '../../../../../public/manifest.json';
@@ -114,6 +115,88 @@ export function LockToggle({ enabled, onToggle }: LockToggleProps) {
         />
       </button>
     </div>
+  );
+}
+
+const pushCategories = {
+  invites: 'Invitaciones a jugar',
+  friends: 'Solicitudes de amistad',
+  messages: 'Mensajes de amigos',
+  wallet: 'Billetera y transferencias',
+  support: 'Soporte y reclamos',
+  account: 'Seguridad y sanciones',
+  admin: 'Mensajes de administración',
+  promotions: 'Promociones',
+  announcements: 'Anuncios y mantenimiento',
+  other: 'Otros avisos',
+};
+
+export function PushPreferences({ userId }: { userId: string }) {
+  const [settings, setSettings] = useState<Record<string, boolean> | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const supabase = createClient();
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.from('push_preferences')
+          .select('category,enabled').eq('user_id', userId);
+        if (error || !Array.isArray(data)) throw new Error();
+        if (active) setSettings(Object.fromEntries(data.map(row => [row.category, row.enabled])));
+      } catch {
+        if (active) setError('No se pudieron cargar tus preferencias.');
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [supabase, userId, retry]);
+
+  async function save(category: string, enabled: boolean) {
+    if (saving || !settings) return;
+    setSaving(true);
+    setError('');
+    try {
+      const { data, error } = await supabase.from('push_preferences')
+        .upsert({ user_id: userId, category, enabled }, { onConflict: 'user_id,category' })
+        .select('user_id,category,enabled').single();
+      if (error || data?.user_id !== userId || data.category !== category || data.enabled !== enabled) {
+        throw new Error();
+      }
+      setSettings({ ...settings, [category]: enabled });
+    } catch {
+      setError('No se pudo confirmar el cambio. Inténtalo de nuevo.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Section id="perfil-avisos" title="Notificaciones push">
+      <p className={`mt-3 text-base ${mutedText}`}>
+        Elige qué avisos recibir en tus dispositivos con notificaciones activadas.
+        Todos los mensajes seguirán en tu bandeja.
+      </p>
+      {error && <p role="alert" className="mt-3 text-base text-danger">{error}</p>}
+      {!settings ? error ? (
+        <button type="button" className={playerTextLink} onClick={() => { setError(''); setRetry(retry + 1); }}>
+          Reintentar
+        </button>
+      ) : <p role="status">Cargando preferencias…</p> : (
+        <fieldset className="mt-3 divide-y divide-brand-gold/20" disabled={saving} aria-busy={saving}>
+          <legend className="sr-only">Tipos de notificaciones push</legend>
+          {Object.entries(pushCategories).map(([category, label]) => (
+            <label key={category} className="flex min-h-14 cursor-pointer items-center justify-between gap-3 py-2 text-lg text-text-premium">
+              {label}
+              <input type="checkbox" className="size-6 shrink-0 accent-brand-gold focus-visible:ring-2 focus-visible:ring-brand-gold-light"
+                checked={settings[category] ?? true} onChange={event => void save(category, event.target.checked)} />
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </Section>
   );
 }
 

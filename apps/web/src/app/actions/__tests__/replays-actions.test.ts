@@ -454,7 +454,7 @@ describe('replay actions', () => {
     const rpc = jest.fn().mockResolvedValue({ data, error: null })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
 
-    await expect(getPlayerMesaReplays({ period: 'all' })).resolves.toEqual(data)
+    await expect(getPlayerMesaReplays({ period: 'all' })).resolves.toEqual({ ok: true, rows: data })
     expect(rpc).toHaveBeenCalledWith('get_player_replays_by_mesa', {
       p_user_id: 'user-123',
       p_limit: 100,
@@ -463,22 +463,29 @@ describe('replay actions', () => {
     })
   })
 
-  it('devuelve vacío para replays por mesa sin usuario, con error o con data null', async () => {
+  it('distingue éxito vacío, sesión ausente, filtros inválidos y RPC caída en replays por mesa', async () => {
+    const rpcEmpty = jest.fn().mockResolvedValue({ data: [], error: null })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ rpc: rpcEmpty }))
+    await expect(getPlayerMesaReplays()).resolves.toEqual({ ok: true, rows: [] })
+
     const noUserSupabase = queuedSupabase({ authUser: null })
     ;(createClient as jest.Mock).mockResolvedValueOnce(noUserSupabase)
-
-    await expect(getPlayerMesaReplays()).resolves.toEqual([])
+    await expect(getPlayerMesaReplays()).resolves.toEqual({ ok: false, code: 'unauthenticated' })
     expect(noUserSupabase.rpc).not.toHaveBeenCalled()
+
+    ;(createClient as jest.Mock).mockClear()
+    await expect(getPlayerMesaReplays({ period: '7d', from: 'no-es-fecha' })).resolves.toEqual({ ok: false, code: 'invalid_filters' })
+    expect(createClient).not.toHaveBeenCalled()
 
     const errorSpy = mockConsoleError()
     const rpcWithError = jest.fn().mockResolvedValue({ data: null, error: { message: 'mesa rpc failed' } })
     ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ rpc: rpcWithError }))
-    await expect(getPlayerMesaReplays()).resolves.toEqual([])
+    await expect(getPlayerMesaReplays()).resolves.toEqual({ ok: false, code: 'unavailable' })
     expect(errorSpy).toHaveBeenCalledWith('[getPlayerMesaReplays] Error:', { message: 'mesa rpc failed' })
 
     const rpcWithNullData = jest.fn().mockResolvedValue({ data: null, error: null })
     ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ rpc: rpcWithNullData }))
-    await expect(getPlayerMesaReplays()).resolves.toEqual([])
+    await expect(getPlayerMesaReplays()).resolves.toEqual({ ok: false, code: 'unavailable' })
     errorSpy.mockRestore()
   })
 
@@ -487,7 +494,7 @@ describe('replay actions', () => {
     const rpc = jest.fn().mockResolvedValue({ data, error: null })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
 
-    await expect(getPlayerReplaysForRoom('room-1', { period: 'all' })).resolves.toEqual(data)
+    await expect(getPlayerReplaysForRoom('room-1', { period: 'all' })).resolves.toEqual({ ok: true, rows: data })
     expect(rpc).toHaveBeenCalledWith('get_player_replays_for_room', {
       p_user_id: 'user-123',
       p_room_id: 'room-1',
@@ -497,22 +504,29 @@ describe('replay actions', () => {
     })
   })
 
-  it('devuelve vacío para replays de sala sin usuario, con error o con data null', async () => {
+  it('distingue éxito vacío, sesión ausente, filtros inválidos y RPC caída en replays de sala', async () => {
+    const rpcEmpty = jest.fn().mockResolvedValue({ data: [], error: null })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ rpc: rpcEmpty }))
+    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual({ ok: true, rows: [] })
+
     const noUserSupabase = queuedSupabase({ authUser: null })
     ;(createClient as jest.Mock).mockResolvedValueOnce(noUserSupabase)
-
-    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual([])
+    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual({ ok: false, code: 'unauthenticated' })
     expect(noUserSupabase.rpc).not.toHaveBeenCalled()
+
+    ;(createClient as jest.Mock).mockClear()
+    await expect(getPlayerReplaysForRoom('room-1', { period: '7d', to: '31/12/2026' })).resolves.toEqual({ ok: false, code: 'invalid_filters' })
+    expect(createClient).not.toHaveBeenCalled()
 
     const errorSpy = mockConsoleError()
     const rpcWithError = jest.fn().mockResolvedValue({ data: null, error: { message: 'room rpc failed' } })
     ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ rpc: rpcWithError }))
-    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual([])
+    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual({ ok: false, code: 'unavailable' })
     expect(errorSpy).toHaveBeenCalledWith('[getPlayerReplaysForRoom] Error:', { message: 'room rpc failed' })
 
     const rpcWithNullData = jest.fn().mockResolvedValue({ data: null, error: null })
     ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ rpc: rpcWithNullData }))
-    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual([])
+    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual({ ok: false, code: 'unavailable' })
     errorSpy.mockRestore()
   })
 

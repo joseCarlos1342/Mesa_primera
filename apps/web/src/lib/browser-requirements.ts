@@ -96,7 +96,10 @@ function deviceState(env: BrowserEnvironment): { state: RequirementState; hint: 
 		problems.push(`poca memoria disponible para el navegador (${env.jsHeapSizeLimitMb} MB)`)
 	}
 	if (problems.length > 0) {
-		return { state: "fail", hint: `No alcanza el mínimo: ${problems.join(", ")}. Prueba en otro dispositivo.` }
+		return {
+			state: "fail",
+			hint: `Advertencia: tu equipo reporta recursos limitados (${problems.join(", ")}). Puedes jugar, aunque el rendimiento puede variar.`,
+		}
 	}
 	return { state: "pass", hint: "Tu dispositivo tiene recursos suficientes para jugar." }
 }
@@ -134,11 +137,10 @@ export function evaluateRequirements(
 		hint: env.standalone
 			? "Estás usando la app instalada."
 			: env.isIOS
-				? "En iPhone o iPad debes instalar la app (Compartir → «Añadir a pantalla de inicio») para recibir avisos."
-				: "Recomendado: instala la app para jugar a pantalla completa y recibir avisos.",
+				? "Opcional: puedes jugar desde Safari. Instala la app (Compartir → «Añadir a pantalla de inicio») si quieres avisos push."
+				: "Opcional: instala la app para jugar a pantalla completa y recibir avisos.",
 		state: env.standalone ? "pass" : "pending",
-		// En iOS los avisos push solo existen dentro de la app instalada.
-		mandatory: env.isIOS,
+		mandatory: false,
 	})
 
 	items.push({
@@ -155,9 +157,9 @@ export function evaluateRequirements(
 		hint:
 			env.hasRTCPeerConnection && env.hasGetUserMedia
 				? "Soporta el chat de voz de la mesa."
-				: "Tu navegador no soporta WebRTC o el micrófono.",
+				: "Opcional: tu navegador no soporta WebRTC o el micrófono. Puedes jugar sin voz.",
 		state: env.hasRTCPeerConnection && env.hasGetUserMedia ? "pass" : "fail",
-		mandatory: true,
+		mandatory: false,
 	})
 
 	const micState: RequirementState =
@@ -173,12 +175,12 @@ export function evaluateRequirements(
 			permissions.microphone === "granted"
 				? "Permiso concedido."
 				: permissions.microphone === "denied"
-					? "Permiso bloqueado. Habilítalo en los ajustes del navegador o de la app."
+					? "Opcional: permiso bloqueado. Puedes jugar sin hablar o habilitarlo en los ajustes del navegador."
 					: permissions.microphone === "unavailable"
-						? "No disponible: necesita https:// y un navegador compatible."
-						: "Necesario para hablar en la mesa.",
+						? "Opcional: no disponible (necesita https:// y un navegador compatible). Puedes jugar sin hablar."
+						: "Opcional para hablar en la mesa.",
 		state: micState,
-		mandatory: true,
+		mandatory: false,
 	})
 
 	items.push({
@@ -186,9 +188,9 @@ export function evaluateRequirements(
 		label: "Audio",
 		hint: env.hasAudioContext
 			? "Se activa con un toque al entrar."
-			: "Tu navegador no soporta la reproducción de audio.",
+			: "Opcional: tu navegador no soporta la reproducción de audio. Puedes jugar sin sonido.",
 		state: env.hasAudioContext ? "pass" : "fail",
-		mandatory: true,
+		mandatory: false,
 	})
 
 	const notificationState: RequirementState =
@@ -204,12 +206,12 @@ export function evaluateRequirements(
 			permissions.notifications === "granted"
 				? "Permiso concedido."
 				: permissions.notifications === "denied"
-					? "Permiso bloqueado. Habilítalo en los ajustes del navegador."
+					? "Opcional: permiso bloqueado. Puedes jugar y habilitarlo después en los ajustes."
 					: permissions.notifications === "unavailable"
-						? "Tu navegador no soporta avisos."
-						: "Necesarios para saber cuándo es tu turno.",
+						? "Opcional: tu navegador no soporta avisos."
+						: "Opcional para recibir avisos de turno.",
 		state: notificationState,
-		mandatory: true,
+		mandatory: false,
 	})
 
 	items.push({
@@ -219,10 +221,10 @@ export function evaluateRequirements(
 			env.hasServiceWorker && env.hasPushManager
 				? "Tu navegador soporta avisos push."
 				: env.isIOS && !env.standalone
-					? "Instala la app en tu iPhone para recibir avisos."
-					: "Tu navegador no soporta notificaciones push.",
+					? "Opcional: instala la app en tu iPhone si quieres recibir avisos."
+					: "Opcional: tu navegador no soporta notificaciones push.",
 		state: env.hasServiceWorker && env.hasPushManager ? "pass" : "fail",
-		mandatory: true,
+		mandatory: false,
 	})
 
 	items.push({
@@ -241,7 +243,7 @@ export function evaluateRequirements(
 		label: "Dispositivo suficiente",
 		hint: device.hint,
 		state: device.state,
-		mandatory: true,
+		mandatory: false,
 	})
 
 	return items
@@ -249,6 +251,14 @@ export function evaluateRequirements(
 
 export function hasBlockingRequirements(items: RequirementItem[]): boolean {
 	return items.some((item) => item.mandatory && item.state !== "pass")
+}
+
+/** Comprueba de forma síncrona los requisitos indispensables antes de reservar asiento. */
+export function getBlockingBrowserRequirements(
+	env: BrowserEnvironment = detectBrowserEnvironment()
+): RequirementItem[] {
+	const items = evaluateRequirements(env, { microphone: "pending", notifications: "pending" })
+	return items.filter((item) => item.mandatory && item.state !== "pass")
 }
 
 // Solo en navegador. Devuelve datos conservadores si algunos globals no existen.

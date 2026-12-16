@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import { useState, useCallback } from 'react';
+import type { Socket } from 'socket.io-client';
 import { ArrowLeft, CheckCircle2, History, Inbox, MessageCircle, User, X } from 'lucide-react';
 import { Badge, CountBadge, StatusDot, type Tone } from './ui/badge';
 import { Button } from './ui/button';
@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { SupportChat } from '@/components/SupportChat';
 import { getAvatarSvg } from '@/utils/avatars';
 import { closeSupportTicket, type SupportTicket, type SupportTicketStatus } from '@/app/actions/support';
-import { createClient } from '@/utils/supabase/client';
+import { useSupportSocket } from '../use-support-socket';
 
 type TicketWithUser = SupportTicket & {
   user: { username: string; full_name: string; avatar_url: string | null };
@@ -46,7 +46,7 @@ function TicketAvatar({ ticket, size = 'md' }: { ticket: TicketWithUser; size?: 
   );
 }
 
-export function SupportConversationList({ initialTickets, adminId: _adminId, initialTicketId }: { initialTickets: TicketWithUser[]; adminId: string; initialTicketId?: string }) {
+export function SupportConversationList({ initialTickets, adminId, initialTicketId }: { initialTickets: TicketWithUser[]; adminId: string; initialTicketId?: string }) {
   const [tickets, setTickets] = useState<TicketWithUser[]>(
     initialTickets.map(t => ({
       ...t,
@@ -57,37 +57,7 @@ export function SupportConversationList({ initialTickets, adminId: _adminId, ini
   const [filter, setFilter] = useState<TicketFilter>('pending');
   const [isClosing, setIsClosing] = useState(false);
   const [closeError, setCloseError] = useState<string | null>(null);
-  const socketRef = useRef<Socket | null>(null);
-  const pendingSocketEventsRef = useRef<Array<[string, unknown]>>([]);
-
-  const emitSocketEvent = useCallback((event: string, payload: unknown) => {
-    if (socketRef.current) {
-      socketRef.current.emit(event, payload);
-      return;
-    }
-    pendingSocketEventsRef.current.push([event, payload]);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    let s: Socket | null = null;
-
-    void (async () => {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (cancelled || !session?.access_token) return;
-
-    const socketUrl = (typeof window !== 'undefined' && (window as any).__MESA_PRIMERA_RUNTIME_ENV__?.NEXT_PUBLIC_SOCKET_URL)
-      || process.env.NEXT_PUBLIC_SOCKET_URL
-      || (typeof window !== 'undefined' ? `${window.location.protocol === 'https:' ? 'https:' : 'http:'}//${window.location.hostname}:2568` : 'http://127.0.0.1:2568');
-    s = io(`${socketUrl}/support`, {
-      auth: { accessToken: session.access_token },
-      withCredentials: true,
-    });
-    socketRef.current = s;
-    for (const [event, payload] of pendingSocketEventsRef.current.splice(0)) {
-      s.emit(event, payload);
-    }
+  const listen = useCallback((s: Socket) => {
 
     // New ticket created by a player
     s.on('support:ticket-created', (data: { ticketId: string; userId: string; username: string; preview: string }) => {
@@ -153,18 +123,8 @@ export function SupportConversationList({ initialTickets, adminId: _adminId, ini
       ));
     });
 
-    // Legacy compatibility: handle old-style incoming messages  
-    // Legacy support events are intentionally not subscribed: the server no
-    // longer accepts unauthenticated relay messages.
-
-    })();
-
-    return () => {
-      cancelled = true;
-      s?.disconnect();
-      socketRef.current = null;
-    };
   }, []);
+  const emitSocketEvent = useSupportSocket(adminId, listen);
 
   const handleClose = useCallback(async (ticketId: string) => {
     setIsClosing(true);
@@ -312,6 +272,7 @@ export function SupportConversationList({ initialTickets, adminId: _adminId, ini
             <div className="relative min-h-0 flex-1">
               <SupportChat
                 userId={activeTicket.user_id}
+                adminId={adminId}
                 isAdmin={true}
                 embedded={true}
                 ticketId={selectedTicketId}

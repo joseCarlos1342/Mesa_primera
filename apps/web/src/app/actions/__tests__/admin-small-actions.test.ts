@@ -23,7 +23,8 @@ const adminUser = { id: 'admin-123' }
 
 function buildAuth(user: { id: string } | null = adminUser, error: unknown = null) {
   return {
-    mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user }, error }),
+    getUser: jest.fn().mockResolvedValue({ data: { user }, error }),
+    mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) },
   }
 }
 
@@ -254,6 +255,19 @@ describe('admin supervision actions', () => {
 
   afterEach(() => {
     ;(crypto.randomUUID as jest.Mock).mockRestore()
+  })
+
+  it.each([
+    { data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null },
+    { data: null, error: new Error('MFA no disponible') },
+  ])('bloquea la supervisión sin AAL2 confirmado: %o', async (result) => {
+    const supabase = queuedSupabase({ profiles: [roleQuery()] })
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce(result)
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+
+    await expect(generateSupervisionToken('room-1')).rejects.toThrow('Se requiere autenticación multifactor')
+    expect(redis.setex).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
   })
 
   it('genera un token de supervisión en Redis con TTL de 60 segundos', async () => {

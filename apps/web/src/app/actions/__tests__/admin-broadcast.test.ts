@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { sendBroadcast } from '../admin-broadcast'
+import { sendBroadcast, sendPlayerNotice } from '../admin-broadcast'
 import { createClient } from '@/utils/supabase/server'
 
 jest.mock('@/utils/supabase/server', () => ({
@@ -45,6 +45,29 @@ function createAdminSupabaseMock() {
     }),
   }
 }
+
+describe('sendPlayerNotice', () => {
+  const player = '50000000-0000-4000-8000-000000000002'
+  it('exige MFA y valida el destino y el texto antes del envío individual', async () => {
+    const client = createAdminSupabaseMock()
+    const rpc = jest.fn().mockResolvedValue({ data: 'notice-id', error: null })
+    const assurance = jest.fn().mockResolvedValueOnce({ data: { currentLevel: 'aal1' } })
+      .mockResolvedValue({ data: { currentLevel: 'aal2' } })
+    ;(createClient as jest.Mock).mockResolvedValue({
+      ...client, rpc, auth: { ...client.auth, mfa: { getAuthenticatorAssuranceLevel: assurance } },
+    })
+    await expect(sendPlayerNotice(player, 'Hola')).rejects.toThrow(/multifactor/)
+    await expect(sendPlayerNotice('todos', 'Hola')).rejects.toThrow(/inválido/)
+    await expect(sendPlayerNotice(player, '   ')).rejects.toThrow(/inválido/)
+    await expect(sendPlayerNotice(player, ' Hola ')).resolves.toEqual({ success: true })
+    expect(rpc).toHaveBeenCalledTimes(1)
+    expect(rpc).toHaveBeenCalledWith('notify_user', {
+      p_user_id: player, p_type: 'admin_message', p_title: 'Mensaje de administración', p_body: 'Hola',
+    })
+    rpc.mockResolvedValueOnce({ error: { message: 'interno' } })
+    await expect(sendPlayerNotice(player, 'Hola')).rejects.toThrow('No se pudo confirmar el mensaje.')
+  })
+})
 
 describe('sendBroadcast', () => {
   beforeEach(() => {

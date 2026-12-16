@@ -28,7 +28,12 @@ const updateChainEqMock = jest.fn()
 const selectMock = jest.fn()
 const fromMock = jest.fn()
 const updateIsMock = jest.fn()
-let realtimeHandler: ((payload: { new: (typeof notifications)[number] }) => void) | null = null
+const updateLteMock = jest.fn()
+const updateSelectMock = jest.fn()
+let updateResult: { data: Array<{ id: string; read_at: string | null }> | null; error: { message: string } | null }
+type NotificationHandler = (payload: { new: (typeof notifications)[number] }) => void
+let realtimeHandler: NotificationHandler | null = null
+let updateHandler: NotificationHandler | null = null
 
 const mockUseRouter = useRouter as unknown as jest.Mock
 const mockCreateClient = createClient as jest.MockedFunction<typeof createClient>
@@ -59,10 +64,18 @@ function setupSupabase(initialNotifications = notifications) {
   const updateBuilder = {
     eq: updateChainEqMock,
   }
+  const persisted = initialNotifications.filter((n) => !n.read_at).map((n) => ({ id: n.id, read_at: '2025-01-03T00:00:00.000Z' }))
+  updateResult = { data: persisted, error: null }
   updateChainEqMock.mockReturnValue({
     is: updateIsMock,
   })
-  updateIsMock.mockResolvedValue({ error: null })
+  updateIsMock.mockReturnValue({
+    lte: updateLteMock,
+  })
+  updateLteMock.mockReturnValue({
+    select: updateSelectMock,
+  })
+  updateSelectMock.mockImplementation(() => Promise.resolve(updateResult))
 
   const selectBuilder = {
     eq: eqMock,
@@ -92,9 +105,11 @@ describe('NotificationCenter', () => {
     mockUseRouter.mockReturnValue({ push })
     mockDeleteNotification.mockResolvedValue({ success: true } as never)
     realtimeHandler = null
-    onMock.mockImplementation((_event, _filter, callback) => {
-      realtimeHandler = callback
-      return { subscribe: subscribeMock }
+    updateHandler = null
+    onMock.mockImplementation((_event, filter, callback) => {
+      if (filter.event === 'UPDATE') updateHandler = callback
+      else realtimeHandler = callback
+      return { on: onMock, subscribe: subscribeMock }
     })
     setupSupabase()
     jest.spyOn(window, 'Audio').mockImplementation(() => ({ volume: 0, play: jest.fn().mockResolvedValue(undefined) } as unknown as HTMLAudioElement))
@@ -114,6 +129,52 @@ describe('NotificationCenter', () => {
 
     expect(fromMock).not.toHaveBeenCalled()
     expect(screen.queryByText('1')).not.toBeInTheDocument()
+  })
+
+  it('refleja la lectura de otro dispositivo sin volver a anunciar el aviso', async () => {
+    render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    expect(onMock).toHaveBeenCalledWith('postgres_changes', expect.objectContaining({
+      event: 'UPDATE', filter: 'user_id=eq.user-1', table: 'notifications',
+    }), expect.any(Function))
+    act(() => {
+      updateHandler!({ new: { ...notifications[0], read_at: '2026-12-13T12:00:00Z' } })
+      updateHandler!({ new: notifications[0] })
+    })
+    expect(screen.queryByText('1')).not.toBeInTheDocument()
+    expect(window.Audio).not.toHaveBeenCalled()
+  })
+
+  it('conserva una lectura recibida antes de que llegue la página inicial', async () => {
+    let finish!: () => void
+    limitMock.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ data: notifications })
+    }))
+    render(<NotificationCenter userId="user-1" />)
+    act(() => updateHandler!({ new: { ...notifications[0], read_at: '2026-12-13T12:00:00Z' } }))
+    await act(async () => finish())
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    expect(screen.getByText('Nueva solicitud')).toBeInTheDocument()
+    expect(screen.getByText(/todas leídas/i)).toBeInTheDocument()
+  })
+
+  it('conserva un INSERT durante la carga inicial y no cuenta dos veces el mismo aviso', async () => {
+    let finish = () => {}
+    limitMock.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: notifications })
+    }))
+    render(<NotificationCenter userId="user-1" />)
+    const added = { ...notifications[0], id: 'nuevo', title: 'Agregado en vivo' }
+    act(() => {
+      realtimeHandler!({ new: added })
+      realtimeHandler!({ new: added })
+      realtimeHandler!({ new: notifications[0] })
+    })
+    await act(async () => { finish() })
+    expect(screen.getByText('2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    expect(screen.getAllByText('Agregado en vivo')).toHaveLength(1)
+    expect(screen.getAllByText('Nueva solicitud')).toHaveLength(1)
   })
 
   it('muestra estado vacío cuando no hay notificaciones', async () => {
@@ -147,15 +208,16 @@ describe('NotificationCenter', () => {
   })
 
   it('mantiene contador si marcar todas como leídas falla en Supabase', async () => {
-    updateIsMock.mockResolvedValueOnce({ error: { message: 'DB offline' } })
+    updateResult = { data: null, error: { message: 'DB offline' } }
 
     render(<NotificationCenter userId="user-1" />)
     await screen.findByText('1')
     fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
     fireEvent.click(await screen.findByRole('button', { name: /marcar todas como leídas/i }))
 
-    await waitFor(() => expect(updateIsMock).toHaveBeenCalled())
+    await waitFor(() => expect(updateSelectMock).toHaveBeenCalled())
     expect(screen.getByText('1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeEnabled()
   })
 
   it('solo muestra marcar todas como leídas cuando hay no leídas', async () => {
@@ -169,6 +231,128 @@ describe('NotificationCenter', () => {
     fireEvent.click(markAll)
     await waitFor(() => expect(updateIsMock).toHaveBeenCalled())
     await waitFor(() => expect(screen.queryByRole('button', { name: /marcar todas como leídas/i })).not.toBeInTheDocument())
+  })
+
+  it('refleja solo las filas confirmadas por el UPDATE (respuesta parcial)', async () => {
+    setupSupabase([
+      { ...notifications[0] },
+      { ...notifications[0], id: 'n2', type: 'game_invite', title: 'Invitación' },
+    ])
+    render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('2')
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+
+    updateResult = { data: [{ id: 'n1', read_at: '2025-01-03T00:00:00.000Z' }], error: null }
+    fireEvent.click(await screen.findByRole('button', { name: /marcar todas como leídas/i }))
+
+    await waitFor(() => expect(updateSelectMock).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText('1')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeInTheDocument()
+  })
+
+  it('no simula éxito si el UPDATE no devuelve filas', async () => {
+    render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+
+    updateResult = { data: [], error: null }
+    fireEvent.click(await screen.findByRole('button', { name: /marcar todas como leídas/i }))
+
+    await waitFor(() => expect(updateSelectMock).toHaveBeenCalled())
+    expect(screen.getByText('1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeEnabled()
+  })
+
+  it('mantiene sin leer un aviso que llega mientras el UPDATE está pendiente', async () => {
+    let resolveUpdate: (value: { data: Array<{ id: string; read_at: string | null }>; error: null }) => void = () => {}
+    updateSelectMock.mockImplementationOnce(
+      () => new Promise<typeof updateResult>((resolve) => { resolveUpdate = resolve })
+    )
+
+    render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /marcar todas como leídas/i }))
+
+    await waitFor(() => expect(updateSelectMock).toHaveBeenCalled())
+    expect(updateLteMock).toHaveBeenCalledWith('created_at', notifications[1].created_at)
+    act(() => {
+      realtimeHandler!({
+        new: {
+          id: 'n-nuevo',
+          type: 'game_invite',
+          title: 'Invitación nueva',
+          body: 'Llegó mientras se marcaban las demás',
+          created_at: '2025-01-03T10:00:00.000Z',
+          read_at: null,
+          data: {},
+        },
+      })
+    })
+
+    await act(async () => {
+      resolveUpdate({ data: [{ id: 'n1', read_at: '2025-01-03T00:00:00.000Z' }], error: null })
+    })
+
+    expect(screen.getByText('1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeInTheDocument()
+  })
+
+  it('no lanza peticiones simultáneas al pulsar dos veces', async () => {
+    let resolveUpdate: (value: { data: Array<{ id: string; read_at: string | null }>; error: null }) => void = () => {}
+    updateSelectMock.mockImplementationOnce(
+      () => new Promise<typeof updateResult>((resolve) => { resolveUpdate = resolve })
+    )
+
+    render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    const markAll = await screen.findByRole('button', { name: /marcar todas como leídas/i })
+
+    fireEvent.click(markAll)
+    fireEvent.click(markAll)
+    await waitFor(() => expect(updateSelectMock).toHaveBeenCalledTimes(1))
+
+    await act(async () => {
+      resolveUpdate({ data: [{ id: 'n1', read_at: '2025-01-03T00:00:00.000Z' }], error: null })
+    })
+  })
+
+  it('permite reintentar tras un rechazo de red sin marcar nada', async () => {
+    updateSelectMock.mockRejectedValueOnce(new Error('network down'))
+
+    render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+
+    const markAll = await screen.findByRole('button', { name: /marcar todas como leídas/i })
+    fireEvent.click(markAll)
+
+    await waitFor(() => expect(updateSelectMock).toHaveBeenCalledTimes(1))
+    expect(screen.getByText('1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /marcar todas como leídas/i }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /marcar todas como leídas/i })).not.toBeInTheDocument())
+  })
+
+  it('al remontar usa la respuesta persistida del servidor', async () => {
+    const { unmount } = render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /marcar todas como leídas/i }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /marcar todas como leídas/i })).not.toBeInTheDocument())
+    unmount()
+
+    setupSupabase(notifications.map((n) => ({ ...n, read_at: n.read_at ?? '2025-01-03T00:00:00.000Z' })))
+    render(<NotificationCenter userId="user-1" />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Notificaciones' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Notificaciones' }))
+    expect(await screen.findByText(/todas leídas/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /marcar todas como leídas/i })).not.toBeInTheDocument()
   })
 
   it('agrega notificaciones realtime, incrementa contador y reproduce audio', async () => {
@@ -258,6 +442,16 @@ describe('NotificationCenter', () => {
     ['deposit_success', {}, '/wallet'],
     ['withdraw_success', {}, '/wallet'],
     ['wallet_update', {}, '/wallet'],
+    ['transfer_received', { url: 'https://example.org' }, '/wallet'],
+    ['balance_adjustment', {}, '/wallet'],
+    ['deposit_pending', {}, '/wallet'],
+    ['withdrawal_pending', {}, '/wallet'],
+    ['deposit_completed', {}, '/wallet'],
+    ['withdrawal_completed', {}, '/wallet'],
+    // SV-02: tipos que produce notify_financial_request_event para el jugador.
+    ['withdrawal_success', {}, '/wallet'],
+    ['deposit_failed', {}, '/wallet'],
+    ['withdrawal_failed', {}, '/wallet'],
   ])('navega según tipo %s', async (type, data, expectedPath) => {
     setupSupabase([{ ...notifications[0], id: `nav-${type}`, type, data }])
     render(<NotificationCenter userId="user-1" />)
@@ -267,6 +461,19 @@ describe('NotificationCenter', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: /abrir/i }))[0])
 
     await waitFor(() => expect(push).toHaveBeenCalledWith(expectedPath))
+  })
+
+  it.each([['support_reply', 'list'], ['issue_reply', 'issues']])('abre soporte para %s sin navegar a URLs del aviso', async (type, view) => {
+    const openChat = jest.fn()
+    window.addEventListener('open-support-chat', openChat, { once: true })
+    setupSupabase([{ ...notifications[0], type, data: { url: 'https://example.org' } }])
+    render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /abrir/i }))
+    await waitFor(() => expect(openChat).toHaveBeenCalledTimes(1))
+    expect(openChat.mock.calls[0][0].detail).toBe(view)
+    expect(push).not.toHaveBeenCalled()
   })
 
   it('no muestra Abrir y permite borrar cuando el tipo no tiene destino', async () => {

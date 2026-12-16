@@ -27,6 +27,7 @@ import { EMPTY_LOBBY, type WaitingRoomLobby } from '@/components/game/BrokeLobby
 import { TableHelpModal } from '@/components/game/TableHelpModal'
 import { GameTransferModal } from '@/components/game/TransferModal'
 import { RequirementsGate } from '@/components/game/RequirementsGate'
+import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
 import { WaitingRoom } from '@/components/game/WaitingRoom'
 import { TableSurface } from '@/components/game/TableSurface'
 import { getPlayRoomShellClassName } from './play-room-shell'
@@ -43,6 +44,24 @@ function clearSeatSession(roomId: string) {
 }
 
 export default function GameRoomPage() {
+  const router = useRouter()
+  const { id } = useParams()
+  function exitGate() {
+    try {
+      if (typeof id === 'string') clearSeatSession(id)
+    } catch {
+      // El propio bloqueo puede deberse a que sessionStorage no está disponible.
+    }
+    router.push('/lobby')
+  }
+  return (
+    <RequirementsGate onExit={exitGate}>
+      <GameRoomSession />
+    </RequirementsGate>
+  )
+}
+
+function GameRoomSession() {
   const params = useParams()
   const router = useRouter()
   const roomId = params.id as string
@@ -612,6 +631,7 @@ export default function GameRoomPage() {
           sessionStorage.removeItem(`reconnectionToken_${roomId}`);
           // El login muestra el aviso de sesión iniciada en otro dispositivo (?kicked=true).
           void data;
+          void logoutOneSignalUser();
           joinedRoom?.leave(true);
           router.push('/login/player?kicked=true');
         })
@@ -693,8 +713,7 @@ export default function GameRoomPage() {
   }
 
   return (
-    <RequirementsGate onExit={leaveTable}>
-      <div className={getPlayRoomShellClassName(phase)}>
+    <div className={getPlayRoomShellClassName(phase)}>
 
         {/* ── ORIENTATION WARNING (global, cubre LOBBY y GAME) ── */}
       {isPortrait && (
@@ -828,6 +847,5 @@ export default function GameRoomPage() {
           />
         )}
       </div>
-    </RequirementsGate>
   )
 }

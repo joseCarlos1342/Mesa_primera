@@ -11,6 +11,20 @@ import {
   toneOf,
 } from '../AuthForm'
 import { PageNav } from '@/components/landing/PageNav'
+import PlayerRegisterPage from '@/app/(auth)/register/player/page'
+import CompleteGoogleRegistrationPage from '@/app/(auth)/register/player/complete/page'
+
+jest.mock('@/app/(auth)/auth-actions', () => ({
+  registerPlayer: jest.fn(), completeGoogleRegistration: jest.fn(), getGoogleUserData: async () => null,
+}))
+jest.mock('../google-sign-in-button', () => ({ GoogleSignInButton: () => null }))
+jest.mock('../turnstile-widget', () => ({ TurnstileWidget: () => null }))
+jest.mock('../avatar-selector', () => ({ AvatarSelector: () => null }))
+
+it.each([PlayerRegisterPage, CompleteGoogleRegistrationPage])('presenta el alta sin pedir invitación (%p)', Page => {
+  render(<Page />)
+  expect(screen.queryByLabelText('Código de invitación')).not.toBeInTheDocument()
+})
 
 describe('AuthShell', () => {
   it('compone nav, panel de paño con los 4 ases decorativos y un único h1', () => {

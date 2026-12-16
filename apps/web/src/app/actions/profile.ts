@@ -27,7 +27,6 @@ export async function updateMyProfile(input: {
     .update({
       username: usernameParsed.data,
       full_name: fullNameParsed.data,
-      updated_at: new Date().toISOString(),
     })
     .eq('id', user.id)
 

@@ -250,33 +250,11 @@ GRANT EXECUTE ON FUNCTION public.admin_consume_recovery_code(uuid,text) TO servi
 
 -- Se conserva la edición del perfil propio. Solo una RPC puede cambiar el bloqueo.
 REVOKE UPDATE ON public.profiles FROM PUBLIC, anon, authenticated;
-GRANT UPDATE(username,avatar_url,updated_at,full_name,phone,last_device_id,is_online,has_pin)
+GRANT UPDATE(username, full_name, avatar_url)
   ON public.profiles TO authenticated;
 CREATE POLICY require_admin_mfa_profiles ON public.profiles AS RESTRICTIVE FOR SELECT TO authenticated
   USING (id=(SELECT auth.uid()) OR (SELECT public.is_admin()) IS NOT TRUE OR (SELECT auth.jwt()->>'aal')='aal2');
 
-CREATE FUNCTION public.set_player_ban(p_user_id uuid, p_banned boolean, p_reason text) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-BEGIN
-  IF public.is_admin() IS NOT TRUE OR (auth.jwt()->>'aal') IS DISTINCT FROM 'aal2' THEN
-    RAISE EXCEPTION 'Acceso denegado' USING ERRCODE = '42501';
-  END IF;
-  IF p_banned IS NULL OR (p_banned AND coalesce(length(btrim(p_reason)),0) NOT BETWEEN 1 AND 500) THEN
-    RAISE EXCEPTION 'Bloqueo inválido' USING ERRCODE = '22023';
-  END IF;
-  UPDATE public.profiles
-     SET is_banned = p_banned, ban_reason = CASE WHEN p_banned THEN btrim(p_reason) END,
-         banned_at = CASE WHEN p_banned THEN now() END,
-         banned_by = CASE WHEN p_banned THEN auth.uid() END
-   WHERE id = p_user_id AND role = 'player';
-  IF NOT FOUND THEN RAISE EXCEPTION 'Jugador no encontrado'; END IF;
-  INSERT INTO public.admin_audit_log(admin_id,action,target_type,target_id,details)
-  VALUES (auth.uid(), CASE WHEN p_banned THEN 'user_banned' ELSE 'user_unbanned' END,
-          'user',p_user_id::text,jsonb_build_object('is_banned',p_banned,
-          'ban_reason',CASE WHEN p_banned THEN btrim(p_reason) END));
-END $$;
-REVOKE ALL ON FUNCTION public.set_player_ban(uuid,boolean,text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.set_player_ban(uuid,boolean,text) TO authenticated;
 
 -- SEG-07: solo las RPC de historial filtran partidas terminadas y ocultan
 -- campos privados. RLS debe seguir denegando si reaparece un grant de lectura.

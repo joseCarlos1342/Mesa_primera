@@ -16,8 +16,8 @@ export function AdminTopBar({ pathname, actions }: AdminTopBarProps) {
   return (
     <header className="sticky top-0 z-20 border-b border-adm-line bg-adm-canvas pt-[env(safe-area-inset-top)]">
       {/* Móvil: volver · título centrado · acciones */}
-      <div className="grid h-[52px] grid-cols-[3rem_1fr_auto] items-center px-2 lg:hidden">
-        <div className="flex">
+      <div className="grid h-[52px] grid-cols-[3rem_1fr_auto] items-center px-2 lg:flex lg:h-14 lg:justify-between lg:gap-4 lg:px-6">
+        <div className="flex lg:hidden">
           {backHref ? (
             <Link
               href={backHref}
@@ -28,15 +28,10 @@ export function AdminTopBar({ pathname, actions }: AdminTopBarProps) {
             </Link>
           ) : null}
         </div>
-        <p className="truncate text-center text-[15px] font-semibold text-adm-fg">
+        <p className="truncate text-center text-[15px] font-semibold text-adm-fg lg:hidden">
           {pathname === '/admin' ? <span className="inline-flex justify-center"><AdminBrand /></span> : title}
         </p>
-        <div className="flex min-w-[3rem] items-center justify-end">{actions}</div>
-      </div>
-
-      {/* Escritorio: migas · acciones */}
-      <div className="hidden h-14 items-center justify-between gap-4 px-6 lg:flex">
-        <nav aria-label="Migas de pan" className="min-w-0">
+        <nav aria-label="Migas de pan" className="hidden min-w-0 lg:block">
           <ol className="flex min-w-0 items-center gap-1.5 text-[13px]">
             <li>
               <Link href="/admin" className="text-adm-fg-muted hover:text-adm-fg">
@@ -62,10 +57,10 @@ export function AdminTopBar({ pathname, actions }: AdminTopBarProps) {
             ))}
           </ol>
         </nav>
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-[3rem] items-center justify-end lg:gap-1.5">
           {actions}
           {showBroadcast ? (
-            <ButtonLink href="/admin/broadcast" size="sm" variant="secondary" icon={<Megaphone aria-hidden />}>
+            <ButtonLink className="hidden lg:inline-flex" href="/admin/broadcast" size="sm" variant="secondary" icon={<Megaphone aria-hidden />}>
               Broadcast
             </ButtonLink>
           ) : null}

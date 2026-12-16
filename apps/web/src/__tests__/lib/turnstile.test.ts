@@ -87,6 +87,7 @@ describe('verifyTurnstile', () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
 
     const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
       json: async () => ({ success: false, 'error-codes': ['invalid-input-response'] }),
     } as Response)
     ;(globalThis as typeof globalThis & { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch
@@ -100,5 +101,53 @@ describe('verifyTurnstile', () => {
       error: 'Verificación de seguridad fallida. Recarga la página e intenta de nuevo.',
     })
     expect(warnSpy).toHaveBeenCalledWith('[TURNSTILE] Verification failed:', ['invalid-input-response'])
+  })
+
+  it('fails closed in production when TURNSTILE_SECRET_KEY is missing (AUTH-04)', async () => {
+    const prevNodeEnv = process.env.NODE_ENV
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    Object.defineProperty(process.env, 'NODE_ENV', { value: 'production', configurable: true })
+    process.env.TURNSTILE_SECRET_KEY = ''
+    try {
+      const { verifyTurnstile } = await import('@/lib/security/turnstile')
+      const formData = new FormData()
+      formData.append('cf-turnstile-response', 'any-token')
+
+      await expect(verifyTurnstile(formData)).resolves.toEqual({
+        success: false,
+        error: 'Verificación de seguridad no disponible temporalmente. Inténtalo más tarde.',
+      })
+      expect(errorSpy).toHaveBeenCalledWith('[TURNSTILE] Missing TURNSTILE_SECRET_KEY in production')
+    } finally {
+      Object.defineProperty(process.env, 'NODE_ENV', { value: prevNodeEnv, configurable: true })
+    }
+  })
+
+  it('fails closed when siteverify returns HTTP error or network failure', async () => {
+    process.env.TURNSTILE_SECRET_KEY = 'secret-key'
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const { verifyTurnstile } = await import('@/lib/security/turnstile')
+    const formData = new FormData()
+    formData.append('cf-turnstile-response', 'valid-token')
+
+    ;(globalThis as typeof globalThis & { fetch: typeof fetch }).fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 502,
+      json: async () => ({}),
+    } as Response) as unknown as typeof fetch
+    await expect(verifyTurnstile(formData)).resolves.toEqual({
+      success: false,
+      error: 'No se pudo completar la verificación de seguridad. Intenta de nuevo.',
+    })
+
+    ;(globalThis as typeof globalThis & { fetch: typeof fetch }).fetch = jest.fn().mockRejectedValue(
+      new Error('network timeout')
+    ) as unknown as typeof fetch
+    await expect(verifyTurnstile(formData)).resolves.toEqual({
+      success: false,
+      error: 'No se pudo completar la verificación de seguridad. Intenta de nuevo.',
+    })
   })
 })

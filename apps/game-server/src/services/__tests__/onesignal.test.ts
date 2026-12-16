@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sendOneSignalPush } from '../onesignal';
+import { isOneSignalConfigured, sendOneSignalPush } from '../onesignal';
 
 describe('OneSignal provider', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it('detecta configuración ausente, vacía o contradictoria antes de reservar', () => {
+    vi.stubEnv('ONESIGNAL_APP_ID', 'a');
+    vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', 'b');
+    vi.stubEnv('ONESIGNAL_REST_API_KEY', 'test');
+    expect(isOneSignalConfigured()).toBe(false);
+    vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', 'a');
+    expect(isOneSignalConfigured()).toBe(true);
+    vi.stubEnv('ONESIGNAL_REST_API_KEY', '  ');
+    expect(isOneSignalConfigured()).toBe(false);
   });
 
   it('requires server-only credentials', async () => {

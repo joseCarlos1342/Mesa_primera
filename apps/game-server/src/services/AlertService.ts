@@ -34,11 +34,39 @@ export interface AlertPayload {
  */
 export class AlertService {
   private static readonly MAX_RETRIES = 2;
+  private static readonly lastSignal = new Map<string, number>();
+
+  // No espera a Supabase ni a OneSignal. Nunca reenviar títulos, contexto o IDs.
+  static signalCritical(event: 'notifications' | 'critical'): void {
+    const endpoint = process.env.OPS_ALERT_WEBHOOK_URL?.trim();
+    if (!endpoint) return;
+    const now = Date.now();
+    const previous = AlertService.lastSignal.get(event);
+    if (previous !== undefined && now - previous < 300_000) return;
+    try {
+      const url = new URL(endpoint);
+      if (url.protocol !== 'https:' || url.username || url.password || url.hash) return;
+      AlertService.lastSignal.set(event, now);
+      void fetch(url.href, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(3_000),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service: 'mesa', event }),
+      }).then(response => {
+        void response.body?.cancel().catch(() => undefined);
+        if (!response.ok) console.error('[AlertService] El canal externo rechazó la señal.');
+      }).catch(() => console.error('[AlertService] Canal externo no disponible.'));
+    } catch {
+      console.error('[AlertService] Configuración del canal externo inválida.');
+    }
+  }
 
   /**
    * Emit a server alert. Fire-and-forget — never throws.
    */
   static emit(payload: AlertPayload): void {
+    if (payload.severity === 'critical') AlertService.signalCritical(payload.category === 'notifications' ? 'notifications' : 'critical');
     const prefix = payload.severity === 'critical' ? '🚨' : payload.severity === 'warning' ? '⚠️' : 'ℹ️';
     console.warn(`${prefix} [ServerAlert] [${payload.category}] ${payload.title}${payload.message ? ': ' + payload.message : ''}`);
 
@@ -66,6 +94,7 @@ export class AlertService {
    * Critical alerts retry up to MAX_RETRIES times; others get a single attempt.
    */
   static async emitAsync(payload: AlertPayload): Promise<void> {
+    if (payload.severity === 'critical') AlertService.signalCritical(payload.category === 'notifications' ? 'notifications' : 'critical');
     const prefix = payload.severity === 'critical' ? '🚨' : payload.severity === 'warning' ? '⚠️' : 'ℹ️';
     console.warn(`${prefix} [ServerAlert] [${payload.category}] ${payload.title}${payload.message ? ': ' + payload.message : ''}`);
 

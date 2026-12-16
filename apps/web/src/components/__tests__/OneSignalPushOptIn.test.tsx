@@ -13,6 +13,9 @@ type MockOneSignal = {
   User: {
     PushSubscription: {
       optedIn: boolean
+      id: string | null
+      addEventListener: jest.Mock<void, ['change', () => void]>
+      removeEventListener: jest.Mock<void, ['change', () => void]>
       optIn: jest.Mock<Promise<void>, []>
     }
   }
@@ -31,6 +34,9 @@ function createClient({ supported = true, permission = 'default' as Notification
     User: {
       PushSubscription: {
         optedIn: false,
+        id: null,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
         optIn: jest.fn().mockResolvedValue(undefined),
       },
     },
@@ -60,6 +66,8 @@ describe('OneSignalPushOptIn', () => {
   })
 
   afterEach(async () => {
+    jest.useRealTimers()
+    delete process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
     await logoutOneSignalUser()
     if (originalAppId === undefined) delete process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
     else process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = originalAppId
@@ -90,6 +98,7 @@ describe('OneSignalPushOptIn', () => {
       appId: 'app-id-123',
       serviceWorkerPath: '/sw.js',
       serviceWorkerParam: { scope: '/' },
+      promptOptions: { slidedown: { prompts: [{ type: 'push', autoPrompt: false }] } },
     })
     expect(client.login).toHaveBeenCalledWith('player-1')
     expect(screen.queryByRole('button', { name: /activar notificaciones/i })).not.toBeInTheDocument()
@@ -121,6 +130,10 @@ describe('OneSignalPushOptIn', () => {
     client.Notifications.requestPermission.mockImplementation(async () => {
       client.Notifications.permissionNative = 'granted'
     })
+    client.User.PushSubscription.optIn.mockImplementation(async () => {
+      client.User.PushSubscription.optedIn = true
+      client.User.PushSubscription.id = 'subscription'
+    })
     renderWithAppId()
     await initialize(client)
 
@@ -129,6 +142,89 @@ describe('OneSignalPushOptIn', () => {
     await waitFor(() => expect(client.User.PushSubscription.optIn).toHaveBeenCalledTimes(1))
     expect(client.Notifications.requestPermission).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('button', { name: 'Activar notificaciones push' })).not.toBeInTheDocument()
+  })
+
+  it('con permiso concedido espera una suscripción real y escucha los cambios sin volver a pedir permiso', async () => {
+    const client = createClient({ permission: 'granted' })
+    const subscription = client.User.PushSubscription
+    const { unmount } = renderWithAppId()
+    await initialize(client)
+    const button = screen.getByRole('button', { name: 'Activar notificaciones push' })
+    expect(subscription.optIn).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(subscription.optIn).toHaveBeenCalledTimes(1)
+    expect(client.Notifications.requestPermission).not.toHaveBeenCalled()
+    const change = subscription.addEventListener.mock.calls[0][1]
+    subscription.optedIn = true
+    act(change)
+    expect(button).toBeInTheDocument()
+    subscription.id = 'subscription'
+    act(change)
+    expect(button).not.toBeInTheDocument()
+    subscription.optedIn = false
+    act(change)
+    expect(screen.getByRole('button', { name: 'Activar notificaciones push' })).toBeEnabled()
+    unmount()
+    expect(subscription.removeEventListener).toHaveBeenCalledWith('change', change)
+  })
+
+  it('no invoca optIn si el navegador resuelve la solicitud sin conceder permiso', async () => {
+    const client = createClient()
+    renderWithAppId()
+    await initialize(client)
+    fireEvent.click(screen.getByRole('button', { name: 'Activar notificaciones push' }))
+    await screen.findByRole('alert')
+    expect(client.User.PushSubscription.optIn).not.toHaveBeenCalled()
+  })
+
+  it('mantiene el vínculo push al desmontar (navegar a mesa) y cambia de cuenta solo al cambiar userId', async () => {
+    const client = createClient({ permission: 'granted' })
+    const first = renderWithAppId('player-1')
+    await initialize(client)
+    first.unmount()
+    expect(client.logout).not.toHaveBeenCalled()
+
+    const sameUser = renderWithAppId('player-1')
+    await initialize(client)
+    expect(client.init).toHaveBeenCalledTimes(1)
+    expect(client.login).toHaveBeenCalledTimes(1)
+    sameUser.unmount()
+    expect(client.logout).not.toHaveBeenCalled()
+
+    const second = renderWithAppId('player-2')
+    await initialize(client)
+    expect(client.logout).toHaveBeenCalledTimes(1)
+    expect(client.login).toHaveBeenLastCalledWith('player-2')
+    second.unmount()
+    expect(client.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('no bloquea el cierre de sesión cuando login() sigue pendiente y desvincula al resolverse', async () => {
+    const client = createClient()
+    let resolveLogin!: () => void
+    client.login.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveLogin = resolve }))
+
+    renderWithAppId('player-1')
+    const initCallback = window.OneSignalDeferred?.at(-1)
+    if (!initCallback) throw new Error('OneSignalDeferred no registró el inicializador')
+
+    let initPromise!: Promise<void>
+    act(() => {
+      initPromise = Promise.resolve(initCallback(client))
+    })
+    await waitFor(() => expect(client.login).toHaveBeenCalledWith('player-1'))
+
+    // El cierre de sesión resuelve inmediatamente sin esperar al login colgado.
+    await expect(logoutOneSignalUser()).resolves.toBeUndefined()
+    expect(client.logout).not.toHaveBeenCalled()
+
+    // Cuando el login tardío finalmente resuelve, desvincula la cuenta para no dejar push ajeno.
+    await act(async () => {
+      resolveLogin()
+      await initPromise
+    })
+    expect(client.logout).toHaveBeenCalledTimes(1)
   })
 
   it('desvincula el usuario actual al cerrar sesión', async () => {
@@ -141,8 +237,104 @@ describe('OneSignalPushOptIn', () => {
     expect(client.logout).toHaveBeenCalledTimes(1)
   })
 
-  it('libera el estado ocupado aunque la activación falle', async () => {
+  it('no ofrece activar push por timeout y vuelve a cerrar un login que termina después del logout', async () => {
+    jest.useFakeTimers()
     const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    client.login.mockReturnValueOnce(pending.promise)
+    renderWithAppId()
+    await act(async () => {
+      void window.OneSignalDeferred!.at(-1)!(client)
+      await jest.advanceTimersByTimeAsync(10_001)
+    })
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(client.User.PushSubscription.addEventListener).not.toHaveBeenCalled()
+    await logoutOneSignalUser()
+    expect(client.logout).toHaveBeenCalledTimes(1)
+    await act(async () => { pending.resolve() })
+    expect(client.logout).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each(['login', 'logout'] as const)('restaura la cuenta nueva tras un %s tardío', async operation => {
+    jest.useFakeTimers()
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    const view = renderWithAppId()
+    client[operation].mockReturnValueOnce(pending.promise)
+    await act(async () => {
+      void window.OneSignalDeferred!.at(-1)!(client)
+      await jest.advanceTimersByTimeAsync(0)
+      if (operation === 'logout') void logoutOneSignalUser()
+      await jest.advanceTimersByTimeAsync(10_001)
+    })
+    view.rerender(<OneSignalPushOptIn userId="player-2" />)
+    await initialize(client)
+    client.login.mockClear()
+    await act(async () => { pending.resolve() })
+    expect(client.login).toHaveBeenCalledWith('player-2')
+  })
+
+  it('tras recargar /play carga el SDK para desvincular sin login ni permisos aunque tarde', async () => {
+    jest.useFakeTimers()
+    process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'app-id-123'
+    const client = createClient()
+    const closing = logoutOneSignalUser()
+    await jest.advanceTimersByTimeAsync(1_500)
+    await closing
+    expect(document.querySelector('script[data-onesignal-sdk]')).not.toBeNull()
+    await initialize(client)
+    expect(client.init).toHaveBeenCalledTimes(1)
+    expect(client.logout).toHaveBeenCalledTimes(1)
+    expect(client.login).not.toHaveBeenCalled()
+    expect(client.Notifications.requestPermission).not.toHaveBeenCalled()
+    expect(client.User.PushSubscription.optIn).not.toHaveBeenCalled()
+  })
+
+  it('un cierre durante init impide que el montaje anterior vuelva a iniciar sesión', async () => {
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    client.init.mockReturnValueOnce(pending.promise)
+    renderWithAppId()
+    const mounting = window.OneSignalDeferred!.at(-1)!(client)
+    const closing = logoutOneSignalUser()
+    pending.resolve()
+    await act(async () => { await Promise.all([mounting, closing]) })
+    expect(client.login).not.toHaveBeenCalled()
+    expect(client.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('descarta un cierre de /play si el SDK llega después de entrar con otra cuenta', async () => {
+    process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'app-id-123'
+    const client = createClient()
+    const closing = logoutOneSignalUser()
+    const deferredClose = window.OneSignalDeferred!.at(-1)!
+    renderWithAppId('player-2')
+    await initialize(client)
+    await deferredClose(client)
+    await closing
+    expect(client.logout).not.toHaveBeenCalled()
+    expect(client.login).toHaveBeenCalledWith('player-2')
+  })
+
+  it('espera la confirmación real del login tardío si sigue siendo la cuenta deseada', async () => {
+    jest.useFakeTimers()
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    client.login.mockReturnValueOnce(pending.promise)
+    renderWithAppId()
+    await act(async () => {
+      void window.OneSignalDeferred!.at(-1)!(client)
+      await jest.advanceTimersByTimeAsync(10_001)
+    })
+    expect(screen.queryByRole('button')).toBeNull()
+    await act(async () => { pending.resolve() })
+    expect(screen.getByRole('button')).toBeEnabled()
+    expect(client.login).toHaveBeenCalledTimes(1)
+  })
+
+  it('libera el estado ocupado aunque la activación falle', async () => {
+    const client = createClient({ permission: 'granted' })
     client.User.PushSubscription.optIn.mockRejectedValue(new Error('push unavailable'))
     renderWithAppId()
     await initialize(client)
@@ -157,7 +349,7 @@ describe('OneSignalPushOptIn', () => {
     client.User.PushSubscription.optIn.mockResolvedValueOnce(undefined)
     fireEvent.click(button)
     await waitFor(() => expect(client.User.PushSubscription.optIn).toHaveBeenCalledTimes(2))
-    expect(client.Notifications.requestPermission).toHaveBeenCalledTimes(2)
+    expect(client.Notifications.requestPermission).not.toHaveBeenCalled()
   })
 
   it('muestra el error y no intenta suscribirse si se rechaza el permiso', async () => {

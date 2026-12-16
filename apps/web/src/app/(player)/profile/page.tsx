@@ -15,7 +15,7 @@ import { AuthButton, AuthField } from '@/components/auth/AuthForm';
 import { CodeInput } from '@/components/auth/CodeInput';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
 import { Section, Skeleton, playerButton } from '@/components/player/PlayerUI';
-import { LockToggle, ProfileHelp, ProfileIdentity, ProfileStats } from './_components/ProfileSections';
+import { LockToggle, ProfileHelp, ProfileIdentity, ProfileStats, PushPreferences } from './_components/ProfileSections';
 
 export default function ProfilePage() {
   const supabase = createClient();
@@ -119,14 +119,7 @@ export default function ProfilePage() {
     }
 
     if (phoneOverride) {
-      const { error: phoneError } = await supabase
-        .from('profiles')
-        .update({
-          phone: phoneOverride,
-          avatar_url: formData.avatar_url,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id);
+      const { error: phoneError } = await supabase.rpc('sync_my_auth_profile');
 
       if (phoneError) {
         showToast('No pudimos actualizar el teléfono. Intenta de nuevo.', 'error');
@@ -135,21 +128,16 @@ export default function ProfilePage() {
       }
       originalPhone.current = phoneOverride;
       setFormData((prev) => ({ ...prev, phone: phoneOverride }));
-    } else {
-      const { error: avatarError } = await supabase
-        .from('profiles')
-        .update({
-          phone: formData.phone,
-          avatar_url: formData.avatar_url,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id);
+    }
+    const { error: avatarError } = await supabase
+      .from('profiles')
+      .update({ avatar_url: formData.avatar_url })
+      .eq('id', user.id);
 
-      if (avatarError) {
-        showToast('No pudimos actualizar el perfil. Intenta de nuevo.', 'error');
-        setSaving(false);
-        return;
-      }
+    if (avatarError) {
+      showToast('No pudimos actualizar el perfil. Intenta de nuevo.', 'error');
+      setSaving(false);
+      return;
     }
 
     showToast('¡Perfil actualizado con éxito!', 'success');
@@ -273,6 +261,7 @@ export default function ProfilePage() {
             disabled={saving}
           />
           <ProfileStats stats={stats} />
+          {user && <PushPreferences key={user.id} userId={user.id} />}
         </div>
 
         <div className="min-w-0 space-y-12">

@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ── Hoisted: set env vars + create mock refs BEFORE module evaluation ──
-const { mockRpc, mockFrom, mockReplayFileSave, mockReplayGetMonthDir, mockRedis } = vi.hoisted(() => {
+const { mockRpc, mockFrom, mockGetUser, mockReplayFileSave, mockReplayGetMonthDir, mockRedis } = vi.hoisted(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
   process.env.SUPABASE_URL = 'http://localhost:54321';
 
   return {
     mockRpc: vi.fn(),
     mockFrom: vi.fn(),
+    mockGetUser: vi.fn(),
     mockReplayFileSave: vi.fn().mockReturnValue(true),
     mockReplayGetMonthDir: vi.fn().mockReturnValue('2026-04'),
       mockRedis: {
@@ -20,6 +21,7 @@ const { mockRpc, mockFrom, mockReplayFileSave, mockReplayGetMonthDir, mockRedis 
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: vi.fn(() => ({
+    auth: { getUser: mockGetUser },
     rpc: mockRpc,
     from: mockFrom.mockReturnValue({
       select: vi.fn().mockReturnThis(),
@@ -918,5 +920,53 @@ describe('SupabaseService.cancelActiveHand (E-010)', () => {
   ])('trata como incierto: %s', async (_caso, setup) => {
     setup();
     await expect(SupabaseService.cancelActiveHand(input)).resolves.toEqual({ status: 'uncertain' });
+  });
+});
+
+describe('SupabaseService.getSocketIdentity y AAL2 en soporte', () => {
+  const jwt = (payload: Record<string, unknown>) =>
+    `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+
+  beforeEach(() => {
+    mockGetUser.mockReset();
+    mockFrom.mockReset();
+  });
+
+  it('no acepta claims de un JWT rechazado por Auth aunque declare AAL2 y exp futuro', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: { message: 'invalid' } });
+    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal2', exp: 4_000_000_000 })))
+      .resolves.toBeNull();
+    expect(mockFrom).not.toHaveBeenCalled();
+  });
+
+  it('extrae aal y exp solo tras verificar el token y exigir sub coincidente', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: 'admin-1' } }, error: null });
+    mockFrom.mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
+    });
+
+    const exp = 2_000_000_000;
+    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal2', exp })))
+      .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: 'aal2', exp });
+    for (const invalid of [undefined, null, '2000000000', 123.5]) {
+      expect((await SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal2', exp: invalid })))?.exp).toBeUndefined();
+    }
+    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'admin-1', aal: 'aal1' })))
+      .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: 'aal1' });
+    await expect(SupabaseService.getSocketIdentity(jwt({ sub: 'otro', aal: 'aal2', exp })))
+      .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: null });
+    await expect(SupabaseService.getSocketIdentity('token-no-jwt'))
+      .resolves.toEqual({ userId: 'admin-1', role: 'admin', aal: null });
+  });
+
+  it('exige AAL2 para acceso admin en canAccessSupportTicket', async () => {
+    await expect(SupabaseService.canAccessSupportTicket('t1', { userId: 'admin-1', role: 'admin', aal: 'aal1' }))
+      .resolves.toBe(false);
+    await expect(SupabaseService.canAccessSupportTicket('t1', { userId: 'admin-1', role: 'admin', aal: null }))
+      .resolves.toBe(false);
+    await expect(SupabaseService.canAccessSupportTicket('t1', { userId: 'admin-1', role: 'admin', aal: 'aal2' }))
+      .resolves.toBe(true);
   });
 });

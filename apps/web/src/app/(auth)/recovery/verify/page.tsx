@@ -6,7 +6,8 @@ import { verifyOtp } from '../../auth-actions'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { RECOVERY_STEPS } from '@/components/auth/AuthStepper'
 import { CodeInput } from '@/components/auth/CodeInput'
-import { AuthAlert, AuthButton } from '@/components/auth/AuthForm'
+import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
+import { OtpResendControl } from '@/components/auth/OtpResendControl'
 
 function RecoveryVerifyContent() {
   const searchParams = useSearchParams()
@@ -46,6 +47,10 @@ function RecoveryVerifyContent() {
           {isPending ? 'Verificando…' : 'Confirmar código'}
         </AuthButton>
       </form>
+
+      <AuthFooter>
+        <OtpResendControl phone={phone} flow="recovery" changePhoneHref="/recovery" />
+      </AuthFooter>
     </AuthShell>
   )
 }

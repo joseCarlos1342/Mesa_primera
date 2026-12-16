@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   LiveKitRoom,
   RoomAudioRenderer,
@@ -21,12 +21,27 @@ interface VoiceChatProps {
   showSpeakers?: boolean;
 }
 
+const TOKEN_REQUEST_TIMEOUT_MS = 10_000;
+
+type VoiceTokenState =
+  | { status: 'connecting' }
+  | { status: 'error'; reason?: string }
+  | { status: 'ready'; roomName: string; username: string; token: string; url: string };
+
+function isVoiceTokenPayload(data: unknown): data is { token: string; url: string } {
+  if (!data || typeof data !== 'object') return false;
+  const { token, url } = data as { token?: unknown; url?: unknown };
+  return typeof token === 'string' && token.length > 0 && typeof url === 'string' && url.length > 0;
+}
+
 export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceChatProps) {
-  const [token, setToken] = useState('');
-  const [url, setUrl] = useState('');
+  const [voice, setVoice] = useState<VoiceTokenState>({ status: 'connecting' });
+  const [micFailure, setMicFailure] = useState<VoiceTokenState | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [isAudioModalOpen, setIsAudioModalOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isAdminMuted, setIsAdminMuted] = useState(false);
+  const [isSelfMuted, setIsSelfMuted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -49,44 +64,107 @@ export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceCha
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), TOKEN_REQUEST_TIMEOUT_MS);
+
+    setVoice({ status: 'connecting' });
+
     (async () => {
       try {
         const resp = await fetch('/api/livekit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ room: roomName }),
+          signal: controller.signal,
         });
-        const data = await resp.json();
-        
-        if (data.token && data.url) {
-          setToken(data.token);
-          setUrl(data.url);
+        if (!resp.ok) {
+          if (cancelled) return;
+          const reasons: Record<number, string> = {
+            401: 'Tu sesión venció.',
+            403: 'No estás autorizado para usar la voz en esta mesa.',
+            404: 'No se encontró la sala de voz.',
+            429: 'Demasiados intentos. Espera antes de volver a probar.',
+            503: 'El servicio de voz no está disponible por ahora.',
+          };
+          setVoice({ status: 'error', reason: reasons[resp.status] });
+          return;
         }
-      } catch (e) {
-        console.error('Failed to fetch LiveKit token', e);
+        const data: unknown = await resp.json();
+        if (!isVoiceTokenPayload(data)) throw new Error('LiveKit token response is incomplete');
+        if (cancelled) return;
+        setVoice({ status: 'ready', roomName, username, token: data.token, url: data.url });
+      } catch {
+        // Sin detalle: la respuesta puede contener datos que no deben mostrarse ni registrarse.
+        if (cancelled) return;
+        setVoice({ status: 'error' });
+      } finally {
+        clearTimeout(timeoutId);
       }
     })();
-  }, [roomName, username]);
 
-  if (!token || !url) {
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [roomName, username, attempt]);
+
+  // LiveKit incluye onError en las dependencias de conexión. Mantenerlo estable
+  // y no aplicar eventos tardíos de una sala anterior a la sesión actual.
+  const disconnected = useCallback(() => {
+    setVoice(current => current === voice ? { status: 'error', reason: 'La conexión de audio se interrumpió.' } : current);
+  }, [voice]);
+  const handleError = useCallback((error: Error) => {
+    if (['NotAllowedError', 'NotFoundError', 'NotReadableError'].includes(error.name)) {
+      setMicFailure(voice);
+      return;
+    }
+    disconnected();
+  }, [voice, disconnected]);
+
+  // El render de la mesa nueva ocurre antes de que se limpie el efecto anterior.
+  if (voice.status !== 'ready' || voice.roomName !== roomName || voice.username !== username) {
     return (
       <>
-        <p
-          role="status"
-          className="rounded-full border border-[#8b6b2e]/70 bg-[#120806]/90 px-3 py-1 text-sm text-[#d9d3bf] shadow-[0_6px_14px_rgba(0,0,0,0.6)]"
-        >
-          Conectando la voz…
-        </p>
+        {voice.status === 'error' ? (
+          <div
+            role="alert"
+            className="flex max-w-xs flex-col gap-2 rounded-lg border border-[#e74c3c]/70 bg-[#120806]/95 px-3 py-2 text-sm text-[#f6d5d0] shadow-[0_6px_14px_rgba(0,0,0,0.6)]"
+          >
+            <p>No se pudo conectar la voz. {voice.reason} Puedes seguir jugando sin voz.</p>
+            <button
+              type="button"
+              onClick={() => setAttempt((current) => current + 1)}
+              className="inline-flex min-h-11 items-center justify-center self-start rounded-lg border border-[#8b6b2e]/80 px-4 text-base font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
+            >
+              Reintentar
+            </button>
+          </div>
+        ) : (
+          <p
+            role="status"
+            className="rounded-full border border-[#8b6b2e]/70 bg-[#120806]/90 px-3 py-1 text-sm text-[#d9d3bf] shadow-[0_6px_14px_rgba(0,0,0,0.6)]"
+          >
+            Conectando la voz…
+          </p>
+        )}
         {/* Sin canal de voz el menú igual responde: explica el estado en vez de no hacer nada. */}
         <PlayerSheet
           open={isAudioModalOpen}
           onClose={() => setIsAudioModalOpen(false)}
           title="Audio de jugadores"
-          description="La voz de la mesa todavía se está conectando."
+          description={
+            voice.status === 'error'
+              ? 'La voz de la mesa no pudo conectarse.'
+              : 'La voz de la mesa todavía se está conectando.'
+          }
           closeLabel="Cerrar audio de jugadores"
         >
           <p className="py-4 text-lg leading-relaxed text-[#d9d3bf]">
-            Cuando el canal de voz esté listo podrás silenciar aquí a cualquier jugador, solo para ti. Si no conecta, revisa tu internet y el permiso del micrófono.
+            {voice.status === 'error'
+              ? 'Puedes seguir jugando sin voz. Usa «Reintentar» cuando quieras volver a conectar el audio de la mesa.'
+              : 'Cuando el canal de voz esté listo podrás silenciar aquí a cualquier jugador, solo para ti. Si no conecta, revisa tu internet y el permiso del micrófono.'}
           </p>
         </PlayerSheet>
       </>
@@ -96,10 +174,12 @@ export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceCha
   return (
     <LiveKitRoom
       video={false}
-      audio={true}
-      token={token}
-      serverUrl={url}
+      audio={!isAdminMuted && !isSelfMuted}
+      token={voice.token}
+      serverUrl={voice.url}
       connect={true}
+      onError={handleError}
+      onDisconnected={disconnected}
       options={{
         adaptiveStream: true,
         dynacast: true,
@@ -139,14 +219,24 @@ export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceCha
         </div>
       </StartAudio>
 
-       <CustomMicToggle forcedMuted={isAdminMuted} />
+      {micFailure === voice && <p role="alert">No pudimos activar el micrófono. Puedes seguir escuchando.</p>}
+      <CustomMicToggle forcedMuted={isAdminMuted} onUserMuteChange={muted => {
+        setIsSelfMuted(muted);
+        if (!muted) setMicFailure(previous => previous === voice ? null : previous);
+      }} />
 
       {mounted && <PlayerAudioModal isOpen={isAudioModalOpen} onClose={() => setIsAudioModalOpen(false)} />}
     </LiveKitRoom>
   );
 }
 
-function CustomMicToggle({ forcedMuted }: { forcedMuted: boolean }) {
+function CustomMicToggle({
+  forcedMuted,
+  onUserMuteChange,
+}: {
+  forcedMuted: boolean;
+  onUserMuteChange: (muted: boolean) => void;
+}) {
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const connectionState = useConnectionState();
   const { microphone: micPermission } = useGamePermissions();
@@ -179,10 +269,13 @@ function CustomMicToggle({ forcedMuted }: { forcedMuted: boolean }) {
       return;
     }
 
+    const nextEnabled = !isMicrophoneEnabled;
     setIsPending(true);
     try {
-      await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
-    } catch (e: any) {
+      await localParticipant.setMicrophoneEnabled(nextEnabled);
+      setMicNotice(null);
+      onUserMuteChange(!nextEnabled);
+    } catch (e: unknown) {
       console.error('Failed to toggle mic', e);
       setMicNotice('No se pudo activar el micrófono. Revisa los permisos o el dispositivo.');
     } finally {

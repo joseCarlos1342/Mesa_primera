@@ -8,7 +8,6 @@ import { logAdminAction } from "./admin-audit";
 
 const TOKEN_TTL_SECONDS = 60; // 1 minute — just enough for the client to connect
 
-
 /**
  * Genera un token de supervisión de corta vida para que el admin
  * pueda unirse como espectador a una sala específica de Colyseus.
