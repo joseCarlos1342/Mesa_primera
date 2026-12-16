@@ -4,6 +4,25 @@ import { redis } from "./redis";
 const key = "mesa:estable:voice-removals";
 const seatId = /^seat-[0-9a-f-]{36}$/;
 
+// Solo los reintentos dejan un acuse temporal. La ausencia de la tarea nunca
+// basta para afirmar que el proveedor revocó el acceso.
+const receiptKey = (room: string, identity: string) => key + ":confirmed:" + JSON.stringify([room, identity]);
+
+async function confirmed(room: string, identity: string): Promise<boolean> {
+  try {
+    return await redis.get(receiptKey(room, identity)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+async function confirmRetry(room: string, identity: string) {
+  // Guardar antes de borrar. Si se pierde el último acuse, el siguiente
+  // consumidor solo tendrá que limpiar la tarea.
+  await redis.setex(receiptKey(room, identity), 86_400, "1");
+  await redis.zrem(key, JSON.stringify([room, identity]));
+}
+
 // La cola privada solo guarda una sala y un identificador efímero de asiento.
 // Nunca reintentar contra la cuenta, que puede haber vuelto a entrar.
 export async function scheduleVoiceRemoval(room: string, identity: string): Promise<void> {
@@ -22,6 +41,11 @@ const pending = new WeakMap<VoiceRoom, Map<string, string>>();
 
 export async function retireVoiceSeat(room: VoiceRoom, userId: string, identity: string, attempts = 1): Promise<boolean> {
   const seats = pending.get(room) ?? new Map<string, string>();
+  const retry = seats.has(identity);
+  if (retry && (await confirmed(room.roomId, identity) || !seats.has(identity))) {
+    seats.delete(identity);
+    return true;
+  }
   if (seatId.test(identity)) {
     seats.set(identity, userId);
     pending.set(room, seats);
@@ -30,11 +54,23 @@ export async function retireVoiceSeat(room: VoiceRoom, userId: string, identity:
     try {
       if (await LiveKitModerationService.removeParticipant(room.roomId, identity)) {
         seats.delete(identity);
+        if (retry) {
+          try {
+            await confirmRetry(room.roomId, identity);
+          } catch { /* LiveKit ya confirmó. La cola puede repetir la retirada del mismo asiento. */ }
+        }
         return true;
       }
     } catch { /* Reintentar solo contra la identidad original. */ }
   }
-  if (seats.has(identity)) await scheduleVoiceRemoval(room.roomId, identity);
+  if (seatId.test(identity)) {
+    // Otra retirada pudo confirmarse mientras esperábamos a LiveKit.
+    if (!seats.has(identity) || await confirmed(room.roomId, identity)) {
+      seats.delete(identity);
+      return true;
+    }
+    await scheduleVoiceRemoval(room.roomId, identity);
+  }
   return false;
 }
 
@@ -58,8 +94,10 @@ export async function retryVoiceRemovals(): Promise<void> {
   await Promise.all(entries.map(async entry => {
     const [room, identity] = JSON.parse(entry);
     if (typeof room !== "string" || typeof identity !== "string" || !seatId.test(identity)) return;
-    if (await LiveKitModerationService.removeParticipant(room, identity)) {
+    if (await confirmed(room, identity)) {
       await redis.zrem(key, entry);
+    } else if (await LiveKitModerationService.removeParticipant(room, identity)) {
+      await confirmRetry(room, identity);
     }
   }));
 }
