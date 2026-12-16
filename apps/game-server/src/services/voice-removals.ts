@@ -19,6 +19,21 @@ async function withRedisDeadline<T>(operation: Promise<T>): Promise<T> {
   }
 }
 
+// Una reserva o un acuse pueden haberse escrito aunque venza la espera.
+// En ese caso el sondeo queda libre y la misma respuesta continúa en segundo plano.
+async function afterRedis<T>(operation: Promise<T>, next: (value: T) => Promise<unknown>): Promise<void> {
+  let result: T;
+  try {
+    result = await withRedisDeadline(operation);
+  } catch (error) {
+    void operation.then(next, () => {}).catch(() => {
+      console.error("[voz] No se pudo completar una retirada tras una respuesta tardía.");
+    });
+    throw error;
+  }
+  await next(result);
+}
+
 // Cada retirada confirmada deja un acuse temporal. La ausencia de la tarea nunca
 // basta para afirmar que el proveedor revocó el acceso.
 const receiptKey = (room: string, identity: string) => key + ":confirmed:" + JSON.stringify([room, identity]);
@@ -34,8 +49,8 @@ async function confirmed(room: string, identity: string): Promise<boolean> {
 async function confirmRemoval(room: string, identity: string) {
   // Guardar antes de borrar. Si se pierde el último acuse, el siguiente
   // consumidor solo tendrá que limpiar la tarea.
-  await withRedisDeadline(redis.setex(receiptKey(room, identity), 86_400, "1"));
-  await withRedisDeadline(redis.zrem(key, JSON.stringify([room, identity])));
+  await afterRedis(redis.setex(receiptKey(room, identity), 86_400, "1"), () =>
+    withRedisDeadline(redis.zrem(key, JSON.stringify([room, identity]))));
 }
 
 // La cola privada solo guarda una sala y un identificador efímero de asiento.
@@ -124,7 +139,11 @@ const reserve = `
 
 export async function retryVoiceRemovals(): Promise<void> {
   const now = Date.now();
-  const entries = await withRedisDeadline(redis.eval(reserve, 1, key, now, now + 60_000)) as string[];
+  const reservation = redis.eval(reserve, 1, key, now, now + 60_000) as Promise<string[]>;
+  await afterRedis(reservation, processVoiceRemovals);
+}
+
+async function processVoiceRemovals(entries: string[]): Promise<void> {
   await Promise.all(entries.map(async entry => {
     const [room, identity] = JSON.parse(entry);
     if (typeof room !== "string" || typeof identity !== "string" || !seatId.test(identity)) return;

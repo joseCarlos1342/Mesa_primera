@@ -154,6 +154,34 @@ describe("LiveKitModerationService", () => {
     expect(JSON.stringify(vi.mocked(AlertService.emitAsync).mock.calls)).not.toContain("cuenta-privada");
   });
 
+  it.each(["eval", "setex"] as const)("termina la retirada una vez aunque %s responda fuera de plazo", async command => {
+    vi.useFakeTimers();
+    const seat = "seat-00000000-0000-4000-8000-000000000012";
+    const entry = JSON.stringify(["mesa", seat]);
+    const reservation = Promise.withResolvers<string[]>();
+    const receipt = Promise.withResolvers<"OK">();
+    vi.mocked(redis.eval).mockReturnValueOnce(reservation.promise);
+    if (command === "setex") {
+      vi.mocked(redis.setex).mockReturnValueOnce(receipt.promise);
+      reservation.resolve([entry]);
+    }
+    try {
+      const expired = vi.fn();
+      const polling = retryVoiceRemovals().catch(expired);
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(expired).toHaveBeenCalledTimes(1);
+      expect(redis.zrem).not.toHaveBeenCalled();
+      if (command === "eval") reservation.resolve([entry]);
+      else receipt.resolve("OK");
+      await vi.advanceTimersByTimeAsync(0);
+      await polling;
+      expect(removeParticipant).toHaveBeenCalledExactlyOnceWith("mesa", seat, { revokeTokenTs: expect.any(BigInt) });
+      expect(redis.zrem).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("voice-removals"), entry);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("permite al consumidor volver a consultar la cola tras una lectura sin respuesta", async () => {
     vi.useFakeTimers();
     vi.mocked(redis.eval).mockReturnValueOnce(new Promise<never>(() => {})).mockResolvedValue([]);
