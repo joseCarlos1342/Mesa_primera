@@ -1,10 +1,15 @@
+import { Client as GameClient } from '@colyseus/sdk';
 import { EventEmitter, once } from 'node:events';
 import { request } from 'node:http';
+import { redis } from '../services/redis';
 import { initializeSocketIOServer } from '../services/socket';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchMaker, type Client } from 'colyseus';
 import app from '../app.config';
+import { trackBetaSeat } from '../rooms/core/TableSeats';
+import { cancelPendingPlayerReconnection } from '../rooms/core/ConnectionManager';
+import type { BetaMesaRoom } from '../rooms/BetaMesaRoom';
 import type { MesaRoom } from '../rooms/MesaRoom';
 import { recoveryPermit } from '../services/RecoveryPolicy';
 import { SupabaseService } from '../services/SupabaseService';
@@ -14,16 +19,20 @@ import { markRecoveryDegraded, resetRecoveryHealth } from '../services/RecoveryO
 vi.mock('../services/SupabaseService', () => ({
   SupabaseService: {
     validateRecoveryIdentity: vi.fn(async () => true),
+    getVerifiedPlayerDevice: vi.fn(async () => 'actual'),
+    getPlayerDevices: vi.fn(async () => new Map([['jugador', 'actual']])),
     checkTableAccess: vi.fn(async () => ({ blocked: false })),
     canJoinBeta: vi.fn(async () => true),
     trackingRoom: vi.fn(async () => ({ table: 'M-1', room: 'SAL-1' })),
     getBetaTable: vi.fn(async (name: string) => catalogRow(name)),
     getRecoveryTable: vi.fn(async () => catalogRow('Mesa 1')),
+    getWalletSnapshot: vi.fn(async () => ({ balanceCents: 1000, cursor: 1 })),
+    recoverBetaSeat: vi.fn(async () => true),
     releaseTableSeats: vi.fn(async () => true),
   },
 }));
 vi.mock('../services/redis', () => ({
-  redis: {},
+  redis: { get: vi.fn() },
   createRedisSubscriber: () => Object.assign(new EventEmitter(), {
     subscribe: vi.fn(async () => {}), unsubscribe: vi.fn(async () => {}), disconnect: vi.fn(),
   }),
@@ -57,6 +66,8 @@ beforeEach(() => {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
+  vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'actual']]));
+  vi.mocked(SupabaseService.getVerifiedPlayerDevice).mockResolvedValue('actual');
   vi.unstubAllEnvs();
   resetRecoveryHealth();
   setDraining(false);
@@ -65,13 +76,25 @@ afterEach(async () => {
 afterAll(() => app.gracefullyShutdown(false));
 
 describe('admisión por la sala registrada en el motor', () => {
+  it('impone el dispositivo autenticado al entrar y no admite una sesión sustituida', async () => {
+    const created = await matchMaker.createRoom('mesa', options);
+    const room = matchMaker.getLocalRoomById(created.roomId) as MesaRoom;
+    const client = { sessionId: 's' } as Client;
+    const input = { ...options, deviceId: 'inventado' };
+    await room.onAuth(client, input);
+    expect(input.deviceId).toBe('actual');
+    vi.mocked(SupabaseService.getVerifiedPlayerDevice).mockResolvedValueOnce(null);
+    await expect(room.onAuth(client, input)).rejects.toThrow();
+    expect(await room.onAuth(client, { spectator: true })).toBe(true);
+  });
+
   it('toma la capacidad y los montos exclusivamente del catálogo activo', async () => {
     const created = await matchMaker.createRoom('mesa', {
       ...options, maxPlayers: 7, minEntry: 1, minPique: 1, disabledChips: [], isCustom: false,
     });
     const room = matchMaker.getLocalRoomById(created.roomId) as MesaRoom;
     expect(room.references).toMatchObject({ table: 'M-1', room: 'SAL-1' });
-    expect(room.maxClients).toBe(4);
+    expect(room.maxClients).toBe(5); // Cuatro plazas y un transporte para reingresar.
     expect(room.state.maxPlayers).toBe(4);
     expect(room.state.minPique).toBe(1_000_000);
     expect(room.metadata).toMatchObject({
@@ -83,7 +106,7 @@ describe('admisión por la sala registrada en el motor', () => {
     for (const patch of [{ spectator: true }, { userId: '' }, { tableName: '  ' }, { recoveryContext: {} }, { recovery: {} }]) {
       await expect(matchMaker.createRoom('mesa', { ...options, ...patch })).rejects.toThrow();
     }
-    vi.mocked(SupabaseService.validateRecoveryIdentity).mockResolvedValueOnce(false);
+    vi.mocked(SupabaseService.getVerifiedPlayerDevice).mockResolvedValueOnce(null);
     await expect(matchMaker.createRoom('mesa', options)).rejects.toThrow();
     vi.mocked(SupabaseService.canJoinBeta).mockResolvedValueOnce(false);
     await expect(matchMaker.createRoom('mesa', options)).rejects.toThrow();
@@ -246,5 +269,351 @@ describe('privacidad de la partida', () => {
     expect(lines).not.toMatch(/sesion-privada|id-privado|equipo-privado|ApodoPrivado|error-privado/);
     expect(lines).not.toContain(room.state.lastSeed);
     expect(lines).toContain('room_created');
+  });
+});
+
+describe('Beta 1: sesión única', () => {
+  it('dos clientes WebSocket recuperan una sola plaza sin recibir el aviso Redis', async () => {
+    const first = await new GameClient(base).create('mesa', { ...options, chips: 8_000_000 });
+    first.reconnection.enabled = false;
+    first.onMessage('*', () => {});
+    const room = matchMaker.getLocalRoomById(first.roomId) as BetaMesaRoom;
+    const displaced = vi.fn();
+    first.onMessage('ForceLogout', displaced);
+    const left = new Promise<number>(resolve => first.onLeave(code => resolve(code)));
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'nuevo']]));
+    vi.mocked(SupabaseService.getVerifiedPlayerDevice).mockResolvedValue('nuevo');
+    // Sin publicación ni llamada explícita al guardián: debe actuar el reloj de la sala.
+    expect(await left).toBe(4001);
+    expect(displaced).toHaveBeenCalledTimes(1);
+    const next = await new GameClient(base).joinById(first.roomId, { ...options, chips: 8_000_000 });
+    next.onMessage('*', () => {});
+    try {
+      expect(room.state.players.size).toBe(1);
+      expect(room.state.players.get(next.sessionId)).toMatchObject({ deviceId: 'nuevo', chips: 8_000_000 });
+      room.redisSub?.emit('message', 'session_kick', JSON.stringify({ userId: 'jugador', deviceId: 'actual' }));
+      await room.sessions.reconcile();
+      expect(room.state.players.get(next.sessionId)?.connected).toBe(true);
+    } finally {
+      await next.leave();
+    }
+  }, 20_000);
+
+  it('un token corto desplazado no recupera la mesa ni consume la gracia del nuevo ingreso', async () => {
+    const sdk = new GameClient(base);
+    const first = await sdk.create('mesa', { ...options, chips: 8_000_000 });
+    first.reconnection.enabled = false;
+    first.onMessage('*', () => {});
+    const room = matchMaker.getLocalRoomById(first.roomId) as BetaMesaRoom;
+    const token = first.reconnectionToken;
+    await first.leave(false);
+    await vi.waitFor(() => expect(room.state.players.get(first.sessionId)?.connected).toBe(false));
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'nuevo']]));
+    await expect(sdk.reconnect(token)).rejects.toThrow();
+    expect(room.state.players.get(first.sessionId)?.connected).toBe(false);
+    vi.mocked(SupabaseService.getVerifiedPlayerDevice).mockResolvedValue('nuevo');
+    const next = await sdk.joinById(first.roomId, { ...options, chips: 8_000_000 });
+    next.onMessage('*', () => {});
+    expect(room.state.players.size).toBe(1);
+    expect(room.state.players.get(next.sessionId)?.deviceId).toBe('nuevo');
+    await next.leave();
+  });
+
+  async function seat() {
+    const created = await matchMaker.createRoom('mesa', options);
+    const room = matchMaker.getLocalRoomById(created.roomId) as BetaMesaRoom;
+    const client = { sessionId: 's', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await room.onJoin(client, { ...options, deviceId: 'actual', chips: 8_000_000 });
+    const player = room.state.players.get('s')!;
+    return { room, client, player };
+  }
+
+  it('reconcilia tras un aviso perdido y conserva la plaza y las fichas', async () => {
+    const { room, client, player } = await seat();
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValueOnce(new Map([['jugador', 'nuevo']]));
+    await room.sessions.reconcile();
+    expect(client.send).toHaveBeenCalledWith('ForceLogout', expect.any(Object));
+    expect(client.leave).toHaveBeenCalledWith(4001, expect.any(String));
+    expect(room.state.players.get('s')).toBe(player);
+    expect(player.chips).toBe(8_000_000);
+  });
+
+  it('rechaza un retorno si la sesión cambia mientras se confirma la plaza', async () => {
+    const { room, player } = await seat();
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValueOnce(new Map([['jugador', 'nuevo']]));
+    const next = { sessionId: 'cambio', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await expect(room.onJoin(next, { ...options, deviceId: 'actual', chips: 8_000_000 })).rejects.toThrow();
+    expect(room.state.players.get('s')).toBe(player);
+    expect(next.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+  });
+
+  it('expulsa también durante la pausa administrativa si se pierde el aviso', async () => {
+    const { room, client } = await seat();
+    const gameplay = vi.fn();
+    room.clock.setTimeout(gameplay, 1_000);
+    room.state.phase = 'DESCARTE';
+    room.state.adminPaused = true;
+    room.onBeforePatch();
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValueOnce(new Map([['jugador', 'nuevo']]));
+    for (const timer of [...room.clock.delayed]) if (!timer.paused) timer.tick(10_001);
+    await Promise.resolve();
+    expect(gameplay).not.toHaveBeenCalled();
+    expect(room.state.adminPaused).toBe(true);
+    expect(client.send).toHaveBeenCalledWith('ForceLogout', expect.any(Object));
+    expect(client.leave).toHaveBeenCalledWith(4001, expect.any(String));
+  });
+
+  it('un aviso tardío no expulsa al dispositivo vigente', async () => {
+    const { room, client } = await seat();
+    room.redisSub?.emit('message', 'session_kick', JSON.stringify({ userId: 'jugador', deviceId: 'anterior' }));
+    await room.sessions.reconcile();
+    expect(SupabaseService.getPlayerDevices).toHaveBeenCalledWith(['jugador']);
+    expect(client.send).not.toHaveBeenCalledWith('ForceLogout', expect.anything());
+    expect(client.leave).not.toHaveBeenCalled();
+  });
+
+  it('una lectura en vuelo no se solapa ni expulsa otro transporte', async () => {
+    const { room, client } = await seat();
+    const pending = Promise.withResolvers<Map<string, string>>();
+    vi.mocked(SupabaseService.getPlayerDevices).mockReturnValueOnce(pending.promise);
+    const first = room.sessions.reconcile();
+    const second = room.sessions.reconcile();
+    expect(SupabaseService.getPlayerDevices).toHaveBeenCalledTimes(1);
+    const next = { sessionId: 's', ref: { readyState: WebSocket.OPEN }, send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    room.clientMap.set('s', next);
+    pending.resolve(new Map());
+    await Promise.all([first, second]);
+    expect(client.leave).not.toHaveBeenCalled();
+    expect(next.leave).not.toHaveBeenCalled();
+  });
+
+  it('sin confirmación interrumpe el transporte sin atribuir otro inicio de sesión', async () => {
+    const { room, client } = await seat();
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValueOnce(null);
+    await room.sessions.reconcile();
+    expect(client.send).not.toHaveBeenCalledWith('ForceLogout', expect.anything());
+    expect(client.leave).toHaveBeenCalledWith(1013, expect.any(String));
+  });
+
+  it('una solicitud de recuperación sin reserva nunca se convierte en ingreso nuevo', async () => {
+    const { room } = await seat();
+    const other = { sessionId: 'otro', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    await expect(room.onJoin(other, { ...options, userId: 'otro', returnOnly: true, deviceId: 'actual', chips: 8_000_000 }))
+      .rejects.toThrow('reserva');
+    expect(room.state.players.size).toBe(1);
+  });
+
+  it('recupera con joinById la plaza en gracia de una mesa llena sin admitir un quinto jugador', async () => {
+    const sdk = new GameClient(base);
+    const input = { ...options, chips: 8_000_000 };
+    const first = await sdk.create('mesa', input);
+    first.reconnection.enabled = false;
+    first.onMessage('*', () => {});
+    const room = matchMaker.getLocalRoomById(first.roomId) as BetaMesaRoom;
+    const clients = [];
+    try {
+      for (const userId of ['p2', 'p3', 'p4']) {
+        const joined = await sdk.joinById(first.roomId, { ...input, userId });
+        joined.onMessage('*', () => {});
+        clients.push(joined);
+      }
+      expect(room.state.players.size).toBe(4);
+      await first.leave(false);
+      await vi.waitFor(() => expect(room.state.players.get(first.sessionId)?.connected).toBe(false));
+      await expect(sdk.joinById(first.roomId, { ...input, userId: 'p5' })).rejects.toThrow();
+      vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'nuevo']]));
+      vi.mocked(SupabaseService.getVerifiedPlayerDevice).mockResolvedValue('nuevo');
+      const next = await sdk.joinById(first.roomId, { ...input, returnOnly: true });
+      next.onMessage('*', () => {});
+      clients.push(next);
+      expect(room.state.players.size).toBe(4);
+      expect(room.state.players.has(first.sessionId)).toBe(false);
+      expect(room.state.players.get(next.sessionId)).toMatchObject({ deviceId: 'nuevo', chips: 8_000_000 });
+    } finally {
+      cancelPendingPlayerReconnection(room, first.sessionId);
+      await Promise.all(clients.map(c => c.leave()));
+    }
+  });
+
+  it('cuenta las plazas en gracia y las altas simultáneas antes de consultar la base', async () => {
+    const { room, player } = await seat();
+    player.connected = false;
+    room.clientMap.delete('s');
+    const join = (id: string, userId = id) => room.onJoin({
+      sessionId: id, send: vi.fn(), leave: vi.fn(),
+    } as unknown as Client, { ...options, userId, deviceId: 'actual', chips: 8_000_000 });
+    await join('p2');
+    await join('p3');
+    const result = await Promise.allSettled([join('p4'), join('p5')]);
+    expect(result.filter(item => item.status === 'fulfilled')).toHaveLength(1);
+    expect(room.state.players.size).toBe(room.state.maxPlayers);
+    await expect(join('p6')).rejects.toThrow('completa');
+    await join('vuelta', 'jugador');
+    expect(room.state.players.has('s')).toBe(false);
+    expect(room.state.players.get('vuelta')?.connected).toBe(true);
+    expect(room.state.players.size).toBe(room.state.maxPlayers);
+  });
+
+  it('conserva la gracia si el transporte se cierra durante la consulta de sesión', async () => {
+    const { room, client, player } = await seat();
+    room.state.phase = 'DESCARTE';
+    player.cards = '01-O,03-C';
+    const pending = Promise.withResolvers<Map<string, string>>();
+    vi.mocked(SupabaseService.getPlayerDevices).mockReturnValueOnce(pending.promise);
+    const socket = { sessionId: 's', ref: { readyState: 1 }, send: vi.fn(), leave: vi.fn() };
+    const next = socket as unknown as Client;
+    vi.spyOn(room, 'allowReconnection').mockResolvedValue(next);
+    const leaving = room.onLeave(client, 1006);
+    const returning = room.onReconnect(next);
+    socket.ref.readyState = WebSocket.CLOSED;
+    pending.resolve(new Map([['jugador', 'actual']]));
+    try {
+      await expect(returning).rejects.toThrow();
+      await room.onLeave(next, 1006);
+      expect(room.clientMap.has('s')).toBe(false);
+      expect(player.connected).toBe(false);
+      expect(socket.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+      expect(cancelPendingPlayerReconnection(room, 's')).toBe(true);
+    } finally {
+      cancelPendingPlayerReconnection(room, 's');
+      await leaving;
+    }
+  });
+
+  it.each([true, false, null])('solo restituye al titular con reserva confirmada (%s)', async confirmed => {
+    const { room, player } = await seat();
+    player.connected = false;
+    player.chips = 1000;
+    room.clientMap.delete('s');
+    trackBetaSeat(room, 'jugador', 'original');
+    vi.stubEnv('VITEST', undefined);
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.mocked(SupabaseService.recoverBetaSeat).mockResolvedValueOnce(confirmed);
+    const next = { sessionId: 'vuelta', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    const joining = room.onJoin(next, { ...options, deviceId: 'actual', returnOnly: true });
+    if (confirmed) {
+      await joining;
+      expect(room.state.players.get('vuelta')).toMatchObject({ connected: true, chips: 1000 });
+    } else {
+      await expect(joining).rejects.toThrow(/reserva/);
+      expect(room.state.players.get('s')).toBe(player);
+      expect(next.send).not.toHaveBeenCalled();
+    }
+    expect(SupabaseService.recoverBetaSeat).toHaveBeenCalledExactlyOnceWith('jugador', room.roomId, 'original', 'actual');
+  });
+
+  it('la caída de Auth no liquida la plaza al expirar la espera nativa', async () => {
+    const { room, client, player } = await seat();
+    trackBetaSeat(room, 'jugador', 'original');
+    const recover = vi.mocked(SupabaseService.recoverBetaSeat).mockResolvedValueOnce(null);
+    const remove = vi.spyOn(room, 'removePlayer');
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(null);
+    await room.sessions.reconcile();
+    vi.spyOn(room, 'allowReconnection').mockRejectedValue(new Error('plazo agotado'));
+    vi.useFakeTimers();
+    const leaving = room.onLeave(client, 1013);
+    try {
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(remove).not.toHaveBeenCalled();
+      expect(room.state.players.get('s')).toBe(player);
+      expect(room.clientMap.has('s')).toBe(false);
+      expect(recover).not.toHaveBeenCalled();
+      vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'actual']]));
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(recover).toHaveBeenCalledTimes(2);
+      expect(recover).toHaveBeenCalledWith('jugador', room.roomId, 'original', 'actual');
+      expect(remove).not.toHaveBeenCalled();
+      expect(player.connected).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(remove).toHaveBeenCalledTimes(1);
+    } finally {
+      cancelPendingPlayerReconnection(room, 's');
+      vi.useRealTimers();
+      await leaving;
+    }
+  });
+
+  it('cancela la espera de Auth si la sesión vigente recupera la plaza por identidad', async () => {
+    const { room, client, player } = await seat();
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(null);
+    await room.sessions.reconcile();
+    vi.spyOn(room, 'allowReconnection').mockRejectedValue(new Error('plazo agotado'));
+    vi.useFakeTimers();
+    const leaving = room.onLeave(client, 1013);
+    try {
+      await vi.advanceTimersByTimeAsync(5_000);
+      vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'nuevo']]));
+      const next = { sessionId: 'nuevo', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+      await room.onJoin(next, { ...options, deviceId: 'nuevo', chips: 8_000_000 });
+      await vi.advanceTimersByTimeAsync(66_000);
+      expect(room.state.players.size).toBe(1);
+      expect(room.state.players.get('nuevo')).toMatchObject({ connected: true, chips: player.chips });
+      expect(room.clientMap.get('nuevo')).toBe(next);
+    } finally {
+      cancelPendingPlayerReconnection(room, 's');
+      vi.useRealTimers();
+      await leaving;
+    }
+  });
+
+  it('vuelve a validar tras la moderación antes de entregar cartas en la reconexión', async () => {
+    const { room, client, player } = await seat();
+    room.state.phase = 'DESCARTE';
+    player.cards = '01-O,03-C';
+    room.mutedPlayerIds.add('jugador');
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:6380');
+    vi.mocked(redis.get).mockImplementationOnce(async () => {
+      vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(new Map([['jugador', 'nuevo']]));
+      throw new Error('pausa de moderación');
+    });
+    const next = { sessionId: 's', ref: { readyState: WebSocket.OPEN }, send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    vi.spyOn(room, 'allowReconnection').mockResolvedValue(next);
+    const leaving = room.onLeave(client, 1006);
+    try {
+      await expect(room.onReconnect(next)).rejects.toThrow();
+      expect(redis.get).toHaveBeenCalled();
+      expect(player.connected).toBe(false);
+      expect(next.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+    } finally {
+      cancelPendingPlayerReconnection(room, 's');
+      await leaving;
+    }
+  });
+
+  it('cancela la gracia pendiente al cerrar la sala durante una validación', async () => {
+    const { room, client } = await seat();
+    const pending = Promise.withResolvers<Map<string, string>>();
+    vi.mocked(SupabaseService.getPlayerDevices).mockReturnValueOnce(pending.promise);
+    const next = { sessionId: 's', ref: { readyState: WebSocket.OPEN }, send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    vi.spyOn(room, 'allowReconnection').mockResolvedValue(next);
+    const leaving = room.onLeave(client, 1006);
+    const returning = room.onReconnect(next);
+    await room.onDispose();
+    pending.resolve(new Map());
+    await expect(returning).rejects.toThrow();
+    expect(cancelPendingPlayerReconnection(room, 's')).toBe(false);
+    await leaving;
+  });
+
+  it.each([true, false])('comprueba el retorno antes de enviar cartas, válido=%s', async valid => {
+    const { room, client, player } = await seat();
+    player.cards = '01-O,03-C';
+    room.state.phase = 'DESCARTE';
+    const next = { sessionId: 's', ref: { readyState: WebSocket.OPEN }, send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    const reconnect = vi.spyOn(room, 'allowReconnection').mockResolvedValue(next);
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValueOnce(new Map([['jugador', valid ? 'actual' : 'nuevo']]));
+    const leaving = room.onLeave(client, 1006);
+    if (valid) await room.onReconnect(next);
+    else await expect(room.onReconnect(next)).rejects.toThrow();
+    expect(reconnect).toHaveBeenCalledWith(client, 60);
+    if (!valid) {
+      expect(next.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+      expect(player.connected).toBe(false);
+      room.state.players.delete('s');
+      cancelPendingPlayerReconnection(room, 's');
+    }
+    await leaving;
+    if (valid) expect(next.send).toHaveBeenCalledWith('private-cards', ['01-O', '03-C']);
+    expect(SupabaseService.getPlayerDevices).toHaveBeenCalledTimes(1);
   });
 });

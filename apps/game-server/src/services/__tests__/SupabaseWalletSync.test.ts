@@ -109,6 +109,18 @@ describe('SupabaseService — saldo en tiempo real y asientos', () => {
     }
   });
 
+  it('distingue la reserva recuperada, la sustituida y la caída del servicio', async () => {
+    for (const data of [true, false, null]) {
+      mockRpc.mockReturnValueOnce({ abortSignal: vi.fn().mockResolvedValue({ data, error: null }) });
+      await expect(SupabaseService.recoverBetaSeat('u1', 'sala', 'lease', 'actual')).resolves.toBe(data);
+      expect(mockRpc).toHaveBeenLastCalledWith('recover_beta_seat', {
+        p_user_id: 'u1', p_room_id: 'sala', p_lease_id: 'lease', p_device: 'actual',
+      });
+    }
+    mockRpc.mockImplementationOnce(() => { throw new Error('timeout'); });
+    await expect(SupabaseService.recoverBetaSeat('u1', 'sala', 'lease', 'actual')).resolves.toBeNull();
+  });
+
   it('renueva una reserva sin crearla y limita la baja a la reserva vigente', async () => {
     await expect(SupabaseService.renewTableSeats('sala-1', [])).resolves.toBe(false);
     mockRpc.mockReturnValueOnce({ abortSignal: vi.fn().mockResolvedValue({ data: true, error: null }) });

@@ -79,6 +79,7 @@ export interface LobbyTableView {
   readonly minPiqueCents: number
   readonly enabledChips?: number
   readonly state: TableState
+  readonly returnOnly?: boolean
 }
 
 const STATE_LOOK: Record<TableState, { label: string; className: string }> = {
@@ -99,8 +100,9 @@ interface LobbyTableCardProps {
 /** Mesa del lobby sobre paño con canto de nogal: nombre, reglas, ocupación y una acción. */
 export function LobbyTableCard({ table, busy, disabled, onPlay, onClose }: LobbyTableCardProps) {
   const look = STATE_LOOK[table.state]
-  const full = table.state === 'full'
-  const action = full ? 'Mesa llena' : table.isPlaceholder ? 'Abrir mesa' : 'Entrar'
+  const returning = table.returnOnly
+  const full = table.state === 'full' && !returning
+  const action = returning ? 'Recuperar mi plaza' : full ? 'Mesa llena' : table.isPlaceholder ? 'Abrir mesa' : 'Entrar'
   const headingId = `mesa-${table.key}`
   return (
     <article
@@ -185,13 +187,17 @@ export function toTableView(room: {
   maxClients?: number
   metadata?: Record<string, unknown> | null
   _dbConfig?: LobbyTable
-}): LobbyTableView {
+}, balanceCents?: number): LobbyTableView {
   const meta = (room.metadata ?? {}) as Record<string, unknown>
   const db = room._dbConfig
   const isPlaceholder = meta.isPlaceholder === true
-  const capacity = Number(room.maxClients || db?.max_players || 7)
+  const capacity = Number(meta.maxPlayers || room.maxClients || db?.max_players || 7)
   const occupied = isPlaceholder ? 0 : Number((meta.activePlayers as number | undefined) ?? room.clients ?? 0)
   const reserved = Number((meta.totalReservedSeats as number | undefined) ?? occupied)
+  const minEntryCents = Number(meta.minEntry || db?.min_entry_cents || 5_000_000)
+  // La reserva es anónima en el lobby. Solo el motor verifica al titular.
+  const returnOnly = !isPlaceholder && reserved > occupied
+    && (reserved >= capacity || (balanceCents !== undefined && balanceCents < minEntryCents))
   const disabledChips = Array.isArray(meta.disabledChips) ? meta.disabledChips.length : (db?.disabled_chips?.length ?? 0)
   const isCustom = meta.isCustom === true || db?.table_category === 'custom'
   return {
@@ -202,7 +208,8 @@ export function toTableView(room: {
     isCustom,
     occupied,
     capacity,
-    minEntryCents: Number(meta.minEntry || db?.min_entry_cents || 5_000_000),
+    minEntryCents,
+    returnOnly,
     minPiqueCents: Number(db?.min_pique_cents || meta.minPique || 500_000),
     enabledChips: isCustom ? 6 - disabledChips : undefined,
     state: !isPlaceholder && reserved >= capacity ? 'full' : occupied > 0 ? 'waiting' : 'free',

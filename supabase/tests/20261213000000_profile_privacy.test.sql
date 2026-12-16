@@ -18,8 +18,11 @@ INSERT INTO public.profiles(id,username,role,phone,full_name) VALUES
  ('10000000-0000-4000-8000-000000000006','573000000006','player',NULL,NULL);
 INSERT INTO public.friendships(user_id,friend_id,status,nickname_for_friend)
 VALUES ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','accepted','Amigo');
+CREATE TABLE IF NOT EXISTS auth.sessions(id uuid PRIMARY KEY, user_id uuid, created_at timestamptz);
+INSERT INTO auth.sessions(id,user_id,created_at) VALUES
+ ('20000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',now());
 SET LOCAL ROLE authenticated;
-SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
+SET LOCAL request.jwt.claims = '{"sub":"10000000-0000-4000-8000-000000000001","session_id":"20000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
 DO $$ DECLARE col text; BEGIN
   FOREACH col IN ARRAY ARRAY['is_banned','level','id','role','ban_reason','banned_by','banned_at',
     'phone','has_pin','last_device_id','is_online','created_at','updated_at'] LOOP

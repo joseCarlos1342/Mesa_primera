@@ -29,7 +29,7 @@ def sql(sentencia):
     return resultado.stdout.strip()
 
 
-def api(ruta, token, datos=None, *, mime=None, denegar=False, metodo=None, rechazo_sms=None):
+def api(ruta, token, datos=None, *, mime=None, denegar=False, metodo=None, rechazo_sms=None, alta_cerrada=False):
     # Sin redirecciones ni proxies. Los errores no incluyen cabeceras, rutas de objetos ni respuestas.
     conexion = http.client.HTTPConnection(HOST, PORT, timeout=10)
     headers = {'apikey': servicio if token == servicio else anon, 'Authorization': 'Bearer ' + token,
@@ -40,6 +40,11 @@ def api(ruta, token, datos=None, *, mime=None, denegar=False, metodo=None, recha
         respuesta = conexion.getresponse()
         contenido = respuesta.read()
         paso = ruta.split('/object/')[0].split('?')[0].split('/factors/')[0].split('/admin/users/')[0]
+        if alta_cerrada:
+            codigo = json.loads(contenido).get('error_code')
+            exigir(respuesta.status in (400, 403, 422) and codigo == 'signup_disabled',
+                   f'alta cerrada {paso} HTTP {respuesta.status} ({codigo})')
+            return
         if rechazo_sms is not None:
             estado, motivo = rechazo_sms
             exigir(respuesta.status == estado and motivo in contenido, f'pausa de SMS {paso} HTTP {respuesta.status}')
@@ -57,6 +62,26 @@ def api(ruta, token, datos=None, *, mime=None, denegar=False, metodo=None, recha
         return json.loads(contenido) if contenido and 'json' in respuesta.getheader('Content-Type', '') else contenido
     finally:
         conexion.close()
+
+
+def comprobar_altas_cerradas():
+    # Desactivar el hook solo en este clon evita confundir su rechazo con el
+    # interruptor general que se usará antes de instalar el esquema de la beta.
+    import tomllib
+    auth = tomllib.loads((WORK / 'supabase/config.toml').read_text())['auth']
+    exigir(not auth['hook']['before_user_created']['enabled'] and
+           '573000000000' in auth['sms']['test_otp'], 'clon sin hook y con OTP local')
+    exigir(api('/auth/v1/settings', anon).get('disable_signup') is True, 'cierre general de altas')
+    clave = secrets.token_urlsafe(24)
+    api('/auth/v1/signup', anon, {'email': 'alta@example.com', 'password': clave}, alta_cerrada=True)
+    api('/auth/v1/otp', anon, {'phone': '+573000000000', 'create_user': True}, alta_cerrada=True)
+    exigir(sql("SELECT count(*) FROM auth.users") == '0', 'sin altas directas')
+    datos = {'phone': '15550100002', 'password': clave}
+    cuenta = api('/auth/v1/admin/users', servicio, {
+        **datos, 'phone_confirm': True, 'user_metadata': {'username': 'preexistente'}})
+    acceso = api('/auth/v1/token?grant_type=password', anon, datos)
+    exigir(acceso['user']['id'] == cuenta['id'], 'acceso de cuenta existente')
+    print('OK altas directas cerradas por teléfono y correo, acceso de cuenta existente')
 
 
 def alta_controlada():
@@ -90,6 +115,19 @@ def alta_controlada():
     api('/rest/v1/rpc/register_trusted_device', token, {'p_device_id': dispositivo, 'p_trust_days': 30})
     sesion = api('/auth/v1/token?grant_type=password', anon, {'phone': data['phone'], 'password': clave})
     token = sesion['access_token']
+    rotar = '/rest/v1/rpc/rotate_my_profile_device'
+    actual = api(rotar, token, {})
+    exigir(actual == api(rotar, token, {}), 'renovación de la misma sesión')
+    nueva = api('/auth/v1/token?grant_type=password', anon, {'phone': data['phone'], 'password': clave})
+    siguiente = api(rotar, nueva['access_token'], {})
+    exigir(actual != siguiente, 'rotación con otra sesión de Auth')
+    api(rotar, token, {}, denegar=True)
+    api('/auth/v1/logout?scope=local', nueva['access_token'], {}, metodo='POST')
+    exigir(api('/auth/v1/user', token)['id'] == sesion['user']['id'], 'la sesión anterior sigue en Auth')
+    api(rotar, token, {}, denegar=True)
+    token = api('/auth/v1/token?grant_type=password', anon, {'phone': data['phone'], 'password': clave})['access_token']
+    exigir(api(rotar, token, {}) not in (actual, siguiente), 'ingreso posterior al cierre local')
+    print('OK rechazo de la sesión desplazada antes y después del cierre local y acceso posterior')
     for referencia, esperado in [(dispositivo, True), (str(uuid.uuid4()), False)]:
         exigir(api('/rest/v1/rpc/is_device_trusted', token,
                    {'p_phone': data['phone'], 'p_device_id': referencia}) is esperado, 'reconocimiento de dispositivo')
@@ -305,6 +343,9 @@ if __name__ == '__main__':
     anon, servicio = config['ANON_KEY'], config['SERVICE_ROLE_KEY']
     exigir(sql("SELECT NOT EXISTS (SELECT FROM auth.users) AND NOT EXISTS (SELECT FROM public.beta_campaign)"
                " AND NOT EXISTS (SELECT FROM public.ledger)") == 't', 'se necesita un clon nuevo')
+    if os.environ.get('MESA_TEST_SIGNUP_CLOSED') == '1':
+        comprobar_altas_cerradas()
+        raise SystemExit(0)
     exigir(sql("SELECT count(*) FROM pg_trigger WHERE tgrelid='auth.users'::regclass "
                "AND tgname='on_auth_user_created' AND tgenabled='O'") == '1', 'disparador de alta')
     exigir(sql("SELECT count(*) FROM storage.buckets WHERE NOT public AND "

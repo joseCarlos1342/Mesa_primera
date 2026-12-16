@@ -57,11 +57,11 @@ describe('enforceSessionPolicy', () => {
     )
   })
 
-  it('mantiene la sesion protegida por cookie aunque Redis no publique el kick', async () => {
+  it.each(['Redis offline', 'HTTP 429'])('mantiene la sesión por cookie ante %s al publicar', async fallo => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
     const supabase = buildSupabase()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
-    ;(redis.publish as jest.Mock).mockRejectedValue(new Error('Redis offline'))
+    ;(redis.publish as jest.Mock).mockRejectedValue(new Error(fallo))
 
     await expect(enforceSessionPolicy('user-123')).resolves.toBeUndefined()
 

@@ -37,6 +37,9 @@ esac
 # Solo en un clon nuevo. Un reset de la base no sustituye la configuración
 # de un proceso de Auth que ya esté en marcha.
 SMS_RATE="${MESA_TEST_SMS_RATE:-}"
+if [[ "${MESA_TEST_SIGNUP_CLOSED:-}" == 1 ]]; then
+  SMS_RATE=30  # El clon de cierre también usa el receptor local de SMS.
+fi
 if [[ -n "$SMS_RATE" ]]; then
   [[ "$SMS_RATE" == 0 || "$SMS_RATE" == 30 ]] || { echo "Cuota de ensayo inválida" >&2; exit 1; }
   if docker container inspect supabase_auth_Mesa_primera_local >/dev/null 2>&1; then
@@ -57,6 +60,12 @@ fi
 mkdir -p "$WORK/supabase/migrations"
 find "$WORK/supabase/migrations" -maxdepth 1 -name '*.sql' -delete
 sed 's/^project_id = .*/project_id = "Mesa_primera_local"/' "$ROOT/supabase/config.toml" > "$WORK/supabase/config.toml"
+if [[ "${MESA_TEST_SIGNUP_CLOSED:-}" == 1 ]]; then
+  # Reproducir el estado anterior a las migraciones. Solo editar la copia local.
+  sed -i -e '/^\[auth\]$/,/^\[/s/^enable_signup = true$/enable_signup = false/' \
+         -e '/^\[auth.hook.before_user_created\]$/,/^\[/s/^enabled = true$/enabled = false/' \
+         "$WORK/supabase/config.toml"
+fi
 cp "$SCHEMA" "$WORK/supabase/migrations/00000000000000_esquema_remoto.sql"
 
 # El volcado de estructura excluye los objetos gestionados de Auth y las filas

@@ -130,7 +130,7 @@ Para OPS-01 sigue pendiente comprobar [el túnel y Access en destino](../deploym
 Para el panel, usar una cuenta sintética con rol asignado y TOTP verificado. Inyectar `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` y `E2E_ADMIN_TOTP_SECRET` únicamente en el proceso de prueba. No publicar el estado de sesión ni capturas del alta o de los códigos.
 
 - `pnpm run test:e2e e2e/admin-visual.spec.ts` recorre los temas claro y oscuro en 390, 768 y 1440 píxeles. El recorrido completo exige un caso para cada detalle dinámico.
-- `pnpm run test:e2e e2e/admin-blindness.spec.ts` se ejecuta solo en local con una mesa de prueba y tres jugadores sintéticos con saldo. Pasar al proceso `E2E_ADMIN_DEAL` como JSON con el nombre de la mesa en `tableName` y tres sesiones en `players`, cada una con `userId` y `accessToken` efímero. No guardar las sesiones en el repositorio ni imprimirlas. La prueba crea su propia sala, conecta al espectador antes del reparto, confirma que los tres jugadores recibieron cartas y comprueba la supervisión hasta pausar y cerrar esa misma sala. La prueba de `MesaRoom` comprueba también el contenido recibido por el cliente y la separación de los eventos de revelación.
+- `pnpm run test:e2e e2e/admin-blindness.spec.ts` se ejecuta solo en local con una mesa de prueba y tres jugadores sintéticos con saldo. Pasar al proceso `E2E_ADMIN_DEAL` como JSON con el nombre de la mesa en `tableName` y tres sesiones en `players`, cada una con `userId` y `accessToken` efímero. En B1, ejecutar antes `rotate_my_profile_device` con el token de cada jugador para que la sesión local sea la vigente. El motor ignora el dispositivo que proponga el cliente. No guardar las sesiones en el repositorio ni imprimirlas. La prueba crea su propia sala, conecta al espectador antes del reparto, confirma que los tres jugadores recibieron cartas y comprueba la supervisión hasta pausar y cerrar esa misma sala. La prueba de `MesaRoom` comprueba también el contenido recibido por el cliente y la separación de los eventos de revelación.
 - El ensayo SQL incluye `20261215124930_admin_operaciones_b1.test.sql`. La migración de B1 usa la versión `20261215124930` y la de estable usa `20261215135700`. Cada una valida la presencia o ausencia de `public.beta_campaign` antes de cambiar el esquema. Se ensayan por separado con el motor y el panel de su edición. Usar el esquema local ya disponible, la versión correspondiente a ese esquema y `--restore-drill`. El ensayo de recuperación ejecuta por separado la matriz de PostgreSQL y Colyseus.
 
 La migración de órdenes de B1 es `20261215155113_admin_room_commands_b1.sql`. Le sigue `20261215165301_admin_recovery_b1.sql`, que reserva al servidor la rotación de códigos tras verificar el TOTP. La migración `20261215231249_admin_recovery_proof_b1.sql` vincula esa verificación al administrador y al contenido del lote. La prueba comprueba que una autorización caducada, alterada o ya consumida no permita cambiar los códigos. Si el esquema de partida es anterior a `20261215124930`, `--restore-drill` también guarda y restaura la copia previa al panel en `admin_previous`, verifica los permisos anteriores y reaplica las cuatro migraciones. Con `--after 20261215124930` o posterior se comprueba la restauración del esquema inicial, del migrado y de la campaña cerrada si se ejecutó ese caso. Ya no se puede reconstruir la copia anterior al panel. Si el esquema de entrada ya contiene `beta_campaign`, se indican como no aplicables los casos de `REAL_FIXTURES` que requieren el contrato previo a B1. Para ejecutar también esos casos, partir del esquema anterior a la campaña. La prueba de concurrencia exige un único consumo del permiso y una sola confirmación del resultado.
@@ -166,6 +166,18 @@ MESA_TEST_ADMIN_RECOVERY=1 python3 -B supabase/rehearsal/beta_local.py
 ```
 
 Tras la conciliación se crea una identidad sintética de administración en el clon. El ensayo genera el enlace de recuperación en memoria, lo canjea una vez y comprueba el rechazo al repetirlo. Verifica contraseña, TOTP, aprobación del lote con segundo factor, canje de un solo uso por el servidor y sustitución del factor perdido. Falla si falta la migración. Este recorrido prueba Auth y las RPC con sesiones locales. La entrega por SMTP, la interfaz del panel y las redirecciones públicas se comprueban por separado. Detener el clon al acabar, también si falla el ensayo.
+
+### Cierre general de altas en Auth local
+
+Con las variables de estructura y versión anteriores, usar un clon nuevo y sin servicios locales en conflicto. Esta variante reproduce el cierre previo a instalar el filtro de altas. Desactiva el filtro solo en la copia temporal y usa el receptor local de SMS. El ensayo exige `signup_disabled` tanto para el correo como para el teléfono y comprueba que una cuenta creada por el administrador del clon aún puede entrar con contraseña.
+
+```bash
+MESA_TEST_SIGNUP_CLOSED=1 bash supabase/rehearsal/local_supabase.sh start
+MESA_TEST_SIGNUP_CLOSED=1 python3 -B supabase/rehearsal/beta_local.py
+bash supabase/rehearsal/local_supabase.sh stop
+```
+
+Para probar el registro autorizado, iniciar después el clon normal. Ese recorrido sustituye una sesión de Auth, cierra la nueva y verifica que la anterior sigue sin poder registrar su dispositivo. Después comprueba que un nuevo ingreso sí funciona. Las pruebas del motor en `beta-server.test.ts` usan dos clientes WebSocket locales y simulan el perfil confirmado por Supabase.
 
 ### Pausa de SMS en Auth local
 
