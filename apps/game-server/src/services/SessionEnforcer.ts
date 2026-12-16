@@ -75,6 +75,10 @@ export class BetaSessionGuard {
   isClosing(client: Client) { return this.closing.has(client); }
   wasRefused(client: Client) { return this.refused.has(client); }
 
+  isOpen(client: Client) {
+    return 'readyState' in client.ref && client.ref.readyState === WebSocket.OPEN;
+  }
+
   canRestore(client: Client): Promise<boolean> {
     const pending = this.restoring.get(client);
     if (pending) return pending;
@@ -91,7 +95,8 @@ export class BetaSessionGuard {
     const id = player?.supabaseUserId;
     if (!id || !player?.deviceId) return false;
     const devices = await SupabaseService.getPlayerDevices([id]);
-    return !this.room.isDisposedForJoin && this.room.state.players.get(client.sessionId) === player
+    return this.isOpen(client) && !this.room.isDisposedForJoin
+      && this.room.state.players.get(client.sessionId) === player
       && devices?.get(id) === player.deviceId;
   }
 

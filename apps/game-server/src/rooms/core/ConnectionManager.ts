@@ -574,8 +574,16 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
       return;
     }
 
-    if (r.sessions && !await r.sessions.canRestore(reconnectedClient)) {
-      if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
+    const allowed = !r.sessions || await r.sessions.canRestore(reconnectedClient);
+    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
+    if (allowed) await reapplyVoiceMute(r, player, reconnectedClient);
+    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
+      reconnectedClient.leave(4403, "Player no longer in room");
+      return;
+    }
+    if (r.sessions && (!allowed || !r.sessions.isOpen(reconnectedClient))) {
+      // Una baja posterior ya puede haber registrado una nueva espera.
+      if (roomPending.get(client.sessionId) !== pending) return;
       // El token corto ya se consumió. Conservar solo el tiempo restante para
       // que la sesión vigente pueda recuperar la plaza por userId.
       await new Promise<void>(resolve => {
@@ -583,12 +591,6 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
         pending.reject = () => { clearTimeout(timer); resolve(); };
       });
       throw new Error('Reconexión no autorizada');
-    }
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
-    await reapplyVoiceMute(r, player, reconnectedClient);
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
-      reconnectedClient.leave(4403, "Player no longer in room");
-      return;
     }
     player.connected = true;
     r.clientMap.set(client.sessionId, reconnectedClient);

@@ -58,6 +58,7 @@ async function authorizeCreation(options: Record<string, unknown>) {
 const openTables = new Set<string>();
 export class BetaMesaRoom extends MesaRoom {
   private admissionClosed = false;
+  private readonly joining = new Set<string>();
   override readonly sessions: BetaSessionGuard = new BetaSessionGuard(this);
 
   override async onAuth(client: Client, options: Record<string, unknown>) {
@@ -70,6 +71,23 @@ export class BetaMesaRoom extends MesaRoom {
     if (!device) throw new Error('Sesión de jugador no verificada');
     options.deviceId = device;
     return true;
+  }
+
+  override async onJoin(client: Client, options: Record<string, unknown>) {
+    if (options?.spectator === true) return super.onJoin(client, options);
+    const id = options?.userId;
+    if (typeof id !== 'string' || !id || this.joining.has(id)) throw new Error('Ingreso no disponible');
+    // El token corto puede haberse consumido aunque la plaza siga en gracia.
+    // Reservar antes del primer await y contar cada identidad una sola vez.
+    const occupied = new Set(this.joining);
+    for (const player of this.state.players.values()) occupied.add(player.supabaseUserId);
+    if (!occupied.has(id) && occupied.size >= this.state.maxPlayers) throw new Error('Mesa completa');
+    this.joining.add(id);
+    try {
+      await super.onJoin(client, options);
+    } finally {
+      this.joining.delete(id);
+    }
   }
 
   // Colyseus resuelve allowReconnection antes de llamar a este método.

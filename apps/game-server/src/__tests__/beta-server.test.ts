@@ -375,7 +375,7 @@ describe('Beta 1: sesión única', () => {
     const first = room.sessions.reconcile();
     const second = room.sessions.reconcile();
     expect(SupabaseService.getPlayerDevices).toHaveBeenCalledTimes(1);
-    const next = { sessionId: 's', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    const next = { sessionId: 's', ref: { readyState: WebSocket.OPEN }, send: vi.fn(), leave: vi.fn() } as unknown as Client;
     room.clientMap.set('s', next);
     pending.resolve(new Map());
     await Promise.all([first, second]);
@@ -391,11 +391,56 @@ describe('Beta 1: sesión única', () => {
     expect(client.leave).toHaveBeenCalledWith(1013, expect.any(String));
   });
 
+  it('cuenta las plazas en gracia y las altas simultáneas antes de consultar la base', async () => {
+    const { room, player } = await seat();
+    player.connected = false;
+    room.clientMap.delete('s');
+    const join = (id: string, userId = id) => room.onJoin({
+      sessionId: id, send: vi.fn(), leave: vi.fn(),
+    } as unknown as Client, { ...options, userId, deviceId: 'actual', chips: 8_000_000 });
+    await join('p2');
+    await join('p3');
+    const result = await Promise.allSettled([join('p4'), join('p5')]);
+    expect(result.filter(item => item.status === 'fulfilled')).toHaveLength(1);
+    expect(room.state.players.size).toBe(room.state.maxPlayers);
+    await expect(join('p6')).rejects.toThrow('completa');
+    await join('vuelta', 'jugador');
+    expect(room.state.players.has('s')).toBe(false);
+    expect(room.state.players.get('vuelta')?.connected).toBe(true);
+    expect(room.state.players.size).toBe(room.state.maxPlayers);
+  });
+
+  it('conserva la gracia si el transporte se cierra durante la consulta de sesión', async () => {
+    const { room, client, player } = await seat();
+    room.state.phase = 'DESCARTE';
+    player.cards = '01-O,03-C';
+    const pending = Promise.withResolvers<Map<string, string>>();
+    vi.mocked(SupabaseService.getPlayerDevices).mockReturnValueOnce(pending.promise);
+    const socket = { sessionId: 's', ref: { readyState: 1 }, send: vi.fn(), leave: vi.fn() };
+    const next = socket as unknown as Client;
+    vi.spyOn(room, 'allowReconnection').mockResolvedValue(next);
+    const leaving = room.onLeave(client, 1006);
+    const returning = room.onReconnect(next);
+    socket.ref.readyState = WebSocket.CLOSED;
+    pending.resolve(new Map([['jugador', 'actual']]));
+    try {
+      await expect(returning).rejects.toThrow();
+      await room.onLeave(next, 1006);
+      expect(room.clientMap.has('s')).toBe(false);
+      expect(player.connected).toBe(false);
+      expect(socket.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+      expect(cancelPendingPlayerReconnection(room, 's')).toBe(true);
+    } finally {
+      cancelPendingPlayerReconnection(room, 's');
+      await leaving;
+    }
+  });
+
   it('cancela la gracia pendiente al cerrar la sala durante una validación', async () => {
     const { room, client } = await seat();
     const pending = Promise.withResolvers<Map<string, string>>();
     vi.mocked(SupabaseService.getPlayerDevices).mockReturnValueOnce(pending.promise);
-    const next = { sessionId: 's', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    const next = { sessionId: 's', ref: { readyState: WebSocket.OPEN }, send: vi.fn(), leave: vi.fn() } as unknown as Client;
     vi.spyOn(room, 'allowReconnection').mockResolvedValue(next);
     const leaving = room.onLeave(client, 1006);
     const returning = room.onReconnect(next);
@@ -410,7 +455,7 @@ describe('Beta 1: sesión única', () => {
     const { room, client, player } = await seat();
     player.cards = '01-O,03-C';
     room.state.phase = 'DESCARTE';
-    const next = { sessionId: 's', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    const next = { sessionId: 's', ref: { readyState: WebSocket.OPEN }, send: vi.fn(), leave: vi.fn() } as unknown as Client;
     const reconnect = vi.spyOn(room, 'allowReconnection').mockResolvedValue(next);
     vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValueOnce(new Map([['jugador', valid ? 'actual' : 'nuevo']]));
     const leaving = room.onLeave(client, 1006);
