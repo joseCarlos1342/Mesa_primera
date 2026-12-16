@@ -42,12 +42,3 @@ overrides:
 
 minimumReleaseAgeExclude:
   - vite@8.3.5
-  - '@supabase/cli-darwin-arm64@2.122.1'
-  - '@supabase/cli-darwin-x64@2.122.1'
-  - '@supabase/cli-linux-arm64-musl@2.122.1'
-  - '@supabase/cli-linux-arm64@2.122.1'
-  - '@supabase/cli-linux-x64-musl@2.122.1'
-  - '@supabase/cli-linux-x64@2.122.1'
-  - '@supabase/cli-windows-arm64@2.122.1'
-  - '@supabase/cli-windows-x64@2.122.1'
-  - supabase@2.122.1
