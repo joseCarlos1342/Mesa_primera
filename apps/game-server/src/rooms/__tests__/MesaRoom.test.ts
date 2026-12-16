@@ -19956,10 +19956,17 @@ describe('MesaRoom via Colyseus Testing', () => {
       room.state.phase = 'PIQUE';
       room.state.turnPlayerId = internalRoom.seatOrder[0];
       internalRoom.startTurnTimer();
+      const queue = Promise.withResolvers<void>();
+      internalRoom.actionQueue = queue.promise;
       internalRoom.turnTimer.clear();
+      internalRoom.executeTimeoutAction();
+      expect(internalRoom.actionQueue).not.toBe(queue.promise);
       await internalRoom.adminControl(gameId, 'pause');
+      queue.resolve();
+      await internalRoom.actionQueue;
+      expect(internalRoom.turnTimer?.active).not.toBe(true);
       await internalRoom.adminControl(gameId, 'resume');
-      expect(internalRoom.turnTimer.active).toBe(true);
+      expect(internalRoom.turnTimer?.active).toBe(true);
     });
 
     it('control administrativo difiere el relevo si vence la gracia durante la pausa', async () => {

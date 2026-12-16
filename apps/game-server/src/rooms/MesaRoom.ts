@@ -1546,7 +1546,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * La acción depende de la fase y del estado del jugador.
    */
   private executeTimeoutAction() {
-    this.turnTimer = undefined;
+    // Conservar el reloj vencido hasta el próximo cambio de turno permite
+    // distinguir una autoacción descartada por pausa de un turno sin reloj.
     if (this.recoveryLocked || this.financialReviewLocked) return;
     if (this.state.phase === 'PIQUE_REVEAL' && !this.pendingLlevoJuegoPlayerId) {
       handleDismissReveal(this);
