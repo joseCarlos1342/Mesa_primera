@@ -73,6 +73,23 @@ describe('POST /api/livekit', () => {
     process.env = originalEnv
   })
 
+  it('descarta una firma demorada cuando ya caducó la autorización del asiento', async () => {
+    const clock = jest.spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      toJwt.mockImplementationOnce(async () => {
+        clock.mockReturnValue(10_001)
+        return 'livekit-jwt'
+      })
+      const response = await POST(new Request('https://mesa.test/api/livekit', {
+        method: 'POST', body: JSON.stringify({ room: 'mesa-1' }),
+      }) as Parameters<typeof POST>[0])
+      expect(response.status).toBe(503)
+      expect(await response.json()).not.toHaveProperty('token')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('retorna token y url derivando identidad desde la sesión autenticada', async () => {
     const request = new Request('https://mesa.test/api/livekit', {
       method: 'POST',

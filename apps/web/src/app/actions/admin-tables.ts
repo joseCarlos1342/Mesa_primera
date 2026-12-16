@@ -159,7 +159,12 @@ async function engineRequest(command: Record<string, string>) {
     headers: { "Content-Type": "application/json", "x-internal-secret": secret, "x-room-ticket": ticket },
     body: JSON.stringify(command),
   }).catch(() => null);
-  const receipt = response?.ok ? await response.json().catch(() => null) : null;
+  const receipt = response?.ok || response?.status === 409 ? await response.json().catch(() => null) : null;
+  if (response?.status === 409 && (command.action === "close" || command.action === "kick")) {
+    const partial = z.object({ ok: z.literal(false), handCancelled: z.literal(true), auditPending: z.boolean() }).safeParse(receipt);
+    if (partial.success) return partial.data;
+  }
+  if (!response?.ok) throw new Error("Operación no confirmada. No repitas la orden sin revisar la sala y la auditoría.");
   const result = z.object({ ok: z.literal(true), complete: z.boolean().optional(), rooms: z.array(roomOverview).optional(),
     voicePending: z.boolean().optional(), auditPending: z.boolean().optional() }).safeParse(receipt);
   if (!result.success) throw new Error("Operación no confirmada. No repitas la orden sin revisar la sala y la auditoría.");
@@ -167,8 +172,9 @@ async function engineRequest(command: Record<string, string>) {
 }
 
 export async function getActiveGames(options: { requireComplete?: boolean } = {}): Promise<AdminGameView[]> {
-  const { rooms, complete } = await engineRequest({ action: "list" });
-  if (!rooms) throw new Error("No se recibió la lista de salas.");
+  const result = await engineRequest({ action: "list" });
+  if (!result.ok || !result.rooms) throw new Error("No se recibió la lista de salas.");
+  const { rooms, complete } = result;
   if (options.requireComplete && complete !== true) throw new Error("Lista de salas incompleta.");
   return rooms;
 }
@@ -193,6 +199,11 @@ async function controlRoom(target: string, action: "pause" | "resume" | "close" 
   if (action === "kick") command.playerId = roomKey.parse(playerId);
   const result = await engineRequest(command);
   revalidatePath('/admin/tables');
+  if (!result.ok) {
+    const pending = action === "kick" ? "la expulsión" : "el cierre de la sala";
+    const audit = result.auditPending ? " El registro de auditoría está pendiente." : "";
+    return { success: false, warning: `La mano fue cancelada, pero no se confirmó ${pending}.${audit} No repitas la orden. Revisa la sala y la auditoría.` };
+  }
   const notices = [];
   if (result.voicePending) notices.push("No se confirmó la desconexión de voz.");
   if (result.auditPending) notices.push("El resultado final está pendiente de auditoría.");

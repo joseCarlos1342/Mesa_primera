@@ -11,7 +11,7 @@ export async function scheduleVoiceRemoval(room: string, identity: string): Prom
   try {
     await redis.zadd(key, "NX", Date.now() + 15_000, JSON.stringify([room, identity]));
   } catch {
-    console.error("[voz] No se pudo encolar una retirada pendiente.");
+    console.error("[voz] No se pudo encolar una retirada pendiente.", { room, seat: identity });
   }
 }
 

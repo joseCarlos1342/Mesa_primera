@@ -157,10 +157,13 @@ async function retireModeratedVoice(
   return current && previous;
 }
 
-export async function removeModeratedPlayer(r: MesaRoom, requestedId: string): Promise<boolean | "voice_pending"> {
+export async function removeModeratedPlayer(
+  r: MesaRoom, requestedId: string,
+  cancel = (id: string, reason: string) => r.cancelActiveHand(id, reason),
+): Promise<boolean | "voice_pending"> {
   const target = r.state.players.get(requestedId);
   if (!target) return false;
-  if (r.state.phase !== "LOBBY" && !await r.cancelActiveHand(requestedId, "Retiro administrativo del jugador")) return false;
+  if (r.state.phase !== "LOBBY" && !await cancel(requestedId, "Retiro administrativo del jugador")) return false;
   const targetId = currentSessionOf(r, requestedId, target.supabaseUserId);
   if (!targetId) return false;
   const active = r.state.players.get(targetId);

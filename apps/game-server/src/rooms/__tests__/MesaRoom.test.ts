@@ -19755,6 +19755,47 @@ describe('MesaRoom via Colyseus Testing', () => {
       stop.mockRestore();
     });
 
+    it.each(['kick', 'close'])('distingue una mano ya cancelada si otro proceso bloquea durante %s', async action => {
+      const { internalRoom, ids, players } = await activeHand('cancel-confirmed-' + action);
+      const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
+      vi.mocked(SupabaseService.cancelActiveHand).mockImplementationOnce(async () => {
+        internalRoom.financialReviewLocked = true;
+        return { status: 'cancelled', refunds: [], balances: [{ userId: players[0].supabaseUserId, balanceCents: 999, sequence: 4 }] };
+      });
+      try {
+        await expect(internalRoom.adminControl(gameId, action, ids[1])).resolves.toBe('hand_cancelled');
+        expect(players[0].chips).toBe(999);
+        expect(internalRoom.financialReviewLocked).toBe(true);
+        expect(internalRoom.state.players.has(ids[1])).toBe(true);
+        expect(stop).not.toHaveBeenCalled();
+        await expect(internalRoom.adminControl(gameId, action, ids[1])).resolves.toBe(false);
+        expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1);
+      } finally {
+        stop.mockRestore();
+      }
+    });
+
+    it('comparte el acuse si la misma cancelación ya se está procesando', async () => {
+      const { internalRoom, ids } = await activeHand('cancel-shared-receipt');
+      const reply = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.cancelActiveHand>>>();
+      vi.mocked(SupabaseService.cancelActiveHand).mockReturnValueOnce(reply.promise);
+      const pending = internalRoom.cancelActiveHand(ids[1], 'Retiro administrativo del jugador');
+      await vi.waitFor(() => expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1));
+      const kick = internalRoom.adminControl(gameId, 'kick', ids[1]);
+      internalRoom.financialReviewLocked = true;
+      reply.resolve({ status: 'cancelled', refunds: [], balances: [] });
+      await expect(pending).resolves.toBe(false);
+      await expect(kick).resolves.toBe('hand_cancelled');
+      expect(SupabaseService.cancelActiveHand).toHaveBeenCalledTimes(1);
+    });
+
+    it('no afirma rechazo ni cancelación sin acuse del ledger', async () => {
+      const { internalRoom } = await activeHand('cancel-unconfirmed');
+      vi.mocked(SupabaseService.cancelActiveHand).mockResolvedValueOnce({ status: 'uncertain' });
+      await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe('unconfirmed');
+      expect(internalRoom.financialReviewLocked).toBe(true);
+    });
+
     it('control administrativo no desconecta sin confirmación contable', async () => {
       const { internalRoom } = await activeHand('admin-cierre-bloqueado');
       const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);

@@ -48,6 +48,18 @@ describe('control interno de salas', () => {
     expect(finish).toHaveBeenLastCalledWith(ticket, 'unconfirmed')
   })
 
+  it('distingue cancelación contable, resultado incierto y rechazo sin repetir la orden', async () => {
+    const command = { action: 'close', roomId: 'visible', gameId: 'g1' }
+    call.mockResolvedValueOnce('hand_cancelled').mockResolvedValueOnce('unconfirmed').mockResolvedValueOnce(false)
+    const partial = await request(command)
+    expect(partial.status).toHaveBeenCalledWith(409)
+    expect(partial.json).toHaveBeenCalledWith({ ok: false, handCancelled: true, auditPending: false })
+    expect((await request(command)).status).toHaveBeenCalledWith(503)
+    expect((await request(command)).status).toHaveBeenCalledWith(409)
+    expect(finish.mock.calls).toEqual([[ticket, 'hand_cancelled'], [ticket, 'unconfirmed'], [ticket, 'rejected']])
+    expect(call).toHaveBeenCalledTimes(3)
+  })
+
   it('reintenta el acuse sin repetir la orden de cierre', async () => {
     call.mockResolvedValueOnce(true)
     finish.mockResolvedValueOnce(false).mockResolvedValueOnce(true)

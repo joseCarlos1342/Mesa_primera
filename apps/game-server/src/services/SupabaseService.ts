@@ -216,7 +216,7 @@ export class SupabaseService {
     return error === null && data === true;
   }
 
-  static async finishRoomCommand(ticket: string, outcome: 'applied' | 'voice_pending' | 'rejected' | 'unconfirmed'): Promise<boolean> {
+  static async finishRoomCommand(ticket: string, outcome: 'applied' | 'voice_pending' | 'hand_cancelled' | 'rejected' | 'unconfirmed'): Promise<boolean> {
     try {
       const { data, error } = await supabase.rpc('admin_finish_room_command', { p_ticket: ticket, p_outcome: outcome });
       return error === null && data === true;

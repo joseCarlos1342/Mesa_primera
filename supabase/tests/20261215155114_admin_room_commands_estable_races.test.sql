@@ -127,6 +127,37 @@ DO $$ BEGIN
 END $$;
 
 -- Interrumpir la auditoría debe revertir también la sanción.
+-- La cancelación ya está confirmada, aunque la orden completa siga sin confirmar.
+DO $$ DECLARE
+  a uuid:='71000000-0000-4000-8100-000000000001';
+  cmd jsonb;
+  ticket uuid;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub',a::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
+  FOR cmd IN SELECT value FROM jsonb_array_elements('[
+    {"action":"close","roomId":"mesa","gameId":"mano"},
+    {"action":"kick","roomId":"mesa","gameId":"mano","playerId":"p1"},
+    {"action":"pause","roomId":"mesa","gameId":"mano"}
+  ]') LOOP
+    ticket := public.admin_issue_room_command(cmd);
+    IF NOT public.admin_claim_room_command(ticket,cmd) THEN RAISE EXCEPTION 'Falta autorización'; END IF;
+    IF cmd->>'action'='pause' THEN
+      IF public.admin_finish_room_command(ticket,'hand_cancelled')
+        OR NOT public.admin_finish_room_command(ticket,'rejected')
+      THEN RAISE EXCEPTION 'Se aceptó una cancelación ajena a la orden'; END IF;
+      CONTINUE;
+    END IF;
+    IF NOT public.admin_finish_room_command(ticket,'hand_cancelled') THEN RAISE EXCEPTION 'Falta cancelación confirmada'; END IF;
+    IF NOT public.admin_finish_room_command(ticket,'hand_cancelled')
+      OR public.admin_finish_room_command(ticket,'rejected')
+    THEN RAISE EXCEPTION 'Se perdió el resultado original'; END IF;
+    IF (SELECT count(*) FROM public.admin_audit_log WHERE action='room_command_unconfirmed'
+        AND details @> cmd AND details->>'commandId'=ticket::text AND details->>'outcome'='hand_cancelled')<>1
+    THEN RAISE EXCEPTION 'Falta el registro de la cancelación parcial'; END IF;
+  END LOOP;
+END $$;
+
 -- Consumir el permiso no libera el presupuesto de emisión.
 DO $$ DECLARE
   a uuid:='71000000-0000-4000-8100-000000000001';
