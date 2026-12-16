@@ -1,5 +1,5 @@
 import { retireVoiceSeat } from '../../services/voice-removals';
-import { transferVoiceSeat, voiceIdentity } from '../voice-authorization';
+import { detachVoiceSeat, transferVoiceSeat, voiceIdentity } from '../voice-authorization';
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { Player } from "../../schemas/GameState";
@@ -64,7 +64,7 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
 
 async function revokeVoiceParticipant(room: MesaRoom, player: Player): Promise<void> {
   if (!player.supabaseUserId) return;
-  await retireVoiceSeat(room, player.supabaseUserId, voiceIdentity(player));
+  await retireVoiceSeat(room, player.supabaseUserId, detachVoiceSeat(room, player));
 }
 
 interface MesaMetadataLike {

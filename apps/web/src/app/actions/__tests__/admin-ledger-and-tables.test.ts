@@ -172,6 +172,13 @@ describe('admin table actions', () => {
       await expect(setGameStatus('r1:g1', 'paused')).resolves.toMatchObject({ success: true, warning: expect.stringMatching(/auditoría/) })
     })
 
+    it.each([false, undefined])('reserva el recuento en vivo para listados completos, confirmación %s', async complete => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()] }, authorize))
+      send.mockResolvedValue({ ok: true, json: async () => ({ ok: true, complete, rooms: [] }) })
+      await expect(getActiveGames()).resolves.toEqual([])
+      await expect(getActiveGames({ requireComplete: true })).rejects.toThrow(/incompleta/)
+    })
+
     it('excluye los potes y los campos privados incluso ante una respuesta ampliada', async () => {
       const room = { id: 'r1', gameId: 'g1', status: 'playing', name: 'Mesa', max_players: 7,
         min_bet_cents: 5000000,

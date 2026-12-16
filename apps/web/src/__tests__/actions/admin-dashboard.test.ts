@@ -151,6 +151,7 @@ describe('Admin Dashboard Server Actions', () => {
     const client = setupDashboardClient({ playersByRoom: [2, 0, 1] });
     const result = await getAdminDashboardStats();
     expect(getActiveGames).toHaveBeenCalledTimes(1);
+    expect(getActiveGames).toHaveBeenCalledWith({ requireComplete: true });
     expect(result).toMatchObject({ activeGames: 2, activeGamesSource: 'motor' });
     expect(client.from).not.toHaveBeenCalledWith('games');
   });

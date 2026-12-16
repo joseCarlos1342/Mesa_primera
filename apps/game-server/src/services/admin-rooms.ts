@@ -48,7 +48,10 @@ export const adminRooms: RequestHandler = async (req, res) => {
         return;
       }
       const summaries = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
-      res.json({ ok: true, rooms: summaries });
+      // Un resumen nulo omite deliberadamente una sala cerrada o en recuperación.
+      // Un fallo de transporte, en cambio, impide confirmar el total.
+      const complete = results.every(result => result.status === "fulfilled");
+      res.json({ ok: true, complete, rooms: summaries });
       return;
     }
     const result = visible.some(room => room.roomId === roomId)

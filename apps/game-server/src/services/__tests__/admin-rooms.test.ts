@@ -59,15 +59,15 @@ describe('control interno de salas', () => {
 
   it('solo lista los resúmenes públicos confirmados', async () => {
     call.mockResolvedValueOnce({ id: 'visible' }).mockResolvedValueOnce(null)
-    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, rooms: [{ id: 'visible' }] })
+    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, complete: true, rooms: [{ id: 'visible' }] })
     expect(call).toHaveBeenCalledTimes(1)
-    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, rooms: [] })
+    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, complete: true, rooms: [] })
   })
 
   it('mantiene las salas disponibles si una desaparece y avisa si fallan todas', async () => {
     query.mockResolvedValueOnce([{ roomId: 'visible' }, { roomId: 'cerrada' }])
     call.mockResolvedValueOnce({ id: 'visible' }).mockRejectedValue(new Error('no disponible'))
-    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, rooms: [{ id: 'visible' }] })
+    expect((await request({ action: 'list' })).json).toHaveBeenCalledWith({ ok: true, complete: false, rooms: [{ id: 'visible' }] })
     expect((await request({ action: 'list' })).status).toHaveBeenCalledWith(503)
   })
 

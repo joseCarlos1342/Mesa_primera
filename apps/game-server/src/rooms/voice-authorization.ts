@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-// Una reconexión conserva el asiento. Una admisión posterior obtiene otra identidad,
-// de modo que una retirada en tránsito nunca seleccione su conexión de voz.
+// La reconexión conserva la identidad solo mientras no haya empezado su retirada.
 const seats = new WeakMap<VoiceAuthorizationPlayer, string>();
 
 // Un mandato de sanción puede llegar después de la salida del asiento.
@@ -28,9 +27,23 @@ export function voiceIdentity(player: VoiceAuthorizationPlayer): string {
   return seats.get(player) ?? player.supabaseUserId ?? '';
 }
 
+// La recuperación puede conservar al jugador aunque la voz ya esté saliendo.
+// Desvincular antes de esperar a LiveKit impide transferir una baja en curso.
+export function detachVoiceSeat(room: object, player: VoiceAuthorizationPlayer): string {
+  const identity = voiceIdentity(player);
+  if (seats.has(player)) {
+    rememberDepartedVoice(room, player);
+    seats.delete(player);
+  }
+  return identity;
+}
+
 export function transferVoiceSeat(previous: VoiceAuthorizationPlayer, next: VoiceAuthorizationPlayer) {
   const identity = seats.get(previous);
-  if (identity && previous.supabaseUserId === next.supabaseUserId) seats.set(next, identity);
+  if (identity && previous.supabaseUserId === next.supabaseUserId) {
+    seats.delete(previous);
+    seats.set(next, identity);
+  }
 }
 
 export interface VoiceAuthorizationPlayer {
