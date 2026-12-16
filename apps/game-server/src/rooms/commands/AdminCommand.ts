@@ -1,5 +1,5 @@
 import { clearPreviousVoices, retireVoiceSeat } from "../../services/voice-removals";
-import { departedVoice, voiceIdentity } from "../voice-authorization";
+import { departedVoice, sanctionVoiceIdentity, voiceIdentity } from "../voice-authorization";
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { LiveKitModerationService } from "../../services/LiveKitModerationService";
@@ -112,7 +112,7 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
         room.removePlayer(sessionId);
         targetClient?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
         kicked = true;
-        confirmations.set(key, { userId: proof.userId, voiceId: voiceIdentity(active), expiresAt: now + 30_000 });
+        confirmations.set(key, { userId: proof.userId, voiceId: sanctionVoiceIdentity(active), expiresAt: now + 30_000 });
       } else {
         kicked = confirmations.get(key)?.userId === proof.userId;
       }

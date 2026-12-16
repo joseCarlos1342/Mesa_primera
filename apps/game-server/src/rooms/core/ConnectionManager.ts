@@ -47,17 +47,17 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
   } catch {
     return;
   }
-  if (room.state.players.get(client.sessionId) !== player) return;
+  if (room.state.players.get(client.sessionId) !== player || !room.mutedPlayerIds.has(identity)) return;
   if (!persisted) {
     room.mutedPlayerIds.delete(identity);
     await LiveKitModerationService.unmuteParticipant(room.roomId, voiceIdentity(player));
-    if (room.state.players.get(client.sessionId) === player) {
+    if (room.state.players.get(client.sessionId) === player && !room.mutedPlayerIds.has(identity)) {
       client.send("admin:unmuted", { playerId: client.sessionId });
     }
     return;
   }
   await LiveKitModerationService.muteParticipant(room.roomId, voiceIdentity(player));
-  if (room.state.players.get(client.sessionId) === player) {
+  if (room.state.players.get(client.sessionId) === player && room.mutedPlayerIds.has(identity)) {
     client.send("admin:muted", { reason: "Silenciado por admin", muted: true });
   }
 }
@@ -509,7 +509,8 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   if (consented) {
     console.log(`[RECONNECT:ABANDON] ${player.nickname} (${client.sessionId}) — desconexión explícita (code=${code}), phase=${r.state.phase}`);
     await revokeVoiceParticipant(r, player);
-    if (r.financialReviewLocked || r.recoveryLocked) return;
+    // Una sanción pudo retirar al jugador mientras se cerraba el audio.
+    if (r.financialReviewLocked || r.recoveryLocked || r.state.players.get(client.sessionId) !== player) return;
     r.removePlayer(client.sessionId);
     return;
   }

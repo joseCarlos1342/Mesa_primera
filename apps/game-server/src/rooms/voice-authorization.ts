@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto';
 
 // La reconexión conserva la identidad solo mientras no haya empezado su retirada.
 const seats = new WeakMap<VoiceAuthorizationPlayer, string>();
+// Solo la sanción puede consultar la identidad ya separada de este jugador.
+// No se transfiere al reconectar ni se vuelve a entregar al navegador.
+const detached = new WeakMap<VoiceAuthorizationPlayer, string>();
+
+export function sanctionVoiceIdentity(player: VoiceAuthorizationPlayer): string {
+  return seats.get(player) ?? detached.get(player) ?? '';
+}
 
 // Un mandato de sanción puede llegar después de la salida del asiento.
 // Su comprobante dura 30 s. La identidad anterior nunca se entrega al navegador.
@@ -33,6 +40,7 @@ export function detachVoiceSeat(room: object, player: VoiceAuthorizationPlayer):
   const identity = voiceIdentity(player);
   if (seats.has(player)) {
     rememberDepartedVoice(room, player);
+    detached.set(player, identity);
     seats.delete(player);
   }
   return identity;
