@@ -15,6 +15,7 @@ export type AdminDashboardStats = {
   pendingDeposits: number;
   pendingWithdrawals: number;
   activeGames: number | null;
+  occupiedSeats: number | null;
   activeGamesSource: "motor" | "estimacion" | "sin_datos";
   ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO";
   ledgerIntegrityDiff: number;
@@ -73,10 +74,12 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
 
   // Usar la misma consulta protegida de Mesas. Los espectadores no ocupan asiento.
   let activeGames: number | null = null;
+  let occupiedSeats: number | null = null;
   let activeGamesSource: AdminDashboardStats["activeGamesSource"] = "sin_datos";
   try {
     const rooms = await getActiveGames({ requireComplete: true });
     activeGames = rooms.filter(room => room.players.length > 0).length;
+    occupiedSeats = rooms.reduce((total, room) => total + room.players.length, 0);
     activeGamesSource = "motor";
   } catch {
     try {
@@ -226,6 +229,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     pendingDeposits: pendingDepositsCount || 0,
     pendingWithdrawals: pendingWithdrawalsCount || 0,
     activeGames,
+    occupiedSeats,
     activeGamesSource,
     ledgerIntegrityStatus,
     ledgerIntegrityDiff,
