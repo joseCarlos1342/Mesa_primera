@@ -268,6 +268,54 @@ describe("LiveKitModerationService", () => {
     expect(removeParticipant).toHaveBeenCalledWith("room-1", "user-1");
   });
 
+  it.each([true, false])("respeta la última orden de voz por asiento sin bloquear a otros (primero silenciar: %s)", async muteFirst => {
+    const firstUpdate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const changes: boolean[] = [];
+    updateParticipant.mockImplementation(async (_room, id, { permission }) => {
+      if (id !== "asiento") return;
+      if (permission.canPublish !== muteFirst) {
+        started.resolve();
+        await firstUpdate.promise;
+      }
+      changes.push(permission.canPublish);
+    });
+    const setMute = (mute: boolean) => mute
+      ? LiveKitModerationService.muteParticipant("mesa", "asiento")
+      : LiveKitModerationService.unmuteParticipant("mesa", "asiento");
+    try {
+      const first = setMute(muteFirst);
+      await started.promise;
+      const last = setMute(!muteFirst);
+      await expect(LiveKitModerationService.muteParticipant("mesa", "otro")).resolves.toBe(true);
+      firstUpdate.resolve();
+      await expect(Promise.all([first, last])).resolves.toEqual([true, true]);
+      expect(changes).toEqual([!muteFirst, muteFirst]);
+    } finally {
+      firstUpdate.resolve();
+      updateParticipant.mockReset();
+    }
+  });
+
+  it("una orden fallida libera la siguiente al terminar todas sus pistas", async () => {
+    const track = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    getParticipant.mockResolvedValueOnce({ tracks: [{ sid: "A" }, { sid: "B" }] });
+    mutePublishedTrack.mockRejectedValueOnce(new Error("pista retirada")).mockImplementationOnce(() => {
+      started.resolve();
+      return track.promise;
+    });
+    const first = LiveKitModerationService.unmuteParticipant("mesa", "asiento");
+    await started.promise;
+    const last = LiveKitModerationService.muteParticipant("mesa", "asiento");
+    await LiveKitModerationService.muteParticipant("mesa", "otro");
+    const calls = getParticipant.mock.calls.filter(([, id]) => id === "asiento").length;
+    track.resolve();
+    await expect(Promise.all([first, last])).resolves.toEqual([false, true]);
+    expect(calls).toBe(1);
+    expect(updateParticipant).toHaveBeenLastCalledWith("mesa", "asiento", { permission: { canPublish: false } });
+  });
+
   it("silencia todas las pistas publicadas por el jugador", async () => {
     await expect(LiveKitModerationService.muteParticipant("room-1", "user-1")).resolves.toBe(true);
 
