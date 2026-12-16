@@ -191,25 +191,28 @@ export async function handleAdminMute(room: MesaRoom, _client: Client, message: 
     return;
   }
 
-  const muteKey = target.supabaseUserId || targetId;
-  r.mutedPlayerIds.add(muteKey);
+  const muteKey = target.supabaseUserId;
   try {
-    await redis.setex(`voice-muted:${r.roomId}:${target.supabaseUserId}`, 7200, "1");
+    await redis.setex(`voice-muted:${r.roomId}:${muteKey}`, 7200, "1");
   } catch {
-    r.mutedPlayerIds.delete(muteKey);
     _client.send("admin:mute-failed", { playerId: targetId });
     return;
   }
 
-  // Notify the target client so its LiveKit publication is disabled immediately.
-  const targetClient = r.clientMap.get(targetId);
-  if (targetClient) {
-    targetClient.send("admin:muted", {
-      reason: message.reason || "Silenciado por admin",
-      muted: true,
-    });
+  // La sesión y su asiento de voz pudieron cambiar mientras Redis confirmaba.
+  r.mutedPlayerIds.add(muteKey);
+  const sessionId = currentSessionOf(r, targetId, muteKey);
+  const active = sessionId ? r.state.players.get(sessionId) : undefined;
+  if (!sessionId || !active) {
+    _client.send("admin:mute-failed", { playerId: targetId });
+    broadcastModerationState(r);
+    return;
   }
-  const identity = voiceIdentity(target);
+  const identity = voiceIdentity(active);
+  r.clientMap.get(sessionId)?.send("admin:muted", {
+    reason: message.reason || "Silenciado por admin",
+    muted: true,
+  });
   const [liveKitMuted, retired] = await Promise.all([
     LiveKitModerationService.muteParticipant(r.roomId, identity).catch(() => false),
     clearPreviousVoices(r, muteKey, identity),
@@ -243,21 +246,27 @@ export async function handleAdminUnmute(room: MesaRoom, _client: Client, message
     return;
   }
 
-  const muteKey = target.supabaseUserId || targetId;
-  const liveKitUnmuted = target.supabaseUserId
-    ? await LiveKitModerationService.unmuteParticipant(r.roomId, voiceIdentity(target))
-    : false;
+  const muteKey = target.supabaseUserId;
   try {
-    await redis.del(`voice-muted:${r.roomId}:${target.supabaseUserId}`);
+    await redis.del(`voice-muted:${r.roomId}:${muteKey}`);
   } catch {
     _client.send("admin:unmute-failed", { playerId: targetId });
     return;
   }
+
   r.mutedPlayerIds.delete(muteKey);
-  const targetClient = r.clientMap.get(targetId);
-  targetClient?.send("admin:unmuted", { playerId: targetId });
-  _client.send("admin:unmuted", { playerId: targetId });
-  if (!liveKitUnmuted) _client.send("admin:unmute-failed", { playerId: targetId });
+  const sessionId = currentSessionOf(r, targetId, muteKey);
+  const active = sessionId ? r.state.players.get(sessionId) : undefined;
+  const identity = active && voiceIdentity(active);
+  const restored = identity && await LiveKitModerationService.unmuteParticipant(r.roomId, identity).catch(() => false);
+  const currentId = currentSessionOf(r, targetId, muteKey);
+  const current = currentId ? r.state.players.get(currentId) : undefined;
+  if (restored && currentId && current && voiceIdentity(current) === identity && !r.mutedPlayerIds.has(muteKey)) {
+    r.clientMap.get(currentId)?.send("admin:unmuted", { playerId: currentId });
+    _client.send("admin:unmuted", { playerId: currentId });
+  } else {
+    _client.send("admin:unmute-failed", { playerId: targetId });
+  }
   broadcastModerationState(r);
 }
 

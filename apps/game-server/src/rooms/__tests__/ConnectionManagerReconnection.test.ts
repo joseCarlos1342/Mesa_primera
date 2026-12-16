@@ -8,7 +8,7 @@ import { releaseTableSeat, verifyBetaSeats } from '../core/TableSeats';
 import { getWalletCursor, setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
-import { handleAdminKick, handleAdminMute, handleSanctionKick } from '../commands/AdminCommand';
+import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleSanctionKick } from '../commands/AdminCommand';
 import { SupabaseService } from '../../services/SupabaseService';
 import { checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
 
@@ -19,7 +19,7 @@ vi.mock('../../services/SupabaseService', () => ({ SupabaseService: {
   renewTableSeats: vi.fn().mockResolvedValue(true), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn(),
 } }));
 vi.mock('../core/WalletSync', { spy: true });
-vi.mock('../../services/redis', () => ({ redis: { get: vi.fn(), call: vi.fn(), setex: vi.fn(), zadd: vi.fn() } }));
+vi.mock('../../services/redis', () => ({ redis: { get: vi.fn(), call: vi.fn(), setex: vi.fn(), del: vi.fn(), zadd: vi.fn() } }));
 vi.mock('../../services/LiveKitModerationService', () => ({ LiveKitModerationService: { muteParticipant: vi.fn(), unmuteParticipant: vi.fn(), removeParticipant: vi.fn() } }));
 
 function setup() {
@@ -319,6 +319,78 @@ describe('ConnectionManager reconexión', () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith(data.roomId, original.identity);
     expect(data.state.players.has('p1')).toBe(false);
     expect(data.state.players.get('p3')?.connected).toBe(true);
+  });
+
+  it('silencia el asiento y el cliente vigentes si cambia la sesión durante la escritura en Redis', async () => {
+    const { data, room, oldClient } = setup();
+    Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
+    const player = Object.assign(new Player(), { id: 'p1', connected: true, supabaseUserId: 'user-1' });
+    data.state.players.set('p1', player);
+    data.clientMap.set('p1', oldClient);
+    const voice = resolveVoiceAuthorization([player], [], 'user-1');
+    if (!voice.authorized || voice.role !== 'player') throw new Error('Sin voz inicial');
+    const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
+    data.spectators.set('admin', admin);
+    const write = Promise.withResolvers<'OK'>();
+    vi.mocked(redis.setex).mockReturnValueOnce(write.promise);
+    const silence = vi.mocked(LiveKitModerationService.muteParticipant).mockClear().mockResolvedValue(true);
+    vi.stubEnv('REDIS_URL', 'redis://test');
+    try {
+      const action = handleAdminMute(room, admin, { playerId: 'p1' });
+      player.connected = false;
+      const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+      await handleConnectionJoin(room, joined, { userId: 'user-1' });
+      write.resolve('OK');
+      await action;
+      expect(silence).toHaveBeenCalledExactlyOnceWith(data.roomId, voice.identity);
+      expect(oldClient.send).not.toHaveBeenCalledWith('admin:muted', expect.anything());
+      expect(joined.send).toHaveBeenCalledWith('admin:muted', expect.objectContaining({ muted: true }));
+      expect(admin.send).toHaveBeenCalledWith('admin:moderation-state', { mutedPlayerIds: ['p3'] });
+    } finally {
+      vi.unstubAllEnvs();
+      silence.mockReset();
+    }
+  });
+
+  it.each([true, false])('solo reactiva el asiento vigente tras confirmar el borrado en Redis (%s)', async confirmed => {
+    const { data, room, oldClient } = setup();
+    const player = Object.assign(new Player(), { id: 'p1', connected: true, supabaseUserId: 'user-1' });
+    data.state.players.set('p1', player);
+    data.clientMap.set('p1', oldClient);
+    data.mutedPlayerIds.add('user-1');
+    const voice = resolveVoiceAuthorization([player], [], 'user-1');
+    if (!voice.authorized || voice.role !== 'player') throw new Error('Sin voz inicial');
+    const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
+    data.spectators.set('admin', admin);
+    const deletion = Promise.withResolvers<number>();
+    vi.mocked(redis.del).mockReturnValueOnce(deletion.promise);
+    vi.mocked(redis.get).mockResolvedValueOnce('1');
+    const resume = vi.mocked(LiveKitModerationService.unmuteParticipant).mockClear().mockResolvedValue(true);
+    vi.stubEnv('REDIS_URL', 'redis://test');
+    try {
+      const action = handleAdminUnmute(room, admin, { playerId: 'p1' });
+      player.connected = false;
+      const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+      await handleConnectionJoin(room, joined, { userId: 'user-1', chips: 6_000_000 });
+      if (confirmed) deletion.resolve(1);
+      else deletion.reject(new Error('offline'));
+      await action;
+      expect(data.mutedPlayerIds.has('user-1')).toBe(!confirmed);
+      expect(oldClient.send).not.toHaveBeenCalledWith('admin:unmuted', expect.anything());
+      if (confirmed) {
+        expect(resume).toHaveBeenCalledExactlyOnceWith(data.roomId, voice.identity);
+        expect(joined.send).toHaveBeenCalledWith('admin:unmuted', { playerId: 'p3' });
+        expect(admin.send).toHaveBeenCalledWith('admin:unmuted', { playerId: 'p3' });
+      } else {
+        expect(resume).not.toHaveBeenCalled();
+        expect(joined.send).not.toHaveBeenCalledWith('admin:unmuted', expect.anything());
+        expect(admin.send).toHaveBeenCalledWith('admin:unmute-failed', expect.anything());
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      resume.mockReset();
+      vi.mocked(LiveKitModerationService.muteParticipant).mockClear();
+    }
   });
 
   it('el reemplazo de sesión mantiene la voz si no comenzó ninguna retirada', async () => {
