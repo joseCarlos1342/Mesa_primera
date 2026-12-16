@@ -1,8 +1,23 @@
+import { AlertService } from "./AlertService";
 import { LiveKitModerationService } from "./LiveKitModerationService";
 import { redis } from "./redis";
 
 const key = "mesa:b1:voice-removals";
 const seatId = /^seat-[0-9a-f-]{36}$/;
+
+// Limitar solo las órdenes de voz. Una respuesta tardía sigue siendo segura
+// porque la tarea, el acuse y la revocación se refieren al mismo asiento único.
+async function withRedisDeadline<T>(operation: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Redis no respondió a tiempo")), 1_000);
+  });
+  try {
+    return await Promise.race([operation, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Cada retirada confirmada deja un acuse temporal. La ausencia de la tarea nunca
 // basta para afirmar que el proveedor revocó el acceso.
@@ -10,7 +25,7 @@ const receiptKey = (room: string, identity: string) => key + ":confirmed:" + JSO
 
 async function confirmed(room: string, identity: string): Promise<boolean> {
   try {
-    return await redis.get(receiptKey(room, identity)) === "1";
+    return await withRedisDeadline(redis.get(receiptKey(room, identity))) === "1";
   } catch {
     return false;
   }
@@ -19,8 +34,8 @@ async function confirmed(room: string, identity: string): Promise<boolean> {
 async function confirmRemoval(room: string, identity: string) {
   // Guardar antes de borrar. Si se pierde el último acuse, el siguiente
   // consumidor solo tendrá que limpiar la tarea.
-  await redis.setex(receiptKey(room, identity), 86_400, "1");
-  await redis.zrem(key, JSON.stringify([room, identity]));
+  await withRedisDeadline(redis.setex(receiptKey(room, identity), 86_400, "1"));
+  await withRedisDeadline(redis.zrem(key, JSON.stringify([room, identity])));
 }
 
 // La cola privada solo guarda una sala y un identificador efímero de asiento.
@@ -28,7 +43,7 @@ async function confirmRemoval(room: string, identity: string) {
 export async function scheduleVoiceRemoval(room: string, identity: string): Promise<boolean> {
   if (!seatId.test(identity)) return false;
   try {
-    await redis.zadd(key, "NX", Date.now() + 15_000, JSON.stringify([room, identity]));
+    await withRedisDeadline(redis.zadd(key, "NX", Date.now() + 15_000, JSON.stringify([room, identity])));
     return true;
   } catch {
     console.error("[voz] No se pudo encolar una retirada pendiente.", { room, seat: identity });
@@ -76,7 +91,19 @@ export async function retireVoiceSeat(room: VoiceRoom, userId: string, identity:
       seats.delete(identity);
       return true;
     }
-    if (!queued) await scheduleVoiceRemoval(room.roomId, identity);
+    if (!queued) queued = await scheduleVoiceRemoval(room.roomId, identity);
+    console.warn("[voz] Retirada sin confirmar.", { room: room.roomId, seat: identity, queued });
+    if (!queued) {
+      // También cubre salidas normales, sin una orden del panel que genere el aviso.
+      void AlertService.emitAsync({
+        severity: "critical",
+        category: "system",
+        title: "Retirada de voz sin confirmar",
+        message: `Verifica la revocación en LiveKit de la sala ${room.roomId}, asiento ${identity}. No se confirmó el reintento en Redis.`,
+        room_id: room.roomId,
+        dedupe_key: `voice-removal:${room.roomId}:${identity}`,
+      }).catch(() => console.error("[voz] No se pudo registrar la alerta.", { room: room.roomId, seat: identity }));
+    }
   }
   return false;
 }
@@ -97,12 +124,12 @@ const reserve = `
 
 export async function retryVoiceRemovals(): Promise<void> {
   const now = Date.now();
-  const entries = await redis.eval(reserve, 1, key, now, now + 60_000) as string[];
+  const entries = await withRedisDeadline(redis.eval(reserve, 1, key, now, now + 60_000)) as string[];
   await Promise.all(entries.map(async entry => {
     const [room, identity] = JSON.parse(entry);
     if (typeof room !== "string" || typeof identity !== "string" || !seatId.test(identity)) return;
     if (await confirmed(room, identity)) {
-      await redis.zrem(key, entry);
+      await withRedisDeadline(redis.zrem(key, entry));
     } else if (await LiveKitModerationService.removeParticipant(room, identity)) {
       await confirmRemoval(room, identity);
     }
