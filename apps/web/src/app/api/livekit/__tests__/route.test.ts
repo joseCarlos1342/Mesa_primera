@@ -65,11 +65,17 @@ describe('POST /api/livekit', () => {
       LIVEKIT_API_KEY: 'api-key',
       LIVEKIT_API_SECRET: 'api-secret',
       LIVEKIT_URL: 'wss://voice.example.test',
-      REDIS_URL: 'redis://voice.example.test',
+      APP_URL: 'https://primerariveradalos4ases.com',
+      MESA_BETA_REDIS_ORIGIN: 'https://redis-beta1.primerariveradalos4ases.com',
+      MESA_BETA_REDIS_KEY: 'a'.repeat(64),
+      MESA_BETA_ACCESS_ID: 'prueba.access',
+      MESA_BETA_ACCESS_SECRET: 'b'.repeat(32),
       GAME_SERVER_URL: 'https://game.example.test',
       MESA_BETA_GAME_ORIGIN: 'https://game.example.test',
       INTERNAL_API_SECRET: 'internal-secret',
     }
+    delete process.env.REDIS_URL
+    delete process.env.REDIS_PASSWORD
   })
 
   afterAll(() => {
@@ -263,8 +269,12 @@ describe('POST /api/livekit', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
-  it('falla cerrado si Redis no está configurado', async () => {
-    delete process.env.REDIS_URL
+  it.each([
+    { MESA_BETA_ACCESS_SECRET: '' },
+    { MESA_BETA_REDIS_ORIGIN: '' },
+    { REDIS_URL: 'redis://voice.example.test' },
+  ])('rechaza la voz antes de contactar al motor si el puente es incompatible %#', async config => {
+    Object.assign(process.env, config)
     const request = new Request('https://mesa.test/api/livekit', {
       method: 'POST',
       body: JSON.stringify({ room: 'mesa-1' }),
@@ -275,6 +285,8 @@ describe('POST /api/livekit', () => {
 
     expect(response.status).toBe(503)
     expect(body).toEqual({ error: 'No se pudo verificar el estado de moderación.' })
+    expect(mockCheckDistributedRateLimit).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
     expect(AccessToken).not.toHaveBeenCalled()
   })
 
