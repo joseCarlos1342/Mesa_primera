@@ -159,7 +159,7 @@ async function engineRequest(command: Record<string, string>) {
   const { data: ticket, error } = await supabase.rpc('admin_issue_room_command', { p_command: command });
   if (error || !z.uuid().safeParse(ticket).success) throw new Error("No se pudo autorizar la operación de mesa.");
   const response = await fetch(endpoint, {
-    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(35_000),
+    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(command.action === "list" ? 5_000 : 35_000),
     headers: { "Content-Type": "application/json", "x-internal-secret": secret, "x-room-ticket": ticket },
     body: JSON.stringify(command),
   }).catch(() => null);

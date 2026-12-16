@@ -148,6 +148,10 @@ BEGIN
       THEN RAISE EXCEPTION 'Se aceptó una cancelación ajena a la orden'; END IF;
       CONTINUE;
     END IF;
+    IF NOT public.admin_finish_room_command(ticket,'unconfirmed')
+      OR NOT public.admin_finish_room_command(ticket,'unconfirmed')
+      OR public.admin_claim_room_command(ticket,cmd)
+    THEN RAISE EXCEPTION 'La falta de acuse permitió repetir la orden'; END IF;
     IF NOT public.admin_finish_room_command(ticket,'hand_cancelled') THEN RAISE EXCEPTION 'Falta cancelación confirmada'; END IF;
     IF NOT public.admin_finish_room_command(ticket,'hand_cancelled')
       OR public.admin_finish_room_command(ticket,'rejected')

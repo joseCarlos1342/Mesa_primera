@@ -7356,6 +7356,8 @@ describe('MesaRoom via Colyseus Testing', () => {
       await vi.waitFor(() => expect(overview).toHaveBeenCalled());
       expect(admin.state.bottomCard).toBeFalsy();
       expect(admin.state.players.size).toBe(0);
+      overview.mockClear();
+      room.state.players.get(p1.sessionId)!.nickname = 'Cambio visible';
       room.state.bottomCard = 'privada-posterior';
       room.state.lastAction = 'datos de la mano';
       room.broadcast('pique-fold-reveal', { cards: ['privada-posterior'] });
@@ -19913,6 +19915,51 @@ describe('MesaRoom via Colyseus Testing', () => {
       await expect(internalRoom.adminControl(gameId, 'pause')).resolves.toBe(false);
       expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
       internalRoom.closingAwardsInFlight = false;
+    });
+
+    it('control administrativo difiere la salida en apuesta de cuatro cartas', async () => {
+      const { room, internalRoom, players } = await activeHand('pausa-apuesta');
+      room.state.phase = 'APUESTA_4_CARTAS';
+      room.state.pot = 0;
+      players.forEach((p: { totalMainBet: number }) => { p.totalMainBet = 0; });
+      const [first, next] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnBetting').mockResolvedValue(undefined);
+      await internalRoom.adminControl(gameId, 'pause');
+      internalRoom.removePlayer(first);
+      expect(advance).not.toHaveBeenCalled();
+      await internalRoom.adminControl(gameId, 'resume');
+      expect(advance).toHaveBeenCalledExactlyOnceWith(next, expect.any(Function));
+      advance.mockRestore();
+    });
+
+    it('control administrativo resuelve el pique al reanudar sin relevo', async () => {
+      const { room, internalRoom, players } = await activeHand('pausa-sin-relevo');
+      room.state.phase = 'PIQUE';
+      room.state.pot = 0;
+      players.forEach((p: { totalMainBet: number }) => { p.totalMainBet = 0; });
+      const [first, next, last] = internalRoom.seatOrder;
+      room.state.turnPlayerId = first;
+      room.state.players.get(last)!.isWaiting = true;
+      const advance = vi.spyOn(internalRoom, 'advanceTurnPhase2').mockImplementation(() => undefined);
+      await internalRoom.adminControl(gameId, 'pause');
+      internalRoom.removePlayer(first);
+      internalRoom.removePlayer(next);
+      expect(advance).not.toHaveBeenCalled();
+      await internalRoom.adminControl(gameId, 'resume');
+      expect(advance).toHaveBeenCalledExactlyOnceWith(undefined);
+      advance.mockRestore();
+    });
+
+    it('control administrativo repone el reloj vencido si se descartó la autoacción', async () => {
+      const { room, internalRoom } = await activeHand('pausa-reloj');
+      room.state.phase = 'PIQUE';
+      room.state.turnPlayerId = internalRoom.seatOrder[0];
+      internalRoom.startTurnTimer();
+      internalRoom.turnTimer.clear();
+      await internalRoom.adminControl(gameId, 'pause');
+      await internalRoom.adminControl(gameId, 'resume');
+      expect(internalRoom.turnTimer.active).toBe(true);
     });
 
     it('control administrativo difiere el relevo si vence la gracia durante la pausa', async () => {

@@ -83,7 +83,7 @@ export async function createDispute(input: {
   subject_user_ids?: string[]
   game_id?: string
   room_id?: string
-}): Promise<ActionResult<{ id: string }>> {
+}): Promise<ActionResult<{ id: string }> & { auditPending?: boolean }> {
   if (!DISPUTE_PRIORITIES.includes(input.priority)) return { error: 'Prioridad inválida' }
   const parsed = investigationSchema.safeParse({
     ...input,
@@ -122,13 +122,18 @@ export async function createDispute(input: {
   if (error) return { error: 'No fue posible crear la investigación' }
   if (!data?.success || !data.id) return { error: data?.error || 'No fue posible crear la investigación' }
 
-  await logAdminAction(adminId, 'dispute_created', 'dispute', data.id, {
-    evidence_count: evidence.length,
-    investigation_type: parsed.data.investigation_type,
-    source: parsed.data.source,
-  })
+  let auditPending = false
+  try {
+    await logAdminAction(adminId, 'dispute_created', 'dispute', data.id, {
+      evidence_count: evidence.length,
+      investigation_type: parsed.data.investigation_type,
+      source: parsed.data.source,
+    })
+  } catch {
+    auditPending = true
+  }
   revalidatePath('/admin/disputes')
-  return { data: { id: data.id } }
+  return { data: { id: data.id }, ...(auditPending ? { auditPending } : {}) }
 }
 
 // ─── Assign Dispute ─────────────────────────────────────────

@@ -32,6 +32,11 @@ export default function SpectatePage() {
   useEffect(() => {
     if (!roomId) return;
     let disposed = false;
+    let overviewTimeout: ReturnType<typeof setTimeout> | undefined;
+    setRoom(null);
+    setModerationBlocked(false);
+    setModerationError('');
+    setMutedPlayerIds(new Set());
     setLoading(true);
     setError('');
     let activeRoom: Room | undefined;
@@ -54,12 +59,14 @@ export default function SpectatePage() {
 
         joinedRoom.onMessage('admin:overview', (summary: typeof gameState) => {
           if (disposed) return;
+          clearTimeout(overviewTimeout);
           setGameState(summary);
           setLoading(false);
         });
         joinedRoom.onMessage('admin:mute-failed', () => setModerationError('No se pudo silenciar al jugador.'));
         joinedRoom.onMessage('admin:unmute-failed', () => setModerationError('No se pudo confirmar la reactivación de la voz.'));
         joinedRoom.onError((code, message) => {
+          clearTimeout(overviewTimeout);
           if (disposed) return;
           setLoading(false);
           setError(message || 'Error de conexión');
@@ -82,11 +89,19 @@ export default function SpectatePage() {
         });
 
         joinedRoom.onLeave(() => {
+          clearTimeout(overviewTimeout);
           if (disposed) return;
           setLoading(false);
           setError('Desconectado de la sala');
         });
+        overviewTimeout = setTimeout(() => {
+          if (disposed) return;
+          setLoading(false);
+          setError('No se recibió el resumen de la mesa. Vuelve a abrirla.');
+        }, 10_000);
+        joinedRoom.send('admin:request-overview');
       } catch (err: unknown) {
+        clearTimeout(overviewTimeout);
         if (disposed) return;
         setError(err instanceof Error && err.message || 'No se pudo conectar a la sala');
         setLoading(false);
@@ -97,6 +112,7 @@ export default function SpectatePage() {
 
     return () => {
       disposed = true;
+      clearTimeout(overviewTimeout);
       if (activeRoom) void activeRoom.leave(true);
     };
   }, [roomId]);

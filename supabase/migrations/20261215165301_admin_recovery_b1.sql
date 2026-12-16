@@ -73,10 +73,17 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE actor uuid; cmd jsonb; event_name text;
 BEGIN
   IF p_outcome IS NULL OR p_outcome NOT IN ('applied','voice_pending','hand_cancelled','rejected','unconfirmed') THEN RETURN false; END IF;
-  DELETE FROM public.admin_room_commands WHERE id=p_ticket AND claimed_at IS NOT NULL
+  -- Una espera agotada conserva el permiso consumido para recibir el resultado tardío.
+  IF p_outcome='unconfirmed' THEN
+    UPDATE public.admin_room_commands SET reported_uncertain=true
+      WHERE id=p_ticket AND claimed_at IS NOT NULL AND NOT reported_uncertain
+      RETURNING admin_id,command INTO actor,cmd;
+  ELSE
+    DELETE FROM public.admin_room_commands WHERE id=p_ticket AND claimed_at IS NOT NULL
     AND (p_outcome <> 'voice_pending' OR command->>'action'='kick')
     AND (p_outcome <> 'hand_cancelled' OR command->>'action' IN ('close','kick'))
     RETURNING admin_id,command INTO actor,cmd;
+  END IF;
   IF NOT FOUND THEN
     -- Un acuse perdido admite el mismo resultado sin duplicar la auditoría.
     RETURN EXISTS (SELECT FROM public.admin_audit_log

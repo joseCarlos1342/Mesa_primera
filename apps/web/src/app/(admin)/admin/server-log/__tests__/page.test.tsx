@@ -178,8 +178,11 @@ describe('ServerLogPage', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
     expect(await screen.findByRole('alert')).toHaveTextContent(/confirmar/)
     expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /resolver/i })[0]).toBeEnabled())
     fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument())
+    expect(mockResolveAlert).toHaveBeenCalledTimes(2)
   })
 
   it('incorpora alertas realtime y limpia el canal al desmontar', async () => {

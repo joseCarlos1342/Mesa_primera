@@ -208,7 +208,7 @@ export default async function AdminPage(props: PageProps) {
               tone={roomsLive ? "success" : "warning"}
               title={roomsLive ? "Operativo" : "Sin confirmar"}
               detail={statsData.activeGames === null ? "Sin datos de mesas" : roomsLive
-                ? roomsDetail : "Mesas estimadas desde la base de datos"}
+                ? roomsDetail : "Partidas abiertas en las últimas 24 h"}
               tooltip={<p className="text-[12px]">El motor informa de las mesas con jugadores. Si la consulta falla, se cuentan las partidas abiertas de las últimas 24 h.</p>}
             />
           </Card>
@@ -225,7 +225,7 @@ export default async function AdminPage(props: PageProps) {
             href="/admin/tables"
           />
           <KpiTile
-            label="Mesas en curso"
+            label={statsData.activeGamesSource === "estimacion" ? "Partidas abiertas" : "Mesas en curso"}
             value={roomsValue}
             hint={statsData.activeGames === null ? "No disponible" : roomsLive ? undefined : "Estimación"}
             href="/admin/tables"

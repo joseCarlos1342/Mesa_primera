@@ -11,7 +11,8 @@ CREATE TABLE public.admin_room_commands (
   admin_id uuid NOT NULL,
   command jsonb NOT NULL,
   expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '30 seconds',
-  claimed_at timestamptz
+  claimed_at timestamptz,
+  reported_uncertain boolean NOT NULL DEFAULT false
 );
 CREATE INDEX admin_room_commands_expiry ON public.admin_room_commands(expires_at);
 ALTER TABLE public.admin_room_commands ENABLE ROW LEVEL SECURITY;
@@ -47,12 +48,12 @@ BEGIN
   -- Un resultado perdido queda pendiente de conciliación, nunca como éxito.
   WITH expired AS (
     DELETE FROM public.admin_room_commands WHERE expires_at < clock_timestamp()-interval '1 day'
-    RETURNING id,admin_id,command,claimed_at
+    RETURNING id,admin_id,command,claimed_at,reported_uncertain
   )
   INSERT INTO public.admin_audit_log(admin_id,actor_kind,action,context,target_type,target_id,details)
     SELECT admin_id,'admin','room_command_unconfirmed','tables','room',command->>'roomId',
       command||jsonb_build_object('commandId',id,'outcome','unconfirmed')
-      FROM expired WHERE claimed_at IS NOT NULL;
+      FROM expired WHERE claimed_at IS NOT NULL AND NOT reported_uncertain;
   INSERT INTO public.admin_room_commands(admin_id,command) VALUES(auth.uid(),p_command) RETURNING id INTO v_id;
   RETURN v_id;
 END $$;

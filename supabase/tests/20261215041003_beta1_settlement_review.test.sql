@@ -69,9 +69,9 @@ BEGIN
     OR (SELECT finished_at FROM public.games WHERE id=g) IS DISTINCT FROM now()
     OR public.cancel_active_hand(g,cancellation,NULL,'Prueba de cancelación')->>'idempotent' IS DISTINCT FROM 'true'
     THEN RAISE EXCEPTION 'Cancelación incorrecta %',r; END IF;
-  IF public.cancel_active_hand(g,cancellation,b,'Prueba de cancelación')->>'reason' IS DISTINCT FROM 'operation_conflict'
-    OR public.cancel_active_hand(g,cancellation,NULL,'Otra causa')->>'reason' IS DISTINCT FROM 'operation_conflict'
-    OR public.cancel_active_hand(g,gen_random_uuid(),NULL,'Prueba de cancelación')->>'reason' IS DISTINCT FROM 'operation_conflict'
+  IF public.cancel_active_hand(g,cancellation,b,'Prueba de cancelación') IS DISTINCT FROM '{"status":"rejected","reason":"operation_conflict"}'::jsonb
+    OR public.cancel_active_hand(g,cancellation,NULL,'Otra causa') IS DISTINCT FROM '{"status":"rejected","reason":"operation_conflict"}'::jsonb
+    OR public.cancel_active_hand(g,gen_random_uuid(),NULL,'Prueba de cancelación') IS DISTINCT FROM '{"status":"rejected","reason":"operation_conflict"}'::jsonb
     THEN RAISE EXCEPTION 'Se mezclaron órdenes en B1'; END IF;
   r:=public.collect_pique_banda_debts(b,payment);
   IF r->>'remaining_cents' IS DISTINCT FROM '0' OR jsonb_array_length(r->'collected') IS DISTINCT FROM 1

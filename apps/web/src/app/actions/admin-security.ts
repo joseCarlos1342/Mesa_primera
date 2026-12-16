@@ -273,16 +273,21 @@ export async function completeAdminPasswordReset(
     return { error: error.message }
   }
 
-  await logAdminAction(
-    admin.user.id,
-    'admin_password_reset_completed',
-    'admin_security',
-    admin.user.id,
-    { email: admin.user.email ?? null },
-    { context: 'security' }
-  )
+  let warning = ''
+  try {
+    await logAdminAction(
+      admin.user.id,
+      'admin_password_reset_completed',
+      'admin_security',
+      admin.user.id,
+      { email: admin.user.email ?? null },
+      { context: 'security' }
+    )
+  } catch {
+    warning = ' Falta confirmar el registro de auditoría.'
+  }
 
-  return { success: 'Contraseña actualizada. Ya puedes volver al panel.' }
+  return { success: 'Contraseña actualizada. Ya puedes volver al panel.' + warning }
 }
 
 export async function requestAdminEmailChange(
@@ -320,19 +325,24 @@ export async function requestAdminEmailChange(
     return { error: error.message }
   }
 
-  await logAdminAction(
-    admin.user.id,
-    'admin_email_change_requested',
-    'admin_security',
-    admin.user.id,
-    {
-      current_email: admin.user.email ?? null,
-      requested_email: parsed.data.email,
-    },
-    { context: 'security' }
-  )
+  let warning = ''
+  try {
+    await logAdminAction(
+      admin.user.id,
+      'admin_email_change_requested',
+      'admin_security',
+      admin.user.id,
+      {
+        current_email: admin.user.email ?? null,
+        requested_email: parsed.data.email,
+      },
+      { context: 'security' }
+    )
+  } catch {
+    warning = ' Falta confirmar el registro de auditoría.'
+  }
 
-  return { success: 'Confirma el cambio desde el correo para completar la actualización.' }
+  return { success: 'Confirma el cambio desde el correo para completar la actualización.' + warning }
 }
 
 export async function resetAdminTotpFactor(
@@ -367,17 +377,22 @@ export async function resetAdminTotpFactor(
     return { error: error.message }
   }
 
-  await logAdminAction(
-    admin.user.id,
-    'admin_mfa_factor_removed',
-    'admin_security',
-    admin.user.id,
-    { factor_id: verification.factor.id, factor_type: 'totp' },
-    { context: 'security' }
-  )
+  let warning = ''
+  try {
+    await logAdminAction(
+      admin.user.id,
+      'admin_mfa_factor_removed',
+      'admin_security',
+      admin.user.id,
+      { factor_id: verification.factor.id, factor_type: 'totp' },
+      { context: 'security' }
+    )
+  } catch {
+    warning = ' Falta confirmar el registro de auditoría.'
+  }
 
   return {
-    success: 'Factor TOTP eliminado. Configúralo de nuevo para continuar.',
+    success: 'Factor TOTP eliminado. Configúralo de nuevo para continuar.' + warning,
     redirectTo: '/login/admin/mfa/setup?reset=1',
   }
 }

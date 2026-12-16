@@ -254,10 +254,20 @@ describe('Auth Actions', () => {
       return { form, getUser, single, listFactors, rpc, deleteFactor }
     }
 
+    it('reintenta el mismo canje si se pierde la respuesta de la base', async () => {
+      const { form, rpc, deleteFactor } = recoverySession()
+      rpc.mockRejectedValueOnce(new Error('respuesta perdida'))
+      await redeemAdminRecoveryCode(null, form)
+      expect(rpc).toHaveBeenCalledTimes(2)
+      expect(rpc.mock.calls[0][1].p_attempt).toBeTruthy()
+      expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0])
+      expect(deleteFactor).toHaveBeenCalledTimes(1)
+    })
+
     it('retira únicamente el factor de la identidad confirmada tras el canje', async () => {
       const { form, rpc, deleteFactor, listFactors } = recoverySession()
       await redeemAdminRecoveryCode(null, form)
-      expect(rpc).toHaveBeenCalledWith('admin_consume_recovery_code', { p_admin: 'admin-1', p_hash: 'hash:ABCD-EFGH-JKLM' })
+      expect(rpc).toHaveBeenCalledWith('admin_consume_recovery_code', { p_admin: 'admin-1', p_hash: 'hash:ABCD-EFGH-JKLM', p_attempt: expect.any(String) })
       expect(deleteFactor).toHaveBeenCalledWith({ userId: 'admin-1', id: 'factor' })
       expect(redirect).toHaveBeenCalledWith('/login/admin/mfa/setup?recovery=1')
       listFactors.mockResolvedValueOnce({ data: { totp: [] } })
@@ -274,7 +284,7 @@ describe('Auth Actions', () => {
       listFactors.mockResolvedValueOnce({ error: new Error() })
       await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('segundo factor') })
       expect(rpc).not.toHaveBeenCalled()
-      rpc.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ error: new Error() })
+      rpc.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ error: new Error() }).mockResolvedValueOnce({ error: new Error() })
       await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('ya utilizado') })
       await expect(redeemAdminRecoveryCode(null, form)).resolves.toMatchObject({ error: expect.stringContaining('consumir') })
       expect(deleteFactor).not.toHaveBeenCalled()

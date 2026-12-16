@@ -5,7 +5,7 @@ import path from 'node:path'
 import { requireE2EAdminCredentials } from '../credentials'
 
 export const REPO_ROOT = path.resolve(__dirname, '..', '..')
-export const ADMIN_STATE_PATH = path.join(REPO_ROOT, 'qa-artifacts', '.auth', 'admin.json')
+export const ADMIN_STATE_PATH = path.join(REPO_ROOT, 'qa-artifacts', '.auth', `admin-${process.pid}.json`)
 
 // Solo para la cuenta sintética de pruebas que ya tiene TOTP verificado.
 function adminTotp() {

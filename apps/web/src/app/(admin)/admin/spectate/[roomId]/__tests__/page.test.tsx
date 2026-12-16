@@ -109,6 +109,7 @@ describe('SpectatePage', () => {
       supervisionToken: 'supervision-token',
     })
 
+    expect(send).toHaveBeenCalledWith('admin:request-overview')
     emitState()
 
     expect(await screen.findByRole('heading', { name: /modo espectador/i })).toBeInTheDocument()

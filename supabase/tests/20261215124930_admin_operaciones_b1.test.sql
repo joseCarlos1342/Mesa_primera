@@ -50,7 +50,7 @@ BEGIN
  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',a,'aal','aal2')::text,true);
  PERFORM public.get_admin_dashboard_metrics(7);
  IF has_column_privilege('authenticated','public.admin_mfa_recovery_codes','code_hash','SELECT')
-    OR has_function_privilege('authenticated','public.admin_consume_recovery_code(uuid,text)','EXECUTE')
+    OR has_function_privilege('authenticated','public.admin_consume_recovery_code(uuid,text,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'Operaciones reservadas de recuperación expuestas'; END IF;
  IF has_function_privilege('authenticated','public.admin_rotate_recovery_codes(uuid,text[])','EXECUTE')
     OR has_function_privilege('authenticated','public.admin_rotate_recovery_codes_verified(uuid,uuid,text[])','EXECUTE')
@@ -99,6 +99,10 @@ BEGIN
  THEN RAISE EXCEPTION 'Falta auditoría de la limpieza'; END IF;
  IF public.admin_cleanup_waiting_games() IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Limpieza inesperada'; END IF;
  BEGIN
+   INSERT INTO public.admin_audit_log(admin_id,action,actor_kind) VALUES(a,'balance_adjusted','admin');
+   RAISE EXCEPTION 'Se permitió registrar un ajuste sin operación';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
    INSERT INTO public.admin_audit_log(admin_id,action,actor_kind) VALUES(p,'prueba','admin');
    RAISE EXCEPTION 'Identidad administrativa ajena aceptada';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
@@ -137,7 +141,9 @@ BEGIN
    PERFORM public.admin_rotate_recovery_codes_verified(a,gen_random_uuid(),ARRAY['inválido']);
    RAISE EXCEPTION 'Lote incompleto aceptado';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
- IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM true THEN RAISE EXCEPTION 'No se consumió el código'; END IF;
+ IF public.admin_consume_recovery_code(a,repeat('1',64),'71000000-0000-4000-8100-000000000055') IS DISTINCT FROM true
+    OR public.admin_consume_recovery_code(a,repeat('1',64),'71000000-0000-4000-8100-000000000055') IS DISTINCT FROM true
+    OR public.admin_consume_recovery_code(a,repeat('1',64),gen_random_uuid()) IS DISTINCT FROM false THEN RAISE EXCEPTION 'No se consumió el código'; END IF;
  IF public.admin_consume_recovery_code(a,repeat('1',64)) IS DISTINCT FROM false THEN RAISE EXCEPTION 'Código reutilizado'; END IF;
 END $$;
 RESET ROLE;
