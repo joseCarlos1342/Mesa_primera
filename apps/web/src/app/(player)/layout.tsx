@@ -64,7 +64,7 @@ export default async function PlayerLayout({
       </div>
 
       <BottomNav />
-      <PWAInstallPrompt />
+      {user && <PWAInstallPrompt key={user.last_sign_in_at} loginAt={user.last_sign_in_at} />}
       {user && <PresenceTracker />}
       {user && <SupportChat userId={user.id} />}
       {user && <NotificationSocketProvider userId={user.id} />}

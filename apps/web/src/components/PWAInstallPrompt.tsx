@@ -1,140 +1,159 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Download, Share, X } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
+import { Download, X } from "lucide-react";
+import type { InstallPromptEvent } from "@/instrumentation-client";
 import { ConfirmDialog } from "@/components/player/ConfirmDialog";
+import { playerButton } from "@/components/player/PlayerUI";
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+const guides = {
+  ios: {
+    title: "Instalar en iPhone o iPad",
+    steps: ["Abre el juego en Safari y toca Compartir.", "Selecciona Añadir a pantalla de inicio.", "Activa Abrir como app web si aparece y toca Agregar."],
+  },
+  android: {
+    title: "Instalar en Android",
+    steps: ["Abre el juego en Chrome y toca el menú de tres puntos.", "Toca Añadir a la pantalla de inicio y elige Instalar.", "Confirma y abre 4 Ases desde el nuevo icono."],
+  },
+  mac: {
+    title: "Instalar en Mac",
+    steps: ["Abre el juego en Safari.", "En el menú Archivo, elige Añadir al Dock y confirma.", "Si no ves la opción, abre el juego en Chrome y busca Instalar en la barra de direcciones."],
+  },
+  desktop: {
+    title: "Instalar en tu computador",
+    steps: ["Abre el juego en Chrome o Edge.", "Busca el icono de instalación en la barra de direcciones o la opción Instalar en el menú del navegador.", "Confirma la instalación y abre 4 Ases desde tus aplicaciones."],
+  },
+};
+
+function platform() {
+  const ua = navigator.userAgent;
+  if (/iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ios";
+  if (/Android/i.test(ua)) return "android";
+  if (/Macintosh/.test(ua) && /Safari/.test(ua) && !/Chrome|Edg/.test(ua)) return "mac";
+  return "desktop";
 }
 
-export function PWAInstallPrompt() {
-  const [deferredPrompt, setDeferredPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
+const dismissal = "pwa-install-dismissed";
+
+export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
+  const dashboard = usePathname() === "/dashboard";
+  const [deferredPrompt, setDeferredPrompt] = useState<InstallPromptEvent | null>(null);
   const [showBanner, setShowBanner] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const bannerTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    // Don't show if already installed (standalone mode)
-    if (window.matchMedia("(display-mode: standalone)").matches) return;
-    if ((navigator as any).standalone) return;
+    if (!dashboard || window.matchMedia?.("(display-mode: standalone)").matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone) return;
+    try {
+      const last = localStorage.getItem(dismissal);
+      if (last && (loginAt ? last === loginAt : Date.now() - Number(last) < 86400000)) return;
+    } catch { /* Algunos navegadores restringen el almacenamiento. */ }
 
-    // Check if dismissed recently (24h cooldown)
-    const dismissed = localStorage.getItem("pwa-install-dismissed");
-    if (dismissed && Date.now() - parseInt(dismissed) < 86400000) return;
-
-    // Detect iOS
-    const ua = navigator.userAgent;
-    const isiOS = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
-    setIsIOS(isiOS);
-
-    if (isiOS) {
-      // iOS doesn't fire beforeinstallprompt — show manual guide
-      setTimeout(() => setShowBanner(true), 3000);
-      return;
-    }
-
-    const handler = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setTimeout(() => setShowBanner(true), 2000);
+    bannerTimer.current = window.setTimeout(() => {
+      if (window.mesaInstallPrompt) setDeferredPrompt(window.mesaInstallPrompt);
+      setShowBanner(true);
+    }, 1500);
+    const handler = (event: Event) => {
+      event.preventDefault();
+      setDeferredPrompt(event as InstallPromptEvent);
     };
-
-    window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
-  }, []);
-
-  const handleInstall = async () => {
-    if (isIOS) {
-      setShowIOSGuide(true);
-      return;
-    }
-    if (!deferredPrompt) return;
-
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === "accepted") {
+    const installed = () => {
+      window.clearTimeout(bannerTimer.current);
       setShowBanner(false);
-    }
-    setDeferredPrompt(null);
-  };
+      setShowGuide(false);
+      setDeferredPrompt(null);
+    };
+    window.addEventListener("beforeinstallprompt", handler);
+    window.addEventListener("appinstalled", installed);
+    return () => {
+      window.clearTimeout(bannerTimer.current);
+      window.removeEventListener("beforeinstallprompt", handler);
+      window.removeEventListener("appinstalled", installed);
+    };
+  }, [dashboard, loginAt]);
 
   const handleDismiss = () => {
+    window.clearTimeout(bannerTimer.current);
     setShowBanner(false);
-    setShowIOSGuide(false);
-    localStorage.setItem("pwa-install-dismissed", Date.now().toString());
+    setShowGuide(false);
+    try {
+      localStorage.setItem(dismissal, loginAt ?? String(Date.now()));
+    } catch { /* El cierre sigue funcionando sin almacenamiento. */ }
   };
 
-  if (!showBanner) return null;
+  const handleInstall = async () => {
+    if (busy) return;
+    if (!deferredPrompt) {
+      setShowGuide(true);
+      return;
+    }
+    setBusy(true);
+    delete window.mesaInstallPrompt;
+    setDeferredPrompt(null);
+    try {
+      await deferredPrompt.prompt();
+      if ((await deferredPrompt.userChoice).outcome === "accepted") handleDismiss();
+    } catch {
+      setShowGuide(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!dashboard || !showBanner) return null;
+  const guide = guides[platform()];
 
   return (
     <>
       <div
-        hidden={showIOSGuide}
+        hidden={showGuide}
         role="region"
         aria-label="Instalar la app"
         className="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-md lg:bottom-8"
       >
-        <div className="relative rounded-lg border border-[#8b6b2e]/80 bg-[#120806] p-4 shadow-[0_16px_36px_-12px_rgba(0,0,0,0.9)]">
+        <div className="relative rounded-lg border border-border-brass/80 bg-surface-wood p-4 shadow-[0_16px_36px_-12px_rgba(0,0,0,0.9)]">
           <button
             type="button"
             onClick={handleDismiss}
-            className="absolute right-1.5 top-1.5 inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#bdb7a6] transition-colors hover:text-text-premium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
+            className="absolute right-1.5 top-1.5 inline-flex h-11 w-11 items-center justify-center rounded-lg text-text-muted-warm transition-colors hover:text-text-premium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
             aria-label="Cerrar"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
 
           <div className="flex items-center gap-3 pr-10">
-            <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#8b6b2e]/70 bg-[#0a2c20] text-brand-gold-light">
+            <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-border-brass/70 bg-surface-leather text-brand-gold-light">
               <Download className="h-6 w-6" />
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-lg font-semibold text-text-premium">Instalar 4 Ases</p>
-              <p className="text-base text-[#bdb7a6]">Juega a pantalla completa, sin la barra del navegador.</p>
+              <p className="text-base text-text-muted-warm">Abre el juego con un toque y disfruta de la mesa a pantalla completa.</p>
             </div>
           </div>
 
           <button
             type="button"
             onClick={handleInstall}
-            className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-lg border border-[#8b6b2e]/80 text-lg font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
+            disabled={busy}
+            className={`${playerButton.primary} mt-4 w-full`}
           >
-            {isIOS ? "Ver instrucciones" : "Instalar app"}
+            {busy ? "Instalando…" : deferredPrompt ? "Instalar app" : "Ver instrucciones"}
           </button>
         </div>
       </div>
-
       <ConfirmDialog
-        open={showIOSGuide}
-        title="Instalar en iPhone o iPad"
+        open={showGuide}
+        title={guide.title}
         confirmLabel="Entendido"
         cancelLabel={null}
         onConfirm={handleDismiss}
         onCancel={handleDismiss}
       >
-        <ol className="space-y-3 text-lg text-[#d9d3bf]">
-          <li className="flex items-start gap-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#c5a059] font-mono text-base text-brand-gold-light">1</span>
-            <span>
-              Toca el botón <strong className="font-semibold text-text-premium">Compartir</strong>{" "}
-              <Share className="inline h-5 w-5 align-text-bottom text-brand-gold-light" aria-hidden="true" /> en Safari
-            </span>
-          </li>
-          <li className="flex items-start gap-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#c5a059] font-mono text-base text-brand-gold-light">2</span>
-            <span>
-              Desliza y toca <strong className="font-semibold text-text-premium">Añadir a pantalla de inicio</strong>
-            </span>
-          </li>
-          <li className="flex items-start gap-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#c5a059] font-mono text-base text-brand-gold-light">3</span>
-            <span>
-              Toca <strong className="font-semibold text-text-premium">Agregar</strong>
-            </span>
-          </li>
+        <ol className="list-decimal space-y-3 pl-6 text-lg text-text-body-warm marker:font-bold marker:text-brand-gold-light">
+          {guide.steps.map(step => <li key={step}>{step}</li>)}
         </ol>
       </ConfirmDialog>
     </>

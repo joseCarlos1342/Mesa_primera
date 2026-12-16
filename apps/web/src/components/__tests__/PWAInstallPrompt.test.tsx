@@ -2,12 +2,16 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PWAInstallPrompt } from '../PWAInstallPrompt'
 
+let mockPath = '/dashboard'
+jest.mock('next/navigation', () => ({ usePathname: () => mockPath }))
+
 const originalMatchMedia = window.matchMedia
 const originalUserAgent = navigator.userAgent
 const originalStandalone = (navigator as Navigator & { standalone?: boolean }).standalone
 
 describe('PWAInstallPrompt', () => {
   beforeEach(() => {
+    mockPath = '/dashboard'
     jest.clearAllMocks()
     jest.useFakeTimers()
     localStorage.clear()
@@ -115,10 +119,54 @@ describe('PWAInstallPrompt', () => {
     expect(localStorage.getItem('pwa-install-dismissed')).toBeTruthy()
   })
 
-  it('ignora click de instalación si no hay prompt diferido', () => {
+  it.each([
+    ['Android', 'Android', /pantalla de inicio/i],
+    ['Windows', 'computador', /Chrome o Edge/i],
+    ['Macintosh Safari', 'Mac', /Dock/i],
+  ] as const)('sin aviso nativo ofrece una guía en %s', (ua, name, step) => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua })
     render(<PWAInstallPrompt />)
+    act(() => jest.advanceTimersByTime(2000))
+    fireEvent.click(screen.getByRole('button', { name: /ver instrucciones/i }))
+    expect(screen.getByRole('dialog', { name: new RegExp(name) })).toHaveTextContent(step)
+  })
 
-    expect(screen.queryByText(/instalar 4 ases/i)).not.toBeInTheDocument()
+  it('respeta el cierre al regresar del perfil antes de que venza el segundo temporizador', () => {
+    const { rerender } = render(<PWAInstallPrompt loginAt="inicio" />)
+    act(() => jest.advanceTimersByTime(1500))
+    mockPath = '/profile'
+    rerender(<PWAInstallPrompt loginAt="inicio" />)
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    mockPath = '/dashboard'
+    rerender(<PWAInstallPrompt loginAt="inicio" />)
+    fireEvent.click(screen.getByRole('button', { name: /cerrar/i }))
+    act(() => jest.advanceTimersByTime(1500))
+    expect(screen.queryByRole('region', { name: 'Instalar la app' })).not.toBeInTheDocument()
+  })
+
+  it('se vuelve a ofrecer con otro inicio de sesión y desaparece al instalar', () => {
+    const first = render(<PWAInstallPrompt loginAt="primera" />)
+    act(() => jest.advanceTimersByTime(2000))
+    fireEvent.click(screen.getByRole('button', { name: /cerrar/i }))
+    first.unmount()
+    const same = render(<PWAInstallPrompt loginAt="primera" />)
+    act(() => jest.advanceTimersByTime(2000))
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    same.unmount()
+    render(<PWAInstallPrompt loginAt="segunda" />)
+    act(() => jest.advanceTimersByTime(2000))
+    expect(screen.getByRole('region')).toBeVisible()
+    fireEvent(window, new Event('appinstalled'))
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+  })
+
+  it('si falla el instalador nativo permite consultar los pasos', async () => {
+    render(<PWAInstallPrompt />)
+    const event = Object.assign(new Event('beforeinstallprompt'), { prompt: jest.fn().mockRejectedValue(new Error('fallo')) })
+    fireEvent(window, event)
+    act(() => jest.advanceTimersByTime(2000))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /instalar app/i })) })
+    expect(screen.getByRole('dialog')).toHaveTextContent(/pantalla de inicio/i)
   })
 
   it('abre la guía iOS fuera del layout de navegación y permite cerrarla con Entendido', async () => {
@@ -161,5 +209,22 @@ describe('PWAInstallPrompt', () => {
 
     fireEvent.click(screen.getByTestId('sheet-backdrop'))
     expect(localStorage.getItem('pwa-install-dismissed')).toBeTruthy()
+  })
+
+  it('recupera el instalador ofrecido antes del login y consume el evento una vez', async () => {
+    await import('@/instrumentation-client')
+    const prompt = jest.fn().mockResolvedValue(undefined)
+    const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+      prompt, userChoice: Promise.resolve({ outcome: 'accepted' }),
+    })
+    fireEvent(window, event)
+    expect(event.defaultPrevented).toBe(true)
+    render(<PWAInstallPrompt loginAt="nuevo" />)
+    act(() => jest.advanceTimersByTime(2000))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /instalar app/i })) })
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(window.mesaInstallPrompt).toBeUndefined()
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    fireEvent(window, new Event('appinstalled'))
   })
 })
