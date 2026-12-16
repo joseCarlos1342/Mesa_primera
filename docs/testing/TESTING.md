@@ -1,5 +1,19 @@
 # Guia de Testing
 
+## Entorno de desarrollo durante Beta 1
+
+Usar una base local desechable con datos sintéticos. El proyecto en línea está reservado a los jugadores. Un informe de fallo se reproduce sin descargar cuentas, fichas ni grabaciones. No ejecutar volcados remotos para las pruebas habituales.
+
+Con el esquema privado de la estación de desarrollo, aplicar todas las migraciones posteriores a la versión que contiene esa copia. Si se usa otra base de esquema, verificar primero su versión.
+
+```bash
+export MESA_SCHEMA="$HOME/.local/share/mesa-primera/esquemas/20261204000000.sql"
+export MESA_REMOTE_VERSION=20261204000000
+python3 -B supabase/rehearsal/rehearse.py --schema "$MESA_SCHEMA" --after "$MESA_REMOTE_VERSION" --restore-drill
+```
+
+El ensayo anterior arranca PostgreSQL aislado. Para pruebas de Auth y Storage utilizar el lanzador Docker solo con el proyecto local libre. Las ramas comparten puertos y nombre de proyecto. Evitar el reinicio del clon de otro trabajo.
+
 ## Stack Real
 
 | Area | Herramienta | Uso |
@@ -62,7 +76,7 @@ gh secret set MESA_SCHEMA_DUMP_2 < /tmp/mesa-schema-ab
 gh secret set MESA_SCHEMA_DUMP_3 < /tmp/mesa-schema-ac
 ```
 
-Tras cada `db push` hay que refrescar el dump y `supabase/rehearsal/remote-version`.
+Al cambiar la base de referencia de CI, actualizar conjuntamente la copia de estructura y `supabase/rehearsal/remote-version`. Mantener la referencia estable separada de la campaña.
 Los jobs nunca corren en `pull_request`: el código de un PR podría leer esos secrets.
 
 ## E2E de Playwright en CI
@@ -77,12 +91,13 @@ server, y se corre manualmente en QA.
 Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Para tener Auth, REST y Storage locales con el esquema de producción:
 
 ```bash
-pnpm exec supabase db dump --linked -f supabase/rehearsal/schema.sql   # remoto, solo lectura, con permiso
+# Con MESA_SCHEMA y MESA_REMOTE_VERSION del ensayo local ya exportadas.
+export MESA_SB_WORKDIR="$HOME/.cache/mesa-supabase-$(git branch --show-current)"
 bash supabase/rehearsal/local_supabase.sh          # arranca (o resetea) en 127.0.0.1:54321-54324
 bash supabase/rehearsal/local_supabase.sh stop
 ```
 
-El script arma un proyecto aparte en `~/.cache/mesa-supabase-local` con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Tras un `db push`, actualiza `remote-version` y vuelve a sacar el dump.
+El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/mesa-supabase-local`) con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Actualizar la versión y la copia de estructura juntas solo durante un mantenimiento autorizado.
 
 ## E2E de recuperación tras una caída
 
