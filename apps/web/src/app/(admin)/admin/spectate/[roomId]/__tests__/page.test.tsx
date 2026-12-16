@@ -228,6 +228,23 @@ describe('SpectatePage', () => {
     expect(screen.queryByText(/no fue retirado/)).not.toBeInTheDocument()
   })
 
+  it('muestra el resumen tardío y conserva una desconexión real', async () => {
+    jest.useFakeTimers()
+    try {
+      render(<SpectatePage />)
+      await waitFor(() => expect(stateHandler).toBeDefined())
+      act(() => { jest.advanceTimersByTime(10_000) })
+      expect(screen.getByText(/No se recibió el resumen/)).toBeVisible()
+      emitState()
+      expect(screen.getByText('Ana')).toBeVisible()
+      act(() => { leaveHandler?.() })
+      emitState()
+      expect(screen.getByText('Desconectado de la sala')).toBeVisible()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
   it('muestra errores de conexion y desconexion', async () => {
     const { rerender } = render(<SpectatePage />)
     await waitFor(() => expect(errorHandler).toBeDefined())

@@ -14,6 +14,8 @@ const VoiceChat = dynamic(
   { ssr: false }
 );
 
+const OVERVIEW_TIMEOUT = 'No se recibió el resumen de la mesa. Vuelve a abrirla.';
+
 export default function SpectatePage() {
   const params = useParams();
   const roomId = params.roomId as string;
@@ -60,6 +62,7 @@ export default function SpectatePage() {
         joinedRoom.onMessage('admin:overview', (summary: typeof gameState) => {
           if (disposed) return;
           clearTimeout(overviewTimeout);
+          setError(current => current === OVERVIEW_TIMEOUT ? '' : current);
           setGameState(summary);
           setLoading(false);
         });
@@ -97,7 +100,7 @@ export default function SpectatePage() {
         overviewTimeout = setTimeout(() => {
           if (disposed) return;
           setLoading(false);
-          setError('No se recibió el resumen de la mesa. Vuelve a abrirla.');
+          setError(OVERVIEW_TIMEOUT);
         }, 10_000);
         joinedRoom.send('admin:request-overview');
       } catch (err: unknown) {
