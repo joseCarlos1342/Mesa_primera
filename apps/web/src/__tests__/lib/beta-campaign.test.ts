@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { createClient } from '@/utils/supabase/server'
-import { betaCampaignError, prepareBetaPlayer } from '@/lib/security/beta-campaign'
+import { betaCampaignError, prepareBetaPlayer, reserveBetaSms } from '@/lib/security/beta-campaign'
 
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }))
 jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
@@ -75,4 +75,20 @@ it.each([
 ])('rechaza un recibo de bienvenida no válido %j', async data => {
   claim.mockResolvedValueOnce({ data, error: null })
   expect(await prepareBetaPlayer()).toHaveProperty('error')
+})
+
+it('solo acepta una reserva válida del servicio para un celular colombiano', async () => {
+  const ticket = '10000000-0000-4000-8000-000000000001'
+  const phone = '+573000000000'
+  expect(await reserveBetaSms('+571000000000', 'register')).toBeNull()
+  expect(serviceRpc).not.toHaveBeenCalled()
+  check.mockResolvedValueOnce({ data: ticket, error: null })
+  expect(await reserveBetaSms(phone, 'login')).toBe(ticket)
+  expect(serviceRpc).toHaveBeenCalledWith('beta_reserve_sms', { p_target: 'local', p_phone: phone, p_purpose: 'login' })
+  for (const result of [{ data: ticket, error: {} }, { data: 'ok' }, { data: null }]) {
+    check.mockResolvedValueOnce(result)
+    expect(await reserveBetaSms(phone, 'recovery')).toBeNull()
+  }
+  check.mockRejectedValueOnce(new Error('timeout'))
+  expect(await reserveBetaSms(phone, 'resend')).toBeNull()
 })

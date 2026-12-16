@@ -1,7 +1,9 @@
 /**
  * @jest-environment node
  */
-import { updateMyProfile } from '../profile'
+import { limitAttempts } from '@/app/(auth)/player-challenges'
+import { reserveBetaSms } from '@/lib/security/beta-campaign'
+import { requestPhoneChange, updateMyProfile } from '../profile'
 import { createClient } from '@/utils/supabase/server'
 
 jest.mock('@/utils/supabase/server', () => ({
@@ -96,4 +98,39 @@ describe('updateMyProfile', () => {
     expect(result.error).toBeDefined()
     expect(result.error).not.toBe('duplicate key')
   })
+})
+
+jest.mock('@/lib/security/beta-campaign', () => ({ reserveBetaSms: jest.fn() }))
+jest.mock('@/app/(auth)/player-challenges', () => ({ limitAttempts: jest.fn().mockResolvedValue(null) }))
+
+it('el cambio de teléfono exige una sesión y cupo antes de enviar un SMS', async () => {
+  const phone = '+573000000001'
+  const updateUser = jest.fn().mockResolvedValue({ error: null })
+  const getUser = jest.fn().mockResolvedValueOnce({ data: { user: null } }).mockResolvedValue({ data: { user } })
+  ;(createClient as jest.Mock).mockResolvedValue({ auth: { getUser, updateUser } })
+  expect(await requestPhoneChange(phone)).toBe(false)
+  expect(await requestPhoneChange('123')).toBe(false)
+  expect(reserveBetaSms).not.toHaveBeenCalled()
+  jest.mocked(reserveBetaSms).mockResolvedValueOnce(null).mockResolvedValueOnce('ticket')
+  expect(await requestPhoneChange(phone)).toBe(false)
+  expect(updateUser).not.toHaveBeenCalled()
+  expect(await requestPhoneChange(phone)).toBe(true)
+  expect(reserveBetaSms).toHaveBeenCalledWith(phone, 'phone_change')
+  expect(updateUser).toHaveBeenCalledWith({ phone })
+})
+
+it.each(['phone_change', 'sms'])('respeta el límite %s antes de reservar un cambio de teléfono', async blocked => {
+  jest.clearAllMocks()
+  const phone = '+573000000001'
+  const updateUser = jest.fn()
+  const getUser = jest.fn().mockResolvedValue({ data: { user } })
+  ;(createClient as jest.Mock).mockResolvedValue({ auth: { getUser, updateUser } })
+  if (blocked === 'sms') jest.mocked(limitAttempts).mockResolvedValueOnce(null)
+  jest.mocked(limitAttempts).mockResolvedValueOnce('Espera')
+
+  expect(await requestPhoneChange(phone)).toBe(false)
+  expect(limitAttempts).toHaveBeenCalledWith('phone_change', 3, 300, user.id)
+  if (blocked === 'sms') expect(limitAttempts).toHaveBeenCalledWith('sms', 1, 60, phone)
+  expect(reserveBetaSms).not.toHaveBeenCalled()
+  expect(updateUser).not.toHaveBeenCalled()
 })

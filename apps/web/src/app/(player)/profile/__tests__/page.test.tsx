@@ -10,7 +10,7 @@ const push = jest.fn()
 const refresh = jest.fn()
 const router = { push, refresh }
 const getUser = jest.fn()
-const updateUser = jest.fn()
+const requestPhoneChange = jest.fn()
 const verifyOtp = jest.fn()
 const signOut = jest.fn()
 const maybeSingle = jest.fn()
@@ -22,12 +22,13 @@ const savePreference = jest.fn()
 const preferenceResult = jest.fn()
 
 jest.mock('@/app/actions/profile', () => ({
+  requestPhoneChange: (phone: string) => requestPhoneChange(phone),
   updateMyProfile: (...args: unknown[]) => updateMyProfile(...args),
 }))
 
 const supabase = {
   rpc: jest.fn().mockResolvedValue({ error: null }),
-  auth: { getUser, updateUser, verifyOtp, signOut },
+  auth: { getUser, verifyOtp, signOut },
   from: jest.fn((table: string) => table === 'push_preferences' ? {
     select: jest.fn().mockReturnValue({ eq: preferences }),
     upsert: savePreference,
@@ -116,7 +117,7 @@ describe('ProfilePage', () => {
     maybeSingle.mockResolvedValue({ data: profile, error: null })
     updateEq.mockResolvedValue({ error: null })
     updateMyProfile.mockResolvedValue({ success: true })
-    updateUser.mockResolvedValue({ error: null })
+    requestPhoneChange.mockResolvedValue(true)
     verifyOtp.mockResolvedValue({ error: null })
     signOut.mockResolvedValue({ error: null })
     upload.mockResolvedValue({ error: null })
@@ -199,7 +200,7 @@ describe('ProfilePage', () => {
     fireEvent.change(screen.getByDisplayValue('+573000000000'), { target: { value: '3000000001' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
 
-    await waitFor(() => expect(updateUser).toHaveBeenCalledWith({ phone: '+573000000001' }))
+    await waitFor(() => expect(requestPhoneChange).toHaveBeenCalledWith('+573000000001'))
     expect(screen.getByRole('heading', { name: 'Verificar número' })).toBeInTheDocument()
     expect(screen.getByText('+573000000001')).toBeInTheDocument()
 
@@ -229,7 +230,7 @@ describe('ProfilePage', () => {
   })
 
   it('muestra error cuando falla el envio de codigo por cambio de telefono', async () => {
-    updateUser.mockResolvedValueOnce({ error: { message: 'SMS apagado' } })
+    requestPhoneChange.mockResolvedValueOnce(false)
     await renderLoadedProfile()
 
     fireEvent.change(screen.getByDisplayValue('+573000000000'), { target: { value: '3000000001' } })

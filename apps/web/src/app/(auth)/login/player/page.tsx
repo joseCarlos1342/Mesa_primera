@@ -138,7 +138,7 @@ function PlayerLoginContent() {
           </AuthAlert>
         )}
 
-        {!isPending && <TurnstileWidget />}
+        {!isPending && <TurnstileWidget action={hasPin === false ? 'login_phone' : 'login_pin'} />}
 
         <AuthButton type="submit" pending={isPending}>
           {isPending ? 'Autenticando…' : hasPin === false ? 'Enviar código SMS' : 'Entrar a jugar'}

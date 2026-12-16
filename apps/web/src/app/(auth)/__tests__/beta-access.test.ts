@@ -1,3 +1,4 @@
+import { reserveBetaSms } from '@/lib/security/beta-campaign'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { createClient } from '@/utils/supabase/server'
@@ -9,7 +10,7 @@ import * as actions from '../auth-actions'
 jest.mock('next/navigation', () => ({ redirect: jest.fn(() => { throw new Error('NEXT_REDIRECT') }) }))
 jest.mock('next/headers', () => ({ cookies: jest.fn() }))
 jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
-jest.mock('@/lib/security/beta-campaign', () => ({ betaCampaignError: jest.fn().mockResolvedValue(null) }))
+jest.mock('@/lib/security/beta-campaign', () => ({ betaCampaignError: jest.fn().mockResolvedValue(null), reserveBetaSms: jest.fn().mockResolvedValue('ticket') }))
 jest.mock('@/lib/security/turnstile', () => ({ verifyTurnstile: jest.fn().mockResolvedValue({ success: true }) }))
 jest.mock('../auth-actions-helpers', () => ({ enforceSessionPolicy: jest.fn() }))
 jest.mock('@/app/actions/anti-fraud', () => ({ enforceRateLimiting: jest.fn().mockResolvedValue({ success: true }) }))
@@ -304,7 +305,7 @@ it('retoma un alta sin PIN desde otro navegador con un nuevo SMS sin volver a cr
   await createAccount()
   cookie.clear()
   store.clear()
-  rpc.mockImplementation(async name => ({ data: name === 'user_has_pin' ? false : null, error: null }))
+  rpc.mockImplementation(async name => ({ data: name === 'user_has_pin' ? false : name === 'check_phone_exists' ? true : null, error: null }))
   await expect(actions.checkPhoneHasPin(phone)).resolves.toBe(false)
   await expect(actions.loginWithPhone(null, form({ phone }))).rejects.toThrow('NEXT_REDIRECT')
   expect(auth.signInWithOtp).toHaveBeenLastCalledWith({ phone: '+57' + phone, options: { shouldCreateUser: false } })
@@ -313,4 +314,23 @@ it('retoma un alta sin PIN desde otro navegador con un nuevo SMS sin volver a cr
   await expect(actions.setPlayerPin(null, form(pin))).rejects.toThrow('NEXT_REDIRECT')
   expect(rpc).toHaveBeenCalledWith('sync_my_auth_profile', { p_confirm_pin: true })
   expect(redirect).toHaveBeenLastCalledWith('/dashboard')
+})
+
+it('no solicita un alta ni un reenvío sin reserva confirmada', async () => {
+  jest.mocked(reserveBetaSms).mockResolvedValueOnce(null)
+  await expect(actions.registerPlayer(null, form(registration))).resolves.toHaveProperty('error')
+  expect(auth.signInWithOtp).not.toHaveBeenCalled()
+  await createAccount()
+  expect(reserveBetaSms).toHaveBeenLastCalledWith('+57' + phone, 'register')
+  jest.mocked(reserveBetaSms).mockResolvedValueOnce(null)
+  await expect(actions.resendOtp('register', form({}))).resolves.toHaveProperty('error')
+  expect(reserveBetaSms).toHaveBeenLastCalledWith('+57' + phone, 'resend')
+  expect(auth.signInWithOtp).toHaveBeenCalledTimes(1)
+})
+
+it('un teléfono sin cuenta no consume el cupo para retomar un alta sin PIN', async () => {
+  rpc.mockResolvedValue({ data: false, error: null })
+  await expect(actions.loginWithPhone(null, form({ phone }))).resolves.toHaveProperty('error')
+  expect(reserveBetaSms).not.toHaveBeenCalled()
+  expect(auth.signInWithOtp).not.toHaveBeenCalled()
 })

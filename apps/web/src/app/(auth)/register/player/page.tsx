@@ -165,7 +165,7 @@ export default function PlayerRegisterPage() {
           {serverErrors.terms && <p role="alert" id="terms-error" className="text-[#f08a7e]">{serverErrors.terms}</p>}
         </div>
 
-        {!isPending && <TurnstileWidget />}
+        {!isPending && <TurnstileWidget action="register" />}
 
         <AuthButton type="submit" pending={isPending}>
           {isPending ? 'Registrando…' : 'Reclamar mi lugar'}

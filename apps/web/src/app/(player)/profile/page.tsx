@@ -5,6 +5,7 @@ import { createClient } from '@/utils/supabase/client';
 import { useRouter } from 'next/navigation';
 import type { User } from '@supabase/supabase-js';
 import { LogOut } from 'lucide-react';
+import { requestPhoneChange } from '@/app/actions/profile';
 import { getMyStats, PlayerStats } from '@/app/actions/stats';
 import { Toast, ToastType } from '@/components/ui/Toast';
 import { useAppLock } from '@/components/providers/AppLockProvider';
@@ -87,9 +88,9 @@ export default function ProfilePage() {
       // El cambio de celular exige confirmar el nuevo número con un código SMS.
       const newPhone = normalizePhone(formData.phone);
       setSaving(true);
-      const { error } = await supabase.auth.updateUser({ phone: newPhone });
+      const sent = await requestPhoneChange(newPhone).catch(() => false);
       setSaving(false);
-      if (error) {
+      if (!sent) {
         showToast('No pudimos enviar el código. Verifica el teléfono e intenta de nuevo.', 'error');
         return;
       }

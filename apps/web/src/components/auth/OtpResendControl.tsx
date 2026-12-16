@@ -52,7 +52,7 @@ export function OtpResendControl({
   return (
     <div className="space-y-2">
       <form onSubmit={handleResend}>
-        {!sending && cooldown === 0 && <TurnstileWidget />}
+        {!sending && cooldown === 0 && <TurnstileWidget action="resend" />}
         ¿Problemas con el SMS?{' '}
         <button
           type="submit"

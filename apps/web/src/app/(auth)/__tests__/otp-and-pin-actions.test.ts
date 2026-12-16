@@ -20,7 +20,7 @@ import {
 } from '../auth-actions'
 
 jest.mock('@/lib/security/beta-campaign', () => ({
-  betaCampaignError: jest.fn().mockResolvedValue(null),
+  betaCampaignError: jest.fn().mockResolvedValue(null), reserveBetaSms: jest.fn().mockResolvedValue('ticket'),
 }))
 
 const TEST_PHONE_LOCAL = '3000000000'

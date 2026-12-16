@@ -51,7 +51,7 @@ jest.mock('../auth-actions-helpers', () => ({
 }))
 
 jest.mock('@/lib/security/beta-campaign', () => ({
-  betaCampaignError: jest.fn().mockResolvedValue(null),
+  betaCampaignError: jest.fn().mockResolvedValue(null), reserveBetaSms: jest.fn().mockResolvedValue('ticket'),
 }))
 
 describe('Auth Actions', () => {
@@ -117,6 +117,7 @@ describe('Auth Actions', () => {
             username: 'Chepe',
             avatar_url: 'as-oros',
             role: 'player',
+            beta1_ticket: 'ticket',
             beta1_adult_confirmed: true,
             beta1_terms_accepted_at: expect.any(String),
           },
@@ -127,6 +128,11 @@ describe('Auth Actions', () => {
   })
 
   describe('loginWithPhone', () => {
+    beforeEach(() => {
+      const rpc = jest.fn(async (name: string) => ({ data: name === 'check_phone_exists', error: null }))
+      ;(createClient as jest.Mock).mockResolvedValue({ auth: { signInWithOtp: mockSignInWithOtp }, rpc })
+    })
+
     it('debe llamar a signInWithOtp solo con el telefono y redirigir', async () => {
       const formData = new FormData()
       formData.append('phone', TEST_PHONE_LOCAL)

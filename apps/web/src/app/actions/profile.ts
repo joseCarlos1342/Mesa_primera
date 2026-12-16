@@ -1,6 +1,9 @@
 'use server'
 
 import { createClient } from '@/utils/supabase/server'
+import { z } from 'zod'
+import { reserveBetaSms } from '@/lib/security/beta-campaign'
+import { limitAttempts } from '@/app/(auth)/player-challenges'
 import { revalidatePath } from 'next/cache'
 import { nicknameSchema, fullNameSchema } from '@/lib/validations'
 
@@ -37,4 +40,21 @@ export async function updateMyProfile(input: {
 
   revalidatePath('/profile')
   return { success: true }
+}
+
+export async function requestPhoneChange(phone: string): Promise<boolean> {
+  const parsed = z.string().regex(/^\+573[0-9]{9}$/).safeParse(phone)
+  if (!parsed.success) return false
+  try {
+    const supabase = await createClient()
+    const { data: { user }, error } = await supabase.auth.getUser()
+    if (error || !user || user.phone === parsed.data.slice(1) || user.phone === parsed.data) return false
+    if (await limitAttempts('phone_change', 3, 300, user.id) ||
+        await limitAttempts('sms', 1, 60, parsed.data) ||
+        !await reserveBetaSms(parsed.data, 'phone_change')) return false
+    const result = await supabase.auth.updateUser({ phone: parsed.data })
+    return !result.error
+  } catch {
+    return false
+  }
 }

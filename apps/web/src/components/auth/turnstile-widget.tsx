@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useCallback, useMemo, useState } from 'react'
 import Script from 'next/script'
+import type { TurnstileAction } from '@/lib/security/turnstile'
 import { getPublicTurnstileSiteKey } from '@/lib/security/turnstile-env'
 
 declare global {
@@ -18,7 +19,7 @@ declare global {
   }
 }
 
-export function TurnstileWidget() {
+export function TurnstileWidget({ action }: { action: TurnstileAction }) {
   const siteKey = useMemo(() => getPublicTurnstileSiteKey(), [])
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetIdRef = useRef<string | null>(null)
@@ -29,12 +30,13 @@ export function TurnstileWidget() {
 
     widgetIdRef.current = window.turnstile.render(containerRef.current, {
       sitekey: siteKey,
+      action,
       theme: 'dark',
       size: 'flexible',
       language: 'es',
       'response-field-name': 'cf-turnstile-response',
     })
-  }, [siteKey])
+  }, [siteKey, action])
 
   useEffect(() => {
     // If turnstile script already loaded (e.g. back-forward cache)

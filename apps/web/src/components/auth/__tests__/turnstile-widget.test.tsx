@@ -30,13 +30,14 @@ describe('TurnstileWidget', () => {
       remove: removeMock,
     }
 
-    render(<TurnstileWidget />)
+    render(<TurnstileWidget action="register" />)
     fireEvent.click(screen.getByRole('button', { name: 'load-turnstile' }))
 
     expect(renderMock).toHaveBeenCalledWith(
       expect.any(HTMLDivElement),
       expect.objectContaining({
         sitekey: 'site-key-test',
+        action: 'register',
         theme: 'dark',
         size: 'flexible',
         language: 'es',
@@ -45,13 +46,23 @@ describe('TurnstileWidget', () => {
     )
   })
 
+  it('renueva el desafío al cambiar de acceso por PIN a SMS', () => {
+    const renderMock = jest.fn().mockReturnValueOnce('pin').mockReturnValueOnce('sms')
+    const remove = jest.fn()
+    window.turnstile = { render: renderMock, reset: jest.fn(), remove }
+    const { rerender } = render(<TurnstileWidget action="login_pin" />)
+    rerender(<TurnstileWidget action="login_phone" />)
+    expect(remove).toHaveBeenCalledWith('pin')
+    expect(renderMock).toHaveBeenLastCalledWith(expect.any(HTMLDivElement), expect.objectContaining({ action: 'login_phone' }))
+  })
+
   it('muestra alerta si no existe site key pública', () => {
     const env = jest.requireMock('@/lib/security/turnstile-env') as {
       getPublicTurnstileSiteKey: jest.Mock
     }
     env.getPublicTurnstileSiteKey.mockReturnValueOnce('')
 
-    render(<TurnstileWidget />)
+    render(<TurnstileWidget action="register" />)
 
     expect(screen.getByRole('alert')).toHaveTextContent(
       'No se pudo cargar la verificación de seguridad. Recarga la página e intenta de nuevo.',
@@ -59,7 +70,7 @@ describe('TurnstileWidget', () => {
   })
 
   it('muestra alerta cuando falla la carga del script', () => {
-    render(<TurnstileWidget />)
+    render(<TurnstileWidget action="register" />)
 
     fireEvent.doubleClick(screen.getByRole('button', { name: 'load-turnstile' }))
 
@@ -71,7 +82,7 @@ describe('TurnstileWidget', () => {
     const removeMock = jest.fn()
     window.turnstile = { render: renderMock, reset: jest.fn(), remove: removeMock }
 
-    const { unmount } = render(<TurnstileWidget />)
+    const { unmount } = render(<TurnstileWidget action="register" />)
 
     expect(renderMock).toHaveBeenCalledTimes(1)
     unmount()

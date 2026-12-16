@@ -1,4 +1,5 @@
 import { AuthError } from '@supabase/supabase-js'
+import { reserveBetaSms } from '@/lib/security/beta-campaign'
 import { loginWithPin } from '../auth-actions'
 import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
@@ -6,6 +7,8 @@ import { enforceSessionPolicy } from '../auth-actions-helpers'
 
 const TEST_PHONE_LOCAL = '3000000000'
 const TEST_PHONE_E164 = '+573000000000'
+
+jest.mock('@/lib/security/beta-campaign', () => ({ reserveBetaSms: jest.fn().mockResolvedValue('ticket') }))
 
 jest.mock('../player-challenges', () => ({
   limitAttempts: jest.fn().mockResolvedValue(null),
@@ -105,6 +108,8 @@ describe('loginWithPin coverage', () => {
       p_phone: TEST_PHONE_E164,
       p_device_id: 'trusted-device-1',
     })
+    expect(supabase.auth.signInWithOtp).not.toHaveBeenCalled()
+    expect(reserveBetaSms).not.toHaveBeenCalled()
     expect(enforceSessionPolicy).toHaveBeenCalledWith('player-1')
     expect(mockCookieSet).toHaveBeenCalledWith(
       'mesa_primera_auth_bypass',
@@ -159,6 +164,7 @@ describe('loginWithPin coverage', () => {
     await loginWithPin(null, buildFormData({ phone: TEST_PHONE_LOCAL, pin: '123456' }))
 
     expect(supabase.auth.signOut).toHaveBeenCalled()
+    expect(reserveBetaSms).toHaveBeenCalledWith(TEST_PHONE_E164, 'login')
     expect(supabase.auth.signInWithOtp).toHaveBeenCalledWith({
       phone: TEST_PHONE_E164,
       options: { shouldCreateUser: false },

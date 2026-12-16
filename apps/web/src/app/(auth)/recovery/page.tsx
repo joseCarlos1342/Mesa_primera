@@ -69,7 +69,7 @@ export default function RecoveryPage() {
           valid={phoneIsValid}
         />
 
-        {!isPending && <TurnstileWidget />}
+        {!isPending && <TurnstileWidget action="recovery" />}
 
         <AuthButton type="submit" pending={isPending}>
           {isPending ? 'Enviando…' : 'Enviar código SMS'}

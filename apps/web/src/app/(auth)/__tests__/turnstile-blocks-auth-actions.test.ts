@@ -1,4 +1,5 @@
-import { registerPlayer, loginWithPin } from '../auth-actions'
+import { verifyTurnstile } from '@/lib/security/turnstile'
+import { registerPlayer, loginWithPin, loginWithPhone, startPinRecovery, resendOtp } from '../auth-actions'
 import { createClient } from '@/utils/supabase/server'
 
 const TEST_PHONE_LOCAL = '3000000000'
@@ -29,6 +30,19 @@ function buildFormData(fields: Record<string, string>) {
 describe('turnstile blocks auth actions', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+  })
+
+  it.each([
+    ['register', registerPlayer],
+    ['login_pin', loginWithPin],
+    ['login_phone', loginWithPhone],
+    ['recovery', startPinRecovery],
+    ['resend', (_: unknown, data: FormData) => resendOtp('login-set-pin', data)],
+  ] as const)('exige el desafío de %s antes de llamar a Supabase', async (action, handler) => {
+    const form = buildFormData({ action: 'otra' })
+    await handler(null, form)
+    expect(verifyTurnstile).toHaveBeenCalledWith(form, action)
+    expect(createClient).not.toHaveBeenCalled()
   })
 
   it('bloquea registerPlayer antes de crear cliente Supabase', async () => {

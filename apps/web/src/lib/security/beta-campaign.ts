@@ -8,13 +8,32 @@ import { createClient } from '@/utils/supabase/server'
 const unavailable = 'No pudimos confirmar el estado de la Beta 1. Inténtalo de nuevo en unos momentos.'
 const creditError = 'No pudimos confirmar tus fichas de bienvenida. Vuelve a intentarlo.'
 
+function campaignClient() {
+  // Las cookies de sesión no deben sustituir al rol del servicio.
+  const { url, serviceRoleKey } = getAdminSupabaseEnv()
+  return createServiceClient(url, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  })
+}
+
+type SmsPurpose = 'register' | 'login' | 'recovery' | 'resend' | 'phone_change'
+
+export async function reserveBetaSms(phone: string, purpose: SmsPurpose): Promise<string | null> {
+  if (!/^\+573[0-9]{9}$/.test(phone)) return null
+  try {
+    const { data, error } = await campaignClient().rpc('beta_reserve_sms', {
+      p_target: process.env.MESA_BETA_TARGET ?? 'local', p_phone: phone, p_purpose: purpose,
+    }).abortSignal(AbortSignal.timeout(5_000))
+    if (error || typeof data !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(data)) return null
+    return data
+  } catch {
+    return null
+  }
+}
+
 export async function betaCampaignError(): Promise<string | null> {
   try {
-    // La sesión de las cookies no debe sustituir el rol de servicio de esta consulta.
-    const { url, serviceRoleKey } = getAdminSupabaseEnv()
-    const service = createServiceClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
-    })
+    const service = campaignClient()
     const { data, error } = await service.rpc('beta_campaign_active', {
       p_target: process.env.MESA_BETA_TARGET ?? 'local',
     }).abortSignal(AbortSignal.timeout(5_000))

@@ -24,7 +24,7 @@ import { enforceSessionPolicy } from './auth-actions-helpers'
 import { normalizePhone } from '@/lib/phone'
 import { logAdminAction } from '@/app/actions/admin-audit'
 import { verifyTurnstile } from '@/lib/security/turnstile'
-import { betaCampaignError } from '@/lib/security/beta-campaign'
+import { betaCampaignError, reserveBetaSms } from '@/lib/security/beta-campaign'
 import { checkBetaRegistrationAccess, getBetaRegistrationMode } from '@/lib/security/beta-registration'
 
 export type { ResendOtpFlow } from './player-challenges'
@@ -167,9 +167,12 @@ function smsError(message: string) {
   return 'No pudimos enviar el código de verificación. Inténtalo de nuevo.'
 }
 
+const smsUnavailable = 'El envío de códigos está en pausa. Inténtalo más tarde o contacta con soporte.'
+
 async function sendExistingPlayerSms(supabase: AuthClient, flow: ResendOtpFlow, phone: string) {
   const challenge = await beginSms(flow, phone)
   if (!challenge.confirm) return { error: challenge.error }
+  if (!await reserveBetaSms(phone, flow === 'recovery' ? 'recovery' : 'login')) return { error: smsUnavailable }
   const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser: false } })
   if (error) return { error: smsError(error.message) }
   await challenge.confirm()
@@ -182,7 +185,7 @@ async function sendExistingPlayerSms(supabase: AuthClient, flow: ResendOtpFlow, 
  * Inicia el proceso de REGISTRO para un nuevo jugador.
  */
 export async function registerPlayer(prevState: unknown, formData: FormData) {
-  const turnstile = await verifyTurnstile(formData)
+  const turnstile = await verifyTurnstile(formData, 'register')
   if (!turnstile.success) return { error: turnstile.error }
 
   const limitError = await limitAttempts('register_player', 3, 300)
@@ -217,6 +220,8 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
 
   const challenge = await beginSms('register', phone)
   if (!challenge.confirm) return { error: challenge.error }
+  const ticket = await reserveBetaSms(phone, 'register')
+  if (!ticket) return { error: smsUnavailable }
   const { error } = await supabase.auth.signInWithOtp({
     phone,
     options: {
@@ -226,6 +231,7 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
         username: parsed.data.nickname,
         avatar_url: avatarId,
         role: 'player',
+        beta1_ticket: ticket,
         beta1_adult_confirmed: true,
         beta1_terms_accepted_at: new Date().toISOString(),
       }
@@ -251,7 +257,7 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
  * 3. Si el dispositivo es desconocido, cierra la sesión parcial y envía OTP para 2FA.
  */
 export async function loginWithPin(prevState: unknown, formData: FormData) {
-  const turnstile = await verifyTurnstile(formData)
+  const turnstile = await verifyTurnstile(formData, 'login_pin')
   if (!turnstile.success) return { error: turnstile.error }
 
   const limitError = await limitAttempts('login_player', 5, 60)
@@ -313,7 +319,7 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
  * Envía un OTP para autenticarse y después lo redirige a configurar su PIN.
  */
 export async function loginWithPhone(prevState: unknown, formData: FormData) {
-  const turnstile = await verifyTurnstile(formData)
+  const turnstile = await verifyTurnstile(formData, 'login_phone')
   if (!turnstile.success) return { error: turnstile.error }
 
   const limitError = await limitAttempts('login_player', 5, 60)
@@ -332,6 +338,9 @@ export async function loginWithPhone(prevState: unknown, formData: FormData) {
   // desde este acceso ni desde la recuperación de una clave.
   const { data: hasPin, error } = await supabase.rpc('user_has_pin', { p_phone: phone })
   if (error || hasPin !== false) return { error: 'Ingresa con tu clave o solicita recuperarla.' }
+  // user_has_pin también devuelve false si el teléfono aún no existe.
+  const { data: exists, error: lookupError } = await supabase.rpc('check_phone_exists', { p_phone: phone })
+  if (lookupError || exists !== true) return { error: 'No pudimos confirmar la cuenta. Revisa el número o regístrate.' }
   return sendExistingPlayerSms(supabase, 'login-set-pin', phone)
 }
 
@@ -378,7 +387,7 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
 }
 
 export async function resendOtp(flow: ResendOtpFlow, formData: FormData): Promise<{ ok: true } | { error: string }> {
-  const turnstile = await verifyTurnstile(formData)
+  const turnstile = await verifyTurnstile(formData, 'resend')
   if (!turnstile.success) return { error: turnstile.error }
   const limitError = await limitAttempts('resend_otp', 3, 300)
   if (limitError) return { error: limitError }
@@ -388,6 +397,7 @@ export async function resendOtp(flow: ResendOtpFlow, formData: FormData): Promis
   if (blocked) return { error: blocked }
 
   const supabase = await createClient()
+  if (!await reserveBetaSms(challenge.phone, 'resend')) return { error: smsUnavailable }
   const { error } = await supabase.auth.signInWithOtp({
     phone: challenge.phone, options: { shouldCreateUser: false },
   })
@@ -720,7 +730,7 @@ export async function setPlayerPin(prevState: unknown, formData: FormData) {
  * Inicia la recuperación de PIN: valida que el teléfono exista y envía OTP.
  */
 export async function startPinRecovery(prevState: unknown, formData: FormData) {
-  const turnstile = await verifyTurnstile(formData)
+  const turnstile = await verifyTurnstile(formData, 'recovery')
   if (!turnstile.success) return { error: turnstile.error }
 
   const limitError = await limitAttempts('pin_recovery', 3, 300)
