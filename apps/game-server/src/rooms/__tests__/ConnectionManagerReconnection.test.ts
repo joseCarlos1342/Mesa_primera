@@ -470,7 +470,7 @@ describe('ConnectionManager reconexión', () => {
     vi.mocked(LiveKitModerationService.removeParticipant).mockResolvedValue(true);
     const leaving = handleConnectionLeave(room, oldClient, 1006);
     if (kind === 'kick') {
-      handleAdminKick(room, admin, { playerId: 'p1' });
+      await handleAdminKick(room, admin, { playerId: 'p1' });
     } else {
       vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-id', roomId: 'room-1', userId: 'user-1' }) as never);
       await handleSanctionKick(room, admin, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });
@@ -500,7 +500,7 @@ describe('ConnectionManager reconexión', () => {
       data.allowReconnection = sdkRoom.allowReconnection.bind(sdkRoom) as typeof data.allowReconnection;
       const leaving = handleConnectionLeave(room, oldClient, 1006);
       expect(sdkRoom.hasReservedSeat('p1', 'token-p1')).toBe(true);
-      if (kind === 'kick') handleAdminKick(room, admin, { playerId: 'p1' });
+      if (kind === 'kick') await handleAdminKick(room, admin, { playerId: 'p1' });
       else {
         vi.mocked(redis.call).mockResolvedValueOnce(JSON.stringify({ adminId: 'admin-id', roomId: 'room-1', userId: 'user-1' }) as never);
         await handleSanctionKick(room, admin, { token: 'a3f9b171-0b89-4ee0-9c99-a1cbd6159741', requestId: 'req' });

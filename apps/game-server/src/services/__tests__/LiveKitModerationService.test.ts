@@ -79,6 +79,50 @@ describe("LiveKitModerationService", () => {
     }
   });
 
+  it("conserva la tarea antes de esperar al proveedor y acepta el acuse de otro motor", async () => {
+    const room = { roomId: "mesa" };
+    const seat = "seat-00000000-0000-4000-8000-000000000007";
+    const entry = JSON.stringify([room.roomId, seat]);
+    const scheduled = Promise.withResolvers<number>();
+    const first = Promise.withResolvers<void>();
+    vi.mocked(redis.zadd).mockReturnValueOnce(scheduled.promise);
+    removeParticipant.mockReturnValueOnce(first.promise);
+    const removal = retireVoiceSeat(room, "jugador", seat);
+    const reservedFirst = vi.mocked(redis.zadd).mock.calls.length === 1 && removeParticipant.mock.calls.length === 0;
+    scheduled.resolve(1);
+    await vi.waitFor(() => expect(removeParticipant).toHaveBeenCalledTimes(1));
+    expect(redis.zrem).not.toHaveBeenCalled();
+    vi.mocked(redis.eval).mockResolvedValue([entry]);
+    await retryVoiceRemovals();
+    vi.mocked(redis.get).mockResolvedValueOnce("1");
+    first.reject(new Error("respuesta perdida"));
+    await expect(removal).resolves.toBe(true);
+    expect(reservedFirst).toBe(true);
+    expect(redis.zadd).toHaveBeenCalledTimes(1);
+    expect(redis.zrem).toHaveBeenCalledWith(expect.stringContaining("voice-removals"), entry);
+  });
+
+  it("intenta la baja inmediata aunque Redis falle y recupera la tarea si falla también LiveKit", async () => {
+    const room = { roomId: "mesa" };
+    const seat = "seat-00000000-0000-4000-8000-000000000009";
+    vi.mocked(redis.zadd).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(1);
+    removeParticipant.mockRejectedValueOnce(new Error("offline"));
+    await expect(retireVoiceSeat(room, "jugador", seat)).resolves.toBe(false);
+    expect(removeParticipant).toHaveBeenCalledTimes(1);
+    expect(redis.zadd).toHaveBeenCalledTimes(2);
+    expect(redis.zrem).not.toHaveBeenCalled();
+  });
+
+  it("limpia la tarea al confirmar la primera retirada y mantiene fuera a las cuentas", async () => {
+    const room = { roomId: "mesa" };
+    const seat = "seat-00000000-0000-4000-8000-000000000008";
+    await expect(retireVoiceSeat(room, "jugador", seat)).resolves.toBe(true);
+    await expect(retireVoiceSeat(room, "jugador", "jugador")).resolves.toBe(true);
+    expect(redis.zadd).toHaveBeenCalledTimes(1);
+    expect(redis.zrem).toHaveBeenCalledTimes(1);
+    expect(redis.zrem).toHaveBeenCalledWith(expect.stringContaining("voice-removals"), JSON.stringify([room.roomId, seat]));
+  });
+
   it("procesa y detiene la cola también con la conexión Redis predeterminada", async () => {
     vi.stubEnv("REDIS_URL", undefined);
     vi.mocked(redis.eval).mockResolvedValue([]);
