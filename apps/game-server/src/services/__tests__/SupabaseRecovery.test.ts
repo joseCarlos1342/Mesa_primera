@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockRpc, getUser, single } = vi.hoisted(() => {
+const { mockRpc, getUser, single, devices } = vi.hoisted(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
   process.env.SUPABASE_URL = "http://localhost:54321";
-  return { mockRpc: vi.fn(), getUser: vi.fn(), single: vi.fn() };
+  return { mockRpc: vi.fn(), getUser: vi.fn(), single: vi.fn(), devices: vi.fn() };
 });
 
 vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => ({
     rpc: mockRpc, auth: { getUser },
-    from: () => ({ select: () => ({ eq: () => ({ single }) }) }),
+    from: () => ({ select: () => ({ eq: () => ({ single, in: () => ({ abortSignal: devices }) }) }) }),
   })),
 }));
 
@@ -28,6 +28,27 @@ import type { RecoverySnapshotV1 } from '../../rooms/MesaRoom';
 import {boot} from '@colyseus/testing';
 
 describe('identidad del asiento de jugador', () => {
+  it('vincula la sesión de Auth al perfil vigente sin fiarse del dispositivo del navegador', async () => {
+    const sub = '10000000-0000-4000-8000-000000000001';
+    const session_id = '20000000-0000-4000-8000-000000000001';
+    const fingerprint = '3d6ed8e3-ff7b-6033-ac48-c21b12e4e0f5';
+    const jwt = (claims: object) => 'a.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.b';
+    const token = jwt({ sub, session_id });
+    getUser.mockResolvedValue({ data: { user: { id: sub } }, error: null });
+    devices.mockResolvedValue({ data: [{ id: sub, last_device_id: fingerprint }], error: null });
+    expect(await SupabaseService.getVerifiedPlayerDevice(token, sub)).toBe(fingerprint);
+    for (const invalid of [jwt({ sub }), jwt({ sub: 'otro', session_id }), 'token', jwt({ sub, session_id: sub })]) {
+      expect(await SupabaseService.getVerifiedPlayerDevice(invalid, sub)).toBeNull();
+    }
+    expect(await SupabaseService.getVerifiedPlayerDevice(token, 'otro')).toBeNull();
+    devices.mockResolvedValueOnce({ data: [], error: null });
+    expect(await SupabaseService.getVerifiedPlayerDevice(token, sub)).toBeNull();
+    devices.mockRejectedValueOnce(new Error('offline'));
+    expect(await SupabaseService.getVerifiedPlayerDevice(token, sub)).toBeNull();
+    getUser.mockResolvedValueOnce({ data: {}, error: {} });
+    expect(await SupabaseService.getVerifiedPlayerDevice(token, sub)).toBeNull();
+  });
+
   it('exige rol player confirmado y el mismo usuario autenticado, también en recovery', async () => {
     getUser.mockResolvedValue({ data: { user: { id: 'u1' } }, error: null });
     for (const role of ['admin', null, 'player']) {

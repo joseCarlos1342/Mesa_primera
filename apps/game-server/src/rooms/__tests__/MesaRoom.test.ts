@@ -7140,6 +7140,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(newPlayer).toBeTruthy();
       expect(newPlayer.connected).toBe(true);
 
+      expect(newPlayer.deviceId).toBe('uuid-from-enforce-session-policy');
       // Game state preserved (NOT treated as a new waiting player)
       expect(newPlayer.chips).toBe(7_500_000);
       expect(newPlayer.cards).toBe('01-O,03-C,05-E,07-B');

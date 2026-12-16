@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { ReplayFileService, type ReplayData } from './ReplayFileService';
 import { redis } from './redis';
@@ -443,18 +444,54 @@ export class SupabaseService {
     return identity?.role === 'player' && identity.userId === userId;
   }
 
+  /** Un lote por mesa. Una respuesta vacía revoca el acceso, un error solo corta el transporte. */
+  static async getPlayerDevices(ids: string[]): Promise<Map<string, string> | null> {
+    if (!supabase || !ids.length) return null;
+    try {
+      const { data, error } = await supabase.from('profiles').select('id,last_device_id')
+        .eq('role', 'player').in('id', ids).abortSignal(AbortSignal.timeout(5_000));
+      if (error || !Array.isArray(data)) return null;
+      const devices = new Map<string, string>();
+      for (const row of data) {
+        if (typeof row.last_device_id === 'string' && row.last_device_id) devices.set(row.id, row.last_device_id);
+      }
+      return devices;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Misma huella que rotate_my_profile_device. El navegador no elige el dispositivo. */
+  static async getVerifiedPlayerDevice(accessToken: unknown, userId: string): Promise<string | null> {
+    if (!supabase || typeof accessToken !== 'string' || !userId) return null;
+    try {
+      const { data, error } = await supabase.auth.getUser(accessToken);
+      if (error || data.user?.id !== userId) return null;
+      const { sessionId } = this.readVerifiedJwtClaims(accessToken, userId);
+      if (!sessionId) return null;
+      const digest = createHash('sha256').update(`mesa-b1:${userId}:${sessionId}`).digest('hex').slice(0, 32);
+      const current = (await this.getPlayerDevices([userId]))?.get(userId);
+      return current?.replaceAll('-', '') === digest ? current : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Solo se leen claims del mismo JWT validado por Supabase Auth. */
-  private static readVerifiedJwtClaims(accessToken: string, expectedUserId: string): Pick<SocketIdentity, 'aal' | 'exp'> {
+  private static readVerifiedJwtClaims(accessToken: string, expectedUserId: string): Pick<SocketIdentity, 'aal' | 'exp'> & { sessionId?: string } {
     const parts = accessToken.split('.');
     if (parts.length !== 3) return { aal: null };
     try {
       const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
         aal?: unknown;
         sub?: unknown;
+        session_id?: unknown;
         exp?: unknown;
       };
       if (payload.sub !== expectedUserId) return { aal: null };
       return {
+        sessionId: typeof payload.session_id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(payload.session_id)
+          ? payload.session_id : undefined,
         aal: payload.aal === 'aal2' || payload.aal === 'aal1' ? payload.aal : null,
         exp: typeof payload.exp === 'number' && Number.isSafeInteger(payload.exp) ? payload.exp : undefined,
       };
@@ -479,7 +516,8 @@ export class SupabaseService {
         .single();
       if (profileError || (profile?.role !== 'admin' && profile?.role !== 'player')) return null;
 
-      return { userId, role: profile.role, ...SupabaseService.readVerifiedJwtClaims(accessToken, userId) };
+      const { aal, exp } = SupabaseService.readVerifiedJwtClaims(accessToken, userId);
+      return { userId, role: profile.role, aal, exp };
     } catch (error) {
       console.error('[SupabaseService] Error validating Socket.IO identity.');
       return null;

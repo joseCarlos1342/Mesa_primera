@@ -189,6 +189,11 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
       walletCursor = snapshot.cursor;
     }
   }
+  // Una sesión distinta pudo tomar el asiento mientras se leía el saldo.
+  if (returning && r.sessions) {
+    const devices = await SupabaseService.getPlayerDevices([options.userId]);
+    if (!deviceId || devices?.get(options.userId) !== deviceId) throw new Error('Sesión de jugador no verificada');
+  }
   if (r.financialReviewLocked || r.isDisposedForJoin) throw new Error('Sala bloqueada o en revisión financiera');
 
   const playerEntries = Array.from(r.state.players.entries()) as Array<[string, Player]>;
@@ -248,7 +253,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     newPlayer.hasActed = r.state.phase === "LOBBY" ? false : oldPlayer.hasActed;
     newPlayer.isFolded = r.state.phase === "LOBBY" ? false : oldPlayer.isFolded;
     newPlayer.connected = true;
-    newPlayer.deviceId = oldPlayer.deviceId;
+    newPlayer.deviceId = deviceId || oldPlayer.deviceId;
     // Prefer fresh userId from options (fixes ghost players created without auth)
     newPlayer.supabaseUserId = options.userId || oldPlayer.supabaseUserId;
     transferVoiceSeat(oldPlayer, newPlayer);
@@ -468,12 +473,17 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     return;
   }
 
-  const consented = (code === COLYSEUS_CONSENTED_CLOSE_CODE);
+  // Colyseus vuelve a llamar a onLeave si onReconnect rechaza el transporte.
+  // El plazo y la limpieza siguen perteneciendo a la primera desconexión.
+  if (r.sessions?.wasRefused(client)) return;
+  const consented = code === COLYSEUS_CONSENTED_CLOSE_CODE && !r.sessions?.isClosing(client);
   const player = r.state.players.get(client.sessionId);
 
   if (!player) return;
 
   player.connected = false;
+  // Colyseus reutiliza la referencia del transporte viejo antes de onReconnect.
+  if (r.sessions) r.clientMap.delete(client.sessionId);
   if (r.recoveryLocked) {
     r.noteRecoveryRosterChange();
     r.clientMap.delete(client.sessionId); // conservar el asiento, no el transporte cerrado
@@ -545,6 +555,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
 
   // Non-consented: dealerId NO se transfiere. Se preserva durante el grace period.
 
+  if (r.isDisposedForJoin || r.state.players.get(client.sessionId) !== player) return;
   const pending: PendingReconnection = { cancelled: false };
   let roomPending = pendingReconnections.get(r);
   if (!roomPending) {
@@ -553,6 +564,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   }
   roomPending.set(client.sessionId, pending);
   try {
+    const expires = Date.now() + 60_000;
     const reconnection = r.allowReconnection(client, 60);
     if (typeof reconnection.reject === 'function') pending.reject = () => reconnection.reject();
     const reconnectedClient = await reconnection;
@@ -562,6 +574,17 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
       return;
     }
 
+    if (r.sessions && !await r.sessions.canRestore(reconnectedClient)) {
+      if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
+      // El token corto ya se consumió. Conservar solo el tiempo restante para
+      // que la sesión vigente pueda recuperar la plaza por userId.
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, Math.max(0, expires - Date.now()));
+        pending.reject = () => { clearTimeout(timer); resolve(); };
+      });
+      throw new Error('Reconexión no autorizada');
+    }
+    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
     await reapplyVoiceMute(r, player, reconnectedClient);
     if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
       reconnectedClient.leave(4403, "Player no longer in room");

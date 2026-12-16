@@ -28,7 +28,8 @@ TESTS = ROOT / 'supabase/tests'
 
 # Los contratos históricos que exigen depósitos, ajustes o transferencias
 # reales se ensayan sobre el último esquema que permite esas operaciones.
-BETA_ONLY = {'20261216024310_beta1_sms_admission.sql', '20261216030326_beta1_sms_budget.sql',
+BETA_ONLY = {'20261216195121_beta1_session_device.sql',
+             '20261216024310_beta1_sms_admission.sql', '20261216030326_beta1_sms_budget.sql',
              '20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_reserve_seat.sql',
              '20261214231006_beta1_demo_transfer.sql', '20261214234803_beta1_hand_limit.sql',
              '20261215010755_beta1_voice_reports.sql', '20261215013358_beta1_ledger_reconciliation.sql',
@@ -69,6 +70,7 @@ SUITE = [
     ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
     ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
     ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
+    ('20261216195121_beta1_session_device.test.sql', 'session_device_test'),
     ('20261213000000_profile_privacy.test.sql', 'profile_privacy_test'),
     ('20261213184434_admin_aal2_guards.test.sql', 'aal2_races'),
     ('20261213185901_replay_rpc_only.test.sql', 'replay_rpc_test'),

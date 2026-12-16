@@ -1,5 +1,8 @@
+import type { Client } from 'colyseus';
+import { BetaSessionGuard } from '../services/SessionEnforcer';
 import { recordRoomEvent } from '../services/RoomObservability';
 import { MesaRoom } from './MesaRoom';
+import { cancelPendingPlayerReconnection } from './core/ConnectionManager';
 import { HAND_LIMIT_CENTS } from './core/hand-budget';
 import { MIN_BALANCE_CENTS } from './core/constants';
 import { SupabaseService } from '../services/SupabaseService';
@@ -45,7 +48,7 @@ async function authorizeCreation(options: Record<string, unknown>) {
   if (recovery !== undefined || recoveryContext !== undefined || options.spectator
       || typeof tableName !== 'string' || !tableName.trim() || tableName.length > 80
       || typeof userId !== 'string' || !userId || typeof accessToken !== 'string' || !accessToken
-      || !await SupabaseService.validateRecoveryIdentity(accessToken, userId)
+      || !await SupabaseService.getVerifiedPlayerDevice(accessToken, userId)
       || !await SupabaseService.canJoinBeta(userId)) throw new Error('Acceso denegado a la mesa de Beta 1.');
   return readCatalogRow(await SupabaseService.getBetaTable(tableName), tableName);
 }
@@ -55,6 +58,25 @@ async function authorizeCreation(options: Record<string, unknown>) {
 const openTables = new Set<string>();
 export class BetaMesaRoom extends MesaRoom {
   private admissionClosed = false;
+  override readonly sessions: BetaSessionGuard = new BetaSessionGuard(this);
+
+  override async onAuth(client: Client, options: Record<string, unknown>) {
+    if (options?.spectator === true) return super.onAuth(client, options);
+    const userId = options?.userId;
+    if (typeof userId !== 'string' || (this.recoveryLocked && !this.recoveryRosterUserIds.includes(userId))) {
+      throw new Error('Identidad de jugador no verificada');
+    }
+    const device = await SupabaseService.getVerifiedPlayerDevice(options.accessToken, userId);
+    if (!device) throw new Error('Sesión de jugador no verificada');
+    options.deviceId = device;
+    return true;
+  }
+
+  // Colyseus resuelve allowReconnection antes de llamar a este método.
+  // Ambos caminos esperan la misma lectura antes de aceptar mensajes o cartas.
+  async onReconnect(client: Client) {
+    if (!await this.sessions.canRestore(client)) throw new Error('Sesión de jugador no verificada');
+  }
 
   override async onCreate(options: Record<string, unknown>) {
     const config = await authorizeCreation(options);
@@ -71,6 +93,7 @@ export class BetaMesaRoom extends MesaRoom {
       this.references = await SupabaseService.trackingRoom(this.roomId, config.id, game);
       if (isDraining() || this.admissionClosed) throw new Error(invalidTable);
       await super.onCreate(config);
+      this.clock.setInterval(() => void this.sessions.reconcile(), 10_000);
       recordRoomEvent(this, 'room_created');
     } catch (error) {
       this.releaseSlot();
@@ -88,6 +111,9 @@ export class BetaMesaRoom extends MesaRoom {
     if (this.catalogTableId && this.state) recordRoomEvent(this, 'room_disposed');
     this.releaseSlot();
     // Colyseus también descarta las solicitudes rechazadas antes de crear estado.
-    if (this.state) return super.onDispose();
+    if (this.state) {
+      for (const id of this.state.players.keys()) cancelPendingPlayerReconnection(this, id);
+      return super.onDispose();
+    }
   }
 }
