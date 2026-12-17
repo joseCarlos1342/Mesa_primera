@@ -17,6 +17,27 @@ INSERT INTO storage.buckets(id,name,public)
 DO $$ DECLARE cambio text;
 BEGIN
   FOREACH cambio IN ARRAY ARRAY[
+    'ALTER TABLE public.table_seats DROP COLUMN beta_lease_id',
+    'ALTER TABLE public.beta_session_fence ALTER COLUMN session_started_at DROP NOT NULL',
+    'DROP TABLE public.beta_session_fence',
+    'GRANT SELECT ON public.beta_session_fence TO authenticated',
+    'GRANT UPDATE(session_started_at) ON public.beta_session_fence TO service_role',
+    'DROP FUNCTION public.recover_beta_seat(uuid,text,uuid,text)',
+    'REVOKE EXECUTE ON FUNCTION public.recover_beta_seat(uuid,text,uuid,text) FROM service_role',
+    'GRANT EXECUTE ON FUNCTION public.recover_beta_seat(uuid,text,uuid,text) TO authenticated',
+    'ALTER FUNCTION public.recover_beta_seat(uuid,text,uuid,text) SECURITY INVOKER',
+    'ALTER FUNCTION public.rotate_my_profile_device() RESET search_path',
+    'REVOKE EXECUTE ON FUNCTION public.rotate_my_profile_device() FROM authenticated',
+    'GRANT EXECUTE ON FUNCTION public.rotate_my_profile_device() TO anon',
+    'DROP FUNCTION public.beta_before_signup(jsonb)',
+    'REVOKE EXECUTE ON FUNCTION public.beta_before_signup(jsonb) FROM supabase_auth_admin',
+    'GRANT EXECUTE ON FUNCTION public.beta_before_signup(jsonb) TO service_role',
+    'GRANT EXECUTE ON FUNCTION public.beta_reserve_sms(text,text,text) TO PUBLIC',
+    'DROP TABLE public.beta_sms_attempts',
+    'GRANT SELECT ON public.beta_sms_limits TO anon',
+    'ALTER TABLE public.beta_sms_limits DROP CONSTRAINT beta_sms_budget_maxima',
+    'ALTER TABLE public.beta_sms_limits DROP CONSTRAINT beta_sms_budget_maxima;
+     ALTER TABLE public.beta_sms_limits ADD CONSTRAINT beta_sms_budget_maxima CHECK (total_cap<=999)',
     'ALTER TABLE public.games DISABLE TRIGGER guard_beta_settlement',
     'DROP TRIGGER guard_beta_settlement ON public.games;
      CREATE TRIGGER guard_beta_settlement BEFORE INSERT ON public.games
