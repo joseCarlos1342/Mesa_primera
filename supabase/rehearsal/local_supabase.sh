@@ -57,6 +57,41 @@ if grep -qE '^(COPY |INSERT INTO )' "$SCHEMA"; then
   echo "El dump contiene datos; usa un dump de solo esquema." >&2; exit 1
 fi
 
+# La URL que anuncia la CLI puede ser local aunque Docker publique en todas
+# las interfaces. Fijar el enlace antes de arrancar y comprobarlo en el host.
+NETWORK=mesa-primera-ensayo-local
+if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
+  docker network create --driver bridge --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$NETWORK" >/dev/null
+fi
+binding=$(docker network inspect --format '{{.Driver}}|{{index .Options "com.docker.network.bridge.host_binding_ipv4"}}' "$NETWORK")
+if [[ "$binding" != 'bridge|127.0.0.1' ]]; then
+  echo "La red de ensayo no está restringida a 127.0.0.1." >&2
+  exit 1
+fi
+SB+=(--network-id "$NETWORK")
+
+comprobar_puertos_locales() {
+  local estado red puertos puerto
+  local -a entradas
+  estado=$(docker ps -a --filter 'name=^/supabase_.*_Mesa_primera_local$' --format '{{.Networks}}|{{.Ports}}') || return 1
+  if [[ -z "$estado" ]]; then
+    [[ "$1" == antes ]]
+    return
+  fi
+  while IFS='|' read -r red puertos; do
+    [[ "$red" == "$NETWORK" ]] || return 1
+    read -ra entradas <<< "${puertos//,/ }"
+    for puerto in "${entradas[@]}"; do
+      [[ "$puerto" != *'->'* || "$puerto" == 127.0.0.1:* ]] || return 1
+    done
+  done <<< "$estado"
+}
+
+if ! comprobar_puertos_locales antes; then
+  echo "Revisa la red y los puertos del clon existente antes de reiniciarlo." >&2
+  exit 1
+fi
+
 mkdir -p "$WORK/supabase/migrations"
 find "$WORK/supabase/migrations" -maxdepth 1 -name '*.sql' -delete
 sed 's/^project_id = .*/project_id = "Mesa_primera_local"/' "$ROOT/supabase/config.toml" > "$WORK/supabase/config.toml"
@@ -116,8 +151,16 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
 done
 echo "Base: dump remoto (hasta $REMOTE_VERSION) + $pending migración(es) pendiente(s)."
 
+# Incluso un arranque fallido puede dejar contenedores en ejecución.
+resultado=0
 if "${SB[@]}" status >/dev/null 2>&1; then
-  "${SB[@]}" db reset
+  "${SB[@]}" db reset || resultado=$?
 else
-  "${SB[@]}" start
+  "${SB[@]}" start || resultado=$?
 fi
+if ! comprobar_puertos_locales despues; then
+  echo "No se pudo verificar el aislamiento. Deteniendo el clon con respaldo local." >&2
+  "${SB[@]}" stop
+  exit 1
+fi
+exit "$resultado"
