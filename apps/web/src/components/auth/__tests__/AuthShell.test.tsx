@@ -13,6 +13,12 @@ import {
 import { PageNav } from '@/components/landing/PageNav'
 import PlayerRegisterPage from '@/app/(auth)/register/player/page'
 
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ prefetch, ...props }: React.ComponentProps<'a'> & { prefetch?: boolean }) =>
+    <a {...props} data-prefetch={prefetch} />,
+}))
+
 jest.mock('@/app/(auth)/auth-actions', () => ({
   registerPlayer: jest.fn(),
 }))
@@ -227,6 +233,11 @@ describe('AuthForm primitives', () => {
 })
 
 describe('PageNav', () => {
+  it('evita precargar la portada desde los pasos intermedios de autenticación', () => {
+    render(<PageNav cta={null} />)
+    expect(screen.getByRole('link', { name: 'Volver al inicio' })).toHaveAttribute('data-prefetch', 'false')
+  })
+
   it('muestra "Crear cuenta" por defecto, acepta CTA discreta y puede ocultarla', () => {
     const { rerender } = render(<PageNav />)
     expect(screen.getByRole('link', { name: 'Crear cuenta' }).className).toContain('bg-brand-gold')

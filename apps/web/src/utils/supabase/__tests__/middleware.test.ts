@@ -438,6 +438,33 @@ describe('middleware – profile completeness enforcement', () => {
     expect(res.headers.get('location')).toBeUndefined()
   })
 
+  it.each([
+    ['/register/player/pin', 'GET', false],
+    ['/recovery/pin', 'HEAD', true],
+  ] as const)('conserva la sesión entre el SMS y el guardado en %s aunque se precargue la portada', async (path, method, hasPin) => {
+    const supabase = mockSupabase({ user: { id: 'u' }, profile: { ...player, has_pin: hasPin } })
+    const pending = { beta_pin: 'pending' }
+    for (const [url, verb] of [[path, 'GET'], ['/', method], [path, 'POST']]) {
+      const res = await updateSession({ ...makeRequest(url, pending), method: verb })
+      expect(res.headers.get('location')).toBeUndefined()
+    }
+    expect(supabase.auth.signOut).not.toHaveBeenCalled()
+    expect(mockDeletedCookies).not.toContain('beta_pin')
+  })
+
+  it.each([
+    ['/', 'POST', 'pending'],
+    ['/', 'GET', ''],
+    ['/dashboard', 'GET', 'pending'],
+    ['/admin', 'GET', 'pending'],
+    ['/api/livekit', 'GET', 'pending'],
+  ])('el permiso pendiente no habilita %s con %s ni sustituye al dispositivo', async (path, method, pending) => {
+    const supabase = mockSupabase({ user: { id: 'u' }, profile: { ...player, has_pin: false } })
+    const res = await updateSession({ ...makeRequest(path, { beta_pin: pending }), method })
+    expect(res.headers.get('location')).toContain('/login/player')
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+  })
+
   it.each(['/register/player/complete', '/register/player/biometric', '/', '/login/player', '/recovery/pin'])(
     'redirige al inicio del jugador con sesión completa en %s', async path => {
       mockSupabase({ user: { id: 'u' }, profile: player })

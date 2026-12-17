@@ -124,10 +124,13 @@ export async function updateSession(
     const lastDeviceId = profile?.last_device_id
     const playerProfile = profile
 
-    // Auth ya creó una sesión tras verificar el SMS. En ese intervalo solo
-    // se abre el formulario. La acción consume el permiso ligado al usuario en Redis.
+    // Auth ya creó una sesión tras verificar el SMS. La acción de clave
+    // consume el permiso ligado al usuario en Redis.
     const isPlayer = role !== 'admin'
-    if (isPlayer && isPinSetupPage && request.cookies.get('beta_pin')?.value) {
+    // La precarga de «Volver al inicio» puede llegar mientras se escribe la clave.
+    // Leer la portada pública no debe revocar la sesión que acaba de verificar el SMS.
+    const readsLanding = pathname === '/' && (request.method === 'GET' || request.method === 'HEAD')
+    if (isPlayer && (isPinSetupPage || readsLanding) && request.cookies.get('beta_pin')?.value) {
       return supabaseResponse
     }
     const sessionDevice = request.cookies.get('session_device_id')?.value
