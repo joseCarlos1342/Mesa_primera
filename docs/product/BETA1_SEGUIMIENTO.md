@@ -2046,6 +2046,32 @@ En el VPS se creó la red exclusiva para el motor de beta. Se verificaron la lec
 
 **Pendiente OPS-01.** Activar en destino la sustitución de sesiones de §65.8, verificar la admisión controlada tras el cierre de §65.9 y resolver la elegibilidad de Vercel, el tratamiento de datos y la recuperación real. Verificar la carga, voz física y el flujo completo desde la web privada. Durante el corte autorizado, entregar la clave del motor y ensayar la reversión del servicio. No se cumplen las condiciones de limpieza de §62.
 
+### 64.12. Configuración de revisión e imagen candidata · 2026-12-16
+
+La [PR #11](https://github.com/joseCarlos1342/Mesa_primera/pull/11) integró en `beta1-demo` la sesión única de §65.8 como `e9eefef`. La corrección final pasó 3.098 pruebas web, 2.200 del motor y 1.874 de PostgreSQL. La revisión de GitHub detectó una reserva que podía caducar tras una caída prolongada. El último cambio pasó la revisión local de CodeRabbit y se resolvió el hilo.
+
+Las PR [#12](https://github.com/joseCarlos1342/Mesa_primera/pull/12), [#13](https://github.com/joseCarlos1342/Mesa_primera/pull/13) y [#14](https://github.com/joseCarlos1342/Mesa_primera/pull/14) dejaron el mismo `.coderabbit.yaml` en `dev`, `beta1-demo` y `main`. Pasaron los controles obligatorios. Se comprobó la revisión manual de #12. Mientras el repositorio público tenga menos de diez estrellas, [CodeRabbit requiere solicitar las revisiones](https://kb.coderabbit.ai/articles/8856795235-how-do-i-activate-coderabbit-pro-for-my-open-source-project) con `@coderabbitai review`. El estado `SKIPPED` no acredita revisión.
+
+La [imagen publicada de `c8a2817`](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49926234369) tiene digest `sha256:6aa4fe369f6e198bf7caed3854446069e807f971b5d2ee767ccf51edcaec0eb1`. Se verificaron el manifiesto por SHA y la etiqueta de rama en GHCR. La última entrega privada verificada sigue en `775e7b5` (§64.11). Antes del corte, volver a cotejar la revisión candidata, el puente, la web y el motor. Confirmar la migración `20261216195121` antes de arrancar el motor.
+
+### 64.13. Capacidad de coordinación y alojamiento · 2026-12-16
+
+**Ensayo local.** Se ejecutaron el cliente web, el Worker con Access y contador simulados, el puente por HTTP local y Redis 8.12.2 con la imagen y ACL de §64.9. Redis usó un socket privado y un contenedor sin red. Cada jugador hizo diez operaciones sintéticas con 810 ms entre ellas. Se comprobaron el contador, el uso único del desafío, la publicación de sesión, la consulta de voz y las cuotas. No hubo tráfico remoto de prueba.
+
+| Escenario | Resultado observado |
+|---|---|
+| 35 jugadores, tres muestras de 350 solicitudes en 7,35–7,38 s | 1.050 respuestas válidas y 105 avisos de sesión. El percentil 95 por muestra fue de 36,52, 10,25 y 7,69 ms. El contador simulado rechazó la petición 351 en cada muestra. |
+| 35 clientes, 350 solicitudes dentro del mismo segundo | 200 atendidas y 150 rechazadas con 429 por el puente. |
+| 350 conexiones nuevas simultáneas | 128 atendidas y 222 cierres de transporte que el Worker local tradujo en 503. |
+
+**Decisión.** Conservar los límites. El umbral aproximado del Worker de 350 por diez segundos y ubicación no garantiza 350 solicitudes simultáneas. El puente admite 128 conexiones y 200 solicitudes por segundo. Medir en destino la latencia, las respuestas 429 y 503 y las operaciones por jugador antes de ampliar el piloto. No reenviar automáticamente operaciones sin acuse. El [cupo diario de Workers Free](https://developers.cloudflare.com/workers/platform/limits/) es de 100.000 solicitudes por cuenta. Con las 3.772 de referencia de §64.9 quedarían 96.228, unas 274 tandas completas de 350, antes de otros consumos. No es una previsión de demanda.
+
+**Alojamiento de Beta 1.** Se mantiene el proyecto actual de Vercel con raíz `apps/web`, Node 24 y plan Hobby. La prueba de 30 días usa fichas ficticias sin valor canjeable, sin cobros, depósitos ni retiros reales. Su objetivo es familiarizar a los jugadores con la plataforma y recoger reportes. No se contrata otro plan ni se traslada la web durante la preparación.
+
+Los [términos de Hobby, apartado 4](https://vercel.com/legal/terms) limitan el uso a fines personales o no comerciales. No se ha confirmado una excepción específica para betas gratuitas de un futuro producto comercial. Revisar la elegibilidad antes de la invitación pública y mantener las pruebas de carga en local salvo [autorización del proveedor](https://vercel.com/docs/limits/fair-use-guidelines).
+
+**Decisión para la versión estable.** Antes de habilitar dinero real, comparar el VPS actual y Cloudflare con el objetivo de evitar otra cuota fija. [Cloudflare Pages](https://developers.cloudflare.com/pages/framework-guides/nextjs/) admite una portada estática. Para la aplicación completa hay que evaluar [Workers](https://developers.cloudflare.com/workers/framework-guides/web-apps/nextjs/) por las acciones de servidor, la autenticación y las rutas de API. Comparar compatibilidad, capacidad, condiciones de uso y coste con el tráfico observado durante la beta.
+
 ## 65. Acceso, recuperación y control de SMS · 2026-12-15 · abierto
 
 **Lectura de configuración.** El proyecto de Supabase coincide con la cuenta de Twilio y el servicio Verify elegidos para la beta. Se confirmó el formato de seis dígitos, la confirmación telefónica y la ausencia de códigos de prueba. El cliente oficial de Twilio confirmó saldo disponible. El comando de listado de saldo devolvía un resultado vacío. Las cuotas de Auth y la espera de 60 segundos por teléfono en la web no fijan un presupuesto monetario. Aún falta verificar el control del gasto y la entrega real en Colombia.
@@ -2200,21 +2226,31 @@ FROM public.beta_sms_attempts;
 
 **Alcance.** No se crearon cuentas ni se enviaron SMS. El acceso con contraseña de una cuenta existente se probó en el clon de §65.8. Queda comprobarlo en el proyecto alojado. Cerrar altas no sustituye las cuotas para cuentas existentes. No se aplicaron migraciones ni se limpiaron datos.
 
+## 66. Comprobaciones previas al corte · 2026-12-16 · sin cambios remotos
+
+**Destino.** La comparación de solo lectura confirmó `auth.enable_signup = false`. Los 145 identificadores de migración alojados coinciden en orden con el inicio de los 176 locales. Quedan 31 entre `20261213000000` y `20261216195121`, ambos incluidos. Se observaron cuatro contenedores de Storage, cero tablas públicas sin RLS y ausencia de `beta_session_fence` y `recover_beta_seat`. Los identificadores no prueban igualdad de contenido. Recalcular el inventario antes de cualquier intervención.
+
+**Preparación local.** Se reprodujo que la [función temporal de preparación](../../supabase/snippets/prepare_beta1.sql) aceptaba un esquema sin la tabla de sesiones o sin el identificador de la reserva. Se añadieron 20 casos negativos a la [prueba SQL](../../supabase/tests/20261215041003_beta1_preparation.test.sql), para un total de 36. CodeRabbit revisó el preparador y su prueba sin hallazgos. Antes de crear mesas se revisan columnas y permisos, funciones de sesión, recuperación y altas, y máximos de SMS. El caso válido conserva tres mesas, campaña de 720 horas desactivada y SMS pausados. La existencia de la función de admisión no demuestra que Auth la tenga conectada.
+
+**Ensayo.** Se usó el esquema local de `20261204000000` con 33 migraciones, dos más que las pendientes en el destino por la fecha de la copia. Pasaron 57 pruebas SQL, tres restauraciones y la reversión y reaplicación del panel. En un clon Docker desechable se verificaron sesión desplazada, rechazo de alta directa, OTP simulado, PIN, transferencia, recarga, privacidad, cierre conciliado y recuperación administrativa con TOTP. Se detuvo el clon. Sigue pendiente restaurar de forma aislada una copia real autorizada de la base y de los objetos.
+
 ### Próximos bloques y criterio de apertura
 
 Las secciones anteriores conservan la evidencia de cada revisión. Esta lista distingue las tareas terminadas de las que requieren integración o pruebas en destino.
 
 - [x] **64. Integración.** Panel y referencias en la beta, controles de GitHub y protección de las tres ramas (§64.1).
 - [x] **64. Coordinación privada.** Redis, puente, túnel y política de acceso configurados. Comunicación desde Vercel comprobada (§64.7). Web privada, puente e imagen de reserva alineados en `775e7b5` (§64.11).
+- [x] **64. Revisión y coordinación local.** Configuración de CodeRabbit en las tres ramas, imagen candidata y ensayo de capacidad documentados en §§64.12–64.13.
 - [x] **65. SMS.** Alertas y restricciones de Verify configuradas, recarga automática desactivada y entrega a un teléfono previamente verificado comprobada (§§65.3–65.5).
 - [x] **65. Sesión única local.** Corrección y pruebas con dos contextos de Chromium completadas (§65.8).
 - [x] **65. Registro general.** Altas cerradas y estado de Auth confirmado en el proyecto alojado (§65.9).
 - [ ] **Activación de sesión única.** Durante el corte autorizado de §66, verificar que la migración `20261216195121` está aplicada antes de arrancar la imagen que la requiere. La imagen de reserva `775e7b5` es anterior a esta corrección. Repetir la sustitución de sesión en el entorno privado.
 - [ ] **64. Infraestructura.** Confirmar elegibilidad de Vercel y capacidad de coordinación. Validar motor y reversión durante el corte autorizado.
 - [ ] **65. Identidad en destino.** Comprobar acceso de una cuenta existente, sesión única, Turnstile, MFA y recuperación. Verificar el filtro de altas antes de habilitar registros. Completar el canje de un OTP en la aplicación, comprobar el coste por éxito, la admisión de destinos nuevos y el control y la pausa de solicitudes directas.
+- [x] **66. Preparación local.** Inventario de versiones por identificador, control de restauración parcial y ensayo local de §66.
 - [ ] **66. Base.** Autorizar y verificar el respaldo y la restauración real. Confirmar el inventario y avisar al propietario antes de la limpieza. Recalcular las migraciones, ensayarlas y solicitar aprobación independiente para aplicarlas.
 - [ ] **67–69. Apertura.** Despliegue cerrado y autorizado de web y motor, dispositivos físicos, carga, reconexión, alarmas y reversión. Piloto de tres mesas. Registrar autorización y hora efectiva de apertura.
 - [ ] **70. Operación.** Revisar reportes semanalmente, entregar las correcciones por lotes y atender los fallos críticos de inmediato.
 - [ ] **71. Cierre.** Cerrar altas y nuevas partidas, liquidar, conciliar y preservar el historial. Mostrar la portada de cierre hasta la aprobación comercial. Validar `main` con un Supabase nuevo, retirar sesiones y cachés de campaña y recuperar la publicación estable solo con aprobación separada.
 
-**Decisión actual · NO-GO.** La web privada y el puente están actualizados. El motor de beta permanece sin instalar, la portada pública sigue en su versión anterior y se conserva la base remota.
+**Decisión actual · NO-GO.** La última web privada y el puente verificados son anteriores a la corrección de sesión única. El motor de beta permanece sin instalar, la portada pública sigue en su versión anterior y se conserva la base remota.

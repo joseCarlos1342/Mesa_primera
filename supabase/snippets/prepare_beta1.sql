@@ -28,6 +28,56 @@ BEGIN
     IF ocupada THEN RAISE EXCEPTION 'Proyecto con datos anteriores' USING ERRCODE='P0422'; END IF;
   END LOOP;
   -- Un volcado parcial puede conservar los nombres de las tablas y omitir controles.
+  -- Comprobar la restauración antes de insertar la campaña. Ningún cliente
+  -- ni servicio de aplicación accede directamente a estas tablas privadas.
+  IF EXISTS (
+    SELECT FROM (VALUES ('beta_session_fence'),('beta_sms_limits'),('beta_sms_attempts')) AS requerida(tabla)
+    CROSS JOIN (VALUES ('anon'),('authenticated'),('service_role'),('supabase_auth_admin')) AS acceso(rol)
+    WHERE NOT EXISTS (
+      SELECT FROM pg_class c
+      WHERE c.relnamespace='public'::regnamespace AND c.relname=requerida.tabla
+        AND c.relkind='r' AND c.relrowsecurity
+        AND NOT has_table_privilege(acceso.rol,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        AND NOT has_any_column_privilege(acceso.rol,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+    )
+  ) OR EXISTS (
+    SELECT FROM (VALUES
+      ('public.beta_session_fence','user_id','uuid'),
+      ('public.beta_session_fence','session_started_at','timestamptz'),
+      ('public.table_seats','beta_lease_id','uuid')
+    ) AS requerida(tabla,columna,tipo)
+    WHERE NOT EXISTS (
+      SELECT FROM pg_attribute a WHERE a.attrelid=to_regclass(requerida.tabla)
+        AND a.attname=requerida.columna AND a.atttypid=to_regtype(requerida.tipo)
+        AND a.attnotnull AND NOT a.attisdropped
+    )
+  ) OR NOT EXISTS (
+    SELECT FROM pg_constraint WHERE conrelid=to_regclass('public.beta_sms_limits')
+      AND conname='beta_sms_budget_maxima' AND contype='c' AND convalidated
+      AND pg_get_expr(conbin,conrelid)='((total_cap <= 150) AND (day_cap <= 30) AND (phone_cap <= 3))'
+  ) THEN RAISE EXCEPTION 'Faltan controles de sesión o límites de SMS' USING ERRCODE='P0423'; END IF;
+
+  -- La presencia de la tabla no garantiza que el motor y Auth puedan
+  -- ejecutar sus funciones ni que el navegador tenga el acceso previsto.
+  IF EXISTS (
+    SELECT FROM (VALUES
+      ('public.rotate_my_profile_device()', 'uuid', 'authenticated'),
+      ('public.recover_beta_seat(uuid,text,uuid,text)', 'boolean', 'service_role'),
+      ('public.beta_reserve_sms(text,text,text)', 'uuid', 'service_role'),
+      ('public.beta_before_signup(jsonb)', 'jsonb', 'supabase_auth_admin')
+    ) AS requerida(firma,resultado,ejecutor)
+    WHERE NOT EXISTS (
+      SELECT FROM pg_proc p WHERE p.oid=to_regprocedure(requerida.firma)
+        AND p.prosecdef AND p.proconfig @> ARRAY['search_path=""']
+        AND p.prorettype=to_regtype(requerida.resultado) AND NOT p.proretset
+        AND has_function_privilege(requerida.ejecutor,p.oid,'EXECUTE')
+        AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+        AND (requerida.ejecutor='authenticated' OR NOT has_function_privilege('authenticated',p.oid,'EXECUTE'))
+        AND (requerida.ejecutor<>'supabase_auth_admin' OR NOT has_function_privilege('service_role',p.oid,'EXECUTE'))
+        AND (requerida.ejecutor<>'service_role' OR NOT has_function_privilege('supabase_auth_admin',p.oid,'EXECUTE'))
+    )
+  ) THEN RAISE EXCEPTION 'Revisar las funciones de sesión, reserva y alta' USING ERRCODE='P0423'; END IF;
+
   -- pg_trigger.tgtype combina ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16 y TRUNCATE=32.
   -- AFTER no añade bits. Los recibos de deudas y bandas se comprueban al confirmar.
   IF EXISTS (
