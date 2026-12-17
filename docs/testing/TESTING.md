@@ -170,8 +170,9 @@ Tras la conciliación se crea una identidad sintética de administración en el 
 
 **Parada del clon local**
 
-- Si el script rechazó la red o el clon anterior antes de arrancar servicios, revisar la instancia existente y omitir la parada.
-- Si el arranque o reinicio falló después de crear servicios, comprobar cuáles siguen activos con `docker ps --filter 'name=^/supabase_.*_Mesa_primera_local$'`. Si pertenecen al ensayo propio, detenerlos conservando los volúmenes con `pnpm exec supabase stop --project-id Mesa_primera_local`.
+- Si el script rechaza un clon antes del arranque, se interrumpe o falla la parada, comprobar qué servicios siguen activos con `docker ps --filter 'name=^/supabase_.*_Mesa_primera_local$' --format '{{.Names}} {{.Ports}}'`. Un rechazo previo puede corresponder a un intento propio anterior.
+- Si hay servicios del ensayo propio y ninguna otra sesión usa el proyecto, ejecutar `pnpm exec supabase stop --project-id Mesa_primera_local` para conservar los volúmenes. Repetir la consulta de Docker y comprobar que no queda ningún servicio activo antes de reintentar.
+- Si el clon pertenece a otra sesión o no se conoce su origen, no detenerlo ni reiniciarlo. Avisar al responsable de los puertos expuestos y coordinar la parada antes de continuar.
 - Si el arranque terminó correctamente, detener el clon desechable al finalizar, incluso si falla la prueba. Ejecutar el siguiente comando solo cuando se puedan **descartar los datos locales** de ese ensayo.
 
 ```bash
