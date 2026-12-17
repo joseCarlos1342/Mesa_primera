@@ -92,6 +92,7 @@ describe('servicio privado de coordinación de Beta 1', () => {
       ['put',sms,600,phone], ['put',pin,600,id], ['get','voice-muted:sala:'+id],
       ['put','supervision:sala:'+id,60,JSON.stringify({roomId:'sala',adminId:id})],
       ['renew',sms,600], ['consume',pin], ['count','beta1:support:write:ip:::1',60],
+      ['count','rate_limit:admin-rooms:'+id,60],
       ['publish','session_kick',JSON.stringify({userId:id,deviceId:id})],
     ]) expect((await send(packet(...op))).status).toBe(200)
     expect(db.getdel).toHaveBeenCalledWith(pin)

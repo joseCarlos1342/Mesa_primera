@@ -2267,6 +2267,22 @@ FROM public.beta_sms_attempts;
 
 **Siguiente comprobación.** Antes de preparar el relevo privado de web y puente, cotejar de nuevo la revisión vigente y conservar el manifiesto anterior. Seguir el [procedimiento de reversión](../deployment/vps_actualizacion_motor.md#reversión-de-la-beta). No arrancar el motor en el VPS antes de comprobar la migración de sesión y el corte de escritores. Quedan por medir la carga de partidas reales, voz y tráfico a través del entorno privado.
 
+### 67.5. Acceso al panel y recuento de mesas · 2026-12-17
+
+El propietario confirmó la entrada. Se verificaron un segundo factor TOTP y una sesión AAL2. El panel activó la estimación de partidas abiertas en las últimas 24 horas. Los ceros mostrados en ese modo no certifican la ocupación actual. En la misma comprobación, el motor respondió en las tres rutas de salud y confirmó cero jugadores y partidas activas.
+
+**Diagnóstico inicial.** La acción de mesas enviaba el contador `admin-rooms:` antes de pedir el permiso de consulta. El puente de la beta rechaza ese prefijo. En la prueba local con el puente real, firma sintética y Redis simulado se obtuvo 400 antes de consultar Redis. Con `rate_limit:admin-rooms:` se obtuvo 200 y un incremento. La ACL admite el segundo prefijo. El control es común a la lista y a las órdenes de mesa. Antes del piloto verificar la corrección, el límite de 60 consultas por minuto y la lectura en vivo sin desactivar los controles de acceso.
+
+### 67.6. Recuento de mesas y órdenes administrativas · validación local · 2026-12-17
+
+La acción web común a la consulta, pausa, reanudación, expulsión y cierre usa `rate_limit:admin-rooms:` con el identificador del administrador. Se conservan el límite compartido de 60 solicitudes en 60 segundos, el segundo factor, el permiso de un solo uso y la auditoría. La estimación de las últimas 24 horas sigue disponible si el motor falla de verdad. No se ampliaron los permisos de Redis.
+
+**Regresión.** Las cinco pruebas del contador fallaron con el prefijo anterior y pasaron con la corrección. El puente acepta la nueva clave. Pasaron 144 pruebas web, 1.122 pruebas del motor, la comprobación de tipos de web y motor, el lint web y las pruebas SQL de órdenes concurrentes en un clon sin red. Se comprobó que solo uno de dos consumidores puede reclamar el mismo permiso.
+
+**Ensayo integrado.** Acciones de la web, puente firmado, Redis 8.12.2 con la ACL de la beta, funciones PostgreSQL y controlador de órdenes del motor. Se simularon la sesión, el transporte entre procesos y la sala. El resumen recibió datos del motor con dos puestos ocupados, uno tras la expulsión y cero tras el cierre. Se verificaron la pausa y reanudación, la entrada de las cuatro órdenes una sola vez y el bloqueo de la solicitud 61 antes de emitir el permiso. Las 49 pruebas de moderación en Colyseus se repitieron por separado con éxito. No se operó sobre jugadores reales.
+
+**Validación tras la publicación.** Verificar en la web publicada que el resumen muestre el motor operativo y que Mesas distinga el catálogo de tres mesas de las salas con jugadores. Comprobar el piloto con cuentas de prueba autorizadas antes de abrir.
+
 ### Próximos bloques y criterio de apertura
 
 Las secciones anteriores conservan la evidencia de cada revisión. Esta lista distingue las tareas terminadas de las que requieren integración o pruebas en destino.
