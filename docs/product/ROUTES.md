@@ -29,6 +29,10 @@ Mapa de rutas reales segun `apps/web/src/app`.
 | `/recovery/verify` | Verificacion OTP de recuperacion | Activa |
 | `/recovery/pin` | Reasignacion de PIN | Activa |
 
+Si el teléfono ya se verificó pero el registro quedó sin clave, se retoma en `/login/player` con el mismo número. Un nuevo código en `/login/player/verify` permite completar el alta en `/register/player/pin`. Se conserva la cuenta. El límite de un SMS por minuto también se aplica al retomar el registro.
+
+Durante la creación o recuperación de la clave, la barra superior evita precargar la portada. Leer `/` con GET o HEAD mientras hay una clave pendiente conserva la sesión temporal. El permiso de un solo uso se valida al guardar la clave y el acceso a las rutas privadas sigue exigiendo una sesión completa.
+
 Tras confirmar el teléfono y guardar el PIN, el jugador entra en `/dashboard` con la sesión ya iniciada. El reconocimiento del dispositivo dura 30 días. Mientras la cookie y la confirmación en la base sigan vigentes, se entra con el PIN sin otro SMS. Un navegador distinto, borrar datos o perder la confianza puede exigir verificar el dispositivo de nuevo.
 
 En el panel, el jugador que entra desde el navegador ve la invitación a instalar 4 Ases. Si el navegador ofrece el instalador, el botón lo abre. En los demás casos hay instrucciones por plataforma. Al cerrar el aviso se respeta la decisión durante ese inicio de sesión. La app abierta en modo independiente no muestra la invitación.
