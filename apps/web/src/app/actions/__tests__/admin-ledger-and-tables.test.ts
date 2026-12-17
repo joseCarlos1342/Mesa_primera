@@ -18,12 +18,13 @@ import {
   toggleTableActive,
   updateTable,
 } from '../admin-tables'
+import { checkDistributedRateLimit } from '@/utils/redis'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { logAdminAction } from '../admin-audit'
 
 jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
-jest.mock('@/utils/redis', () => ({ checkDistributedRateLimit: async () => ({ success: true }) }))
+jest.mock('@/utils/redis', () => ({ checkDistributedRateLimit: jest.fn() }))
 jest.mock('next/cache', () => ({ revalidatePath: jest.fn() }))
 jest.mock('../admin-audit', () => ({ logAdminAction: jest.fn() }))
 
@@ -136,10 +137,12 @@ describe('admin table actions', () => {
     const secret = process.env.INTERNAL_API_SECRET
     const origin = process.env.GAME_SERVER_URL
     const ticket = '00000000-0000-4000-8000-000000000111'
+    const budget = jest.mocked(checkDistributedRateLimit)
     const authorize = jest.fn()
     const send = jest.fn()
 
     beforeEach(() => {
+      budget.mockReset().mockResolvedValue({ success: true, limit: 60, remaining: 59, reset: 60 })
       authorize.mockReset().mockResolvedValue({ data: ticket, error: null })
       global.fetch = send.mockReset()
       process.env.INTERNAL_API_SECRET = 'local-test'
@@ -152,6 +155,25 @@ describe('admin table actions', () => {
       else process.env.INTERNAL_API_SECRET = secret
       if (origin === undefined) delete process.env.GAME_SERVER_URL
       else process.env.GAME_SERVER_URL = origin
+    })
+
+    it.each([
+      ['listar', () => getActiveGames({ requireComplete: true })],
+      ['pausar', () => setGameStatus('r1:g1', 'paused')],
+      ['reanudar', () => setGameStatus('r1:g1', 'playing')],
+      ['expulsar', () => kickPlayer('r1:g1', 'p1')],
+      ['cerrar', () => setGameStatus('r1:g1', 'closed_by_admin')],
+    ] as const)('usa el contador permitido por el puente y bloquea %s al agotar el cupo', async (_, run) => {
+      const admin = { id: '58000000-0000-4000-8000-000000000003' }
+      const db = queuedSupabase({ profiles: [roleQuery()] }, authorize, auth(admin))
+      ;(createClient as jest.Mock).mockResolvedValue(db)
+      budget.mockResolvedValueOnce({ success: false, limit: 60, remaining: 0, reset: 60 })
+
+      await expect(run()).rejects.toThrow(/No se puede procesar/)
+      expect(budget).toHaveBeenCalledTimes(1)
+      expect(budget).toHaveBeenCalledWith(`rate_limit:admin-rooms:${admin.id}`, 60, 60)
+      expect(authorize).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
     })
 
     it.each(['localhost', '127.0.0.1'])('acepta Supabase local en %s con la compilación de producción', async host => {

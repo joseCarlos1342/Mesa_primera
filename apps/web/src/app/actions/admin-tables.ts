@@ -158,7 +158,7 @@ async function engineRequest(command: Record<string, string>) {
     throw new Error("El motor de mesas requiere HTTPS fuera del entorno local.");
   }
   const { checkDistributedRateLimit } = await import("@/utils/redis");
-  const budget = await checkDistributedRateLimit(`admin-rooms:${adminId}`, 60, 60);
+  const budget = await checkDistributedRateLimit(`rate_limit:admin-rooms:${adminId}`, 60, 60);
   if (!budget.success) throw new Error("No se puede procesar la solicitud en este momento.");
   const { data: ticket, error } = await supabase.rpc('admin_issue_room_command', { p_command: command });
   if (error || !z.uuid().safeParse(ticket).success) throw new Error("No se pudo autorizar la operación de mesa.");
