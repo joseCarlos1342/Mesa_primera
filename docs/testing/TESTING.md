@@ -143,17 +143,18 @@ El resto se ejecuta en la QA con sus servicios y sesiones de prueba. Consultar l
 
 ## Supabase local con el esquema real
 
-Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Para tener Auth, REST y Storage locales con el esquema de producción:
+Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Usar solo una instancia desechable de `Mesa_primera_local`. Si está activa y aislada, el arranque reinicia su base de datos. Conservar antes cualquier dato necesario.
 
 ```bash
 # Usar la pareja de estructura y versión del ensayo local anterior.
 export MESA_SCHEMA="$HOME/.local/share/mesa-primera/esquemas/20261204000000.sql"
 export MESA_REMOTE_VERSION=20261204000000
 export MESA_SB_WORKDIR="$HOME/.cache/mesa-supabase-$(git branch --show-current)"
-bash supabase/rehearsal/local_supabase.sh          # arranca (o resetea) en 127.0.0.1:54321-54324
-python3 -B supabase/rehearsal/beta_local.py        # solo en un clon recién creado
-bash supabase/rehearsal/local_supabase.sh stop
+bash supabase/rehearsal/local_supabase.sh start &&
+  python3 -B supabase/rehearsal/beta_local.py
 ```
+
+El script usa la red Docker `mesa-primera-ensayo-local` con publicación en `127.0.0.1`. Comprueba las asignaciones del proyecto antes y después del arranque o reinicio, incluidos los puertos auxiliares como el de analítica. Si detecta otra red o un puerto expuesto en un clon anterior, se detiene antes de reiniciar la base. Revisar ese clon y conservar lo necesario antes de retirarlo. Si el propio arranque deja puertos expuestos, el script solicita la parada con respaldo local. Probar esas rutas sin levantar servicios con `python3 -B -m unittest supabase.rehearsal.test_local_supabase`.
 
 El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/mesa-supabase-local`) con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Actualizar la versión y la copia de estructura juntas solo durante un mantenimiento autorizado.
 
@@ -165,30 +166,38 @@ Si el clon incluye también las migraciones del panel B1 con `admin_approve_reco
 MESA_TEST_ADMIN_RECOVERY=1 python3 -B supabase/rehearsal/beta_local.py
 ```
 
-Tras la conciliación se crea una identidad sintética de administración en el clon. El ensayo genera el enlace de recuperación en memoria, lo canjea una vez y comprueba el rechazo al repetirlo. Verifica contraseña, TOTP, aprobación del lote con segundo factor, canje de un solo uso por el servidor y sustitución del factor perdido. Falla si falta la migración. Este recorrido prueba Auth y las RPC con sesiones locales. La entrega por SMTP, la interfaz del panel y las redirecciones públicas se comprueban por separado. Detener el clon al acabar, también si falla el ensayo.
+Tras la conciliación se crea una identidad sintética de administración en el clon. El ensayo genera el enlace de recuperación en memoria, lo canjea una vez y comprueba el rechazo al repetirlo. Verifica contraseña, TOTP, aprobación del lote con segundo factor, canje de un solo uso por el servidor y sustitución del factor perdido. Falla si falta la migración. Este recorrido prueba Auth y las RPC con sesiones locales. La entrega por SMTP, la interfaz del panel y las redirecciones públicas se comprueban por separado.
+
+**Parada del clon local**
+
+- Si el script rechaza un clon antes del arranque, se interrumpe o falla la parada, comprobar qué servicios siguen activos con `docker ps --filter 'name=^/supabase_.*_Mesa_primera_local$' --format '{{.Names}} {{.Ports}}'`. Un rechazo previo puede corresponder a un intento propio anterior.
+- Si hay servicios del ensayo propio y ninguna otra sesión usa el proyecto, ejecutar `pnpm exec supabase stop --project-id Mesa_primera_local` para conservar los volúmenes. Repetir la consulta de Docker y comprobar que no queda ningún servicio activo antes de reintentar.
+- Si el clon pertenece a otra sesión o no se conoce su origen, no detenerlo ni reiniciarlo. Avisar al responsable de los puertos expuestos y coordinar la parada antes de continuar.
+- Si el arranque terminó correctamente, detener el clon desechable al finalizar, incluso si falla la prueba. Ejecutar el siguiente comando solo cuando se puedan **descartar los datos locales** de ese ensayo.
+
+```bash
+bash supabase/rehearsal/local_supabase.sh stop
+```
 
 ### Cierre general de altas en Auth local
 
 Con las variables de estructura y versión anteriores, usar un clon nuevo y sin servicios locales en conflicto. Esta variante reproduce el cierre previo a instalar el filtro de altas. Desactiva el filtro solo en la copia temporal y usa el receptor local de SMS. El ensayo exige `signup_disabled` tanto para el correo como para el teléfono y comprueba que una cuenta creada por el administrador del clon aún puede entrar con contraseña.
 
 ```bash
-MESA_TEST_SIGNUP_CLOSED=1 bash supabase/rehearsal/local_supabase.sh start
-MESA_TEST_SIGNUP_CLOSED=1 python3 -B supabase/rehearsal/beta_local.py
-bash supabase/rehearsal/local_supabase.sh stop
+MESA_TEST_SIGNUP_CLOSED=1 bash supabase/rehearsal/local_supabase.sh start &&
+  MESA_TEST_SIGNUP_CLOSED=1 python3 -B supabase/rehearsal/beta_local.py
 ```
 
-Para probar el registro autorizado, iniciar después el clon normal. Ese recorrido sustituye una sesión de Auth, cierra la nueva y verifica que la anterior sigue sin poder registrar su dispositivo. Después comprueba que un nuevo ingreso sí funciona. Las pruebas del motor en `beta-server.test.ts` usan dos clientes WebSocket locales y simulan el perfil confirmado por Supabase.
+Para detener el clon de cierre, seguir los pasos de parada indicados en [la guía local](#supabase-local-con-el-esquema-real). Para probar el registro autorizado, iniciar después el clon normal. Ese recorrido sustituye una sesión de Auth, cierra la nueva y verifica que la anterior sigue sin poder registrar su dispositivo. Después comprueba que un nuevo ingreso sí funciona. Las pruebas del motor en `beta-server.test.ts` usan dos clientes WebSocket locales y simulan el perfil confirmado por Supabase.
 
 ### Pausa de SMS en Auth local
 
-Usar la estructura y las variables del ensayo anterior con un directorio desechable y sin otro clon activo. Elegir primero `30` y repetir desde cero con `0`. Detener solo el clon propio al acabar cada recorrido, incluso si falla. El comando de parada descarta los datos locales.
+Usar la estructura y las variables del ensayo anterior con un directorio desechable y sin otro clon activo. Elegir primero `30` y repetir desde cero con `0`. Aplicar la [parada del ensayo local](#supabase-local-con-el-esquema-real) según el resultado del arranque al acabar cada recorrido.
 
 ```bash
 cuota=30
-MESA_TEST_SMS_RATE="$cuota" bash supabase/rehearsal/local_supabase.sh start
-# Continuar solo si el arranque terminó correctamente.
-MESA_TEST_SMS_RATE="$cuota" python3 -B supabase/rehearsal/beta_local.py
-bash supabase/rehearsal/local_supabase.sh stop
+MESA_TEST_SMS_RATE="$cuota" bash supabase/rehearsal/local_supabase.sh start &&
+  MESA_TEST_SMS_RATE="$cuota" python3 -B supabase/rehearsal/beta_local.py
 ```
 
 Con las migraciones del panel B1 se puede añadir `MESA_TEST_ADMIN_RECOVERY=1` a la línea de Python. La cuota es por hora en Auth. El valor 30 solo sirve de control. El límite de la web por 24 horas es independiente.

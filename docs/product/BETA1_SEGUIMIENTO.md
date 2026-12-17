@@ -2226,6 +2226,20 @@ FROM public.beta_sms_attempts;
 
 **Alcance.** No se crearon cuentas ni se enviaron SMS. El acceso con contraseña de una cuenta existente se probó en el clon de §65.8. Queda comprobarlo en el proyecto alojado. Cerrar altas no sustituye las cuotas para cuentas existentes. No se aplicaron migraciones ni se limpiaron datos.
 
+### 65.10. Primer canje real de Verify en un destino nuevo · 2026-12-16 · hora de Bogotá
+
+**Twilio.** Tras la aprobación del perfil individual, Verify entregó un único SMS a un móvil colombiano sin verificación previa en la consola. Se envió a las 19:51 y se validó a las 19:54. La respuesta fue `approved` y el intento quedó como `DELIVERED` y `converted`.
+
+| Momento | SMS gratuitos restantes | Verificaciones gratuitas restantes | Saldo en USD |
+|---|---:|---:|---:|
+| Antes del envío | 129 | 52 | 20,00 |
+| Tras la entrega | 128 | 52 | 20,00 |
+| Tras el canje | 128 | 51 | 20,00 |
+
+**Consumo.** A las 19:55 la API de uso diario indicaba 0 USD. El precio de canal de 0,0592 USD registrado en el intento no supuso un descuento visible del saldo. Se consumió una unidad gratuita de cada tipo. Mantener las cuotas de §65.2. Esta prueba no mide el coste una vez agotada la promoción.
+
+**Alcance.** La solicitud y el canje se realizaron directamente en Verify. No se creó una cuenta en Supabase alojado. En un clon desechable se probaron por separado el alta controlada con OTP simulado, el PIN, el dispositivo de confianza, el crédito de bienvenida y el acceso posterior. El clon se cerró y concilió. Para probar el registro real de extremo a extremo hay que iniciar una nueva solicitud desde la web privada con el filtro de altas conectado y un nuevo envío autorizado.
+
 ## 66. Comprobaciones previas al corte · 2026-12-16 · sin cambios remotos
 
 **Destino.** La comparación de solo lectura confirmó `auth.enable_signup = false`. Los 145 identificadores de migración alojados coinciden en orden con el inicio de los 176 locales. Quedan 31 entre `20261213000000` y `20261216195121`, ambos incluidos. Se observaron cuatro contenedores de Storage, cero tablas públicas sin RLS y ausencia de `beta_session_fence` y `recover_beta_seat`. Los identificadores no prueban igualdad de contenido. Recalcular el inventario antes de cualquier intervención.
@@ -2233,6 +2247,25 @@ FROM public.beta_sms_attempts;
 **Preparación local.** Se reprodujo que la [función temporal de preparación](../../supabase/snippets/prepare_beta1.sql) aceptaba un esquema sin la tabla de sesiones o sin el identificador de la reserva. Se añadieron 20 casos negativos a la [prueba SQL](../../supabase/tests/20261215041003_beta1_preparation.test.sql), para un total de 36. CodeRabbit revisó el preparador y su prueba sin hallazgos. Antes de crear mesas se revisan columnas y permisos, funciones de sesión, recuperación y altas, y máximos de SMS. El caso válido conserva tres mesas, campaña de 720 horas desactivada y SMS pausados. La existencia de la función de admisión no demuestra que Auth la tenga conectada.
 
 **Ensayo.** Se usó el esquema local de `20261204000000` con 33 migraciones, dos más que las pendientes en el destino por la fecha de la copia. Pasaron 57 pruebas SQL, tres restauraciones y la reversión y reaplicación del panel. En un clon Docker desechable se verificaron sesión desplazada, rechazo de alta directa, OTP simulado, PIN, transferencia, recarga, privacidad, cierre conciliado y recuperación administrativa con TOTP. Se detuvo el clon. Sigue pendiente restaurar de forma aislada una copia real autorizada de la base y de los objetos.
+
+### 66.1. Imagen oficial y ensayo de tres mesas · 2026-12-16 · hora de Bogotá
+
+**Revisión.** La [PR #15](https://github.com/joseCarlos1342/Mesa_primera/pull/15) integró el preparador y las pruebas en `beta1-demo`. La [ejecución de CI](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49943157155) publicó `f2c942457976d2f080c00feefaef537d38406fa9`. Las etiquetas de rama y de revisión apuntaban al índice `sha256:295abc39083a25f5529446fe4b656b662e471102442a5431e191b626d00a3fda`. Se verificaron el digest, el canal, la revisión y el usuario sin privilegios. Sin red, el validador de destino aceptó la configuración sintética y rechazó la ausencia de clave, el puerto de Redis incorrecto y los orígenes incorrectos de la web y la base.
+
+**Aislamiento.** En el primer arranque, Docker publicó los puertos del clon en todas las interfaces. Se detuvo antes de crear jugadores de prueba. El [arranque local](../testing/TESTING.md#supabase-local-con-el-esquema-real) usa ahora una red dedicada. Se verificó que la API, PostgreSQL, Studio, el buzón y la analítica quedaron en `127.0.0.1` al iniciar y reiniciar el clon. Se comprobó el rechazo de una red diferente antes de reiniciar la base.
+
+**Resultados locales.** Se arrancó la imagen publicada con destino `local`, Redis 8 con ACL y un clon de Supabase con datos sintéticos. El cliente usó el SDK de Colyseus. Las pruebas de ocupación se hicieron en el lobby, sin repartir cartas ni transmitir voz.
+
+| Prueba | Resultado observado |
+|---|---|
+| Sustitución de sesión | La conexión anterior se cerró con código 4001 en 283 ms con aviso y en 9,58 s sin aviso. Se rechazó el reingreso de la sesión desplazada y la vigente recuperó su única plaza en ambos casos. |
+| Tres mesas de siete | Con 21 plazas ocupadas se cortó una conexión por mesa. Quedaron 18 jugadores conectados y 21 plazas reservadas. Se rechazó un jugador adicional y los tres titulares recuperaron sus plazas. |
+| Último jugador desconectado | Se mantuvo el bloqueo del recambio con cero jugadores conectados y una reserva. La plaza se liberó a los 60,036 s. |
+| Salida y reinicio local | Cero mesas, jugadores y reservas al salir. Tras reiniciar, `/health` respondió 200 con contadores fiables. La conciliación del clon terminó sin diferencia y se detuvieron los contenedores del ensayo. |
+
+**Proveedores en solo lectura.** En Vercel se confirmó la rama de producción `beta1-demo`, Node 24, la asignación automática de dominios desactivada y la compilación privada `775e7b5` separada del dominio principal y de www. En el VPS, el motor estable respondió 200 con cero jugadores y partidas. El puente sigue en `775e7b5`. Redis, el puente y el conector de la beta carecen de puertos publicados. Cloudflare mostró cuatro conexiones sanas, la ruta del Worker y la política de servicio. La coordinación sin identidad respondió 403. El motor de beta sigue sin registro DNS.
+
+**Siguiente comprobación.** Antes de preparar el relevo privado de web y puente, cotejar de nuevo la revisión vigente y conservar el manifiesto anterior. Seguir el [procedimiento de reversión](../deployment/vps_actualizacion_motor.md#reversión-de-la-beta). No arrancar el motor en el VPS antes de comprobar la migración de sesión y el corte de escritores. Quedan por medir la carga de partidas reales, voz y tráfico a través del entorno privado.
 
 ### Próximos bloques y criterio de apertura
 
@@ -2246,8 +2279,10 @@ Las secciones anteriores conservan la evidencia de cada revisión. Esta lista di
 - [x] **65. Registro general.** Altas cerradas y estado de Auth confirmado en el proyecto alojado (§65.9).
 - [ ] **Activación de sesión única.** Durante el corte autorizado de §66, verificar que la migración `20261216195121` está aplicada antes de arrancar la imagen que la requiere. La imagen de reserva `775e7b5` es anterior a esta corrección. Repetir la sustitución de sesión en el entorno privado.
 - [ ] **64. Infraestructura.** Confirmar elegibilidad de Vercel y capacidad de coordinación. Validar motor y reversión durante el corte autorizado.
-- [ ] **65. Identidad en destino.** Comprobar acceso de una cuenta existente, sesión única, Turnstile, MFA y recuperación. Verificar el filtro de altas antes de habilitar registros. Completar el canje de un OTP en la aplicación, comprobar el coste por éxito, la admisión de destinos nuevos y el control y la pausa de solicitudes directas.
+- [x] **65. Verify directo.** Entrega y canje con un destino nuevo y consumo promocional comprobados (§65.10).
+- [ ] **65. Identidad en destino.** Comprobar acceso de una cuenta existente, sesión única, Turnstile, MFA y recuperación. Verificar el filtro de altas antes de habilitar registros. Completar el registro desde la web privada con un OTP real y verificar el control y la pausa de solicitudes directas.
 - [x] **66. Preparación local.** Inventario de versiones por identificador, control de restauración parcial y ensayo local de §66.
+- [x] **66. Imagen oficial en local.** Sesión única, tres mesas llenas, gracia y reinicio validados en §66.1.
 - [ ] **66. Base.** Autorizar y verificar el respaldo y la restauración real. Confirmar el inventario y avisar al propietario antes de la limpieza. Recalcular las migraciones, ensayarlas y solicitar aprobación independiente para aplicarlas.
 - [ ] **67–69. Apertura.** Despliegue cerrado y autorizado de web y motor, dispositivos físicos, carga, reconexión, alarmas y reversión. Piloto de tres mesas. Registrar autorización y hora efectiva de apertura.
 - [ ] **70. Operación.** Revisar reportes semanalmente, entregar las correcciones por lotes y atender los fallos críticos de inmediato.
