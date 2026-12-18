@@ -59,7 +59,7 @@ jest.mock('next/server', () => {
 function makeRequest(pathname: string, cookies: Record<string, string> = {}, hostname = 'localhost') {
   const url = new URL(`http://${hostname}:3000${pathname}`)
   return {
-    nextUrl: { pathname, hostname: '0.0.0.0', clone: () => url },
+    nextUrl: { pathname: url.pathname, searchParams: url.searchParams, hostname: '0.0.0.0', clone: () => url },
     cookies: {
       getAll: () => Object.entries(cookies).map(([name, value]) => ({ name, value })),
       get: (name: string) => cookies[name] ? { value: cookies[name] } : undefined,
@@ -472,6 +472,24 @@ describe('middleware – profile completeness enforcement', () => {
       expect(res.headers.get('location')).toContain('/dashboard')
     },
   )
+
+  it.each(['GET', 'HEAD'])('deja volver a la portada tras un error sin perder la sesión con %s', async method => {
+    const supabase = mockSupabase({ user: { id: 'u' }, profile: player })
+    const res = await updateSession({ ...makeRequest('/?portada=1', { session_device_id: 'active' }), method })
+    expect(res.headers.get('location')).toBeUndefined()
+    expect(supabase.auth.signOut).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['/?portada=1', 'POST', 'active', '/dashboard'],
+    ['/?portada=0', 'GET', 'active', '/dashboard'],
+    ['/login/player?portada=1', 'GET', 'active', '/dashboard'],
+    ['/?portada=1', 'GET', 'otro', '/login/player'],
+  ])('mantiene los controles de sesión en %s con %s y dispositivo %s', async (path, method, device, target) => {
+    mockSupabase({ user: { id: 'u' }, profile: player })
+    const res = await updateSession({ ...makeRequest(path, { session_device_id: device }), method })
+    expect(res.headers.get('location')).toContain(target)
+  })
 
   it('permite el panel con perfil y sesión confirmados', async () => {
     mockSupabase({ user: { id: 'u' }, profile: player })

@@ -75,6 +75,22 @@ describe('OneSignalPushOptIn', () => {
     document.querySelectorAll('script[data-onesignal-sdk]').forEach((script) => script.remove())
   })
 
+  it('conserva la clase del SDK al volver a entrar sin invocarla como función de React', async () => {
+    const sdk = Object.assign(class OneSignal {}, createClient())
+    const first = renderWithAppId()
+    await initialize(sdk)
+    expect(screen.getByRole('button', { name: /activar notificaciones/i })).toBeEnabled()
+    first.unmount()
+    await logoutOneSignalUser()
+
+    renderWithAppId()
+    await initialize(sdk)
+    fireEvent.click(screen.getByRole('button', { name: /activar notificaciones/i }))
+    await waitFor(() => expect(sdk.Notifications.requestPermission).toHaveBeenCalledTimes(1))
+    expect(sdk.init).toHaveBeenCalledTimes(1)
+    expect(sdk.login).toHaveBeenCalledTimes(2)
+  })
+
   it('procesa el permiso recibido mientras carga el SDK', async () => {
     renderWithAppId()
     const client = createClient({ permission: 'granted' })

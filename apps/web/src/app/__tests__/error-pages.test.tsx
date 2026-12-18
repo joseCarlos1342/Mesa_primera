@@ -34,9 +34,9 @@ describe('páginas de error', () => {
     expect(consoleError).toHaveBeenCalledWith(serverError)
   })
 
-  it('app/error ofrece volver al inicio', () => {
+  it('app/error abre la portada pública en vez de redirigir al panel que falló', () => {
     render(<AppError error={serverError} retry={jest.fn()} />)
-    expect(screen.getByRole('link', { name: /volver al inicio/i })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: /volver al inicio/i })).toHaveAttribute('href', '/?portada=1')
   })
 
   it('admin/error vuelve al panel', () => {
