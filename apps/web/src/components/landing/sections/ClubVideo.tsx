@@ -59,6 +59,7 @@ function Tutorial() {
     <div className="overflow-hidden rounded-2xl border border-border-brass bg-black">
       {playing ? (
         <iframe title="Cómo jugar la Beta 1" className="block aspect-video w-full"
+          {...{ credentialless: true }}
           src={'https://www.youtube-nocookie.com/embed/' + youtubeId + '?autoplay=1&playsinline=1'}
           referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />
       ) : (

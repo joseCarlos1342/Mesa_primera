@@ -303,6 +303,7 @@ describe('LandingContent', () => {
     expect(videos.getByRole('link', { name: /Ver en YouTube/i })).toHaveAttribute('href', 'https://youtu.be/NlN2dRrcLks')
     fireEvent.click(videos.getByRole('button', { name: 'Reproducir tutorial de la Beta 1' }))
     const frame = videos.getByTitle('Cómo jugar la Beta 1')
+    expect(frame).toHaveAttribute('credentialless')
     expect(frame).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/NlN2dRrcLks?autoplay=1&playsinline=1')
     fireEvent.click(videos.getByRole('button', { name: /Conozca el club/i }))
     expect(frame).not.toBeInTheDocument()
