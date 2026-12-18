@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BellRing } from 'lucide-react';
 
 type OneSignalClient = {
@@ -222,7 +222,7 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
     };
   }, [userId]);
 
-  const enablePush = async () => {
+  const enablePush = useCallback(async () => {
     if (!oneSignal) return;
     setBusy(true);
     setError(null);
@@ -243,7 +243,24 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
     } finally {
       setBusy(false);
     }
-  };
+  }, [oneSignal]);
+
+  // El permiso puede llegar antes de que el SDK termine de vincular al jugador.
+  const [requestedFor, setRequestedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (appearance !== 'player' || !getAppId()) return;
+    const granted = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === userId) setRequestedFor(userId);
+    };
+    window.addEventListener('mesa:push-granted', granted);
+    return () => window.removeEventListener('mesa:push-granted', granted);
+  }, [userId, appearance]);
+
+  useEffect(() => {
+    if (!oneSignal || !supported || requestedFor !== userId || activeUserId !== userId) return;
+    setRequestedFor(null);
+    if (oneSignal.Notifications.permissionNative === 'granted') void enablePush();
+  }, [oneSignal, supported, requestedFor, userId, enablePush]);
 
   if (!oneSignal || !supported || permission === 'denied' || (permission === 'granted' && active)) return null;
 

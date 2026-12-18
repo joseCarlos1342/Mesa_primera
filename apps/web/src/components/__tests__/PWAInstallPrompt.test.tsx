@@ -15,6 +15,8 @@ describe('PWAInstallPrompt', () => {
     jest.clearAllMocks()
     jest.useFakeTimers()
     localStorage.clear()
+    sessionStorage.clear()
+    delete window.mesaInstallPrompt
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: jest.fn().mockImplementation(() => ({ matches: false })),
@@ -49,7 +51,7 @@ describe('PWAInstallPrompt', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('permanece oculto si navigator.standalone está activo o si fue descartado recientemente', () => {
+  it('oculta el banner en standalone y deja un acceso discreto tras descartarlo', () => {
     Object.defineProperty(window.navigator, 'standalone', {
       configurable: true,
       value: true,
@@ -64,7 +66,7 @@ describe('PWAInstallPrompt', () => {
     })
     localStorage.setItem('pwa-install-dismissed', Date.now().toString())
     const dismissed = render(<PWAInstallPrompt />)
-    expect(dismissed.container.firstChild).toBeNull()
+    expect(dismissed.getByRole('button', { name: 'Instalar 4 Ases' })).toBeVisible()
   })
 
   it('muestra banner cuando recibe beforeinstallprompt y permite instalar', async () => {
@@ -158,6 +160,36 @@ describe('PWAInstallPrompt', () => {
     expect(screen.getByRole('region')).toBeVisible()
     fireEvent(window, new Event('appinstalled'))
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
+  })
+
+  it('deja una opción compacta y recuerda la instalación al día siguiente de la misma sesión', () => {
+    render(<PWAInstallPrompt loginAt="única" />)
+    act(() => jest.advanceTimersByTime(1500))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    expect(screen.getByRole('button', { name: 'Instalar 4 Ases' })).toBeVisible()
+    expect(screen.queryByRole('region')).toBeNull()
+    act(() => jest.advanceTimersByTime(86_400_000))
+    expect(screen.getByRole('region', { name: 'Instalar la app' })).toBeVisible()
+    fireEvent(window, new Event('appinstalled'))
+    expect(screen.queryByText('Instalar 4 Ases')).toBeNull()
+  })
+
+  it('recupera el instalador al recargar tras cerrar y recuerda que se instaló', async () => {
+    const first = render(<PWAInstallPrompt loginAt="primera" />)
+    act(() => jest.advanceTimersByTime(1500))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    first.unmount()
+    const prompt = jest.fn().mockResolvedValue(undefined)
+    window.mesaInstallPrompt = Object.assign(new Event('beforeinstallprompt'), {
+      prompt, userChoice: Promise.resolve({ outcome: 'accepted' as const }),
+    })
+    const second = render(<PWAInstallPrompt loginAt="primera" />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Instalar 4 Ases' })) })
+    expect(prompt).toHaveBeenCalledTimes(1)
+    second.unmount()
+    render(<PWAInstallPrompt loginAt="primera" />)
+    act(() => jest.advanceTimersByTime(2000))
+    expect(screen.queryByText('Instalar 4 Ases')).toBeNull()
   })
 
   it('si falla el instalador nativo permite consultar los pasos', async () => {

@@ -107,6 +107,9 @@ describe('useGamePermissions', () => {
 
     expect(result.current.notifications).toBe('denied')
     expect(result.current.microphone).toBe('denied')
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    expect(result.current.microphone).toBe('pending')
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1)
   })
 
   it('refleja permisos iniciales denied y cambios posteriores de micrófono', async () => {

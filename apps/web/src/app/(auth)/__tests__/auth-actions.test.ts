@@ -94,19 +94,25 @@ describe('Auth Actions', () => {
       expect(createClient).not.toHaveBeenCalled()
     })
 
-    it('debe llamar a signInWithOtp con la metadata correcta y redirigir', async () => {
+    const id = '56f10011-4404-4824-b01c-e2ebaa9f0aeb'
+    it.each([
+      [undefined, {}],
+      [id, { beta_photo_ref: id }],
+      ['referencia inválida', {}],
+    ] as const)('registra solo una referencia válida de foto (%s)', async (photoRef, metadata) => {
       const formData = new FormData()
       formData.append('phone', TEST_PHONE_LOCAL)
       formData.append('fullName', 'Jose Carlos')
       formData.append('nickname', 'Chepe')
       formData.append('avatarId', 'as-oros')
+      if (photoRef) formData.append('photoRef', photoRef)
       formData.append('adult', 'on')
       formData.append('terms', 'on')
 
       try {
         await registerPlayer({}, formData)
-      } catch (e: any) {
-        expect(e.message).toBe('NEXT_REDIRECT')
+      } catch (e) {
+        expect((e as Error).message).toBe('NEXT_REDIRECT')
       }
 
       expect(mockSignInWithOtp).toHaveBeenCalledWith({
@@ -117,6 +123,7 @@ describe('Auth Actions', () => {
             full_name: 'Jose Carlos',
             username: 'Chepe',
             avatar_url: 'as-oros',
+            ...metadata,
             role: 'player',
             beta1_ticket: 'ticket',
             beta1_adult_confirmed: true,

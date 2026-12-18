@@ -1,6 +1,7 @@
 "use client"
 
-import { useActionState, useState } from 'react'
+import { InviteOnly } from '@/components/auth/invite-only'
+import { useActionState, useContext, useState } from 'react'
 import { registerPlayer } from '../../auth-actions'
 import { AvatarSelector } from '@/components/auth/avatar-selector'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
@@ -13,6 +14,8 @@ import { AuthAlert, AuthButton, AuthField, AuthFooter, authTextLink } from '@/co
 type RegisterState = { error?: string; fieldErrors?: Record<string, string> } | null
 
 export default function PlayerRegisterPage() {
+  const inviteOnly = useContext(InviteOnly)
+  const [photoBusy, setPhotoBusy] = useState(false)
   const [state, formAction, isPending] = useActionState(registerPlayer, null)
   const [selectedAvatar, setSelectedAvatar] = useState('as-oros')
 
@@ -143,8 +146,8 @@ export default function PlayerRegisterPage() {
           hint="10 dígitos, debe empezar por 3"
         />
 
-        <AvatarSelector onSelect={setSelectedAvatar} selectedId={selectedAvatar} />
-        <AuthField label="Código de invitación" name="inviteCode" hint="Si no recibiste un código, deja este campo vacío." autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        <AvatarSelector onBusy={setPhotoBusy} onSelect={setSelectedAvatar} selectedId={selectedAvatar} />
+        {inviteOnly && <AuthField label="Código de invitación" name="inviteCode" required autoComplete="off" autoCapitalize="none" spellCheck={false} />}
         <input type="hidden" name="avatarId" value={selectedAvatar} />
 
         <div className="space-y-3 text-base text-text-premium">
@@ -167,7 +170,7 @@ export default function PlayerRegisterPage() {
 
         {!isPending && <TurnstileWidget action="register" />}
 
-        <AuthButton type="submit" pending={isPending}>
+        <AuthButton type="submit" pending={isPending || photoBusy}>
           {isPending ? 'Registrando…' : 'Reclamar mi lugar'}
         </AuthButton>
       </form>

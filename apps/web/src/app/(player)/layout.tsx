@@ -1,3 +1,5 @@
+import { DeviceSetup } from '@/components/DeviceSetup'
+import { RegistrationPhoto } from '@/components/auth/registration-photo'
 import type { Metadata } from 'next';
 import "./player.css";
 import { SupportTrigger } from "@/components/SupportTrigger";
@@ -59,12 +61,16 @@ export default async function PlayerLayout({
           id="contenido-principal"
           className="mx-auto w-full max-w-[72rem] px-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-7 sm:px-6 lg:px-14 lg:pb-16 lg:pt-10"
         >
+          {user?.phone_confirmed_at && typeof user.user_metadata?.beta_photo_ref === 'string' && (
+            <RegistrationPhoto userId={user.id} reference={user.user_metadata.beta_photo_ref} />
+          )}
+          {user && <PWAInstallPrompt key={user.last_sign_in_at} loginAt={user.last_sign_in_at} />}
+          {user && <DeviceSetup key={user.id} userId={user.id} />}
           {children}
         </main>
       </div>
 
       <BottomNav />
-      {user && <PWAInstallPrompt key={user.last_sign_in_at} loginAt={user.last_sign_in_at} />}
       {user && <PresenceTracker />}
       {user && <SupportChat userId={user.id} />}
       {user && <NotificationSocketProvider userId={user.id} />}

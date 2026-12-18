@@ -1,5 +1,7 @@
 'use client'
 
+import { clearSessionValidated } from '@/lib/app-lock-session'
+import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
 import { Fingerprint, Lock } from 'lucide-react'
 
 import { useEffect, useState } from 'react'
@@ -65,6 +67,17 @@ export function PwaLockScreen({ onUnlock }: PwaLockScreenProps) {
         {loading ? 'Verificando…' : 'Desbloquear'}
       </button>
 
+      {error && (
+        <button type="button" className="mt-3 min-h-12 text-brand-gold-light underline" disabled={loading}
+          onClick={async () => {
+            const { signOut } = await import('@/app/(auth)/auth-actions')
+            await logoutOneSignalUser()
+            clearSessionValidated()
+            await signOut()
+          }}>
+          Cerrar sesión y usar mi clave
+        </button>
+      )}
       {error && (
         <p role="alert" className="mt-4 text-base font-semibold text-[#f08a7e]">
           No se pudo verificar. Inténtalo de nuevo.

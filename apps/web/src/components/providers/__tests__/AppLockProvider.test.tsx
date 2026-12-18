@@ -167,7 +167,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
     it('should NOT lock on reload if session was already validated', async () => {
       // Simulate: lock enabled AND session already validated
       localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
-      sessionStorage.setItem('mesa_primera_session_validated', 'true')
+      sessionStorage.setItem('mesa_primera_session_validated', 'test-user')
 
       await act(async () => {
         renderProvider()
@@ -182,7 +182,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
   describe('Visibility change (background → foreground)', () => {
     it('should NOT lock when returning from background', async () => {
       localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
-      sessionStorage.setItem('mesa_primera_session_validated', 'true')
+      sessionStorage.setItem('mesa_primera_session_validated', 'test-user')
 
       await act(async () => {
         renderProvider()
@@ -217,7 +217,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
   describe('Inactivity (30 min in foreground)', () => {
     it('should lock after 30 minutes of inactivity', async () => {
       localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
-      sessionStorage.setItem('mesa_primera_session_validated', 'true')
+      sessionStorage.setItem('mesa_primera_session_validated', 'test-user')
 
       await act(async () => {
         renderProvider()
@@ -236,7 +236,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
 
     it('should NOT lock if user interacts within the 30-minute window', async () => {
       localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
-      sessionStorage.setItem('mesa_primera_session_validated', 'true')
+      sessionStorage.setItem('mesa_primera_session_validated', 'test-user')
 
       await act(async () => {
         renderProvider()
@@ -291,7 +291,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
   describe('Disable', () => {
     it('should clear all lock state including session marker when disabled', async () => {
       localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
-      sessionStorage.setItem('mesa_primera_session_validated', 'true')
+      sessionStorage.setItem('mesa_primera_session_validated', 'test-user')
 
       let disableFn: (() => void) | null = null
 
@@ -317,7 +317,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
 
       expect(screen.getByTestId('enabled').textContent).toBe('false')
       expect(screen.getByTestId('locked').textContent).toBe('false')
-      expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBeNull()
+      expect(localStorage.getItem('mesa_primera_app_lock_enabled:test-user')).toBeNull()
       expect(sessionStorage.getItem('mesa_primera_session_validated')).toBeNull()
     })
   })
@@ -355,8 +355,8 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
         screen.getByTestId('enroll-btn').click()
       })
 
-      expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBe('true')
-      expect(localStorage.getItem('mesa_primera_lock_credential_id')).toBe('AQID')
+      expect(localStorage.getItem('mesa_primera_app_lock_enabled:test-user')).toBe('true')
+      expect(localStorage.getItem('mesa_primera_lock_credential_id:test-user')).toBe('AQID')
       expect(screen.getByTestId('enabled').textContent).toBe('true')
     })
 
@@ -381,16 +381,17 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
         screen.getByTestId('enroll-btn').click()
       })
 
-      expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBeNull()
+      expect(localStorage.getItem('mesa_primera_app_lock_enabled:test-user')).toBeNull()
       expect(screen.getByTestId('enabled').textContent).toBe('false')
     })
 
     it('desbloquea la app cuando requestDeviceVerification devuelve credencial', async () => {
       localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
+      localStorage.setItem('mesa_primera_lock_credential_id', 'CQ==')
       Object.defineProperty(navigator, 'credentials', {
         configurable: true,
         value: {
-          create: jest.fn().mockResolvedValue({ rawId: Uint8Array.from([9]).buffer }),
+          get: jest.fn().mockResolvedValue({ rawId: Uint8Array.from([9]).buffer }),
         },
       })
 
@@ -404,6 +405,12 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
         screen.getByTestId('unlock-btn').click()
       })
 
+      expect(navigator.credentials.get).toHaveBeenCalledWith({
+        publicKey: expect.objectContaining({
+          userVerification: 'required',
+          allowCredentials: [{ type: 'public-key', id: new Uint8Array([9]), transports: ['internal'] }],
+        }),
+      })
       expect(screen.queryByTestId('lock-screen')).not.toBeInTheDocument()
       expect(screen.getByTestId('locked').textContent).toBe('false')
     })
@@ -467,16 +474,17 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
         screen.getByTestId('enroll-btn').click()
       })
 
-      expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBeNull()
+      expect(localStorage.getItem('mesa_primera_app_lock_enabled:test-user')).toBeNull()
       expect(screen.getByTestId('enabled').textContent).toBe('false')
     })
 
     it('desbloqueo falla cuando requestDeviceVerification lanza error', async () => {
       localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
+      localStorage.setItem('mesa_primera_lock_credential_id', 'CQ==')
       Object.defineProperty(navigator, 'credentials', {
         configurable: true,
         value: {
-          create: jest.fn().mockRejectedValue(new Error('UserCancelled')),
+          get: jest.fn().mockRejectedValue(new Error('UserCancelled')),
         },
       })
 
@@ -494,6 +502,31 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       expect(screen.getByTestId('locked').textContent).toBe('true')
     })
 
+    it('permite entrar sin ofrecer credenciales si el navegador bloquea el almacenamiento', async () => {
+      jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('SecurityError') })
+      await act(async () => { renderProvider() })
+      expect(screen.getByTestId('supported')).toHaveTextContent('false')
+      expect(screen.getByTestId('enabled')).toHaveTextContent('false')
+    })
+
+    it('no reutiliza el desbloqueo de otra cuenta en la misma pestaña', async () => {
+      localStorage.setItem('mesa_primera_app_lock_enabled:test-user', 'true')
+      sessionStorage.setItem('mesa_primera_session_validated', 'otro-jugador')
+      await act(async () => { renderProvider() })
+      expect(screen.getByTestId('locked')).toHaveTextContent('true')
+    })
+
+    it('rechaza una credencial diferente a la inscrita', async () => {
+      localStorage.setItem('mesa_primera_app_lock_enabled:test-user', 'true')
+      localStorage.setItem('mesa_primera_lock_credential_id:test-user', 'CQ==')
+      Object.defineProperty(navigator, 'credentials', { configurable: true, value: {
+        get: jest.fn().mockResolvedValue({ rawId: Uint8Array.from([7]).buffer }),
+      } })
+      await act(async () => { renderProvider() })
+      await act(async () => { screen.getByTestId('unlock-btn').click() })
+      expect(screen.getByTestId('locked')).toHaveTextContent('true')
+    })
+
     it('enroll retorna error cuando falla la persistencia local inesperadamente', async () => {
       const unexpectedError = new Error('Unexpected error')
       const rawId = Uint8Array.from([1, 2, 3]).buffer
@@ -507,7 +540,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
       const originalSetItem = Storage.prototype.setItem
       jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function setItem(this: Storage, key, value) {
-        if (key === 'mesa_primera_app_lock_enabled') throw unexpectedError
+        if (key === 'mesa_primera_app_lock_enabled:test-user') throw unexpectedError
         return originalSetItem.call(this, key, value)
       })
 
@@ -524,7 +557,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
         screen.getByTestId('enroll-btn').click()
       })
 
-      expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBeNull()
+      expect(localStorage.getItem('mesa_primera_app_lock_enabled:test-user')).toBeNull()
       expect(screen.getByTestId('enabled').textContent).toBe('false')
       expect(consoleSpy).toHaveBeenCalledWith(
         '[AppLock] Unexpected enroll error:',

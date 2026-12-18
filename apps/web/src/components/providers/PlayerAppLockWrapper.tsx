@@ -11,7 +11,7 @@ export function PlayerAppLockWrapper({
   children: ReactNode
 }) {
   return (
-    <AppLockProvider userId={userId}>
+    <AppLockProvider key={userId} userId={userId}>
       {children}
     </AppLockProvider>
   )

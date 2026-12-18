@@ -75,6 +75,25 @@ describe('OneSignalPushOptIn', () => {
     document.querySelectorAll('script[data-onesignal-sdk]').forEach((script) => script.remove())
   })
 
+  it('procesa el permiso recibido mientras carga el SDK', async () => {
+    renderWithAppId()
+    const client = createClient({ permission: 'granted' })
+    act(() => { window.dispatchEvent(new CustomEvent('mesa:push-granted', { detail: 'player-1' })) })
+    await initialize(client)
+    await waitFor(() => expect(client.User.PushSubscription.optIn).toHaveBeenCalledTimes(1))
+  })
+
+  it('ignora el consentimiento de otra cuenta antes de completar el alta propia', async () => {
+    renderWithAppId()
+    const client = createClient({ permission: 'granted' })
+    act(() => { window.dispatchEvent(new CustomEvent('mesa:push-granted', { detail: 'otra-cuenta' })) })
+    await initialize(client)
+    expect(client.User.PushSubscription.optIn).not.toHaveBeenCalled()
+    act(() => { window.dispatchEvent(new CustomEvent('mesa:push-granted', { detail: 'player-1' })) })
+    await waitFor(() => expect(client.User.PushSubscription.optIn).toHaveBeenCalledTimes(1))
+    expect(client.Notifications.requestPermission).not.toHaveBeenCalled()
+  })
+
   it('no inicializa OneSignal sin usuario o app id', () => {
     const { rerender } = render(<OneSignalPushOptIn userId="" />)
     expect(window.OneSignalDeferred).toBeUndefined()
