@@ -77,7 +77,7 @@ export async function sendOneSignalPush(userId: string, payload: PushPayload, id
       body: JSON.stringify({
         app_id: appId,
         target_channel: 'push',
-        include_aliases: { external_id: [userId] },
+        include_aliases: { external_id: [`beta1:${userId}`] },
         headings: { en: payload.title, es: payload.title },
         contents: { en: payload.body, es: payload.body },
         data: safeData,

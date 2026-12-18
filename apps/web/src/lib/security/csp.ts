@@ -3,6 +3,7 @@ import { BETA_SUPABASE_ORIGIN, isLocalSupabase } from './beta-target'
 type BuildContentSecurityPolicyOptions = {
   nonce: string
   isDevelopment: boolean
+  allowTutorial?: boolean
 }
 
 export const defaultGameServerOrigin = 'https://vps24726.cubepath.net'
@@ -36,6 +37,7 @@ export function toWebSocketOrigin(origin: string): string {
 export function buildContentSecurityPolicy({
   nonce,
   isDevelopment,
+  allowTutorial = false,
 }: BuildContentSecurityPolicyOptions) {
   const gameServerOrigin = normalizeOrigin(process.env.GAME_SERVER_URL, defaultGameServerOrigin)
   const socketOrigin = normalizeOrigin(process.env.SOCKET_URL, defaultSocketOrigin)
@@ -109,7 +111,7 @@ export function buildContentSecurityPolicy({
     `media-src 'self' blob:`,
     `worker-src 'self' blob:`,
     `manifest-src 'self'`,
-    `frame-src 'self' https://challenges.cloudflare.com`,
+    `frame-src 'self' https://challenges.cloudflare.com${allowTutorial ? ' https://www.youtube-nocookie.com' : ''}`,
     `form-action 'self'`,
     `frame-ancestors 'none'`,
     `base-uri 'self'`,

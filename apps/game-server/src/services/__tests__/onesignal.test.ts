@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { isOneSignalConfigured, sendOneSignalPush } from '../onesignal';
 
 describe('OneSignal provider', () => {
-  const appId = '0c6b753e-61ba-47f5-9c9b-fa44272b45af';
+  const appId = 'c5e160be-6676-421a-9424-7a6943a55db7';
   beforeEach(() => {
     vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
     vi.stubEnv('APP_URL', 'https://primerariveradalos4ases.com');
@@ -11,6 +11,13 @@ describe('OneSignal provider', () => {
     vi.stubEnv('ONESIGNAL_APP_ID', appId);
     vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', undefined);
     vi.stubEnv('ONESIGNAL_REST_API_KEY', 'secret');
+  });
+
+  it('rechaza otra aplicación aunque ambos identificadores coincidan', () => {
+    const other = '0c6b753e-61ba-47f5-9c9b-fa44272b45af';
+    vi.stubEnv('ONESIGNAL_APP_ID', other);
+    vi.stubEnv('MESA_BETA_ONESIGNAL_APP_ID', other);
+    expect(isOneSignalConfigured()).toBe(false);
   });
 
   it.each([
@@ -81,7 +88,7 @@ describe('OneSignal provider', () => {
     expect(fetchMock).toHaveBeenCalledWith('https://api.onesignal.com/notifications', expect.objectContaining({
       method: 'POST', redirect: 'error',
       headers: expect.objectContaining({ Authorization: 'Key secret' }),
-      body: expect.stringContaining('"external_id":["user-1"]'),
+      body: expect.stringContaining('"external_id":["beta1:user-1"]'),
     }));
 
     const requestBody = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string) as {

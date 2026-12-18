@@ -64,8 +64,8 @@ describe('publicación web exclusiva de Beta 1', () => {
   })
 
   const integraciones = {
-    MESA_BETA_ONESIGNAL_APP_ID: '0c6b753e-61ba-47f5-9c9b-fa44272b45af',
-    NEXT_PUBLIC_ONESIGNAL_APP_ID: '0c6b753e-61ba-47f5-9c9b-fa44272b45af',
+    MESA_BETA_ONESIGNAL_APP_ID: 'c5e160be-6676-421a-9424-7a6943a55db7',
+    NEXT_PUBLIC_ONESIGNAL_APP_ID: 'c5e160be-6676-421a-9424-7a6943a55db7',
     MESA_BETA_LIVEKIT_URL: 'wss://voz.beta.example.org',
     LIVEKIT_URL: 'wss://voz.beta.example.org',
     LIVEKIT_API_KEY: 'test', LIVEKIT_API_SECRET: 'test',
@@ -109,7 +109,7 @@ describe('publicación web exclusiva de Beta 1', () => {
     ['APP_URL', 'MESA_BETA_WEB_ORIGIN', 'https://beta.primerariveradalos4ases.com'],
     ['APP_URL', 'MESA_BETA_WEB_ORIGIN', 'https://www.primerariveradalos4ases.com'],
     ['APP_URL', 'MESA_BETA_WEB_ORIGIN', 'https://mesa-primera-web.vercel.app'],
-    ['NEXT_PUBLIC_ONESIGNAL_APP_ID', 'MESA_BETA_ONESIGNAL_APP_ID', 'c5e160be-6676-421a-9424-7a6943a55db7'],
+    ['NEXT_PUBLIC_ONESIGNAL_APP_ID', 'MESA_BETA_ONESIGNAL_APP_ID', '0c6b753e-61ba-47f5-9c9b-fa44272b45af'],
     ['LIVEKIT_URL', 'MESA_BETA_LIVEKIT_URL', 'wss://mesaprimera-59x1pueh.livekit.cloud'],
     ['LIVEKIT_URL', 'MESA_BETA_LIVEKIT_URL', 'wss://voz.example.org/path'],
     ['LIVEKIT_URL', 'MESA_BETA_LIVEKIT_URL', 'ws://voz.example.org'],

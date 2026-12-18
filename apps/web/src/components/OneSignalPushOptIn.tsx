@@ -74,7 +74,7 @@ async function applyIdentity(client: OneSignalClient, target: string | null, con
   loginInFlight = target !== null;
   let released = false;
   try {
-    const operation = target === null ? client.logout() : client.login(target);
+    const operation = target === null ? client.logout() : client.login(`beta1:${target}`);
     // El plazo libera la cola, pero solo la promesa real confirma la identidad.
     await withTimeout(operation.then(() => {
       activeUserId = target;

@@ -119,7 +119,7 @@ describe('OneSignalPushOptIn', () => {
       serviceWorkerParam: { scope: '/' },
       promptOptions: { slidedown: { prompts: [{ type: 'push', autoPrompt: false }] } },
     })
-    expect(client.login).toHaveBeenCalledWith('player-1')
+    expect(client.login).toHaveBeenCalledWith('beta1:player-1')
     expect(screen.queryByRole('button', { name: /activar notificaciones/i })).not.toBeInTheDocument()
   })
 
@@ -214,7 +214,7 @@ describe('OneSignalPushOptIn', () => {
     const second = renderWithAppId('player-2')
     await initialize(client)
     expect(client.logout).toHaveBeenCalledTimes(1)
-    expect(client.login).toHaveBeenLastCalledWith('player-2')
+    expect(client.login).toHaveBeenLastCalledWith('beta1:player-2')
     second.unmount()
     expect(client.logout).toHaveBeenCalledTimes(1)
   })
@@ -232,7 +232,7 @@ describe('OneSignalPushOptIn', () => {
     act(() => {
       initPromise = Promise.resolve(initCallback(client))
     })
-    await waitFor(() => expect(client.login).toHaveBeenCalledWith('player-1'))
+    await waitFor(() => expect(client.login).toHaveBeenCalledWith('beta1:player-1'))
 
     // El cierre de sesión resuelve inmediatamente sin esperar al login colgado.
     await expect(logoutOneSignalUser()).resolves.toBeUndefined()
@@ -291,7 +291,7 @@ describe('OneSignalPushOptIn', () => {
     await initialize(client)
     client.login.mockClear()
     await act(async () => { pending.resolve() })
-    expect(client.login).toHaveBeenCalledWith('player-2')
+    expect(client.login).toHaveBeenCalledWith('beta1:player-2')
   })
 
   it('tras recargar /play carga el SDK para desvincular sin login ni permisos aunque tarde', async () => {
@@ -333,7 +333,7 @@ describe('OneSignalPushOptIn', () => {
     await deferredClose(client)
     await closing
     expect(client.logout).not.toHaveBeenCalled()
-    expect(client.login).toHaveBeenCalledWith('player-2')
+    expect(client.login).toHaveBeenCalledWith('beta1:player-2')
   })
 
   it('espera la confirmación real del login tardío si sigue siendo la cuenta deseada', async () => {

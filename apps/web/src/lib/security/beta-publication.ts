@@ -5,7 +5,8 @@ import { betaVoiceOrigin } from './csp'
 const webOrigin = 'https://' + zone
 const gameOrigin = 'https://motor-beta.' + zone
 const redisOrigin = 'https://redis-beta1.' + zone
-const stablePush = 'c5e160be-6676-421a-9424-7a6943a55db7'
+// Aplicación reservada a Beta 1. La versión estable deberá usar otra.
+const betaPush = 'c5e160be-6676-421a-9424-7a6943a55db7'
 
 // En Vercel el puerto y la contraseña de Redis nunca salen del VPS.
 // El origen del túnel tiene un nombre reservado y no comparte la web ni el juego.
@@ -35,7 +36,7 @@ function assertIntegrations() {
   const appId = process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID || ''
   const expected = process.env.MESA_BETA_ONESIGNAL_APP_ID || ''
   if (appId !== expected || appId !== (Reflect.get(process.env, 'NEXT_PUBLIC_ONESIGNAL_APP_ID') || '')
-      || appId === stablePush || (appId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(appId))) {
+      || (appId && appId !== betaPush)) {
     throw new Error('Configuración de notificaciones incompatible con Beta 1')
   }
   if ((process.env.LIVEKIT_URL || process.env.MESA_BETA_LIVEKIT_URL || process.env.LIVEKIT_API_KEY || process.env.LIVEKIT_API_SECRET)

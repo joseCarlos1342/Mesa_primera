@@ -33,6 +33,16 @@ describe('proxy', () => {
     setNodeEnv(originalNodeEnv)
   })
 
+  it.each([['/', true], ['/dashboard', false], ['/login/player', false], ['/admin', false]] as const)(
+    'limita el reproductor de YouTube a la portada (%s)', async (path, allowed) => {
+      const response = await proxy(new NextRequest('https://primerariveradalos4ases.com' + path))
+      const policy = response.headers.get('Content-Security-Policy')!
+      const frames = policy.split('; ').find(rule => rule.startsWith('frame-src '))!
+      expect(frames.includes('https://www.youtube-nocookie.com')).toBe(allowed)
+      expect(policy.replace(frames, '')).not.toContain('youtube')
+    },
+  )
+
   it('redirects GET requests from redirect hosts while preserving path and query', async () => {
     const request = new NextRequest('http://www.primerariveradalos4ases.com/mesa/7?tab=chat')
 

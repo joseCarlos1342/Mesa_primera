@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 
 // La web usa el dominio principal solo con el destino de campaña verificado.
 const campaignWeb = 'https://primerariveradalos4ases.com'
-const stablePush = 'c5e160be-6676-421a-9424-7a6943a55db7'
+// Aplicación reservada a Beta 1. La versión estable deberá usar otra.
+const betaPush = 'c5e160be-6676-421a-9424-7a6943a55db7'
 const stableVoice = 'mesaprimera-59x1pueh.livekit.cloud'
 
 function voiceHost(value: string | undefined): string | null {
@@ -19,8 +20,7 @@ export function betaWebOrigin(): string | null {
 }
 
 export function validPushId(id: string | undefined): boolean {
-  return !!id && id === process.env.MESA_BETA_ONESIGNAL_APP_ID && id !== stablePush
-    && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)
+  return id === betaPush && id === process.env.MESA_BETA_ONESIGNAL_APP_ID
 }
 
 export function betaVoiceOrigin(): string | null {
