@@ -15,6 +15,7 @@ export async function proxy(request: NextRequest) {
   const contentSecurityPolicy = buildContentSecurityPolicy({
     nonce,
     isDevelopment,
+    allowTutorial: request.nextUrl.pathname === '/',
   })
 
   requestHeaders.set('x-nonce', nonce)

@@ -293,12 +293,32 @@ describe('LandingContent', () => {
     expect(screen.getByAltText('Mesa de Primera del club')).toHaveAttribute('src', '/club/mesa.jpg')
   })
 
+  it('ofrece el tutorial sin cargar YouTube hasta reproducirlo y detiene el vídeo al cambiar', () => {
+    render(<LandingContent />)
+    const section = document.getElementById('video')!
+    const videos = within(section)
+    const guide = videos.getByRole('button', { name: /Cómo jugar/i })
+    expect(guide).toHaveAttribute('aria-pressed', 'true')
+    expect(section.querySelector('iframe, video')).toBeNull()
+    expect(videos.getByRole('link', { name: /Ver en YouTube/i })).toHaveAttribute('href', 'https://youtu.be/EADdmOU030M')
+    fireEvent.click(videos.getByRole('button', { name: 'Reproducir tutorial de la Beta 1' }))
+    const frame = videos.getByTitle('Cómo jugar la Beta 1')
+    expect(frame).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/EADdmOU030M?autoplay=1&playsinline=1')
+    fireEvent.click(videos.getByRole('button', { name: /Conozca el club/i }))
+    expect(frame).not.toBeInTheDocument()
+    fireEvent.click(videos.getByRole('button', { name: 'Reproducir presentación de la Beta 1' }))
+    expect(section.querySelector('video')).toBeInTheDocument()
+    fireEvent.click(guide)
+    expect(section.querySelector('iframe, video')).toBeNull()
+  })
+
   it.each([[true, '9x16'], [false, '16x9']] as const)('elige un solo vídeo de la beta al pulsar reproducir, móvil %s', (mobile, format) => {
     const original = window.matchMedia
     window.matchMedia = jest.fn().mockReturnValue({ matches: mobile })
     try {
       render(<LandingContent />)
       expect(document.querySelector('video')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /Conozca el club/i }))
       fireEvent.click(screen.getByRole('button', { name: 'Reproducir presentación de la Beta 1' }))
       const video = document.querySelector('video')!
       expect(video).toHaveAttribute('src', '/noprecache/beta1/' + format + '.mp4')
