@@ -168,6 +168,7 @@ export function DeckBoard({ onInstallHint }: DeckBoardProps) {
             <a href="#promo" className="inline-flex min-h-11 items-center font-semibold text-brand-gold-light underline underline-offset-4">
               Ver límites de la beta
             </a>
+            <a href="#video" className="ml-5 inline-flex min-h-11 items-center font-semibold text-brand-gold-light underline underline-offset-4">Ver video</a>
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 md:mt-9">
