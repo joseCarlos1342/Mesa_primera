@@ -11,6 +11,7 @@ import {
   toneOf,
 } from '../AuthForm'
 import { PageNav } from '@/components/landing/PageNav'
+import { InviteOnly } from '../invite-only'
 import PlayerRegisterPage from '@/app/(auth)/register/player/page'
 
 jest.mock('next/link', () => ({
@@ -25,10 +26,12 @@ jest.mock('@/app/(auth)/auth-actions', () => ({
 jest.mock('../turnstile-widget', () => ({ TurnstileWidget: () => null }))
 jest.mock('../avatar-selector', () => ({ AvatarSelector: () => null }))
 
-it('envía el código de invitación sin exigirlo en registro abierto', () => {
-  render(<PlayerRegisterPage />)
+it('oculta la invitación en modo abierto y la exige solo para altas restringidas', () => {
+  const { rerender } = render(<PlayerRegisterPage />)
+  expect(screen.queryByLabelText(/Código de invitación/)).toBeNull()
+  rerender(<InviteOnly.Provider value={true}><PlayerRegisterPage /></InviteOnly.Provider>)
   const input = screen.getByLabelText('Código de invitación')
-  expect(input).not.toBeRequired()
+  expect(input).toBeRequired()
   fireEvent.change(input, { target: { value: 'beta-ejemplo' } })
   expect(new FormData(input.closest('form')!).get('inviteCode')).toBe('beta-ejemplo')
 })

@@ -4,6 +4,7 @@ import { useCallback, useEffect } from 'react'
 import { LOCAL_LOCATION } from '@/components/landing/landingLocation'
 import { LandingNav } from './LandingNav'
 import { DeckBoard } from './sections/DeckBoard'
+import { ClubVideo } from './sections/ClubVideo'
 import { StartSteps } from './sections/StartSteps'
 import { ClubSection } from './sections/ClubSection'
 import { PromoSection } from './sections/PromoSection'
@@ -36,6 +37,7 @@ export function LandingContent() {
       <LandingNav />
       <main id="contenido-principal">
         <DeckBoard onInstallHint={showInstallTutorial} />
+        <ClubVideo />
         <StartSteps />
         <ClubSection address={LOCAL_LOCATION.address} />
         <PromoSection />

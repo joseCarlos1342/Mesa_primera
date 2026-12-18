@@ -15,6 +15,8 @@ Mapa de rutas reales segun `apps/web/src/app`.
 
 **Solo en la rama local `beta1-demo`.** La portada explica las fichas y las operaciones únicas en `/#promo`. Los accesos de jugador enlazan ese resumen. La demo no ofrece acceso con Google. En Inicio, el enlace apunta a `/rules#tiempo-y-dinero`. El apartado `/#tutoriales` contiene el vídeo de registro y siete guías escritas. Los recursos anteriores con instrucciones de pagos se conservan en `apps/web/archivo-multimedia/`, fuera de `public/`.
 
+La presentación de Beta 1 está en `/#video`. Al tocar «Ver video» se carga el montaje vertical para pantallas de menos de 768 px y el horizontal para las demás. Los MP4 de dos minutos, sus portadas y las pistas de subtítulos en español viven en `public/noprecache/beta1/` para evitar la descarga durante la instalación.
+
 ## Auth jugador
 
 | Ruta | Descripcion | Estado |
@@ -29,6 +31,8 @@ Mapa de rutas reales segun `apps/web/src/app`.
 | `/recovery/verify` | Verificacion OTP de recuperacion | Activa |
 | `/recovery/pin` | Reasignacion de PIN | Activa |
 
+En `/register/player` solo se pide código cuando `BETA_REGISTRATION_MODE=invite_only`. El servidor sigue comprobando el modo y el acceso a la campaña. En «Identidad en la mesa» se puede elegir una ilustración o una foto pública JPG, PNG o WebP de hasta 10 MB. La pestaña prepara un recorte cuadrado de hasta 512 px y envía al registro solo una referencia. La foto se guarda en Storage desde la sesión del jugador una vez confirmado el teléfono y creada la clave. Si pasan 15 minutos, se cierra la pestaña o falla la carga, se conserva la identidad de respaldo y se puede cambiar desde Perfil. El motor acepta la imagen únicamente en la ruta pública de avatares del propio jugador en el Supabase configurado.
+
 Si el teléfono ya se verificó pero el registro quedó sin clave, se retoma en `/login/player` con el mismo número. Un nuevo código en `/login/player/verify` permite completar el alta en `/register/player/pin`. Se conserva la cuenta. El límite de un SMS por minuto también se aplica al retomar el registro.
 
 Durante la creación o recuperación de la clave, la barra superior evita precargar la portada. Leer `/` con GET o HEAD mientras hay una clave pendiente conserva la sesión temporal. El permiso de un solo uso se valida al guardar la clave y el acceso a las rutas privadas sigue exigiendo una sesión completa.
@@ -36,6 +40,14 @@ Durante la creación o recuperación de la clave, la barra superior evita precar
 Tras confirmar el teléfono y guardar el PIN, el jugador entra en `/dashboard` con la sesión ya iniciada. El reconocimiento del dispositivo dura 30 días. Mientras la cookie y la confirmación en la base sigan vigentes, se entra con el PIN sin otro SMS. Un navegador distinto, borrar datos o perder la confianza puede exigir verificar el dispositivo de nuevo.
 
 En el panel, el jugador que entra desde el navegador ve la invitación a instalar 4 Ases. Si el navegador ofrece el instalador, el botón lo abre. En los demás casos hay instrucciones por plataforma. Al cerrar el aviso se respeta la decisión durante ese inicio de sesión. La app abierta en modo independiente no muestra la invitación.
+
+Al cerrar la invitación a instalar 4 Ases, queda un acceso compacto en Inicio. El aviso completo regresa tras 24 horas o al iniciar otra sesión. Se oculta al instalar y al abrir la aplicación desde el icono.
+
+En Android, Inicio muestra un botón para pedir directamente al sistema los permisos pendientes de avisos y micrófono. Se ofrece la huella por separado si el dispositivo la admite. En iPhone y iPad, la aplicación instalada reúne las opciones en «Prepara tu dispositivo». Si se cierra la hoja, Inicio conserva un acceso para revisar los permisos pendientes. En todos los casos se puede volver desde `/profile`.
+
+El navegador conserva los permisos. La aplicación consulta su estado al volver al primer plano, libera el micrófono tras comprobarlo y orienta al jugador hacia Ajustes si hay un bloqueo. Los avisos push requieren también la configuración de OneSignal y la voz en mesa requiere LiveKit.
+
+En dispositivos compatibles se ofrece el desbloqueo local con el autenticador del sistema. Al reabrir una sesión vigente o después de 30 minutos de inactividad, el jugador usa la credencial inscrita en ese dispositivo. El sistema elige entre huella, reconocimiento facial u otro método de verificación. Tras cerrar sesión se requieren celular y clave. El formulario permite el autocompletado con el gestor de contraseñas del dispositivo y conserva la verificación de dispositivos nuevos.
 
 ## Auth admin
 

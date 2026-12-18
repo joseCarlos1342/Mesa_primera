@@ -1,3 +1,5 @@
+import { InviteMode } from '@/components/auth/invite-only'
+import { getBetaRegistrationMode } from '@/lib/security/beta-registration'
 import { Metadata } from "next";
 
 const description = "Crea tu cuenta para la Beta 1 gratuita de Mesa Primera. Verifica tu celular y juega con fichas de prueba sin valor en dinero.";
@@ -67,7 +69,7 @@ export default function RegisterLayout({
           __html: JSON.stringify(breadcrumbJsonLd),
         }}
       />
-      {children}
+      <InviteMode enabled={getBetaRegistrationMode() === 'invite_only'}>{children}</InviteMode>
     </>
   );
 }

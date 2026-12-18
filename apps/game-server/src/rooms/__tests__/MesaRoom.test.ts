@@ -475,6 +475,27 @@ describe('MesaRoom via Colyseus Testing', () => {
     expect(SupabaseService.recordBet).toHaveBeenCalledTimes(bets);
   });
 
+  it('admite solo fotos del jugador en su carpeta de avatares del club', async () => {
+    const origin = 'http://127.0.0.1:54321';
+    const userId = 'b56e35d0-4cbe-4287-b753-42415ece309c';
+    const file = '/avatar-b1fce3b5-13df-4039-a476-adf7f3a8440c.jpg';
+    const avatar = origin + '/storage/v1/object/public/avatars/' + userId + file;
+    vi.stubEnv('SUPABASE_URL', origin);
+    onTestFinished(() => vi.unstubAllEnvs());
+    const room = await colyseus.createRoom('mesa_primera', { tableId: 'test-table-photo' });
+    const join = async (id: string, avatarUrl: string) => {
+      const client = await colyseus.connectTo(room, { userId: id, avatarUrl, chips: 10_000_000 });
+      return room.state.players.get(client.sessionId)?.avatarUrl;
+    };
+    expect(await join(userId, avatar)).toBe(avatar);
+    const other = '0289de42-f325-4245-80c9-27bb7022d1f4';
+    expect(await join(other, avatar)).toBe('default');
+    const third = '500e7d9f-9999-4d87-a33e-99ec0b1c200a';
+    expect(await join(third, avatar.replace(userId, third).replace(origin, 'https://example.org'))).toBe('default');
+    const fourth = 'be4ab1da-9621-417b-bdc8-777b9cb9d946';
+    expect(await join(fourth, avatar.replace(userId, fourth) + '?extra=1')).toBe('default');
+  });
+
   it('sanitizes public nickname and avatar from join payload', async () => {
     const room = await colyseus.createRoom('mesa_primera', {
       tableId: 'test-table-sanitize-join'

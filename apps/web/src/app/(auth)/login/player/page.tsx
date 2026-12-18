@@ -8,7 +8,6 @@ import { phoneSchema, pinSchema } from '@/lib/validations'
 import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
 import { AuthShell, BetaWelcome } from '@/components/auth/AuthShell'
-import { CodeInput } from '@/components/auth/CodeInput'
 import { AuthAlert, AuthButton, AuthField, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
 
 type LoginState = { error?: string; fieldErrors?: Record<string, string> } | null
@@ -92,7 +91,7 @@ function PlayerLoginContent() {
           name="phone"
           type="tel"
           inputMode="numeric"
-          autoComplete="tel-national"
+          autoComplete="username"
           maxLength={10}
           required
           placeholder="3001234567"
@@ -114,12 +113,18 @@ function PlayerLoginContent() {
 
         {/* Clave: visible salvo que la cuenta confirme que aún no tiene PIN */}
         {hasPin !== false && (
-          <CodeInput
+          <AuthField
             name="pin"
             label="Tu clave de 6 dígitos"
-            masked
+            type="password"
+            inputMode="numeric"
+            autoComplete="current-password"
+            maxLength={6}
+            required
+            mono
             value={pinValue}
-            onChange={digits => {
+            onChange={event => {
+              const digits = event.target.value.replace(/\D/g, '').slice(0, 6)
               setPinValue(digits)
               if (pinTouched) validatePin(digits)
             }}

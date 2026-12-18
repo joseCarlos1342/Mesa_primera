@@ -1,15 +1,47 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AVATARS } from '@/utils/avatars'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { clearPhoto, preparePhoto } from './registration-photo'
+import { Camera, ChevronDown, ChevronUp } from 'lucide-react'
 
 interface AvatarSelectorProps {
   onSelect: (id: string) => void
   selectedId?: string
+  onBusy?: (busy: boolean) => void
 }
 
-export function AvatarSelector({ onSelect, selectedId }: AvatarSelectorProps) {
+export function AvatarSelector({ onSelect, selectedId, onBusy }: AvatarSelectorProps) {
+  const [photo, setPhoto] = useState<{ id: string; data: string }>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const preparing = useRef<AbortController | null>(null)
+  useEffect(() => () => preparing.current?.abort(), [])
+
+  async function pick(file: File) {
+    preparing.current?.abort()
+    const task = new AbortController()
+    preparing.current = task
+    setBusy(true)
+    onBusy?.(true)
+    setError('')
+    try {
+      const prepared = await preparePhoto(file, task.signal)
+      if (task.signal.aborted) return
+      setPhoto(prepared)
+      onSelect('as-oros')
+    } catch (e) {
+      if (task.signal.aborted) return
+      setError(e instanceof Error ? e.message : 'Prueba otra foto.')
+    } finally {
+      if (!task.signal.aborted) {
+        preparing.current = null
+        setBusy(false)
+        onBusy?.(false)
+      }
+    }
+  }
   const [hovered, setHovered] = useState<string | null>(null)
   const [isExpanded, setIsExpanded] = useState(false)
 
@@ -22,15 +54,31 @@ export function AvatarSelector({ onSelect, selectedId }: AvatarSelectorProps) {
         <span className="text-sm text-[#bdb7a6]">Requerido</span>
       </legend>
 
+      <label className="flex min-h-16 cursor-pointer items-center gap-4 rounded-lg border border-border-brass bg-surface-wood px-4 py-3 text-brand-gold-light focus-within:ring-2">
+        {photo ? (
+          <img src={photo.data} alt="Vista previa de tu foto" className="size-16 rounded-full object-cover ring-2 ring-brand-gold" />
+        ) : <Camera aria-hidden className="size-7" />}
+        <span className="font-semibold">{busy ? 'Preparando foto…' : photo ? 'Cambiar mi foto' : 'Usar mi foto'}</span>
+        <input type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" disabled={busy}
+          aria-label="Usar mi foto" aria-describedby="photo-hint" onChange={event => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file) void pick(file)
+          }} />
+      </label>
+      <p id="photo-hint" className="text-sm text-text-body-warm">JPG, PNG o WebP de hasta 10 MB. Tu foto será pública al completar el registro. También puedes elegir una identidad.</p>
+      {photo && <input type="hidden" name="photoRef" value={photo.id} />}
+      {error && <p role="alert" className="text-danger">{error}</p>}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {displayedAvatars.map((avatar) => {
-          const selected = selectedId === avatar.id
+          const selected = !photo && selectedId === avatar.id
           return (
             <button
               key={avatar.id}
               type="button"
               aria-pressed={selected}
-              onClick={() => onSelect(avatar.id)}
+              disabled={busy}
+              onClick={() => { clearPhoto(); setPhoto(undefined); setError(''); onSelect(avatar.id) }}
               onMouseEnter={() => setHovered(avatar.id)}
               onMouseLeave={() => setHovered(null)}
               className={`group relative flex min-w-0 flex-col items-center rounded-lg border p-3 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${

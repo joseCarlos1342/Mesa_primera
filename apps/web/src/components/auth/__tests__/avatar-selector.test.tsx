@@ -57,3 +57,13 @@ describe('AvatarSelector', () => {
     expect(tooltip).toHaveClass('max-w-full', 'whitespace-normal')
   })
 })
+
+it('ofrece la foto del jugador junto al catálogo y rechaza archivos incompatibles', async () => {
+  const onSelect = jest.fn()
+  render(<AvatarSelector onSelect={onSelect} selectedId="as-oros" />)
+  const input = screen.getByLabelText('Usar mi foto')
+  expect(input).not.toHaveAttribute('name')
+  fireEvent.change(input, { target: { files: [new File(['test'], 'no.svg', {type:'image/svg+xml'})] } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('JPG')
+  expect(onSelect).not.toHaveBeenCalled()
+})

@@ -34,33 +34,54 @@ function platform() {
   return "desktop";
 }
 
+const day = 86_400_000;
+const installedKey = "pwa-installed-this-session";
+function rememberInstallation() {
+  try { sessionStorage.setItem(installedKey, "1"); } catch { /* modo privado */ }
+}
+
+const dismissedAt = "pwa-install-dismissed-at";
 const dismissal = "pwa-install-dismissed";
 
 export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
   const dashboard = usePathname() === "/dashboard";
   const [deferredPrompt, setDeferredPrompt] = useState<InstallPromptEvent | null>(null);
   const [showBanner, setShowBanner] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const installedHere = useRef(false);
   const [showGuide, setShowGuide] = useState(false);
   const [busy, setBusy] = useState(false);
   const bannerTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (!dashboard || window.matchMedia?.("(display-mode: standalone)").matches ||
+    if (!dashboard || installedHere.current || window.matchMedia?.("(display-mode: standalone)").matches ||
         (navigator as Navigator & { standalone?: boolean }).standalone) return;
+    try { if (sessionStorage.getItem(installedKey)) return; } catch { /* modo privado */ }
+    if (window.mesaInstallPrompt) setDeferredPrompt(window.mesaInstallPrompt);
+    let remaining = 0;
     try {
       const last = localStorage.getItem(dismissal);
-      if (last && (loginAt ? last === loginAt : Date.now() - Number(last) < 86400000)) return;
+      const when = Number(localStorage.getItem(dismissedAt) || last);
+      if (last && (!loginAt || last === loginAt) && Number.isFinite(when)) {
+        remaining = Math.min(day, when + day - Date.now());
+      }
     } catch { /* Algunos navegadores restringen el almacenamiento. */ }
 
-    bannerTimer.current = window.setTimeout(() => {
+    if (remaining > 0) setCompact(true);
+    const show = () => {
       if (window.mesaInstallPrompt) setDeferredPrompt(window.mesaInstallPrompt);
+      setCompact(false);
       setShowBanner(true);
-    }, 1500);
+    };
+    bannerTimer.current = window.setTimeout(show, remaining > 0 ? remaining : 1500);
     const handler = (event: Event) => {
       event.preventDefault();
       setDeferredPrompt(event as InstallPromptEvent);
     };
     const installed = () => {
+      installedHere.current = true;
+      rememberInstallation();
+      setCompact(false);
       window.clearTimeout(bannerTimer.current);
       setShowBanner(false);
       setShowGuide(false);
@@ -75,11 +96,23 @@ export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
     };
   }, [dashboard, loginAt]);
 
-  const handleDismiss = () => {
+  const handleDismiss = (accepted = false) => {
     window.clearTimeout(bannerTimer.current);
     setShowBanner(false);
     setShowGuide(false);
+    if (accepted) {
+      installedHere.current = true;
+      rememberInstallation();
+    }
+    setCompact(!installedHere.current);
+    if (!installedHere.current) {
+      bannerTimer.current = window.setTimeout(() => {
+        setCompact(false);
+        setShowBanner(true);
+      }, day);
+    }
     try {
+      localStorage.setItem(dismissedAt, String(Date.now()));
       localStorage.setItem(dismissal, loginAt ?? String(Date.now()));
     } catch { /* El cierre sigue funcionando sin almacenamiento. */ }
   };
@@ -95,7 +128,7 @@ export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
     setDeferredPrompt(null);
     try {
       await deferredPrompt.prompt();
-      if ((await deferredPrompt.userChoice).outcome === "accepted") handleDismiss();
+      if ((await deferredPrompt.userChoice).outcome === "accepted") handleDismiss(true);
     } catch {
       setShowGuide(true);
     } finally {
@@ -103,13 +136,19 @@ export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
     }
   };
 
-  if (!dashboard || !showBanner) return null;
+  if (!dashboard || (!showBanner && !compact)) return null;
   const guide = guides[platform()];
 
   return (
     <>
+      {compact && !showGuide && (
+        <button type="button" className="mb-3 inline-flex min-h-12 items-center gap-2 font-semibold text-brand-gold-light"
+          onClick={handleInstall} disabled={busy}>
+          <Download aria-hidden size={18} /> Instalar 4 Ases
+        </button>
+      )}
       <div
-        hidden={showGuide}
+        hidden={!showBanner || showGuide}
         role="region"
         aria-label="Instalar la app"
         className="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-md lg:bottom-8"
@@ -117,7 +156,7 @@ export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
         <div className="relative rounded-lg border border-border-brass/80 bg-surface-wood p-4 shadow-[0_16px_36px_-12px_rgba(0,0,0,0.9)]">
           <button
             type="button"
-            onClick={handleDismiss}
+            onClick={() => handleDismiss()}
             className="absolute right-1.5 top-1.5 inline-flex h-11 w-11 items-center justify-center rounded-lg text-text-muted-warm transition-colors hover:text-text-premium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
             aria-label="Cerrar"
           >
@@ -149,8 +188,8 @@ export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
         title={guide.title}
         confirmLabel="Entendido"
         cancelLabel={null}
-        onConfirm={handleDismiss}
-        onCancel={handleDismiss}
+        onConfirm={() => handleDismiss()}
+        onCancel={() => handleDismiss()}
       >
         <ol className="list-decimal space-y-3 pl-6 text-lg text-text-body-warm marker:font-bold marker:text-brand-gold-light">
           {guide.steps.map(step => <li key={step}>{step}</li>)}

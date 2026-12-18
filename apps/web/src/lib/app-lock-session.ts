@@ -16,16 +16,16 @@ const AUTH_BYPASS_KEY = 'mesa_primera_auth_bypass'
 const AUTH_BYPASS_COOKIE = 'mesa_primera_auth_bypass'
 
 /** Mark the current browser session as already validated (biometric passed). */
-export function markSessionValidated(): void {
+export function markSessionValidated(userId: string): void {
   try {
-    sessionStorage.setItem(SESSION_VALIDATED_KEY, 'true')
+    sessionStorage.setItem(SESSION_VALIDATED_KEY, userId)
   } catch { /* quota / security errors in exotic envs */ }
 }
 
 /** Check whether this browser session has already been validated. */
-export function isSessionValidated(): boolean {
+export function isSessionValidated(userId: string): boolean {
   try {
-    return sessionStorage.getItem(SESSION_VALIDATED_KEY) === 'true'
+    return sessionStorage.getItem(SESSION_VALIDATED_KEY) === userId
   } catch {
     return false
   }

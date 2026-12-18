@@ -196,6 +196,7 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()
   const nickname = (formData.get('nickname') as string ?? '').trim()
+  const photoRef = formData.get('photoRef')
   const avatarId = ((formData.get('avatarId') as string | null) ?? '').trim() || 'as-oros'
 
   const parsed = registerPlayerSchema.safeParse({ phone: rawPhone, fullName, nickname })
@@ -229,6 +230,7 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
         full_name: parsed.data.fullName,
         username: parsed.data.nickname,
         avatar_url: avatarId,
+        ...(typeof photoRef === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(photoRef) ? { beta_photo_ref: photoRef } : {}),
         role: 'player',
         beta1_ticket: ticket,
         beta1_adult_confirmed: true,

@@ -103,38 +103,22 @@ async function enrollCredential(): Promise<string | null> {
   }
 }
 
-/**
- * Quick device-level biometric/PIN verification.
- * Creates a throw-away credential to trigger the native fingerprint/FaceID prompt.
- * This is more reliable than credentials.get() because it doesn't depend on
- * a previously stored credential matching exactly.
- */
-async function requestDeviceVerification(): Promise<boolean> {
+// Desbloqueo local de una sesión existente. La autenticación sigue a cargo de Supabase.
+async function requestDeviceVerification(key: string): Promise<boolean> {
   try {
-    const challenge = crypto.getRandomValues(new Uint8Array(32))
-    const credential = (await navigator.credentials.create({
+    const stored = localStorage.getItem(key)
+    if (!stored) return false
+    const id = Uint8Array.from(atob(stored), c => c.charCodeAt(0))
+    const credential = await navigator.credentials.get({
       publicKey: {
-        challenge: challenge.buffer as ArrayBuffer,
-        rp: { name: 'Mesa Primera Lock', id: window.location.hostname },
-        user: {
-          id: crypto.getRandomValues(new Uint8Array(16)),
-          name: 'lock-check',
-          displayName: 'Verificación',
-        },
-        pubKeyCredParams: [
-          { alg: -7, type: 'public-key' },
-          { alg: -257, type: 'public-key' },
-        ],
-        authenticatorSelection: {
-          authenticatorAttachment: 'platform',
-          userVerification: 'required',
-          residentKey: 'discouraged',
-        },
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rpId: window.location.hostname,
+        userVerification: 'required',
+        allowCredentials: [{ type: 'public-key', id, transports: ['internal'] }],
         timeout: 60000,
-        excludeCredentials: [],
       },
-    })) as PublicKeyCredential | null
-    return !!credential
+    }) as PublicKeyCredential | null
+    return !!credential && bufferToBase64(credential.rawId) === stored
   } catch {
     return false
   }
@@ -147,11 +131,14 @@ function stampActivity() {
 // ─── Provider ───────────────────────────────────────────────────────────────
 
 export function AppLockProvider({
+  userId,
   children,
 }: {
   userId: string
   children: ReactNode
 }) {
+  const enabledKey = APP_LOCK_KEY + ':' + userId
+  const credentialKey = CREDENTIAL_ID_KEY + ':' + userId
   const [isSupported, setIsSupported] = useState(false)
   const [isEnabled, setIsEnabled] = useState(false)
   const [isLocked, setIsLocked] = useState(false)
@@ -162,18 +149,37 @@ export function AppLockProvider({
 
   // ── Init: check support, lock only on cold open (no session marker) ──
   useEffect(() => {
+    let cancelled = false
     isPlatformAuthenticatorAvailable().then((supported) => {
+      if (cancelled) return
+      let stored = false
+      try {
+        // Migrar el bloqueo anterior una sola vez en este navegador.
+        if (userId && localStorage.getItem(APP_LOCK_KEY) === 'true') {
+          const previous = localStorage.getItem(CREDENTIAL_ID_KEY)
+          if (previous) localStorage.setItem(credentialKey, previous)
+          localStorage.setItem(enabledKey, 'true')
+          localStorage.removeItem(APP_LOCK_KEY)
+          localStorage.removeItem(CREDENTIAL_ID_KEY)
+        }
+        stored = localStorage.getItem(enabledKey) === 'true'
+      } catch {
+        // Sin almacenamiento no se puede registrar una credencial persistente.
+        setIsSupported(false)
+        setReady(true)
+        return
+      }
       setIsSupported(supported)
-      const stored = localStorage.getItem(APP_LOCK_KEY) === 'true'
       setIsEnabled(stored)
 
+      const justSignedIn = consumeAuthBypass()
       if (stored && supported) {
         // Check for one-time auth bypass (set by login/register flows)
-        if (consumeAuthBypass()) {
+        if (justSignedIn) {
           // Just logged in — skip lock and mark session as validated
-          markSessionValidated()
+          markSessionValidated(userId)
           setIsLocked(false)
-        } else if (isSessionValidated()) {
+        } else if (isSessionValidated(userId)) {
           // Same session (reload / navigation) — already validated, don't lock
           setIsLocked(false)
         } else {
@@ -183,7 +189,8 @@ export function AppLockProvider({
       }
       setReady(true)
     })
-  }, [])
+    return () => { cancelled = true }
+  }, [userId, credentialKey, enabledKey])
 
   // ── Visibility: stamp activity when going to background (no lock on return) ──
   useEffect(() => {
@@ -200,7 +207,7 @@ export function AppLockProvider({
     return () => document.removeEventListener('visibilitychange', handleVisibility)
   }, [isEnabled])
 
-  // ── Inactivity timer: lock after 5 min without interaction ──
+  // ── Inactivity timer: lock after 30 min without interaction ──
   useEffect(() => {
     if (!isEnabled || isLocked) return
 
@@ -208,6 +215,7 @@ export function AppLockProvider({
       stampActivity()
       if (inactivityTimer.current) clearTimeout(inactivityTimer.current)
       inactivityTimer.current = setTimeout(() => {
+        clearSessionValidated()
         setIsLocked(true)
       }, INACTIVITY_MS)
     }
@@ -242,54 +250,54 @@ export function AppLockProvider({
       }
 
       // Activate lock immediately
-      localStorage.setItem(APP_LOCK_KEY, 'true')
-      localStorage.setItem(CREDENTIAL_ID_KEY, credentialId)
+      localStorage.setItem(credentialKey, credentialId)
+      localStorage.setItem(enabledKey, 'true')
       stampActivity()
-      markSessionValidated()
+      markSessionValidated(userId)
       setIsEnabled(true)
 
       return { ok: true }
-    } catch (e: any) {
+    } catch (e) {
       console.error('[AppLock] Unexpected enroll error:', e)
-      return { ok: false, error: e?.message || 'Error inesperado.' }
+      return { ok: false, error: 'No se pudo guardar la preferencia de acceso.' }
     } finally {
       isBiometricPromptActive.current = false
     }
-  }, [])
+  }, [credentialKey, enabledKey, userId])
 
   // ── Disable ──
   const disable = useCallback(() => {
-    localStorage.removeItem(APP_LOCK_KEY)
-    localStorage.removeItem(CREDENTIAL_ID_KEY)
+    localStorage.removeItem(enabledKey)
+    localStorage.removeItem(credentialKey)
     localStorage.removeItem(LAST_ACTIVE_KEY)
     clearSessionValidated()
     if (inactivityTimer.current) clearTimeout(inactivityTimer.current)
     setIsEnabled(false)
     setIsLocked(false)
-  }, [])
+  }, [credentialKey, enabledKey])
 
   // ── Unlock ──
   const handleUnlock = useCallback(async () => {
     isBiometricPromptActive.current = true
     try {
-      const ok = await requestDeviceVerification()
+      const ok = await requestDeviceVerification(credentialKey)
       if (ok) {
         stampActivity()
-        markSessionValidated()
+        markSessionValidated(userId)
         setIsLocked(false)
       }
       return ok
     } finally {
       isBiometricPromptActive.current = false
     }
-  }, [])
+  }, [credentialKey, userId])
 
   if (!ready) return null
 
   return (
     <AppLockContext.Provider value={{ isEnabled, isLocked, isSupported, enroll, disable }}>
       {isLocked && <PwaLockScreen onUnlock={handleUnlock} />}
-      {children}
+      <div inert={isLocked} className="contents">{children}</div>
     </AppLockContext.Provider>
   )
 }

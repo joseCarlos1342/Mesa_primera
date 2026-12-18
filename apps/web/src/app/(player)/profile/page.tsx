@@ -322,6 +322,11 @@ export default function ProfilePage() {
             </form>
           </Section>
 
+          <button type="button" className={playerButton.secondary + ' w-full'}
+            onClick={() => window.dispatchEvent(new Event('mesa:device-setup'))}>
+            Configurar permisos del dispositivo
+          </button>
+
           {lockSupported && (
             <Section id="perfil-seguridad" title="Seguridad">
               <LockToggle enabled={lockEnabled} onToggle={handleToggleLock} />

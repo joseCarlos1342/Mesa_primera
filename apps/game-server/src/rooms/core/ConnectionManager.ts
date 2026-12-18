@@ -100,11 +100,18 @@ function normalizeNickname(value: unknown, fallback: string) {
   return sanitized || fallback;
 }
 
-function normalizeAvatarUrl(value: unknown) {
+function normalizeAvatarUrl(value: unknown, userId: unknown) {
   if (typeof value !== "string") return "default";
   const avatar = value.trim();
-  if (!avatar || avatar.length > AVATAR_ID_MAX_LENGTH) return "default";
-  return /^[a-z0-9_-]+$/i.test(avatar) ? avatar : "default";
+  if (avatar.length <= AVATAR_ID_MAX_LENGTH && /^[a-z0-9_-]+$/i.test(avatar)) return avatar;
+
+  // onAuth ya validó el titular. Solo se publica la ruta canónica de su carpeta.
+  const origin = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!origin || typeof userId !== "string" || !/^[a-f0-9-]{36}$/i.test(userId)) return "default";
+  const folder = origin.replace(/\/$/, "") + "/storage/v1/object/public/avatars/" + userId + "/";
+  if (!avatar.startsWith(folder)) return "default";
+  const file = avatar.slice(folder.length);
+  return /^avatar-[a-z0-9-]{1,36}\.(jpg|png|webp)$/.test(file) ? avatar : "default";
 }
 
 function normalizeJoinChips(value: unknown) {
@@ -153,7 +160,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   }
 
   const requestedNickname = normalizeNickname(options.nickname, `Jugador_${client.sessionId}`);
-  const avatarUrl = normalizeAvatarUrl(options.avatarUrl);
+  const avatarUrl = normalizeAvatarUrl(options.avatarUrl, options.userId);
   const requestedChips = normalizeJoinChips(options.chips ?? 0);
   let chips = requestedChips;
   let walletCursor: number | null = null;

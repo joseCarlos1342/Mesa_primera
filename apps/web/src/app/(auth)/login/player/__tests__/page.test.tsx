@@ -63,16 +63,12 @@ async function fillPhoneAndBlur(value: string) {
   await waitFor(() => expect(input).toHaveValue(value.replace(/\D/g, '')))
 }
 
-function pinBoxes() {
-  return screen.queryAllByLabelText(/dígito \d de 6/i)
-}
-
-function hiddenPin() {
-  return document.querySelector('input[type="hidden"][name="pin"]') as HTMLInputElement
+function passwordInput() {
+  return screen.getByLabelText('Tu clave de 6 dígitos')
 }
 
 function fillPin(value: string) {
-  const [first] = pinBoxes()
+  const first = passwordInput()
   fireEvent.change(first, { target: { value } })
   return first
 }
@@ -102,10 +98,11 @@ describe('PlayerLoginPage', () => {
     expect(screen.getByRole('heading', { name: /inicia sesión/i, level: 1 })).toBeInTheDocument()
     expect(screen.getByPlaceholderText('3001234567')).toBeInTheDocument()
     expect(screen.getByLabelText('Tu número de celular')).toHaveAttribute('name', 'phone')
-    expect(screen.getByRole('group', { name: /tu clave de 6 dígitos/i })).toBeInTheDocument()
-    expect(pinBoxes()).toHaveLength(6)
-    expect(pinBoxes()[0]).toHaveAttribute('type', 'password')
-    expect(hiddenPin()).toHaveValue('')
+    expect(screen.getByLabelText('Tu número de celular')).toHaveAttribute('autocomplete', 'username')
+    expect(passwordInput()).toHaveAttribute('autocomplete', 'current-password')
+    expect(passwordInput()).toHaveAttribute('type', 'password')
+    expect(passwordInput()).toHaveAttribute('name', 'pin')
+    expect(passwordInput()).toHaveValue('')
     expect(screen.getByTestId('turnstile-widget')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /google|huella/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /recupérala aquí/i })).toHaveAttribute('href', '/recovery')
@@ -167,12 +164,12 @@ describe('PlayerLoginPage', () => {
     const pinInput = fillPin('12a')
     fireEvent.blur(pinInput)
 
-    expect(hiddenPin()).toHaveValue('12')
+    expect(passwordInput()).toHaveValue('12')
     expect(screen.getByText(/exactamente 6 dígitos numéricos/i)).toBeInTheDocument()
 
     // Ya tocado: corregir revalida al escribir y muestra el estado válido.
-    fireEvent.paste(pinBoxes()[0], { clipboardData: { getData: () => '123456' } })
-    expect(hiddenPin()).toHaveValue('123456')
+    fillPin('123456')
+    expect(passwordInput()).toHaveValue('123456')
     expect(screen.queryByText(/exactamente 6 dígitos numéricos/i)).not.toBeInTheDocument()
   })
 
@@ -191,7 +188,7 @@ describe('PlayerLoginPage', () => {
     await fillPhoneAndBlur('3001234567')
 
     await waitFor(() => {
-      expect(pinBoxes()).toHaveLength(0)
+      expect(screen.queryByLabelText('Tu clave de 6 dígitos')).toBeNull()
     })
     expect(screen.getByText(/tu cuenta aún no tiene clave/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /enviar código sms/i })).toBeInTheDocument()
@@ -205,7 +202,7 @@ describe('PlayerLoginPage', () => {
     await fillPhoneAndBlur('3001234567')
 
     await waitFor(() => {
-      expect(pinBoxes()).toHaveLength(6)
+      expect(passwordInput()).toBeVisible()
     })
     expect(screen.queryByText(/tu cuenta aún no tiene clave/i)).not.toBeInTheDocument()
   })

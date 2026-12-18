@@ -26,17 +26,18 @@ describe('app-lock-session', () => {
   })
 
   it('marca, consulta y limpia la sesion biometrica validada', () => {
-    expect(isSessionValidated()).toBe(false)
+    expect(isSessionValidated('jugador')).toBe(false)
 
-    markSessionValidated()
+    markSessionValidated('jugador')
 
-    expect(sessionStorage.getItem(SESSION_VALIDATED_KEY)).toBe('true')
-    expect(isSessionValidated()).toBe(true)
+    expect(sessionStorage.getItem(SESSION_VALIDATED_KEY)).toBe('jugador')
+    expect(isSessionValidated('otra-cuenta')).toBe(false)
+    expect(isSessionValidated('jugador')).toBe(true)
 
     clearSessionValidated()
 
     expect(sessionStorage.getItem(SESSION_VALIDATED_KEY)).toBeNull()
-    expect(isSessionValidated()).toBe(false)
+    expect(isSessionValidated('jugador')).toBe(false)
   })
 
   it('consume el bypass de auth de sessionStorage una sola vez', () => {
@@ -78,8 +79,8 @@ describe('app-lock-session', () => {
       throw new DOMException('storage blocked', 'SecurityError')
     })
 
-    expect(() => markSessionValidated()).not.toThrow()
-    expect(isSessionValidated()).toBe(false)
+    expect(() => markSessionValidated('jugador')).not.toThrow()
+    expect(isSessionValidated('jugador')).toBe(false)
     expect(() => clearSessionValidated()).not.toThrow()
     expect(() => setAuthBypass()).not.toThrow()
     expect(consumeAuthBypass()).toBe(false)
