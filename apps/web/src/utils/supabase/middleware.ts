@@ -213,6 +213,11 @@ export async function updateSession(
       return NextResponse.redirect(url)
     }
 
+    // Salida del panel de error. Solo lectura de la portada pública, tras verificar el dispositivo.
+    if (isPlayer && readsLanding && request.nextUrl.searchParams.get('portada') === '1') {
+      return supabaseResponse
+    }
+
     // 3. Una sesión completa ya no necesita las páginas de acceso.
     if (isAuthPage || pathname === '/') {
       if (!isPlayer && (isMfaPage || isMfaSetupPage || isAdminPasswordPage)) return supabaseResponse

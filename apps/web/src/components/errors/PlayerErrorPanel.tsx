@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import { useEffect } from 'react'
 import { AlertCircle, RotateCcw } from 'lucide-react'
 import { errorReference } from '@/lib/error-reference'
@@ -38,12 +37,14 @@ export function PlayerErrorPanel({ error, retry }: { error: unknown; retry: () =
           <RotateCcw className="h-5 w-5" aria-hidden="true" />
           Intentar de nuevo
         </button>
-        <Link
-          href="/"
+        {/* Una navegación completa permite salir incluso si falló el enrutador de la app. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a
+          href="/?portada=1"
           className="mt-3 inline-flex min-h-14 w-full items-center justify-center rounded-lg border border-brand-gold/40 px-6 text-lg font-bold text-brand-gold transition-colors hover:bg-brand-gold/10"
         >
           Volver al inicio
-        </Link>
+        </a>
       </div>
     </main>
   )

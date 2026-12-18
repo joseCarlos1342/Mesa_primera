@@ -201,7 +201,8 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
       const confirmed = () => {
         if (cancelled || myEpoch !== identityEpoch) return;
         initializedClient = client;
-        setOneSignal(client);
+        // El SDK web entrega una clase. React trata las funciones como actualizadores de estado.
+        setOneSignal(() => client);
         setSupported(client.Notifications.isPushSupported());
         client.User.PushSubscription.addEventListener('change', syncSubscription);
         syncSubscription();
