@@ -109,7 +109,7 @@ describe('destino del motor de Beta 1', () => {
 
   it('admite la configuración completa verificada antes de iniciar las salas', async () => {
     const alert = 'https://canal.example.org/ensayo'
-    const id = '0c6b753e-61ba-47f5-9c9b-fa44272b45af'
+    const id = 'c5e160be-6676-421a-9424-7a6943a55db7'
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', undefined)
     for (const [key, value] of Object.entries({
       MESA_BETA_TARGET: 'beta1-demo', SUPABASE_URL: demo,

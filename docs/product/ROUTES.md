@@ -15,7 +15,7 @@ Mapa de rutas reales segun `apps/web/src/app`.
 
 **Solo en la rama local `beta1-demo`.** La portada explica las fichas y las operaciones únicas en `/#promo`. Los accesos de jugador enlazan ese resumen. La demo no ofrece acceso con Google. En Inicio, el enlace apunta a `/rules#tiempo-y-dinero`. El apartado `/#tutoriales` contiene el vídeo de registro y siete guías escritas. Los recursos anteriores con instrucciones de pagos se conservan en `apps/web/archivo-multimedia/`, fuera de `public/`.
 
-La presentación de Beta 1 está en `/#video`. Al tocar «Ver video» se carga el montaje vertical para pantallas de menos de 768 px y el horizontal para las demás. Los MP4 de dos minutos, sus portadas y las pistas de subtítulos en español viven en `public/noprecache/beta1/` para evitar la descarga durante la instalación.
+En `/#video`, «Cómo jugar» abre el [tutorial de la beta](https://youtu.be/NlN2dRrcLks) en el reproductor de YouTube solo al pulsar «Ver tutorial». Cambiar de selección detiene el video anterior. «Conozca el club» conserva la presentación vertical para pantallas de menos de 768 px y la horizontal para las demás. Los MP4 de dos minutos, sus portadas y las pistas de subtítulos en español viven en `public/noprecache/beta1/` para evitar la descarga durante la instalación.
 
 ## Auth jugador
 
@@ -45,7 +45,9 @@ Al cerrar la invitación a instalar 4 Ases, queda un acceso compacto en Inicio. 
 
 En Android, Inicio muestra un botón para pedir directamente al sistema los permisos pendientes de avisos y micrófono. Se ofrece la huella por separado si el dispositivo la admite. En iPhone y iPad, la aplicación instalada reúne las opciones en «Prepara tu dispositivo». Si se cierra la hoja, Inicio conserva un acceso para revisar los permisos pendientes. En todos los casos se puede volver desde `/profile`.
 
-El navegador conserva los permisos. La aplicación consulta su estado al volver al primer plano, libera el micrófono tras comprobarlo y orienta al jugador hacia Ajustes si hay un bloqueo. Los avisos push requieren también la configuración de OneSignal y la voz en mesa requiere LiveKit.
+El navegador conserva los permisos. La aplicación consulta su estado al volver al primer plano, libera el micrófono tras comprobarlo y orienta al jugador hacia Ajustes si hay un bloqueo. La voz en mesa usa el proyecto de LiveKit de la beta.
+
+La aplicación de OneSignal que figura como «Primera Riverada los 4 Ases - Producción» queda reservada exclusivamente para Beta 1. La web y el motor exigen su identificador y usan `beta1:<id de usuario>` para vincular y enviar avisos individuales. El nombre de la aplicación es histórico. No enviar campañas a toda la audiencia. Antes del lanzamiento estable, crear otra aplicación con sus propias claves y comprobar la desvinculación de suscripciones de prueba.
 
 En dispositivos compatibles se ofrece el desbloqueo local con el autenticador del sistema. Al reabrir una sesión vigente o después de 30 minutos de inactividad, el jugador usa la credencial inscrita en ese dispositivo. El sistema elige entre huella, reconocimiento facial u otro método de verificación. Tras cerrar sesión se requieren celular y clave. El formulario permite el autocompletado con el gestor de contraseñas del dispositivo y conserva la verificación de dispositivos nuevos.
 

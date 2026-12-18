@@ -6,7 +6,7 @@ import Link from 'next/link'
 
 const vertical = '(max-width: 767px)'
 const folder = '/noprecache/beta1'
-const youtubeId = 'EADdmOU030M'
+const youtubeId = 'NlN2dRrcLks'
 const films = [
   { id: 'tutorial', title: 'Cómo jugar', description: 'Cree su cuenta, reclame las fichas de prueba e invite a sus amigos a la mesa.' },
   { id: 'club', title: 'Conozca el club', description: 'Toño le presenta el club y le muestra cómo avisarnos si algo falla.' },
