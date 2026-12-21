@@ -1,5 +1,6 @@
 import { availableBet, commitBet, HAND_LIMIT_CENTS, remainingHandBudget } from "./core/hand-budget";
 import { formatChips, insufficientChips } from "./core/format-chips";
+import { updateCommunityTable } from "../services/community-tables";
 import { Room, Client, SchemaSerializer } from "colyseus";
 import { GameState, LateralAward, Player } from "../schemas/GameState";
 import { SupabaseService, type RecoveryFinancialEvidence, type RecoveryFinancialExpectation } from "../services/SupabaseService";
@@ -802,6 +803,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public updateLobbyMetadata() {
+    updateCommunityTable(this);
     const players = this.getPlayers();
     const activePlayers = players.filter(p => p.connected).length;
     const totalReservedSeats = players.length; // Includes disconnected but within grace period
@@ -4380,6 +4382,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   onDispose() {
+    updateCommunityTable(this, true);
     if (this.roomDisposed) return this.closingRefundTask;
     const pendingRefund = this.closingRefundTask;
     const activeRestoredHand = this.restoredGameId === this.currentGameId && this.state.phase !== 'LOBBY';

@@ -111,6 +111,7 @@ function makeRoom(overrides: Partial<{ sessionId: string; roomId: string; state:
 function makeSupabase(balance = 6_000_000, currency = 'DEMO') {
   return {
     auth: {
+      onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe: jest.fn() } } })),
       getUser: jest.fn(() => Promise.resolve({ data: { user: { id: 'user-1', user_metadata: { username: 'Ana' } } } })),
       getSession: jest.fn(() => Promise.resolve({ data: { session: { access_token: 'access-token' } } })),
     },
@@ -129,6 +130,7 @@ function makeSupabase(balance = 6_000_000, currency = 'DEMO') {
 function makeAnonymousSupabase() {
   return {
     auth: {
+      onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe: jest.fn() } } })),
       getUser: jest.fn(() => Promise.resolve({ data: { user: null } })),
       getSession: jest.fn(() => Promise.resolve({ data: { session: null } })),
     },

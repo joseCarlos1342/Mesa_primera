@@ -7,6 +7,7 @@ import { getWalletData } from '@/app/actions/wallet'
 import type { PlayerStats } from '@/app/actions/stats'
 import landing from '@/components/landing/landing.module.css'
 import { TransactionModal } from '../wallet/TransactionModal'
+import { CommunityPanel } from '../player/community'
 import { BalancePanel } from '../player/BalancePanel'
 import { BugReport } from '../player/bug-report'
 import { EmptyState, RowList, Section, Skeleton, playerButton, playerTextLink } from '../player/PlayerUI'
@@ -129,6 +130,7 @@ export function PlayerDashboard({ initialData, initialAccessError, stats }: Play
           </div>
           {welcomeId && <BetaGuide key={welcomeId} welcomeId={welcomeId} />}
         </div>
+        <CommunityPanel />
         {snapshot && balance !== null ? (
           <BalancePanel
             cents={balance}

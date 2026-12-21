@@ -2,7 +2,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Room } from '@colyseus/sdk'
 import { WaitingRoom, type WaitingPlayer } from '../WaitingRoom'
 
-// framer-motion no interviene aquí, pero PlayerAvatar usa SVGs inline; nada que mockear.
+jest.mock('@/hooks/use-community', () => ({
+  useCommunity: () => ({ presence: { available: [] }, send: jest.fn(), offline: false }),
+}))
 
 function makeRoom(sessionId = 'p1'): Room {
   return {
@@ -37,6 +39,20 @@ const baseProps = {
 }
 
 describe('WaitingRoom', () => {
+  it('agrupa el aforo y la invitación en el encabezado de jugadores', () => {
+    const room = Object.assign(makeRoom(), { roomId: 'mesa-azul' })
+    const props = { ...baseProps, communityUserId: 'me', room, players: makePlayers() }
+    const { rerender } = render(<WaitingRoom {...props} />)
+    const group = screen.getByRole('group', { name: /Jugadores/ })
+    expect(within(group).getByRole('heading')).toHaveTextContent('Jugadores 2/7')
+    expect(within(group).getByRole('button', { name: 'Invitar' })).toHaveAttribute('aria-haspopup', 'dialog')
+    for (const override of [{ countdown: 3 }, { maxPlayers: 2 }, { players: makePlayers([{ connected: false }]) },
+      { players: makePlayers([{ isWaiting: true }]) }, { players: makePlayers().slice(1) }]) {
+      rerender(<WaitingRoom {...props} {...override} />)
+      expect(screen.queryByRole('button', { name: 'Invitar' })).toBeNull()
+    }
+  })
+
   it('muestra el título, el pique mínimo y la lista de jugadores', () => {
     render(<WaitingRoom {...baseProps} room={makeRoom()} players={makePlayers()} />)
 

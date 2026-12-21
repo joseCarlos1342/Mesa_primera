@@ -7,6 +7,8 @@ import { FriendsList, type Friend } from "./_components/FriendsList";
 import { FriendRequests, type FriendRequest } from "./_components/FriendRequests";
 import { AddFriendModal } from "./_components/AddFriendModal";
 import { DirectChat } from "./_components/DirectChat";
+import { PlayerDirectory } from "@/components/player/player-directory";
+import { usePlayerCommunity } from "@/components/player/community";
 import { usePresence } from "@/hooks/usePresence";
 import { createClient } from "@/utils/supabase/client";
 import { Toast, ToastType } from "@/components/ui/Toast";
@@ -22,7 +24,12 @@ interface FriendshipsData {
 }
 
 function FriendsContent() {
-  const [activeTab, setActiveTab] = useState<'friends' | 'requests'>('friends');
+  const [activeTab, setActiveTab] = useState<'friends' | 'requests' | 'players'>('friends');
+  const community = usePlayerCommunity();
+  const addFriend = () => {
+    if (community?.presence) setActiveTab('players');
+    else setIsAddModalOpen(true);
+  };
   const [toast, setToast] = useState<{ message: string; type: ToastType } | null>(null);
   const [data, setData] = useState<FriendshipsData>({ friends: [], pendingIncoming: [], pendingOutgoing: [] });
   const [loading, setLoading] = useState(true);
@@ -95,24 +102,26 @@ function FriendsContent() {
         title="Amigos"
         lead="Invítalos a tu mesa y escríbeles sin salir de la app."
         action={
-          <button type="button" onClick={() => setIsAddModalOpen(true)} aria-label="Agregar amigo" className={`${playerButton.primary} mt-1 min-h-12! px-4 text-base!`}>
+          <button type="button" onClick={addFriend} aria-label="Agregar amigo" className={`${playerButton.primary} mt-1 min-h-12! px-4 text-base!`}>
             <UserPlus className="h-5 w-5" aria-hidden="true" />
             <span>Agregar</span>
           </button>
         }
       />
 
-      <SegmentedTabs
-        label="Secciones de amigos"
-        idPrefix="friends"
-        value={activeTab}
-        onChange={setActiveTab}
-        options={[
-          { value: 'friends', label: 'Mis amigos', badge: data.friends.length || undefined },
-          { value: 'requests', label: 'Solicitudes', badge: data.pendingIncoming.length || undefined },
-        ]}
-      />
-
+      <div className="max-sm:[&_button]:flex-col max-sm:[&_button]:gap-0 max-sm:[&_button]:px-0 max-sm:[&_button]:text-[clamp(0.875rem,4vw,1rem)]">
+        <SegmentedTabs
+          label="Secciones de amigos"
+          idPrefix="friends"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: 'friends', label: 'Mis amigos', badge: data.friends.length || undefined },
+            { value: 'requests', label: 'Solicitudes', badge: data.pendingIncoming.length || undefined },
+            { value: 'players', label: 'Jugadores' },
+          ]}
+        />
+      </div>
       <div id="friends-panel" role="tabpanel" aria-labelledby={`friends-tab-${activeTab}`} className="min-h-[40vh]">
         {loading ? (
           <div className="space-y-5" aria-busy="true" aria-label="Cargando amigos">
@@ -126,6 +135,8 @@ function FriendsContent() {
               </div>
             ))}
           </div>
+        ) : activeTab === 'players' ? (
+          <PlayerDirectory relations={data} refresh={fetchData} />
         ) : activeTab === 'friends' ? (
           <FriendsList
             friends={friendsWithStatus}
@@ -136,7 +147,7 @@ function FriendsContent() {
             }}
             onAction={showToast}
             onRefresh={fetchData}
-            onAdd={() => setIsAddModalOpen(true)}
+            onAdd={addFriend}
           />
         ) : (
           <FriendRequests requests={data.pendingIncoming} onAction={showToast} onRefresh={fetchData} />

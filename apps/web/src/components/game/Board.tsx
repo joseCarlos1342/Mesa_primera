@@ -21,6 +21,7 @@ import { getArcCardLayout } from './hand-layout'
 import { TablePots, TableSurface } from './TableSurface'
 
 interface BoardProps {
+  communityUserId?: string;
   room: Room | null;
   phase: string;
   pot: number;
@@ -52,7 +53,7 @@ function sumChips(counts: Record<number, number>) {
   return Object.entries(counts).reduce((sum, [denom, count]) => sum + Number(denom) * count, 0);
 }
 
-export function Board({ room, phase, pot, piquePot, players, myCards = "", minPique = 500_000, currentMaxBet = 0, disabledChips = [], validJuegoOption = null, piqueReopenActive = false, pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved }: BoardProps) {
+export function Board({ room, communityUserId, phase, pot, piquePot, players, myCards = "", minPique = 500_000, currentMaxBet = 0, disabledChips = [], validJuegoOption = null, piqueReopenActive = false, pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved }: BoardProps) {
   useCardPreloader();
   const [selectedCards, setSelectedCards] = useState<string[]>([]);
   const [chipCounts, setChipCounts] = useState<Record<number, number>>({});
@@ -288,7 +289,9 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
     return (
       <div id={`seat-${p?.id || `empty-${seatIndex}`}`} key={p?.id || `empty-${seatIndex}`} className={`absolute ${seatClass} flex flex-col items-center z-20 transition-all duration-700`}>
         <PlayerBadge 
-          player={p || { nickname: 'VACÍO', chips: null, connected: true }} 
+          friendSeat={communityUserId && room?.roomId && p?.id && room.sessionId !== p.id
+            ? { userId: communityUserId, roomId: room.roomId, seat: p.id } : undefined}
+          player={p || { nickname: 'VACÍO', chips: null, connected: true }}
           isActive={p && room.state.turnPlayerId === p.id} 
           isMe={false} 
           isDealer={!hideMano && p && manoId === p.id}

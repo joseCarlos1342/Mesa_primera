@@ -49,6 +49,31 @@ vi.mock('../redis', () => ({
 import { SupabaseService } from '../SupabaseService';
 
 describe('SupabaseService — Extended Coverage', () => {
+  it('limita el directorio a apodos públicos y nunca devuelve datos privados o avatares externos', async () => {
+    const query = {
+      select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), neq: vi.fn().mockReturnThis(),
+      or: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(), ilike: vi.fn().mockReturnThis(),
+      order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      abortSignal: vi.fn().mockResolvedValueOnce({ data: [
+        { id: 'a', username: 'Ana', avatar_url: 'as-oros', phone: 'privado' },
+        { id: 'b', username: 'Beto', avatar_url: 'https://example.org/externo' },
+        { id: 'yo', username: 'Yo' }, { id: 'x', username: 'nuevo@example.org' },
+        { id: 'y', username: '123456789' }, { id: 'z', username: '+1234567' },
+      ] }).mockResolvedValueOnce({ error: new Error('offline') }),
+    };
+    mockFrom.mockReturnValueOnce(query).mockReturnValueOnce(query);
+    await expect(SupabaseService.directoryPlayers('yo', { page: 1, query: 'a_b' })).resolves.toEqual([
+      { id: 'a', name: 'Ana', avatar: 'as-oros' }, { id: 'b', name: 'Beto', avatar: null },
+    ]);
+    expect(query.select).toHaveBeenCalledWith('id,username,avatar_url');
+    expect(query.eq).toHaveBeenCalledWith('role', 'player');
+    expect(query.neq).toHaveBeenCalledWith('id', 'yo');
+    expect(query.range).toHaveBeenCalledWith(20, 40);
+    expect(query.ilike).toHaveBeenCalledWith('username', '%a\\_b%');
+    await expect(SupabaseService.directoryPlayers('yo', { id: 'a' })).rejects.toThrow('directorio');
+    expect(query.eq).toHaveBeenCalledWith('id', 'a');
+  });
+
   let consoleLogSpy: ReturnType<typeof vi.spyOn>;
   let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
