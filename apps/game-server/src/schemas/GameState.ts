@@ -108,4 +108,6 @@ export class GameState extends Schema {
   @type("string") lateralDecision: string = "";
   /** Sólo premios confirmados; nunca contiene referencias del ledger. */
   @type([LateralAward]) lateralAwards = new ArraySchema<LateralAward>();
+  /** Referencia de confirmación. Vacía cuando el actor no puede ir con todo. */
+  @type("string") saldosDecision: string = "";
 }

@@ -57,7 +57,7 @@ export function PlayerSheet({
   useEffect(() => setMounted(true), [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !mounted) return
     const previous = document.activeElement as HTMLElement | null
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -96,7 +96,7 @@ export function PlayerSheet({
       document.body.style.overflow = previousOverflow
       previous?.focus?.()
     }
-  }, [open])
+  }, [open, mounted])
 
   if (!open || !mounted) return null
 

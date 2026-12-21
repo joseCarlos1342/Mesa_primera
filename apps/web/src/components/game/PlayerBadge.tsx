@@ -3,9 +3,11 @@
 import { m } from 'framer-motion'
 import { getAvatarSvg } from '@/utils/avatars'
 import { formatCurrency } from '@/utils/format'
+import { TableFriend } from '@/components/player/player-directory'
 import { ManoIcon } from './ManoIcon'
 
 interface PlayerBadgeProps {
+  friendSeat?: { userId: string; roomId: string; seat: string };
   player: any;
   isActive: boolean;
   isMe: boolean;
@@ -18,7 +20,7 @@ interface PlayerBadgeProps {
   isAllIn?: boolean;
 }
 
-export function PlayerBadge({ player, isActive, isMe, isDealer = false, hideAvatar = false, turnOrder, isWaiting = false, isAllIn = false }: PlayerBadgeProps) {
+export function PlayerBadge({ player, friendSeat, isActive, isMe, isDealer = false, hideAvatar = false, turnOrder, isWaiting = false, isAllIn = false }: PlayerBadgeProps) {
   const _isMuted = true; // Placeholder for actual voice chat state if available
   const showTurnOrder = !isDealer && !isWaiting && (turnOrder ?? 0) > 1;
 
@@ -82,6 +84,7 @@ export function PlayerBadge({ player, isActive, isMe, isDealer = false, hideAvat
              <div className="w-full h-full rounded-full overflow-hidden bg-[#111] border border-black/20">
                {avatarContent}
              </div>
+             {friendSeat && !isMe && <TableFriend {...friendSeat} name={player.nickname} />}
              {showTurnOrder && (
                <span
                  data-testid="avatar-position"

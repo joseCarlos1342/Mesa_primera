@@ -24,8 +24,15 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Sin publicar |
 | E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Sin publicar |
 | E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Sin publicar |
+| E-018 | Fases de apuesta | Saldos con confirmación del importe | Regresiones automatizadas locales | Sin publicar |
 
 ---
+
+## E-018 · Saldos con confirmación del importe
+
+En main, el jugador ve «Saldos» durante la mano. Solo se habilita en su turno cuando puede aportar todas sus fichas en PIQUE, APUESTA_4_CARTAS, GUERRA, CANTICOS, GUERRA_JUEGO o GUERRA_LATERAL. Si ya hay un pique fijado, el importe debe ser igual o inferior a ese precio. La Mano respeta el mínimo al abrir.
+
+El jugador confirma el importe completo o cancela. El motor comprueba de nuevo el turno, la decisión y las fichas en la cola de acciones. Una confirmación vencida o duplicada no inicia otro débito. La acción sigue el flujo de «voy» en PIQUE y de «resto» en las demás fases. Se conserva el requisito de recibo antes de mover las fichas.
 
 ## E-017: Aporte real y cierre confirmado en cuatro cartas
 

@@ -120,6 +120,48 @@ describe('MesaRoom via Colyseus Testing', () => {
     await colyseus.cleanup();
   }, 30_000);
 
+  it.each(['PIQUE', 'APUESTA_4_CARTAS', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO'])(
+    'Saldos en %s usa el saldo confirmado una vez y descarta mensajes viejos', async phase => {
+      const { internalRoom: r, ids, players } = await createMesaTestContext(colyseus, { tableId: 'saldos-' + phase });
+      seedPiqueSession(r);
+      Object.assign(r.state, { phase, turnPlayerId: ids[0], activeManoId: ids[0], currentMaxBet: 0 });
+      players[0].declaredJuego = true;
+      r.startTurnTimer();
+      const actor = r.clientMap.get(ids[0]);
+      const message = { action: 'saldos', decision: r.state.saldosDecision, amount: players[0].chips };
+      expect(message.decision).toBeTruthy();
+      const debit = vi.mocked(SupabaseService.recordBet);
+      debit.mockClear();
+      const act = (change = {}) => PlayerActionCommand.handlePlayerAction(r, actor, { ...message, ...change });
+      await act({ amount: 1 });
+      await act({ decision: 'vencida' });
+      expect(debit).not.toHaveBeenCalled();
+      vi.spyOn(r, 'advanceTurnBetting').mockImplementation(() => {});
+      vi.spyOn(r, 'advanceTurnPhase2').mockImplementation(() => {});
+      await Promise.all([act(), act()]);
+      expect(debit).toHaveBeenCalledTimes(1);
+      expect(debit.mock.calls[0][1]).toBe(message.amount);
+      expect(players[0]).toMatchObject({ chips: 0, isAllIn: true });
+      expect(phase === 'PIQUE' ? r.state.piquePot : r.state.pot).toBe(message.amount);
+    });
+
+  it('Saldos respeta un pique ya fijado y no mueve fichas si falla el recibo', async () => {
+    const { internalRoom: r, ids, players } = await createMesaTestContext(colyseus, { tableId: 'saldos-fijo' });
+    seedPiqueSession(r);
+    Object.assign(r.state, { phase: 'PIQUE', turnPlayerId: ids[1], activeManoId: ids[0], currentMaxBet: 500_000 });
+    r.startTurnTimer();
+    expect(r.state.saldosDecision).toBe('');
+    players[1].chips = 300_000;
+    r.startTurnTimer();
+    expect(r.state.saldosDecision).toBeTruthy();
+    vi.mocked(SupabaseService.recordBet).mockResolvedValueOnce({ success: false });
+    await PlayerActionCommand.handlePlayerAction(r, r.clientMap.get(ids[1]), {
+      action: 'saldos', amount: 300_000, decision: r.state.saldosDecision,
+    });
+    expect(players[1].chips).toBe(300_000);
+    expect(r.state.piquePot).toBe(0);
+  });
+
   it('rechaza restaurar snapshot antiguo sin identidad financiera y no fabrica reemplazos', async () => {
     const { room, internalRoom, ids } = await createMesaTestContext(colyseus, { tableId: 'legacy-financial-snapshot', playerCount: 2 });
     internalRoom.seatOrder = ids;
@@ -3479,6 +3521,25 @@ describe('MesaRoom via Colyseus Testing', () => {
       if (!deferLastDeclaration) declare(2, false);
       return ctx;
     }
+
+    it('Saldos exige la decisión vigente del lateral y conserva el principal', async () => {
+      const { room, players, ids } = await prepareH2();
+      const actor = room.clientMap.get(ids[1])!;
+      const main = room.state.reservedMainPot;
+      const amount = players[1].chips;
+      const decision = room.state.saldosDecision;
+      expect(decision).toBeTruthy();
+      const send = (lateralDecision: string) => PlayerActionCommand.handlePlayerAction(room, actor, {
+        action: 'saldos', decision, amount, lateralDecision,
+      });
+      await send('anterior');
+      expect(SupabaseService.recordBet).not.toHaveBeenCalled();
+      await send(room.state.lateralDecision);
+      expect(SupabaseService.recordBet).toHaveBeenCalledTimes(1);
+      expect(players[1]).toMatchObject({ chips: 0, isAllIn: true });
+      expect(room.state.reservedMainPot).toBe(main);
+      expect(room.state.pot).toBe(700_000 + amount);
+    });
 
     it('H2 lateral: Mano puede igualar tras elegir mostrar y la ronda sigue por 600', async () => {
       const { room, players, ids, act, inventory } = await prepareH2();

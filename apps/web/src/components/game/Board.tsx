@@ -5,6 +5,7 @@ import { evaluateHand } from '@/utils/handEvaluation'
 import { formatCurrency } from '@/utils/format'
 import { m, AnimatePresence } from 'framer-motion'
 import { PlayerBadge } from './PlayerBadge'
+import { SaldosButton } from './saldos-button'
 import { ActionControls } from './ActionControls'
 import { ChipSelector } from './ChipSelector'
 import { GameAnnouncer } from './GameAnnouncer'
@@ -20,6 +21,7 @@ import { getArcCardLayout } from './hand-layout'
 import { TablePots, TableSurface } from './TableSurface'
 
 interface BoardProps {
+  communityUserId?: string;
   room: Room | null;
   phase: string;
   pot: number;
@@ -47,7 +49,7 @@ interface BoardProps {
   onJuegoValidationResolved?: () => void;
 }
 
-export function Board({ room, phase, pot, piquePot, players, myCards = "", minPique = 500_000, currentMaxBet = 0, disabledChips = [], validJuegoOption = null, piqueReopenActive = false, pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved }: BoardProps) {
+export function Board({ room, communityUserId, phase, pot, piquePot, players, myCards = "", minPique = 500_000, currentMaxBet = 0, disabledChips = [], validJuegoOption = null, piqueReopenActive = false, pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved }: BoardProps) {
   useCardPreloader();
   const [selectedCards, setSelectedCards] = useState<string[]>([]);
   const [chipCounts, setChipCounts] = useState<Record<number, number>>({});
@@ -79,6 +81,8 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
   const getPlayerIndex = (id: string) => players.findIndex(p => p.id === id);
 
   const totalBet = Object.entries(chipCounts).reduce((sum, [denom, count]) => sum + Number(denom) * count, 0);
+  const saldos = isMyTurn && me?.connected && !me.isAllIn && !me.isFolded && !pasoJuegoChoice
+    && !room?.state.adminPaused && currentPhase === phase ? room?.state.saldosDecision || '' : '';
   const lateralDecision: string | undefined = room?.state.lateralDecision;
   const lateralAwards = Array.from<ShowdownResults['awards'][number]>(room?.state.lateralAwards ?? []);
   const showdownResults: ShowdownResults | undefined = lateralAwards.length
@@ -275,7 +279,9 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
     return (
       <div id={`seat-${p?.id || `empty-${seatIndex}`}`} key={p?.id || `empty-${seatIndex}`} className={`absolute ${seatClass} flex flex-col items-center z-20 transition-all duration-700`}>
         <PlayerBadge 
-          player={p || { nickname: 'VACÍO', chips: null, connected: true }} 
+          friendSeat={communityUserId && room?.roomId && p?.id && room.sessionId !== p.id
+            ? { userId: communityUserId, roomId: room.roomId, seat: p.id } : undefined}
+          player={p || { nickname: 'VACÍO', chips: null, connected: true }}
           isActive={p && room.state.turnPlayerId === p.id} 
           isMe={false} 
           isDealer={!hideMano && p && manoId === p.id}
@@ -582,6 +588,9 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
                   )}
                 </AnimatePresence>
 
+                {room && <SaldosButton key={saldos + ':' + me.chips} room={room} amount={me.chips}
+                  decision={saldos} lateralDecision={phase === 'GUERRA_LATERAL' ? lateralDecision : undefined}
+                  clear={() => { setChipCounts({}); setSelectedCards([]) }} />}
                 {/* HUD: Saldo & Puntos */}
                 <div
                   data-testid="player-hud"
@@ -682,7 +691,7 @@ export function Board({ room, phase, pot, piquePot, players, myCards = "", minPi
 
               {/* ▶ RIGHT COLUMN: Action Buttons (Limpiar + IR + Botarse in same container) */}
               <div className="shrink-0 pointer-events-auto z-[51]">
-                <ActionControls 
+                <ActionControls hasSaldos
                   room={room} 
                   phase={phase} 
                   isMyTurn={isMyTurn} 

@@ -764,6 +764,7 @@ function GameRoomSession() {
         )}
         {phase === 'LOBBY' ? (
           <WaitingRoom
+            communityUserId={supabaseUserId}
             room={room}
             players={players}
             requiredPlayers={(room?.state.isFirstGame ?? true) ? (room?.state.minPlayers || 3) : 2}
@@ -785,6 +786,7 @@ function GameRoomSession() {
           />
         ) : (
           <Board
+            communityUserId={supabaseUserId}
             room={room}
             phase={phase}
             players={players}
