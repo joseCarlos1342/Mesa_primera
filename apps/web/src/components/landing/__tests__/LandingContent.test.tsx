@@ -350,9 +350,10 @@ describe('LandingContent', () => {
     render(<LandingContent />)
 
     const section = tutorialsSection()
-    expect(within(section).getAllByTestId('tutorial-card')).toHaveLength(8)
-    expect(within(section).getByText('0:17 · 6 pasos')).toBeInTheDocument()
-    expect(within(section).getAllByText('Celular vertical')).toHaveLength(6)
+    expect(within(section).getAllByTestId('tutorial-card')).toHaveLength(9)
+    expect(section.querySelector('video')).toBeNull()
+    expect(within(section).getByText('0:52 · 8 pasos')).toBeInTheDocument()
+    expect(within(section).getAllByText('Celular vertical')).toHaveLength(7)
     expect(within(section).getByText('Mesa horizontal')).toBeInTheDocument()
     expect(document.getElementById('instalar-app')).toHaveAttribute('aria-label', 'Abrir tutorial: Cómo instalar la app')
 
@@ -370,7 +371,8 @@ describe('LandingContent', () => {
     fireEvent.click(card)
 
     const dialog = screen.getByRole('dialog', { name: /cómo instalar la app/i })
-    expect(dialog.querySelector('video')).toBeNull()
+    expect(dialog.querySelector('video')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByText('Leer los 7 pasos'))
     expect(dialog).toHaveTextContent(/añadir a pantalla de inicio/i)
     expect(document.body.style.overflow).toBe('hidden')
 
@@ -390,8 +392,8 @@ describe('LandingContent', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const video = screen.getByRole('dialog').querySelector('video')
-    expect(video).toHaveAttribute('poster', '/tutorials/register-poster.jpg')
-    expect(video?.querySelector('track')).toHaveAttribute('src', '/tutorials/register-1.vtt')
+    expect(video).toHaveAttribute('poster', '/noprecache/guias-beta1/register-1.jpg')
+    expect(video?.querySelector('track')).toHaveAttribute('src', '/noprecache/guias-beta1/register-1.vtt')
 
     fireEvent.keyDown(document, { key: 'a' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -413,13 +415,13 @@ describe('LandingContent', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const dialog = screen.getByRole('dialog')
-    const video = dialog.querySelector('video') as HTMLVideoElement
+    const close = within(dialog).getByRole('button', { name: /cerrar guía/i })
     const back = screen.getByRole('button', { name: /volver a tutoriales/i })
 
     fireEvent.keyDown(dialog, { key: 'ArrowDown' })
     back.focus()
     fireEvent.keyDown(dialog, { key: 'Tab' })
-    expect(video).toHaveFocus()
+    expect(close).toHaveFocus()
     fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
     expect(back).toHaveFocus()
 
@@ -439,7 +441,7 @@ describe('LandingContent', () => {
     fireEvent.click(within(section).getByRole('button', { name: title }))
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveTextContent(instruction)
-    expect(dialog.querySelector('video')).toBeNull()
+    expect(dialog.querySelector('video')).toBeInTheDocument()
     expect(dialog.querySelector('ol')).toBeInTheDocument()
   })
 
@@ -448,7 +450,7 @@ describe('LandingContent', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const dialog = screen.getByRole('dialog')
-    dialog.querySelectorAll('button, video').forEach((el) => el.remove())
+    dialog.querySelectorAll('button, video, summary').forEach((el) => el.remove())
     expect(() => fireEvent.keyDown(dialog, { key: 'Tab' })).not.toThrow()
   })
 
