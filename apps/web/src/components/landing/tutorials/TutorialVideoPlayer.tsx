@@ -1,13 +1,14 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
-import type { SegmentOrientation, TutorialDefinition } from '../tutorialCatalog'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Maximize, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react'
+import { formatTutorialDuration, type TutorialDefinition } from '../tutorialCatalog'
 import styles from '../landing.module.css'
 
 interface TutorialVideoPlayerProps {
   readonly tutorial: TutorialDefinition
   readonly onClose: () => void
+  readonly next?: { title: string; open: () => void }
 }
 
 export interface CaptionCue {
@@ -36,226 +37,263 @@ export function parseVtt(source: string): CaptionCue[] {
     })
 }
 
-function cueAt(cues: readonly CaptionCue[], time: number): number {
-  if (cues.length === 0) return -1
-  const index = cues.findIndex((cue) => time >= cue.start && time < cue.end)
-  if (index !== -1) return index
-  return time >= cues[cues.length - 1].end ? cues.length - 1 : 0
-}
+const control = 'inline-flex min-h-11 items-center justify-center gap-1 rounded-xl border border-brand-gold-dark px-2 font-semibold text-text-premium hover:border-brand-gold disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-brand-gold-light'
+const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-gold px-3 font-bold text-text-on-primary hover:bg-brand-gold-light'
+const rates = [1, 0.75, 1.25]
 
-// La pantalla interior tiene la proporción exacta de la grabación (390×844 o 844×390)
-// y se dimensiona por el ancho: el video la llena entero, sin franjas ni desborde.
-const FRAME: Record<SegmentOrientation, { screen: string; label: string }> = {
-  portrait: {
-    screen: 'aspect-[390/844] rounded-[1.5rem]',
-    label: 'Celular vertical',
-  },
-  landscape: {
-    screen: 'aspect-[844/390] rounded-[1.25rem]',
-    label: 'Mesa horizontal',
-  },
-}
-
-/**
- * Tutorial en video dentro de un marco de celular.
- * Un único video para ambos layouts. En escritorio, la barra permite saltar de paso.
- * Los subtítulos nunca se dibujan sobre el video: se leen del VTT.
- */
-export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerProps) {
-  const { segments, poster } = tutorial.video
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const autoplayRef = useRef(true)
-  const pendingSeekRef = useRef<number | null>(null)
+export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPlayerProps) {
+  const { steps, video: { segments } } = tutorial
+  const videoRef = useRef<HTMLVideoElement & { webkitEnterFullscreen?: () => void }>(null)
+  const playRef = useRef<HTMLButtonElement>(null)
+  const pending = useRef<{ time: number; resume: boolean } | null>(null)
   const [segmentIndex, setSegmentIndex] = useState(0)
-  const [cues, setCues] = useState<readonly CaptionCue[][]>(() => segments.map(() => []))
-  const [cueIndex, setCueIndex] = useState(0)
-  const [currentTime, setCurrentTime] = useState(0)
+  const [time, setTime] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [ended, setEnded] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [rate, setRate] = useState(1)
+  const [failed, setFailed] = useState(false)
+  const [canExpand, setCanExpand] = useState(false)
+  const [blocked, setBlocked] = useState(false)
+  const [captions, setCaptions] = useState<{ url: string; cues: CaptionCue[] }>()
   const segment = segments[segmentIndex]
-  const frame = FRAME[segment.orientation]
+  const vertical = segment.orientation === 'portrait'
+  const step = steps.reduce((current, item, i) =>
+    item.segment === segmentIndex && item.start <= time ? i : current, 0)
+  const caption = captions?.url === segment.captions
+    ? captions.cues.find(cue => time >= cue.start && time < cue.end)?.text
+    : undefined
 
   useEffect(() => {
-    let current = true
-    Promise.all(
-      segments.map((item) =>
-        fetch(item.captions)
-          .then((response) => (response.ok ? response.text() : ''))
-          .then(parseVtt)
-          .catch(() => []),
-      ),
-    ).then((loaded) => {
-      if (current) setCues(loaded)
+    let active = true
+    fetch(segment.captions)
+      .then(response => response.ok ? response.text() : '')
+      .then(parseVtt)
+      .then(cues => {
+        if (active && cues.length) setCaptions({ url: segment.captions, cues })
+      })
+      .catch(() => { /* Se mantiene la instrucción escrita del paso. */ })
+    return () => { active = false }
+  }, [segment.captions])
+
+  // En pantalla completa el navegador controla la reproducción y los subtítulos.
+  async function expand() {
+    const video = videoRef.current
+    if (!video) return
+    const restore = () => {
+      if (document.fullscreenElement === video) return
+      video.controls = false
+      if (video.textTracks[0]) video.textTracks[0].mode = 'disabled'
+      video.removeEventListener('fullscreenchange', restore)
+      video.removeEventListener('webkitendfullscreen', restore)
+    }
+    video.controls = true
+    if (video.textTracks[0]) video.textTracks[0].mode = 'showing'
+    video.addEventListener('fullscreenchange', restore)
+    video.addEventListener('webkitendfullscreen', restore)
+    try {
+      if (document.fullscreenEnabled) await video.requestFullscreen()
+      else video.webkitEnterFullscreen?.()
+    } catch {
+      restore()
+      setCanExpand(false)
+    }
+  }
+
+  function play(video: HTMLVideoElement) {
+    setBlocked(false)
+    video.play()?.catch(error => {
+      if (videoRef.current === video && error?.name !== 'AbortError') setBlocked(true)
     })
-    return () => {
-      current = false
-    }
-  }, [segments])
-
-  useEffect(() => {
-    const element = videoRef.current
-    if (!element) return
-    if (pendingSeekRef.current === null) setCueIndex(0)
-    if (!autoplayRef.current || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-    const playing = element.play?.()
-    if (playing && typeof playing.catch === 'function') playing.catch(() => undefined)
-  }, [segmentIndex])
-
-  const syncCaption = useCallback(() => {
-    const element = videoRef.current
-    if (element) {
-      setCurrentTime(element.currentTime)
-      setCueIndex(cueAt(cues[segmentIndex] ?? [], element.currentTime))
-    }
-  }, [cues, segmentIndex])
-
-  const applyPendingSeek = useCallback(() => {
-    const element = videoRef.current
-    if (!element || pendingSeekRef.current === null) return
-    element.currentTime = pendingSeekRef.current
-    pendingSeekRef.current = null
-  }, [])
-
-  const handleEnded = useCallback(() => {
-    if (segmentIndex < segments.length - 1) {
-      autoplayRef.current = true
-      setSegmentIndex(segmentIndex + 1)
-    }
-  }, [segmentIndex, segments.length])
-
-  const showSegment = (index: number) => {
-    autoplayRef.current = true
-    pendingSeekRef.current = null
-    setSegmentIndex(index)
   }
 
-  const jumpTo = (index: number, cue: CaptionCue, cueNo: number) => {
-    autoplayRef.current = true
-    setCueIndex(cueNo)
-    if (index === segmentIndex) {
-      if (videoRef.current) videoRef.current.currentTime = cue.start
-      return
+  function jump(index: number, resume = playing) {
+    const target = steps[index]
+    const video = videoRef.current
+    if (!video || !target) return
+    setEnded(false)
+    setBlocked(false)
+    setTime(target.start)
+    if (target.segment === segmentIndex) {
+      if (pending.current) pending.current = { time: target.start, resume }
+      video.currentTime = target.start
+      if (resume && video.paused) play(video)
+    } else {
+      pending.current = { time: target.start, resume }
+      setPlaying(false)
+      setFailed(false)
+      setSegmentIndex(target.segment)
     }
-    pendingSeekRef.current = cue.start
-    setSegmentIndex(index)
   }
 
-  const previousSteps = cues.slice(0, segmentIndex).reduce((sum, list) => sum + list.length, 0)
-  const caption = (cues[segmentIndex] ?? [])[cueIndex]
-  const stepNumber = caption ? previousSteps + cueIndex + 1 : null
-  const platform = stepNumber && tutorial.platforms?.find(({ throughStep }) => stepNumber <= throughStep)?.label
-  const steps = cues.flatMap((list, index) => list.map((cue, cueNo) => ({ index, cue, cueNo })))
+  function togglePlay() {
+    const video = videoRef.current
+    if (!video) return
+    if (pending.current) pending.current.resume = video.paused
+    if (ended) jump(0, true)
+    else if (video.paused) play(video)
+    else video.pause()
+  }
+
+  function changeSpeed() {
+    const speed = rates[(rates.indexOf(rate) + 1) % rates.length]
+    if (videoRef.current) videoRef.current.playbackRate = speed
+    setRate(speed)
+  }
 
   return (
     <>
       <div data-testid="tutorial-player" className={styles.tutorialPanel}>
-        <div className="hidden md:col-start-1 md:row-start-1 md:block">
-          <p className="text-sm font-bold tracking-wide text-brand-gold">Primera Riverada los 4 Ases · Tutorial</p>
-          <p aria-hidden="true" className="mt-1 font-display text-4xl font-bold leading-tight text-text-premium">{tutorial.title}</p>
-        </div>
-
-        {segments.length > 1 && (
-          <div role="group" aria-label="Partes del tutorial" className="order-last flex flex-wrap justify-center gap-2 md:col-start-1 md:row-start-2 md:justify-start">
-            {segments.map((item, index) => (
-              <button
-                key={item.src}
-                type="button"
-                onClick={() => showSegment(index)}
-                aria-pressed={index === segmentIndex}
-                className={`min-h-11 rounded-full border px-4 text-base font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${
-                  index === segmentIndex
-                    ? 'border-brand-gold bg-brand-gold text-[#0a0a0a]'
-                    : 'border-[#8b6b2e]/70 text-text-premium hover:border-brand-gold'
-                }`}
-              >
-                {`Parte ${index + 1} · ${FRAME[item.orientation].label}`}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div
-          data-testid="tutorial-phone"
-          data-orientation={segment.orientation}
-          className={`${styles.tutorialPhone} rounded-[2rem] border border-brand-gold-dark bg-[#120806] p-2 shadow-xl md:col-start-2 md:row-span-4 md:row-start-1 md:place-self-center`}
-        >
-          <div data-testid="tutorial-screen" className={`relative block overflow-hidden bg-[#0a0a0a] ${frame.screen}`}>
+        <div data-testid="tutorial-phone" data-orientation={segment.orientation}
+          hidden={failed} className={`${styles.tutorialPhone} rounded-[1.5rem] border border-brand-gold-dark bg-surface-wood p-1.5 shadow-xl`}>
+          <div data-testid="tutorial-screen"
+            className={`relative overflow-hidden rounded-[1.125rem] bg-black ${vertical ? 'aspect-[412/716]' : 'aspect-[884/420]'}`}>
             <video
               key={segment.src}
               ref={videoRef}
-              controls
-              muted
+              muted={muted}
               playsInline
               preload="metadata"
-              tabIndex={0}
-              poster={segmentIndex === 0 ? poster : undefined}
+              poster={segment.src.replace('.mp4', '.jpg')}
               aria-label={`Video: ${tutorial.title}`}
               aria-describedby="tutorial-caption"
-              onLoadedMetadata={applyPendingSeek}
-              onTimeUpdate={syncCaption}
-              onSeeked={syncCaption}
-              onEnded={handleEnded}
-              className="absolute inset-0 block h-full w-full max-w-none bg-[#0a0a0a] object-cover"
+              onLoadedMetadata={({ currentTarget: video }) => {
+                setCanExpand(Boolean(document.fullscreenEnabled || videoRef.current?.webkitEnterFullscreen))
+                video.playbackRate = rate
+                const target = pending.current
+                if (!target) return
+                pending.current = null
+                video.currentTime = target.time
+                if (target.resume) play(video)
+              }}
+              onPlaying={() => { setPlaying(true); setEnded(false); setBlocked(false) }}
+              onPause={() => setPlaying(false)}
+              onVolumeChange={event => setMuted(event.currentTarget.muted)}
+              onRateChange={event => setRate(event.currentTarget.playbackRate)}
+              onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
+              onSeeked={event => {
+                setTime(event.currentTarget.currentTime)
+                if (!event.currentTarget.ended) setEnded(false)
+              }}
+              onError={() => setFailed(true)}
+              onEnded={() => {
+                const first = steps.findIndex(item => item.segment === segmentIndex + 1)
+                if (first >= 0) jump(first, true)
+                else { setPlaying(false); setEnded(true) }
+              }}
+              className="absolute inset-0 block h-full w-full object-contain"
             >
-              <source src={segment.src} type="video/mp4" />
-              {/* Sin `default`: el texto va fuera del teléfono; la pista queda para pantalla completa. */}
+              <source src={segment.src} type="video/mp4" onError={() => setFailed(true)} />
               <track kind="captions" src={segment.captions} srcLang="es" label="Español" />
             </video>
+            <button type="button" tabIndex={-1} aria-label={playing ? 'Pausar video' : 'Reproducir video'}
+              onClick={togglePlay} className="absolute inset-0" />
           </div>
         </div>
-
-        <div
-          id="tutorial-caption"
-          role="status"
-          aria-live="polite"
-          className="w-full max-w-xl px-2 text-center md:col-start-1 md:row-start-3 md:self-center md:px-0 md:text-left"
-        >
-          <p className="text-sm font-semibold text-brand-gold-light">
-            {stepNumber ? `Paso ${stepNumber} de ${tutorial.stepCount}${platform ? ` · ${platform}` : ''}` : `${tutorial.stepCount} pasos`}
-          </p>
-          <p
-            data-testid="tutorial-caption-text"
-            className="mt-1 min-h-14 font-display text-xl font-bold leading-7 text-text-premium md:text-3xl md:leading-tight"
-          >
-            {caption?.text ?? ''}
-          </p>
-        </div>
-
-        <ol aria-label="Pasos del tutorial" className="hidden md:col-start-1 md:row-start-4 md:flex">
-          {steps.map(({ index, cue, cueNo }, n) => {
-            const active = index === segmentIndex && cueNo === cueIndex
-            const fraction = active
-              ? Math.min(1, Math.max(0, (currentTime - cue.start) / (cue.end - cue.start)))
-              : Number(n + 1 < (stepNumber ?? 0))
-            return (
-              <li key={`${index}-${cueNo}`} className="min-w-0 flex-1">
-                <button
-                  type="button"
-                  onClick={() => jumpTo(index, cue, cueNo)}
-                  aria-current={active ? 'step' : undefined}
-                  aria-label={`Paso ${n + 1}: ${cue.text}`}
-                  title={cue.text}
-                  className="group flex min-h-11 w-full items-center rounded px-px focus-visible:outline-2 focus-visible:outline-brand-gold-light"
-                >
-                  <span aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-text-premium/25 group-hover:bg-text-premium/50">
-                    <span
-                      className="block size-full origin-left bg-brand-gold motion-safe:transition-transform motion-safe:duration-200"
-                      style={{ transform: `scaleX(${fraction})` }}
-                    />
-                  </span>
+        <div className="flex w-full min-w-0 max-w-xl flex-col gap-2 md:gap-4">
+          <div id="tutorial-caption" role="status" aria-live="polite" className="text-center md:text-left">
+            <p className="font-semibold text-brand-gold-light">
+              Paso {step + 1} de {steps.length}
+              {segments.length > 1 && (vertical ? ' · Celular vertical' : ' · Mesa horizontal')}
+            </p>
+            <p data-testid="tutorial-caption-text" className="mt-1 min-h-[4.5rem] text-lg font-semibold leading-6 text-text-premium md:min-h-28 md:text-2xl md:leading-8">
+              {caption ?? steps[step].text}
+            </p>
+          </div>
+          {failed ? (
+            <p role="alert" className="text-text-premium">No se pudo cargar el video. Puedes seguir los pasos escritos.</p>
+          ) : (
+            <>
+              {blocked && <p role="alert" className="text-text-premium">Toca reproducir para continuar.</p>}
+              <div className="flex items-center gap-2 font-mono text-sm tabular-nums text-text-premium">
+                {formatTutorialDuration(time)}
+                <input type="range" min={0} max={segment.duration} step={0.01}
+                  aria-label="Posición en el video" aria-valuetext={formatTutorialDuration(time)}
+                  value={time} className="h-11 min-w-0 flex-1 cursor-pointer accent-brand-gold"
+                  onChange={event => {
+                    const target = event.currentTarget.valueAsNumber
+                    if (pending.current) pending.current.time = target
+                    if (videoRef.current) videoRef.current.currentTime = target
+                    setTime(target)
+                    setEnded(false)
+                  }} />
+                {formatTutorialDuration(segment.duration)}
+                {canExpand && (
+                  <button type="button" className="grid size-11 place-items-center text-brand-gold-light"
+                    aria-label="Pantalla completa" onClick={expand}>
+                    <Maximize size={20} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button type="button" ref={playRef} className={`${primary} text-sm sm:text-base flex-1`} onClick={togglePlay}>
+                  {playing ? <Pause size={18} aria-hidden="true" /> : <Play size={18} aria-hidden="true" />}
+                  {playing ? 'Pausar' : ended ? 'Ver de nuevo' : muted ? 'Reproducir' : 'Reproducir con voz'}
                 </button>
-              </li>
-            )
-          })}
-        </ol>
+                <button type="button" className={`${control} min-w-11`} aria-label={muted ? 'Activar voz' : 'Silenciar voz'}
+                  onClick={() => {
+                    if (videoRef.current) videoRef.current.muted = !muted
+                    setMuted(!muted)
+                  }}>
+                  {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+                </button>
+                <button type="button" className={`${control} min-w-16 tabular-nums`} onClick={changeSpeed}
+                  aria-label={`Cambiar velocidad, actual ${rate}×`}>{String(rate).replace('.', ',')}×</button>
+              </div>
+              <div role="group" aria-label="Navegar por pasos" className="grid grid-cols-3 gap-1 text-sm sm:text-base">
+                <button type="button" className={control} disabled={step === 0} onClick={() => jump(step - 1)}>
+                  <ChevronLeft size={17} aria-hidden="true" />Anterior
+                </button>
+                <button type="button" className={control} aria-label="Repetir paso" onClick={() => jump(step, true)}>
+                  <RotateCcw size={16} aria-hidden="true" />Repetir
+                </button>
+                <button type="button" className={control} disabled={step === steps.length - 1} onClick={() => jump(step + 1)}>
+                  Siguiente<ChevronRight size={17} aria-hidden="true" />
+                </button>
+              </div>
+            </>
+          )}
+          {(segments.length > 1 || tutorial.key === 'install') && (
+            <div role="group" aria-label="Partes del tutorial" className="flex gap-2">
+              {segments.length > 1 ? segments.map((part, i) => (
+                <button key={part.src} type="button" aria-pressed={i === segmentIndex}
+                  className={`${control} flex-1 text-sm aria-pressed:border-brand-gold aria-pressed:text-brand-gold-light`}
+                  onClick={() => jump(steps.findIndex(item => item.segment === i))}>
+                  Parte {i + 1} · {part.orientation === 'portrait' ? 'Inicio' : 'Mesa'}
+                </button>
+              )) : ['Android', 'iPhone'].map(platform => (
+                <button type="button" key={platform} className={`${control} flex-1`}
+                  onClick={() => jump(steps.findIndex(item => item.text.startsWith(platform)))}>
+                  {platform}
+                </button>
+              ))}
+            </div>
+          )}
+          {ended && next && <button type="button" className={primary} onClick={next.open}>Otra guía · {next.title}</button>}
+        </div>
       </div>
-
-      <button
-        type="button"
-        onClick={onClose}
-        className="mt-4 inline-flex min-h-12 items-center gap-2 rounded-lg border border-brand-gold-dark bg-black px-6 text-base font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
-      >
-        <X className="h-5 w-5" aria-hidden="true" />
-        Volver a tutoriales
-      </button>
+      <details className="mt-2 w-full rounded-xl border border-brand-gold-dark bg-surface-wood text-text-premium"
+        open={failed || undefined} onToggle={event => {
+          if (event.currentTarget.open && playing) videoRef.current?.pause()
+        }}>
+        <summary className="min-h-12 cursor-pointer px-4 py-3 font-semibold text-brand-gold-light">Leer los {steps.length} pasos</summary>
+        <ol aria-label="Pasos del tutorial" className="list-decimal px-8 pb-3 text-lg marker:text-brand-gold-light">
+          {steps.map((item, i) => (
+            <li key={i} className="ml-3 border-t border-brand-gold-dark/35">
+              <button type="button" disabled={failed && item.segment === segmentIndex} className="min-h-12 w-full py-2 text-left aria-current:text-brand-gold-light"
+                aria-current={i === step ? 'step' : undefined}
+                onClick={event => {
+                  if (failed && item.segment === segmentIndex) return
+                  jump(i)
+                  event.currentTarget.closest('details')?.removeAttribute('open')
+                  playRef.current?.focus()
+                  videoRef.current?.scrollIntoView({ block: 'center' })
+                }}>{item.text}</button>
+            </li>
+          ))}
+        </ol>
+      </details>
+      <button type="button" onClick={onClose} className={`${control} mt-3 px-6`}>Volver a tutoriales</button>
     </>
   )
 }
