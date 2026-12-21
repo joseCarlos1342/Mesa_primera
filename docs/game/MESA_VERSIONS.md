@@ -9,6 +9,10 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
+## v4.5.0 · 2026-12-21 · propuesta local, sin publicar
+
+E-018 incorpora «Saldos» en main. `MesaRoom` emite una decisión ligada al turno y al importe en `GameState`. `Board` pide confirmación y `PlayerActionCommand` valida la decisión antes de aplicar las reglas de apuesta vigentes. Las pruebas de `MesaRoom` y `Board` cubren la confirmación, los cambios de turno o saldo, el pique fijado, los duplicados y el fallo del débito.
+
 ## v4.4.0 · 2026-12-15 · propuesta local, sin publicar
 
 El control distingue la sala, el reparto y el lobby. El motor valida el destino y el recibo de cada reintento. Una nueva admisión tiene su propia identidad de voz. E-010 cubre ahora el cierre sin infractor y la retirada de un jugador. La pausa conserva los temporizadores de juego. El espectador recibe un resumen independiente por `admin:overview`. Se requiere desplegar juntos el motor y el panel compatibles.

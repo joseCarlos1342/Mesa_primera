@@ -13,6 +13,7 @@ import { formatAmount } from '@/utils/format'
 import type { LobbyTable } from '@/app/actions/admin-tables'
 import { AuthAlert } from '@/components/auth/AuthForm'
 import { ConfirmDialog } from '@/components/player/ConfirmDialog'
+import { CommunityPanel, usePlayerCommunity } from '@/components/player/community'
 import { PageHeader, Section, playerButton } from '@/components/player/PlayerUI'
 import { LobbyTableCard, ServerStatusBar, toTableView, type ServerStatus } from './LobbyParts'
 import { getBlockingBrowserRequirements } from '@/lib/browser-requirements'
@@ -64,6 +65,7 @@ function matchmakingMessage(e: unknown, fallback: string): string {
 }
 
 export function Lobby({ lobbyTables }: LobbyProps) {
+  const community = usePlayerCommunity()
   const [rooms, setRooms] = useState<RoomAvailable[]>([])
   const [status, setStatus] = useState<ServerStatus>('connecting')
   const [roomsReceived, setRoomsReceived] = useState(false)
@@ -261,6 +263,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       }
 
       setShowCustomMesa(false)
+      community?.remember(room.roomId)
       router.push(`/play/${room.roomId}`)
     } catch (e) {
       console.error("Room Creation Error:", e)
@@ -293,7 +296,16 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     if (!requireBalance(view.minEntryCents, view.name)) return
     if (!requireBrowserSupport()) return
 
+    if (community?.target && !view.isPlaceholder) {
+      const metadata = room.metadata as { totalReservedSeats?: number } | undefined
+      if (view.capacity - (metadata?.totalReservedSeats ?? view.occupied) < 2) {
+        community.setNotice('Elige una mesa con dos puestos libres para ti y tu invitado.')
+        return
+      }
+    }
+
     if (!view.isPlaceholder) {
+      community?.remember(room.roomId)
       router.push(`/play/${room.roomId}`)
       return
     }
@@ -364,7 +376,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const allTables = [...fixedTablesToShow, ...otherTables]
   const views = allTables.map(t => toTableView(t as Parameters<typeof toTableView>[0]))
   const playingTables = views.filter(v => !v.isPlaceholder && v.occupied > 0).length
-  const playersOnline = views.reduce((sum, v) => sum + v.occupied, 0)
+  const playersAtTables = views.reduce((sum, v) => sum + v.occupied, 0)
   const offline = status !== 'online'
 
   const renderTables = (list: LobbyRoomEntry[]) => (
@@ -417,12 +429,13 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         lead="Elige una mesa libre para abrirla o entra a una donde ya hay jugadores."
       />
 
+      <CommunityPanel />
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
         <ServerStatusBar
           status={status}
           openTables={views.length}
           playingTables={playingTables}
-          players={playersOnline}
+          players={community?.presence && !community.presence.blocked ? undefined : playersAtTables}
           onRetry={() => { void connectToLobby() }}
         />
 

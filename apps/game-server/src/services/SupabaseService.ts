@@ -369,6 +369,44 @@ export class SupabaseService {
     }
   }
 
+  private static publicAlias(userId: string, data: { username: unknown; avatar_url: unknown }) {
+    const name = typeof data.username === 'string' ? data.username.trim() : '';
+    // Un alta incompleta puede llevar un correo o teléfono como nombre provisional.
+    if (!name || name.includes('@') || /^\+|^\d{7,}$/.test(name)) return null;
+    const avatar = typeof data.avatar_url === 'string' ? data.avatar_url : '';
+    const folder = supabaseUrl.replace(/\/$/, '') + '/storage/v1/object/public/avatars/' + userId + '/';
+    const allowed = /^[a-z0-9_-]{1,48}$/i.test(avatar) || (avatar.startsWith(folder)
+      && /^[a-z0-9_-]{1,72}\.(jpg|png|webp)$/i.test(avatar.slice(folder.length)));
+    return { name: name.slice(0, 48), avatar: allowed ? avatar : null };
+  }
+
+  static async directoryPlayers(userId: string, filter: { id: string } | { page: number; query: string }) {
+    if (!supabase) throw new Error('Directorio no disponible');
+    let request = supabase.from('profiles').select('id,username,avatar_url')
+      .eq('role', 'player').neq('id', userId).or('is_banned.is.null,is_banned.eq.false')
+      .not('username', 'match', '(@|^\\+|^[0-9]{7,}$|^$)');
+    if ('id' in filter) request = request.eq('id', filter.id).limit(1);
+    else {
+      if (filter.query) request = request.ilike('username', '%' + filter.query.replaceAll('_', '\\_') + '%');
+      const start = filter.page * 20;
+      request = request.order('username').order('id').range(start, start + 20);
+    }
+    const { data, error } = await request.abortSignal(AbortSignal.timeout(5_000));
+    if (error || !Array.isArray(data)) throw new Error('No se pudo consultar el directorio');
+    return data.flatMap(row => {
+      const alias = this.publicAlias(row.id, row);
+      return alias && typeof row.id === 'string' && row.id !== userId ? [{ id: row.id as string, ...alias }] : [];
+    });
+  }
+
+  /** El apodo y el avatar publicados proceden exclusivamente del perfil del jugador. */
+  static async communityProfile(userId: string, _token: unknown) {
+    if (!supabase || !userId || (await this.checkTableAccess(userId)).blocked) return null;
+    const { data, error } = await supabase.from('profiles').select('username,avatar_url')
+      .eq('id', userId).eq('role', 'player').abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
+    return error || !data ? null : this.publicAlias(userId, data);
+  }
+
   static async canAccessSupportTicket(ticketId: string, identity: SocketIdentity): Promise<boolean> {
     if (identity.role === 'admin') return identity.aal === 'aal2';
     if (!supabase) return false;

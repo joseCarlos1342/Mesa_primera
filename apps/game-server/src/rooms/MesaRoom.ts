@@ -1,3 +1,4 @@
+import { updateCommunityTable } from "../services/community-tables";
 import { Room, Client, SchemaSerializer } from "colyseus";
 import { GameState, LateralAward, Player } from "../schemas/GameState";
 import { SupabaseService, type RecoveryFinancialEvidence, type RecoveryFinancialExpectation } from "../services/SupabaseService";
@@ -18,7 +19,7 @@ import { handleLookupPlayer } from "./commands/LookupCommand";
 import { handleTransfer } from "./commands/TransferCommand";
 import { handleToggleReady, handleAbandon, handleRequestResync } from "./commands/RoomLifecycleCommand";
 import { handleDismissShowdown, handleShowMuck, handleDeclararJuego, handleDismissReveal, handleLlevoJuego, handlePasoJuegoResponse, handleJuegoValidationResponse } from "./commands/ShowdownCommand";
-import { handlePlayerAction } from "./commands/PlayerActionCommand";
+import { canBetAll, handlePlayerAction } from "./commands/PlayerActionCommand";
 import { setupSessionKickListener, handleSessionKick } from "../services/SessionEnforcer";
 import { WALLET_CREDIT_CHANNEL, clearWalletCursor, hasPendingWalletSync, setWalletCursor, syncAllSeatedWallets } from "./core/WalletSync";
 import {
@@ -750,6 +751,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public updateLobbyMetadata() {
+    updateCommunityTable(this);
     const players = this.getPlayers();
     const activePlayers = players.filter(p => p.connected).length;
     const totalReservedSeats = players.length; // Includes disconnected but within grace period
@@ -1042,6 +1044,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     // Una operación asíncrona puede terminar la mano mientras la mesa está en pausa.
     if (this.state.adminPaused && this.state.phase === "LOBBY") this.setAdminPause(false);
     this.sendOverview();
+    this.refreshSaldos();
     if (!this.state.adminPaused) return;
     // También se pausan temporizadores creados por operaciones asíncronas en curso.
     for (const timer of this.clock.delayed) {
@@ -1435,6 +1438,19 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.state.countdown = -1;
   }
 
+  private saldosContext = "";
+
+  private refreshSaldos() {
+    const actor = this.state.players.get(this.state.turnPlayerId);
+    const context = this.turnTimer?.active && actor && canBetAll(this, actor)
+      ? JSON.stringify([this.currentGameId, this.state.phase, actor.id, actor.chips,
+          this.state.currentMaxBet, this.state.lateralDecision, this.piqueRoundNo]) : "";
+    if (this.saldosContext !== context) {
+      this.saldosContext = context;
+      this.state.saldosDecision = context ? crypto.randomUUID() : "";
+    }
+  }
+
   /**
    * Inicia el timer de auto-acción para el jugador con el turno actual.
    * Al expirar, el servidor ejecuta la acción por defecto según la fase:
@@ -1458,10 +1474,13 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (activeLateralDecision !== lateralDecision || (this.state.phase === 'GUERRA_LATERAL' && !activeLateralDecision)) return;
       this.executeTimeoutAction();
     }, TURN_TIMEOUT_SECONDS * 1000);
+    this.refreshSaldos();
   }
 
   /** Limpia el timer de turno sin ejecutar acción. */
   public clearTurnTimer() {
+    this.saldosContext = "";
+    this.state.saldosDecision = "";
     if (this.turnTimer) {
       this.turnTimer.clear();
       this.turnTimer = undefined;
@@ -4219,6 +4238,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   onDispose() {
+    updateCommunityTable(this, true);
     if (this.roomDisposed) return this.closingRefundTask;
     const pendingRefund = this.closingRefundTask;
     const activeRestoredHand = this.restoredGameId === this.currentGameId && this.state.phase !== 'LOBBY';

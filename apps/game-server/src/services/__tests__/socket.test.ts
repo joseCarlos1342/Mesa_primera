@@ -82,6 +82,7 @@ describe('socket service', () => {
     const result = initializeSocketIOServer();
 
     expect(result.io).toBe(socketServer);
+    expect(socketServer.of).toHaveBeenCalledWith('/community');
     expect(socketServer.of).toHaveBeenCalledWith('/support');
     expect(socketServer.of).toHaveBeenCalledWith('/notifications');
     expect(namespaces['/support'].use).toHaveBeenCalled();

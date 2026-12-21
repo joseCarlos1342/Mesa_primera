@@ -7,10 +7,11 @@ interface PlayerHeaderProps {
   readonly avatar?: string | null
   /** Botones de la derecha (soporte y notificaciones). */
   readonly actions?: ReactNode
+  readonly community?: ReactNode
 }
 
 /** Cabecera fija del jugador: identidad que lleva al Perfil y accesos a soporte y avisos. */
-export function PlayerHeader({ username, avatar, actions }: PlayerHeaderProps) {
+export function PlayerHeader({ username, avatar, actions, community }: PlayerHeaderProps) {
   const name = username || 'Jugador'
   return (
     <header
@@ -31,6 +32,7 @@ export function PlayerHeader({ username, avatar, actions }: PlayerHeaderProps) {
         </Link>
         <div className="flex shrink-0 items-center gap-2">{actions}</div>
       </div>
+      {community}
     </header>
   )
 }

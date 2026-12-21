@@ -7,6 +7,7 @@ import { getWalletData } from '@/app/actions/wallet'
 import type { PlayerStats } from '@/app/actions/stats'
 import landing from '@/components/landing/landing.module.css'
 import { TransactionModal } from '../wallet/TransactionModal'
+import { CommunityPanel } from '../player/community'
 import { BalancePanel } from '../player/BalancePanel'
 import { EmptyState, RowList, Section, Skeleton, playerButton, playerTextLink } from '../player/PlayerUI'
 import { TransactionRow, type PlayerTransaction } from '../player/transactions'
@@ -117,6 +118,7 @@ export function PlayerDashboard({ initialData, stats }: PlayerDashboardProps) {
     <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-14">
       <div className="min-w-0 space-y-10">
         <h1 className="sr-only">Inicio</h1>
+        <CommunityPanel />
         {snapshot && balance !== null ? (
           <BalancePanel cents={balance}>{balanceActions}</BalancePanel>
         ) : (

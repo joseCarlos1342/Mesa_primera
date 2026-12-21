@@ -71,6 +71,39 @@ const players = [
 ]
 
 describe('Board misc guards and banners', () => {
+  it('Saldos muestra también los centavos al confirmar', () => {
+    const room = createRoom()
+    room.state.phase = 'GUERRA'
+    room.state.saldosDecision = 'centavos'
+    const seated = [{ ...players[0], chips: 10025 }, players[1]]
+    render(<Board room={room} phase="GUERRA" pot={0} piquePot={0} players={seated} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Saldos' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(/\$\s*100,25 de tu saldo/)
+  })
+
+  it('Saldos sigue visible fuera del turno y exige confirmar el importe vigente', () => {
+    const room = createRoom()
+    room.state.phase = 'GUERRA'
+    const view = () => <Board room={room} phase="GUERRA" pot={0} piquePot={0} players={players} />
+    const { rerender } = render(view())
+    const button = () => screen.getByRole('button', { name: 'Saldos' })
+    expect(button()).toBeDisabled()
+    room.state.saldosDecision = 'primero'
+    rerender(view())
+    fireEvent.click(button())
+    expect(screen.getByRole('dialog')).toHaveTextContent(/\$\s*100 de tu saldo/)
+    fireEvent.click(screen.getByText('Cancelar'))
+    fireEvent.click(button())
+    room.state.saldosDecision = 'nuevo'
+    rerender(view())
+    expect(screen.queryByText('Sí, ir con todo')).not.toBeInTheDocument()
+    expect(room.send).not.toHaveBeenCalled()
+    fireEvent.click(button())
+    fireEvent.click(screen.getByText('Sí, ir con todo'))
+    expect(room.send).toHaveBeenCalledWith('action', { action: 'saldos', amount: 10000, decision: 'nuevo' })
+    expect(button()).toBeDisabled()
+  })
+
   it('una apuesta del render anterior no se etiqueta con la decisión nueva del room', () => {
     const room = createRoom()
     room.state.phase = 'GUERRA_LATERAL'

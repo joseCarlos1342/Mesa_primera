@@ -29,6 +29,31 @@ export function validateBetAmount(amount: unknown): amount is number {
   return typeof amount === 'number' && Number.isFinite(amount) && Number.isInteger(amount) && amount > 0;
 }
 
+/** Solo las apuestas libres o un precio que agota las fichas admiten Saldos. */
+export function canBetAll(room: MesaRoom, player: Player): boolean {
+  const { phase, turnPlayerId, activeManoId, currentMaxBet, minPique, adminPaused } = room.state;
+  if (adminPaused || room.recoveryLocked || room.financialReviewLocked || room.pendingPasoJuegoPlayerId
+      || !player.supabaseUserId || turnPlayerId !== player.id || !player.connected
+      || player.isWaiting || player.isFolded || player.isAllIn || !Number.isSafeInteger(player.chips)
+      || player.chips <= 0 || player.chips > MAX_LEDGER_ENTRY_CENTS) return false;
+
+  switch (phase) {
+    case 'PIQUE':
+      if (player.hasActed) return false;
+      return !currentMaxBet && activeManoId === player.id
+        ? player.chips >= minPique : player.chips <= (currentMaxBet || minPique);
+    case 'APUESTA_4_CARTAS': return !player.declinedApuesta4Bet;
+    case 'GUERRA':
+    case 'CANTICOS': return true;
+    case 'GUERRA_JUEGO': return player.declaredJuego === true && !player.declinedGuerraJuegoBet;
+    case 'GUERRA_LATERAL':
+      return !!room.state.lateralDecision && room.isDeclarationLateralContender(player)
+        && !player.declinedGuerraJuegoBet
+        && room.state.pot - room.state.reservedMainPot + player.chips <= MAX_LEDGER_ENTRY_CENTS;
+    default: return false;
+  }
+}
+
 export async function handlePlayerAction(room: MesaRoom, client: Client, message: any): Promise<void> {
   const phase = room.state.phase;
   const game = room.currentGameId;
@@ -55,6 +80,17 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
       if (!pique || room.state.phase !== "PIQUE" || pique.gameId !== room.currentGameId
         || pique.roundNo !== room.piqueRoundNo || pique.reopened !== room.piqueReopenActive
         || pique.turn !== client.sessionId) return;
+    }
+    if (message?.action === 'saldos') {
+      const player = room.state.players.get(client.sessionId);
+      if (!player || !room.turnTimer?.active || !room.state.saldosDecision || message.decision !== room.state.saldosDecision
+          || player.chips !== message.amount || room.clientMap.get(player.id) !== client
+          || !canBetAll(room, player)) {
+        client.send('error', { message: 'Cambió el turno o el saldo. Revisa la apuesta.' });
+        return;
+      }
+      // Normalizar dentro de la cola, antes del registro de débitos en vuelo.
+      message = phase === 'PIQUE' ? { action: 'voy', amount: player.chips } : { action: 'resto' };
     }
     const oldTurn = room.state.turnPlayerId;
     const gameId = room.currentGameId;

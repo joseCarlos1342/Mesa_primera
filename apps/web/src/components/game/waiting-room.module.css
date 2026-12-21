@@ -1,0 +1,65 @@
+/* El encabezado del juego flota sobre el paño. La lista tiene desplazamiento propio. */
+@media (orientation: landscape) {
+  .panel {
+    --top: 5rem;
+    --bottom: 2rem;
+    --inset: 1.5rem;
+    --usable: calc(100dvh - var(--top) - var(--bottom) - 2 * var(--inset) - 2px);
+    margin-block: var(--top) var(--bottom);
+    margin-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    padding: var(--inset);
+  }
+
+  .actions, .roster {
+    max-height: var(--usable);
+  }
+
+  .actions {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .roster {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .roster > ul {
+    overscroll-behavior: contain;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  .panel {
+    --top: 4rem;
+    --bottom: max(6px, env(safe-area-inset-bottom));
+    --inset: clamp(6px, 10dvh - 26px, 14px);
+    column-gap: clamp(12px, 2.5vw, 24px);
+  }
+
+  .actions {
+    gap: 4px;
+  }
+
+  .actions > :first-child, .roster > [role="group"] {
+    min-height: 44px;
+  }
+
+  .actions button, .roster button {
+    min-height: 44px;
+  }
+
+  .actions > :last-child > button {
+    min-height: clamp(44px, 20dvh - 22px, 56px);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 480px) and (width < 768px) {
+  .panel {
+    --top: 3.125rem;
+  }
+
+  .actions p {
+    font-size: 15px;
+  }
+}

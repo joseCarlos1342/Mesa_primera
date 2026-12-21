@@ -5,6 +5,7 @@ import { Room } from '@colyseus/sdk'
 import { formatAmount } from '@/utils/format'
 
 interface ActionControlsProps {
+  hasSaldos?: boolean;
   room: Room;
   phase: string;
   isMyTurn: boolean;
@@ -54,7 +55,7 @@ const CHOICE_SECONDARY = `${CHOICE_BUTTON} border border-border-brass hover:bord
 const CHOICE_ROW = 'flex flex-wrap justify-center gap-2';
 
 export function ActionControls({
-  room, phase, isMyTurn, selectedCards = EMPTY_CARDS, onClearSelection,
+  room, phase, isMyTurn, hasSaldos = false, selectedCards = EMPTY_CARDS, onClearSelection,
   totalBet = 0, onBetConfirm, onBetClear, minPique = 500_000,
   currentMaxBet = 0, myRoundBet = 0, myChips = 0, isAllIn = false, lateralDecision,
   passedWithJuego = false, validJuegoOption = null, piqueReopenActive = false,
@@ -205,7 +206,7 @@ export function ActionControls({
             {piqueReopenActive ? 'IGUALAR' : 'VOY'} ${formatAmount(currentMaxBet)}
           </button>
         )}
-        {piqueFixed && !canAffordPique && myChips > 0 && (
+        {!hasSaldos && piqueFixed && !canAffordPique && myChips > 0 && (
           <button
             onClick={() => {
               if (navigator.vibrate) navigator.vibrate(50);
@@ -256,7 +257,7 @@ export function ActionControls({
         )}
 
         {/* IR (Resto) — when there's an active bet and player can't afford to call */}
-        {is4CardBetting && hasActiveBet && !canAffordCall && myChips > 0 && !showRaiseBet && (
+        {!hasSaldos && is4CardBetting && hasActiveBet && !canAffordCall && myChips > 0 && !showRaiseBet && (
           <button
             onClick={() => send('resto')}
             className="h-8 md:h-10 px-3 md:px-5 bg-gradient-to-b from-[#fbbf24] to-[#d97706] text-[#1a0a00] rounded-lg font-bold text-[11px] md:text-xs shadow border-b-2 border-b-[#92400e] active:scale-95 transition-all uppercase tracking-widest"

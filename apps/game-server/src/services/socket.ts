@@ -1,3 +1,4 @@
+import { installCommunity } from "./community";
 import { Server as SocketIOServer, type Namespace, type Socket } from "socket.io";
 import { createServer } from "http";
 import { SupabaseService, type SocketIdentity } from "./SupabaseService";
@@ -82,6 +83,10 @@ export function initializeSocketIOServer() {
             credentials: true
         }
     });
+
+    const community = io.of("/community");
+    community.use(authenticate);
+    installCommunity(community, scheduleExpiry);
 
     // --- Support Chat Namespace ---
     const supportNamespace = io.of("/support");

@@ -18,7 +18,7 @@ interface ServerStatusBarProps {
   readonly status: ServerStatus
   readonly openTables: number
   readonly playingTables: number
-  readonly players: number
+  readonly players?: number
   readonly onRetry: () => void
 }
 
@@ -41,7 +41,7 @@ export function ServerStatusBar({ status, openTables, playingTables, players, on
         <dl className="flex items-baseline gap-5 text-base text-[#bdb7a6]">
           <Counter label="mesas" value={openTables} />
           <Counter label="en juego" value={playingTables} />
-          <Counter label={players === 1 ? 'jugador' : 'jugadores'} value={players} />
+          {players !== undefined && <Counter label={players === 1 ? 'jugador' : 'jugadores'} value={players} />}
         </dl>
       ) : status === 'offline' ? (
         <button
