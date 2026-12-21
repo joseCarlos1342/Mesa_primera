@@ -12,6 +12,7 @@ import { PlayerAppLockWrapper } from "@/components/providers/PlayerAppLockWrappe
 import { NotificationSocketProvider } from "@/components/providers/NotificationSocketProvider";
 import { BroadcastBanner } from "@/components/BroadcastBanner";
 import { OrientationPortrait } from "@/components/OrientationPortrait";
+import { CommunityHeader, CommunityProvider } from "@/components/player/community";
 import { PlayerHeader } from "@/components/player/PlayerHeader";
 import { createClient } from "@/utils/supabase/server";
 import { OneSignalPushOptIn } from "@/components/OneSignalPushOptIn";
@@ -40,9 +41,11 @@ export default async function PlayerLayout({
 
   return (
     <PlayerAppLockWrapper userId={user?.id ?? ''}>
+    <CommunityProvider key={user?.id} userId={user?.id ?? ''}>
     <OrientationPortrait />
     <div className="player-layout relative flex min-h-dvh flex-col bg-[#0a0a0a] font-sans text-text-premium selection:bg-brand-gold/35 selection:text-text-premium">
       <PlayerHeader
+        community={user && <CommunityHeader />}
         username={profile?.username}
         avatar={profile?.avatar_url}
         actions={
@@ -76,6 +79,7 @@ export default async function PlayerLayout({
       {user && <NotificationSocketProvider userId={user.id} />}
       {user && <BroadcastBanner userId={user.id} />}
     </div>
+    </CommunityProvider>
     </PlayerAppLockWrapper>
   );
 }

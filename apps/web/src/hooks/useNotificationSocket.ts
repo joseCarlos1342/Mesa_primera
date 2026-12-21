@@ -6,7 +6,7 @@ import type { SocketBroadcastEvent } from '@/lib/broadcast';
 import { createClient } from '@/utils/supabase/client';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 
-function notificationEndpoint() {
+export function playerSocketEndpoint(channel: 'notifications' | 'community') {
   const configured = window.__MESA_PRIMERA_RUNTIME_ENV__?.NEXT_PUBLIC_SOCKET_URL?.trim()
     || process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
   try {
@@ -15,7 +15,7 @@ function notificationEndpoint() {
     if (!configured && !local) return null;
     if (endpoint.protocol !== 'https:' && !(local && endpoint.protocol === 'http:')) return null;
     if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return null;
-    return `${endpoint.href.replace(/\/+$/, '')}/notifications`;
+    return `${endpoint.href.replace(/\/+$/, '')}/${channel}`;
   } catch {
     return null;
   }
@@ -27,7 +27,7 @@ export function useNotificationSocket(userId: string | undefined) {
 
   useEffect(() => {
     if (!userId) return;
-    const endpoint = notificationEndpoint();
+    const endpoint = playerSocketEndpoint('notifications');
     if (!endpoint) return;
     let disposed = false;
     let currentToken: string | undefined;

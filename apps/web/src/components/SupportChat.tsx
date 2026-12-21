@@ -198,6 +198,10 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
         setSelectedIssue(null);
         setView(event.detail);
       }
+      if (!isAdmin && event instanceof CustomEvent && typeof event.detail?.report === 'string') {
+        startNewTicket();
+        setInput(event.detail.report.slice(0, 800));
+      }
       setIsOpen(true);
     };
     window.addEventListener('open-support-chat', handleOpenChat);
@@ -261,7 +265,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     if (messagesEndRef.current) messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isOpen]);
 
-  const startNewTicket = () => {
+  function startNewTicket() {
     conversation.current++;
     draftTicket.current = true;
     setInput('');

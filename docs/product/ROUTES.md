@@ -84,6 +84,18 @@ En dispositivos compatibles se ofrece el desbloqueo local con el autenticador de
 | `/replays/[gameId]` | Replay individual | Activa |
 | `/replays/mesa/[roomId]` | Replays agrupados por mesa | Activa |
 
+### Comunidad de jugadores
+
+La cabecera de la zona de jugadores muestra las cuentas conectadas y abre el chat global. En `/dashboard` y `/lobby`, «Busco mesa» publica el apodo y el avatar mientras se busca partida. Cada cuenta se cuenta una sola vez, incluso con varias pestañas. Un asiento desconectado en gracia sigue reservado y queda fuera del total en línea.
+
+Para invitar, el jugador elige a alguien de la lista y se sienta en una mesa. También puede invitar desde la sala de espera. El destinatario ve el nombre de la mesa, la entrada y el pique. La invitación dura 60 segundos y no reserva plaza. Al aceptarla, el motor vuelve a comprobar la mesa y el saldo antes de continuar con la entrada habitual.
+
+En `/friends`, la pestaña «Jugadores» permite buscar apodos y consultar el estado de conexión. Se muestran 20 cuentas de jugador por página y se actualiza la lista visible cada 15 segundos. Se excluyen la propia cuenta, administradores, cuentas bloqueadas y apodos provisionales que puedan revelar información privada. En la espera y durante la partida se puede pulsar el avatar de otro jugador. El motor comprueba que ambos ocupen la misma mesa y resuelve la cuenta del asiento antes de mostrar la opción de enviar o aceptar una solicitud. La amistad no es un requisito para transferir.
+
+El chat conserva hasta 50 mensajes de los últimos 15 minutos. La voz de LiveKit se activa al elegir escuchar y solo transmite mientras se mantiene pulsado el botón para hablar. Cerrar el panel corta la voz. Al entrar a `/play/[id]` se cierra el chat global y se mantiene la voz propia de la mesa. El chat global vuelve a estar disponible al salir.
+
+El canal autenticado de Socket.IO `/community` usa un proceso del motor por entorno para cruzar conexiones y asientos. Main y beta usan prefijos separados en Redis y salas de voz distintas. Para distribuir un entorno entre varios procesos habría que compartir la presencia y el enrutamiento de invitaciones entre ellos.
+
 ## App admin
 
 | Ruta | Descripcion | Estado |
