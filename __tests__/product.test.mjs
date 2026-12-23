@@ -87,3 +87,16 @@ test('las funciones con contador negativo se cuentan como pendientes', () => {
   const data = {s:{}, f:{1:-1}, fnMap:{1:{decl:{start:{line:8}}}}, b:{}}
   assert.deepEqual(uncovered(data), {functions:[8]})
 })
+
+test('un archivo nuevo sin instrumentar no acredita cobertura completa', () => {
+  const zero = { total: 0, covered: 0 }
+  const row = { branches: zero, statements: zero, functions: zero, lines: zero }
+  const limits = { branches: 0, statements: 0, functions: 0, lines: 0 }
+  const file = 'apps/game-server/src/nuevo.ts'
+  assert.match(check([file], { [file]: row }, limits).join(), /Sin sentencias medidas en .*nuevo\.ts/)
+  const types = 'apps/game-server/src/rooms/phases/IGamePhase.ts'
+  const reviewed = new Set([types])
+  assert.deepEqual(check([types], { [types]: row }, limits, [], reviewed), [])
+  assert.match(check([file], { [file]: row }, limits, [], reviewed).join(), /nuevo\.ts/)
+  assert.match(check([types], { [types]: row }, limits, [types], reviewed).join(), /IGamePhase\.ts/)
+})
