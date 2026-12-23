@@ -7,6 +7,7 @@ import { Player } from '../../schemas/GameState'
 
 const db = vi.hoisted(() => ({
   checkTableAccess:vi.fn(),upsertTableSeats:vi.fn(),renewTableSeats:vi.fn(),getExternalWalletMovements:vi.fn(),
+  trackingRoom:vi.fn(), saveReplay:vi.fn(), updatePlayerStats:vi.fn(),
   finishRoomCommand:vi.fn(), finishGameSession:vi.fn(), validateRecoveryIdentity:vi.fn(),
   settlePiqueRestart:vi.fn(), awardPot:vi.fn(), refundPlayer:vi.fn(), recordBet:vi.fn(), releaseTableSeats:vi.fn(),
   renewResumedGameLease:vi.fn(), saveRecoveryCheckpoint:vi.fn(), recordRecoveryNextTurn:vi.fn(), verifyRecoveryFinancials:vi.fn(),
@@ -1025,6 +1026,465 @@ describe('Liquidación del pique durante cambios de asiento', () => {
       expect(db.saveRecoveryCheckpoint).not.toHaveBeenCalled()
       expect(db.settlePiqueRestart).not.toHaveBeenCalled()
       expect(actors.map(p=>p.chips)).toEqual([400_000,500_000,20_000])
+    },
+  )
+})
+
+describe('Exceso no igualado y acuse del ledger', () => {
+  beforeEach(() => {
+    room.state.phase = 'APUESTA_4_CARTAS'
+    room.state.pot = 1_400
+    Object.assign(actors[0], {roundBet:900,totalMainBet:900,chips:0,isAllIn:true})
+    Object.assign(actors[1], {roundBet:500,totalMainBet:500,chips:0,isAllIn:true})
+    actors[2].isFolded = true
+    alert.refundFailed.mockResolvedValue(undefined)
+  })
+
+  it.each([
+    ['rechazo sin mensaje',{success:false,error:''}],
+    ['éxito textual',{success:'false'}],
+    ['sin recibo',undefined],
+    ['rechazo explícito',{success:false}],
+  ] as const)('bloquea la devolución ante %s', async (_,result) => {
+    db.refundPlayer.mockResolvedValueOnce(result)
+    expect(await room.refundUncalledBet()).toBeNull()
+    expect(room.state.pot).toBe(1_400)
+    expect(actors[0]).toMatchObject({chips:0,roundBet:900,totalMainBet:900,isAllIn:true})
+    expect(room.financialReviewLocked).toBe(true)
+    expect(alert.refundFailed).toHaveBeenCalledOnce()
+    expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(false)
+    expect(payments.ledgerWritesInFlight).toBe(0)
+  })
+
+  it('abona el exceso una sola vez al titular reconectado con otra sesión',async()=>{
+    db.checkTableAccess.mockResolvedValue({blocked:false})
+    db.upsertTableSeats.mockResolvedValue(true)
+    db.renewTableSeats.mockResolvedValue(true)
+    db.getExternalWalletMovements.mockResolvedValue([])
+    const ack=deferred<{success:true}>()
+    db.refundPlayer.mockReturnValueOnce(ack.promise)
+    const pending=room.refundUncalledBet()
+    actors[0].connected=false
+    await room.onJoin(client('otra'),{userId:'usuario-a',nickname:'Jugador a',chips:0})
+    expect(room.state.players.has('a')).toBe(false)
+    ack.resolve({success:true})
+    expect(await pending).toBe(400)
+    expect(room.state.players.get('otra')).toMatchObject({chips:400,roundBet:500,totalMainBet:500})
+    expect(room.state.pot).toBe(1_000)
+    expect(actors[0].chips).toBe(0)
+    expect(await room.refundUncalledBet()).toBe(0)
+    expect(db.refundPlayer).toHaveBeenCalledOnce()
+    expect(room.financialReviewLocked).toBe(false)
+  })
+
+  it.each(['titular','aporte','apuesta','segunda apuesta','retirada','en espera','pozo','fase','mano','descarte'])(
+    'no abona un exceso a un estado diferente tras cambiar %s', async change => {
+      const ack = deferred<{success:true}>()
+      db.refundPlayer.mockReturnValueOnce(ack.promise)
+      const work = room.refundUncalledBet()
+      expect(db.refundPlayer).toHaveBeenCalledExactlyOnceWith('usuario-a',400,'partida',
+        expect.objectContaining({operationId:expect.stringMatching(/^uncalled-partida-usuario-a-/),requireReceipt:true}))
+      expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(true)
+      expect(await room.refundUncalledBet()).toBeNull()
+      if (change==='titular') actors[0].supabaseUserId = 'otro'
+      if (change==='aporte') actors[0].totalMainBet--
+      if (change==='segunda apuesta') actors[1].roundBet--
+      if (change==='retirada') actors[0].isFolded=true
+      if (change==='en espera') actors[0].isWaiting=true
+      if (change==='apuesta') actors[0].roundBet--
+      if (change==='pozo') room.state.pot++
+      if (change==='fase') room.state.phase = 'DESCARTE'
+      if (change==='mano') room.currentGameId = 'segunda'
+      if (change==='descarte') Object.assign(room,{roomDisposed:true})
+      const pot = room.state.pot
+      const stake = actors[0].totalMainBet
+      const bet = actors[0].roundBet
+      ack.resolve({success:true})
+      expect(await work).toBeNull()
+      expect(actors[0]).toMatchObject({chips:0,isAllIn:true,roundBet:bet,totalMainBet:stake})
+      expect(room.state.pot).toBe(pot)
+      expect(room.financialReviewLocked).toBe(!['mano','descarte'].includes(change))
+      expect(alert.refundFailed).toHaveBeenCalledOnce()
+      expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(false)
+      expect(db.refundPlayer).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('un rechazo de transporte no libera el dinero aunque falle la alerta',async()=>{
+    db.refundPlayer.mockRejectedValueOnce(Error('transporte'))
+    alert.refundFailed.mockRejectedValueOnce(Error('sin canal'))
+    expect(await room.refundUncalledBet()).toBeNull()
+    expect(actors[0].chips).toBe(0)
+    expect(room.state.pot).toBe(1_400)
+    expect(room.financialReviewLocked).toBe(true)
+    expect(payments.ledgerWritesInFlight).toBe(0)
+  })
+
+  it.each(['','   '])('exige un titular verificable para devolver un exceso (%s)',async id=>{
+    actors[0].supabaseUserId=id
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('desconectado'))
+    expect(await room.refundUncalledBet()).toBeNull()
+    expect(room.financialReviewLocked).toBe(true)
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(actors[0].chips).toBe(0)
+    expect(room.state.pot).toBe(1_400)
+  })
+
+  it('un aporte inferior a la apuesta no permite dejar fichas negativas',async()=>{
+    actors[0].totalMainBet=300
+    room.state.pot=800
+    db.refundPlayer.mockResolvedValue({success:true})
+    expect(await room.refundUncalledBet()).toBeNull()
+    expect(room.financialReviewLocked).toBe(true)
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(actors[0].totalMainBet).toBe(300)
+    expect(room.state.pot).toBe(800)
+  })
+
+  it('una cancelación pendiente impide acreditar también el exceso',async()=>{
+    const ack=deferred<{success:true}>()
+    db.refundPlayer.mockReturnValueOnce(ack.promise)
+    const work=room.refundUncalledBet()
+    Object.assign(room,{pendingHandCancellation:{gameId:'partida',operationId:'cancelar'}})
+    ack.resolve({success:true})
+    expect(await work).toBeNull()
+    expect(db.refundPlayer).toHaveBeenCalledOnce()
+    expect(actors[0].chips).toBe(0)
+    expect(room.state.pot).toBe(1_400)
+    expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(false)
+  })
+
+  it('no devuelve a quien ya se retiró aunque tenga la apuesta más alta',async()=>{
+    actors[0].isFolded=true
+    expect(await room.refundUncalledBet()).toBe(0)
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(room.state.pot).toBe(1_400)
+  })
+
+  it.each(['financialReviewLocked','recoveryLocked','roomDisposed','closingRefundInFlight'])(
+    'no ordena operaciones de devolución bajo %s', async field => {
+      Object.assign(room,{[field]:true})
+      expect(await room.refundUncalledBet()).toBeNull()
+      expect(db.refundPlayer).not.toHaveBeenCalled()
+      expect(room.state.pot).toBe(1_400)
+      expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(false)
+    },
+  )
+})
+
+
+describe('Principal reservado y cierre del lateral', () => {
+  const close = () => room.getNextPhaseCallback('GUERRA_LATERAL')()
+
+  beforeEach(() => {
+    room.state.phase = 'DECLARAR_JUEGO'
+    room.state.activeManoId = 'a'
+    room.state.pot = 700_000
+    const hands = ['1-O,2-O,3-O,4-O','5-C,6-C,7-C,1-B','3-C,4-C,2-B,1-E']
+    actors.forEach((p,i) => Object.assign(p,{
+      cards:hands[i],totalMainBet:i===0?100_000:300_000,chips:i===0?0:700_000,
+      hasActed:true,declaredJuego:i===0,isAllIn:i===0,
+    }))
+    db.awardPot.mockResolvedValue({success:true})
+    db.saveReplay.mockResolvedValue(true)
+    db.updatePlayerStats.mockResolvedValue(true)
+    db.finishGameSession.mockResolvedValue(true)
+    vi.spyOn(room,'persistRecoveryCheckpoint').mockResolvedValue(true)
+  })
+
+  function open() {
+    room.advanceTurnDeclarar('a')
+    expect(room.state.phase).toBe('GUERRA_LATERAL')
+    expect(room.state.reservedMainPot).toBe(300_000)
+    expect(room.state.turnPlayerId).toBe('b')
+    actors[1].hasActed=actors[2].hasActed=true
+  }
+
+  function expectUnpublished() {
+    expect(room.state.lateralAwards.length).toBe(0)
+    expect(room.pendingShowdownData).toBeNull()
+    expect(actors.map(p=>p.revealedCards)).toEqual(['','',''])
+    expect(db.saveReplay).not.toHaveBeenCalled()
+    expect(db.updatePlayerStats).not.toHaveBeenCalled()
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(false)
+    expect(room.hasPendingApuesta4Credit('usuario-b')).toBe(false)
+  }
+
+  it('la ventaja de Mano empata el lateral y conserva cada centésima sin duplicar premios',async()=>{
+    // B suma 25 + 1 por Mano. C suma 26. Ninguno tiene combinación.
+    actors[1].cards='2-C,3-C,1-B,5-E'
+    actors[2].cards='2-E,4-E,3-B,5-C'
+    open()
+    await Promise.all([close(),close()])
+    expect(room.state.phase).toBe('SHOWDOWN')
+    expect(room.state.lastAction).toBe('Pozo lateral dividido.')
+    expect(db.awardPot.mock.calls.map(([id,net,fee,game,,options])=>
+      [id,net,fee,game,options.operationId,options.requireReceipt])).toEqual([
+      ['usuario-a',290_000,10_000,'partida','h2-partida-principal-usuario-a',true],
+      ['usuario-b',200_000,0,'partida','h2-partida-lateral-usuario-b',true],
+      ['usuario-c',200_000,0,'partida','h2-partida-lateral-usuario-c',true],
+    ])
+    expect(actors.map(p=>p.chips)).toEqual([290_000,900_000,900_000])
+    expect(room.pendingShowdownData).toMatchObject({totalPayout:690_000,totalRake:10_000,persisted:true})
+    expect(db.saveReplay).toHaveBeenCalledOnce()
+    expect(db.updatePlayerStats).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['doble identidad','sin identidad','sin declaración','tercer nivel','pozo distinto','sin asientos',
+    'pique negativo','pique fraccionario','pique textual','doble traza','pique excesivo'])(
+    'rechaza la reserva sin respaldo por %s',change=>{
+      if(change==='doble identidad') actors[2].supabaseUserId=actors[1].supabaseUserId
+      if(change==='sin identidad') actors[2].supabaseUserId=''
+      if(change==='sin declaración') actors[2].declaredJuego=null
+      if(change==='tercer nivel') { actors[2].totalMainBet++; room.state.pot++ }
+      if(change==='pozo distinto') room.state.pot++
+      if(change==='sin asientos') room.seatOrder=['a']
+      const trace=(piquePot:number|string)=>room.recordEvent({event:'pique_added_to_main_pot',piquePot},{checkpoint:false})
+      if(change==='pique negativo') trace(-1)
+      if(change==='pique fraccionario') trace(0.01)
+      if(change==='pique textual') trace('0')
+      if(change==='pique excesivo') trace(2_147_483_647)
+      if(change==='doble traza') { trace(0); trace(0) }
+      room.advanceTurnDeclarar('a')
+      expect(room.financialReviewLocked).toBe(true)
+      expect(room.hasDeclarationLateral).toBe(false)
+      expect(db.awardPot).not.toHaveBeenCalled()
+      expectUnpublished()
+    },
+  )
+
+  it.each(['principal ausente','principal retirado','principal en espera','declaración revocada','rival ausente',
+    'desconectado','pozo cambiado','sin lateral','pique abierto','aportes desiguales','premio sin respaldo','sin Mano','Mano principal','principal modificado','reserva distinta'])(
+    'no intenta pagar un lateral inconsistente por %s',async change=>{
+      open()
+      if(change==='principal ausente') room.state.players.delete('a')
+      if(change==='principal retirado') actors[0].isFolded=true
+      if(change==='principal en espera') actors[0].isWaiting=true
+      if(change==='declaración revocada') actors[0].declaredJuego=false
+      if(change==='rival ausente') room.state.players.delete('c')
+      if(change==='desconectado') actors[2].connected=false
+      if(change==='pozo cambiado') room.state.pot++
+      if(change==='sin lateral') { room.state.pot=300_000; actors[1].totalMainBet=actors[2].totalMainBet=100_000 }
+      if(change==='pique abierto') room.state.piquePot=1
+      if(change==='aportes desiguales') {actors[1].totalMainBet++; actors[2].totalMainBet--}
+      if(change==='sin Mano') room.state.activeManoId='otra'
+      if(change==='Mano principal') room.state.activeManoId='a'
+      if(change==='principal modificado') {actors[0].totalMainBet++; room.state.pot++}
+      if(change==='reserva distinta') room.state.reservedMainPot++
+      if(change==='premio sin respaldo') room.piqueStaked.set('a',300_000)
+      alert.recoveryManualReview.mockRejectedValueOnce(Error('canal caído'))
+      await close()
+      expect(room.financialReviewLocked).toBe(true)
+      expect(alert.recoveryManualReview).toHaveBeenCalledOnce()
+      expect(db.awardPot).not.toHaveBeenCalled()
+      expectUnpublished()
+    },
+  )
+
+  it.each([false,true])('descuenta el aporte completo del ganador si un retirado no cubrió la última subida (empate %s)',async tie=>{
+    const retired=Object.assign(new Player(),{id:'d',supabaseUserId:'usuario-d',isFolded:true,totalMainBet:300_000})
+    room.state.players.set('d',retired)
+    room.seatOrder.push('d')
+    room.state.pot=1_000_000
+    if(tie) {
+      actors[1].cards='2-C,3-C,1-B,5-E'
+      actors[2].cards='2-E,4-E,3-B,5-C'
+    }
+    room.advanceTurnDeclarar('a')
+    expect(room.state.reservedMainPot).toBe(400_000)
+    for(const actor of actors.slice(1)) {
+      actor.totalMainBet+=100_000
+      actor.chips-=100_000
+      actor.hasActed=true
+    }
+    room.state.pot=1_200_000
+    await close()
+    const main=['usuario-a',385_000,15_000]
+    const side=tie?[['usuario-b',395_000,5_000],['usuario-c',395_000,5_000]]:[['usuario-b',775_000,25_000]]
+    expect(db.awardPot.mock.calls.map(call=>call.slice(0,3))).toEqual([main,...side])
+    expect(room.state.phase).toBe('SHOWDOWN')
+    expect(room.state.lateralAwards.reduce((n,row)=>n+row.payout+row.rake,0)).toBe(1_200_000)
+  })
+
+  it('una subida sin respuesta devuelve solo el exceso lateral y mantiene reservado el principal',async()=>{
+    open()
+    Object.assign(actors[1],{totalMainBet:400_000,chips:600_000,roundBet:100_000})
+    room.state.pot=800_000
+    db.refundPlayer.mockResolvedValue({success:true})
+    expect(await room.refundUncalledBet()).toBe(100_000)
+    expect(room.state.reservedMainPot).toBe(300_000)
+    expect(actors[1]).toMatchObject({totalMainBet:300_000,chips:700_000,roundBet:0})
+    expect(room.state.pot).toBe(700_000)
+    expect(db.refundPlayer).toHaveBeenCalledExactlyOnceWith('usuario-b',100_000,'partida',
+      expect.objectContaining({requireReceipt:true}))
+    expect(db.awardPot).not.toHaveBeenCalled()
+    expect(room.state.phase).toBe('GUERRA_LATERAL')
+    expect(room.pendingShowdownData).toBeNull()
+  })
+
+  it.each(['cierre sin acuse','cartas','recuperación','revisión','descarte','confirmación'])(
+    'espera el cierre durable de Beta antes de mostrar las cartas (%s)',async change=>{
+      open()
+      Object.assign(room,{recoveryGameSessionReady:true})
+      const closed=deferred<boolean>()
+      const started=deferred<void>()
+      db.finishGameSession.mockImplementationOnce(()=>{started.resolve();return closed.promise})
+      const work=close()
+      await started.promise
+      expect(db.awardPot).toHaveBeenCalledTimes(2)
+      expect(room.state.lateralAwards.length).toBe(0)
+      expect(actors.map(p=>p.chips)).toEqual([0,700_000,700_000])
+      expect(db.saveReplay).not.toHaveBeenCalled()
+      if(change==='cartas') actors[2].cards=''
+      if(change==='recuperación') room.recoveryLocked=true
+      if(change==='revisión') room.financialReviewLocked=true
+      if(change==='descarte') Object.assign(room,{roomDisposed:true})
+      closed.resolve(change!=='cierre sin acuse')
+      await work
+      expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+      if(change==='confirmación'){
+        expect(room.state.phase).toBe('SHOWDOWN')
+        expect(actors.map(p=>p.chips)).toEqual([290_000,1_090_000,700_000])
+        expect(db.saveReplay).toHaveBeenCalledOnce()
+      } else {
+        expect(actors.map(p=>p.chips)).toEqual([0,700_000,700_000])
+        expectUnpublished()
+      }
+    },
+  )
+
+  it.each(['reserva','pique','rival','inactivo','partida','descarte','cartas'])(
+    'no publica un plan que perdió vigencia al recibir el último pago por %s',async change=>{
+      open()
+      const started=deferred<void>()
+      Object.assign(room,{recoveryGameSessionReady:true})
+      const last=deferred<{success:true}>()
+      db.awardPot.mockResolvedValueOnce({success:true}).mockImplementationOnce(()=>{
+        started.resolve()
+        return last.promise
+      })
+      const work=close()
+      await started.promise
+      if(change==='cartas') actors[2].cards=''
+      if(change==='reserva') room.state.reservedMainPot++
+      if(change==='pique') room.state.piquePot=1
+      if(change==='rival') room.state.players.delete('c')
+      if(change==='inactivo') actors[2].isWaiting=true
+      if(change==='partida') room.currentGameId='otra'
+      if(change==='descarte') Object.assign(room,{roomDisposed:true})
+      last.resolve({success:true})
+      await work
+      expect(db.finishGameSession).not.toHaveBeenCalled()
+      if(change==='cartas') expect(alert.emitAsync).toHaveBeenCalledWith(expect.objectContaining({metadata:{
+        confirmed:['h2-partida-principal-usuario-a','h2-partida-lateral-usuario-b'],unconfirmed:null,notSent:[],
+      }}))
+      expect(db.awardPot).toHaveBeenCalledTimes(2)
+      expect(room.financialReviewLocked).toBe(change!=='partida' && change!=='descarte')
+      expect(actors.map(p=>p.chips)).toEqual([0,700_000,700_000])
+      expectUnpublished()
+    },
+  )
+
+  it.each(['a','b','c'])('recupera al titular %s sin repetir un premio durante el guardado', async id=>{
+    open()
+    db.checkTableAccess.mockResolvedValue({blocked:false})
+    db.upsertTableSeats.mockResolvedValue(true)
+    db.renewTableSeats.mockResolvedValue(true)
+    db.getExternalWalletMovements.mockResolvedValue([])
+    const saved=deferred<boolean>()
+    vi.mocked(room.persistRecoveryCheckpoint).mockReturnValueOnce(saved.promise)
+    const work=close()
+    const original=room.state.players.get(id)!
+    original.connected=false
+    await room.onJoin(client('otra'),{userId:original.supabaseUserId,nickname:original.nickname,chips:original.chips})
+    expect(room.state.players.has(id)).toBe(false)
+    saved.resolve(true)
+    await work
+    expect(room.state.phase).toBe('SHOWDOWN')
+    expect(db.awardPot.mock.calls.map(call=>call[0])).toEqual(['usuario-a','usuario-b'])
+    expect(['a','b','c'].map(k=>room.state.players.get(k===id?'otra':k)?.chips)).toEqual([290_000,1_090_000,700_000])
+    expect(actors.find(p=>p.id===id)?.chips).toBe(id==='a'?0:700_000)
+    expect(db.saveReplay).toHaveBeenCalledOnce()
+  })
+
+  it.each(['retirada','otra identidad','ausente','doble','apuesta','aporte','saldo','cartas','resto','declaración','turno','decisión'])(
+    'rechaza una sustitución de transporte incompatible por %s',change=>{
+      open()
+      const previous=actors[1]
+      const next:Player=Object.assign(new Player(),{id:'nueva',supabaseUserId:'usuario-b',chips:700_000,
+        cards:previous.cards,totalMainBet:300_000,declaredJuego:false,hasActed:true,connected:true})
+      if(change!=='doble') room.state.players.delete('b')
+      if(change==='retirada') next.isFolded=true
+      if(change==='otra identidad') next.supabaseUserId='otro'
+      if(change==='apuesta') next.roundBet++
+      if(change==='aporte') next.totalMainBet++
+      if(change==='saldo') next.chips++
+      if(change==='cartas') next.cards=''
+      if(change==='resto') next.isAllIn=true
+      if(change==='declaración') next.declaredJuego=true
+      if(change==='turno') next.hasActed=false
+      if(change==='decisión') next.declinedGuerraJuegoBet=true
+      if(change!=='ausente') room.state.players.set('nueva',next)
+      expect(room.resolveDeclarationLateralPlayer(previous)).toBeUndefined()
+      expect(db.awardPot).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['partida','pozo','titular','aporte','cartas','bloqueo','fase','escritura rechazada','recuperación','descarte'])(
+    'si cambia %s mientras guarda el plan no envía ningún premio',async change=>{
+      open()
+      const saved=deferred<boolean>()
+      vi.mocked(room.persistRecoveryCheckpoint).mockReturnValueOnce(saved.promise)
+      const work=close()
+      expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(true)
+      if(change==='partida') room.currentGameId='otra'
+      if(change==='pozo') room.state.pot++
+      if(change==='titular') actors[1].supabaseUserId='otro'
+      if(change==='aporte') actors[0].totalMainBet++
+      if(change==='cartas') actors[2].cards='1-E,2-E,3-E,4-E'
+      if(change==='bloqueo') room.financialReviewLocked=true
+      if(change==='fase') room.state.phase='LOBBY'
+      if(change==='recuperación') room.recoveryLocked=true
+      if(change==='descarte') Object.assign(room,{roomDisposed:true})
+      saved.resolve(change!=='escritura rechazada')
+      await work
+      expect(db.awardPot).not.toHaveBeenCalled()
+      expect(actors.map(p=>p.chips)).toEqual([0,700_000,700_000])
+      if(change==='partida' || change==='descarte') expect(alert.recoveryManualReview).not.toHaveBeenCalled()
+      else expect(room.financialReviewLocked).toBe(true)
+      expectUnpublished()
+    },
+  )
+
+  it.each(['pozo','cartas del rival','mano','identidad','aporte','saldo','decisión','participación','declaración','cupo'])(
+    'no continúa con el segundo pago si se altera %s tras confirmar el principal',async change=>{
+      open()
+      const ack=deferred<{success:true}>()
+      const started=deferred<void>()
+      db.awardPot.mockImplementationOnce(()=>{started.resolve();return ack.promise})
+      const work=close()
+      await started.promise
+      if(change==='pozo') room.state.pot++
+      if(change==='cartas del rival') actors[2].cards='1-E,2-E,3-E,4-E'
+      if(change==='mano') room.state.activeManoId='c'
+      if(change==='identidad') actors[1].supabaseUserId='usuario-c'
+      if(change==='aporte') actors[1].totalMainBet--
+      if(change==='saldo') actors[1].chips++
+      if(change==='decisión') actors[1].declinedGuerraJuegoBet=true
+      if(change==='participación') actors[2].hasActed=false
+      if(change==='declaración') actors[0].declaredJuego=false
+      if(change==='cupo') actors[1].handBetCents++
+      const balances=actors.map(p=>p.chips)
+      ack.resolve({success:true})
+      await work
+      expect(db.awardPot).toHaveBeenCalledOnce()
+      expect(room.financialReviewLocked).toBe(true)
+      expect(actors.map(p=>p.chips)).toEqual(balances)
+      expect(alert.emitAsync).toHaveBeenCalledWith(expect.objectContaining({metadata:{
+        confirmed:['h2-partida-principal-usuario-a'],unconfirmed:null,notSent:['h2-partida-lateral-usuario-b'],
+      }}))
+      expectUnpublished()
     },
   )
 })

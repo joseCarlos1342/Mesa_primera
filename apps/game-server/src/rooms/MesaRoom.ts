@@ -130,6 +130,15 @@ export interface PendingPiqueSettlement {
 
 type ClosingRefund = { userId: string; amount: number; origin: 'main' | 'pique' };
 
+// Un cambio de transporte es válido. Los valores que determinaron el reparto
+// deben permanecer estables mientras se esperan los recibos del ledger.
+function betSnapshot(player: Player) {
+  const { id, supabaseUserId, roundBet, totalMainBet, chips, cards, isAllIn, declaredJuego,
+    hasActed, declinedGuerraJuegoBet, handBetCents } = player;
+  return { id, supabaseUserId, roundBet, totalMainBet, chips, cards, isAllIn, declaredJuego,
+    hasActed, declinedGuerraJuegoBet, handBetCents };
+}
+
 export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }> {
   maxClients = 7;
   protected catalogTableId?: string;
@@ -2327,9 +2336,15 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   private async applyUncalledRefund(highBetter: Player, uncalled: number): Promise<number | null> {
-    const operationId = `uncalled-${this.currentGameId}-${highBetter.supabaseUserId}-${this.state.phase}-${this.currentTimeline.length}`;
+    const userId = highBetter.supabaseUserId;
+    if (!userId.trim() || highBetter.totalMainBet < highBetter.roundBet) {
+      this.lockForFinancialReview('Mesa bloqueada: titular o aporte del exceso no verificable.');
+      void AlertService.recoveryManualReview(this.currentGameId, this.roomId).catch(() => undefined);
+      return null;
+    }
+    const operationId = `uncalled-${this.currentGameId}-${userId}-${this.state.phase}-${this.currentTimeline.length}`;
     this.uncalledRefundInFlight = true;
-    if (highBetter.supabaseUserId) this.apuesta4CreditsInFlight.add(highBetter.supabaseUserId);
+    this.apuesta4CreditsInFlight.add(userId);
     try {
       return await this.confirmRoundRefund(highBetter, uncalled, operationId, 'Apuesta no igualada', (recipient) => {
         recipient.chips += uncalled;
@@ -2342,31 +2357,33 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       }) ? uncalled : null;
     } finally {
       this.uncalledRefundInFlight = false;
-      this.apuesta4CreditsInFlight.delete(highBetter.supabaseUserId);
+      this.apuesta4CreditsInFlight.delete(userId);
     }
   }
 
   private async confirmRoundRefund(player: Player, amount: number, operationId: string, reason: string, apply: (recipient: Player) => void): Promise<boolean> {
-    if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed || this.closingRefundInFlight) return false;
-    const { supabaseUserId: userId } = player;
-    if (!userId) { apply(player); return true; }
+    // El objeto Player es mutable, incluso si conserva la misma sesión.
+    const original = betSnapshot(player);
+    const userId = original.supabaseUserId;
     const gameId = this.currentGameId;
-    const phase = this.state.phase;
+    const { phase, pot } = this.state;
     let error: string | undefined;
     this.ledgerWritesInFlight += 1;
     try {
       try {
         const result = await SupabaseService.refundPlayer(userId, amount, gameId,
           { roomId: this.roomId, reason, operationId, requireReceipt: true });
-        if (!result?.success) error = String(result?.error ?? 'acuse ausente');
+        if (result?.success !== true) error = String(result?.error ?? 'acuse ausente');
       } catch (cause) {
         error = String(cause);
       }
       if (this.hasPendingHandCancellation()) return false;
       const current = this.currentGameId === gameId && !this.roomDisposed;
-      const recipient = phase === 'GUERRA_LATERAL' ? this.resolveDeclarationLateralPlayer(player)
-        : this.state.players.get(player.id) === player ? player : undefined;
-      if (error || !current || this.state.phase !== phase || !recipient) {
+      const recipient = phase === 'GUERRA_LATERAL' ? this.resolveDeclarationLateralPlayer(original)
+        : this.resolveBetParticipant(original);
+      const matched = Math.max(0, ...this.getPlayers().filter(p => p !== recipient).map(p => p.roundBet));
+      if (error !== undefined || !current || this.state.phase !== phase || !recipient
+          || original.roundBet - matched !== amount || this.state.pot !== pot) {
         if (current && !this.financialReviewLocked) this.lockForFinancialReview('Mesa bloqueada: no se pudo conciliar la devolución.');
         void AlertService.refundFailed(userId, amount, gameId, error ?? 'asiento o ronda cambió', this.roomId).catch(() => undefined);
         return false;
@@ -3473,14 +3490,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   /** Un cambio verificado de transporte no altera el asiento financiero. */
-  public resolveDeclarationLateralPlayer(previous: Player): Player | undefined {
+  public resolveDeclarationLateralPlayer(previous: ReturnType<typeof betSnapshot>): Player | undefined {
     const lateral = this.declarationLateral;
     const userId = previous.supabaseUserId;
     if (!lateral || !userId || (lateral.principalUserId !== userId && !lateral.lateralUserIds.includes(userId))) return;
     return this.resolveBetParticipant(previous);
   }
 
-  private resolveBetParticipant(previous: Player): Player | undefined {
+  private resolveBetParticipant(previous: ReturnType<typeof betSnapshot>): Player | undefined {
     const userId = previous.supabaseUserId;
     if (!userId) return;
     const matches = this.getPlayers().filter(p => p.supabaseUserId === userId && !p.isWaiting && !p.isFolded);
@@ -3570,7 +3587,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const contenders = roster.filter(p => !p.isFolded && !p.isWaiting && this.isDeclarationLateralContender(p));
     const principal = roster.find(p => p.supabaseUserId === lateral.principalUserId);
     if (!principal || principal.isFolded || principal.isWaiting || principal.declaredJuego !== true
-        || contenders.length !== 2 || !contenders.every(p => p.connected)) {
+        || contenders.length !== 2 || !contenders.every(p => p.connected)
+        || this.state.reservedMainPot !== lateral.principalAmount
+        || !contenders.some(p => p.id === this.state.activeManoId)) {
       this.lockDeclarationLateral();
       return;
     }
@@ -3613,30 +3632,38 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       return;
     }
     lateral.settlement = plan;
-    const players = [principal, ...contenders];
-    const winnersByUser = new Map(players.map(p => [p.supabaseUserId, p]));
+    const players = [principal, ...contenders].map(betSnapshot);
+    const { pot, reservedMainPot } = this.state;
+    const mano = this.state.players.get(this.state.activeManoId)!.supabaseUserId;
+    const sameHand = () => this.currentGameId === lateral.gameId && !this.roomDisposed;
+    const resolveSeats = () => {
+      if (this.declarationLateral !== lateral || this.state.phase !== 'GUERRA_LATERAL'
+          || this.state.pot !== pot || this.state.reservedMainPot !== reservedMainPot || this.state.piquePot !== 0
+          || this.state.players.get(this.state.activeManoId)?.supabaseUserId !== mano) return;
+      const seats = players.map(p => this.resolveDeclarationLateralPlayer(p));
+      if (seats.every((p): p is Player => !!p)) return seats;
+    };
     plan.forEach(row => this.apuesta4CreditsInFlight.add(row.userId));
     try {
-      // No es reanudable automáticamente: tras un crash este checkpoint
-      // conserva el plan exacto y clasifica el incidente para revisión.
-      if (!await this.persistRecoveryCheckpoint() || this.financialReviewLocked || this.roomDisposed
-          || this.declarationLateral !== lateral || this.state.phase !== 'GUERRA_LATERAL') {
+      // Una sustitución de sala no debe bloquear ni pagar en la partida nueva.
+      const saved = await this.persistRecoveryCheckpoint();
+      if (!sameHand()) return;
+      if (!saved || this.financialReviewLocked || this.recoveryLocked || !resolveSeats()) {
         this.lockDeclarationLateral();
         return;
       }
-      if (!await this.confirmInterimAwards(plan, row => {
-        const original = winnersByUser.get(row.userId);
-        return original && this.resolveDeclarationLateralPlayer(original);
-      })) {
+      const paid = await this.confirmInterimAwards(plan, row =>
+        resolveSeats()?.find(player => player.supabaseUserId === row.userId));
+      if (!sameHand()) return;
+      if (!paid || !resolveSeats()) {
+        if (paid) this.recordUnconfirmedAwards(plan.map(row => row.operationId), null, []);
         this.lockDeclarationLateral();
         return;
       }
-      if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed || this.declarationLateral !== lateral
-          || this.currentGameId !== lateral.gameId || this.state.phase !== 'GUERRA_LATERAL') return;
       if (this.needsHandClose && !await this.confirmHandClose(lateral.gameId)) return;
-      if (this.financialReviewLocked || this.recoveryLocked || this.roomDisposed || this.declarationLateral !== lateral) return;
-      const currentPlayers = players.map(p => this.resolveDeclarationLateralPlayer(p));
-      if (!currentPlayers.every((p): p is Player => !!p)) {
+      if (!sameHand()) return;
+      const currentPlayers = resolveSeats();
+      if (!currentPlayers || this.financialReviewLocked || this.recoveryLocked) {
         this.lockDeclarationLateral();
         return;
       }
