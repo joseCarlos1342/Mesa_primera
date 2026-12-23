@@ -23,6 +23,7 @@ describe('DepositForm', () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
+    URL.revokeObjectURL = jest.fn()
     URL.createObjectURL = jest.fn(() => 'blob:preview')
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -59,6 +60,53 @@ describe('DepositForm', () => {
     expect(screen.getByText(/comprobante de pago es obligatorio/i)).toBeInTheDocument()
   })
 
+  function prepareRequest(initialAmount = '10000') {
+    const { container } = render(<DepositForm initialAmount={initialAmount} />)
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    return container.querySelector('form')!
+  }
+
+  it('impide subir el soporte sin monto o con observaciones fuera del límite', () => {
+    const form = prepareRequest('')
+    fireEvent.submit(form)
+    expect(screen.getByText('Ingresa un monto válido')).toBeVisible()
+    fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '10000' } })
+    const input = screen.getByPlaceholderText(/escribe aquí cualquier observación/i)
+    fireEvent.change(input, { target: { value: 'a'.repeat(451) } })
+    expect(screen.getByText('451/500')).toHaveClass('text-brand-gold-light')
+    fireEvent.change(input, { target: { value: 'a'.repeat(501) } })
+    fireEvent.submit(form)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(authGetUserMock).not.toHaveBeenCalled()
+    expect(uploadMock).not.toHaveBeenCalled()
+  })
+
+  it.each([null, { id: 'yo' }])('no sube comprobantes sin identidad confirmada %j', async user => {
+    authGetUserMock.mockResolvedValueOnce({ data: { user }, error: new Error('caducada') })
+    fireEvent.submit(prepareRequest())
+    expect(await screen.findByText('Usuario no autenticado')).toBeVisible()
+    expect(uploadMock).not.toHaveBeenCalled()
+  })
+
+  it('permite reintentar tras un rechazo del almacenamiento sin crear una solicitud', async () => {
+    uploadMock.mockResolvedValueOnce({ data: null, error: 'detalle técnico' })
+    fireEvent.submit(prepareRequest())
+    expect(await screen.findByText('No pudimos enviar la solicitud.')).toBeVisible()
+    expect(screen.getByRole('button', { name: /confirmar depósito/i })).toBeEnabled()
+    expect(mockCreateDepositRequest).not.toHaveBeenCalled()
+  })
+
+  it('no duplica el comprobante ni confirma un depósito sin respuesta positiva', async () => {
+    const form = prepareRequest()
+    mockCreateDepositRequest.mockResolvedValue({} as never)
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(await screen.findByText('No pudimos confirmar la solicitud.')).toBeVisible()
+    expect(uploadMock).toHaveBeenCalledTimes(1)
+    expect(mockCreateDepositRequest).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Solicitud enviada')).toBeNull()
+  })
+
   it('sube archivo y crea solicitud exitosa, muestra confirmación y llama onSuccess al tocar Listo', async () => {
     const onSuccess = jest.fn()
     render(<DepositForm initialAmount="10000" onSuccess={onSuccess} />)
@@ -74,6 +122,7 @@ describe('DepositForm', () => {
     })
 
     expect(await screen.findByText('Solicitud enviada')).toBeInTheDocument()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
     expect(onSuccess).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Listo' }))

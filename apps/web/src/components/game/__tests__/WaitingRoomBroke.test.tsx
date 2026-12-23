@@ -175,3 +175,9 @@ it('presenta una solicitud sin apodo sin atribuirla a otro asiento', () => {
   fireEvent.click(within(panel).getByRole('button', { name: 'Aceptar' }))
   expect(send).toHaveBeenCalledWith('spectator-vote', { approve: true })
 })
+
+it('no inicia una espera sin votación ni fecha límite del motor', () => {
+  const { send } = renderAs('p1', { rechargeWaitTargetIds: ['p3'], rechargeWaitVoting: false, rechargeWaitUntil: 0 })
+  expect(screen.queryByText(/Esperando la recarga de/)).toBeNull()
+  expect(send).not.toHaveBeenCalled()
+})

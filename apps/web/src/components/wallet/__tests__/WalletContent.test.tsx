@@ -56,7 +56,7 @@ describe('WalletContent', () => {
   })
 
   it('renderiza estado vacío cuando no hay movimientos', () => {
-    render(<WalletContent wallet={{ balance_cents: 0 }} transactions={[]} />)
+    render(<WalletContent wallet={null} transactions={[]} />)
 
     expect(screen.getByText(/aún no tienes movimientos/i)).toBeInTheDocument()
   })

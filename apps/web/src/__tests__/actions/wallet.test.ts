@@ -66,6 +66,47 @@ describe('Wallet Server Actions', () => {
 
   // ── getWalletData ─────────────────────────────────────────
 
+  it('bloquea saldo, actividad y depósito si la sesión viene con error', async () => {
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'yo' } }, error: new Error('sesión') })
+    await expect(getWalletData()).resolves.toHaveProperty('error')
+    await expect(getWalletHistory()).resolves.toHaveProperty('error')
+    await expect(createDepositRequest(10000, '/prueba.jpg')).resolves.toHaveProperty('error')
+    expect(mockSupabase.from).not.toHaveBeenCalled()
+  })
+
+  it('no registra un depósito si la consulta devuelve billetera y error', async () => {
+    mockSupabase.from.mockReturnValueOnce(createQueryBuilder({
+      single: async () => ({ data: { id: 'w' }, error: new Error('denegado') }),
+    }))
+    await expect(createDepositRequest(10000, '/prueba.jpg')).resolves.toHaveProperty('error')
+    expect(mockSupabase.from).not.toHaveBeenCalledWith('deposit_requests')
+  })
+
+  it('distingue una billetera que no se pudo crear de una billetera sin movimientos', async () => {
+    mockSupabase.from.mockReturnValue(createQueryBuilder({
+      single: async () => ({ data: null, error: new Error('denegado') }),
+    }))
+    await expect(getWalletData()).resolves.toHaveProperty('error')
+  })
+
+  it.each(['ledger', 'deposit_requests', 'withdrawal_requests'])('no presenta un historial incompleto si falla %s', async broken => {
+    mockSupabase.from.mockImplementation((table: string) => createQueryBuilder({
+      maybeSingle: async () => ({ data: { id: 'w' } }),
+      limit: async () => ({ data: [], error: table === broken ? new Error('denegado') : null }),
+    }))
+    await expect(getWalletHistory()).resolves.toHaveProperty('error')
+    await expect(getWalletData()).resolves.toHaveProperty('error')
+  })
+
+  it('normaliza listas ausentes sin errores en el resumen y el historial', async () => {
+    mockSupabase.from.mockReturnValue(createQueryBuilder({
+      maybeSingle: async () => ({ data: { id: 'w' } }),
+      limit: async () => ({ data: null, error: null }),
+    }))
+    await expect(getWalletHistory()).resolves.toEqual({ transactions: [] })
+    await expect(getWalletData()).resolves.toMatchObject({ wallet: { id: 'w' }, transactions: [] })
+  })
+
   describe('getWalletData', () => {
     it('returns error when user is not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });

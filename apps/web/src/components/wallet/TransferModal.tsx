@@ -111,7 +111,11 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   }
 
   async function handleTransfer() {
-    if (loading || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS) return
+    if (loading || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS ||
+        (!retryable && amountTooHigh)) {
+      setError('Saldo insuficiente')
+      return
+    }
     setLoading(true)
     setError('')
 
@@ -135,7 +139,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   }
 
   function maskPhone(p: string) {
-    if (p.length <= 4) return p
+    if (p.length <= 6) return p
     return p.slice(0, 3) + '•'.repeat(p.length - 6) + p.slice(-3)
   }
 

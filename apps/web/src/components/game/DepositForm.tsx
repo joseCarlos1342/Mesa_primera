@@ -35,6 +35,10 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
       ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(amountNum)
       : null
 
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl)
+  }, [previewUrl])
+
   function setFieldError(field: string, msg: string | null) {
     setFieldErrors((prev) => {
       if (msg === null) {
@@ -48,13 +52,13 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
 
   function validateAmount(val: string) {
     const n = Number(val)
-    if (!val || isNaN(n)) {
+    if (!val || !Number.isFinite(n)) {
       setFieldError('amount', 'Ingresa un monto válido')
       return false
     }
     const r = depositAmountSchema.safeParse(Math.round(n))
     if (!r.success) {
-      setFieldError('amount', r.error.issues?.[0]?.message ?? 'Monto inválido')
+      setFieldError('amount', r.error.issues[0].message)
       return false
     }
     setFieldError('amount', null)
@@ -64,7 +68,7 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
   function validateObs(val: string) {
     const r = observationsSchema.safeParse(val)
     if (!r.success) {
-      setFieldError('observations', r.error.issues?.[0]?.message ?? 'Texto inválido')
+      setFieldError('observations', r.error.issues[0].message)
       return false
     }
     setFieldError('observations', null)
@@ -102,6 +106,7 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (loading) return
     setFormError(null)
 
     const amountOk = validateAmount(amount)
@@ -114,9 +119,9 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
     setLoading(true)
     try {
       const {
-        data: { user },
+        data: { user }, error: authError,
       } = await supabase.auth.getUser()
-      if (!user) throw new Error('Usuario no autenticado')
+      if (authError || !user) throw new Error('Usuario no autenticado')
 
       const filePath = `${user.id}/${Date.now()}_${file.name}`
       const { data, error: storageError } = await supabase.storage.from('deposits').upload(filePath, file)
@@ -126,6 +131,8 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
       const result = await createDepositRequest(Number(amount), data.path, observations)
       if (result?.error) throw new Error(result.error)
 
+      if (result?.success !== true) throw new Error('No pudimos confirmar la solicitud.')
+      setPreviewUrl(null)
       setSent(true)
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'No pudimos enviar la solicitud.')

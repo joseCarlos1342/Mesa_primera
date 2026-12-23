@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+import { SaldosButton } from '../saldos-button'
+
 import { Board } from '../Board'
 
 jest.mock('framer-motion', () => ({
@@ -699,4 +701,28 @@ describe('Board misc guards and banners', () => {
 
     getElementByIdSpy.mockRestore()
   })
+})
+
+it('Saldos confirma la decisión lateral vigente una sola vez y rechaza cambios del servidor', () => {
+  const room = {
+    sessionId: 'yo', send: jest.fn(),
+    state: { turnPlayerId: 'yo', saldosDecision: 'base', lateralDecision: 'otra', adminPaused: false },
+  }
+  const clear = jest.fn()
+  render(<SaldosButton room={room as unknown as React.ComponentProps<typeof SaldosButton>['room']}
+    amount={10001} decision="base" lateralDecision="lateral" clear={clear} />)
+  function confirm() {
+    fireEvent.click(screen.getByRole('button', { name: 'Saldos' }))
+    fireEvent.click(screen.getByText('Sí, ir con todo'))
+  }
+  confirm()
+  expect(room.send).not.toHaveBeenCalled()
+  expect(clear).not.toHaveBeenCalled()
+  room.state.lateralDecision = 'lateral'
+  confirm()
+  expect(room.send).toHaveBeenCalledWith('action', {
+    action: 'saldos', decision: 'base', amount: 10001, lateralDecision: 'lateral',
+  })
+  expect(screen.getByRole('button', { name: 'Saldos' })).toBeDisabled()
+  expect(clear).toHaveBeenCalledTimes(1)
 })

@@ -189,6 +189,15 @@ describe('TransferModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /continuar/i }))
   }
 
+  it('evita la primera orden si el saldo cae durante la revisión', async () => {
+    const { rerender } = render(<TransferModal isOpen onClose={jest.fn()} currentBalance={100000} />)
+    await reachReview()
+    rerender(<TransferModal isOpen onClose={jest.fn()} currentBalance={99999} />)
+    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
+    expect(mockTransferToPlayer).not.toHaveBeenCalled()
+    expect(screen.getByText('Saldo insuficiente')).toBeVisible()
+  })
+
   it('reintenta con el mismo operationId tras un fallo transitorio', async () => {
     mockTransferToPlayer
       .mockResolvedValueOnce({ error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true } as never)

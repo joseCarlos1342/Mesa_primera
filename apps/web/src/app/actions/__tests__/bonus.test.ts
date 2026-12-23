@@ -141,3 +141,19 @@ describe('Bonus Actions', () => {
     })
   })
 })
+
+it('no permite consultar ni reclamar el bono con sesión sin confirmar', async () => {
+  const client = buildMockSupabase()
+  client.auth.getUser.mockResolvedValue({ data: { user: mockUser }, error: new Error('sin confirmar') })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await expect(getBonusStatus()).resolves.toBeNull()
+  await expect(claimBonus(1)).resolves.toEqual({ error: 'No autenticado' })
+  expect(client.rpc).not.toHaveBeenCalled()
+})
+
+it('trata un rechazo dentro de la respuesta como estado desconocido', async () => {
+  const client = buildMockSupabase({ bonusStatusData: { error: 'denegado' } })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await expect(getBonusStatus()).resolves.toBeNull()
+  expect(client.rpc).toHaveBeenCalledWith('get_bonus_status', { p_user_id: mockUser.id })
+})

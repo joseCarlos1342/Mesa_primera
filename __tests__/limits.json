@@ -1,10 +1,10 @@
 {
   "edition": "main",
   "web": {
-    "statements": 28,
-    "branches": 192,
+    "statements": 11,
+    "branches": 157,
     "functions": 2,
-    "lines": 28
+    "lines": 11
   },
   "game-server": {
     "statements": 0,
@@ -126,7 +126,20 @@
       "apps/web/src/components/auth/OtpResendControl.tsx",
       "apps/web/src/app/actions/recovery.ts",
       "apps/web/src/app/(auth)/register/player/complete/page.tsx",
-      "apps/web/src/app/api/auth/callback/route.ts"
+      "apps/web/src/app/api/auth/callback/route.ts",
+      "apps/web/src/app/actions/wallet.ts",
+      "apps/web/src/components/wallet/TransferModal.tsx",
+      "apps/web/src/app/actions/withdrawals.ts",
+      "apps/web/src/app/actions/admin-wallet.ts",
+      "apps/web/src/app/actions/bonus.ts",
+      "apps/web/src/app/actions/transfer.ts",
+      "apps/web/src/app/(player)/wallet/withdraw/page.tsx",
+      "apps/web/src/app/(player)/stats/_components/stats-dashboard.tsx",
+      "apps/web/src/components/wallet/WalletContent.tsx",
+      "apps/web/src/components/game/BrokeLobbyPanel.tsx",
+      "apps/web/src/components/game/DepositForm.tsx",
+      "apps/web/src/components/game/TransferModal.tsx",
+      "apps/web/src/components/game/saldos-button.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",
