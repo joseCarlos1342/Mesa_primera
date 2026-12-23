@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 
 // ── Hoisted: mock Redis and Supabase before module evaluation ──
 const { mockRedisIncr, mockRedisExpire, mockRedisTtl, mockInsert, mockFrom } = vi.hoisted(() => {
@@ -33,7 +33,10 @@ vi.mock('@supabase/supabase-js', () => ({
 vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-key');
 vi.stubEnv('SUPABASE_URL', 'http://localhost:54321');
 
-const { AntiCheatService } = await import('../AntiCheatService');
+let AntiCheatService: typeof import('../AntiCheatService.js').AntiCheatService;
+beforeAll(async () => {
+  AntiCheatService = (await import('../AntiCheatService.js')).AntiCheatService;
+});
 
 describe('AntiCheatService', () => {
   let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
@@ -320,6 +323,23 @@ describe('AntiCheatService', () => {
   });
 
   // ── recordOutOfTurn ────────────────────────────────────
+
+  it('sin configuración de base mantiene la advertencia local y no intenta persistir', async () => {
+    vi.resetModules();
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY',undefined);
+    vi.stubEnv('SUPABASE_URL',undefined);
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL',undefined);
+    try {
+      const {AntiCheatService: local}=await import('../AntiCheatService.js');
+      local.recordOutOfTurn({roomId:'mesa',gameId:'mano',sessionId:'a',playerId:'uno',
+        messageType:'action',phase:'PIQUE',expectedPlayerId:'dos'});
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
 
   describe('recordOutOfTurn', () => {
     it('records out-of-turn signal with expected vs actual player', () => {

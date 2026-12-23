@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['index','exitCode = 1;', 'exitCode = 0;', 'CrashProcessHandlers','si una cola falla igualmente cierra'],
+  ['index','}, 30_000);', '}, 29_999);', 'CrashProcessHandlers', 'si Socket.IO no cierra el plazo'],
   ['services/community', 'live.entry !== invitation.entry', 'false', 'community-socket', 'no entrega condiciones obsoletas'],
   ['services/community', "if (outside(client)) client.emit('answered', invite.id)", "client.emit('answered', invite.id)", 'community-socket', 'rechazar una invitación solo avisa'],
   ['services/community', "if (event === 'voice:join' && generation !== socket.data.voiceGeneration) return;", '', 'community-socket', 'salir de voz durante la comprobación previa'],

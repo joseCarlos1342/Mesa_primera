@@ -10,9 +10,9 @@ const { claim, finish } = vi.hoisted(() => ({ claim: vi.fn(), finish: vi.fn() })
 vi.mock('../SupabaseService', () => ({ SupabaseService: { claimRoomCommand: claim, finishRoomCommand: finish } }))
 const ticket = randomUUID()
 const secret = randomUUID()
-async function request(body: object, header: string = secret) {
+async function request(body: object | null, header: string = secret, roomTicket: unknown = ticket) {
   const res = { set: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() }
-  await adminRooms({ headers: { 'x-internal-secret': header, 'x-room-ticket': ticket }, body } as Request, res as unknown as Response, vi.fn())
+  await adminRooms({ headers: { 'x-internal-secret': header, 'x-room-ticket': roomTicket }, body } as unknown as Request, res as unknown as Response, vi.fn())
   expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store')
   return res
 }
@@ -25,6 +25,15 @@ describe('control interno de salas', () => {
     query.mockResolvedValue([{ roomId: 'visible' }, { roomId: 'rescate', private: true }])
   })
   afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks() })
+
+  it.each([null,'inválido', [ticket]])('descarta una credencial de sala inválida antes de reservarla %#',async invalid=>{
+    const response=await request(null,secret,invalid)
+    expect(response.status).toHaveBeenCalledExactlyOnceWith(403)
+    expect(response.json).toHaveBeenCalledWith({ok:false})
+    expect(claim).not.toHaveBeenCalled()
+    expect(query).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalled()
+  })
 
   it('exige autenticación interna antes de consultar el motor', async () => {
     expect((await request({ action: 'list' }, '')).status).toHaveBeenCalledWith(403)
