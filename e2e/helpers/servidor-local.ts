@@ -8,6 +8,10 @@ type Deal = { hands: string[], replacements?: string }
 // Cada fila se lee desde la Mano. Se juegan los turnos, apuestas, descartes y pagos
 // del motor sin adelantar el reloj. Solo fijamos la permutación inicial del mazo.
 const deals: Record<string, Deal> = {
+  // Con tres jugadores la apuesta se resuelve por dos retiros sin canto.
+  '12': { hands: ['2E 3E 4C 5C', '3B 4B 3O 5O', '2C 4E 4O 5E'] },
+  // Al salir el tercero, el rival descarta el 3 de bastos y conserva el Chivo de oros.
+  '12-dos': { hands: ['2E 3E 4C 5C', '3B 1O 6O 7O'], replacements: '6E 2B' },
   // El tercer jugador puede cantar el Chivo al cruzarse la apuesta.
   '13': { hands: ['2E 3E 4C 5C', '3B 4B 3O 5O', '1O 6O 7O 2C'] },
   // El Chivo de la Mano sobrevive al primer descarte, incluso tras validar a la vez.
@@ -55,11 +59,12 @@ if (process.env.NODE_ENV !== 'development' || process.env.E2E_SCRIPTED_DEALS !==
 const decks = new Map(Object.entries(deals).map(([id, deal]) => [id, permutation(deal)]))
 const shuffle = MesaRoom.prototype.shuffleDeck
 MesaRoom.prototype.shuffleDeck = function () {
-  const id = /^QA Lote (1[3-7]) /.exec(this.metadata.tableName)?.[1]
+  const id = /^QA Lote (1[2-7]) /.exec(this.metadata.tableName)?.[1]
   if (!id) return shuffle.call(this)
   // En el sorteo la última carta de la baraja es un oro. En pique se reparte
   // desde el final por parejas y en COMPLETAR desde el principio por vueltas.
-  const expected = decks.get(id)!
+  const deal = id === '12' && this.seatOrder.length === 2 ? '12-dos' : id
+  const expected = decks.get(deal)!
   if (this.deck.length !== 28 || !expected.every(card => this.deck.includes(card))) {
     throw new Error('El motor no entregó una baraja completa antes de mezclar')
   }
@@ -68,7 +73,7 @@ MesaRoom.prototype.shuffleDeck = function () {
     return
   }
   this.deck.sort((a, b) => expected.indexOf(a) - expected.indexOf(b))
-  writeFileSync('/tmp/repartos/' + this.currentGameId, id, { mode: 0o600 })
+  writeFileSync('/tmp/repartos/' + this.currentGameId, deal, { mode: 0o600 })
 }
 
 void import('../../apps/game-server/src/index')

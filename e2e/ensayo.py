@@ -72,6 +72,66 @@ def results(suites):
         yield from results(suite.get("suites", []))
 
 
+def case_ids(cases):
+    return {(c["file"], c["line"], c["title"], c["project"]) for c in cases}
+
+
+def discover(selector, minimum):
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "lista.json"
+        env = dict(os.environ, PLAYWRIGHT_JSON_OUTPUT_NAME=str(output), E2E_LOCAL_FIXTURES="player,admin,deal")
+        result = sp.run(["pnpm", "test:e2e", "--list", "--reporter=json", selector, "@multiplayer"],
+                        env=env, capture_output=True)
+        require(result.returncode == 0 and output.is_file(), "No se pudo inventariar " + selector)
+        raw = json.loads(output.read_text())
+        cases = list(results(raw["suites"]))
+        ids = case_ids(cases)
+        require(not raw["errors"] and len(ids) == len(cases) >= minimum, "Inventario inválido " + selector)
+        return ids
+
+
+def verify_series(root, sha, multi, other):
+    require(multi and other and multi.isdisjoint(other), "Inventarios vacíos o solapados")
+    runs = sorted(p for p in root.iterdir() if p.is_dir())[-3:] if root.is_dir() else []
+    require(len(runs) == 3, "Se necesitan tres ejecuciones del mismo commit")
+    expected = {f"multijugador-{i}": multi for i in range(1, 11)}
+    expected["navegador"] = other
+    total = 0
+    previous = None
+    for run in runs:
+        try:
+            close = json.loads((run / "cierre.json").read_text())
+            start = datetime.fromisoformat(close["started"])
+            require(start.tzinfo == timezone.utc and run.name.startswith(start.strftime("%Y%m%dT%H%M%SZ-"))
+                    and close["run"] == run.name, "Identificador de ejecución incorrecto")
+            end = datetime.fromisoformat(close["finished"])
+            require(start < end and (previous is None or previous < start), "Orden de ejecución inválido")
+            require(close["commit"] == sha and close["edition"] == EDITION and close["mode"] == "full",
+                    "Cierre ajeno o parcial en " + run.name)
+            previous = end
+            for name, ids in expected.items():
+                data = json.loads((run / (name + ".json")).read_text())
+                cases = data["cases"]
+                require(data["commit"] == sha and data["edition"] == EDITION and data["run"] == run.name
+                        and data["suite"] == name
+                        and data["ok"] is True and len(cases) == len(ids) and case_ids(cases) == ids
+                        and all(c["status"] == "passed" and c["runs"] == 1 for c in cases),
+                        f"Informe inválido en {run.name}/{name}")
+                total += len(cases)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise SystemExit("Validación incompleta. Evidencia ausente o dañada en " + run.name) from error
+    return total
+
+
+def verify_candidate():
+    sha = sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    require(not sp.check_output(["git", "status", "--porcelain"]), "Se necesita un checkout limpio")
+    total = verify_series(ROOT / "coverage/e2e" / sha, sha, discover("--grep", 12), discover("--grep-invert", 60))
+    require(sha == sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            and not sp.check_output(["git", "status", "--porcelain"]), "El código cambió durante la verificación")
+    print(f"{EDITION} · {sha} · tres matrices de navegador completas · {total} casos aprobados")
+
+
 def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None):
     print(f"Iniciando {name} en {EDITION} · {sha[:12]}", flush=True)
     output = work / (name + ".json")
@@ -84,10 +144,10 @@ def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None)
     raw = json.loads(output.read_text())
     cases = list(results(raw["suites"]))
     failed = [case for case in cases if case["status"] != "passed" or case["runs"] != 1]
-    inventory = {(c["file"], c["line"], c["title"], c["project"]) for c in cases}
+    inventory = case_ids(cases)
     complete = len(cases) == len(inventory) >= minimum and (expected is None or inventory == expected)
     ok = result.returncode == 0 and not raw["errors"] and complete and not failed
-    report = dict(edition=EDITION, commit=sha, suite=name, ok=bool(ok), cases=cases)
+    report = dict(edition=EDITION, commit=sha, run=evidence.name, suite=name, ok=bool(ok), cases=cases)
     (evidence / (name + ".json")).write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(f"{name} · {len(cases) - len(failed)} de {len(cases)} aprobadas", flush=True)
     for case in sorted(failed, key=lambda c: c["status"] in ("skipped", "missing"))[:5]:
@@ -202,7 +262,8 @@ def launch(mode):
                     break
                 time.sleep(0.1)
             require(proxy.poll() is None and link.is_socket(), "No se creó el canal local")
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        started = datetime.now(timezone.utc)
+        stamp = started.strftime("%Y%m%dT%H%M%SZ")
         evidence = ROOT / "coverage/e2e" / sha / (stamp + "-" + secrets.token_hex(4))
         evidence.mkdir(parents=True, exist_ok=False)
         paths = [evidence, work]
@@ -229,13 +290,14 @@ def launch(mode):
                     "exercise(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]))",
                     tmp, mode, sha, str(evidence)])
         require(sp.run(cmd, env=env).returncode == 0, "Falló la matriz de navegador")
-    finish(evidence, sha, mode)
+    finish(evidence, sha, mode, started)
 
 
-def finish(evidence, sha, mode):
+def finish(evidence, sha, mode, started):
     require(sha == sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
             and not sp.check_output(["git", "status", "--porcelain"]), "El código cambió durante el ensayo")
-    record = dict(commit=sha, edition=EDITION, mode=mode, finished=datetime.now(timezone.utc).isoformat())
+    record = dict(commit=sha, edition=EDITION, mode=mode, run=evidence.name,
+                  started=started.isoformat(), finished=datetime.now(timezone.utc).isoformat())
     (evidence / "cierre.json").write_text(json.dumps(record, indent=2))
 
 
@@ -243,5 +305,9 @@ if __name__ == "__main__":
     os.chdir(ROOT)
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once"), default="full", nargs="?")
-    launch(parser.parse_args().mode)
+    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once", "verify"), default="full", nargs="?")
+    mode = parser.parse_args().mode
+    if mode == "verify":
+        verify_candidate()
+    else:
+        launch(mode)

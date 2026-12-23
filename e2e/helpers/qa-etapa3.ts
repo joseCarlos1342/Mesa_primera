@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { enterPlayerCredentials } from './player-session'
-import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { randomUUID, randomInt } from 'node:crypto'
 
@@ -251,7 +251,7 @@ export async function createLocalPlayers(
   return players
 }
 
-export async function seatPlayerByUI(player: QaPlayer, tableName: string): Promise<string> {
+export async function openTableCard(player: QaPlayer, tableName: string): Promise<Locator> {
   const { page } = player
   await page.goto(`${LOCAL_WEB_URL}/lobby`)
   await expect(page.getByTestId('server-status')).toHaveAttribute('data-status', 'online', {
@@ -259,6 +259,15 @@ export async function seatPlayerByUI(player: QaPlayer, tableName: string): Promi
   })
   const card = page.locator('article[data-testid="lobby-table"]', { hasText: tableName }).first()
   await expect(card).toBeVisible({ timeout: 15_000 })
+  return card
+}
+
+export async function seatPlayerByUI(player: QaPlayer, tableName: string): Promise<string> {
+  return enterTableByUI(await openTableCard(player, tableName))
+}
+
+export async function enterTableByUI(card: Locator): Promise<string> {
+  const page = card.page()
   await card.getByRole('button', { name: /abrir mesa|entrar/i }).click()
   await page.waitForURL(/\/play\//, { timeout: 25_000 })
 
@@ -412,6 +421,7 @@ export async function waitForHandSignal(players: QaPlayer[], deadline: number): 
 export type HandStrategy = 'quick-fold' | 'fold-hide' | 'fold-show' | 'disputed-showdown'
 
 export interface HandTrace {
+  chivoUserId?: string
   discardedPlayers: Set<string>
   sawShowdownWait: boolean
   sawShowdownCinematic: boolean
@@ -468,6 +478,20 @@ export async function playHandByUI(
           await expect(cards).toHaveCount(players.length * 4)
           for (const { username } of players) {
             await expect(result.locator('li', { hasText: username }).locator('img[alt*=" de "]')).toHaveCount(4)
+          }
+          if (process.env.E2E_SCRIPTED_DEALS === 'local') {
+            // Identificar al titular por las cartas mostradas, sin usar el ganador del motor.
+            const chivo = result.locator('li')
+              .filter({ has: page.locator('img[alt="1 de Oros"]') })
+              .filter({ has: page.locator('img[alt="6 de Oros"]') })
+              .filter({ has: page.locator('img[alt="7 de Oros"]') })
+            await expect(chivo).toHaveCount(1)
+            await expect(chivo).toContainText('Ganador · Chivo')
+            const label = await chivo.getByRole('heading').innerText()
+            const holders = players.filter(p => label === p.username).map(p => p.userId)
+            expect(holders).toHaveLength(1)
+            if (trace.chivoUserId) expect(holders[0]).toBe(trace.chivoUserId)
+            trace.chivoUserId = holders[0]
           }
           const identities = await cards.evaluateAll(images => images.map(image => image.getAttribute('alt')))
           expect(new Set(identities).size).toBe(players.length * 4)
@@ -559,7 +583,10 @@ export async function playHandByUI(
       const llevoJuegoOnlyBtn = page.getByRole('button', { name: /^llevo juego$/i })
       if (await llevoJuegoOnlyBtn.isVisible().catch(() => false)) {
         await llevoJuegoOnlyBtn.click()
-        await expect(llevoJuegoOnlyBtn).toBeHidden({ timeout: 10_000 })
+        // El aviso se cierra al enviar la orden. Hasta que llegue PIQUE_REVEAL
+        // puede reaparecer el Paso del turno anterior en el mismo navegador.
+        await expect(page.getByRole('button', { name: /^continuar$/i })).toBeVisible({ timeout: 10_000 })
+        await expect(llevoJuegoOnlyBtn).toBeHidden()
         acted = true
         break
       }
@@ -685,7 +712,8 @@ export async function verifyHandMCI(opts: {
   previousGameIds: string[]
   players: QaPlayer[]
   walletsBefore: WalletSnapshot
-  expectedDeal?: number
+  expectedDeal?: number | '12-dos'
+  expectedGuerra?: 'canto' | 'igualada'
   expectReplay?: boolean
 }): Promise<{ gameId: string; walletsAfter: WalletSnapshot; rakeCents: number; ledgerRows: LedgerRow[] }> {
   const { previousGameIds, players, walletsBefore, expectReplay = false } = opts
@@ -703,6 +731,19 @@ export async function verifyHandMCI(opts: {
     }, { timeout: 15_000 })
     .toBe(true)
 
+  // El replay local puede existir aunque falle la escritura en PostgreSQL.
+  // Comprobar por separado el cierre durable y la cantidad de grabaciones.
+  const closure = () => psqlQuery(
+    `select g.status, count(r.game_id)
+       from public.games g left join public.game_replays r on g.id = r.game_id
+      where g.id = :'game'::uuid group by g.status`,
+    { game: gameId },
+  )
+  if (expectReplay) {
+    await expect.poll(closure, { timeout: 15_000 }).toBe('finished|1')
+  } else {
+    expect(closure()).toBe('finished|0')
+  }
   if (opts.expectedDeal && process.env.E2E_SCRIPTED_DEALS === 'local') {
     expect(readFileSync('/tmp/repartos/' + gameId, 'utf8')).toBe(String(opts.expectedDeal))
   }
@@ -815,6 +856,14 @@ export async function verifyHandMCI(opts: {
     } | null
     expect(parsed?.game_id).toBe(gameId)
     expect((parsed?.timeline ?? []).length).toBeGreaterThan(0)
+    if (opts.expectedGuerra && process.env.E2E_SCRIPTED_DEALS === 'local') {
+      const actions = (parsed?.timeline ?? []).filter(e => e.event === 'action' && e.phase === 'GUERRA')
+      const canto = opts.expectedGuerra === 'canto'
+      expect(actions.map(e => e.action)).toEqual(canto ? ['voy', 'paso', 'llevo-juego-inmediato'] : ['voy', 'igualar'])
+      expect(actions.every(e => typeof e.player === 'string' && e.player.length > 0)).toBe(true)
+      expect(actions[0].player).not.toBe(actions[1].player)
+      if (canto) expect(actions[2].player).toBe(actions[1].player)
+    }
     const replayCards = (parsed?.players ?? []).flatMap((p) => (p.cards ?? '').split(',').filter(Boolean))
     expect(new Set(replayCards).size).toBe(replayCards.length)
     for (const c of replayCards) expect(CANONICAL_DECK.has(c)).toBe(true)
