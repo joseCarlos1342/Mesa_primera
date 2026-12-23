@@ -46,7 +46,7 @@ describe('Admin Dashboard Server Actions', () => {
     null, {}, { coverage: 100 },
     { total_deposits: 200, total_withdrawals: 50, vault_balance: 150 },
     { total_deposits: 200, total_withdrawals: 50, vault_balance: 150, coverage: Infinity },
-    { total_deposits: 200, total_withdrawals: 50, vault_balance: 149, coverage: 100 },
+    { total_deposits: 200, total_withdrawals: 50, vault_balance: 149, user_balances: 149, coverage: 100 },
   ])(
     'no infiere cobertura de la bóveda de una lectura incompleta (%j)', async data => {
       setupDashboardClient({
@@ -114,7 +114,7 @@ describe('Admin Dashboard Server Actions', () => {
     mockSupabase.rpc.mockImplementation((rpcName: string) => {
       if (rpcName === 'get_total_users_balance') return Promise.resolve({ data: 10000, error: null });
       if (rpcName === 'get_ledger_net_balance') return Promise.resolve({ data: 10000, error: null });
-      if (rpcName === 'get_vault_status') return Promise.resolve({ data: { total_deposits: 10000, total_withdrawals: 0, vault_balance: 10000, coverage: 100 }, error: null });
+      if (rpcName === 'get_vault_status') return Promise.resolve({ data: { total_deposits: 10000, total_withdrawals: 0, vault_balance: 10000, user_balances: 10000, coverage: 100 }, error: null });
       return Promise.resolve({ data: 0, error: null });
     });
 
@@ -242,7 +242,7 @@ describe('Admin Dashboard Server Actions', () => {
           }
 
           if (table === 'ledger' && selectedColumns === 'amount_cents, direction') {
-            return { data: tables.ledgerNetRows ?? [], error: null };
+            return tables.ledgerResult ?? { data: tables.ledgerNetRows ?? [], count: tables.ledgerNetRows?.length ?? 0, error: null };
           }
 
           if (table === 'ledger' && filters.some(filter => filter.field === 'type' && filter.value === 'rake')) {
@@ -250,7 +250,7 @@ describe('Admin Dashboard Server Actions', () => {
           }
 
           if (table === 'ledger') return { data: tables.volumeRows ?? [], error: null };
-          if (table === 'wallets') return { data: tables.walletRows ?? [], error: null };
+          if (table === 'wallets') return tables.walletResult ?? { data: tables.walletRows ?? [], count: tables.walletRows?.length ?? 0, error: null };
           if (table === 'user_devices') return { data: tables.deviceRows ?? [], error: null };
 
           return { data: tables[table] ?? [], error: null };
@@ -287,6 +287,39 @@ describe('Admin Dashboard Server Actions', () => {
     return client;
   }
 
+  it.each([
+    [{ data: null, error: { message: 'denegado' } }, { data: null, error: { message: 'denegado' } }],
+    [{ data: [], count: 1 }, { data: [], count: 0 }],
+    [{ data: [], count: 0 }, { data: [], count: 1000 }],
+    [{ data: [{ balance_cents: null }], count: 1 }, { data: [], count: 0 }],
+    [{ data: [{ balance_cents: 1 }, { balance_cents: Number.MAX_SAFE_INTEGER }], count: 2 }, { data: [], count: 0 }],
+    [{ data: [], count: 0 }, { data: [{ amount_cents: 999, direction: 'ignored' }], count: 1 }],
+    [{ data: [{ balance_cents: 'NaN' }], count: 1 }, { data: [], count: 0 }],
+    [{ data: [], count: 0 }, { data: [{ direction: 'credit', amount_cents: 0.1 }], count: 1 }],
+  ])('no declara conciliados totales incompletos o parciales (%#)', async (walletResult, ledgerResult) => {
+    const unavailable = { data: null, error: { message: 'RPC no disponible' } };
+    setupDashboardClient({
+      rpcResults: { get_total_users_balance: unavailable, get_ledger_net_balance: unavailable },
+      tables: { walletResult, ledgerResult },
+    });
+    const stats = await getAdminDashboardStats();
+    expect(stats.ledgerIntegrityStatus).toBe('DESCONOCIDO');
+    expect(stats.ledgerIntegrityDiff).toBeNull();
+  });
+
+  it.each([
+    [99_999, 100_000, 100, 'CRÍTICO'],
+    [100_000, 100_000, 100, 'ALERTA'],
+    [10_000, 0, 100, 'ALERTA'],
+    [-1, 2_000, -0.1, 'CRÍTICO'],
+    [90_000, 100_000, 100, 'DESCONOCIDO'],
+  ] as const)('verifica la bóveda por centavos incluso si se redondea el porcentaje (%#)', async (cash, wallets, coverage, status) => {
+    setupDashboardClient({ rpcResults: { get_vault_status: { data: {
+      total_deposits: Math.max(0, cash), total_withdrawals: Math.max(0, -cash), vault_balance: cash, user_balances: wallets, coverage,
+    } } } });
+    expect((await getAdminDashboardStats()).vaultStatus).toBe(status);
+  });
+
   it('uses read-only wallet and ledger fallbacks when balance RPCs fail', async () => {
     setupDashboardClient({
       rpcResults: {
@@ -294,16 +327,15 @@ describe('Admin Dashboard Server Actions', () => {
         get_total_users_balance: { data: null, error: { message: 'missing rpc' } },
         get_ledger_net_balance: { data: null, error: { message: 'missing rpc' } },
         get_vault_status: {
-          data: { total_deposits: 120_000, total_withdrawals: 20_000, vault_balance: 100_000, coverage: 100 },
+          data: { total_deposits: 120_000, total_withdrawals: 20_000, vault_balance: 100_000, user_balances: 100_000, coverage: 100 },
           error: null,
         },
       },
       tables: {
-        walletRows: [{ balance_cents: 7000 }, { balance_cents: '3000' }, { balance_cents: null }],
+        walletRows: [{ balance_cents: 7000 }, { balance_cents: '3000' }],
         ledgerNetRows: [
           { amount_cents: 12_000, direction: 'credit' },
           { amount_cents: 2_000, direction: 'debit' },
-          { amount_cents: 999, direction: 'ignored' },
         ],
         volumeRows: [{ amount_cents: 500 }, { amount_cents: null }],
       },
@@ -331,7 +363,7 @@ describe('Admin Dashboard Server Actions', () => {
         get_total_users_balance: { data: 10_000, error: null },
         get_ledger_net_balance: { data: 10_050, error: null },
         get_vault_status: {
-          data: { total_deposits: 100_000, total_withdrawals: 25_000, vault_balance: 75_000, coverage: 90 },
+          data: { total_deposits: 100_000, total_withdrawals: 25_000, vault_balance: 75_000, user_balances: 83_333, coverage: 90 },
           error: null,
         },
       },
@@ -362,7 +394,7 @@ describe('Admin Dashboard Server Actions', () => {
         get_total_users_balance: { data: 10_000, error: null },
         get_ledger_net_balance: { data: 10_000, error: null },
         get_vault_status: {
-          data: { total_deposits: 50_000, total_withdrawals: 0, vault_balance: 50_000, coverage: 100 },
+          data: { total_deposits: 50_000, total_withdrawals: 0, vault_balance: 50_000, user_balances: 50_000, coverage: 100 },
           error: null,
         },
       },

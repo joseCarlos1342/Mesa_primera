@@ -122,6 +122,22 @@ describe('AdminPage', () => {
     }
   )
 
+  it('distingue la conciliación ausente de una diferencia cero y no oculta un déficit por redondeo', async () => {
+    mockStats.mockResolvedValueOnce({
+      ...baseStats, vaultStatus: 'CRÍTICO', vaultCoverage: 100,
+      ledgerIntegrityStatus: 'DESCONOCIDO', ledgerIntegrityDiff: null, totalUsersBalance: null, totalLedgerBalance: null,
+      pendingAlerts: 0, pendingSupport: 0, fraudAccountsCount: 0, pendingDeposits: 0, pendingWithdrawals: 0,
+    })
+    mockMetrics.mockResolvedValueOnce({ ok: true, metrics: { ...metrics, openDisputes: 0, openIssues: 0 } })
+    render(await AdminPage({}))
+    const ledger = screen.getByLabelText('Estado Libro mayor')
+    expect(ledger).toHaveTextContent('Conciliación no disponible')
+    expect(ledger).not.toHaveTextContent('Sin diferencias')
+    expect(screen.queryByText('Todo al día')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /fichas en plataforma/i })).toHaveTextContent('—')
+    expect(screen.getByLabelText('Estado Bóveda')).toHaveTextContent('Cobertura inferior al 100 %')
+  })
+
   it('fuerza render dinamico sin cache', () => {
     expect(dynamic).toBe('force-dynamic')
     expect(revalidate).toBe(0)

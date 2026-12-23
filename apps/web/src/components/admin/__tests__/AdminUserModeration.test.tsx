@@ -90,10 +90,41 @@ describe('admin user moderation controls', () => {
     expect(screen.getByText('Quedaría').nextElementSibling).toHaveClass('text-adm-fg')
   })
 
-  it('rechaza ajustes con fracciones de centavo y no los redondea a favor del emisor', async () => {
+  it('conserva la referencia tras perder la respuesta y pasar a la vista móvil', async () => {
+    const props = { userId: 'u-vista', userName: 'Ana', currentBalance: 50000 }
+    mockAdjustUserBalance.mockRejectedValueOnce(new Error('Red interrumpida'))
+    const first = render(<UserBalanceControl {...props} />)
+    const send = async () => {
+      fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+      fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '30' } })
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ajuste de prueba' } })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sumar' })) })
+    }
+    await send()
+    expect(await screen.findByText('Red interrumpida')).toBeVisible()
+    first.unmount()
+    render(<UserBalanceControl {...props} layout="mobile-split" />)
+    await send()
+    expect(await screen.findByText(/aplicado correctamente/)).toBeVisible()
+    expect(mockAdjustUserBalance.mock.calls[1]).toEqual(mockAdjustUserBalance.mock.calls[0])
+  })
+
+  it('muestra un centavo en el saldo, la vista previa y el recibo sin perderlo al redondear', async () => {
+    render(<UserBalanceControl userId="u-centavo" userName="Ana" currentBalance={1} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '0.01' } })
+    expect(screen.getByText(/saldo actual/)).toHaveTextContent('0,01')
+    expect(screen.getByText(/^=/)).toHaveTextContent('0,01 COP')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Corregir centavo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sumar' }))
+    expect(await screen.findByText(/Ajuste de .*0,01 aplicado correctamente/)).toBeVisible()
+    expect(mockAdjustUserBalance).toHaveBeenCalledWith('u-centavo', 1, 'Corregir centavo', expect.any(String))
+  })
+
+  it.each(['1000.009', '21474836.48'])('rechaza un ajuste que no cabe exactamente en centavos de la RPC (%s)', async amount => {
     render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
     fireEvent.click(screen.getByTitle('Ajustar Saldo'))
-    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000.009' } })
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: amount } })
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ajuste' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sumar' }))
     expect(mockAdjustUserBalance).not.toHaveBeenCalled()

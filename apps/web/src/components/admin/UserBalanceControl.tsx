@@ -6,7 +6,16 @@ import { Button } from './ui/button'
 import { Input, Textarea } from './ui/field'
 import { AdminSheet } from './ui/sheet'
 import { adjustUserBalance } from '@/app/actions/admin-users'
-import { formatCurrency } from '@/utils/format'
+// Las vistas de escritorio y móvil se montan por separado. Conservar solo
+// en esta pestaña las referencias todavía sin acuse entre montajes.
+const pendingOperations = new Map<string, string>()
+
+const pesos = new Intl.NumberFormat('es-CO', {
+  style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 2,
+})
+function formatCurrency(cents: number) {
+  return pesos.format(cents / 100)
+}
 
 type AdjustResult = { type: 'success' | 'error'; message: string }
 
@@ -18,13 +27,12 @@ type UserBalanceControlProps = {
 }
 
 export function UserBalanceControl(props: UserBalanceControlProps) {
-  const [pendingOperations] = useState(() => new Map<string, string>())
-  return <BalanceForm key={props.userId} {...props} pendingOperations={pendingOperations} />
+  return <BalanceForm key={props.userId} {...props} />
 }
 
 function BalanceForm({
-  userId, userName, currentBalance, layout = 'default', pendingOperations,
-}: UserBalanceControlProps & { pendingOperations: Map<string, string> }) {
+  userId, userName, currentBalance, layout = 'default',
+}: UserBalanceControlProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
@@ -49,7 +57,7 @@ function BalanceForm({
 
   const handleAdjust = async (isAdd: boolean) => {
     if (adjusting.current) return
-    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) return setResult({ type: 'error', message: 'Ingresa un monto válido mayor a $0' })
+    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0 || parsedAmount > 2_147_483_647) return setResult({ type: 'error', message: 'Ingresa un monto válido mayor a $0' })
     if (!reason.trim()) return setResult({ type: 'error', message: 'El motivo del ajuste es obligatorio' })
 
     adjusting.current = true
@@ -127,9 +135,9 @@ function BalanceForm({
               id={`balance-amount-${userId}`}
               leading={<span className="font-mono text-[13px]">$</span>}
               type="number"
-              inputMode="numeric"
+              inputMode="decimal"
               min="0"
-              step="1000"
+              step="0.01"
               value={amount}
               disabled={isLoading || result?.type === 'success'}
               onChange={(e) => { setAmount(e.target.value); setResult(null) }}
