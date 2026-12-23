@@ -14,11 +14,12 @@ function sanitizeParticipantName(value: unknown, fallback: string) {
   if (typeof value !== 'string') return fallback;
   const cleaned = Array.from(value.trim())
     .filter((char) => {
-      const codePoint = char.codePointAt(0) ?? 0;
+      const codePoint = char.charCodeAt(0);
       return codePoint > 31 && codePoint !== 127;
     })
+    .slice(0, 80)
     .join('');
-  return cleaned ? cleaned.slice(0, 80) : fallback;
+  return cleaned || fallback;
 }
 
 export async function POST(request: NextRequest) {
@@ -126,6 +127,9 @@ export async function POST(request: NextRequest) {
     } catch {
       return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
     }
+    if (!authorization || typeof authorization !== 'object') {
+      return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
+    }
     const hasValidRole = authorization.role === 'player' || authorization.role === 'admin_spectator';
     if (authorization.ok !== true || authorization.authorized !== true || !hasValidRole) {
       return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
@@ -163,7 +167,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ token, url: wsUrl }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e: unknown) {
-    console.error('Error generating LiveKit token:', e);
+    console.error('Error generating LiveKit token:', e instanceof Error ? e.name : 'unknown');
     return NextResponse.json({ error: 'Failed to generate token' }, { status: 500 });
   }
 }

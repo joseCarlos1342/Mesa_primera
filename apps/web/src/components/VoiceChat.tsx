@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import {
   LiveKitRoom,
   RoomAudioRenderer,
@@ -244,7 +244,12 @@ function CustomMicToggle({
   const isAdminMuted = forcedMuted;
 
   const isConnected = connectionState === ConnectionState.Connected;
-  const micUnavailable = micPermission === 'unavailable' || micPermission === 'denied';
+  const permissionId = useId();
+  const permissionHint = micPermission === 'denied'
+    ? 'Denegaste el permiso del micrófono. Actívalo en los ajustes del navegador.'
+    : micPermission === 'unavailable'
+      ? 'El navegador bloqueó el micrófono porque la conexión no es segura (HTTPS).'
+      : null;
 
   useEffect(() => {
     if (forcedMuted) void localParticipant?.setMicrophoneEnabled(false);
@@ -259,15 +264,6 @@ function CustomMicToggle({
 
   const toggleMic = async () => {
     if (!localParticipant || isPending || !isConnected || isAdminMuted) return;
-
-    if (micUnavailable) {
-      setMicNotice(
-        micPermission === 'denied'
-          ? 'Denegaste el permiso del micrófono. Actívalo en los ajustes del navegador.'
-          : 'El navegador bloqueó el micrófono porque la conexión no es segura (HTTPS).'
-      );
-      return;
-    }
 
     const nextEnabled = !isMicrophoneEnabled;
     setIsPending(true);
@@ -291,9 +287,11 @@ function CustomMicToggle({
         </p>
       )}
 
-      <button 
+      {permissionHint && <span id={permissionId} className="sr-only">{permissionHint}</span>}
+      <button
         onClick={toggleMic}
-        disabled={isPending || !isConnected || micUnavailable || isAdminMuted}
+        aria-describedby={permissionHint ? permissionId : undefined}
+        disabled={isPending || !isConnected || !!permissionHint || isAdminMuted}
         className={`group relative flex items-center justify-center w-10 h-10 md:w-14 md:h-14 landscape:w-9 landscape:h-9 md:landscape:w-14 md:landscape:h-14 rounded-full transition-all hover:-translate-y-0.5 active:translate-y-1 disabled:opacity-50 disabled:cursor-not-allowed uppercase shadow-[0_10px_20px_rgba(0,0,0,0.6),inset_0_2px_4px_rgba(255,255,255,0.4)]
           ${isMicrophoneEnabled 
             ? 'bg-gradient-to-b from-[#4ade80] via-[#16a34a] to-[#14532d] hover:from-[#86efac] hover:via-[#22c55e] border border-[#86efac]/50 border-b-[4px] border-b-[#064e3b] text-white' 
