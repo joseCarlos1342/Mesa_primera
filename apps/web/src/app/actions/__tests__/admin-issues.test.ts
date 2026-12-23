@@ -554,3 +554,97 @@ describe('listAdminIssueTickets', () => {
     await expect(listIssueTicketAttachments('ticket-1')).resolves.toEqual({ error: 'No fue posible cargar los adjuntos' })
   })
 })
+
+describe('Autorización y resultados vacíos en consultas', () => {
+  function image() {
+    const form = new FormData()
+    form.set('file', new File(['foto'], 'mesa.png', { type: 'image/png' }))
+    form.set('description', 'Mesa sin conexión')
+    return form
+  }
+
+  function session(level: 'aal1' | 'aal2' | null, historyError = false) {
+    const single = (data: unknown) => ({
+      select: () => ({ eq: () => ({ single: async () => ({ data, error: null }) }) }),
+    })
+    const from = jest.fn((table: string) => {
+      if (table === 'profiles') return single({ role: 'admin' })
+      if (level === 'aal1') {
+        if (table === 'issue_tickets') return single({ user_id: 'otro', status: 'open' })
+        if (table === 'issue_ticket_attachments') return single({ ticket_id: 't', storage_path: 'otro/t/a.png' })
+      }
+      const result = { data: null, error: historyError ? { message: 'detalle interno' } : null }
+      return { select: () => ({ eq: () => ({
+        order: () => ({ ...result, limit: async () => result }),
+        single: async () => result,
+      }) }) }
+    })
+    const storage = { from: jest.fn() }
+    const rpc = jest.fn()
+    const mfa = { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: level }, error: null }) }
+    const auth = { mfa, getUser: async () => ({ data: { user: level && { id: 'admin' } } }) }
+    ;(createClient as jest.Mock).mockResolvedValue({ auth, from, storage, rpc })
+    return { from, storage, rpc }
+  }
+
+  it.each([
+    ['bandeja', () => listAdminIssueTickets()],
+    ['archivo', listAdminArchivedIssueTickets],
+    ['conteo', countAdminArchivedIssueTickets],
+    ['detalle', () => getAdminIssueTicket('t')],
+    ['historial', () => getAdminIssueMessages('t')],
+    ['respuesta', () => appendIssueTicketMessage('t', 'Respuesta')],
+  ] as const)('bloquea %s con rol admin sin segundo factor antes de leer o escribir', async (_, action) => {
+    const { from, rpc } = session('aal1')
+    await expect(action()).resolves.toEqual({ error: 'Se requiere autenticación multifactor' })
+    expect(from.mock.calls).toEqual([['profiles']])
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('no sube ni firma imágenes para un administrador con AAL1', async () => {
+    const { storage, rpc } = session('aal1')
+    const denied = { error: 'Se requiere autenticación multifactor' }
+    await expect(uploadIssueTicketImage('t', image())).resolves.toEqual(denied)
+    await expect(getIssueTicketAttachmentUrl('a')).resolves.toEqual(denied)
+    expect(storage.from).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('no consulta archivos ni reclamos cuando la sesión caducó', async () => {
+    const { from, storage } = session(null)
+    const denied = { error: 'No autenticado' }
+    await expect(listPlayerIssueTickets()).resolves.toEqual(denied)
+    await expect(getIssueTicketAttachmentUrl('a')).resolves.toEqual(denied)
+    await expect(listIssueTicketAttachments('t')).resolves.toEqual(denied)
+    expect(from).not.toHaveBeenCalled()
+    expect(storage.from).not.toHaveBeenCalled()
+  })
+
+  it('rechaza el archivo sin descripción antes de abrir una sesión', async () => {
+    const form = image()
+    form.delete('description')
+    jest.mocked(createClient).mockClear()
+    await expect(uploadIssueTicketImage('t', form)).resolves.toEqual({ error: 'Describe qué muestra esta imagen' })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it('no genera una URL si el adjunto es inaccesible', async () => {
+    const { storage } = session('aal2')
+    await expect(getIssueTicketAttachmentUrl('a')).resolves.toEqual({ error: 'Adjunto no encontrado' })
+    expect(storage.from).not.toHaveBeenCalled()
+  })
+
+  it('informa un fallo de lectura del historial sin exponer la causa interna', async () => {
+    session('aal2', true)
+    await expect(getPlayerIssueMessages('t')).resolves.toEqual({ error: 'No fue posible cargar el historial' })
+  })
+
+  it('normaliza la ausencia de filas solo cuando la lectura tuvo éxito', async () => {
+    session('aal2')
+    await expect(listAdminIssueTickets()).resolves.toEqual({ data: [] })
+    await expect(listPlayerIssueTickets()).resolves.toEqual({ data: [] })
+    await expect(getAdminIssueMessages('t')).resolves.toEqual({ data: [] })
+    await expect(getPlayerIssueMessages('t')).resolves.toEqual({ data: [] })
+    await expect(listIssueTicketAttachments('t')).resolves.toEqual({ data: [] })
+  })
+})

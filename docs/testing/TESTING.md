@@ -274,23 +274,25 @@ Objetivo para estable y Beta 1 en cada aplicación y en cada archivo ejecutable.
 
 ### Medición local del 22 de diciembre de 2026
 
-Las bases indican el punto de partida de las ramas de trabajo. La medición incluye cambios locales sin commit. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
+Las bases identifican el primer bloque de pruebas de cada rama. La medición incluye las correcciones locales de pique y las pruebas de consultas posteriores a esas bases. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
 
 | Edición y base | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Estable `ca4a8b5b` | Web | 345 | 99,53 % | 93,77 % | 99,36 % | 99,53 % | 637 |
-| Estable `ca4a8b5b` | Motor | 70 | 93,78 % | 91,22 % | 92,72 % | 96,34 % | 622 |
-| Beta 1 `4af20a81` | Web | 359 | 99,42 % | 93,70 % | 98,87 % | 99,42 % | 697 |
-| Beta 1 `4af20a81` | Motor | 84 | 94,00 % | 91,79 % | 92,95 % | 96,54 % | 663 |
+| Estable `8f19563e` | Web | 345 | 99,53 % | 93,96 % | 99,36 % | 99,53 % | 617 |
+| Estable `8f19563e` | Motor | 70 | 93,95 % | 91,43 % | 92,72 % | 96,50 % | 607 |
+| Beta 1 `38f81ad7` | Web | 359 | 99,42 % | 93,88 % | 98,87 % | 99,42 % | 677 |
+| Beta 1 `38f81ad7` | Motor | 84 | 94,14 % | 91,97 % | 92,96 % | 96,67 % | 648 |
 
-En `MesaRoom.ts` quedan 213 ramas en estable y 244 en Beta 1. Al incorporar las ejecuciones de recuperación quedan 192 y 222, respectivamente. `SupabaseService.ts` y `auth-actions.ts` alcanzan el 100 % en las cuatro métricas en ambas ediciones. Siguen pendientes `CrashRecoveryService.ts` (61 ramas por edición), `ConnectionManager.ts` (38 y 40) y `WaitingRoom.ts` (36 en ambas). La recuperación financiera automática sigue bloqueada si falta evidencia durable.
+En `MesaRoom.ts` quedan 199 ramas en estable y 230 en Beta 1. Al incorporar las ejecuciones de recuperación quedan 178 y 208, respectivamente. `SupabaseService.ts`, `admin-issues.ts` y `auth-actions.ts` alcanzan el 100 % en las cuatro métricas en ambas ediciones. Siguen pendientes `CrashRecoveryService.ts` (61 ramas por edición), `ConnectionManager.ts` (37 y 39) y `WaitingRoom.ts` (36 en ambas). La recuperación financiera automática sigue bloqueada si falta evidencia durable.
 
-Se aprobaron 3.001 y 3.258 pruebas de web y 2.135 y 2.499 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+Las pruebas de liquidación provocan fallos de transporte después del recibo. Verifican el cargo y el abono completos, la limpieza del bote y un único reinicio. Si cambia el titular, el saldo disponible deja de cubrir el cargo o cambia el bote, se conserva la referencia para conciliación y se bloquea la mesa sin aplicar fichas.
+
+Se aprobaron 3.013 y 3.270 pruebas de web y 2.171 y 2.536 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
 
 | Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---:|---:|---:|---:|---:|
-| Estable | 94,18 % | 91,93 % | 92,72 % | 96,59 % | 572 |
-| Beta 1 | 94,32 % | 92,37 % | 92,96 % | 96,73 % | 616 |
+| Estable | 94,35 % | 92,14 % | 92,73 % | 96,74 % | 557 |
+| Beta 1 | 94,45 % | 92,56 % | 92,96 % | 96,86 % | 601 |
 
 | Comando desde la raíz | Qué comprueba |
 |---|---|
@@ -307,7 +309,7 @@ Se aprobaron 3.001 y 3.258 pruebas de web y 2.135 y 2.499 de motor, respectivame
 | `pnpm test:integration` | Restauración, SQL principal, independientes, pgTAP y recuperación. Requiere las dos variables del ensayo y los binarios locales. |
 | `pnpm test:multiplayer` | Diez repeticiones de cada caso marcado `@multiplayer`, un trabajador y cero reintentos. Requiere servicios locales y usuarios sintéticos. |
 
-`coverage/product/report.json` identifica edición, SHA, cambios locales, fecha, resultados, pruebas separadas y ubicaciones pendientes. Comparar la misma superficie y conservar los artefactos de cada ejecución. El inventario se contrasta con Git. Incluye el arranque del motor, workers, esquemas, configuración de Next, instrumentación, scripts propios, layouts, errores y UI compartida. Los máximos absolutos de `__tests__/limits.json` se reducen después de verificar una mejora. Mantener los controles históricos en paralelo. Objetivos sucesivos por métrica de 90, 95, 98, 99 y 100 %, sin rebajar los mínimos existentes.
+`coverage/product/report.json` identifica edición, SHA, cambios locales, fecha, resultados, pruebas separadas y ubicaciones pendientes. Comparar la misma superficie y conservar los artefactos de cada ejecución. El inventario se contrasta con Git. Los scripts públicos se toman del índice y de los archivos nuevos sin ignorar. Tras compilar, se verifica que las copias de MapLibre sean idénticas a las instaladas. Se mide el código fuente del worker de la PWA una sola vez, sin volver a contar los paquetes que genera Workbox. Incluye el arranque del motor, workers, esquemas, configuración de Next, instrumentación, scripts propios, layouts, errores y UI compartida. Los máximos absolutos de `__tests__/limits.json` se reducen después de verificar una mejora. Mantener los controles históricos en paralelo. Objetivos sucesivos por métrica de 90, 95, 98, 99 y 100 %, sin rebajar los mínimos existentes.
 
 ### Propiedades y mutaciones
 
@@ -318,9 +320,9 @@ PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter game-server exec vi
 PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter web exec jest replay-properties.test.ts -t "$NOMBRE" --runInBand
 ```
 
-Las mutaciones dirigidas probaron 16 cambios en estable y 17 en Beta. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
+Las mutaciones dirigidas probaron 22 cambios en estable y 24 en Beta. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
 
-Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus cinco mutaciones se ejecutan en la copia temporal con el control de aserciones.
+Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus mutaciones dirigidas (10 en estable y 11 en Beta) se ejecutan en la copia temporal con el control de aserciones.
 
 ### Qué se corrigió al reproducir los fallos
 
@@ -349,7 +351,7 @@ El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificad
 
 Las pruebas HTTP usan Express en el equipo local, con el montaje de Colyseus y las dependencias externas simuladas. Cubren los rechazos de acceso y la lectura interna de replays, los avisos y el estado del motor. Las de voz de comunidad simulan el transporte de LiveKit, incluyendo la publicación que termina después de soltar el micrófono.
 
-El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. La validación real en navegador de los permisos continúa pendiente.
+El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. En Beta 1 también pasaron los ensayos de Auth, REST, Storage y recuperación administrativa en un clon local, el cierre de altas y las cuotas de SMS de 30 y 0 en clones independientes. La validación real en navegador de los permisos continúa pendiente.
 
 Para cerrar un candidato faltan el inventario sin deuda, la revisión de cada escenario y mutante por edición, multijugador integrado, la revisión independiente de los cambios críticos y tres ejecuciones completas seguidas del mismo SHA. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
 

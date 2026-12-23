@@ -8255,10 +8255,14 @@ describe('MesaRoom via Colyseus Testing', () => {
         const { room, players, act, inventory } = await betting([900, 500]);
         const rpc = vi.mocked(SupabaseService.refundPlayer);
         const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
+        const requested = Promise.withResolvers<void>();
+        rpc.mockImplementationOnce(() => {
+          requested.resolve();
+          return receipt.promise;
+        });
         await act(0, 'resto');
         const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        await requested.promise;
         const before = { pot: room.state.pot, chips: players[0].chips, phase: room.state.phase };
         receipt.resolve(confirmed ? { success: true } : { success: false, error: 'rechazo' });
         await work;
@@ -12126,30 +12130,28 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(internalRoom.piqueReopenActive).toBe(true);
     });
 
-    it('fallback to startPhase3 when startSeatIdx is -1', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
+    it.each([false, true])('respeta los turnos pendientes al perder el ancla del pique (todos actuaron=%s)', async acted => {
+      const { room, internalRoom, ids, players } = await createMesaTestContext(colyseus, {
         tableId: 'test-atp2-fallback',
         playerCount: 3,
       });
-
       internalRoom.seatOrder = ids;
       room.state.phase = 'PIQUE';
       room.state.activeManoId = 'nonexistent-id';
       room.state.turnPlayerId = 'another-nonexistent';
-      players[0].isFolded = false;
-      players[0].hasActed = false;
-      players[0].connected = true;
-      players[1].isFolded = false;
-      players[1].hasActed = false;
-      players[1].connected = true;
-      players[2].isFolded = false;
-      players[2].hasActed = false;
-      players[2].connected = true;
+      for (const player of players) {
+        player.isFolded = false;
+        player.hasActed = acted;
+        player.connected = true;
+        player.isWaiting = false;
+      }
 
       internalRoom.advanceTurnPhase2('nonexistent');
-      await new Promise(r => setTimeout(r, 300));
-
-      expect(room.state.phase).toBe('COMPLETAR');
+      expect(room.state.phase).toBe(acted ? 'COMPLETAR' : 'PIQUE');
+      if (!acted) {
+        expect(room.state.turnPlayerId).toBe(ids[0]);
+        expect(internalRoom.turnTimer.active).toBe(true);
+      }
     });
   });
 

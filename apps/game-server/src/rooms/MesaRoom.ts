@@ -1819,34 +1819,22 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       return;
     }
 
-    let startSeatIdx = this.seatOrder.indexOf(startFromId || this.state.turnPlayerId);
-    if (startSeatIdx === -1) {
-      if (startFromId) {
-        startSeatIdx = this.seatOrder.indexOf(this.state.activeManoId);
-      }
-      if (startSeatIdx === -1) {
-        this.clearTurnTimer();
-        return this.startPhase3CompletarMano();
-      }
-    }
+    const anchor = this.seatOrder.indexOf(startFromId || this.state.turnPlayerId);
+    // Si el ancla salió de la mesa, la Mano vuelve a tener la prioridad.
+    const first = anchor === -1
+      ? Math.max(0, this.seatOrder.indexOf(this.state.activeManoId))
+      : anchor + (startFromId ? 0 : 1);
     const total = this.seatOrder.length;
-    const loopStart = startFromId ? 0 : 1;
-
-    for (let i = loopStart; i <= total; i++) {
-      const idx = (startSeatIdx + i) % total;
+    for (let i = 0; i < total; i++) {
+      const idx = (first + i) % total;
       const id = this.seatOrder[idx];
       const p = this.state.players.get(id);
-      // El jugador conserva su turno durante la gracia de reconexión.
-      if (p && !p.connected && !p.isFolded && !p.hasActed && !p.isWaiting) {
-        this.state.turnPlayerId = id;
-        this.clearTurnTimer();
-        return;
-      }
-      if (p && p.connected && !p.isFolded && !p.hasActed) {
-        this.state.turnPlayerId = id;
-        this.startTurnTimer();
-        return;
-      }
+      if (!p || p.isWaiting || p.isFolded || p.hasActed) continue;
+      // El jugador conserva su turno durante la gracia, sin consumir el reloj de decisión.
+      this.state.turnPlayerId = id;
+      if (p.connected) this.startTurnTimer();
+      else this.clearTurnTimer();
+      return;
     }
     // Nadie más necesita actuar
     const activeInPique = Array.from(this.state.players.values() as IterableIterator<Player>)
@@ -1932,7 +1920,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * - NO vuelve a cobrar el ante (ya fue pagado)
    */
   public restartPique(): Promise<void> | void {
-    if (this.financialReviewLocked || this.closingRefundInFlight || this.roomDisposed) return;
+    if (this.financialReviewLocked || this.recoveryLocked || this.closingRefundInFlight || this.roomDisposed) return;
     if (this.pendingPiqueSettlement) return this.piqueSettlementInFlight;
     // El único "voy" se resuelve a su favor aunque esté desconectado dentro de su gracia.
     const voyEntry = this.getPlayerEntries().find(([, p]) => !p.isFolded && !p.isWaiting);
@@ -2069,37 +2057,60 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
   private applyPiqueSettlement(pending: PendingPiqueSettlement) {
     const winner = this.state.players.get(pending.winnerSessionId);
-    const totalBanda = pending.payers.reduce((sum, p) => sum + p.chargedCents, 0);
-    const details: { playerId: string; nickname: string; amount: number; pending: number }[] = [];
+    // Una reconexión puede cambiar la sesión mientras la RPC está en curso.
+    // Resolver todos los titulares antes de aplicar el primer cargo del lote.
+    const stop = () => {
+      this.lockForFinancialReview("Mesa bloqueada: la liquidación del pique no coincide con los asientos actuales.");
+      void AlertService.settlementFailed("pique", pending.winnerUserId, pending.gameId,
+        `pique_settlement_state_changed op=${pending.operationId}`, this.roomId);
+    };
+    if (!winner || winner.supabaseUserId.trim() !== pending.winnerUserId || this.state.piquePot !== pending.refundCents) return stop();
+    const debits: { payer: PendingPiqueSettlement["payers"][number]; player: Player }[] = [];
     for (const payer of pending.payers) {
       const player = this.state.players.get(payer.sessionId);
-      if (player) {
-        player.chips -= payer.chargedCents;
-        player.handBetCents += payer.owedCents;
-      }
-      details.push({ playerId: payer.sessionId, nickname: player?.nickname ?? "", amount: payer.chargedCents, pending: payer.owedCents - payer.chargedCents });
-      if (payer.owedCents > payer.chargedCents) {
-        this.clientMap.get(payer.sessionId)?.send("banda-pendiente", {
-          owedCents: payer.owedCents, chargedCents: payer.chargedCents,
-          pendingCents: payer.owedCents - payer.chargedCents,
-        });
-      }
+      if (!player || player.supabaseUserId.trim() !== payer.userId || player.chips < payer.chargedCents
+          || remainingHandBudget(player) < payer.owedCents) return stop();
+      debits.push({ payer, player });
     }
-    if (winner) winner.chips += pending.refundCents + totalBanda;
+
+    const totalBanda = pending.payers.reduce((sum, p) => sum + p.chargedCents, 0);
+    const details: { playerId: string; nickname: string; amount: number; pending: number }[] = [];
+    for (const { payer, player } of debits) {
+      player.chips -= payer.chargedCents;
+      player.handBetCents += payer.owedCents;
+      details.push({ playerId: payer.sessionId, nickname: player.nickname, amount: payer.chargedCents, pending: payer.owedCents - payer.chargedCents });
+    }
+    winner.chips += pending.refundCents + totalBanda;
     this.state.piquePot = 0;
     this.piqueContributions.clear();
     this.piqueStaked.clear();
     this.pendingPiqueSettlement = null;
     this.piqueSettlementInFlight = undefined;
-    if (winner) {
-      this.state.lastAction = `${winner.nickname} recupera su apuesta del Pique (${formatChips(pending.refundCents)})`;
+
+    // El transporte puede cerrarse después del recibo. Ningún aviso debe
+    // interrumpir la aplicación de fichas ni dejar la mano sin avanzar.
+    for (const { payer } of debits) {
+      if (payer.owedCents <= payer.chargedCents) continue;
+      try {
+        this.clientMap.get(payer.sessionId)?.send("banda-pendiente", {
+          owedCents: payer.owedCents, chargedCents: payer.chargedCents,
+          pendingCents: payer.owedCents - payer.chargedCents,
+        });
+      } catch {
+        console.warn("[MesaRoom] No se pudo avisar de la banda pendiente.");
+      }
     }
+    this.state.lastAction = `${winner.nickname} recupera su apuesta del Pique (${formatChips(pending.refundCents)})`;
     let cobradorBandaId = "";
-    if (winner && totalBanda > 0) {
+    if (totalBanda > 0) {
       cobradorBandaId = pending.winnerSessionId;
-      const bandaPerPlayer = pending.payers[0]?.owedCents ?? 0;
+      const bandaPerPlayer = pending.payers[0].owedCents;
       this.state.lastAction = `${winner.nickname} cobra Banda: ${formatChips(totalBanda)} de ${details.filter(d => d.amount > 0).length} jugador(es)`;
-      this.broadcast("banda", { winnerId: winner.id, winnerNickname: winner.nickname, bandaPerPlayer, totalBanda, details });
+      try {
+        this.broadcast("banda", { winnerId: winner.id, winnerNickname: winner.nickname, bandaPerPlayer, totalBanda, details });
+      } catch {
+        console.warn("[MesaRoom] No se pudo anunciar el cobro de la banda.");
+      }
       this.recordEvent({ event: "banda", winner: winner.id, bandaPerPlayer, totalBanda, details, operationId: pending.operationId, time: Date.now(), rng_state: this.getRngState() });
     }
     this.finishPiqueRestart(pending.aborting, cobradorBandaId);

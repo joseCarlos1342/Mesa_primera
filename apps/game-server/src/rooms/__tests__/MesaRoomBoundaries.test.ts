@@ -8,7 +8,7 @@ import { Player } from '../../schemas/GameState'
 const db = vi.hoisted(() => ({
   checkTableAccess:vi.fn(),upsertTableSeats:vi.fn(),renewTableSeats:vi.fn(),getExternalWalletMovements:vi.fn(),
   finishRoomCommand:vi.fn(), finishGameSession:vi.fn(), validateRecoveryIdentity:vi.fn(),
-  awardPot:vi.fn(), refundPlayer:vi.fn(), recordBet:vi.fn(), releaseTableSeats:vi.fn(),
+  settlePiqueRestart:vi.fn(), awardPot:vi.fn(), refundPlayer:vi.fn(), recordBet:vi.fn(), releaseTableSeats:vi.fn(),
   renewResumedGameLease:vi.fn(), saveRecoveryCheckpoint:vi.fn(), recordRecoveryNextTurn:vi.fn(), verifyRecoveryFinancials:vi.fn(),
   cancelActiveHand:vi.fn(), createGameSession:vi.fn(),
 }))
@@ -686,6 +686,33 @@ describe('Acceso durante la recuperación',()=>{
 })
 
 describe('La revelación mantiene el plazo al recuperar el asiento',()=>{
+  it('retoma una revelación vencida durante la gracia al regresar el declarante',async()=>{
+    db.checkTableAccess.mockResolvedValue({blocked:false})
+    db.upsertTableSeats.mockResolvedValue(true)
+    db.renewTableSeats.mockResolvedValue(true)
+    db.getExternalWalletMovements.mockResolvedValue([])
+    const discard=vi.spyOn(room,'advanceTurnPhaseDescarte').mockImplementation(()=>{})
+    room.state.phase='PIQUE_REVEAL'
+    room.state.turnPlayerId='a'
+    actors[0].hasActed=true
+    actors[0].cards='1-O,2-O,3-O,4-O'
+    actors[0].revealedCards=actors[0].cards
+    room.pendingLlevoJuegoPlayerId='a'
+    room.startTurnTimer()
+    const timer=room.turnTimer
+    timer.tick(119999)
+    actors[0].connected=false
+    timer.tick(2)
+    expect(discard).not.toHaveBeenCalled()
+    expect(room.state.phase).toBe('PIQUE_REVEAL')
+    await room.onJoin(client('nueva'),{userId:'usuario-a',nickname:'Jugador a',chips:1200})
+    expect(room.state.phase).toBe('DESCARTE')
+    expect(room.state.players.get('nueva')?.revealedCards).toBe('')
+    expect(room.pendingLlevoJuegoPlayerId).toBe('')
+    expect(discard).toHaveBeenCalledOnce()
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+
   it.each([true,false])('restaura la sesión con retirada previa %s y avanza una sola vez',async folded=>{
     db.checkTableAccess.mockResolvedValue({blocked:false})
     db.upsertTableSeats.mockResolvedValue(true)
@@ -735,4 +762,269 @@ it.each(['ausente','otra identidad','mismo asiento','otro asiento'])('un turno l
   }
   room.turnTimer.tick(120000)
   expect(action).toHaveBeenCalledTimes(mode==='mismo asiento'?1:0)
+})
+
+describe('Asientos elegibles al empezar y reabrir el pique', () => {
+  it.each([true, false])('deja fuera a quien no cubre el mínimo, con transporte %s', online => {
+    vi.spyOn(room, 'startPhase1Sorteo').mockImplementation(() => {})
+    room.state.isFirstGame = true
+    room.state.minPique = 100
+    actors[0].chips = 99
+    actors[1].chips = 100
+    actors[2].chips = 101
+    const original = room.clientMap.get('a')!
+    if (!online) room.clientMap.delete('a')
+    room.startNewGame()
+    expect(actors[0]).toMatchObject({isReady:false, isWaiting:true, isFolded:true, chips:99})
+    expect(room.recoveryRosterUserIds).toEqual(['usuario-b','usuario-c'])
+    expect(actors.slice(1).every(p => !p.isFolded && !p.isWaiting)).toBe(true)
+    const notices = vi.mocked(original.send).mock.calls.filter(([type]) => type === 'insufficient-balance')
+    expect(notices).toHaveLength(online ? 1 : 0)
+    if (online) expect(notices[0][1]).toMatchObject({required:100,current:99})
+    expect(db.createGameSession).not.toHaveBeenCalled()
+    expect(db.recordBet).not.toHaveBeenCalled()
+  })
+
+  it.each(['recoveryLocked','financialReviewLocked'])('no borra aportes ni crea otra partida bajo %s', field => {
+    Object.assign(room, {[field]:true})
+    room.state.piquePot = 310
+    room.piqueContributions.set('a',310)
+    room.startNewGame()
+    expect(room.currentGameId).toBe('partida')
+    expect(room.state.piquePot).toBe(310)
+    expect(room.piqueContributions.get('a')).toBe(310)
+    expect(db.createGameSession).not.toHaveBeenCalled()
+  })
+
+  it.each([true,false])('nunca entrega el turno a quien está en espera aunque siga conectado (%s)', connected => {
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'a'
+    actors[0].hasActed = true
+    Object.assign(actors[1], {isWaiting:true, isFolded:false, connected})
+    room.advanceTurnPhase2()
+    expect(room.state.turnPlayerId).toBe('c')
+    expect(room.turnTimer.active).toBe(true)
+    expect(actors[1].hasActed).toBe(false)
+    expect(db.recordBet).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['ausente','b','b'],
+    ['ausente','inexistente','a'],
+    [undefined,'c','c'],
+    [undefined,'inexistente','a'],
+  ])('no salta el pique si falta el asiento %s con Mano %s', (anchor,mano,first) => {
+    room.state.phase = 'PIQUE'
+    room.state.activeManoId = mano!
+    room.state.turnPlayerId = 'ausente'
+    const complete = vi.spyOn(room,'startPhase3CompletarMano').mockImplementation(()=>{})
+    room.advanceTurnPhase2(anchor)
+    expect(complete).not.toHaveBeenCalled()
+    expect(room.state.turnPlayerId).toBe(first)
+    expect(room.turnTimer.active).toBe(true)
+  })
+
+  it('restituye los pases al reinicio si nadie puede responder a la reapertura', () => {
+    room.state.phase = 'PIQUE'
+    actors[1].isWaiting = true
+    actors[1].isFolded = true
+    room.state.players.delete('c')
+    room.piquePreBetPasserIds = new Set(['b','c'])
+    const restart = vi.spyOn(room,'restartPique').mockImplementation(()=>{})
+    room.reopenPiqueForPassers()
+    expect(restart).toHaveBeenCalledOnce()
+    expect(room.piquePassPlayerIds).toEqual(new Set(['b','c']))
+    expect(room.piqueReopenPendingIds.size).toBe(0)
+    expect(actors[1].isFolded).toBe(true)
+    expect(room.turnTimer).toBeUndefined()
+  })
+
+  it('espera al primer asiento en gracia, aunque el siguiente esté conectado', () => {
+    room.state.phase = 'PIQUE'
+    actors[1].connected = false
+    room.piquePreBetPasserIds = new Set(['c','b'])
+    room.reopenPiqueForPassers()
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(room.turnTimer).toBeUndefined()
+    expect([...room.piqueReopenPendingIds]).toEqual(['b','c'])
+    expect(db.settlePiqueRestart).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('Liquidación del pique durante cambios de asiento', () => {
+  const confirmed = {
+    status:'confirmed', refundCents:100_000, bandaTotalCents:220_000, pendingTotalCents:180_000,
+  }
+  beforeEach(() => {
+    Object.assign(room,{recoveryGameSessionReady:true})
+    room.recoveryRosterUserIds = actors.map(p=>p.supabaseUserId)
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'b'
+    room.state.minPique = 100_000
+    room.state.piquePot = 100_000
+    room.piqueRoundNo = 2
+    room.piqueContributions.set('a',100_000)
+    room.piquePassPlayerIds = new Set(['b','c'])
+    actors[0].chips = 400_000
+    Object.assign(actors[1], {chips:500_000,isFolded:true})
+    Object.assign(actors[2], {chips:20_000,isFolded:true})
+    vi.spyOn(room,'startPhase2Pique').mockResolvedValue(undefined)
+    db.saveRecoveryCheckpoint.mockResolvedValue({success:true})
+    db.settlePiqueRestart.mockResolvedValue(confirmed)
+  })
+
+  it.each(['ganador','pagador','ausente','saldo','bote','sin ganador','cupo'])(
+    'retiene la liquidación completa ante una incidencia de asiento o de saldo (%s)', async change => {
+      const ack = deferred<typeof confirmed>()
+      db.settlePiqueRestart.mockReturnValueOnce(ack.promise)
+      const pending = room.restartPique()
+      await vi.waitFor(()=>expect(db.settlePiqueRestart).toHaveBeenCalledOnce())
+      const operation = room.pendingPiqueSettlement?.operationId
+      if (change==='ganador') actors[0].supabaseUserId='nuevo'
+      if (change==='pagador') actors[2].supabaseUserId='nuevo'
+      if (change==='ausente') room.state.players.delete('b')
+      if (change==='saldo') actors[1].chips=199_999
+      if (change==='bote') room.state.piquePot++
+      if (change==='sin ganador') room.state.players.delete('a')
+      if (change==='cupo') actors[1].handBetCents=9_800_001
+      const pot=room.state.piquePot
+      const balances = actors.map(p=>p.chips)
+      const budgets = actors.map(p=>p.handBetCents)
+      ack.resolve(confirmed)
+      await pending
+      expect(actors.map(p=>p.chips)).toEqual(balances)
+      expect(actors.map(p=>p.handBetCents)).toEqual(budgets)
+      expect(room.state.piquePot).toBe(pot)
+      expect(room.financialReviewLocked).toBe(true)
+      expect(room.pendingPiqueSettlement?.operationId).toBe(operation)
+      expect(alert.settlementFailed).toHaveBeenCalledOnce()
+      expect(room.startPhase2Pique).not.toHaveBeenCalled()
+      expect(db.refundPlayer).not.toHaveBeenCalled()
+    },
+  )
+
+  it('una recuperación bloqueada no toma posesión de una nueva liquidación', async () => {
+    room.recoveryLocked = true
+    await room.restartPique()
+    expect(room.pendingPiqueSettlement).toBeNull()
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(room.state.piquePot).toBe(100_000)
+    expect(db.saveRecoveryCheckpoint).not.toHaveBeenCalled()
+    expect(db.settlePiqueRestart).not.toHaveBeenCalled()
+  })
+
+  it.each(['a','b','c'])('concilia el asiento %s por titular si cambia la sesión durante el pago', async id => {
+    db.checkTableAccess.mockResolvedValue({blocked:false})
+    db.upsertTableSeats.mockResolvedValue(true)
+    db.renewTableSeats.mockResolvedValue(true)
+    db.getExternalWalletMovements.mockResolvedValue([])
+    const started = deferred<void>()
+    const ack = deferred<typeof confirmed>()
+    db.settlePiqueRestart.mockImplementationOnce(() => {
+      started.resolve()
+      return ack.promise
+    })
+    const payment = room.restartPique()
+    await started.promise
+    const actor = room.state.players.get(id)!
+    actor.connected = false
+    const oldClient = room.clientMap.get(id)!
+    const nextClient = client('nueva')
+    await room.onJoin(nextClient,{userId:actor.supabaseUserId,nickname:actor.nickname,chips:actor.chips})
+    expect(room.state.players.has(id)).toBe(false)
+    expect(room.state.players.get('nueva')?.supabaseUserId).toBe('usuario-'+id)
+    ack.resolve(confirmed)
+    await payment
+    if (id === 'c') {
+      expect(vi.mocked(nextClient.send).mock.calls.filter(([event])=>event==='banda-pendiente')).toEqual([
+        ['banda-pendiente',{owedCents:200_000,chargedCents:20_000,pendingCents:180_000}],
+      ])
+      expect(oldClient.send).not.toHaveBeenCalledWith('banda-pendiente',expect.anything())
+    }
+    expect(['a','b','c'].map(key=>room.state.players.get(key===id?'nueva':key)?.chips)).toEqual([720_000,300_000,0])
+    expect(db.settlePiqueRestart).toHaveBeenCalledOnce()
+    expect(room.pendingPiqueSettlement).toBeNull()
+    expect(room.startPhase2Pique).toHaveBeenCalledExactlyOnceWith(true)
+    expect(alert.settlementFailed).not.toHaveBeenCalled()
+  })
+
+  it.each(['banda-pendiente','banda'])('un fallo al comunicar %s no interrumpe el pago confirmado', async event => {
+    const broken = vi.fn().mockImplementation(() => { throw new Error('Transporte cerrado') })
+    if (event === 'banda') vi.spyOn(room,'broadcast').mockImplementationOnce(broken)
+    else vi.spyOn(room.clientMap.get('c')!, 'send').mockImplementationOnce(broken)
+    await room.restartPique()
+    expect(broken).toHaveBeenCalledWith(event,expect.any(Object))
+    expect(actors.map(p=>p.chips)).toEqual([720_000,300_000,0])
+    expect(room.state.piquePot).toBe(0)
+    expect(room.pendingPiqueSettlement).toBeNull()
+    expect(db.settlePiqueRestart).toHaveBeenCalledOnce()
+    expect(room.startPhase2Pique).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it('reintenta con una sola referencia y carga solo el importe disponible', async () => {
+    vi.useFakeTimers()
+    db.settlePiqueRestart.mockResolvedValueOnce({status:'uncertain'})
+    const first = room.restartPique()
+    const second = room.restartPique()
+    await vi.advanceTimersByTimeAsync(499)
+    expect(db.settlePiqueRestart).toHaveBeenCalledOnce()
+    expect(actors.map(p=>p.chips)).toEqual([400_000,500_000,20_000])
+    await vi.advanceTimersByTimeAsync(1)
+    await Promise.all([first,second])
+    const calls = db.settlePiqueRestart.mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0][0]).toMatchObject({
+      winnerUserId:'usuario-a',gameId:'partida',roundNo:2,refundCents:100_000,
+      payers:[
+        {userId:'usuario-b',owedCents:200_000,chargedCents:200_000},
+        {userId:'usuario-c',owedCents:200_000,chargedCents:20_000},
+      ],
+    })
+    expect(calls[0]).toEqual(calls[1])
+    expect(calls[0][0].operationId).toBe(db.saveRecoveryCheckpoint.mock.calls[0][0].privateState.runtime.pendingPiqueSettlement.operationId)
+    expect(actors.map(p=>p.chips)).toEqual([720_000,300_000,0])
+    expect(room.clientMap.get('c')?.send).toHaveBeenCalledWith('banda-pendiente',{
+      owedCents:200_000,chargedCents:20_000,pendingCents:180_000,
+    })
+    expect(room.state.piquePot).toBe(0)
+    expect(room.pendingPiqueSettlement).toBeNull()
+    expect(room.startPhase2Pique).toHaveBeenCalledExactlyOnceWith(true)
+    expect(room.state.activeManoId).toBe('b')
+    expect(actors[2].isWaiting).toBe(true)
+    expect(actors.map(p=>p.handBetCents)).toEqual([0,200_000,200_000])
+  })
+
+  it.each(['cambio de mano','revisión','recuperación','descarte'])(
+    'no ordena pagos al perder la sala durante el checkpoint por %s',async change=>{
+      const saved = deferred<{success:boolean}>()
+      db.saveRecoveryCheckpoint.mockReturnValueOnce(saved.promise)
+      const pending = room.restartPique()
+      await vi.waitFor(()=>expect(db.saveRecoveryCheckpoint).toHaveBeenCalledOnce())
+      if (change==='cambio de mano') room.currentGameId='otra'
+      if (change==='revisión') room.financialReviewLocked=true
+      if (change==='recuperación') room.recoveryLocked=true
+      if (change==='descarte') Object.assign(room,{roomDisposed:true})
+      saved.resolve({success:true})
+      await pending
+      expect(db.settlePiqueRestart).not.toHaveBeenCalled()
+      expect(room.state.piquePot).toBe(100_000)
+      expect(actors.map(p=>p.chips)).toEqual([400_000,500_000,20_000])
+    },
+  )
+
+  it.each(['sin aporte','ganador anónimo','pagador anónimo','ronda ausente','pot distinto'])(
+    'no envía un pago incompleto por %s',async cause=>{
+      if (cause==='sin aporte') room.piqueContributions.clear()
+      if (cause==='ganador anónimo') actors[0].supabaseUserId=' '
+      if (cause==='pagador anónimo') actors[1].supabaseUserId=''
+      if (cause==='ronda ausente') room.piqueRoundNo=0
+      if (cause==='pot distinto') room.state.piquePot++
+      await room.restartPique()
+      expect(room.financialReviewLocked).toBe(true)
+      expect(db.saveRecoveryCheckpoint).not.toHaveBeenCalled()
+      expect(db.settlePiqueRestart).not.toHaveBeenCalled()
+      expect(actors.map(p=>p.chips)).toEqual([400_000,500_000,20_000])
+    },
+  )
 })

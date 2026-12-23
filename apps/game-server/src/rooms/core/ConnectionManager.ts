@@ -4,6 +4,7 @@ import { recordRoomEvent } from '../../services/RoomObservability';
 import { formatChips } from "./format-chips";
 import { randomUUID } from "node:crypto";
 import { Client } from "colyseus";
+import { handleDismissReveal } from "../commands/ShowdownCommand";
 import type { MesaRoom } from "../MesaRoom";
 import { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
@@ -748,6 +749,13 @@ function resumeDecisionAfterReconnect(room: MesaRoom, player: Player): void {
     return;
   }
   if (room.state.turnPlayerId !== player.id) return;
+  // El reloj de revelación sigue corriendo durante la gracia. Si venció
+  // sin el declarante, completar la acción pendiente al recuperar su asiento.
+  if (phase === 'PIQUE_REVEAL' && room.pendingLlevoJuegoPlayerId === player.id
+      && room.turnTimer?.active === false && !room.state.adminPaused) {
+    handleDismissReveal(room);
+    return;
+  }
   if (phase === 'SHOWDOWN_WAIT' && room.state.pot > 0 && !room.showdownAutoTimer) {
     room.startShowdownAutoTimer();
   } else if (phase === 'APUESTA_4_CARTAS' && (!player.hasActed || player.roundBet < room.state.currentMaxBet
