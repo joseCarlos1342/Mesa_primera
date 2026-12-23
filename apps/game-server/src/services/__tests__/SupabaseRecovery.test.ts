@@ -216,11 +216,11 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       handlers.set(String(name), handler as Handler);
       return () => handlers.delete(String(name));
     });
-    function connect() {
+    function connect(userId = users[0]) {
       const send = vi.fn();
-      const client = { auth: users[0], ref: {readyState: WebSocket.OPEN}, send } as unknown as Client;
+      const client = { auth: userId, ref: {readyState: WebSocket.OPEN}, send } as unknown as Client;
       room.clients.push(client);
-      return {client, send, join: () => room.onJoin(client, {}, users[0]),
+      return {client, send, join: () => room.onJoin(client, {}, userId),
         discard: (msg: unknown) => handlers.get('discard')!(client, msg),
         sync: () => handlers.get('request-resync')!(client) };
     }
@@ -266,6 +266,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
     const {room, connect, service, capture} = recoveredRoom();
     await room.onCreate();
     const seat = connect();
+    await connect(users[1]).join();
     service.loadSuccessorDiscard.mockResolvedValueOnce({...capture, checkpointVersion: 14});
     await seat.join();
     const previous = structuredClone(capture);
@@ -279,8 +280,43 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
     service.loadSuccessorDiscard.mockResolvedValueOnce({...previous, checkpointVersion: 15});
     await seat.sync();
     expect(service.dealRecoveredReplacements).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      connected: [users[0]], roomId: input.roomId, baseVersion: 10,
+      connected: [users[1], users[0]], roomId: input.roomId, baseVersion: 10,
     }));
+    expect(service.loadSuccessorDiscard).toHaveBeenCalledTimes(5);
+  });
+
+  it('un transporte nuevo tampoco puede retroceder la versión de la mano', async () => {
+    const {room, connect, service, capture} = recoveredRoom();
+    await room.onCreate();
+    const old = connect();
+    service.loadSuccessorDiscard.mockResolvedValueOnce({...capture,checkpointVersion:14});
+    await old.join();
+    room.onLeave(old.client);
+    const next = connect();
+    service.loadSuccessorDiscard.mockResolvedValueOnce({...capture,checkpointVersion:13});
+    await expect(next.join()).rejects.toThrow('Descarte no disponible');
+    expect(next.send).not.toHaveBeenCalled();
+    expect(service.dealRecoveredReplacements).not.toHaveBeenCalled();
+  });
+
+  it('el reparto espera al último transporte antes de solicitar una única operación',async () => {
+    const {room, connect, service, capture} = recoveredRoom();
+    capture.privateState.gameState.phase='COMPLETAR_DESCARTE';
+    capture.privateState.players[0].serverState.pendingDiscardCards=['03-C'];
+    const result=Promise.withResolvers<boolean>();
+    service.dealRecoveredReplacements.mockReturnValueOnce(result.promise);
+    await room.onCreate();
+    const first = connect();
+    await first.join();
+    expect(service.dealRecoveredReplacements).not.toHaveBeenCalled();
+    const second = connect(users[1]);
+    await second.join();
+    await first.sync();
+    expect(service.dealRecoveredReplacements).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      connected:users,baseVersion:10,operationId:expect.any(String),
+    }));
+    result.resolve(false);
+    await result.promise;
     expect(service.loadSuccessorDiscard).toHaveBeenCalledTimes(4);
   });
 

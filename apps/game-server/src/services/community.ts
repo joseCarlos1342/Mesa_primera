@@ -197,7 +197,11 @@ export function installCommunity(namespace: Namespace, scheduleExpiry: (socket: 
       if (!await offer(search, invitation)) return notice('El jugador ya tiene una invitación o dejó de buscar.');
       const live = invitationTable(input.roomId, userId);
       if (!current(socket) || guest.search !== search || !live || invitation.expires <= Date.now()
-          || live.entry !== invitation.entry || live.pique !== invitation.pique) return notice(closed);
+          || live.entry !== invitation.entry || live.pique !== invitation.pique) {
+        // Liberar únicamente la oferta obsoleta, nunca la que pudo sustituirla.
+        await answer(search.key, invitation.id);
+        return notice(closed);
+      }
       for (const client of guest.connections) {
         if (outside(client)) client.emit('invitation', { ...table, from: invitation.from,
           id: invitation.id, expires: invitation.expires });
