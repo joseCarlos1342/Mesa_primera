@@ -76,10 +76,11 @@ export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPl
     return () => { active = false }
   }, [segment.captions])
 
+  // El video sigue montado incluso en caso de error. Los controles de reproducción
+  // leen su referencia de forma síncrona al recibir el evento.
   // En pantalla completa el navegador controla la reproducción y los subtítulos.
   async function expand() {
-    const video = videoRef.current
-    if (!video) return
+    const video = videoRef.current!
     const restore = () => {
       if (document.fullscreenElement === video) return
       video.controls = false
@@ -127,8 +128,7 @@ export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPl
   }
 
   function togglePlay() {
-    const video = videoRef.current
-    if (!video) return
+    const video = videoRef.current!
     if (pending.current) pending.current.resume = video.paused
     if (ended) jump(0, true)
     else if (video.paused) play(video)
@@ -283,7 +283,6 @@ export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPl
               <button type="button" disabled={failed && item.segment === segmentIndex} className="min-h-12 w-full py-2 text-left aria-current:text-brand-gold-light"
                 aria-current={i === step ? 'step' : undefined}
                 onClick={event => {
-                  if (failed && item.segment === segmentIndex) return
                   jump(i)
                   event.currentTarget.closest('details')?.removeAttribute('open')
                   playRef.current?.focus()

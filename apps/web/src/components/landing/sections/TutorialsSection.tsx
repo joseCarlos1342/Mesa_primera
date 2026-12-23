@@ -51,7 +51,10 @@ function TutorialDialog({ tutorial, onSelect, onClose }: { tutorial: TutorialKey
       onKeyDown={(event) => {
         if (event.key !== 'Tab') return
         const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE))
-        if (focusable.length === 0) return
+        if (focusable.length === 0) {
+          event.preventDefault()
+          return
+        }
         const first = focusable[0]
         const last = focusable[focusable.length - 1]
         if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) {
@@ -100,8 +103,7 @@ export function TutorialsSection() {
 
   const scrollRail = useCallback((direction: 1 | -1) => {
     const rail = railRef.current
-    if (!rail) return
-    rail.scrollBy({ left: direction * rail.clientWidth * 0.8, behavior: 'smooth' })
+    rail?.scrollBy({ left: direction * rail.clientWidth * 0.8, behavior: 'smooth' })
   }, [])
 
   return (
