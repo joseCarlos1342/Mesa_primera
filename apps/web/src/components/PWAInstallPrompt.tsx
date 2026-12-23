@@ -22,7 +22,8 @@ export function PWAInstallPrompt() {
     if ((navigator as any).standalone) return;
 
     // Check if dismissed recently (24h cooldown)
-    const dismissed = localStorage.getItem("pwa-install-dismissed");
+    let dismissed: string | null = null;
+    try { dismissed = localStorage.getItem("pwa-install-dismissed"); } catch { /* modo privado */ }
     if (dismissed && Date.now() - parseInt(dismissed) < 86400000) return;
 
     // Detect iOS
@@ -32,39 +33,44 @@ export function PWAInstallPrompt() {
 
     if (isiOS) {
       // iOS doesn't fire beforeinstallprompt — show manual guide
-      setTimeout(() => setShowBanner(true), 3000);
-      return;
+      const timer = window.setTimeout(() => setShowBanner(true), 3000);
+      return () => window.clearTimeout(timer);
     }
 
+    let timer: number;
     const handler = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setTimeout(() => setShowBanner(true), 2000);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setShowBanner(true), 2000);
     };
 
     window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("beforeinstallprompt", handler);
+    };
   }, []);
 
-  const handleInstall = async () => {
-    if (isIOS) {
+  const handleInstall = async (prompt: BeforeInstallPromptEvent | null) => {
+    if (!prompt) {
       setShowIOSGuide(true);
       return;
     }
-    if (!deferredPrompt) return;
-
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === "accepted") {
+    setDeferredPrompt(null);
+    try {
+      await prompt.prompt();
+      const { outcome } = await prompt.userChoice;
+      if (outcome === "accepted") setShowBanner(false);
+    } catch {
       setShowBanner(false);
     }
-    setDeferredPrompt(null);
   };
 
   const handleDismiss = () => {
     setShowBanner(false);
     setShowIOSGuide(false);
-    localStorage.setItem("pwa-install-dismissed", Date.now().toString());
+    try { localStorage.setItem("pwa-install-dismissed", Date.now().toString()); } catch { /* modo privado */ }
   };
 
   if (!showBanner) return null;
@@ -97,13 +103,13 @@ export function PWAInstallPrompt() {
             </div>
           </div>
 
-          <button
+          {(isIOS || deferredPrompt) && <button
             type="button"
-            onClick={handleInstall}
+            onClick={() => handleInstall(deferredPrompt)}
             className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-lg border border-[#8b6b2e]/80 text-lg font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
           >
             {isIOS ? "Ver instrucciones" : "Instalar app"}
-          </button>
+          </button>}
         </div>
       </div>
 

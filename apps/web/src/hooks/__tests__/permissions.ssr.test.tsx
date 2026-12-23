@@ -1,4 +1,6 @@
 /** @jest-environment node */
+import { logoutOneSignalUser, OneSignalPushOptIn } from '@/components/OneSignalPushOptIn'
+import { OrientationPortrait } from '@/components/OrientationPortrait'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { useGamePermissions } from '../useGamePermissions'
 import { useRequirementCheck } from '../useRequirementCheck'
@@ -33,4 +35,9 @@ it('no infiere un servidor remoto para enviar credenciales sin configuración', 
     process.env = env
     Reflect.deleteProperty(globalThis, 'window')
   }
+})
+
+it('no monta controles de notificaciones ni usa el dispositivo durante el render del servidor', async () => {
+  expect(renderToStaticMarkup(<><OneSignalPushOptIn userId="yo" /><OrientationPortrait /></>)).toBe('')
+  await expect(logoutOneSignalUser()).resolves.toBeUndefined()
 })

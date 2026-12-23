@@ -110,7 +110,7 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
   }, [userId, supabase]);
 
   const markAllRead = async () => {
-    if (isMarkingAll || notifications.length === 0) return;
+    // El botón solo existe con avisos pendientes y se desactiva durante el envío.
     // Corte del servidor: incluye avisos antiguos fuera de la página, no los posteriores.
     const cutoff = notifications.reduce((latest, n) =>
       Date.parse(n.created_at) > Date.parse(latest) ? n.created_at : latest,

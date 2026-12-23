@@ -1,10 +1,10 @@
 {
   "edition": "main",
   "web": {
-    "statements": 11,
-    "branches": 157,
-    "functions": 2,
-    "lines": 11
+    "statements": 9,
+    "branches": 128,
+    "functions": 1,
+    "lines": 9
   },
   "game-server": {
     "statements": 0,
@@ -139,7 +139,16 @@
       "apps/web/src/components/game/BrokeLobbyPanel.tsx",
       "apps/web/src/components/game/DepositForm.tsx",
       "apps/web/src/components/game/TransferModal.tsx",
-      "apps/web/src/components/game/saldos-button.tsx"
+      "apps/web/src/components/game/saldos-button.tsx",
+      "apps/web/src/components/NotificationCenter.tsx",
+      "apps/web/src/components/OneSignalPushOptIn.tsx",
+      "apps/web/src/components/OrientationPortrait.tsx",
+      "apps/web/src/components/PWAInstallPrompt.tsx",
+      "apps/web/src/components/providers/AppLockProvider.tsx",
+      "apps/web/src/components/dashboard/PlayerDashboard.tsx",
+      "apps/web/src/components/navigation/BottomNav.tsx",
+      "apps/web/src/components/IssueAttachmentList.tsx",
+      "apps/web/src/components/rules/RulebookAccordion.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

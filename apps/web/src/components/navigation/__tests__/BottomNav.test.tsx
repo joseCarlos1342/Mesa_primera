@@ -65,3 +65,10 @@ describe('BottomNav', () => {
     expect(NAV_ITEMS.map((item) => item.href)).toEqual(['/dashboard', '/lobby', '/wallet', '/friends', '/profile'])
   })
 })
+
+it('conserva los accesos sin marcar una ruta mientras se resuelve la navegación', () => {
+  mockUsePathname.mockReturnValue(null)
+  render(<BottomNav />)
+  expect(screen.getByRole('link', { name: 'Inicio' })).toHaveAttribute('href', '/dashboard')
+  expect(screen.queryByRole('link', { current: 'page' })).toBeNull()
+})

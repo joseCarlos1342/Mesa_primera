@@ -545,6 +545,19 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       consoleSpy.mockRestore()
     })
 
+    it('evita dos altas biométricas simultáneas y libera el bloqueo al cancelar', async () => {
+      const pending = Promise.withResolvers<null>()
+      const create = jest.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(null)
+      Object.defineProperty(navigator, 'credentials', { configurable: true, value: { create } })
+      await act(async () => { render(<AppLockProvider userId="test-user"><ControlConsumer /></AppLockProvider>) })
+      const button = screen.getByTestId('enroll-btn')
+      await act(async () => { button.click(); button.click() })
+      expect(create).toHaveBeenCalledTimes(1)
+      await act(async () => pending.resolve(null))
+      await act(async () => button.click())
+      expect(create).toHaveBeenCalledTimes(2)
+    })
+
     it('enroll retorna error cuando falla la persistencia local inesperadamente', async () => {
       const unexpectedError = new Error('Unexpected error')
       const rawId = Uint8Array.from([1, 2, 3]).buffer
