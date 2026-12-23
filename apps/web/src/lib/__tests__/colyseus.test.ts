@@ -1,3 +1,7 @@
+/**
+ * @jest-environment jsdom
+ * @jest-environment-options {"url":"https://mesa.test/"}
+ */
 type RuntimeWindow = Window & {
   __MESA_PRIMERA_RUNTIME_ENV__?: {
     NEXT_PUBLIC_GAME_SERVER_URL?: string
@@ -47,9 +51,9 @@ describe('colyseus client factory', () => {
     expect(client.url).toBe('https://runtime.example.com')
   })
 
-  it('construye fallback local desde window.location', async () => {
+  it('mantiene HTTPS y el host al derivar la dirección del navegador', async () => {
     const { client } = await loadClientUrl()
 
-    expect(client.url).toBe('http://127.0.0.1:2567')
+    expect(client.url).toBe('https://mesa.test:2567')
   })
 })

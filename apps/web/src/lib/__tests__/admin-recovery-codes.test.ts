@@ -46,3 +46,7 @@ describe('admin recovery codes', () => {
     expect(generateAdminRecoveryCodes(2)).toHaveLength(2)
   })
 })
+
+it('un código compuesto solo por separadores queda vacío', () => {
+  expect(formatAdminRecoveryCode(' --- ---- ')).toBe('')
+})
