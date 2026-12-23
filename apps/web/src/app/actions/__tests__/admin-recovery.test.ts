@@ -28,7 +28,7 @@ function buildSupabase({ user = adminUser, role = 'admin', rpcResult = { data: [
   user?: typeof adminUser | null
   role?: string | null
   rpcResult?: { data: unknown; error: { message: string } | null }
-  recoveryRows?: { id: string; game_id: string; acknowledged_at: string | null }[]
+  recoveryRows?: { id: string; game_id: string; acknowledged_at: string | null }[] | null
   recoveryError?: { message: string } | null
 } = {}) {
   const profileQuery = profileRoleQuery(role)
@@ -127,8 +127,9 @@ describe('getAdminRecoveryIncidentPage', () => {
     jest.clearAllMocks()
   })
 
-  it('valida filtros y solicita una página terminal con cursor estable', async () => {
+  it.each([{ recoveryRows: [] }, { recoveryRows: null }])('valida filtros y cursor sin metadatos de incidencia (%j)', async ({ recoveryRows }) => {
     const supabase = buildSupabase({
+      recoveryRows,
       rpcResult: {
         data: [{
           game_id: '00000000-0000-0000-0000-000000000111',
@@ -708,4 +709,33 @@ describe('closeRecoveryIncident', () => {
     })).resolves.toEqual({ error: 'No fue posible cerrar el incidente' })
     expect(revalidatePath).not.toHaveBeenCalled()
   })
+})
+
+it.each([
+  ['INC-4', 'incident', 'partida', 'partida'],
+  ['INC-4', 'incident', null, 'INC-4'],
+  ['MAN-4', 'game', null, 'objetivo'],
+  ['M-4', 'room', null, 'objetivo'],
+  ['J-4', 'player', null, 'J-4'],
+])('busca %s de clase %s y destino %s con el filtro correcto', async (code, kind, target, expected) => {
+  const client = buildSupabase()
+  client.rpc.mockResolvedValueOnce({
+    data: { kind, id: 'objetivo', target, entries: [], created_at: '2026-07-01', replay: null },
+    error: null,
+  })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await getAdminRecoveryIncidentPage({ query: code! })
+  expect(client.rpc).toHaveBeenNthCalledWith(1, 'admin_tracking_find', { p_reference: code })
+  expect(client.rpc).toHaveBeenNthCalledWith(2, 'list_admin_recovery_incidents_v2', expect.objectContaining({ p_query: expected }))
+})
+
+it('muestra el código del asiento que confirmó el reembolso', async () => {
+  const client = buildSupabase()
+  client.rpc.mockResolvedValueOnce({ data: [{ refund_id: 'r1', ledger_id: 'l1', amount_cents: 500, status: 'completed' }] })
+    .mockResolvedValueOnce({ data: { l1: 'REC-7' } })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await expect(getAdminRecoveryRefunds('00000000-0000-4000-8000-000000000140')).resolves.toMatchObject([
+    { display_reference: 'REC-7', refundId: 'r1', ledgerId: 'l1', amountCents: 500 },
+  ])
+  expect(client.rpc).toHaveBeenLastCalledWith('tracking_labels', { p_kind: 'ledger', p_ids: ['l1'] })
 })

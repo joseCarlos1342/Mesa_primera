@@ -1,7 +1,7 @@
 "use server";
 
 import { labels } from "@/lib/tracking";
-import { hasAal2 } from './admin-guard'
+import { verifyAdmin } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
@@ -31,17 +31,10 @@ export async function getAdminRakeData(page: number = 1, pageSize: number = 50) 
   const supabase = await createClient();
 
   // Validate admin role
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) redirect("/login");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") redirect("/dashboard");
-  if (!await hasAal2(supabase)) redirect("/login/admin/mfa");
+  const { error: authError } = await verifyAdmin(supabase);
+  if (authError === 'No autenticado') redirect("/login");
+  if (authError === 'Acceso denegado') redirect("/dashboard");
+  if (authError) redirect("/login/admin/mfa");
 
   // Fetch rake entries with pagination
   const from = (page - 1) * pageSize;

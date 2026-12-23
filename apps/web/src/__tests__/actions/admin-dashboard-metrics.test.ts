@@ -1,6 +1,12 @@
 /**
  * @jest-environment node
  */
+import { getAuditLog } from '@/app/actions/admin-audit'
+import { getAdminRakeData } from '@/app/actions/admin-rake'
+import { getLedgerEntries } from '@/app/actions/admin-ledger'
+import { getAdminNavCounts } from '@/app/actions/admin-nav'
+import { getAdminRecoveryIncidents } from '@/app/actions/admin-recovery'
+
 import { getAdminDashboardMetrics } from '@/app/actions/admin-dashboard-metrics'
 import { normalizeMetrics, parseMetricsPeriod } from '@/lib/admin-metrics'
 import { createClient } from '@/utils/supabase/server'
@@ -89,5 +95,34 @@ describe('getAdminDashboardMetrics', () => {
   it('redirige sin sesión', async () => {
     mockClient({ user: null })
     await expect(getAdminDashboardMetrics()).rejects.toThrow('NEXT_REDIRECT')
+  })
+})
+
+jest.mock('@/utils/redis', () => ({ checkRateLimit: jest.fn() }))
+
+describe.each([
+  { name: 'auditoría', read: getAuditLog, denial: 'error' },
+  { name: 'ledger', read: getLedgerEntries, denial: 'error' },
+  { name: 'recuperación', read: getAdminRecoveryIncidents, denial: 'error' },
+  { name: 'navegación', read: getAdminNavCounts, denial: 'empty' },
+  { name: 'métricas', read: getAdminDashboardMetrics, denial: 'redirect' },
+  { name: 'ganancias', read: getAdminRakeData, denial: 'redirect' },
+])('acceso a $name', ({ read, denial }) => {
+  it.each([
+    ['sesión', 'No autenticado', '/login'],
+    ['perfil', 'Acceso denegado', '/dashboard'],
+    ['MFA', 'Se requiere autenticación multifactor', '/login/admin/mfa'],
+  ])('rechaza un error de %s incluso con datos aparentemente válidos', async (stage, message, destination) => {
+    const client = mockClient()
+    const error = new Error('sin confirmar')
+    const single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: stage === 'perfil' ? error : null })
+    client.from.mockReturnValue({ select: () => ({ eq: () => ({ single }) }) })
+    if (stage === 'sesión') client.auth.getUser.mockResolvedValue({ data: { user: { id: 'admin-1' } }, error })
+    if (stage === 'MFA') client.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: 'aal2' }, error })
+    if (denial === 'empty') await expect(read()).resolves.toEqual({})
+    else if (denial === 'redirect') await expect(read()).rejects.toMatchObject({ digest: expect.stringContaining(';' + destination + ';') })
+    else await expect(read()).rejects.toThrow(message)
+    expect(client.from.mock.calls).toEqual(stage === 'sesión' ? [] : [['profiles']])
+    expect(client.rpc).not.toHaveBeenCalled()
   })
 })

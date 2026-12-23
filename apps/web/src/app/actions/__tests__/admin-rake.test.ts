@@ -230,7 +230,7 @@ describe('getAdminRakeData', () => {
     ]
     const rakeQuery = rakeEntriesQuery(rakeRows, 2)
     const winQuery = winsQuery([{ game_id: 'game-with-win', amount_cents: 10000 }])
-    const profileQuery = profilesQuery([{ id: 'winner-1', username: 'Ana' }])
+    const profileQuery = profilesQuery([])
     const allRake = amountListQueryWithEq([{ amount_cents: 500 }, { amount_cents: 300 }])
     const rake24h = amountListQueryWithGte([{ amount_cents: 500 }])
     const rake7d = amountListQueryWithGte([{ amount_cents: 500 }, { amount_cents: 300 }])
@@ -248,7 +248,7 @@ describe('getAdminRakeData', () => {
     const result = await getAdminRakeData()
 
     expect(result.entries).toEqual([
-      expect.objectContaining({ id: 'rake-1', win_amount: 10000 }),
+      expect.objectContaining({ id: 'rake-1', winner_username: 'Desconocido', win_amount: 10000 }),
       expect.objectContaining({ id: 'rake-2', win_amount: 0 }),
     ])
   })
