@@ -1,5 +1,6 @@
 """La evidencia pública solo acredita matrices completas del mismo checkout."""
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -38,6 +39,7 @@ class Evidencia(unittest.TestCase):
                 self.suite("passed", **kwargs)
             data = json.loads((self.target / "juego.json").read_text())
             self.assertFalse(data["ok"])
+            self.assertEqual(data["run"], self.target.name)
 
     def test_un_fallo_solo_indica_el_origen(self):
         with self.assertRaises(SystemExit):
@@ -57,8 +59,76 @@ class Evidencia(unittest.TestCase):
     def test_cambiar_de_commit_o_editar_impide_emitir_el_cierre(self):
         for status, commit in [("", "def"), (" M archivo", "abc")]:
             with patch.object(ensayo.sp, "check_output", side_effect=[commit, status]), self.assertRaises(SystemExit):
-                ensayo.finish(self.target, "abc", "once")
+                ensayo.finish(self.target, "abc", "once", datetime.now(timezone.utc))
             self.assertFalse((self.target / "cierre.json").exists())
         with patch.object(ensayo.sp, "check_output", side_effect=["abc", ""]):
-            ensayo.finish(self.target, "abc", "once")
-        self.assertEqual(json.loads((self.target / "cierre.json").read_text())["commit"], "abc")
+            ensayo.finish(self.target, "abc", "once", datetime.now(timezone.utc))
+        close = json.loads((self.target / "cierre.json").read_text())
+        self.assertEqual((close["commit"], close["run"]), ("abc", self.target.name))
+        self.assertLessEqual(close["started"], close["finished"])
+
+    def prepare_series(self):
+        self.multi = {("mesa.spec.ts", 1, "reserva", "general")}
+        self.other = {("admin.spec.ts", 2, "lectura", "admin")}
+        self.series = []
+        for i in range(3):
+            run = self.target / f"20261223T0{i}0000Z-0000000{i}"
+            run.mkdir()
+            self.series.append(run)
+            common = dict(commit="abc", edition=ensayo.EDITION, run=run.name)
+            close = dict(common, mode="full", started=f"2026-12-23T0{i}:00:00.900000+00:00",
+                         finished=f"2026-12-23T0{i}:45:00+00:00")
+            (run / "cierre.json").write_text(json.dumps(close))
+            for n in range(11):
+                name = f"multijugador-{n}" if n else "navegador"
+                cases = [dict(file=f, line=l, title=t, project=p, runs=1, status="passed")
+                         for f, l, t, p in (self.multi if n else self.other)]
+                data = dict(common, suite=name, ok=True, cases=cases)
+                (run / (name + ".json")).write_text(json.dumps(data))
+
+    def test_tres_matrices_del_candidato_y_sin_saltos(self):
+        self.prepare_series()
+        self.assertEqual(ensayo.verify_series(self.target, "abc", self.multi, self.other), 33)
+        # Una cuarta ejecución interrumpida impide aprovechar tres cierres anteriores.
+        (self.target / "20261223T030000Z-00000003").mkdir()
+        with self.assertRaises(SystemExit):
+            ensayo.verify_series(self.target, "abc", self.multi, self.other)
+
+    def test_no_valen_cierres_parciales_ajenos_o_reutilizados(self):
+        self.prepare_series()
+        path = self.series[1] / "cierre.json"
+        original = json.loads(path.read_text())
+        for change in [dict(run=self.series[0].name), dict(commit="def"), dict(edition="otra"), dict(mode="once"),
+                       dict(finished="2026-12-23T00:45:00+00:00"), dict(finished="inválida")]:
+            path.write_text(json.dumps(dict(original, **change)))
+            with self.subTest(change=change), self.assertRaises(SystemExit):
+                ensayo.verify_series(self.target, "abc", self.multi, self.other)
+
+    def test_contrasta_cada_vuelta_con_el_inventario_del_candidato(self):
+        self.prepare_series()
+        for suite in ("navegador", "multijugador-9"):
+            path = self.series[1] / (suite + ".json")
+            original = json.loads(path.read_text())
+            case, = original["cases"]
+            for change in [dict(ok=False), dict(suite="otra"), dict(edition="otra"), dict(commit="def"),
+                           dict(cases=[]), dict(cases=[case, case]), dict(cases=[dict(case, status="skipped")]),
+                           dict(cases=[dict(case, runs=2)]), dict(cases=[dict(case, title="sustituto")])]:
+                path.write_text(json.dumps(dict(original, **change)))
+                with self.subTest(suite=suite, change=change), self.assertRaises(SystemExit):
+                    ensayo.verify_series(self.target, "abc", self.multi, self.other)
+            path.write_text(json.dumps(original))
+
+    def test_no_admite_una_vuelta_copiada_de_otra_serie(self):
+        self.prepare_series()
+        name = "multijugador-9.json"
+        (self.series[2] / name).write_bytes((self.series[0] / name).read_bytes())
+        with self.assertRaises(SystemExit):
+            ensayo.verify_series(self.target, "abc", self.multi, self.other)
+
+    def test_distingue_dos_series_separadas_por_menos_de_un_segundo(self):
+        self.prepare_series()
+        path = self.series[0] / "cierre.json"
+        close = json.loads(path.read_text())
+        close["finished"] = "2026-12-23T01:00:00.200000+00:00"
+        path.write_text(json.dumps(close))
+        self.assertEqual(ensayo.verify_series(self.target, "abc", self.multi, self.other), 33)
