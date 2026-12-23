@@ -29,8 +29,8 @@ export function OtpResendControl({
     return () => clearTimeout(timer)
   }, [cooldown])
 
+  const disabled = sending || cooldown > 0 || !phone.trim()
   const handleResend = async () => {
-    if (sending || cooldown > 0 || !phone.trim()) return
     setSending(true)
     setNotice(null)
     setError(null)
@@ -55,8 +55,8 @@ export function OtpResendControl({
         ¿Problemas con el SMS?{' '}
         <button
           type="button"
-          onClick={() => void handleResend()}
-          disabled={sending || cooldown > 0 || !phone.trim()}
+          onClick={disabled ? undefined : handleResend}
+          disabled={disabled}
           className={`${authTextLink} disabled:cursor-not-allowed disabled:opacity-60`}
         >
           {sending

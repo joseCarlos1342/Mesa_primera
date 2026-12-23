@@ -21,8 +21,8 @@ export async function resolveRecoveredRoom(roomIdInput: string): Promise<Recover
   if (!roomId.success) return null;
 
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return null;
 
   const { data, error } = await supabase.rpc("resolve_player_recovery_room", {
     p_original_room_id: roomId.data,

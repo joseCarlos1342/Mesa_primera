@@ -34,6 +34,13 @@ describe('VerifyPage', () => {
     mockUseActionState.mockReturnValue([null, formAction, false])
   })
 
+  it('sin teléfono no habilita el reenvío ni suplanta un destinatario', () => {
+    setSearchParams({})
+    const { container } = render(<VerifyPage />)
+    expect(container.querySelector('input[name="phone"]')).toHaveValue('')
+    expect(screen.getByRole('button', { name: /reintentar envío/i })).toBeDisabled()
+  })
+
   it('renderiza telefono y conserva phone/flow en inputs ocultos', () => {
     const { container } = render(<VerifyPage />)
 

@@ -46,13 +46,13 @@ function PlayerLoginContent() {
 
   function validatePhone(value: string) {
     const result = phoneSchema.safeParse(value.trim())
-    setPhoneError(result.success ? null : result.error.issues?.[0]?.message ?? 'Número inválido')
+    setPhoneError(result.success ? null : result.error.issues[0].message)
     return result.success
   }
 
   function validatePin(value: string) {
     const result = pinSchema.safeParse(value.trim())
-    setPinError(result.success ? null : result.error.issues?.[0]?.message ?? 'Clave inválida')
+    setPinError(result.success ? null : result.error.issues[0].message)
   }
 
   async function handlePhoneBlur(value: string) {

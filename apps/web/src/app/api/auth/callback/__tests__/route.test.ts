@@ -41,6 +41,13 @@ describe('GET /api/auth/callback', () => {
     })
   })
 
+  it.each([null, { id: 'user-1' }])('exige una sesión confirmada tras el intercambio (%j)', async user => {
+    getUser.mockResolvedValueOnce({ data: { user }, error: new Error('sin confirmar') })
+    const response = await GET(request('https://mesa.test/api/auth/callback?code=prueba'))
+    expect(response.headers.get('location')).toBe('https://mesa.test/login/player?error=no_user')
+    expect(maybeSingle).not.toHaveBeenCalled()
+  })
+
   it('rechaza callbacks sin code', async () => {
     const response = await GET(request('https://mesa.test/api/auth/callback'))
 

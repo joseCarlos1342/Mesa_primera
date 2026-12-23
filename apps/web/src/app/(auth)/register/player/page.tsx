@@ -40,15 +40,11 @@ export default function PlayerRegisterPage() {
     })
   }
 
-  function validateField(field: string, value: string) {
+  const fields = { fullName: fullNameSchema, nickname: nicknameSchema, phone: phoneSchema }
+  function validateField(field: keyof typeof fields, value: string) {
     touch(field)
-    let result
-    if (field === 'fullName') result = fullNameSchema.safeParse(value.trim())
-    else if (field === 'nickname') result = nicknameSchema.safeParse(value.trim())
-    else if (field === 'phone') result = phoneSchema.safeParse(value.trim())
-    else return
-
-    setError(field, result.success ? null : result.error.issues?.[0]?.message ?? 'Campo inválido')
+    const result = fields[field].safeParse(value.trim())
+    setError(field, result.success ? null : result.error.issues[0].message)
   }
 
   function displayError(field: string) {

@@ -1,10 +1,10 @@
 {
   "edition": "main",
   "web": {
-    "statements": 35,
-    "branches": 219,
+    "statements": 28,
+    "branches": 192,
     "functions": 2,
-    "lines": 35
+    "lines": 28
   },
   "game-server": {
     "statements": 0,
@@ -111,7 +111,22 @@
       "apps/web/src/app/actions/admin-recovery.ts",
       "apps/web/src/app/actions/admin-sanctions.ts",
       "apps/web/src/app/actions/admin-settings.ts",
-      "apps/web/src/app/api/admin/recovery/export/route.ts"
+      "apps/web/src/app/api/admin/recovery/export/route.ts",
+      "apps/web/src/app/(auth)/login/admin/page.tsx",
+      "apps/web/src/app/(auth)/login/player/page.tsx",
+      "apps/web/src/app/(auth)/login/player/device-verify/page.tsx",
+      "apps/web/src/app/(auth)/login/player/verify/page.tsx",
+      "apps/web/src/app/(auth)/recovery/page.tsx",
+      "apps/web/src/app/(auth)/recovery/pin/page.tsx",
+      "apps/web/src/app/(auth)/recovery/verify/page.tsx",
+      "apps/web/src/app/(auth)/register/player/page.tsx",
+      "apps/web/src/app/(auth)/register/player/pin/page.tsx",
+      "apps/web/src/app/(auth)/register/player/verify/page.tsx",
+      "apps/web/src/components/auth/AdminAuthShell.tsx",
+      "apps/web/src/components/auth/OtpResendControl.tsx",
+      "apps/web/src/app/actions/recovery.ts",
+      "apps/web/src/app/(auth)/register/player/complete/page.tsx",
+      "apps/web/src/app/api/auth/callback/route.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

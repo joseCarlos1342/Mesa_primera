@@ -34,6 +34,13 @@ describe('RecoveryVerifyPage', () => {
     mockUseActionState.mockReturnValue([null, formAction, false])
   })
 
+  it('sin teléfono no habilita el reenvío ni suplanta un destinatario', () => {
+    setSearchParams({})
+    const { container } = render(<RecoveryVerifyPage />)
+    expect(container.querySelector('input[name="phone"]')).toHaveValue('')
+    expect(screen.getByRole('button', { name: /reintentar envío/i })).toBeDisabled()
+  })
+
   it('renderiza recuperacion con telefono y flujo recovery', () => {
     const { container } = render(<RecoveryVerifyPage />)
 

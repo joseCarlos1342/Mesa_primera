@@ -92,6 +92,10 @@ describe('CompleteGoogleRegistrationPage', () => {
     expect(nickname).not.toHaveAttribute('aria-invalid')
     expect(nickname.className).toContain('border-[#2ecc71]/70')
     expect(screen.getAllByTestId('field-valid')).toHaveLength(3)
+    fireEvent.change(nickname, { target: { value: 'a'.repeat(18) } })
+    expect(screen.getByText('18/20')).not.toHaveClass('text-brand-gold-light')
+    fireEvent.change(nickname, { target: { value: 'a'.repeat(19) } })
+    expect(screen.getByText('19/20')).toHaveClass('text-brand-gold-light')
   })
 
   it('mantiene el formulario disponible cuando Google no aporta datos', async () => {

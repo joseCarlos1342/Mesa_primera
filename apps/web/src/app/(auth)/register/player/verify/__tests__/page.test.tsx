@@ -37,6 +37,13 @@ describe('RegisterVerifyPage', () => {
     setupActionState()
   })
 
+  it('sin teléfono no habilita el reenvío ni suplanta un destinatario', () => {
+    mockUseSearchParams.mockReturnValue({ get: () => null })
+    const { container } = render(<RegisterVerifyPage />)
+    expect(container.querySelector('input[name="phone"]')).toHaveValue('')
+    expect(screen.getByRole('button', { name: /reintentar envío/i })).toBeDisabled()
+  })
+
   it('renderiza el teléfono, los hidden inputs y el CTA base', () => {
     const { container } = render(<RegisterVerifyPage />)
 

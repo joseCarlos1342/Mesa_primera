@@ -44,9 +44,9 @@ export async function GET(request: Request) {
   }
 
   // Session is now set in cookies. Get the authenticated user.
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user }, error: authError } = await supabase.auth.getUser()
 
-  if (!user) {
+  if (authError || !user) {
     console.error('[OAUTH_CALLBACK] No user after code exchange')
     return NextResponse.redirect(`${origin}/login/player?error=no_user`)
   }
