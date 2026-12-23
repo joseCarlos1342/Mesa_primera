@@ -111,12 +111,17 @@ DO $$ BEGIN
   END IF;
 END $$;
 INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types) VALUES
-  ('deposits','deposits',false,NULL,NULL),
   ('support-attachments','support-attachments',false,10485760,
     ARRAY['image/jpeg','image/png','image/webp','image/gif','application/pdf']),
   ('issue-attachments','issue-attachments',false,10485760,ARRAY['image/jpeg','image/png','image/webp'])
 ON CONFLICT (id) DO NOTHING;
 SQL
+
+# El volcado no contiene las políticas del esquema administrado de Storage.
+# Restaurar el bucket privado y sus políticas desde la migración de estable.
+if [[ "$REMOTE_VERSION" -ge 20260304000002 ]]; then
+  cp "$ROOT/supabase/migrations/20260304000002_storage_deposits.sql" "$WORK/supabase/migrations/"
+fi
 
 pending=0
 for f in "$ROOT"/supabase/migrations/*.sql; do

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type BrowserContext } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { createLocalAccount, createLocalPlayers, psqlQuery, seatPlayerByUI, seedLocalTable, type QaPlayer } from './helpers/qa-etapa3'
 import { mkdirSync } from 'node:fs'
@@ -74,23 +74,34 @@ function slug(route: string) {
   return clean.replace(/[/?=&]+/g, '_') || 'dashboard'
 }
 
-async function discoverDynamicRoutes(page: Page) {
+async function discoverDynamicRoutes(context: BrowserContext) {
   const found: string[] = []
   for (const source of DYNAMIC_SOURCES) {
-    await page.goto(source.from)
-    const firstDetail = async () => {
-      const hrefs = await page.locator('a[href^="/admin/"]').evaluateAll((links) =>
-        links.map((link) => link.getAttribute('href') ?? ''),
-      )
-      if (source.from === '/admin/tables' && espectador) return hrefs.find(href => href === espectador)
-      return hrefs.find((href) => source.pattern.test(href))
-    }
-    if (!ONLY) {
-      await expect.poll(firstDetail, {
-        message: 'Falta un caso de prueba para el detalle de ' + source.from,
-      }).toBeDefined()
-    }
-    const match = await firstDetail()
+    // Una redirección tardía de una lista no debe cancelar la navegación de la siguiente.
+    const match = await test.step('Descubrir detalle en ' + source.from, async () => {
+      const page = await context.newPage()
+      try {
+        const response = await page.goto(source.from)
+        expect(response?.status()).toBe(200)
+        await expect(page).toHaveURL(source.from)
+        const links = page.locator('a[href^="/admin/"]')
+        let detail: string | undefined
+        const firstDetail = async () => {
+          const hrefs = await links.evaluateAll(items => items.map(item => item.getAttribute('href') ?? ''))
+          detail = source.from === '/admin/tables' && espectador
+            ? hrefs.find(href => href === espectador)
+            : hrefs.find(href => source.pattern.test(href))
+          return detail
+        }
+        if (ONLY) return await firstDetail()
+        await expect.poll(firstDetail, {
+          message: 'Falta un caso de prueba para el detalle de ' + source.from,
+        }).toBeDefined()
+        return detail
+      } finally {
+        await page.close()
+      }
+    })
     if (match) found.push(match)
   }
   return found
@@ -154,9 +165,7 @@ test('recorrido visual del admin', async ({ browser, baseURL }) => {
   const problems: string[] = []
 
   const discoveryContext = await browser.newContext({ storageState: statePath })
-  const discoveryPage = await discoveryContext.newPage()
-  const dynamicRoutes = await discoverDynamicRoutes(discoveryPage)
-  await discoveryContext.close()
+  const dynamicRoutes = await discoverDynamicRoutes(discoveryContext).finally(() => discoveryContext.close())
 
   const routes = [...STATIC_ROUTES, ...dynamicRoutes].filter(
     (route) => !ONLY || ONLY.some((only) => route.includes(only)),

@@ -2,7 +2,7 @@ import { test as base, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { REPO_ROOT } from './helpers/admin-session'
-import { createLocalPlayers, getWallets, LOCAL_WEB_URL, psqlQuery, type QaPlayer } from './helpers/qa-etapa3'
+import { createLocalAccount, createLocalPlayers, getWallets, LOCAL_WEB_URL, psqlQuery, type QaPlayer } from './helpers/qa-etapa3'
 
 const test = base.extend<{ player: QaPlayer }>({
   player: async ({ browser }, use) => {
@@ -34,6 +34,28 @@ test('jugador solicita un depósito sin acreditar saldo antes de revisión', asy
     where d.user_id=:'uid'::uuid and d.status='pending' and d.amount_cents=2000000
     and split_part(o.name,'/',1)=:'uid'`, { uid: userId })).toBe('1')
   expect(getWallets([userId])).toEqual(before)
+
+  // Comprobar la misma carpeta con dos identidades reales del clon. La escritura
+  // de control y la denegada se ensayan en una transacción que nunca se confirma.
+  const other = await createLocalAccount(randomUUID().slice(0, 8), 2)
+  expect(psqlQuery(`begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub = :'uid';
+    select count(*) from storage.objects where bucket_id='deposits' and (storage.foldername(name))[1]=:'uid';
+    set local request.jwt.claim.sub = :'other';
+    select count(*) from storage.objects where bucket_id='deposits' and (storage.foldername(name))[1]=:'uid';
+    set local qa.owner = :'uid';
+    do $check$
+    begin
+      insert into storage.objects(bucket_id,name) values ('deposits',auth.uid()::text||'/propio.png');
+      begin
+        insert into storage.objects(bucket_id,name) values ('deposits',current_setting('qa.owner')||'/ajeno.png');
+        raise exception 'Se permitió escribir en una carpeta ajena';
+      exception when insufficient_privilege then
+        if position('row-level security' in sqlerrm) = 0 then raise; end if;
+      end;
+    end $check$;
+    rollback;`, { uid: userId, other: other.userId })).toBe('1\n0')
   await page.screenshot({ path: shot('player-deposit'), fullPage: true })
 })
 

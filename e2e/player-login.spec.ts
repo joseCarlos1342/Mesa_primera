@@ -57,8 +57,12 @@ test.describe('Acceso del jugador', () => {
       await submit(page)
       await expect(page.getByRole('heading', { name: 'Algo salió mal' })).toBeVisible()
       expect(rejected).toBe(1)
-      await expect(page.getByRole('link', { name: 'Volver al inicio' })).toHaveAttribute('href', '/?portada=1')
+      const home = page.getByRole('link', { name: 'Volver al inicio' })
+      await expect(home).toHaveAttribute('href', '/')
       await expect(page.getByRole('main')).not.toContainText('dato-interno-no-publico')
+      await home.click()
+      await expect(page).toHaveURL('/')
+      await expect(page.getByRole('heading', { level: 1, name: /primera riverada/i })).toBeVisible()
       expect((await context.cookies()).some(c => c.name === 'session_device_id')).toBe(false)
     })
   }
