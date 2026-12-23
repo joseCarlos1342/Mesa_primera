@@ -58,6 +58,13 @@ describe('UserLedgerDetailPage', () => {
     })
   })
 
+  it('identifica la cuenta por usuario si el nombre completo falta', async () => {
+    mockGetUserProfile.mockResolvedValueOnce({ id: 'user-1', full_name: '', username: 'ana', balance: 0 })
+    render(await UserLedgerDetailPage({ params: Promise.resolve({ userId: 'user-1' }) }))
+    expect(screen.getByRole('heading', { name: 'ana' })).toBeVisible()
+    expect(screen.getByText('ID: user-1')).toBeVisible()
+  })
+
   it('carga detalle de ledger por usuario y calcula totales visibles', async () => {
     render(await UserLedgerDetailPage({ params: Promise.resolve({ userId: 'user-1' }) }))
 

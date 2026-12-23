@@ -41,6 +41,34 @@ describe('CloseRecoveryIncident', () => {
     expect(closeButton).toBeEnabled()
   })
 
+  it('una segunda activación antes del repintado no duplica la operación', async () => {
+    render(<CloseRecoveryIncident incidentId="registro-1" />)
+    fireEvent.click(screen.getByText('Cerrar incidente', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Comprobado manualmente' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    const button = screen.getByRole('button', { name: /cerrar incidente/i })
+    mockCloseRecoveryIncident.mockImplementationOnce(async () => {
+      fireEvent.click(button)
+      return { error: 'Operación pendiente de revisar' }
+    }).mockResolvedValue({ error: 'Duplicada' })
+    fireEvent.click(button)
+    expect(await screen.findByText('Operación pendiente de revisar')).toBeVisible()
+    expect(mockCloseRecoveryIncident).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(button).toBeEnabled()
+  })
+
+  it('exige confirmar de nuevo al cambiar el registro en pantalla', () => {
+    const view = render(<CloseRecoveryIncident incidentId="registro-1" />)
+    fireEvent.click(screen.getByText('Cerrar incidente', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Solo para el primero' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    view.rerender(<CloseRecoveryIncident incidentId="registro-2" />)
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: /cerrar incidente/i })).toBeDisabled()
+  })
+
   it('envía el motivo recortado y refresca después de cerrar el incidente', async () => {
     mockCloseRecoveryIncident.mockResolvedValue({ data: { incidentId: 'incident-1', closedAt: '2026-07-27T03:00:00.000Z', alreadyClosed: false } })
     render(<CloseRecoveryIncident incidentId="incident-1" />)

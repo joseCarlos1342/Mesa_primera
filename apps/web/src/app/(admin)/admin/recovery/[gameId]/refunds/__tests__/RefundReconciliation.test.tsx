@@ -32,6 +32,34 @@ describe('RefundReconciliation', () => {
     expect(submit).toBeEnabled()
   })
 
+  it('una segunda activación antes del repintado no duplica la operación', async () => {
+    render(<RefundReconciliation refundId="registro-1" />)
+    fireEvent.click(screen.getByText('Conciliar refund', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Comprobado manualmente' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    const button = screen.getByRole('button', { name: /confirmar conciliación/i })
+    mockReconcileRecoveryRefund.mockImplementationOnce(async () => {
+      fireEvent.click(button)
+      return { error: 'Operación pendiente de revisar' }
+    }).mockResolvedValue({ error: 'Duplicada' })
+    fireEvent.click(button)
+    expect(await screen.findByText('Operación pendiente de revisar')).toBeVisible()
+    expect(mockReconcileRecoveryRefund).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(button).toBeEnabled()
+  })
+
+  it('exige confirmar de nuevo al cambiar el registro en pantalla', () => {
+    const view = render(<RefundReconciliation refundId="registro-1" />)
+    fireEvent.click(screen.getByText('Conciliar refund', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Solo para el primero' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    view.rerender(<RefundReconciliation refundId="registro-2" />)
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: /confirmar conciliación/i })).toBeDisabled()
+  })
+
   it('reutiliza la action de reconciliación sin enviar monto ni jugador', async () => {
     mockReconcileRecoveryRefund.mockResolvedValue({ data: { refundId: '00000000-0000-4000-8000-000000000141', ledgerId: '00000000-0000-4000-8000-000000000143', alreadyReconciled: false } })
     render(<RefundReconciliation refundId="00000000-0000-4000-8000-000000000141" />)

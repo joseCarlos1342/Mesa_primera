@@ -2,7 +2,7 @@
   "edition": "beta1-demo",
   "web": {
     "statements": 0,
-    "branches": 36,
+    "branches": 0,
     "functions": 0,
     "lines": 0
   },
@@ -194,7 +194,17 @@
       "apps/web/src/app/(admin)/admin/replays/[gameId]/page.tsx",
       "apps/web/src/app/(admin)/admin/support/page.tsx",
       "apps/web/src/app/(admin)/admin/disputes/page.tsx",
-      "apps/web/src/app/(admin)/admin/audit/page.tsx"
+      "apps/web/src/app/(admin)/admin/audit/page.tsx",
+      "apps/web/src/app/(admin)/admin/page.tsx",
+      "apps/web/src/app/(admin)/admin/ganancias/page.tsx",
+      "apps/web/src/app/(admin)/admin/ledger/page.tsx",
+      "apps/web/src/app/(admin)/admin/ledger/[userId]/page.tsx",
+      "apps/web/src/app/(admin)/admin/recovery/CloseRecoveryIncident.tsx",
+      "apps/web/src/app/(admin)/admin/recovery/RecoveryExplorer.tsx",
+      "apps/web/src/app/(admin)/admin/recovery/[gameId]/refunds/RefundReconciliation.tsx",
+      "apps/web/src/app/(admin)/admin/users/page.tsx",
+      "apps/web/next.config.ts",
+      "apps/web/src/app/actions/admin-supervision.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

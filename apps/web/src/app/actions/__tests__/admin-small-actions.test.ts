@@ -296,6 +296,16 @@ describe('admin supervision actions', () => {
     expect(logAdminAction).not.toHaveBeenCalled()
   })
 
+  it('identifica la sala por su código sin cambiar la identidad guardada en Redis', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: { 'room-1': 'SAL-42' }, error: null })
+    const supabase = { ...queuedSupabase({ profiles: [roleQuery()] }), rpc }
+    jest.mocked(createClient).mockResolvedValueOnce(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    ;(redis.setex as jest.Mock).mockResolvedValueOnce('OK')
+    await expect(generateSupervisionToken('room-1')).resolves.toEqual({ token: 'token-123', display_reference: 'SAL-42' })
+    expect(rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'room', p_ids: ['room-1'] })
+    expect(redis.setex).toHaveBeenCalledWith('supervision:room-1:token-123', 60, JSON.stringify({ adminId: 'admin-123', roomId: 'room-1' }))
+  })
+
   it('genera un token de supervisión en Redis con TTL de 60 segundos', async () => {
     const supabase = queuedSupabase({ profiles: [roleQuery('admin')] })
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
