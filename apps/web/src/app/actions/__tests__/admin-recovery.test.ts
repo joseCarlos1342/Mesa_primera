@@ -412,6 +412,18 @@ describe('recibos de recuperación', () => {
 
   beforeEach(() => { jest.clearAllMocks() })
 
+  it('descarta confirmaciones de otra sesión antes de tocar las RPC o el límite de reintentos', async () => {
+    const client = buildSupabase({ user: { id: 'otro-admin' } })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    const input = { adminId: adminUser.id, reason, confirmed: true, incidentId: id, refundId: id }
+    const changed = { error: 'Cambió la sesión. Vuelve a revisar la operación.' }
+    expect(await closeRecoveryIncident(input)).toEqual(changed)
+    expect(await reconcileRecoveryRefund(input)).toEqual(changed)
+    expect(client.rpc).not.toHaveBeenCalled()
+    expect(checkRateLimit).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
   it.each([
     { success: 'false' }, { refund_id: other }, { ledger_id: '   ' },
     { already_reconciled: 'false' }, { error: 'contradicción' },

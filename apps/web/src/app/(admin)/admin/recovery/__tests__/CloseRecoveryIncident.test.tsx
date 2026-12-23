@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { AdminSession } from '@/components/admin/shell/admin-session'
 import { useRouter } from 'next/navigation'
 import { closeRecoveryIncident } from '@/app/actions/admin-recovery'
 import { CloseRecoveryIncident } from '../CloseRecoveryIncident'
+
+jest.mock('@/utils/supabase/client', () => ({
+  createClient: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } }) } }),
+}))
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
@@ -71,12 +76,13 @@ describe('CloseRecoveryIncident', () => {
 
   it('envía el motivo recortado y refresca después de cerrar el incidente', async () => {
     mockCloseRecoveryIncident.mockResolvedValue({ data: { incidentId: 'incident-1', closedAt: '2026-07-27T03:00:00.000Z', alreadyClosed: false } })
-    render(<CloseRecoveryIncident incidentId="incident-1" />)
+    render(<AdminSession adminId="operador-1"><CloseRecoveryIncident incidentId="incident-1" /></AdminSession>)
     prepareValidClose()
 
     fireEvent.click(screen.getByRole('button', { name: /cerrar incidente/i }))
 
     await waitFor(() => expect(mockCloseRecoveryIncident).toHaveBeenCalledWith({
+      adminId: 'operador-1',
       incidentId: 'incident-1',
       reason: 'Motivo operativo confirmado.',
       confirmed: true,

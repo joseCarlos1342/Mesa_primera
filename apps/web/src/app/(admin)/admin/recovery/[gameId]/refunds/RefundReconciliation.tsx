@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from 'react'
 import { buttonClasses } from '@/components/admin/ui/button'
 import { controlClasses } from '@/components/admin/ui/field'
+import { useAdminId } from '@/components/admin/shell/admin-session'
 import { useRouter } from 'next/navigation'
 import { reconcileRecoveryRefund } from '@/app/actions/admin-recovery'
 
@@ -13,6 +14,7 @@ export function RefundReconciliation({ refundId }: { refundId: string }) {
 function ConfirmationForm({ refundId }: { refundId: string }) {
   const sending = useRef(false)
   const router = useRouter()
+  const adminId = useAdminId()
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -25,7 +27,7 @@ function ConfirmationForm({ refundId }: { refundId: string }) {
     setMessage(null)
     startTransition(async () => {
       try {
-        const result = await reconcileRecoveryRefund({ refundId, reason: reason.trim() })
+        const result = await reconcileRecoveryRefund({ adminId, refundId, reason: reason.trim() })
         if ('error' in result) {
           setMessage(result.error)
           return

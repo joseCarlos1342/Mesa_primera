@@ -56,6 +56,7 @@ export async function getPendingWithdrawals(requestId?: string) {
       .from('withdrawal_requests')
       .select('*')
       .eq('id', requestId)
+      .eq('status', 'pending')
     : await supabase
     .from('withdrawal_requests')
     .select('*')

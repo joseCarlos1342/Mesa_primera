@@ -161,7 +161,7 @@ describe('Withdrawals Server Actions', () => {
   // ── getPendingWithdrawals ──────────────────────────────
 
   it('busca la solicitud indicada por ID sin listar otras solicitudes', async () => {
-    const eq = jest.fn().mockResolvedValue({ data: [], error: null })
+    const eq = jest.fn().mockImplementationOnce(function (this: unknown) { return this }).mockResolvedValue({ data: [], error: null })
     const client = {
       auth: {
         getUser: async () => ({ data: { user: { id: 'admin' } } }),
@@ -174,6 +174,7 @@ describe('Withdrawals Server Actions', () => {
     await expect(getPendingWithdrawals('solicitud')).resolves.toEqual({ withdrawals: [] })
     expect(client.from).toHaveBeenLastCalledWith('withdrawal_requests')
     expect(eq).toHaveBeenCalledWith('id', 'solicitud')
+    expect(eq).toHaveBeenCalledWith('status', 'pending')
   })
 
   it('deniega el acceso si Auth falla sin una excepción tipada', async () => {

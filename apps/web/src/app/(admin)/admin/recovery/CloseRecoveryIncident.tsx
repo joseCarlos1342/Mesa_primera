@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from 'react'
 import { buttonClasses } from '@/components/admin/ui/button'
 import { controlClasses } from '@/components/admin/ui/field'
+import { useAdminId } from '@/components/admin/shell/admin-session'
 import { useRouter } from 'next/navigation'
 import { closeRecoveryIncident } from '@/app/actions/admin-recovery'
 
@@ -13,6 +14,7 @@ export function CloseRecoveryIncident({ incidentId }: { incidentId: string }) {
 function ConfirmationForm({ incidentId }: { incidentId: string }) {
   const sending = useRef(false)
   const router = useRouter()
+  const adminId = useAdminId()
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +27,7 @@ function ConfirmationForm({ incidentId }: { incidentId: string }) {
     setError(null)
     startTransition(async () => {
       try {
-        const result = await closeRecoveryIncident({ incidentId, reason: reason.trim(), confirmed })
+        const result = await closeRecoveryIncident({ adminId, incidentId, reason: reason.trim(), confirmed })
         if ('error' in result) {
           setError(result.error)
           return

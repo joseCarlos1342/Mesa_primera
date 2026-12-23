@@ -1,10 +1,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RefundReconciliation } from '../RefundReconciliation'
 import { reconcileRecoveryRefund } from '@/app/actions/admin-recovery'
+import { AdminSession } from '@/components/admin/shell/admin-session'
 import { useRouter } from 'next/navigation'
 
 jest.mock('@/app/actions/admin-recovery', () => ({
   reconcileRecoveryRefund: jest.fn(),
+}))
+
+jest.mock('@/utils/supabase/client', () => ({
+  createClient: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } }) } }),
 }))
 
 jest.mock('next/navigation', () => ({
@@ -62,13 +67,14 @@ describe('RefundReconciliation', () => {
 
   it('reutiliza la action de reconciliación sin enviar monto ni jugador', async () => {
     mockReconcileRecoveryRefund.mockResolvedValue({ data: { refundId: '00000000-0000-4000-8000-000000000141', ledgerId: '00000000-0000-4000-8000-000000000143', alreadyReconciled: false } })
-    render(<RefundReconciliation refundId="00000000-0000-4000-8000-000000000141" />)
+    render(<AdminSession adminId="operador-1"><RefundReconciliation refundId="00000000-0000-4000-8000-000000000141" /></AdminSession>)
 
     fireEvent.change(screen.getByLabelText(/motivo operativo/i), { target: { value: 'Validación operativa de refund pendiente tras caída.' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /confirmo que debo conciliar/i }))
     fireEvent.click(screen.getByRole('button', { name: /confirmar conciliación/i }))
 
     await waitFor(() => expect(mockReconcileRecoveryRefund).toHaveBeenCalledWith({
+      adminId: 'operador-1',
       refundId: '00000000-0000-4000-8000-000000000141',
       reason: 'Validación operativa de refund pendiente tras caída.',
     }))

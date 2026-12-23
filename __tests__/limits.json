@@ -195,7 +195,10 @@
       "apps/web/src/app/(admin)/admin/deposits/DepositActions.tsx",
       "apps/web/src/app/(admin)/admin/withdrawals/page.tsx",
       "apps/web/src/app/(admin)/admin/withdrawals/WithdrawalActions.tsx",
-      "apps/web/src/app/actions/admin-dashboard.ts"
+      "apps/web/src/app/actions/admin-dashboard.ts",
+      "apps/web/src/app/(admin)/admin/layout.tsx",
+      "apps/web/src/components/admin/SupportConversationList.tsx",
+      "apps/web/src/components/admin/shell/admin-session.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",
