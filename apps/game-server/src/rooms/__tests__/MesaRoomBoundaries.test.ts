@@ -4070,3 +4070,33 @@ describe('Cierre durante el alta', () => {
     expect(db.upsertTableSeats).not.toHaveBeenCalled()
   })
 })
+
+describe('Reingreso con token agotado', () => {
+  it('una solicitud de retorno sin reserva no crea una plaza pese al saldo suficiente', async () => {
+    const incoming = client('regreso')
+    db.checkTableAccess.mockResolvedValue({ blocked: false })
+    await expect(room.onJoin(incoming, {
+      userId: 'sin-reserva', chips: 1000, returnOnly: true,
+    })).rejects.toThrow('No hay una reserva vigente')
+    expect(room.state.players.size).toBe(3)
+    expect(room.seatOrder).toEqual(['a', 'b', 'c'])
+    expect(room.clientMap.has(incoming.sessionId)).toBe(false)
+    expect(db.upsertTableSeats).not.toHaveBeenCalled()
+    expect(incoming.send).not.toHaveBeenCalled()
+  })
+
+  it('la solicitud de retorno reasigna la plaza reservada aunque el saldo ya no alcance el mínimo', async () => {
+    db.checkTableAccess.mockResolvedValue({ blocked: false })
+    actors[1].connected = false
+    actors[1].chips = 30
+    const incoming = client('regreso')
+    await room.onJoin(incoming, { userId: 'usuario-b', chips: 30, returnOnly: true })
+    expect(room.state.players.size).toBe(3)
+    expect(room.seatOrder).toEqual(['a', 'regreso', 'c'])
+    expect(room.state.players.get('regreso')).toMatchObject({
+      supabaseUserId: 'usuario-b', connected: true, chips: 30,
+    })
+    expect(room.clientMap.get('regreso')).toBe(incoming)
+    expect(room.state.players.has('b')).toBe(false)
+  })
+})

@@ -428,6 +428,7 @@ function GameRoomSession() {
           }
           if (session?.user.id !== account) return accountChanged()
           const joinOptions = {
+            returnOnly: nativeReconnectFailed,
             nickname: nick,
             deviceId: deviceId,
             avatarUrl: avatarUrl,
@@ -475,7 +476,8 @@ function GameRoomSession() {
           setRecovery(null)
           setRoom(null)
           setMyCards('')
-          if (code === SEAT_RELEASED_CLOSE_CODE || code === 1000) return seatReleased()
+          // El motor cierra con 4000 la pestaña a la que sustituyó otra conexión.
+          if (code === SEAT_RELEASED_CLOSE_CODE || code === 4000 || code === 1000) return seatReleased()
           setError('')
           setIsReconnecting(true)
           reload = setTimeout(() => {

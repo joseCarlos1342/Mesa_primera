@@ -1250,17 +1250,19 @@ describe('GameRoomPage', () => {
     }))
   })
 
-  it('cae a join normal si falla reconexion expirada y muestra error si join falla', async () => {
+  it('tras expirar el token solo intenta recuperar un asiento existente', async () => {
     saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
     render(<GameRoomPage />)
     await flushJoinDelay()
 
     expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token')
-    expect(mockJoinById).toHaveBeenCalled()
+    expect(mockJoinById).toHaveBeenCalledWith('room-123', expect.objectContaining({
+      userId: 'user-1', returnOnly: true,
+    }))
   })
 
-  it('avisa reconexion no expirada fallida y continua con join normal', async () => {
+  it('avisa del fallo de red y solicita solo la reserva del titular', async () => {
     const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {})
     saveSeat('stale-token')
     mockReconnect.mockRejectedValue(new Error('network down'))
@@ -1270,7 +1272,9 @@ describe('GameRoomPage', () => {
 
     expect(consoleWarn).toHaveBeenCalledWith('Fallo al reconectar:', 'network down')
     expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token')
-    expect(mockJoinById).toHaveBeenCalled()
+    expect(mockJoinById).toHaveBeenCalledWith('room-123', expect.objectContaining({
+      userId: 'user-1', returnOnly: true,
+    }))
   })
 
   it('usa fallback anonimo de nickname y deviceId cuando no hay usuario ni storage', async () => {
@@ -1310,8 +1314,8 @@ describe('GameRoomPage', () => {
     // jsdom avisa por la consola al recibir una navegación real de Location.reload.
     const navigation = jest.spyOn(console, 'error').mockImplementation(() => {})
     act(() => {
-      _leaveHandler!(4000)
-      _leaveHandler!(4000)
+      _leaveHandler!(1006)
+      _leaveHandler!(1006)
     })
     expect(screen.getByText('Sincronizando tu mesa...')).toBeVisible()
     await act(async () => jest.advanceTimersByTimeAsync(2_999))
@@ -1389,20 +1393,22 @@ describe('GameRoomPage', () => {
     page.unmount()
   })
 
-  it('ante cierre 4403 libera el asiento sin recargar ni atribuir la salida a un admin', async () => {
+  it.each([4403, 4000])('ante cierre %i libera el asiento sin recargar ni atribuir la salida a un admin', async code => {
     render(<GameRoomPage />)
     await flushJoinDelay()
     await waitFor(() => expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token'))
     jest.clearAllTimers()
 
     act(() => {
-      _leaveHandler?.(4403)
+      _leaveHandler?.(code)
     })
 
     expect(await screen.findByText(/Ya no ocupas un asiento en esta mesa/)).toBeInTheDocument()
     expect(screen.queryByText(/administrador/i)).not.toBeInTheDocument()
     expect(screen.queryByText('Sincronizando tu mesa...')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(mockReconnect).not.toHaveBeenCalled()
+    expect(mockJoinById).toHaveBeenCalledTimes(1)
     expect(jest.getTimerCount()).toBe(0)
   })
 

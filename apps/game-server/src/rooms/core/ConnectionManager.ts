@@ -187,6 +187,9 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   const existingPlayerEntry = playerEntries.find(
     ([_, p]) => options.userId && p.supabaseUserId === options.userId
   );
+  if (options.returnOnly === true && !existingPlayerEntry) {
+    throw new Error("No hay una reserva vigente para tu cuenta.");
+  }
   if (r.recoveryLocked && (!existingPlayerEntry || !r.recoveryRosterUserIds.includes(options.userId))) {
     throw new Error('Sala en recuperación: no hay un asiento recuperable para esta identidad');
   }
