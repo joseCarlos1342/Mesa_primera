@@ -12,15 +12,22 @@ const { Client, Protocol } = web('@colyseus/sdk')
 const { decode } = sdk('@colyseus/schema')
 const { unpack } = sdk('msgpackr')
 
-function visibleOverview(value: unknown): boolean {
+function visibleOverview(value: unknown, seats: Seat[]): boolean {
   if (!value || typeof value !== 'object' || Object.keys(value).sort().join() !== 'phase,players') return false
-  if (!('phase' in value) || !['PAUSA', 'LOBBY', 'EN JUEGO'].includes(String(value.phase))) return false
-  return 'players' in value && Array.isArray(value.players) && value.players.length > 0
-    && value.players.every(player => player && Object.keys(player).sort().join() === 'connected,id,nickname'
-      && typeof player.nickname === 'string' && typeof player.id === 'string' && typeof player.connected === 'boolean')
+  if (!('phase' in value) || typeof value.phase !== 'string' || !['PAUSA', 'LOBBY', 'EN JUEGO'].includes(value.phase)) return false
+  if (!('players' in value) || !Array.isArray(value.players) || value.players.length !== seats.length) return false
+  // Las claves públicas tampoco deben transportar identificadores privados ni cartas.
+  const expected = new Map(seats.map((seat, i) => [seat.sessionId, 'QA ' + (i + 1)]))
+  for (const player of value.players) {
+    if (!player || Object.keys(player).sort().join() !== 'connected,id,nickname'
+      || typeof player.connected !== 'boolean' || expected.get(player.id) !== player.nickname
+      || !expected.delete(player.id)) return false
+  }
+  return expected.size === 0
 }
 
 type Seat = {
+  sessionId: string
   roomId: string
   state: { phase: string; adminPaused: boolean }
   connection: { isOpen: boolean }
@@ -29,11 +36,18 @@ type Seat = {
   leave(): Promise<unknown>
 }
 
-async function closeRoom(panel: Page, roomId: string) {
+// El desmontaje no debe enviar de nuevo un cierre que pudo haberse aplicado.
+const closing = new WeakSet<Seat[]>()
+
+async function closeRoom(panel: Page, seats: Seat[]) {
+  const roomId = seats[0].roomId
+  closing.add(seats)
   const controls = panel.locator(`a[href="/admin/spectate/${roomId}"]`).locator('..')
   panel.once('dialog', dialog => dialog.accept())
   await controls.getByRole('button', { name: 'Cerrar sala' }).click({ timeout: 10_000 })
+  await expect.poll(() => seats.every(seat => !seat.connection.isOpen)).toBe(true)
   await expect(controls).toHaveCount(0)
+  await expect(panel.getByText(/^\d+ salas? activas?$/)).toBeVisible()
 }
 
 const test = base.extend<{ seats: Seat[] }>({
@@ -44,12 +58,11 @@ const test = base.extend<{ seats: Seat[] }>({
       await use(seats)
     } finally {
       try {
-        if (seats.some(seat => seat.connection.isOpen)) {
+        if (!closing.has(seats) && seats.some(seat => seat.connection.isOpen)) {
           const panel = await context.newPage()
           await panel.goto('/admin/tables')
           const id = seats[0].roomId
-          // Una orden pudo completarse aunque la prueba perdiera la respuesta.
-          if (await panel.locator(`a[href="/admin/spectate/${id}"]`).count()) await closeRoom(panel, id)
+          if (await panel.locator(`a[href="/admin/spectate/${id}"]`).count()) await closeRoom(panel, seats)
         }
       } finally {
         await Promise.allSettled(seats.filter(seat => seat.connection.isOpen).map(seat => seat.leave()))
@@ -118,7 +131,10 @@ test('el espectador solo recibe resúmenes durante el reparto de una mano', asyn
     if (!new URL(socket.url()).pathname.endsWith('/' + roomId)) return
     let receivedInitial = false
     socket.on('framereceived', ({ payload }) => {
-      if (typeof payload === 'string') return
+      if (typeof payload === 'string') {
+        forbidden = true
+        return
+      }
       if (payload[0] === Protocol.ROOM_STATE) {
         if (receivedInitial || !blank.equals(payload)) forbidden = true
         receivedInitial = true
@@ -136,7 +152,7 @@ test('el espectador solo recibe resúmenes durante el reparto de una mano', asyn
         forbidden = true
         return
       }
-      if (!visibleOverview(summary) || summary.players.length !== seats.length) forbidden = true
+      if (!visibleOverview(summary, seats)) forbidden = true
       else phases.add(summary.phase)
     })
   })
@@ -168,6 +184,6 @@ test('el espectador solo recibe resúmenes durante el reparto de una mano', asyn
   const metrics = page.getByText('Fase', { exact: true }).locator('../..')
   await expect(metrics.getByText('Jugadores', { exact: true })).toBeVisible()
   await expect(metrics.getByText(/^(Pozo|Última Acción)$/i)).toHaveCount(0)
-  await closeRoom(panel, roomId)
+  await closeRoom(panel, seats)
   expect(forbidden).toBe(false)
 })
