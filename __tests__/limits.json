@@ -44,7 +44,8 @@
       "apps/web/src/app/actions/admin-tables.ts",
       "apps/web/src/app/actions/admin-disputes.ts",
       "apps/web/src/app/actions/admin-search.ts",
-      "apps/web/src/app/actions/admin-guard.ts"
+      "apps/web/src/app/actions/admin-guard.ts",
+      "apps/web/src/lib/seat-session.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",
