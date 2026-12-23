@@ -32,7 +32,7 @@ describe('redis service', () => {
   it('creates shared and subscriber Redis clients with the configured URL', async () => {
     vi.stubEnv('REDIS_URL', 'redis://redis.test:6380');
 
-    const { redis, createRedisSubscriber } = await import('../redis');
+    const { redis, createRedisSubscriber } = await import('../redis.js');
     const subscriber = createRedisSubscriber();
 
     expect(redis).toMatchObject({
@@ -46,14 +46,22 @@ describe('redis service', () => {
     expect(redisMock.instances).toHaveLength(2);
   });
 
+  it('en producción el fallo de transporte no expone el contenido de la excepción', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const warn = vi.spyOn(console,'warn').mockImplementation(() => {});
+    await import('../redis.js');
+    redisMock.instances[0].handlers.error(new Error('detalle interno'));
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('deduplicates Redis error logs and only warns in development', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { redis } = await import('../redis');
+    await import('../redis.js');
 
-    redis.handlers.error(new Error('connection refused'));
-    redis.handlers.error(new Error('connection refused'));
-    redis.handlers.error(new Error('auth failed'));
+    redisMock.instances[0].handlers.error(new Error('connection refused'));
+    redisMock.instances[0].handlers.error(new Error('connection refused'));
+    redisMock.instances[0].handlers.error(new Error('auth failed'));
 
     expect(warnSpy).toHaveBeenCalledTimes(2);
     expect(warnSpy).toHaveBeenNthCalledWith(1, '[GameServer Redis]:', 'connection refused');

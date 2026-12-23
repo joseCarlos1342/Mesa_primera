@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { ReplayFileService, ReplayData } from '../ReplayFileService';
 
-type MutableReplayFileService = typeof ReplayFileService & {
+type MutableReplayFileService = {
   BASE_DIR: string;
   initialized: boolean;
 };
@@ -52,6 +52,52 @@ describe('ReplayFileService — 7-day Retention', () => {
     vi.useRealTimers();
     // Limpiar directorio temporal
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it.each(['production','test'])('sin volumen configurado selecciona el almacenamiento previsto en %s', async mode => {
+    vi.stubEnv('REPLAY_STORAGE_DIR', undefined);
+    vi.stubEnv('NODE_ENV', mode);
+    vi.resetModules();
+    try {
+      const { ReplayFileService: files } = await import('../ReplayFileService.js');
+      expect(files.baseDir).toBe(mode === 'production' ? '/data/replays' : path.join(process.cwd(), 'replays'));
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
+  it('no anuncia un guardado si una ruta intermedia es un archivo', () => {
+    const parent = path.join(tmpDir, 'bloqueado');
+    fs.writeFileSync(parent, 'original');
+    setReplayStorageDir(path.join(parent, 'volumen'));
+    const log = vi.spyOn(console,'error').mockImplementation(() => {});
+    expect(ReplayFileService.save(makeReplay('incompleto',new Date()))).toBe(false);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('Cannot create directory'),expect.any(String));
+    expect(fs.readFileSync(parent,'utf8')).toBe('original');
+    expect(fs.readdirSync(tmpDir)).toEqual(['bloqueado']);
+  });
+
+  it('la retención borra formatos propios caducados y conserva archivos ajenos y recientes', () => {
+    const month = path.join(tmpDir,'2026-01');
+    fs.mkdirSync(month);
+    for (const file of ['a.json','a.mp4','a.mp4.tmp','a.webm','a.txt']) {
+      fs.writeFileSync(path.join(month,file),'datos');
+      fs.utimesSync(path.join(month,file),daysAgo(8),daysAgo(8));
+    }
+    fs.writeFileSync(path.join(month,'actual.webm'),'datos');
+    expect(ReplayFileService.cleanup()).toBe(4);
+    expect(fs.readdirSync(month).sort()).toEqual(['a.txt','actual.webm']);
+  });
+
+  it('el límite del listado se respeta entre dos meses sin exponer las líneas de tiempo', () => {
+    vi.useFakeTimers({now:new Date(2026, 1, 2, 12)});
+    ReplayFileService.save(makeReplay('enero',new Date(2026,0,31,12)));
+    ReplayFileService.save(makeReplay('febrero',new Date(2026,1,1,12)));
+    const listing=ReplayFileService.list({limit:1});
+    expect(listing.map(entry => entry.game_id)).toEqual(['febrero']);
+    expect(listing[0]).not.toHaveProperty('timeline');
+    expect(listing[0]).not.toHaveProperty('admin_timeline');
   });
 
   // ── save & load básico ──

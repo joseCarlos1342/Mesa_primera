@@ -36,6 +36,17 @@ describe("RecoveryObservability", () => {
     });
   });
 
+  it('la observación local registra la incidencia sin alterar métricas de otra sala', () => {
+    const metrics = createRecoveryMetrics();
+    const log = vi.fn();
+    const local = createRecoveryObserver({ logger: {log} });
+    const other = createRecoveryObserver({metrics, logger:{log:vi.fn()}});
+    local.record({level:'error',event:'manual_review'});
+    other.record({level:'info',event:'roster_completed'});
+    expect(log).toHaveBeenCalledExactlyOnceWith({level:'error',event:'manual_review'});
+    expect(metrics.snapshot()).toMatchObject({manual_review_total:0,roster_completed_total:1});
+  });
+
   it("incrementa el contador de cada evento de recovery", () => {
     const metrics = createRecoveryMetrics();
     const observer = createRecoveryObserver({
