@@ -397,6 +397,7 @@ describe('ConnectionManager reconexión', () => {
     if (!voice.authorized || voice.role !== 'player') throw new Error('Sin voz inicial');
     const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
     data.spectators.set('admin', admin);
+    data.spectatorAdminIds.set('admin', 'admin-id');
     const write = Promise.withResolvers<'OK'>();
     vi.mocked(redis.setex).mockReturnValueOnce(write.promise);
     const silence = vi.mocked(LiveKitModerationService.muteParticipant).mockClear().mockResolvedValue(true);
@@ -422,6 +423,7 @@ describe('ConnectionManager reconexión', () => {
     const { data, room, oldClient } = setup();
     const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
     data.spectators.set('admin', admin);
+    data.spectatorAdminIds.set('admin', 'admin-id');
     data.clientMap.set('p1', oldClient);
     data.mutedPlayerIds.add('user-1');
     vi.mocked(redis.del).mockResolvedValueOnce(1);
@@ -448,6 +450,7 @@ describe('ConnectionManager reconexión', () => {
     if (!voice.authorized || voice.role !== 'player') throw new Error('Sin voz inicial');
     const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
     data.spectators.set('admin', admin);
+    data.spectatorAdminIds.set('admin', 'admin-id');
     const deletion = Promise.withResolvers<number>();
     vi.mocked(redis.del).mockReturnValueOnce(deletion.promise);
     vi.mocked(redis.get).mockResolvedValueOnce('1');
@@ -667,6 +670,7 @@ describe('ConnectionManager reconexión', () => {
     const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
     const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
     data.spectators.set('admin', admin);
+    data.spectatorAdminIds.set('admin', 'admin-id');
     const applied = Promise.withResolvers<boolean>();
     const started = Promise.withResolvers<void>();
     const mute = vi.mocked(LiveKitModerationService.muteParticipant).mockImplementationOnce(() => {
@@ -731,6 +735,7 @@ describe('ConnectionManager reconexión', () => {
     const silence = vi.mocked(LiveKitModerationService.muteParticipant).mockClear().mockResolvedValue(true);
     const admin = { sessionId: 'admin', send: vi.fn() } as unknown as Client;
     data.spectators.set('admin', admin);
+    data.spectatorAdminIds.set('admin', 'admin-id');
     vi.stubEnv('REDIS_URL', 'redis://test');
     try {
       await handleConnectionLeave(room, oldClient, 4000);

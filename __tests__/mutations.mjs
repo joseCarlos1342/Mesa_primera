@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/commands/AdminCommand', 'room.state.players.get(sessionId) === original', 'room.state.players.has(sessionId)', 'AdminCommand', 'sin identidad estable no retira al sustituto'],
+  ['rooms/commands/AdminCommand', 'if (authorized && !authorized()) return false;', '', 'AdminCommand', 'no ejecuta la baja si cambia la autoridad'],
+  ['rooms/commands/AdminCommand', 'value.expiresAt <= now', 'value.expiresAt < now', 'AdminCommand', 'un comprobante local expira a los treinta segundos'],
+  ['rooms/commands/AdminCommand', 'confirmed?.removal ?? retireModeratedVoice', 'retireModeratedVoice', 'AdminCommand', 'dos confirmaciones simultáneas retiran un solo asiento'],
+  ['rooms/commands/AdminCommand', 'if (moderator(room, client) === adminId) {', 'if (true) {', 'AdminCommand', 'completa el mandato sin enviar acuses a otra sesión tras cancelar (otro administrador)'],
   ['rooms/commands/PlayerActionCommand', 'const submit = () => SupabaseService.recordBet', 'const submit = async () => await SupabaseService.recordBet', 'PlayerActionValidation', 'publica el aporte al recibir el acuse'],
   ['rooms/commands/PlayerActionCommand', 'room.isDisposedForJoin || room.hasPendingHandCancellation()) return false;\n    const uncertain', 'room.hasPendingHandCancellation()) return false;\n    const uncertain', 'PlayerActionValidation', 'no reintenta ni ejecuta una apuesta tras desechar la sala en PIQUE'],
   ['rooms/commands/PlayerActionCommand', 'r.snapshotBuilder.discardEvent(eventIdx);\n        void r.persistRecoveryCheckpoint();', 'r.snapshotBuilder.discardEvent(eventIdx);', 'PlayerActionValidation', 'el último checkpoint excluye una apuesta denegada'],

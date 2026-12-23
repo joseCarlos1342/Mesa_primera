@@ -1,6 +1,7 @@
 import { clearPreviousVoices, retireVoiceSeat } from "../../services/voice-removals";
 import { departedVoice, sanctionVoiceIdentity, voiceIdentity } from "../voice-authorization";
 import { Client } from "colyseus";
+import type { Player } from "../../schemas/GameState";
 import type { MesaRoom } from "../MesaRoom";
 import { LiveKitModerationService } from "../../services/LiveKitModerationService";
 import { redis } from "../../services/redis";
@@ -24,7 +25,18 @@ type RoomCtx = MesaRoom;
 
 // Código privado WebSocket compartido con la página de juego.
 const ADMIN_KICK_CLOSE_CODE = 4403;
-const confirmedSanctionKicks = new WeakMap<MesaRoom, Map<string, { userId: string; voiceId: string; expiresAt: number }>>();
+interface SanctionReceipt {
+  userId: string;
+  voiceId: string;
+  expiresAt: number;
+  removal?: Promise<boolean>;
+}
+const confirmedSanctionKicks = new WeakMap<MesaRoom, Map<string, SanctionReceipt>>();
+
+function moderator(room: MesaRoom, client: Client) {
+  return room.spectators.get(client.sessionId) === client
+    ? room.spectatorAdminIds.get(client.sessionId) : undefined;
+}
 
 interface AdminPayload {
   playerId?: string;
@@ -36,9 +48,14 @@ interface AdminPayload {
  * devolver los aportes. Si la cancelación no se confirma, no se retira a nadie.
  */
 /** Sesión vigente del mismo jugador: pudo reconectarse durante la cancelación. */
-function currentSessionOf(room: MesaRoom, sessionId: string, userId: string | undefined): string | undefined {
-  if (!userId) return room.state.players.has(sessionId) ? sessionId : undefined;
-  return Array.from(room.state.players.entries()).find(([, p]) => p.supabaseUserId === userId)?.[0];
+function currentSessionOf(room: MesaRoom, userId: string) {
+  return Array.from(room.state.players.entries()).find(([, p]) => p.supabaseUserId === userId);
+}
+
+function moderationTarget(room: MesaRoom, sessionId: string, original: Player) {
+  if (original.supabaseUserId) return currentSessionOf(room, original.supabaseUserId);
+  // Sin cuenta solo se reconoce el objeto original, nunca al siguiente ocupante.
+  return room.state.players.get(sessionId) === original ? [sessionId, original] as const : undefined;
 }
 
 async function ensureRemovableDuringHand(room: MesaRoom, admin: Client, targetSessionId: string): Promise<boolean> {
@@ -49,8 +66,7 @@ async function ensureRemovableDuringHand(room: MesaRoom, admin: Client, targetSe
 }
 
 export async function handleAdminResolvePlayer(room: MesaRoom, client: Client, message: { playerId?: unknown; requestId?: unknown }): Promise<void> {
-  if (!room.spectators.has(client.sessionId)) return;
-  const adminId = room.spectatorAdminIds.get(client.sessionId);
+  const adminId = moderator(room, client);
   if (!adminId) return;
   if (typeof message?.playerId !== 'string' || typeof message?.requestId !== 'string' || !message.playerId || !message.requestId || message.playerId.length > 128 || message.requestId.length > 128) return;
   const player = room.state.players.get(message.playerId);
@@ -62,7 +78,7 @@ export async function handleAdminResolvePlayer(room: MesaRoom, client: Client, m
       receipt = token;
     } catch { /* Fallar cerrado si Redis no está disponible. */ }
   }
-  if (!room.spectators.has(client.sessionId) || room.spectatorAdminIds.get(client.sessionId) !== adminId) return;
+  if (moderator(room, client) !== adminId) return;
   if (room.recoveryLocked) receipt = '';
   client.send('admin:player-identity', {
     playerId: message.playerId,
@@ -72,20 +88,22 @@ export async function handleAdminResolvePlayer(room: MesaRoom, client: Client, m
 }
 
 export async function handleSanctionKick(room: MesaRoom, client: Client, message: { token?: unknown; requestId?: unknown }): Promise<void> {
-  const adminId = room.spectatorAdminIds.get(client.sessionId);
-  if (!adminId || !room.spectators.has(client.sessionId)) return;
+  const adminId = moderator(room, client);
+  if (!adminId) return;
   if (typeof message?.requestId !== 'string' || !message.requestId || message.requestId.length > 128 || typeof message.token !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.token)) return;
-  if (room.recoveryLocked) {
-    client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
-    return;
-  }
+  const reply = (kicked: boolean, voiceRemoved: boolean) => {
+    if (moderator(room, client) === adminId) {
+      client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked, voiceRemoved });
+    }
+  };
+  if (room.recoveryLocked) return reply(false, false);
   let kicked = false;
   let voiceRemoved = false;
   try {
     // El mandato tiene TTL corto y se puede reintentar sin volver a sancionar.
     const raw = await redis.call('GET', `sanction-kick:${adminId}:${message.token}`);
     const proof = typeof raw === 'string' ? JSON.parse(raw) : null;
-    if (!room.recoveryLocked && proof?.adminId === adminId && proof.roomId === room.roomId && typeof proof.userId === 'string' && room.spectators.has(client.sessionId) && room.spectatorAdminIds.get(client.sessionId) === adminId) {
+    if (!room.recoveryLocked && proof?.adminId === adminId && proof.roomId === room.roomId && typeof proof.userId === 'string' && moderator(room, client) === adminId) {
       let confirmations = confirmedSanctionKicks.get(room);
       if (!confirmations) {
         confirmations = new Map();
@@ -94,43 +112,41 @@ export async function handleSanctionKick(room: MesaRoom, client: Client, message
       const now = Date.now();
       for (const [key, value] of confirmations) if (value.expiresAt <= now) confirmations.delete(key);
       const key = `${adminId}:${message.token}`;
-      const prior = confirmations.get(key);
-      const entry = prior ? undefined : Array.from(room.state.players.entries()).find(([, player]) => player.supabaseUserId === proof.userId);
+      let confirmed = confirmations.get(key);
+      const entry = confirmed ? undefined : currentSessionOf(room, proof.userId);
       if (entry) {
+        // Tras confirmar la cancelación se completa el mandato ya validado,
+        // incluso si se cerró el panel. El acuse solo va al emisor vigente.
         const removable = await ensureRemovableDuringHand(room, client, entry[0]);
-        const confirmed = confirmations.get(key);
-        if (confirmed && confirmed.userId === proof.userId) {
-          const removed = await retireModeratedVoice(room, proof.userId, confirmed.voiceId, "sanction");
-          client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: true,
-            voiceRemoved: Boolean(confirmed.voiceId && confirmed.voiceId !== proof.userId && removed) });
-          return;
+        confirmed = confirmations.get(key);
+        if (!confirmed && removable && !room.recoveryLocked) {
+          const current = currentSessionOf(room, proof.userId);
+          if (current) {
+            const [sessionId, active] = current;
+            cancelPendingPlayerReconnection(room, sessionId);
+            const targetClient = room.clients.find(c => c.sessionId === sessionId);
+            const voiceId = sanctionVoiceIdentity(active);
+            room.removePlayer(sessionId);
+            confirmed = { userId: proof.userId, voiceId, expiresAt: Date.now() + 30_000 };
+            confirmations.set(key, confirmed);
+            targetClient?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
+          }
         }
-        if (!removable) {
-          client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
-          return;
-        }
-        const sessionId = currentSessionOf(room, entry[0], proof.userId);
-        const active = sessionId ? room.state.players.get(sessionId) : undefined;
-        if (!sessionId || !active) {
-          client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked: false, voiceRemoved: false });
-          return;
-        }
-        cancelPendingPlayerReconnection(room, sessionId);
-        const targetClient = room.clients.find((c) => c.sessionId === sessionId);
-        room.removePlayer(sessionId);
-        targetClient?.leave(ADMIN_KICK_CLOSE_CODE, 'Kicked by admin');
-        kicked = true;
-        confirmations.set(key, { userId: proof.userId, voiceId: sanctionVoiceIdentity(active), expiresAt: now + 30_000 });
-      } else {
-        kicked = confirmations.get(key)?.userId === proof.userId;
+        if (!confirmed) return reply(false, false);
       }
-      const voiceId = confirmations.get(key)?.voiceId ?? departedVoice(room, proof.userId);
-      const removed = await retireModeratedVoice(room, proof.userId, voiceId, "sanction");
+      if (confirmed && confirmed.userId !== proof.userId) return;
+      kicked = !!confirmed;
+      const voiceId = confirmed?.voiceId ?? departedVoice(room, proof.userId);
+      // Compartir una retirada en curso y recordar solo el éxito.
+      const retirement = confirmed?.removal ?? retireModeratedVoice(room, proof.userId, voiceId, "sanction");
+      if (confirmed) confirmed.removal = retirement;
+      const removed = await retirement;
+      if (!removed && confirmed && confirmed.removal === retirement) confirmed.removal = undefined;
       // El acuse de sanción requiere una identidad concreta, incluso sin asiento activo.
       voiceRemoved = Boolean(voiceId && voiceId !== proof.userId) && removed;
     }
   } catch { /* No confirmar una expulsión que no se pudo verificar. */ }
-  client.send('admin:sanction-kick-result', { requestId: message.requestId, kicked, voiceRemoved });
+  reply(kicked, voiceRemoved);
 }
 
 interface DeleteRoomPayload {
@@ -139,10 +155,13 @@ interface DeleteRoomPayload {
 
 export async function handleAdminKick(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
   const r: RoomCtx = room;
-  if (!r.spectators.has(_client.sessionId)) return;
-  const requestedId = message.playerId;
+  const adminId = moderator(room, _client);
+  if (!adminId) return;
+  const requestedId = message?.playerId;
   if (!requestedId) return;
-  const removed = await removeModeratedPlayer(room, requestedId);
+  const authorized = () => moderator(room, _client) === adminId && !r.recoveryLocked;
+  const removed = await removeModeratedPlayer(room, requestedId, undefined, authorized);
+  if (!authorized()) return;
   if (removed === "voice_pending") _client.send("admin:moderation-blocked", { reason: "voice_not_confirmed" });
   if (!removed && room.state.players.has(requestedId) && room.state.phase !== "LOBBY") {
     _client.send("admin:moderation-blocked", { reason: "active_hand_requires_manual_review" });
@@ -168,14 +187,15 @@ async function retireModeratedVoice(
 export async function removeModeratedPlayer(
   r: MesaRoom, requestedId: string,
   cancel = (id: string, reason: string) => r.cancelActiveHand(id, reason),
+  authorized?: () => boolean,
 ): Promise<boolean | "voice_pending"> {
   const target = r.state.players.get(requestedId);
   if (!target) return false;
   if (r.state.phase !== "LOBBY" && !await cancel(requestedId, "Retiro administrativo del jugador")) return false;
-  const targetId = currentSessionOf(r, requestedId, target.supabaseUserId);
-  if (!targetId) return false;
-  const active = r.state.players.get(targetId);
-  if (!active) return false;
+  if (authorized && !authorized()) return false;
+  const entry = moderationTarget(r, requestedId, target);
+  if (!entry) return false;
+  const [targetId, active] = entry;
 
   r.state.lastAction = `${target.nickname} fue retirado por el admin`;
 
@@ -189,8 +209,8 @@ export async function removeModeratedPlayer(
 
 export async function handleAdminMute(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
   const r: RoomCtx = room;
-  if (!r.spectators.has(_client.sessionId)) return;
-  const targetId = message.playerId;
+  if (!moderator(room, _client)) return;
+  const targetId = message?.playerId;
   if (!targetId) return;
   const target = r.state.players.get(targetId);
   if (!target) return;
@@ -209,13 +229,13 @@ export async function handleAdminMute(room: MesaRoom, _client: Client, message: 
 
   // La sesión y su asiento de voz pudieron cambiar mientras Redis confirmaba.
   r.mutedPlayerIds.add(muteKey);
-  const sessionId = currentSessionOf(r, targetId, muteKey);
-  const active = sessionId ? r.state.players.get(sessionId) : undefined;
-  if (!sessionId || !active) {
+  const entry = currentSessionOf(r, muteKey);
+  if (!entry) {
     _client.send("admin:mute-failed", { playerId: targetId });
     broadcastModerationState(r);
     return;
   }
+  const [sessionId, active] = entry;
   const identity = voiceIdentity(active);
   r.clientMap.get(sessionId)?.send("admin:muted", {
     reason: message.reason || "Silenciado por admin",
@@ -244,8 +264,8 @@ function broadcastModerationState(room: MesaRoom): void {
 
 export async function handleAdminUnmute(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
   const r: RoomCtx = room;
-  if (!r.spectators.has(_client.sessionId)) return;
-  const targetId = message.playerId;
+  if (!moderator(room, _client)) return;
+  const targetId = message?.playerId;
   if (!targetId) return;
   const target = r.state.players.get(targetId);
   if (!target) return;
@@ -263,15 +283,13 @@ export async function handleAdminUnmute(room: MesaRoom, _client: Client, message
   }
 
   r.mutedPlayerIds.delete(muteKey);
-  const sessionId = currentSessionOf(r, targetId, muteKey);
-  const active = sessionId ? r.state.players.get(sessionId) : undefined;
+  const [sessionId, active] = currentSessionOf(r, muteKey) ?? [];
   // El cliente debe poder pedir otro token aunque haya perdido la conexión de audio.
   // La confirmación al administrador sí depende de LiveKit.
   if (sessionId && active) r.clientMap.get(sessionId)?.send("admin:unmuted", { playerId: sessionId });
   const identity = active && voiceIdentity(active);
   const restored = identity && await LiveKitModerationService.unmuteParticipant(r.roomId, identity).catch(() => false);
-  const currentId = currentSessionOf(r, targetId, muteKey);
-  const current = currentId ? r.state.players.get(currentId) : undefined;
+  const [currentId, current] = currentSessionOf(r, muteKey) ?? [];
   if (restored && currentId && current && voiceIdentity(current) === identity && !r.mutedPlayerIds.has(muteKey)) {
     _client.send("admin:unmuted", { playerId: currentId });
   } else {
@@ -282,16 +300,17 @@ export async function handleAdminUnmute(room: MesaRoom, _client: Client, message
 
 export async function handleAdminBan(room: MesaRoom, _client: Client, message: AdminPayload): Promise<void> {
   const r: RoomCtx = room;
-  if (!r.spectators.has(_client.sessionId)) return;
-  const requestedId = message.playerId;
+  const adminId = moderator(room, _client);
+  if (!adminId) return;
+  const requestedId = message?.playerId;
   if (!requestedId) return;
   const target = r.state.players.get(requestedId);
   if (!target) return;
   if (!await ensureRemovableDuringHand(room, _client, requestedId)) return;
-  const targetId = currentSessionOf(room, requestedId, target.supabaseUserId);
-  if (!targetId) return;
-  const active = room.state.players.get(targetId);
-  if (!active) return;
+  if (room.recoveryLocked || moderator(room, _client) !== adminId) return;
+  const entry = moderationTarget(room, requestedId, target);
+  if (!entry) return;
+  const [targetId, active] = entry;
 
   r.state.lastAction = `${target.nickname} fue baneado de la mesa`;
 

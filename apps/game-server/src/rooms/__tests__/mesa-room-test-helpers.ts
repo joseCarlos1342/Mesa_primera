@@ -33,8 +33,7 @@ export async function createMesaTestContext(
     clients.push(client);
   }
 
-  await waitForStatePropagation();
-
+  // connectTo ya espera el estado inicial de cada cliente. Leemos la sala del servidor.
   const ids = Array.from(room.state.players.keys()) as string[];
   const players = ids.map((id) => room.state.players.get(id)!);
   const internalRoom = colyseus.getRoomById(room.roomId) as any;
@@ -50,10 +49,6 @@ export async function createMesaTestContext(
     ids,
     players,
   };
-}
-
-export async function waitForStatePropagation(delayMs: number = 100) {
-  await new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
 /** Para fixtures de liquidación: las fichas iniciales ya representan el saldo tras apostar. */
