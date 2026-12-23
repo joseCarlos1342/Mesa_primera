@@ -12,6 +12,7 @@ import {
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -302,7 +303,7 @@ async function playLote15Hand(
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 

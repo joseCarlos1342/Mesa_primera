@@ -1,3 +1,4 @@
+import { assertLocalTargetsOnly } from './helpers/qa-etapa3'
 import { test, expect } from '@playwright/test';
 import { ensureAdminState } from './helpers/admin-session';
 import { requireE2EAdminCredentials } from './credentials';
@@ -178,6 +179,20 @@ test.describe('Seguridad con segundo factor verificado', () => {
   test.use({
     storageState: async ({ browser, baseURL }, use) => use(await ensureAdminState(browser, baseURL)),
   });
+
+  test('la cuarta exportación en un minuto recibe 429 sin datos del panel', async ({ request }) => {
+    assertLocalTargetsOnly()
+    const path = '/api/admin/recovery/export?status=closed'
+    for (let index = 0; index < 3; index++) {
+      const allowed = await request.get(path, { maxRedirects: 0 })
+      expect(allowed.status()).toBe(200)
+      expect(allowed.headers()['content-type']).toContain('text/csv')
+    }
+    const denied = await request.get(path, { maxRedirects: 0 })
+    expect(denied.status()).toBe(429)
+    expect(Number(denied.headers()['retry-after'])).toBeGreaterThan(0)
+    expect(await denied.json()).toEqual({ error: 'Demasiadas exportaciones. Inténtalo de nuevo más tarde.' })
+  })
 
   test('el panel enlaza la sección de seguridad', async ({ page }) => {
     await page.goto('/admin');

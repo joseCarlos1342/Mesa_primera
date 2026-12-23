@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { ensureAdminState } from './helpers/admin-session'
-import { assertLocalTargetsOnly, createLocalPlayers } from './helpers/qa-etapa3'
+import { assertLocalTargetsOnly, createLocalPlayers, psqlQuery } from './helpers/qa-etapa3'
 
 test.describe.configure({ mode:'default', timeout:120_000 })
 for (const reload of [false,true]) {
@@ -17,6 +17,10 @@ for (const reload of [false,true]) {
       await admin.goto('/admin/broadcast')
       await admin.getByLabel('Título').fill(title)
       await admin.getByLabel('Mensaje').fill('Prueba del historial local.')
+      // El plazo global de la RPC se calcula con el reloj del servidor.
+      await expect.poll(() => psqlQuery(`select not exists (
+        select 1 from public.broadcast_messages where created_at > now() - interval '30 seconds'
+      )`), { timeout: 35_000 }).toBe('t')
       admin.once('dialog', dialog => /Confirmas el envío masivo/i.test(dialog.message()) ? dialog.accept() : dialog.dismiss())
       await admin.getByRole('button',{name:/ejecutar envío/i}).click()
       await expect(admin.getByRole('status').filter({hasText:/[1-9][0-9]* destinatarios en la aplicación/})).toBeVisible()
@@ -29,7 +33,7 @@ for (const reload of [false,true]) {
       await banner.getByRole('button',{name:'Cerrar anuncio'}).click()
       await expect(banner).toBeHidden()
       await admin.goto('/admin/broadcast/history')
-      await expect(admin.getByText(title,{exact:true})).toBeVisible()
+      await expect(admin.getByRole('heading', { name: new RegExp('(?:^| · )' + title + '$') })).toBeVisible()
     } finally {
       await Promise.all([admin.close(),player.context.close()])
     }

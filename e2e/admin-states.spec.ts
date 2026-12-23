@@ -30,7 +30,8 @@ for (const theme of ['dark', 'light'] as const) {
     await page.screenshot({ animations: 'disabled', path: path.join(OUT, `${theme}-broadcast.png`), fullPage: true })
 
     // Usuarios: diálogos de saldo y sanciones opacos y legibles
-    await page.goto('/admin/users')
+    await page.getByRole('link', { name: 'Usuarios', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/users$/)
     const balance = page.getByRole('button', { name: 'Ajustar saldo' }).first()
     await expect(balance).toBeVisible()
     await balance.click()

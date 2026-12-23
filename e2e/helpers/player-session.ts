@@ -5,36 +5,29 @@ type PlayerLogin = { phone: string; pin: string; otp: string }
 export function requirePlayerQaCredentials(): PlayerLogin {
   const phone = process.env.E2E_PLAYER_PHONE?.trim()
   const pin = process.env.E2E_PLAYER_PIN?.trim()
-  const otp = process.env.E2E_PLAYER_OTP?.trim()
-  if (!phone || !pin || !otp) {
-    throw new Error('E2E_PLAYER_PHONE, E2E_PLAYER_PIN y E2E_PLAYER_OTP son obligatorios para el QA del jugador.')
+  const otp = process.env.E2E_PLAYER_OTP?.trim() ?? ''
+  if (!phone || !pin || (!otp && !process.env.E2E_TRUSTED_DEVICE_ID?.trim())) {
+    throw new Error('Faltan teléfono, PIN o dispositivo de confianza / OTP para el jugador de prueba.')
   }
   return { phone, pin, otp }
 }
 
 async function fillOtp(page: Page, otp: string) {
-  const single = page.locator('input[name="otp"], input[name="token"], input[name="code"], input[autocomplete="one-time-code"]').first()
-  if (await single.isVisible().catch(() => false)) {
-    await single.fill(otp)
-  } else {
-    const boxes = page.locator('input[inputmode="numeric"]')
-    const count = await boxes.count()
-    for (let i = 0; i < Math.min(count, otp.length); i++) await boxes.nth(i).fill(otp[i])
-  }
-  const submit = page.getByRole('button', { name: /verificar|confirmar|continuar|entrar/i }).first()
-  if (await submit.isEnabled().catch(() => false)) await submit.click().catch(() => undefined)
+  if (!/^\d{6}$/.test(otp)) throw new Error('Se necesitan seis cifras para verificar el dispositivo')
+  const digits = page.getByLabel(/^Dígito [1-6] de 6$/)
+  await expect(digits).toHaveCount(6)
+  for (let i = 0; i < otp.length; i++) await digits.nth(i).fill(otp[i])
+  await page.getByRole('button', { name: /^Confirmar (dispositivo|código)$/ }).click()
 }
 
-/** Login de jugador por celular + PIN; resuelve el OTP de dispositivo nuevo si aparece. */
-export async function loginPlayer(page: Page) {
-  const { phone, pin, otp } = requirePlayerQaCredentials()
-  await page.goto('/login/player')
+export async function enterPlayerCredentials(page: Page, phone: string, pin: string) {
   await page.getByPlaceholder('3001234567').fill(phone)
   await page.getByPlaceholder('3001234567').blur()
-  const digits = page.getByRole('group', { name: /clave de 6 dígitos/i }).getByRole('textbox')
+  const digits = page.getByRole('group', { name: /clave de 6 dígitos/i }).getByLabel(/^Dígito [1-6] de 6$/)
   await expect(digits.first()).toBeVisible()
   for (let i = 0; i < pin.length; i++) await digits.nth(i).fill(pin[i])
-  // Sin TURNSTILE_SECRET_KEY local el servidor omite la verificación; el formulario solo necesita el campo.
+  // Únicamente el clon de desarrollo permite enviar el formulario sin el proveedor externo.
+  if (!['localhost', '127.0.0.1'].includes(new URL(page.url()).hostname)) return
   await page.locator('form').first().evaluate((form) => {
     const input = document.createElement('input')
     input.type = 'hidden'
@@ -42,12 +35,26 @@ export async function loginPlayer(page: Page) {
     input.value = 'e2e-turnstile-token'
     form.appendChild(input)
   })
+}
+
+/** Login de jugador por celular + PIN y verificación del dispositivo si se solicita. */
+export async function loginPlayer(page: Page) {
+  const { phone, pin, otp } = requirePlayerQaCredentials()
+  await page.goto('/login/player')
+  const device = process.env.E2E_TRUSTED_DEVICE_ID?.trim()
+  if (device) {
+    await page.context().addCookies([{
+      name: 'device_trusted_id', value: device, url: new URL(page.url()).origin, httpOnly: true, sameSite: 'Lax',
+    }])
+  }
+  await enterPlayerCredentials(page, phone, pin)
   await page.getByRole('button', { name: /entrar a jugar/i }).click()
 
   await page.waitForURL((url) => !url.pathname.startsWith('/login/player') || /verify/.test(url.pathname), { timeout: 30_000 })
   if (/verify/.test(new URL(page.url()).pathname)) {
+    if (!otp) throw new Error('El dispositivo de prueba no fue reconocido y falta E2E_PLAYER_OTP')
     await fillOtp(page, otp)
     await page.waitForURL((url) => !/verify/.test(url.pathname), { timeout: 30_000 })
   }
-  await expect(page).not.toHaveURL(/\/login\//)
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/)
 }

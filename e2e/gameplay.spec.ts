@@ -1,5 +1,5 @@
-import { expect, test, type WebSocketRoute } from '@playwright/test'
-import { assertLocalTargetsOnly, createLocalPlayers, LOCAL_GAME_SERVER_URL, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
+import { expect, test, type WebSocket as ObservedSocket } from '@playwright/test'
+import { assertLocalTargetsOnly, createLocalPlayers, leaveTableByUI, LOCAL_GAME_SERVER_URL, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
 
 test.use({
   channel: 'chromium',
@@ -15,19 +15,32 @@ for (const step of ['entrada', 'corte de transporte', 'recarga'] as const) {
     const players = await createLocalPlayers(browser, 2, tag)
     const [owner, peer] = players
     const page = owner.page
-    const connections: WebSocketRoute[] = []
-    const upstream: WebSocketRoute[] = []
+    const connections: ObservedSocket[] = []
     let resume = () => {}
     const gate = new Promise<void>(resolve => { resume = resolve })
     try {
       const room = await seatPlayerByUI(peer, table.name)
-      // Interceptar solo el transporte de esta mesa. La respuesta sigue viniendo de Colyseus.
-      await page.routeWebSocket(url => url.port === new URL(LOCAL_GAME_SERVER_URL).port
-        && url.pathname.endsWith('/' + room), async socket => {
+      // Conservar el constructor nativo. Colyseus intenta primero la sobrecarga de Node,
+      // que el navegador rechaza de forma síncrona antes de conectar sin cabeceras.
+      const port = new URL(LOCAL_GAME_SERVER_URL).port
+      page.on('websocket', socket => {
+        const url = new URL(socket.url())
+        if (url.port !== port || !url.pathname.endsWith('/' + room)) return
         connections.push(socket)
-        if (connections.length > 1) await gate
-        upstream.push(socket.connectToServer())
       })
+      await page.addInitScript(({ room, port }) => {
+        const native = window.WebSocket
+        window.WebSocket = new Proxy(native, {
+          construct(target, args) {
+            const socket: WebSocket = Reflect.construct(target, args)
+            const url = new URL(socket.url)
+            if (url.port === port && url.pathname.endsWith('/' + room)) {
+              window.addEventListener('qa-disconnect', () => socket.close(4001, 'Corte de prueba'), { once: true })
+            }
+            return socket
+          },
+        })
+      }, { room, port })
       expect(await seatPlayerByUI(owner, table.name)).toBe(room)
       const tokenExists = () => page.evaluate(id => Boolean(sessionStorage.getItem('reconnectionToken_' + id)), room)
       async function bothSeated() {
@@ -40,7 +53,11 @@ for (const step of ['entrada', 'corte de transporte', 'recarga'] as const) {
       }
       await bothSeated()
       expect(connections).toHaveLength(1)
-      if (step === 'entrada') return
+      expect(connections[0].isClosed()).toBe(false)
+      if (step === 'entrada') {
+        await Promise.all(players.map(leaveTableByUI))
+        return
+      }
       const seat = peer.page.locator('[data-testid^="waiting-player-"]',{hasText:owner.username})
       const original = await seat.getAttribute('data-testid')
       if (!original) throw Error('El otro jugador no recibió la identidad del asiento')
@@ -51,22 +68,31 @@ for (const step of ['entrada', 'corte de transporte', 'recarga'] as const) {
         if (parts.at(-3) === 'matchmake' && parts.at(-1) === room) methods.push(parts.at(-2)!)
       })
       const notice = page.getByText(/Sincronizando tu mesa|Reconectando a tu mesa|Volviendo a tu mesa/i).first()
+      await page.route('**/matchmake/reconnect/' + room + '*', async route => {
+        if (route.request().method() === 'POST') await gate
+        await route.continue()
+      })
       if (step === 'corte de transporte') {
-        await Promise.all([upstream[0], connections[0]].map(socket =>
-          socket.close({code:4001, reason:'Corte de prueba'})))
+        await page.evaluate(() => { window.dispatchEvent(new Event('qa-disconnect')) })
         await expect(notice).toBeVisible()
       } else {
         await page.reload({waitUntil:'domcontentloaded'})
       }
-      await expect.poll(() => connections.length, {timeout:20_000}).toBeGreaterThan(1)
+      await expect.poll(() => methods, { timeout: 20_000 }).toContain('reconnect')
       resume()
       await expect(page.getByTestId('waiting-room')).toBeVisible({timeout:25_000})
       await expect(notice).toBeHidden()
       await bothSeated()
-      expect(methods).toContain('reconnect')
+      // Chromium puede destruir el documento sin emitir el cierre a Playwright.
+      // El otro cliente conserva el asiento y se abrió exactamente un transporte nuevo.
+      expect(connections).toHaveLength(2)
+      if (step === 'corte de transporte') expect(connections[0].isClosed()).toBe(true)
+      expect(connections[1].isClosed()).toBe(false)
+      expect(methods.filter(method => method === 'reconnect')).toHaveLength(1)
       expect(methods).not.toContain('joinById')
       await expect(seat).toHaveAttribute('data-testid', original)
       expect(new URL(page.url()).pathname).toBe('/play/' + room)
+      await Promise.all(players.map(leaveTableByUI))
     } finally {
       resume()
       await Promise.all(players.map(player => player.context.close()))
