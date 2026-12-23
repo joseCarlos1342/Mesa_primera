@@ -104,12 +104,12 @@ describe('Reparto ante cortes del transporte privado',()=>{
   it('un envío fallido no entrega al primer jugador las cartas del segundo',async()=>{
     const next=vi.fn()
     vi.spyOn(room.clock,'setTimeout').mockImplementation(callback=>{
-      next.mockImplementation(callback)
+      next.mockImplementation(() => callback())
       return {clear:vi.fn()} as unknown as ReturnType<typeof room.clock.setTimeout>
     })
     const tick=vi.fn()
     vi.spyOn(room.clock,'setInterval').mockImplementation(callback=>{
-      tick.mockImplementation(callback)
+      tick.mockImplementation(() => callback())
       return {clear:vi.fn()} as unknown as ReturnType<typeof room.clock.setInterval>
     })
     vi.spyOn(room,'createDeck').mockImplementation(()=>{room.deck=['6-E','5-E','4-C','3-C','2-O','1-O']})

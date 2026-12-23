@@ -37,7 +37,7 @@ describe('socket service', () => {
 
   it('warns instead of emitting broadcast before notifications namespace is initialized', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { emitBroadcastToClients } = await import('../socket');
+    const { emitBroadcastToClients } = await import('../socket.js');
 
     emitBroadcastToClients({
       broadcastId: 'broadcast-1',
@@ -81,7 +81,7 @@ describe('socket service', () => {
     }));
     vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    const { initializeSocketIOServer, emitBroadcastToClients } = await import('../socket');
+    const { initializeSocketIOServer, emitBroadcastToClients } = await import('../socket.js');
     const result = initializeSocketIOServer();
 
     expect(result.io).toBe(socketServer);
@@ -134,7 +134,7 @@ describe('socket service', () => {
       }),
     }));
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { initializeSocketIOServer } = await import('../socket');
+    const { initializeSocketIOServer } = await import('../socket.js');
     initializeSocketIOServer();
 
     const identity = { userId: 'user-1', role: 'admin', aal: 'aal2', exp: 101 };
@@ -259,7 +259,7 @@ describe('socket service', () => {
     }));
     getSocketIdentity.mockResolvedValue(null);
 
-    const { initializeSocketIOServer } = await import('../socket');
+    const { initializeSocketIOServer } = await import('../socket.js');
     initializeSocketIOServer();
 
     const next = vi.fn();
@@ -285,7 +285,7 @@ describe('socket service', () => {
       }),
     }));
 
-    const { initializeSocketIOServer } = await import('../socket');
+    const { initializeSocketIOServer } = await import('../socket.js');
     initializeSocketIOServer();
 
     const supportAuth = namespaces['/support'].use.mock.calls[0][0];
@@ -340,7 +340,7 @@ describe('cuota de señales de soporte en Beta 1', () => {
         of(name: string) { return name === '/support' ? support : { use: vi.fn(), on: vi.fn() }; }
       },
     }));
-    const { initializeSocketIOServer } = await import('../socket');
+    const { initializeSocketIOServer } = await import('../socket.js');
     initializeSocketIOServer();
     connect = (userId: string) => {
       const handlers: Record<string, Handler> = {};
@@ -418,5 +418,200 @@ describe('cuota de señales de soporte en Beta 1', () => {
     await send(event);
     expect(ownsSupportAttachment).toHaveBeenCalledWith(messageId, ticketId, 'a');
     expect(emit).toHaveBeenCalledExactlyOnceWith('support:attachment-added', { ticketId });
+  });
+});
+describe('Permisos y entrega privada de soporte', () => {
+  const ticketId = '11111111-1111-4111-8111-111111111111';
+  const messageId = '22222222-2222-4222-8222-222222222222';
+  const payload = { ticketId, messageId, attachmentId:messageId };
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ now: 100_000 });
+    vi.clearAllMocks();
+    canAccessSupportTicket.mockResolvedValue(true);
+    getSupportTicketEventState.mockResolvedValue(null);
+    getSupportMessageEvent.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.doUnmock('http');
+    vi.doUnmock('socket.io');
+  });
+
+  async function server() {
+    function channel() {
+      return {
+        use: vi.fn(), on: vi.fn(), sockets: new Map<string,unknown>(),
+        adapter: { rooms:new Map<string,Set<string>>() },
+      };
+    }
+    const support = channel();
+    const notifications = channel();
+    const api = { of: (name:string) => name==='/support' ? support : name==='/notifications' ? notifications : channel() };
+    const setup = vi.fn();
+    vi.doMock('http', () => ({createServer: () => ({ listen:vi.fn() })}));
+    vi.doMock('socket.io', () => ({ Server:function Server(_http:unknown,options:unknown) { setup(options); return api; } }));
+    const { initializeSocketIOServer } = await import('../socket.js');
+    initializeSocketIOServer();
+    function connect(role = 'player', exp = 110, namespace = support) {
+      const handlers = new Map<string,(data?:unknown) => Promise<void>>();
+      const client = {
+        data:{identity:{userId:'cuenta',role,aal:'aal2',exp}}, connected:true,id:'origen',
+        request:{headers:{},socket:{remoteAddress:'127.0.0.1'}},
+        on:(name:string,handler:(data?:unknown)=>Promise<void>)=>handlers.set(name,handler),
+        join:vi.fn(),leave:vi.fn(),emit:vi.fn(),disconnect:vi.fn(),
+      };
+      namespace.on.mock.calls.find(([name])=>name==='connection')![1](client);
+      const send = (name:string, body?:unknown) => handlers.get('support:'+name)!(body);
+      return {client,handlers,send};
+    }
+    const reader = { data:{identity:{role:'admin',aal:'aal2',exp:110}},emit:vi.fn() };
+    support.sockets.set('lector',reader);
+    support.adapter.rooms.set('support:admins', new Set(['inexistente','lector']));
+    support.adapter.rooms.set('ticket:'+ticketId,new Set(['lector','origen']));
+    return {connect,reader,support,notifications,options:setup.mock.calls[0][0]};
+  }
+
+  it('un fallo de identidad bloquea la conexión y la caducidad impide registrar nuevos handlers',async()=>{
+    const {support,notifications,connect,options} = await server();
+    const origin = vi.fn();
+    options.cors.origin(undefined,origin);
+    const handshake = vi.fn();
+    options.allowRequest({headers:{origin:'https://fuera.invalid'},socket:{}},handshake);
+    expect(handshake).toHaveBeenLastCalledWith(null,false);
+    options.allowRequest({headers:{},socket:{}},handshake);
+    expect(handshake).toHaveBeenLastCalledWith(null,true);
+    expect(origin).toHaveBeenCalledExactlyOnceWith(null,true);
+    const next=vi.fn();
+    getSocketIdentity.mockRejectedValueOnce(new Error('sin conexión'));
+    const socket={handshake:{auth:{}},data:{}};
+    await support.use.mock.calls[0][0](socket,next);
+    expect(next).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:'unauthorized'}));
+    expect(socket.data).toEqual({});
+    for(const channel of [support, notifications]){
+      const {client,handlers}=connect('player',100,channel);
+      expect(client.disconnect).toHaveBeenCalledTimes(1);
+      expect([...handlers.keys()]).toEqual(['disconnect']);
+      expect(client.join).not.toHaveBeenCalled();
+    }
+  });
+
+  it('descarta eventos sin estructura, consultas inválidas y la atención iniciada por el jugador',async()=>{
+    const {connect, reader} = await server();
+    const {send,client}=connect();
+    for(const name of ['ticket-created','message-created','ticket-attended','ticket-finalized','attachment-added']){
+      await send(name,null);
+      await send(name,{ticketId:'no es un identificador'});
+    }
+    await send('join','inexistente');
+    await send('leave','inexistente');
+    await send('ticket-attended',payload);
+    await send('message-created',{ticketId,messageId:42});
+    expect(client.join).not.toHaveBeenCalled();
+    expect(client.leave).not.toHaveBeenCalled();
+    expect(canAccessSupportTicket).not.toHaveBeenCalled();
+    expect(reader.emit).not.toHaveBeenCalled();
+  });
+
+  it('una denegación evita cargar detalles privados y emitir señales de soporte',async()=>{
+    const {connect,reader}=await server();
+    const player=connect();
+    const admin=connect('admin');
+    canAccessSupportTicket.mockResolvedValue(false);
+    for(const name of ['ticket-created','message-created','ticket-finalized','attachment-added']) await player.send(name,payload);
+    await admin.send('ticket-attended',payload);
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(5);
+    expect(getSupportMessageEvent).not.toHaveBeenCalled();
+    expect(getSupportTicketEventState).not.toHaveBeenCalled();
+    expect(reader.emit).not.toHaveBeenCalled();
+  });
+
+  it('verifica el estado persistido y la identidad del actor antes de notificar cambios',async()=>{
+    const {connect,reader}=await server();
+    const player=connect();
+    const admin=connect('admin');
+    await player.send('message-created',payload);
+    await player.send('ticket-finalized',payload);
+    getSupportTicketEventState.mockResolvedValueOnce({status:'finalized',closedByRole:'admin'});
+    await player.send('ticket-finalized',payload);
+    getSupportTicketEventState.mockResolvedValueOnce({status:'attended',lastMessageFrom:'player'});
+    await admin.send('ticket-attended',payload);
+    expect(reader.emit).not.toHaveBeenCalled();
+    getSupportTicketEventState.mockResolvedValueOnce({status:'attended',lastMessageFrom:'admin'});
+    await admin.send('ticket-attended',{ticketId});
+    expect(reader.emit).toHaveBeenCalledExactlyOnceWith('support:ticket-attended',{ticketId});
+  });
+
+  it('no difunde un mensaje si la sesión vence durante la consulta',async()=>{
+    const {connect,reader}=await server();
+    const {send}=connect();
+    getSupportMessageEvent.mockImplementationOnce(async()=>{
+      vi.setSystemTime(110_000);
+      return {messageId,ticketId,from:'player',message:'reservado'};
+    });
+    await send('message-created',payload);
+    expect(getSupportMessageEvent).toHaveBeenCalledTimes(1);
+    expect(reader.emit).not.toHaveBeenCalled();
+  });
+
+  it('solo anuncia consultas nuevas si constan como pendientes con origen jugador',async()=>{
+    const {connect,reader}=await server();
+    const {send}=connect();
+    getSupportTicketEventState.mockResolvedValueOnce({status:'pending',lastMessageFrom:'admin'});
+    await send('ticket-created',payload);
+    expect(reader.emit).not.toHaveBeenCalled();
+    getSupportTicketEventState.mockResolvedValueOnce({status:'pending',lastMessageFrom:'player'});
+    await send('ticket-created',payload);
+    expect(reader.emit).toHaveBeenCalledExactlyOnceWith('support:ticket-created',{ticketId});
+  });
+});
+
+describe('Admisión de conexiones y límites de Beta 1',()=>{
+  afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();vi.restoreAllMocks();});
+
+  it('sin un destino válido falla de forma cerrada y el desarrollo solo acepta orígenes locales',async()=>{
+    const { allowedOrigin }=await import('../engine-access.js');
+    const local='http://localhost:3000';
+    vi.stubEnv('MESA_BETA_TARGET','no-reconocido');
+    expect(allowedOrigin(local)).toBe(false);
+    vi.stubEnv('MESA_BETA_TARGET',undefined);
+    vi.stubEnv('NODE_ENV','production');
+    expect(allowedOrigin(local)).toBe(false);
+    vi.stubEnv('NODE_ENV','test');
+    expect(allowedOrigin('incompleto')).toBe(false);
+    expect(allowedOrigin(local)).toBe(true);
+  });
+
+  it('no admite más de 4096 titulares simultáneos y recupera espacio después de un minuto',async()=>{
+    vi.useFakeTimers({now:100_000});
+    const { SupportSignals } = await import('../support-signals.js');
+    const signals = new SupportSignals();
+    function origin(i:number) {
+      return {headers:{},socket:{remoteAddress:'192.0.2.'+Math.floor(i/100)}} as import('node:http').IncomingMessage;
+    }
+    const accepted = Array.from({length:4096},(_,i)=>signals.allow(origin(i),'cuenta-'+i,'join'));
+    expect(accepted.filter(Boolean)).toHaveLength(4096);
+    expect(signals.allow(origin(4096),'nueva','join')).toBe(false);
+    expect(signals.allow(origin(0),'cuenta-0','join')).toBe(true);
+    vi.advanceTimersByTime(60_000);
+    expect(signals.allow(origin(4096),'nueva','join')).toBe(true);
+  });
+
+  it('la misma señal solo se vuelve a publicar a los cinco minutos',async()=>{
+    vi.useFakeTimers({now:100_000});
+    const { SupportSignals }=await import('../support-signals.js');
+    const signals=new SupportSignals();
+    const request={headers:{},socket:{}} as import('node:http').IncomingMessage;
+    const publish=vi.fn(async()=>true);
+    const attempt=()=>signals.once(request,'ana','ticket-created','consulta',publish);
+    await attempt();
+    vi.advanceTimersByTime(299_999);
+    await attempt();
+    expect(publish).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    await attempt();
+    expect(publish).toHaveBeenCalledTimes(2);
   });
 });

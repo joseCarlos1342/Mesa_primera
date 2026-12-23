@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['services/community', 'live.entry !== invitation.entry', 'false', 'community-socket', 'no entrega condiciones obsoletas'],
+  ['services/community', "if (outside(client)) client.emit('answered', invite.id)", "client.emit('answered', invite.id)", 'community-socket', 'rechazar una invitación solo avisa'],
+  ['services/community', "if (event === 'voice:join' && generation !== socket.data.voiceGeneration) return;", '', 'community-socket', 'salir de voz durante la comprobación previa'],
+  ['services/onesignal', "typeof responseBody.id !== 'string' || responseBody.id.trim() === ''", '!responseBody.id', 'onesignal', 'no confirma una respuesta sin identificador válido'],
+  ['services/notification-dispatcher', ".eq('claim_token', row.claim_token)", '', 'notification-dispatcher', 'clasifica el fallo del intento'],
+  ['services/notification-dispatcher', 'row.attempts >= MAX_ATTEMPTS', 'row.attempts > MAX_ATTEMPTS', 'notification-dispatcher', 'clasifica el fallo del intento 5'],
   ['rooms/MesaRoom', ' || this.spectators.has(sessionId)) return;\n    const cards', ' ) return;\n    const cards', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (observador)'],
   ['rooms/MesaRoom', 'client.sessionId !== sessionId || this.spectators.has(sessionId)', 'this.spectators.has(sessionId)', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (sesión ajena)'],
   ['rooms/core/DealParticipants', 'if (dealt.has(card)) return lockInterruptedDeal(room);', '', 'SorteoPhase', 'el pique no abre apuestas si dos jugadores'],
