@@ -165,6 +165,13 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     throw new Error('No pudimos confirmar tu acceso a Beta 1. Vuelve al lobby e inténtalo de nuevo.');
   }
 
+  // La lectura puede ser anterior o posterior al cobro. Solo el acuse
+  // aplica la banda a los asientos existentes. Una plaza nueva necesita
+  // una lectura que no se solape con ese cambio.
+  const waiting = r.waitingRoom;
+  const appliedBefore = waiting.appliedDebtOperations.size;
+  const balanceCurrent = () => waiting.debtInFlight.size === 0
+    && appliedBefore === waiting.appliedDebtOperations.size;
   const requestedNickname = normalizeNickname(options.nickname, `Jugador_${client.sessionId}`);
   const avatarUrl = normalizeAvatarUrl(options.avatarUrl, options.userId);
   const requestedChips = normalizeJoinChips(options.chips ?? 0);
@@ -190,9 +197,12 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
       // Recuperar un asiento propio durante una pausa no abre una plaza nueva.
       const lease = originalLease;
       if (lease) {
-        const confirmed = r.sessions
-          ? deviceId && await SupabaseService.recoverBetaSeat(options.userId, r.roomId, lease, deviceId)
-          : await SupabaseService.renewTableSeats(r.roomId, [options.userId]);
+        let confirmed;
+        if (r.sessions) {
+          confirmed = deviceId && await SupabaseService.recoverBetaSeat(options.userId, r.roomId, lease, deviceId);
+        } else {
+          confirmed = await SupabaseService.renewTableSeats(r.roomId, [options.userId]);
+        }
         if (!confirmed || lease !== betaSeatLease(r, options.userId)) {
           throw new Error('No se pudo confirmar la reserva de Beta 1.');
         }
@@ -210,6 +220,10 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
         await SupabaseService.releaseTableSeats(r.roomId, [options.userId], leaseId);
         if (!snapshot) throw new Error('No pudimos reservar el asiento de Beta 1. Comprueba tu saldo y si ya estás en otra mesa.');
         throw new Error('Sala de Beta 1 cerrada, en recuperación o en revisión financiera.');
+      }
+      if (!balanceCurrent()) {
+        await SupabaseService.releaseTableSeats(r.roomId, [options.userId], leaseId);
+        throw new Error("Saldo en revisión por cobro de banda. Intenta volver a entrar.");
       }
       trackBetaSeat(r, options.userId, leaseId);
       chips = snapshot.balanceCents;
@@ -293,7 +307,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
 
     // Una transferencia puede confirmarse mientras se lee el saldo de reingreso.
     const applied = getWalletCursor(r, newPlayer.supabaseUserId);
-    if (!r.recoveryLocked && r.state.phase === "LOBBY" && !newPlayer.lobbyStatus
+    if (!r.recoveryLocked && r.state.phase === "LOBBY" && !newPlayer.lobbyStatus && balanceCurrent()
         && (applied === undefined || (walletCursor !== null && walletCursor >= applied))) {
       newPlayer.chips = chips;
       if (walletCursor !== null) setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
@@ -613,8 +627,12 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     };
     if (!canResume()) return;
 
-    const allowed = !r.sessions || await r.sessions.canRestore(reconnectedClient);
-    if (!r.sessions) await reapplyVoiceMute(r, player, reconnectedClient);
+    let allowed = true;
+    if (r.sessions) {
+      allowed = await r.sessions.canRestore(reconnectedClient);
+    } else {
+      await reapplyVoiceMute(r, player, reconnectedClient);
+    }
     if (!canResume()) return;
     if (r.sessions && (!allowed || !r.sessions.isOpen(reconnectedClient))) {
       // El token corto ya se consumió. Conservar solo el tiempo restante para

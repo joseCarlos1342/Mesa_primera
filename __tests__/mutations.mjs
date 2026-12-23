@@ -5,6 +5,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/core/WaitingRoom', 'if (result.remainingCents > 0)', 'if (false)', 'WaitingRoomBroke', 'un cobro parcial confirmado'],
+  ['rooms/core/WaitingRoom', 'waitingSeats.get(player) === seat', 'true', 'WaitingRoomBroke', 'el cobro tardío de una deuda'],
+  ['rooms/core/WaitingRoom', 'if (room.waitingRoom.brokeTimers.get(sessionId) !== timer) return;', '', 'WaitingRoomBroke', 'un vencimiento ya encolado'],
+  ['rooms/core/WaitingRoom', 'inFlight.set(detached, pending);', '', 'WaitingRoomBroke', 'un recibo confirmado no resuelve'],
+  ['rooms/core/ConnectionManager', 'appliedBefore === waiting.appliedDebtOperations.size', 'true', 'ConnectionManagerReconnection', 'el acreedor que vuelve con saldo anterior'],
+  ['rooms/core/ConnectionManager', 'waiting.debtInFlight.size === 0', 'true', 'ConnectionManagerReconnection', 'el acreedor que vuelve con saldo actualizado'],
+  ['rooms/core/ConnectionManager', 'if (!balanceCurrent())', 'if (false)', 'ConnectionManagerReconnection', 'tras salir no concede una plaza nueva'],
+  ['rooms/core/ConnectionManager', '!allowed || !r.sessions.isOpen(reconnectedClient)', '!allowed', 'ConnectionManagerReconnection', 'la sesión cerrada conserva la identidad'],
   ['rooms/core/ConnectionManager', 'roomPending.size === 0 && pendingReconnections.get(r) === roomPending', 'roomPending.size === 0', 'ConnectionManagerReconnection', 'la limpieza antigua no borra una tercera reserva'],
   ['rooms/core/ConnectionManager', 'client.ref === transport && ', '', 'ConnectionManagerReconnection', 'la consulta anterior no cierra ni notifica al nuevo transporte al terminar Redis'],
   ['rooms/core/ConnectionManager', 'if (roomPending.get(client.sessionId) === pending) reconnectedClient.leave', 'reconnectedClient.leave', 'ConnectionManagerReconnection', 'si Colyseus entrega un solo transporte para dos esperas'],
