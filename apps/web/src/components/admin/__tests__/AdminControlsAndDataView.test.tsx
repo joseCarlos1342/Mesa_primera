@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
 import { useRouter } from 'next/navigation'
 import { PlayerControls } from '../PlayerControls'
 import { ResponsiveDataView, type ColumnDef } from '../ResponsiveDataView'
@@ -168,6 +169,28 @@ describe('admin controls and data view', () => {
     await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Cambio aplicado, revisa la auditoría.'))
     expect(refresh).toHaveBeenCalled()
     expect(mockSetGameStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['playing', 'Pausar', 'paused'],
+    ['paused', 'Reanudar', 'playing'],
+  ])('bloquea los mandos de la sala %s hasta hidratar el panel', async (status, label, target) => {
+    const controls = <TableControls gameId="sala:mano" currentStatus={status} />
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(controls)
+    const panel = within(container)
+    const action = panel.getByRole('button', { name: label })
+    const close = panel.getByRole('button', { name: 'Cerrar sala' })
+    expect(action).toBeDisabled()
+    expect(close).toBeDisabled()
+
+    render(controls, { container, hydrate: true })
+    expect(action).toBeEnabled()
+    expect(close).toBeEnabled()
+    fireEvent.click(action)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(mockSetGameStatus).toHaveBeenCalledTimes(1)
+    expect(mockSetGameStatus).toHaveBeenCalledWith('sala:mano', target)
   })
 
   it('pausa, reanuda y cierra sala con los argumentos correctos', async () => {
