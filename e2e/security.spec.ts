@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { loginPlayer } from './helpers/player-session'
-import { assertLocalTargetsOnly, createLocalPlayers, getKnownGameIds, getWallets, leaveTableByUI, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
+import { assertLocalTargetsOnly, createLocalAccount, createLocalPlayers, getKnownGameIds, getWallets, leaveTableByUI, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
 
 test.use({
   channel: 'chromium',
@@ -9,21 +9,49 @@ test.use({
 
 test('la segunda sesión desplaza a la primera en el mismo dispositivo de confianza', async ({ browser, baseURL }) => {
   assertLocalTargetsOnly()
+  // En la matriz local los dos contextos comparten su propio teléfono,
+  // dispositivo e IP de prueba. El resto de la suite tiene otro cupo de acceso.
+  const local = process.env.E2E_LOCAL_FIXTURES
+    ? await createLocalAccount(Date.now().toString(36), 1)
+    : null
+  const account = local ? { phone: local.phoneLocal, pin: local.pin, otp: '', device: local.deviceId } : undefined
   const first = await browser.newContext({ baseURL })
   const second = await browser.newContext({ baseURL })
+  const device = async (context: typeof first) => (await context.cookies())
+    .find(cookie => cookie.name === 'session_device_id' && cookie.httpOnly)?.value
   try {
     const previous = await first.newPage()
     const current = await second.newPage()
-    await loginPlayer(previous)
-    await expect(previous).toHaveURL(/\/dashboard$/)
-    await loginPlayer(current)
-    await expect(current).toHaveURL(/\/dashboard$/)
-    await previous.goto('/dashboard')
-    await expect(previous).toHaveURL(/\/login\/player/)
-    expect((await first.cookies()).some(cookie => cookie.name === 'session_device_id')).toBe(false)
-    await current.reload()
-    await expect(current).toHaveURL(/\/dashboard$/)
-    expect((await second.cookies()).some(cookie => cookie.name === 'session_device_id')).toBe(true)
+    if (local) {
+      const url = new URL('/login/player', baseURL).href
+      for (const page of [previous, current]) {
+        await page.route(url, route => route.continue({
+          headers: { ...route.request().headers(), 'x-forwarded-for': '192.0.2.15' },
+        }))
+      }
+    }
+    const original = await test.step('Registrar la primera sesión', async () => {
+      await loginPlayer(previous, account)
+      const id = await device(first)
+      expect(Boolean(id)).toBe(true)
+      return id
+    })
+    const replacement = await test.step('Confirmar la rotación al entrar de nuevo', async () => {
+      await loginPlayer(current, account)
+      const id = await device(second)
+      expect(Boolean(id) && id !== original).toBe(true)
+      return id
+    })
+    await test.step('Rechazar la sesión anterior en una ruta protegida', async () => {
+      await previous.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+      await expect(previous).toHaveURL(/\/login\/player/)
+      expect((await first.cookies()).some(cookie => cookie.name === 'session_device_id')).toBe(false)
+    })
+    await test.step('Mantener la nueva sesión tras la recarga', async () => {
+      await current.reload({ waitUntil: 'domcontentloaded' })
+      await expect(current).toHaveURL(/\/dashboard$/)
+      expect(await device(second) === replacement).toBe(true)
+    })
   } finally {
     await Promise.all([first.close(), second.close()])
   }
