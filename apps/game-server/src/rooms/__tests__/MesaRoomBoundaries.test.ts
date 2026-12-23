@@ -18,7 +18,7 @@ const db = vi.hoisted(() => ({
 const alert = vi.hoisted(() => ({
   recoveryManualReview:vi.fn(), emitAsync:vi.fn(), refundFailed:vi.fn(), settlementFailed:vi.fn(),
 }))
-const redis = vi.hoisted(() => ({setex:vi.fn(),call:vi.fn(),del:vi.fn()}))
+const redis = vi.hoisted(() => ({get:vi.fn(),setex:vi.fn(),call:vi.fn(),del:vi.fn()}))
 vi.mock('../../services/SupabaseService',()=>({SupabaseService:db}))
 vi.mock('../../services/AlertService',()=>({AlertService:alert}))
 vi.mock('../../services/redis',()=>({redis,createRedisSubscriber:()=>({
@@ -3989,4 +3989,84 @@ it('entrega el estado y sus parches únicamente al jugador, incluso con el obser
   expect(Buffer.from(vi.mocked(seat.raw).mock.calls[0][0]).includes('jugada siguiente')).toBe(true)
   expect(admin.raw).not.toHaveBeenCalled()
   expect(Buffer.from(serializer.getFullState(admin))).toEqual(Buffer.from(empty.getFullState()))
+})
+
+describe('Cierre durante el alta', () => {
+  it('descarta el relevo si el ledger responde después del cierre', async () => {
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'b'
+    room.state.activeManoId = room.state.dealerId = 'a'
+    room.recoveryRosterUserIds = actors.map(p => p.supabaseUserId)
+    const recovery = room['createRecoverySnapshot']()
+    const replacement = new MesaRoom()
+    replacement.roomId = 'relevo'
+    vi.spyOn(replacement, 'setMetadata').mockResolvedValue(undefined)
+    vi.spyOn(replacement, 'metadata', 'get').mockReturnValue(room.metadata)
+    const receipt = deferred<{ verified: boolean; gameId: string; digest: string }>()
+    db.verifyRecoveryFinancials.mockReturnValueOnce(receipt.promise)
+    const opening = replacement.onCreate({ recovery })
+    try {
+      expect(db.verifyRecoveryFinancials).toHaveBeenCalledOnce()
+      await replacement.onDispose()
+      receipt.resolve({ verified: true, gameId: recovery.currentGameId, digest: 'confirmado' })
+      await expect(opening).rejects.toThrow('Sala cerrada')
+      expect(replacement.state.players.size).toBe(0)
+      expect(replacement.redisSub).toBeUndefined()
+      expect(replacement.clock.delayed).toHaveLength(0)
+      expect(db.refundPlayer).not.toHaveBeenCalled()
+    } finally {
+      replacement.clock.clear()
+    }
+  })
+
+  it('una autorización de supervisión tardía no incorpora al espectador', async () => {
+    const viewer = client('alta-tardía')
+    const access = deferred<{ valid: boolean; adminId: string }>()
+    db.validateSupervisionToken.mockReturnValueOnce(access.promise)
+    const joining = room.onJoin(viewer, { spectator: true, supervisionToken: 'local' })
+    expect(db.validateSupervisionToken).toHaveBeenCalledOnce()
+    await room.onDispose()
+    access.resolve({ valid: true, adminId: 'operador' })
+    await expect(joining).rejects.toThrow('Sala cerrada')
+    expect(room.spectators.has(viewer.sessionId)).toBe(false)
+    expect(room.spectatorAdminIds.has(viewer.sessionId)).toBe(false)
+    expect(viewer.send).not.toHaveBeenCalled()
+  })
+
+  it('no restaura la presencia ni reserva otra plaza al terminar el control de acceso', async () => {
+    const visitor = client('incorporación')
+    const access = deferred<{ blocked: boolean }>()
+    db.checkTableAccess.mockReturnValueOnce(access.promise)
+    const joining = room.onJoin(visitor, { userId: 'nuevo', chips: 1200 })
+    expect(db.checkTableAccess).toHaveBeenCalledWith('nuevo')
+    await room.onDispose()
+    access.resolve({ blocked: false })
+    await expect(joining).rejects.toThrow('Sala cerrada')
+    expect(room.state.players.has(visitor.sessionId)).toBe(false)
+    expect(room.seatOrder).not.toContain(visitor.sessionId)
+    expect(room.clientMap.has(visitor.sessionId)).toBe(false)
+    expect(db.upsertTableSeats).not.toHaveBeenCalled()
+    expect(visitor.send).not.toHaveBeenCalled()
+  })
+
+  it.each(['nuevo', 'usuario-a'])('no difunde cartas ni registra el asiento tras cerrar durante la consulta de voz (%s)', async userId => {
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1')
+    db.checkTableAccess.mockResolvedValue({ blocked: false })
+
+    const voice = deferred<null>()
+    redis.get.mockReturnValueOnce(voice.promise)
+    room.mutedPlayerIds.add(userId)
+    room.state.phase = 'PIQUE'
+    room.setPlayerCards('a', '3-O,5-C')
+    const incoming = client('nuevo-transporte')
+    const joining = room.onJoin(incoming, { userId, chips: 1200 })
+    await vi.waitFor(() => expect(redis.get).toHaveBeenCalledWith('voice-muted:mesa:' + userId))
+    await room.onDispose()
+    voice.resolve(null)
+    await joining
+    expect(incoming.send).not.toHaveBeenCalled()
+    expect(incoming.leave).toHaveBeenCalledWith(4403, 'Player no longer in room')
+    expect(room.clientMap.has(incoming.sessionId)).toBe(false)
+    expect(db.upsertTableSeats).not.toHaveBeenCalled()
+  })
 })

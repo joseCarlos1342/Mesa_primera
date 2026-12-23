@@ -381,6 +381,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (context !== undefined && !this.isRecoveryRoomContext(context)) throw new Error("Contexto de recuperación inválido");
       const evidence = await SupabaseService.verifyRecoveryFinancials(
         options.recovery.currentGameId, MesaRoom.recoveryFinancialExpectation(options.recovery));
+      if (this.roomDisposed) throw new Error("Sala cerrada durante la recuperación");
       if (!evidence.verified) {
         console.error(`[MesaRoom] Recovery sin coincidencia con el ledger (game=${options.recovery.currentGameId}): ${JSON.stringify(evidence.mismatches ?? evidence.errorCode)}`);
       }

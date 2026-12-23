@@ -45,7 +45,7 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
   }
   // Colyseus puede redirigir client.ref a otro transporte durante la consulta.
   const transport = client.ref;
-  const current = () => client.ref === transport && room.state.players.get(client.sessionId) === player;
+  const current = () => !room.isDisposedForJoin && client.ref === transport && room.state.players.get(client.sessionId) === player;
   let persisted = false;
   try {
     persisted = Boolean(await redis.get(`voice-muted:${room.roomId}:${identity}`));
@@ -119,6 +119,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
       options.supervisionToken,
       r.roomId
     );
+    if (r.isDisposedForJoin) throw new Error("Sala cerrada durante la supervisión");
     if (!valid || !adminId) {
       throw new Error("Token de supervisión inválido o expirado (code: 4003)");
     }
@@ -175,6 +176,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
 
   if (r.financialReviewLocked) throw new Error("Sala bloqueada para revisión financiera manual");
 
+  if (r.isDisposedForJoin) throw new Error("Sala cerrada durante el ingreso");
   const playerEntries = Array.from(r.state.players.entries()) as Array<[string, Player]>;
   if (!options.userId && deviceId && playerEntries.some(([, player]) => !player.supabaseUserId && player.deviceId === deviceId)) {
     throw new Error('No se puede recuperar una sesión sin identidad verificada');
@@ -328,7 +330,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     // Actualizar clientMap primero: el client del ghost restore tiene transport nuevo
     r.clientMap.set(client.sessionId, client);
     await reapplyVoiceMute(r, newPlayer, client);
-    if (r.state.players.get(client.sessionId) !== newPlayer) {
+    if (r.isDisposedForJoin || r.state.players.get(client.sessionId) !== newPlayer) {
       if (r.clientMap.get(client.sessionId) === client) r.clientMap.delete(client.sessionId);
       client.leave(4403, "Player no longer in room");
       return;
@@ -400,7 +402,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
   }
   await reapplyVoiceMute(r, newPlayer, client);
-  if (r.state.players.get(client.sessionId) !== newPlayer) {
+  if (r.isDisposedForJoin || r.state.players.get(client.sessionId) !== newPlayer) {
     if (r.clientMap.get(client.sessionId) === client) r.clientMap.delete(client.sessionId);
     client.leave(4403, "Player no longer in room");
     return;
