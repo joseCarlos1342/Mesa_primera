@@ -27,27 +27,17 @@ for (const theme of ['dark', 'light'] as const) {
     await page.getByLabel('Mensaje').fill('Pausaremos el lobby a medianoche.')
     await expect(page.getByRole('button', { name: /ejecutar envío/i })).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Anuncio del Sistema' })).toHaveAttribute('aria-pressed', 'false')
-    await page.waitForTimeout(400)
-    await page.screenshot({ path: path.join(OUT, `${theme}-broadcast.png`), fullPage: true })
+    await page.screenshot({ animations: 'disabled', path: path.join(OUT, `${theme}-broadcast.png`), fullPage: true })
 
-    // Usuarios: diálogos de saldo y sanciones opacos y legibles
+    // La demo permite gestionar sanciones y prohíbe ajustar el saldo.
     await page.goto('/admin/users')
-    const balance = page.getByRole('button', { name: 'Ajustar saldo' }).first()
-    if (await balance.isVisible().catch(() => false)) {
-      await balance.click()
-      const dialog = page.getByRole('dialog', { name: 'Ajustar Saldo' })
-      await expect(dialog).toBeVisible()
-      const bg = await dialog.evaluate((node) => getComputedStyle(node).backgroundColor)
-      expect(bg).not.toMatch(/rgba\(.*, 0\)|transparent/)
-      await page.screenshot({ path: path.join(OUT, `${theme}-users-balance.png`) })
-      await page.keyboard.press('Escape')
-      await page.getByRole('button', { name: /^Sanciones/ }).first().click()
-      await expect(page.getByRole('dialog')).toBeVisible()
-      await page.screenshot({ path: path.join(OUT, `${theme}-users-sanctions.png`) })
-      await page.keyboard.press('Escape')
-    } else {
-      await page.screenshot({ path: path.join(OUT, `${theme}-users-locked.png`) })
-    }
+    const sanctions = page.getByRole('button', { name: /^Sanciones/ }).first()
+    await expect(sanctions).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Ajustar saldo' })).toHaveCount(0)
+    await sanctions.click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.screenshot({ animations: 'disabled', path: path.join(OUT, `${theme}-users-sanctions.png`) })
+    await page.keyboard.press('Escape')
     // Diálogo del sistema (AdminSheet): opaco y con el tema activo
     await page.goto('/admin/tables')
     await page.getByRole('button', { name: /nueva mesa/i }).click()
@@ -55,15 +45,16 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(sheet).toBeVisible()
     expect(await sheet.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(theme === 'dark' ? 'rgb(10, 10, 10)' : 'rgb(255, 255, 255)')
     await page.getByRole('radio', { name: 'Personalizada' }).click()
-    await page.screenshot({ path: path.join(OUT, `${theme}-sheet.png`) })
+    await page.screenshot({ animations: 'disabled', path: path.join(OUT, `${theme}-sheet.png`) })
     await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole('button', { name: /nueva mesa/i }).click()
     await page.getByRole('radio', { name: 'Personalizada' }).click()
-    await page.waitForTimeout(400)
-    const box = await page.getByRole('dialog', { name: 'Nueva mesa' }).boundingBox()
-    expect(box && box.y + box.height).toBeLessThanOrEqual(845)
-    await page.screenshot({ path: path.join(OUT, `${theme}-sheet-mobile.png`) })
+    await expect.poll(async () => {
+      const box = await sheet.boundingBox()
+      return box ? box.y + box.height : Infinity
+    }).toBeLessThanOrEqual(845)
+    await page.screenshot({ animations: 'disabled', path: path.join(OUT, `${theme}-sheet-mobile.png`) })
     await context.close()
 
     // Acceso: nueva clave sigue el tema del dispositivo

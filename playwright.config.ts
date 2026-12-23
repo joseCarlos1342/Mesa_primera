@@ -22,10 +22,10 @@ export default defineConfig({
   fullyParallel: true,
   // Las sesiones con MFA comparten cuenta y se invalidan al cambiar de dispositivo.
   projects: [
-    { name: 'admin', testMatch: '**/admin-*.spec.ts', workers: 1, fullyParallel: false },
-    { name: 'general', testIgnore: '**/admin-*.spec.ts' },
+    { name: 'admin', testMatch: ['**/admin-*.spec.ts', '**/broadcast.spec.ts'], workers: 1, fullyParallel: false },
+    { name: 'general', testIgnore: ['**/admin-*.spec.ts', '**/broadcast.spec.ts'] },
   ],
-  retries: process.env.CI ? 2 : 0,
+  retries: 0,
   workers: process.env.CI ? 1 : undefined,
   timeout: 30_000,
   expect: {
@@ -33,7 +33,7 @@ export default defineConfig({
   },
   use: {
     baseURL,
-    trace: 'on-first-retry',
+    trace: 'off',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },

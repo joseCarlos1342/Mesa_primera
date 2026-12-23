@@ -1,7 +1,4 @@
 import { act, renderHook } from '@testing-library/react'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { runInNewContext } from 'node:vm'
 import { useBetaRecorder } from '../use-beta-recorder'
 
 function microphone() {
@@ -244,22 +241,33 @@ describe('procesador del micrófono', () => {
     const output: number[] = []
     type Processor = { process: (inputs: Float32Array[][]) => boolean }
     let processor: Processor
-    runInNewContext(readFileSync(resolve(__dirname, '../../../public/beta-recorder.mjs'), 'utf8'), {
+    const audio = {
       sampleRate,
       AudioWorkletProcessor: class {
         port = { postMessage: (samples: Int16Array) => output.push(...samples) }
       },
       registerProcessor: (_name: string, Constructor: new () => Processor) => { processor = new Constructor() },
-    })
-    const frames = new Float32Array(sampleRate)
-    frames.fill(-2, 0, sampleRate / 2)
-    frames.fill(2, sampleRate / 2)
-    expect(processor!.process([[]])).toBe(true)
-    for (let index = 0; index < frames.length; index += 128) {
-      processor!.process([[frames.subarray(index, index + 128)]])
     }
-    expect(output).toHaveLength(12000)
-    expect(output[0]).toBe(-32768)
-    expect(output.at(-1)).toBe(32767)
+    const originals = Object.getOwnPropertyDescriptors(globalThis)
+    try {
+      Object.assign(globalThis, audio)
+      jest.isolateModules(() => jest.requireActual('../../../public/beta-recorder.mjs'))
+      const frames = new Float32Array(sampleRate)
+      frames.fill(-2, 0, sampleRate / 2)
+      frames.fill(2, sampleRate / 2)
+      expect(processor!.process([[]])).toBe(true)
+      for (let index = 0; index < frames.length; index += 128) {
+        processor!.process([[frames.subarray(index, index + 128)]])
+      }
+      expect(output).toHaveLength(12000)
+      expect(output[0]).toBe(-32768)
+      expect(output.at(-1)).toBe(32767)
+    } finally {
+      for (const key of Object.keys(audio)) {
+        const descriptor = Object.getOwnPropertyDescriptor(originals, key)?.value
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+        else Reflect.deleteProperty(globalThis, key)
+      }
+    }
   })
 })

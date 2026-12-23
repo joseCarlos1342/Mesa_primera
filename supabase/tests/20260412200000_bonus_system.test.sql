@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(18);
+SELECT plan(12);
 
 -- ─────────────────────────────────────────────────────────────
 -- Test 1: Tabla bonus_tiers existe con columnas requeridas
@@ -30,12 +30,13 @@ SELECT has_function('public', 'process_ledger_entry',
   'Function process_ledger_entry exists');
 
 -- ─────────────────────────────────────────────────────────────
--- Test 5: Tiers seed data fue insertada
+-- Test 5. Reproducir las tres tarifas de la migración en una copia sin datos.
 -- ─────────────────────────────────────────────────────────────
-SELECT is(
-  (SELECT COUNT(*)::INT FROM public.bonus_tiers WHERE active = true),
-  3,
-  'Three active bonus tiers exist'
+SELECT results_eq(
+  $$SELECT name::text,min_rake_cents::bigint,bonus_amount_cents::bigint FROM public.bonus_tiers
+    WHERE active ORDER BY sort_order$$,
+  $$VALUES ('Bronce'::text,5000000::bigint,500000::bigint), ('Plata',10000000,1000000), ('Oro',20000000,2000000)$$,
+  'La migración conserva los tres umbrales y sus importes'
 );
 
 -- ─────────────────────────────────────────────────────────────
@@ -57,11 +58,16 @@ INSERT INTO public.profiles (id, username, role)
 VALUES ('00000000-0000-0000-0000-00000000b003', 'bonus_player', 'player')
 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role;
 
+INSERT INTO public.tables (id, name, game_type)
+VALUES ('00000000-0000-0000-0000-00000000b005','Mesa de bonos','primera_28');
+INSERT INTO public.games (id,table_id,status)
+VALUES ('00000000-0000-0000-0000-00000000b006','00000000-0000-0000-0000-00000000b005','in_progress');
 INSERT INTO public.ledger (
-  id, user_id, type, direction, amount_cents,
+  game_id, id, user_id, type, direction, amount_cents,
   balance_before_cents, balance_after_cents, status, description, created_at
 )
 VALUES (
+  '00000000-0000-0000-0000-00000000b006',
   '00000000-0000-0000-0000-00000000a301',
   '00000000-0000-0000-0000-00000000b003',
   'rake',
@@ -78,106 +84,11 @@ ON CONFLICT (id) DO NOTHING;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000b003', true);
 
-CREATE TEMP TABLE bonus_claim_result AS
-SELECT public.claim_bonus(1) AS data;
-
-SELECT is(
-  (SELECT data->>'success' FROM bonus_claim_result),
-  'true',
-  'El jugador con rake suficiente puede reclamar el bono Bronce'
-);
-
-SELECT is(
-  (SELECT (data->>'bonus_amount_cents')::INT FROM bonus_claim_result),
-  500000,
-  'El reclamo devuelve el monto correcto del bono'
-);
-
-SELECT is(
-  (SELECT jsonb_typeof(data->'balance_after') FROM bonus_claim_result),
-  'number',
-  'El reclamo devuelve balance_after como número JSON'
-);
-
-SELECT is(
-  (
-    SELECT COUNT(*)::INT
-    FROM public.ledger
-    WHERE user_id = '00000000-0000-0000-0000-00000000b003'
-      AND type = 'bonus'
-      AND direction = 'credit'
-      AND amount_cents = 500000
-  ),
-  1,
-  'El bono queda acreditado como entrada immutable de ledger'
-);
-
-SELECT is(
-  (
-    SELECT COUNT(*)::INT
-    FROM public.bonus_claims bc
-    JOIN public.ledger l ON l.id = bc.ledger_entry_id
-    WHERE bc.user_id = '00000000-0000-0000-0000-00000000b003'
-      AND bc.tier_id = 1
-      AND bc.period = to_char(now(), 'YYYY-MM')
-      AND bc.rake_at_claim = 5000000
-      AND bc.bonus_amount_cents = 500000
-      AND l.type = 'bonus'
-      AND l.direction = 'credit'
-  ),
-  1,
-  'bonus_claims queda enlazado al ledger del bono reclamado'
-);
-
-SELECT is(
-  (
-    SELECT l.reference_id
-    FROM public.bonus_claims bc
-    JOIN public.ledger l ON l.id = bc.ledger_entry_id
-    WHERE bc.user_id = '00000000-0000-0000-0000-00000000b003'
-      AND bc.tier_id = 1
-      AND bc.period = to_char(now(), 'YYYY-MM')
-  ),
-  'bonus-00000000-0000-0000-0000-00000000b003-1-' || to_char(now(), 'YYYY-MM'),
-  'El ledger conserva un reference_id trazable del bono'
-);
-
-SELECT is(
-  (
-    SELECT l.metadata->>'monthly_rake_at_claim'
-    FROM public.bonus_claims bc
-    JOIN public.ledger l ON l.id = bc.ledger_entry_id
-    WHERE bc.user_id = '00000000-0000-0000-0000-00000000b003'
-      AND bc.tier_id = 1
-      AND bc.period = to_char(now(), 'YYYY-MM')
-  ),
-  '5000000',
-  'El metadata del ledger conserva el rake usado para desbloquear el bono'
-);
-
-SELECT is(
-  public.get_bonus_status('00000000-0000-0000-0000-00000000b003')->'tiers'->0->>'claimed',
-  'true',
-  'get_bonus_status marca el tier reclamado después del reclamo'
-);
-
-SELECT is(
-  public.claim_bonus(1)->>'error',
-  'Este bono ya fue reclamado este mes',
-  'El segundo reclamo del mismo tier y periodo queda bloqueado'
-);
-
-SELECT is(
-  (
-    SELECT COUNT(*)::INT
-    FROM public.ledger
-    WHERE user_id = '00000000-0000-0000-0000-00000000b003'
-      AND type = 'bonus'
-      AND direction = 'credit'
-  ),
-  1,
-  'El segundo reclamo no duplica la entrada del ledger'
-);
-
+-- En la demo ni siquiera un jugador con rake suficiente recibe bonos monetarios.
+SELECT throws_ok($$SELECT public.claim_bonus(1)$$,'42501',NULL,'Beta bloquea el reclamo');
+SELECT throws_ok($$SELECT public.claim_bonus(1)$$,'42501',NULL,'Reintentar conserva la denegación');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.bonus_claims),0::bigint,'Sin reclamos en la campaña');
+SELECT is((SELECT count(*) FROM public.ledger WHERE type='bonus'),0::bigint,'Sin crédito de bono');
 SELECT * FROM finish();
 ROLLBACK;

@@ -1,3 +1,4 @@
+import process from 'node:process'
 import nextJest from 'next/jest.js'
 
 const createJestConfig = nextJest({
@@ -16,6 +17,7 @@ const config = {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
   testPathIgnorePatterns: ['/node_modules/', '/e2e/', '/\\.agents/'],
+  modulePathIgnorePatterns: ['<rootDir>/[.]stryker-tmp/', '<rootDir>/apps/web/[.]stryker-tmp/'],
   collectCoverageFrom: [
     'src/proxy.ts',
     'src/app/**/*.{ts,tsx}',
@@ -39,4 +41,24 @@ const config = {
   },
 }
 
+// Medición adicional. El control histórico sigue ejecutándose en la misma CI.
+if (process.env.MESA_PRODUCT_COVERAGE === '1') {
+  config.rootDir = '../..'
+  config.roots = ['<rootDir>/apps/web', '<rootDir>/packages/ui/src']
+  config.setupFilesAfterEnv = ['<rootDir>/apps/web/jest.setup.ts']
+  config.moduleNameMapper['^@/(.*)$'] = '<rootDir>/apps/web/src/$1'
+  config.collectCoverageFrom = [
+    'apps/web/{src,worker,public}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}', 'apps/web/next.config.ts',
+    'packages/ui/src/**/*.{js,jsx,ts,tsx}',
+    '!**/*.d.ts', '!**/{__tests__,__mocks__,__fixtures__}/**',
+    '!apps/web/src/types/admin-search.ts', '!apps/web/src/types/supabase.ts',
+  ]
+  config.coverageReporters = ['json', 'json-summary', 'text-summary']
+  // Los máximos absolutos de deuda se comprueban en __tests__/product.mjs.
+  delete config.coverageThreshold
+}
+// Limitar también las ejecuciones por mutante, no solo la ejecución de control.
+if (process.env.MESA_MUTATION === "replay") {
+  config.testMatch = ["<rootDir>/src/__tests__/replay-properties.test.ts"]
+}
 export default createJestConfig(config)

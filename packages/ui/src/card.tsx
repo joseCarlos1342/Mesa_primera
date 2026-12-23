@@ -11,10 +11,17 @@ export function Card({
   children: React.ReactNode;
   href: string;
 }): JSX.Element {
+  const [destination, fragment = ""] = href.split(/#(.*)/s);
+  const [path, query] = destination.split(/\?(.*)/s);
+  const params = new URLSearchParams(query);
+  params.set("utm_source", "create-turbo");
+  params.set("utm_medium", "basic");
+  params.set("utm_campaign", "create-turbo");
+
   return (
     <a
       className={className}
-      href={`${href}?utm_source=create-turbo&utm_medium=basic&utm_campaign=create-turbo"`}
+      href={`${path}?${params}${fragment && `#${fragment}`}`}
       rel="noopener noreferrer"
       target="_blank"
     >

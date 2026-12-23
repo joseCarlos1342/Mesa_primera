@@ -33,6 +33,7 @@ INSERT INTO public.game_recovery_incidents (
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000701', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   (SELECT count(*)::int FROM public.game_recovery_incidents WHERE game_id = '00000000-0000-0000-0000-000000000703'),

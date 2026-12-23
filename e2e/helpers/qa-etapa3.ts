@@ -143,7 +143,7 @@ export async function createLocalPlayers(
   browser: Browser,
   count: number,
   tag: string,
-  initialCents: number | number[] = 10_000_000,
+  handLimitCents = 10_000_000,
 ): Promise<QaPlayer[]> {
   assertLocalTargetsOnly()
   const baseDigits = String(Math.floor(100000 + Math.random() * 800000))
@@ -177,12 +177,9 @@ export async function createLocalPlayers(
     const created = (await createRes.json()) as { id: string }
     const userId = created.id
 
-    const playerInitialCents = Array.isArray(initialCents)
-      ? (initialCents[i] ?? initialCents[initialCents.length - 1] ?? 10_000_000)
-      : initialCents
-
-    psqlQuery(
-      `insert into public.profiles (id, username, full_name, avatar_url, phone, has_pin, role)
+    const receipt = psqlQuery(
+      `begin;
+       insert into public.profiles (id, username, full_name, avatar_url, phone, has_pin, role)
        values (:'uid'::uuid, :'uname', :'uname', 'as-oros', :'phone', true, 'player')
        on conflict (id) do update
          set username = excluded.username,
@@ -193,9 +190,18 @@ export async function createLocalPlayers(
              role = 'player';
        insert into public.user_devices (user_id, device_id, is_trusted, trusted_until)
        values (:'uid'::uuid, :'dev', true, now() + interval '30 days');
-       select public.process_ledger_entry(:'uid'::uuid, :'amt'::integer, 'deposit', 'credit');`,
-      { uid: userId, uname: username, phone: phoneE164, dev: deviceId, amt: String(playerInitialCents) },
+       set local role authenticated;
+       set local request.jwt.claims = :'claims';
+       select public.claim_beta_credit('welcome')->>'success';
+       commit;`,
+      { uid: userId, uname: username, phone: phoneE164, dev: deviceId,
+        claims: JSON.stringify({sub:userId, role:'authenticated', aal:'aal1'}) },
     )
+    expect(receipt, 'Bienvenida de la campaña local').toBe('true')
+    const balance = getWallets([userId])[userId]
+    expect(balance).toBe(1_600_000_000)
+    // El cupo de una mano es distinto de los fondos de la billetera.
+    expect(balance, 'Fondos para cubrir el cupo inicial').toBeGreaterThanOrEqual(handLimitCents)
 
     const webHost = new URL(LOCAL_WEB_URL)
     const context = await browser.newContext({

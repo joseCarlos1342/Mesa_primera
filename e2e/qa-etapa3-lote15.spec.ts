@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
@@ -7,6 +9,7 @@ import {
   dismissShowdownConcurrently,
   getKnownGameIds,
   getWallets,
+  psqlQuery,
   LOCAL_GAME_SERVER_URL,
   LOCAL_INTERNAL_SECRET,
   readOwnPrivateCards,
@@ -320,21 +323,21 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
 
     let verifiedDistinctPotWinners = false
 
-    // 3 short stacks ($55.000) + 2 deep stacks ($300.000).
+    // Tres saldos de 55.000 fichas y dos jugadores con el cupo completo.
     // El short stack con mejor mano tras DESCARTE va all-in ($45.000 < $50.000) → 60% de prob. de ganar
     // el principal mientras uno de los 2 deep stacks gana el lateral (en <=6 intentos: >99.6%).
     for (let attempt = 1; attempt <= 6 && !verifiedDistinctPotWinners; attempt++) {
       const tag = `l15_${Date.now().toString(36)}_${attempt}`
-      const { name: tableName } = await seedLocalTable(`QA Lote 15 ${tag}`)
-      const players = await createLocalPlayers(browser, 5, tag, [
-        5_500_000,
-        5_500_000,
-        5_500_000,
-        30_000_000,
-        30_000_000,
-      ])
-
+      const { tableId, name: tableName } = await seedLocalTable(`QA Lote 15 ${tag}`)
+      const players = await createLocalPlayers(browser, 5, tag)
       try {
+        psqlQuery(readFileSync(join(__dirname, 'helpers/short-stacks-beta.sql'), 'utf8'), {
+          players: '{' + players.map(p => p.userId).join(',') + '}',
+          table_id: tableId,
+        })
+        const initial = getWallets(players.map(p => p.userId))
+        for (const player of players.slice(0, 3)) expect(initial[player.userId]).toBe(5_500_000)
+        for (const player of players.slice(3)) expect(initial[player.userId]).toBeGreaterThan(10_000_000)
         const shortStackIds = new Set(players.slice(0, 3).map((p) => p.userId))
         const deepStackIds = new Set(players.slice(3, 5).map((p) => p.userId))
         const allIds = players.map((p) => p.userId)

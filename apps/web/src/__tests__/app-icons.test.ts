@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto'
 import fs from 'fs'
 import path from 'path'
-import { runInNewContext } from 'node:vm'
 
 import withPWAInit from '@ducanh2912/next-pwa'
 import { ICON_VERSION } from '@/lib/pwa/icon-version'
-import '../../next.config'
+import config from '../../next.config'
 
 jest.mock('@ducanh2912/next-pwa', () => jest.fn(() => (config: unknown) => config))
 
@@ -81,15 +80,25 @@ describe('Iconos de la app ("los 4 Ases")', () => {
       'next-data', 'static-data-assets', 'static-video-assets', 'static-audio-assets', 'static-image-assets', 'next-image']
     const keep = ['workbox-precache-v2', 'otro-servicio', 'pages-externas']
     const remove = jest.fn(async () => true)
-    const listen = jest.fn()
-    runInNewContext(fs.readFileSync(publicFile('/beta-cache-cleanup-v1.mjs'), 'utf8'), {
-      self: { addEventListener: listen }, caches: { keys: async () => [...legacy, ...keep], delete: remove },
+    const listen = jest.spyOn(self, 'addEventListener').mockImplementation(() => {})
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true, value: { keys: async () => [...legacy, ...keep], delete: remove },
     })
-    expect(listen).toHaveBeenCalledWith('activate', expect.any(Function))
-    const waitUntil = jest.fn()
-    listen.mock.calls[0][1]({ waitUntil })
-    await waitUntil.mock.calls[0][0]
-    expect(remove.mock.calls).toEqual(legacy.map(name => [name]))
+    try {
+      jest.isolateModules(() => jest.requireActual('../../public/beta-cache-cleanup-v1.mjs'))
+      const activate = listen.mock.calls.find(([name]) => name === 'activate')?.[1]
+      if (typeof activate !== 'function') throw Error('Falta registrar la activación')
+      const waitUntil = jest.fn()
+      activate.call(self, Object.assign(new Event('activate'), {waitUntil}))
+      expect(waitUntil).toHaveBeenCalledTimes(1)
+      await waitUntil.mock.calls[0][0]
+      expect(remove.mock.calls).toEqual(legacy.map(name => [name]))
+    } finally {
+      listen.mockRestore()
+      if (descriptor) Object.defineProperty(globalThis, 'caches', descriptor)
+      else Reflect.deleteProperty(globalThis, 'caches')
+    }
   })
 
   it('incluye un icono maskable de 512px', () => {
@@ -148,4 +157,19 @@ describe('Iconos de la app ("los 4 Ases")', () => {
     // Un <link rel="apple-touch-icon"> manual duplicaría el de metadata y sin versión.
     expect(layout).not.toMatch(/rel=["']apple-touch-icon/)
   })
+})
+
+it('publica el contacto canónico y separa la caché del manifiesto de la imagen social', async () => {
+  expect(await config.redirects?.()).toContainEqual({
+    source: '/security.txt', destination: '/.well-known/security.txt', permanent: true,
+  })
+  const headers = await config.headers?.()
+  const policy = (source: string, key: string) => headers?.find(h => h.source === source)
+    ?.headers.find(header => header.key === key)?.value
+  expect(policy('/(.*)', 'X-Frame-Options')).toBe('DENY')
+  expect(policy('/manifest.json', 'Cache-Control')).toBe('no-cache')
+  for (const source of ['/og-image', '/og-image.png']) {
+    expect(policy(source, 'Cross-Origin-Resource-Policy')).toBe('cross-origin')
+    expect(policy(source, 'Cache-Control')).toContain('immutable')
+  }
 })

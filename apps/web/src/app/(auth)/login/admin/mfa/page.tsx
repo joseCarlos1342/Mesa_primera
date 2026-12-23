@@ -44,8 +44,9 @@ export default function AdminMFAPage() {
       return
     }
 
-    if (result?.fieldErrors?.code) {
-      setRecoveryError(result.fieldErrors.code)
+    const message = result?.fieldErrors?.code ?? result?.fieldErrors?.['']
+    if (message) {
+      setRecoveryError(message)
       setRecoveryLoading(false)
     }
   }

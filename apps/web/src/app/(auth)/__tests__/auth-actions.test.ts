@@ -1,5 +1,5 @@
 import { limitAttempts } from '../player-challenges'
-import { loginAdmin, loginWithPhone, redeemAdminRecoveryCode, registerAdmin, registerPlayer, verifyAdminTotp, checkPhoneHasPin } from '../auth-actions'
+import { loginWithPin, setPlayerPin, startPinRecovery, loginAdmin, loginWithPhone, redeemAdminRecoveryCode, registerAdmin, registerPlayer, verifyAdminTotp, checkPhoneHasPin } from '../auth-actions'
 import { createAdminClient, createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { enforceSessionPolicy } from '../auth-actions-helpers'
@@ -724,5 +724,43 @@ describe('Auth Actions', () => {
 
       expect(supabase.auth.mfa.challenge).toHaveBeenCalledWith({ factorId: 'totp-unverified' })
     })
+  })
+
+  it.each([
+    ['registro de jugador', registerPlayer],
+    ['acceso con PIN', loginWithPin],
+    ['acceso con SMS', loginWithPhone],
+    ['acceso administrativo', loginAdmin],
+    ['recuperación administrativa', redeemAdminRecoveryCode],
+    ['configurar PIN', setPlayerPin],
+    ['recuperar PIN', startPinRecovery],
+  ] as const)('valida campos ausentes en %s antes de emitir una sesión', async (_, action) => {
+    await expect(action(null, new FormData())).resolves.toHaveProperty('fieldErrors')
+    expect(createClient).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
+  it('exige invitación y cierra la sesión local creada por un alta administrativa pendiente', async () => {
+    const env = jest.replaceProperty(process, 'env', { ...process.env, ADMIN_INVITE_TOKEN: 'invitación-local' })
+    try {
+      const form = new FormData()
+      await expect(registerAdmin(null, form)).resolves.toEqual({ error: 'Token de invitación inválido o no configurado.' })
+      form.set('inviteToken', 'invitación-local')
+      await expect(registerAdmin(null, form)).resolves.toHaveProperty('fieldErrors')
+      expect(createClient).not.toHaveBeenCalled()
+
+      const signUp = jest.fn().mockResolvedValue({ data: { session: { user: { id: 'pendiente' } } }, error: null })
+      const signOut = jest.fn().mockResolvedValue({ error: null })
+      ;(createClient as jest.Mock).mockResolvedValue({ auth: { signUp, signOut } })
+      form.set('email', 'pendiente@example.test')
+      form.set('password', 'ClaveDePrueba4!')
+      form.set('fullName', 'Alta Pendiente')
+      await registerAdmin(null, form)
+      expect(signOut).toHaveBeenCalledWith({ scope: 'local' })
+      expect(redirect).toHaveBeenCalledWith('/login/admin?alta=pendiente')
+      expect(signOut.mock.invocationCallOrder[0]).toBeLessThan((redirect as unknown as jest.Mock).mock.invocationCallOrder[0])
+    } finally {
+      env.restore()
+    }
   })
 })

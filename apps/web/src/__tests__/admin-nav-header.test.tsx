@@ -7,6 +7,8 @@ import { createClient } from '@/utils/supabase/client'
 import { createClient as serverClient } from '@/utils/supabase/server'
 import fs from 'fs'
 import path from 'path'
+import { cookies } from 'next/headers'
+import { getAdminNavCounts } from '@/app/actions/admin-nav'
 import { usePathname, useRouter } from 'next/navigation'
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(), useRouter: jest.fn() }))
@@ -31,6 +33,18 @@ describe('Admin layout', () => {
     const { container } = await renderLayout('/admin')
     expect(container.querySelector('.admin-layout')).toHaveAttribute('data-theme', 'system')
     expect(screen.getAllByRole('link', { name: /mesa primera/i })[0]).toHaveAttribute('href', '/admin')
+  })
+
+  it('mantiene el tema elegido y la navegación si falla la consulta de pendientes', async () => {
+    const get = (key: string) => key === 'admin_theme' ? { name: key, value: 'dark' } : undefined
+    jest.mocked(cookies).mockResolvedValueOnce({ get } as unknown as Awaited<ReturnType<typeof cookies>>)
+    jest.mocked(getAdminNavCounts).mockRejectedValueOnce(new Error('sin conexión'))
+    const { container } = await renderLayout('/admin')
+    expect(container.querySelector('.admin-layout')).toHaveAttribute('data-theme', 'dark')
+    expect(screen.getByRole('main')).toHaveTextContent('contenido')
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' })
+    expect(within(nav).queryByText('2')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Avisos personales/ })).not.toBeInTheDocument()
   })
 
   it('muestra Broadcast como acción de la barra superior fuera de broadcast', async () => {
@@ -76,7 +90,7 @@ describe('Avisos personales del administrador', () => {
       subscribe: jest.fn().mockReturnThis(), removeChannel: jest.fn(),
     }
     jest.mocked(createClient).mockReturnValue(db as never)
-    const view = await renderLayout('/admin')
+    const view = await act(async () => renderLayout('/admin'))
     fireEvent.click(await screen.findByRole('button', { name: 'Avisos personales: 1 sin leer' }))
     return { db, ...view }
   }

@@ -1518,12 +1518,19 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     if (this.state.phase === 'DECLARAR_JUEGO' && currentPlayer.isAllIn && availableBet(currentPlayer) === 0
         && evaluateHand(currentPlayer.cards).type !== 'NINGUNA') return;
 
-    const lateralDecision = this.state.phase === 'GUERRA_LATERAL' ? this.state.lateralDecision : '';
-    this.turnTimer = this.clock.setTimeout(() => {
-      const activeLateralDecision = this.state.phase === 'GUERRA_LATERAL' ? this.state.lateralDecision : '';
-      if (activeLateralDecision !== lateralDecision || (this.state.phase === 'GUERRA_LATERAL' && !activeLateralDecision)) return;
+    // Un vencimiento anterior no debe decidir por el siguiente jugador ni por otra mano.
+    const gameId = this.currentGameId;
+    const { phase, lateralDecision } = this.state;
+    // La restauración puede cambiar de sesión sin cambiar de titular ni reiniciar el plazo.
+    const owner = currentPlayer.supabaseUserId || currentPlayer;
+    const timer = this.clock.setTimeout(() => {
+      if (this.turnTimer !== timer || this.currentGameId !== gameId || this.state.phase !== phase) return;
+      const actor = this.state.players.get(this.state.turnPlayerId);
+      if ((actor?.supabaseUserId || actor) !== owner) return;
+      if (phase === 'GUERRA_LATERAL' && (!lateralDecision || this.state.lateralDecision !== lateralDecision)) return;
       this.executeTimeoutAction();
     }, TURN_TIMEOUT_SECONDS * 1000);
+    this.turnTimer = timer;
   }
 
   /** Limpia el timer de turno sin ejecutar acción. */
@@ -1589,9 +1596,6 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const player = this.state.players.get(playerId);
     if (!player || !player.connected) return;
 
-    // Verificar que sigue siendo el turno de este jugador (pudo cambiar mientras el timer corría)
-    if (this.state.turnPlayerId !== playerId) return;
-
     const phase = this.state.phase;
 
     const client = this.clientMap.get(playerId);
@@ -1605,11 +1609,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     if (phase === 'GUERRA_LATERAL') {
       void handlePlayerAction(this, client, { action: 'paso', lateralDecision: this.state.lateralDecision });
     } else if (phase === 'APUESTA_4_CARTAS' || phase === 'GUERRA' || phase === 'CANTICOS' || phase === 'GUERRA_JUEGO') {
-      if (this.state.currentMaxBet === 0 || player.roundBet >= this.state.currentMaxBet) {
-        handlePlayerAction(this, client, { action: 'paso' });
-      } else {
-        handlePlayerAction(this, client, { action: 'paso' });
-      }
+      // El comando decide si el paso equivale a retirarse según la apuesta vigente.
+      void handlePlayerAction(this, client, { action: 'paso' });
     } else if (phase === 'DESCARTE') {
       handlePlayerAction(this, client, { action: 'discard', droppedCards: [] });
     } else if (phase === 'PIQUE') {

@@ -194,3 +194,14 @@ describe('Combinations & Hand Evaluation', () => {
     });
   });
 });
+
+describe('Reparto de importes en centésimas', () => {
+  it.each([-1, 1.25, NaN, Infinity])('rechaza el importe inválido %s incluso sin ganadores', amount => {
+    expect(() => splitAmount(amount, [])).toThrow('El importe a dividir debe ser un entero no negativo')
+  })
+
+  it('sin destinatarios no fabrica asientos y con cero conserva a todos los ganadores', () => {
+    expect(splitAmount(8, [])).toEqual([])
+    expect(splitAmount(0, ['b', 'a'])).toEqual([{playerId:'b', amount:0}, {playerId:'a', amount:0}])
+  })
+})

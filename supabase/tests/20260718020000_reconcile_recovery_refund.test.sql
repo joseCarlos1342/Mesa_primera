@@ -147,32 +147,39 @@ SELECT is(
   'Los intentos bloqueados no crean auditoría de éxito'
 );
 
--- Fixture para el esquema real: no acredita mediante la RPC; representa un
--- movimiento histórico ya completado. No demuestra la legitimidad del crédito.
-INSERT INTO public.ledger (id, user_id, game_id, type, direction, amount_cents, balance_before_cents, balance_after_cents, status, reference_id, metadata)
-SELECT '00000000-0000-4000-8000-000000000989', '00000000-0000-4000-8000-000000000984',
-  incident.game_id, 'refund', 'credit', 500000, 0, 500000, 'completed',
-  'recovery-refund-00000000-0000-4000-8000-000000000988',
-  jsonb_build_object('operation_id', '00000000-0000-4000-8000-000000000988', 'recovery_incident_id', incident.id)
-FROM public.game_recovery_incidents AS incident
-WHERE incident.game_id = '00000000-0000-4000-8000-000000000986';
-UPDATE public.game_recovery_refunds SET status = 'completed',
-  ledger_id = '00000000-0000-4000-8000-000000000989', completed_at = now()
-WHERE id = '00000000-0000-4000-8000-000000000987';
+-- Otra mano produjo el reintegro ANTES de cerrarse. Tras el incidente
+-- no se permite introducir créditos históricos en el ledger.
+INSERT INTO public.games(id,table_id,status) VALUES
+  ('00000000-0000-4000-8000-000000000990','00000000-0000-4000-8000-000000000985','in_progress');
+INSERT INTO public.ledger(user_id,game_id,type,direction,amount_cents,balance_before_cents,balance_after_cents,status)
+VALUES ('00000000-0000-4000-8000-000000000984','00000000-0000-4000-8000-000000000990','bet','debit',500000,500000,0,'completed');
+INSERT INTO public.ledger(id,user_id,game_id,type,direction,amount_cents,balance_before_cents,balance_after_cents,status,reference_id,metadata)
+VALUES ('00000000-0000-4000-8000-000000000989','00000000-0000-4000-8000-000000000984',
+  '00000000-0000-4000-8000-000000000990','refund','credit',500000,0,500000,'completed',
+  'recovery-refund-00000000-0000-4000-8000-000000000992',
+  jsonb_build_object('operation_id','00000000-0000-4000-8000-000000000992','recovery_incident_id','00000000-0000-4000-8000-000000000991'));
+UPDATE public.games SET status='finished' WHERE id='00000000-0000-4000-8000-000000000990';
+INSERT INTO public.game_recovery_incidents(id,game_id,room_id,detected_at,recovery_deadline_at,cause_code,status,resolution_reason,resolved_at)
+VALUES ('00000000-0000-4000-8000-000000000991','00000000-0000-4000-8000-000000000990','reintegro',
+  now()-interval '5 minutes',now()-interval '3 minutes','process_restart','manual_review','requires_review',now());
+INSERT INTO public.game_recovery_refunds(id,incident_id,user_id,amount_cents,operation_id,status,ledger_id,completed_at)
+VALUES ('00000000-0000-4000-8000-000000000993','00000000-0000-4000-8000-000000000991',
+  '00000000-0000-4000-8000-000000000984',500000,'00000000-0000-4000-8000-000000000992',
+  'completed','00000000-0000-4000-8000-000000000989',now());
 SET LOCAL ROLE authenticated;
 SELECT is(
-  public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000987', 'Reintento del resultado histórico completado'),
-  jsonb_build_object('success', true, 'refund_id', '00000000-0000-4000-8000-000000000987'::uuid,
+  public.reconcile_game_recovery_refund('00000000-0000-4000-8000-000000000993', 'Reintento del resultado histórico completado'),
+  jsonb_build_object('success', true, 'refund_id', '00000000-0000-4000-8000-000000000993'::uuid,
     'ledger_id', '00000000-0000-4000-8000-000000000989'::uuid, 'already_reconciled', true),
   'El reintento devuelve el resultado histórico coincidente'
 );
 SET LOCAL ROLE postgres;
 SELECT is(
-  (SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_id' = '00000000-0000-4000-8000-000000000988'),
+  (SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_id' = '00000000-0000-4000-8000-000000000992'),
   1, 'El reintento no crea un nuevo crédito'
 );
 SELECT is(
-  (SELECT count(*)::int FROM public.admin_audit_log WHERE action = 'recovery_refund_reconciled' AND target_id = '00000000-0000-4000-8000-000000000987'),
+  (SELECT count(*)::int FROM public.admin_audit_log WHERE action = 'recovery_refund_reconciled' AND target_id = '00000000-0000-4000-8000-000000000993'),
   0, 'El reintento no crea auditoría duplicada'
 );
 

@@ -7,17 +7,48 @@ name: DB suites
 # Nunca en pull_request: el código de un PR podría exfiltrar los secrets.
 on:
   push:
-    branches: ["main"]
+    branches: ["beta1-demo"]
   schedule:
     - cron: "43 2 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: db-suites-${{ github.ref }}
+  group: db-suites-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  versiones:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta1-demo'
+    runs-on: ubuntu-latest
+    outputs:
+      matriz: ${{ steps.elegir.outputs.matriz }}
+    steps:
+      - id: elegir
+        name: Fijar un único SHA por edición para toda la ejecución
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main refs/heads/beta1-demo > refs.txt
+          else
+            printf '%s\t%s\n' "$GITHUB_SHA" "$GITHUB_REF" > refs.txt
+          fi
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          refs = {ref.removeprefix("refs/heads/"):sha for sha,ref in (line.split() for line in open("refs.txt"))}
+          expected = {"main","beta1-demo"} if os.environ["GITHUB_EVENT_NAME"] == "schedule" else {os.environ["GITHUB_REF_NAME"]}
+          if set(refs) != expected or not all(re.fullmatch("[a-f0-9]{40}", sha) for sha in refs.values()):
+              raise SystemExit("Falta una edición o un SHA válido")
+          print("matriz=" + json.dumps({"include":[{"edition":ref,"sha":sha} for ref,sha in refs.items()]}))
+          PYTHON
+
   sql-suite:
+    needs: versiones
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.versiones.outputs.matriz) }}
     name: SQL suite (rehearse)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -25,9 +56,14 @@ jobs:
       HAS_SCHEMA_DUMP: ${{ secrets.MESA_SCHEMA_DUMP_1 != '' && secrets.MESA_SCHEMA_DUMP_2 != '' && secrets.MESA_SCHEMA_DUMP_3 != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Aviso sin dump
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Comprobar copia de esquema
         if: env.HAS_SCHEMA_DUMP != 'true'
-        run: echo "::notice::MESA_SCHEMA_DUMP_1..3 no están configurados; se omite la suite SQL."
+        run: |
+          echo "::error::Validación incompleta por falta de la copia del esquema"
+          exit 1
       - name: Instalar PostgreSQL 18
         if: env.HAS_SCHEMA_DUMP == 'true'
         run: |
@@ -47,9 +83,24 @@ jobs:
           chmod 600 supabase/rehearsal/schema.sql
       - name: Ensayo de migraciones y suite SQL
         if: env.HAS_SCHEMA_DUMP == 'true'
-        run: python3 supabase/rehearsal/rehearse.py --schema supabase/rehearsal/schema.sql --after "$(tr -d '[:space:]' < supabase/rehearsal/remote-version)"
+        run: python3 supabase/rehearsal/rehearse.py --restore-drill --schema supabase/rehearsal/schema.sql --after "$(tr -d '[:space:]' < supabase/rehearsal/remote-version)"
+
+      - name: Contratos SQL independientes en clusters desechables
+        run: python3 -B supabase/rehearsal/standalone.py
+
+      - name: Contratos pgTAP de la edición en PostgreSQL aislado
+        env:
+          MESA_SCHEMA: supabase/rehearsal/schema.sql
+        run: |
+          docker pull public.ecr.aws/supabase/postgres@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7
+          export MESA_REMOTE_VERSION="$(tr -d '[:space:]' < supabase/rehearsal/remote-version)"
+          python3 -B supabase/rehearsal/tap.py
 
   recovery-e2e:
+    needs: versiones
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.versiones.outputs.matriz) }}
     name: Recovery e2e (PostgreSQL real)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -57,6 +108,9 @@ jobs:
       HAS_SCHEMA_DUMP: ${{ secrets.MESA_SCHEMA_DUMP_1 != '' && secrets.MESA_SCHEMA_DUMP_2 != '' && secrets.MESA_SCHEMA_DUMP_3 != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           run_install: false
@@ -64,9 +118,11 @@ jobs:
         with:
           node-version: 24
           cache: "pnpm"
-      - name: Aviso sin dump
+      - name: Comprobar copia de esquema
         if: env.HAS_SCHEMA_DUMP != 'true'
-        run: echo "::notice::MESA_SCHEMA_DUMP_1..3 no están configurados; se omite el e2e de recuperación."
+        run: |
+          echo "::error::Validación incompleta por falta de la copia del esquema"
+          exit 1
       - name: Instalar dependencias
         if: env.HAS_SCHEMA_DUMP == 'true'
         run: pnpm install --frozen-lockfile
@@ -87,6 +143,62 @@ jobs:
         run: |
           printf '%s' "$MESA_SCHEMA_DUMP_1$MESA_SCHEMA_DUMP_2$MESA_SCHEMA_DUMP_3" | base64 -d | gunzip > supabase/rehearsal/schema.sql
           chmod 600 supabase/rehearsal/schema.sql
-      - name: E2E de recuperación
+      - name: Motor y recuperación con PostgreSQL
         if: env.HAS_SCHEMA_DUMP == 'true'
-        run: python3 supabase/rehearsal/recovery_e2e.py --schema supabase/rehearsal/schema.sql --after "$(tr -d '[:space:]' < supabase/rehearsal/remote-version)"
+        env:
+          MESA_SCHEMA: supabase/rehearsal/schema.sql
+        run: |
+          export MESA_REMOTE_VERSION="$(tr -d '[:space:]' < supabase/rehearsal/remote-version)"
+          pnpm test:coverage:postgres
+      - name: Resumen de cobertura del motor con recuperación
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: motor-postgres-${{ matrix.edition }}-${{ matrix.sha }}
+          path: coverage/combined.json
+          if-no-files-found: error
+
+  reglas:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: versiones
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.versiones.outputs.matriz) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PROPERTY_RUNS: "1000"
+      MESA_BETA_TARGET: local
+      NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
+      NEXT_PUBLIC_GAME_SERVER_URL: http://localhost:2567
+      NEXT_PUBLIC_SOCKET_URL: http://localhost:2568
+      TURNSTILE_SECRET_KEY: ci-placeholder
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.edition == 'beta1-demo'
+        run: pnpm test:coverage:infra
+      - run: pnpm test:coverage:product
+      - if: always() && hashFiles('coverage/product/report.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cobertura-${{ matrix.edition }}-${{ matrix.sha }}
+          path: coverage/product/report.json
+      - run: pnpm test:mutation
+      - run: pnpm test:stryker
+      - name: Diez ejecuciones de comunidad con Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          pnpm --filter web exec playwright install --with-deps chromium
+          pnpm test:e2e e2e/community.spec.ts --workers=1 --repeat-each=10 --retries=0

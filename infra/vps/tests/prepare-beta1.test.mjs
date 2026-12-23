@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, statSync, unlinkSync, rmdirSync, symlinkSync } from 'node:fs'
+import { writeFileSync, mkdtempSync, readdirSync, statSync, unlinkSync, rmdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -127,6 +129,73 @@ test('no deja claves parciales si falla la escritura y rechaza repositorios', ()
       for (const f of readdirSync(out)) unlinkSync(join(out,f))
       rmdirSync(out)
     }
+    rmdirSync(parent)
+  }
+})
+
+test('la CLI solo escribe con destino, opción y revisión válidos y nunca sobrescribe un kit', () => {
+  const home = mkdtempSync(join(tmpdir(),'mp-cli-'))
+  const git = join(home,'git')
+  const out = join(home,'.mesa-beta1-' + sha)
+  const zone = 'primerariveradalos4ases.com'
+  const script = fileURLToPath(new URL('../prepare-beta1.mjs',import.meta.url))
+  // Solo se simulan las tres lecturas de Git. La CLI y el sistema de archivos son reales.
+  function run(...args) {
+    return spawnSync(process.execPath,[script,...args],{encoding:'utf8',timeout:10000,
+      env:{HOME:home, PATH:home, NODE_V8_COVERAGE:process.env.NODE_V8_COVERAGE}})
+  }
+  try {
+    writeFileSync(git, '#!/bin/sh\ncase "$1" in\nrev-parse) echo ' + sha +
+      ';;\nbranch) echo beta1-demo;;\nstatus) exit 0;;\n*) exit 2;;\nesac\n', {mode:0o700})
+    for (const args of [[],[zone,'--otra'],[zone,'--prepare','extra']]) {
+      const result = run(...args)
+      assert.equal(result.status,1)
+      assert.match(result.stderr,/Uso: prepare-beta1/)
+    }
+    assert.match(run('example.org','--prepare').stderr,/La zona no corresponde/)
+    const dry = run(zone)
+    assert.equal(dry.status,0)
+    assert.match(dry.stdout,/7 archivos · registro cerrado/)
+    assert.deepEqual(readdirSync(home),['git'])
+    const prepared = run(zone,'--prepare')
+    assert.equal(prepared.status,0)
+    assert.match(prepared.stdout,/Directorio privado creado/)
+    assert.doesNotMatch(prepared.stdout,/[0-9a-f]{64}/)
+    assert.deepEqual(readdirSync(out).sort(),Object.keys(build()).sort())
+    assert.match(run(zone,'--prepare').stderr,/EEXIST/)
+  } finally {
+    unlinkSync(git)
+    if (readdirSync(home).includes('.mesa-beta1-' + sha)) {
+      for (const f of readdirSync(out)) unlinkSync(join(out,f))
+      rmdirSync(out)
+    }
+    rmdirSync(home)
+  }
+})
+
+test('una plantilla incompatible impide emitir el kit', async t => {
+  const {default:fs} = await import('node:fs')
+  const {syncBuiltinESMExports} = await import('node:module')
+  const read = fs.readFileSync
+  for (const name of ['deploy.env.example','redis-beta1.acl.template']) {
+    const mock = t.mock.method(fs,'readFileSync',(path,...args) =>
+      path.endsWith(name) ? 'plantilla incompleta' : read(path,...args))
+    try {
+      syncBuiltinESMExports()
+      assert.throws(build,/Plantilla incompatible/)
+    } finally {
+      mock.mock.restore()
+      syncBuiltinESMExports()
+    }
+  }
+})
+
+test('una ruta fuera del kit interrumpe la escritura y retira los archivos parciales', () => {
+  const parent = mkdtempSync(join(tmpdir(),'mp-nombre-'))
+  try {
+    assert.throws(() => savePrivate(join(parent,'kit'),{ primero:'dato', '../fuera':'dato' }),/Nombre no válido/)
+    assert.deepEqual(readdirSync(parent),[])
+  } finally {
     rmdirSync(parent)
   }
 })

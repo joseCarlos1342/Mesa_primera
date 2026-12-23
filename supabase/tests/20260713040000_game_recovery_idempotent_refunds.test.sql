@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(11);
+SELECT plan(13);
 
 SELECT has_function(
   'public',
@@ -87,8 +87,8 @@ SELECT public.expire_game_recovery_incident(
 
 SELECT is(
   (SELECT data->>'status' FROM first_expiration),
-  'cancelled_crash',
-  'El incidente pendiente se cancela después del deadline'
+  'manual_review',
+  'Sin evidencia durable, el plazo vencido exige revisión manual'
 );
 
 SELECT is(
@@ -99,14 +99,14 @@ SELECT is(
 
 SELECT is(
   (SELECT count(*)::int FROM public.game_recovery_refunds WHERE operation_id = '00000000-0000-0000-0000-000000000404'),
-  1,
-  'La operación de refund queda registrada una sola vez'
+  0,
+  'El importe enviado por el cliente no autoriza un refund'
 );
 
 SELECT is(
   (SELECT count(*)::int FROM public.ledger WHERE type = 'refund' AND metadata->>'operation_id' = '00000000-0000-0000-0000-000000000404'),
-  1,
-  'El crédito de ledger conserva la operation_id trazable'
+  0,
+  'No se genera crédito sin evidencia financiera'
 );
 
 SELECT is(
@@ -118,15 +118,23 @@ SELECT is(
       'operation_id', '00000000-0000-0000-0000-000000000404'
     ))
   )->>'status',
-  'cancelled_crash',
+  'manual_review',
   'Reintentar una expiración resuelta no reabre el incidente'
 );
 
 SELECT is(
   (SELECT count(*)::int FROM public.ledger WHERE type = 'refund' AND metadata->>'operation_id' = '00000000-0000-0000-0000-000000000404'),
-  1,
-  'Reintentar no duplica el crédito de ledger'
+  0,
+  'Reintentar tampoco crea un crédito'
 );
 
+SELECT is(
+  (SELECT resolution_reason FROM public.game_recovery_incidents WHERE game_id='00000000-0000-0000-0000-000000000403'),
+  'financial_evidence_insufficient', 'La revisión conserva la causa financiera'
+);
+SELECT is(
+  (SELECT count(*) FROM public.ledger WHERE game_id='00000000-0000-0000-0000-000000000403'),
+  1::bigint, 'Solo queda la apuesta original tras ambos intentos'
+);
 SELECT * FROM finish();
 ROLLBACK;

@@ -4103,13 +4103,14 @@ describe('MesaRoom via Colyseus Testing', () => {
     it('distingue el silencio en declaración de la respuesta explícita y conserva la evaluación vigente', async () => {
       const { room, players, declare, inventory, setHands } = await prepare(3);
       setHands([hands[0], hands[2], hands[3]]);
-      const timer = vi.spyOn(room.clock, 'setTimeout');
       room.startPhaseDeclararJuego();
       for (let i = 0; i < 2; i++) {
-        const [expire, ms] = timer.mock.lastCall!;
-        expect(ms).toBe(120_000);
-        room.clearTurnTimer();
-        expire();
+        // El mismo reloj de Colyseus debe vencer. clearTurnTimer cancela la decisión.
+        const timer = room.turnTimer;
+        expect(timer.time).toBe(120_000);
+        timer.tick(119_999 - timer.elapsedTime);
+        expect(players[i].declaredJuego).toBeNull();
+        timer.tick(1);
         expect(players[i].declaredJuego).toBe(i === 0);
       }
       declare(2, false);
