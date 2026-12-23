@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AvatarSelector } from '../avatar-selector'
-import { RegistrationPhoto, saveRegistrationPhoto, clearPhoto } from '../registration-photo'
+import { RegistrationPhoto, saveRegistrationPhoto, clearPhoto, preparePhoto } from '../registration-photo'
 
 const mockRefresh = jest.fn()
 jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mockRefresh }) }))
@@ -119,5 +119,65 @@ it('recorta la foto al centro, envía solo su referencia y la descarta al elegir
     URL.createObjectURL = oldUrl
     URL.revokeObjectURL = oldRevoke
     jest.restoreAllMocks()
+  }
+})
+
+it('puede salir sin permisos de almacenamiento local', () => {
+  const remove = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('bloqueado') })
+  try {
+    clearPhoto()
+    expect(remove).toHaveBeenCalledWith('beta1.registration-photo')
+    expect(mockUpload).not.toHaveBeenCalled()
+  } finally {
+    remove.mockRestore()
+  }
+})
+
+it.each([0, 10 * 1024 * 1024 + 1])('rechaza %i bytes antes de decodificar', async size => {
+  const file = new File([], 'foto.jpg', { type: 'image/jpeg' })
+  Object.defineProperty(file, 'size', { value: size })
+  await expect(preparePhoto(file, new AbortController().signal)).rejects.toThrow('hasta 10 MB')
+  expect(sessionStorage.getItem('beta1.registration-photo')).toBeNull()
+})
+
+it.each(['vacía', 'excesiva', 'sin contexto', 'sin JPEG'])('descarta la imagen %s y libera su URL', async scenario => {
+  const original = window.Image
+  const oldUrl = URL.createObjectURL
+  const oldRevoke = URL.revokeObjectURL
+  try {
+    Object.defineProperty(window, 'Image', { configurable: true, value: jest.fn(() => ({
+      decode: async () => {}, naturalWidth: scenario === 'vacía' ? 0 : 8000,
+      naturalHeight: scenario === 'excesiva' ? 8001 : 8000,
+    })) })
+    URL.createObjectURL = jest.fn(() => 'blob:temporal')
+    URL.revokeObjectURL = jest.fn()
+    const drawImage = jest.fn()
+    const context = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      scenario === 'sin contexto' ? null : { drawImage } as unknown as CanvasRenderingContext2D,
+    )
+    jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,CQ==')
+    const file = new File(['x'], 'foto.jpg', { type: 'image/jpeg' })
+    await expect(preparePhoto(file, new AbortController().signal)).rejects.toThrow('No pudimos preparar la foto')
+    expect(context).toHaveBeenCalledTimes(scenario.startsWith('sin') ? 1 : 0)
+    expect(drawImage).toHaveBeenCalledTimes(scenario === 'sin JPEG' ? 1 : 0)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:temporal')
+    expect(sessionStorage.getItem('beta1.registration-photo')).toBeNull()
+  } finally {
+    window.Image = original
+    URL.createObjectURL = oldUrl
+    URL.revokeObjectURL = oldRevoke
+    jest.restoreAllMocks()
+  }
+})
+
+it('oculta el detalle técnico si el navegador no puede crear la vista previa', async () => {
+  const oldUrl = URL.createObjectURL
+  try {
+    URL.createObjectURL = jest.fn(() => { throw new Error('detalle del navegador') })
+    const file = new File(['x'], 'foto.jpg', { type: 'image/jpeg' })
+    await expect(preparePhoto(file, new AbortController().signal)).rejects.toThrow('No pudimos preparar la foto')
+    expect(sessionStorage.getItem('beta1.registration-photo')).toBeNull()
+  } finally {
+    URL.createObjectURL = oldUrl
   }
 })

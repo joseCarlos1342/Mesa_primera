@@ -1,6 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import * as photo from '../registration-photo'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 
 import { AvatarSelector } from '../avatar-selector'
+
+jest.mock('../registration-photo', () => ({
+  __esModule: true,
+  ...jest.requireActual('../registration-photo'),
+}))
 
 describe('AvatarSelector', () => {
   it('renderiza el estado base con 4 identidades y CTA de expandir', () => {
@@ -66,4 +72,47 @@ it('ofrece la foto del jugador junto al catálogo y rechaza archivos incompatibl
   fireEvent.change(input, { target: { files: [new File(['test'], 'no.svg', {type:'image/svg+xml'})] } })
   expect(await screen.findByRole('alert')).toHaveTextContent('JPG')
   expect(onSelect).not.toHaveBeenCalled()
+})
+
+it('descarta el resultado tardío de la primera selección cuando se recibe otra', async () => {
+  const old = Promise.withResolvers<{ id: string; data: string }>()
+  const latest = Promise.withResolvers<{ id: string; data: string }>()
+  const prepare = jest.spyOn(photo, 'preparePhoto').mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise)
+  try {
+    const select = jest.fn()
+    const busy = jest.fn()
+    const { container } = render(<AvatarSelector onSelect={select} onBusy={busy} />)
+    const input = screen.getByLabelText('Usar mi foto')
+    const choose = (name: string) => fireEvent.change(input, { target: { files: [new File(['x'], name)] } })
+    choose('primera.jpg')
+    expect(input).toBeDisabled()
+    expect(busy).toHaveBeenCalledWith(true)
+    choose('segunda.jpg')
+    expect(prepare.mock.calls[0][1].aborted).toBe(true)
+    await act(async () => old.resolve({ id: 'primera', data: 'data:image/jpeg;base64,YQ==' }))
+    expect(select).not.toHaveBeenCalled()
+    expect(screen.queryByAltText('Vista previa de tu foto')).toBeNull()
+    expect(busy).not.toHaveBeenCalledWith(false)
+    await act(async () => latest.resolve({ id: 'segunda', data: 'data:image/jpeg;base64,Yg==' }))
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(busy).toHaveBeenLastCalledWith(false)
+    expect(container.querySelector('input[name="photoRef"]')).toHaveValue('segunda')
+  } finally {
+    prepare.mockRestore()
+  }
+})
+
+it('recupera el selector sin revelar un error desconocido', async () => {
+  const prepare = jest.spyOn(photo, 'preparePhoto').mockRejectedValueOnce('detalle técnico')
+  try {
+    const select = jest.fn()
+    render(<AvatarSelector onSelect={select} />)
+    const input = screen.getByLabelText('Usar mi foto')
+    fireEvent.change(input, { target: { files: [new File(['x'], 'foto.jpg')] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Prueba otra foto.')
+    expect(input).toBeEnabled()
+    expect(select).not.toHaveBeenCalled()
+  } finally {
+    prepare.mockRestore()
+  }
 })

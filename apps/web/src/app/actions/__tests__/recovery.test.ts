@@ -10,6 +10,26 @@ describe('resolveRecoveredRoom', () => {
     jest.clearAllMocks()
   })
 
+  it('rechaza la consulta si hay usuario pero Auth no confirma la sesión', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: [] })
+    ;(createClient as jest.Mock).mockResolvedValue({
+      auth: { getUser: async () => ({ data: { user: { id: 'jugador' } }, error: new Error('sesión caducada') }) }, rpc,
+    })
+    await expect(resolveRecoveredRoom('mesa')).resolves.toBeNull()
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([[], [{ status: 'resumed', recovered_room_id: 'sala', recovery_deadline_at: 'ayer' }]])(
+    'no restaura una sala sin un plazo válido (%j)', async (...rows) => {
+      const rpc = jest.fn().mockResolvedValue({ data: rows, error: null })
+      ;(createClient as jest.Mock).mockResolvedValue({
+        auth: { getUser: async () => ({ data: { user: { id: 'jugador' } } }) }, rpc,
+      })
+      await expect(resolveRecoveredRoom('mesa')).resolves.toBeNull()
+      expect(rpc).toHaveBeenCalledWith('resolve_player_recovery_room', { p_original_room_id: 'mesa' })
+    },
+  )
+
   it('resuelve una sala recuperada para el usuario autenticado', async () => {
     const rpc = jest.fn().mockResolvedValue({
       data: [{

@@ -15,6 +15,18 @@ export function clearPhoto() {
 export async function preparePhoto(file: File, signal: AbortSignal) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw Error('Elige una foto JPG, PNG o WebP.')
   if (!file.size || file.size > 10 * 1024 * 1024) throw Error('Elige una foto de hasta 10 MB.')
+  try {
+    const data = await cropPhoto(file, signal)
+    signal.throwIfAborted()
+    const id = crypto.randomUUID()
+    sessionStorage.setItem(key, JSON.stringify({ id, data, until: Date.now() + lifetime }))
+    return { id, data }
+  } catch {
+    throw Error('No pudimos preparar la foto. Prueba otra imagen o elige una identidad.')
+  }
+}
+
+async function cropPhoto(file: File, signal: AbortSignal) {
   const img = new Image()
   const url = URL.createObjectURL(file)
   try {
@@ -31,11 +43,7 @@ export async function preparePhoto(file: File, signal: AbortSignal) {
     ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, canvas.width, canvas.height)
     const data = canvas.toDataURL('image/jpeg', 0.86)
     if (!data.startsWith('data:image/jpeg;base64,')) throw Error()
-    const id = crypto.randomUUID()
-    sessionStorage.setItem(key, JSON.stringify({ id, data, until: Date.now() + lifetime }))
-    return { id, data }
-  } catch {
-    throw Error('No pudimos preparar la foto. Prueba otra imagen o elige una identidad.')
+    return data
   } finally {
     URL.revokeObjectURL(url)
   }

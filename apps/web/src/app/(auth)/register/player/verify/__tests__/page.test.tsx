@@ -37,6 +37,13 @@ describe('RegisterVerifyPage', () => {
     setupActionState()
   })
 
+  it('asocia el rechazo al código sin mostrar el número del destinatario', () => {
+    setupActionState([{ fieldErrors: { token: 'Código vencido' } }, jest.fn(), false])
+    const { container } = render(<RegisterVerifyPage />)
+    expect(screen.getByText('Código vencido')).toBeVisible()
+    expect(container.querySelector('input[name="phone"]')).toBeNull()
+  })
+
   it('mantiene el teléfono fuera del formulario y muestra el código', () => {
     const { container } = render(<RegisterVerifyPage />)
 

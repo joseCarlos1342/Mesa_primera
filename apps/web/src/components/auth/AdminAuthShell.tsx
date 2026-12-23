@@ -1,32 +1,28 @@
 'use client'
 
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
 import { AlertCircle, Check, CheckCircle2, Loader2, type LucideIcon } from 'lucide-react'
 
 /* Auth del admin: tokens adm-* de DESIGN-admin.md. Sigue el modo claro/oscuro del
    dispositivo (data-theme="system"). Ningún dorado, paño ni carta del mundo player. */
 
 /** Pinta html/body con el fondo del tema activo para que el rebote del scroll no muestre otro color. */
-function useCanvasBackground(ref: React.RefObject<HTMLDivElement | null>) {
-  useEffect(() => {
-    const node = ref.current
-    if (!node) return
-    const { documentElement: html, body } = document
-    const previous = [html.style.backgroundColor, body.style.backgroundColor] as const
-    const paint = () => {
-      const color = getComputedStyle(node).backgroundColor
-      html.style.backgroundColor = color
-      body.style.backgroundColor = color
-    }
-    paint()
-    const media = window.matchMedia?.('(prefers-color-scheme: dark)')
-    media?.addEventListener?.('change', paint)
-    return () => {
-      media?.removeEventListener?.('change', paint)
-      html.style.backgroundColor = previous[0]
-      body.style.backgroundColor = previous[1]
-    }
-  }, [ref])
+function paintCanvas(node: HTMLDivElement) {
+  const { documentElement: html, body } = document
+  const previous = [html.style.backgroundColor, body.style.backgroundColor] as const
+  const paint = () => {
+    const color = getComputedStyle(node).backgroundColor
+    html.style.backgroundColor = color
+    body.style.backgroundColor = color
+  }
+  paint()
+  const media = window.matchMedia?.('(prefers-color-scheme: dark)')
+  media?.addEventListener?.('change', paint)
+  return () => {
+    media?.removeEventListener?.('change', paint)
+    html.style.backgroundColor = previous[0]
+    body.style.backgroundColor = previous[1]
+  }
 }
 
 interface AdminAuthShellProps {
@@ -37,10 +33,8 @@ interface AdminAuthShellProps {
 }
 
 export function AdminAuthShell({ icon: Icon, title, description, children }: AdminAuthShellProps) {
-  const rootRef = useRef<HTMLDivElement>(null)
-  useCanvasBackground(rootRef)
   return (
-    <div ref={rootRef} data-theme="system" className="admin-layout flex min-h-dvh flex-col font-sans">
+    <div ref={paintCanvas} data-theme="system" className="admin-layout flex min-h-dvh flex-col font-sans">
       <header className="flex h-14 items-center border-b border-adm-line px-4 sm:px-6">
         <p className="flex items-center gap-2 text-[14px] font-semibold text-adm-fg">
           <span aria-hidden className="flex size-6 items-center justify-center rounded-[6px] bg-adm-inverse font-mono text-[11px] text-adm-inverse-fg">4A</span>
