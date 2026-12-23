@@ -304,3 +304,58 @@ it('descarta una invitación local truncada y ofrece reconexión antes de invita
   presence()
   expect(screen.getByRole('button', { name: 'Invitar' })).toHaveAttribute('aria-haspopup', 'dialog')
 })
+
+jest.mock('next/dynamic', () => () => function Voice({ leave }: { leave: () => void }) {
+  return <button onClick={leave}>Salir de la voz</button>
+})
+
+it('deja de buscar y distingue una lista vacía de la desconexión', () => {
+  render(<CommunityProvider userId="me"><CommunityHeader /><CommunityPanel /></CommunityProvider>)
+  presence({ searching: true, available: [] })
+  expect(screen.getByText('Todavía no hay otros jugadores buscando mesa.')).toBeVisible()
+  fireEvent.click(screen.getByText('Dejar de buscar'))
+  expect(mockEmit).toHaveBeenCalledWith('search', false)
+})
+
+it('espera a que el invitado gire el teléfono antes de aceptar', () => {
+  const original = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+  const media = jest.fn(() => ({ matches: true }))
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: media })
+  try {
+    render(<CommunityProvider userId="me"><CommunityHeader /></CommunityProvider>)
+    presence()
+    receive()
+    fireEvent.click(screen.getByText('Aceptar'))
+    expect(media).toHaveBeenCalledWith('(orientation: portrait)')
+    expect(screen.getByText('Gira el teléfono en horizontal y pulsa Aceptar.')).toBeVisible()
+    expect(mockEmit).not.toHaveBeenCalledWith('answer', expect.anything())
+    media.mockReturnValue({ matches: false })
+    fireEvent.click(screen.getByText('Aceptar'))
+    expect(mockEmit).toHaveBeenCalledWith('answer', { id: 'invite', accept: true })
+  } finally {
+    if (original) Object.defineProperty(window, 'matchMedia', original)
+    else Reflect.deleteProperty(window, 'matchMedia')
+  }
+})
+
+it('abre al final del chat, evita mensajes vacíos y libera la voz concedida', () => {
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  const scroll = jest.fn()
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+  try {
+    render(<CommunityProvider userId="me"><CommunityHeader /></CommunityProvider>)
+    presence()
+    fireEvent.click(screen.getByText('Chat global'))
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+    fireEvent.submit(screen.getByLabelText('Mensaje global').closest('form')!)
+    expect(mockEmit).not.toHaveBeenCalledWith('say', expect.anything())
+    fireEvent.click(screen.getByText('Entrar a escuchar'))
+    act(() => mockEvents.get('voice:ready')?.({ token: 'temporal', url: 'wss://voz.test' }))
+    fireEvent.click(screen.getByText('Salir de la voz'))
+    expect(mockEmit).toHaveBeenCalledWith('voice:leave', undefined)
+    expect(screen.getByText('Entrar a escuchar')).toBeVisible()
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  }
+})

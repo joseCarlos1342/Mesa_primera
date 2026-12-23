@@ -336,6 +336,64 @@ describe('friends player components', () => {
     expect(sendDirectMessage).not.toHaveBeenCalled()
   })
 
+  it('combina el historial con mensajes simultáneos sin duplicar ni mezclar destinatarios', async () => {
+    const pending = Promise.withResolvers<unknown[]>()
+    ;(getDirectMessages as jest.Mock).mockReturnValueOnce(pending.promise)
+    render(<DirectChat friend={friend} onClose={jest.fn()} />)
+    const handler = on.mock.calls[0][2]
+    const msg = { id: 'm1', sender_id: 'friend-1', receiver_id: 'me-1', content: 'En vivo', created_at: '2026-06-01T10:02:00Z' }
+    act(() => {
+      handler({ new: msg })
+      handler({ new: { ...msg, id: 'm2', content: 'También en historial' } })
+    })
+    await act(async () => pending.resolve([
+      { ...msg, id: 'm2', content: 'También en historial' },
+      { ...msg, id: 'm3', receiver_id: 'otra', content: 'Otro destinatario' },
+    ]))
+    expect(await screen.findByText('En vivo')).toBeVisible()
+    expect(screen.getAllByText('También en historial')).toHaveLength(1)
+    expect(screen.queryByText('Otro destinatario')).toBeNull()
+    act(() => {
+      handler({ new: msg })
+      handler({ new: { ...msg, id: 'm4', sender_id: 'otra', receiver_id: 'friend-1', content: 'Remitente ajeno' } })
+    })
+    expect(screen.getAllByText('En vivo')).toHaveLength(1)
+    expect(screen.queryByText('Remitente ajeno')).toBeNull()
+  })
+
+  it('cambiar de interlocutor descarta el borrador y las respuestas de la sala anterior', async () => {
+    const pending = Promise.withResolvers<unknown[]>()
+    ;(getDirectMessages as jest.Mock).mockReturnValueOnce(pending.promise)
+    const { rerender } = render(<DirectChat friend={friend} onClose={jest.fn()} />)
+    const oldHandler = on.mock.calls[0][2]
+    fireEvent.change(screen.getByPlaceholderText('Escribe un mensaje…'), { target: { value: 'Privado' } })
+    const other = { ...friend, profile: { ...friend.profile, id: 'otro' }, nickname: 'Segundo' }
+    rerender(<DirectChat friend={other} onClose={jest.fn()} />)
+    expect(await screen.findByText('Inicia la conversación')).toBeVisible()
+    const msg = { id: 'm', sender_id: 'me-1', receiver_id: 'friend-1', content: 'Mensaje anterior', created_at: '2026-06-01T10:02:00Z' }
+    await act(async () => { oldHandler({ new: msg }); pending.resolve([msg]) })
+    expect(screen.getByPlaceholderText('Escribe un mensaje…')).toHaveValue('')
+    expect(screen.queryByText('Mensaje anterior')).toBeNull()
+    expect(removeChannel).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['sin usuario', 'error', 'excepción'])('no muestra historial si falla la identidad (%s)', async mode => {
+    if (mode === 'excepción') getUser.mockRejectedValueOnce(new Error('sesión'))
+    else getUser.mockResolvedValueOnce(mode === 'error'
+      ? { data: { user: { id: 'me-1' } }, error: { message: 'sesión caducada' } }
+      : { data: { user: null } })
+    ;(getDirectMessages as jest.Mock).mockResolvedValueOnce([
+      { id: 'm', sender_id: 'me-1', receiver_id: 'friend-1', content: 'Oculto', created_at: '2026-06-01T10:02:00Z' },
+    ])
+    render(<DirectChat friend={friend} onClose={jest.fn()} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo verificar la conversación')
+    expect(screen.queryByText('Oculto')).toBeNull()
+    const input = screen.getByPlaceholderText('Escribe un mensaje…')
+    fireEvent.change(input, { target: { value: 'Prueba' } })
+    fireEvent.submit(input.closest('form')!)
+    expect(sendDirectMessage).not.toHaveBeenCalled()
+  })
+
   it('incorpora solo mensajes realtime relacionados con la conversación', async () => {
     render(<DirectChat friend={friend} onClose={jest.fn()} />)
 

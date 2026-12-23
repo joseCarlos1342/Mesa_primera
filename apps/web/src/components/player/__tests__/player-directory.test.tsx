@@ -5,7 +5,7 @@ const mockDirectory = jest.fn()
 const mockSend = jest.fn()
 const mockAccept = jest.fn()
 const mockList = jest.fn()
-const mockConnection = { directory: mockDirectory, presence: {}, offline: false }
+const mockConnection = { directory: mockDirectory, presence: {} as object | null, offline: false, retry: jest.fn() }
 jest.mock('../community', () => ({ usePlayerCommunity: () => mockConnection }))
 jest.mock('@/hooks/use-community', () => ({ useCommunity: () => mockConnection }))
 jest.mock('@/app/actions/social-actions', () => ({
@@ -22,6 +22,8 @@ const relationships = {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockConnection.presence = {}
+  mockConnection.offline = false
   mockSend.mockResolvedValue({ success: true })
   mockAccept.mockResolvedValue({ success: true })
   mockList.mockResolvedValue(relationships)
@@ -85,4 +87,50 @@ it('oculta la acción si el asiento ya no se puede verificar', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Ver perfil de Tina' }))
   expect(await screen.findByText(/asiento/)).toBeVisible()
   expect(screen.queryByText('Añadir')).toBeNull()
+})
+
+it('no consulta ni ofrece amistades sin conexión y permite reintentar', async () => {
+  mockConnection.presence = null
+  mockConnection.offline = true
+  render(<><PlayerDirectory relations={relationships} refresh={jest.fn()} />
+    <TableFriend userId="yo" roomId="verde" seat="a" name="Ana" /></>)
+  fireEvent.click(screen.getByText('Reintentar'))
+  expect(mockConnection.retry).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByLabelText('Ver perfil de Ana'))
+  expect(await screen.findByText(/No se pudo verificar el asiento/)).toBeVisible()
+  expect(mockDirectory).not.toHaveBeenCalled()
+  expect(mockList).not.toHaveBeenCalled()
+})
+
+it('limpia la búsqueda, evita el doble envío y permite reintentar tras una denegación', async () => {
+  const refresh = jest.fn()
+  render(<PlayerDirectory relations={relationships} refresh={refresh} />)
+  await screen.findByText('Ana')
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Ana' } })
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+  const button = await screen.findByLabelText('Añadir a Ana')
+  expect(mockDirectory).toHaveBeenCalledTimes(2)
+  expect(mockDirectory).toHaveBeenLastCalledWith({ page: 0, query: '' })
+  mockSend.mockResolvedValueOnce({ error: 'denegado' })
+  button.addEventListener('click', () => button.click(), { once: true })
+  fireEvent.click(button)
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo completar la solicitud')
+  expect(mockSend).toHaveBeenCalledTimes(1)
+  expect(refresh).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  expect(await screen.findByText('Enviada')).toBeVisible()
+  expect(refresh).toHaveBeenCalledTimes(1)
+})
+
+it('un cambio de asiento retira inmediatamente la identidad anterior', async () => {
+  const { rerender } = render(<TableFriend userId="me" roomId="azul" seat="s1" name="Anterior" />)
+  fireEvent.click(screen.getByLabelText('Ver perfil de Anterior'))
+  expect(await screen.findByLabelText('Añadir a Ana')).toBeVisible()
+  const pending = Promise.withResolvers<unknown>()
+  mockDirectory.mockReturnValueOnce(pending.promise)
+  rerender(<TableFriend userId="me" roomId="azul" seat="s2" name="Siguiente" />)
+  expect(screen.queryByLabelText('Añadir a Ana')).toBeNull()
+  pending.resolve({ players: [beto], more: false })
+  expect(await screen.findByLabelText('Aceptar a Beto')).toBeVisible()
+  expect(mockSend).not.toHaveBeenCalled()
 })

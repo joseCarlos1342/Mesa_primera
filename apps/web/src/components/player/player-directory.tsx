@@ -142,7 +142,7 @@ export function TableFriend({ name, ...seat }: Seat & { name: string }) {
       <UserRoundPlus aria-hidden="true" className="absolute bottom-0 left-0 size-[18px] rounded-full bg-surface-wood p-0.5 text-brand-gold-light" />
     </button>
     {open && <PlayerSheet open title="Amistad" onClose={() => setOpen(false)}>
-      <SeatProfile {...seat} />
+      <SeatProfile key={JSON.stringify([seat.userId, seat.roomId, seat.seat])} {...seat} />
     </PlayerSheet>}
   </>
 }

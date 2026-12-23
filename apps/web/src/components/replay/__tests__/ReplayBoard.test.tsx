@@ -508,3 +508,12 @@ describe('ReplayBoard', () => {
     });
   });
 });
+
+it('no atribuye a un rival el asiento que carece de apodo', () => {
+  const frame = makeFrame()
+  frame.players[0].nickname = ''
+  render(<ReplayBoard frame={frame} />)
+  expect(screen.getAllByText('VACÍO').length).toBeGreaterThan(0)
+  expect(screen.getByText('Bob')).toBeVisible()
+  expect(screen.queryByText('Alice')).toBeNull()
+})

@@ -34,3 +34,11 @@ describe('getAdminReplaysSummary', () => {
     await expect(getAdminReplaysSummary()).resolves.toBeNull()
   })
 })
+
+it('completa columnas ausentes en una fila confirmada sin propagar NaN', async () => {
+  const client = adminSupabase({ data: [{}], error: null })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await expect(getAdminReplaysSummary()).resolves.toEqual({
+    totalGamesWithReplay: 0, totalReplayRakeCents: 0, totalUniqueReplayPlayers: 0,
+  })
+})

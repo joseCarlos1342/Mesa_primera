@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 52,
-    "branches": 343,
-    "functions": 9,
-    "lines": 52
+    "statements": 46,
+    "branches": 297,
+    "functions": 7,
+    "lines": 46
   },
   "game-server": {
     "statements": 0,
@@ -88,7 +88,20 @@
       "apps/web/src/components/game/TableSurface.tsx",
       "apps/web/src/components/game/WaitingRoom.tsx",
       "apps/web/src/components/game/waiting-invites.tsx",
-      "apps/web/src/app/play/demo/table-preview.tsx"
+      "apps/web/src/app/play/demo/table-preview.tsx",
+      "apps/web/src/components/player/community.tsx",
+      "apps/web/src/components/player/community-chat.tsx",
+      "apps/web/src/components/player/player-directory.tsx",
+      "apps/web/src/app/(player)/friends/page.tsx",
+      "apps/web/src/app/(player)/friends/_components/DirectChat.tsx",
+      "apps/web/src/app/(player)/friends/_components/FriendsList.tsx",
+      "apps/web/src/app/(player)/profile/page.tsx",
+      "apps/web/src/app/(player)/profile/_components/ProfileSections.tsx",
+      "apps/web/src/app/actions/profile.ts",
+      "apps/web/src/app/actions/replays.ts",
+      "apps/web/src/app/(player)/replays/[gameId]/page.tsx",
+      "apps/web/src/components/replay/ReplayBoard.tsx",
+      "apps/web/src/components/IssueAttachmentComposer.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

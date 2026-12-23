@@ -155,7 +155,6 @@ export function PushPreferences({ userId }: { userId: string }) {
   }, [supabase, userId, retry]);
 
   async function save(category: string, enabled: boolean) {
-    if (saving || !settings) return;
     setSaving(true);
     setError('');
     try {
@@ -191,7 +190,7 @@ export function PushPreferences({ userId }: { userId: string }) {
             <label key={category} className="flex min-h-14 cursor-pointer items-center justify-between gap-3 py-2 text-lg text-text-premium">
               {label}
               <input type="checkbox" className="size-6 shrink-0 accent-brand-gold focus-visible:ring-2 focus-visible:ring-brand-gold-light"
-                checked={settings[category] ?? true} onChange={event => void save(category, event.target.checked)} />
+                checked={settings[category] ?? true} onChange={saving ? undefined : event => void save(category, event.target.checked)} disabled={saving} />
             </label>
           ))}
         </fieldset>

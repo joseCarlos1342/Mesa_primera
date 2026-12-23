@@ -72,6 +72,16 @@ describe('ReplayViewer', () => {
     expect(mockGetPlayerReplayDetail).toHaveBeenCalledWith('game-1')
   })
 
+  it('muestra el resumen sin inventar jugadores ni manos si faltan las colecciones', async () => {
+    mockGetPlayerReplayDetail.mockResolvedValue({
+      game_id: 'parcial', created_at: '2026-05-28T10:30:00.000Z', version: 1,
+    } as never)
+    render(<ReplayViewer params={Promise.resolve({ gameId: 'parcial' })} />)
+    expect(await screen.findByTestId('replay-controller')).toHaveTextContent('Frames: 0')
+    expect(screen.getByText('No hay jugadas registradas para esta partida.')).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Manos finales' })).toBeNull()
+  })
+
   it('muestra el resumen con frames vacíos y sin manos finales ni línea de tiempo', async () => {
     mockGetPlayerReplayDetail.mockResolvedValue({
       game_id: 'legacy-1',

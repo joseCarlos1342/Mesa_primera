@@ -30,6 +30,22 @@ function buildSupabase(overrides: Record<string, unknown> = {}) {
   }
 }
 
+it.each([null, {}, 42])('rechaza apodos y nombres no textuales sin escribir el perfil (%j)', async value => {
+  const client = buildSupabase()
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await expect(updateMyProfile({ username: value as string, full_name: 'Ana' })).resolves.toEqual({ error: expect.stringContaining('Alias inválido') })
+  await expect(updateMyProfile({ username: 'Ana', full_name: value as string })).resolves.toEqual({ error: expect.stringContaining('Nombre inválido') })
+  expect(client.from).not.toHaveBeenCalled()
+})
+
+it('no modifica un perfil si Auth devuelve una sesión con error', async () => {
+  const client = buildSupabase()
+  client.auth.getUser.mockResolvedValue({ data: { user }, error: new Error('sesión vencida') })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await expect(updateMyProfile({ username: 'Ana', full_name: 'Ana' })).resolves.toEqual({ error: 'No autenticado' })
+  expect(client.from).not.toHaveBeenCalled()
+})
+
 describe('updateMyProfile', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -133,4 +149,11 @@ it.each(['phone_change', 'sms'])('respeta el límite %s antes de reservar un cam
   if (blocked === 'sms') expect(limitAttempts).toHaveBeenCalledWith('sms', 1, 60, phone)
   expect(reserveBetaSms).not.toHaveBeenCalled()
   expect(updateUser).not.toHaveBeenCalled()
+})
+
+it('no reserva SMS si no se puede iniciar el cliente', async () => {
+  jest.clearAllMocks()
+  ;(createClient as jest.Mock).mockRejectedValueOnce(new Error('sin sesión'))
+  await expect(requestPhoneChange('+573001234567')).resolves.toBe(false)
+  expect(reserveBetaSms).not.toHaveBeenCalled()
 })
