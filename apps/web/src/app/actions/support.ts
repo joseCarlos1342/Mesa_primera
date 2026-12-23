@@ -134,7 +134,7 @@ async function supportAccess(supabase: Awaited<ReturnType<typeof createClient>>)
 
 export async function createSupportIssue(input: z.input<typeof supportIssueSchema>): Promise<ActionResult<{ ticket_id: string; message_id: string; display_reference?: string }>> {
   const parsed = supportIssueSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El reclamo es inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
   const { supabase, user, error: authError } = await getAuthenticatedUser()
   if (authError !== null) return { error: authError }

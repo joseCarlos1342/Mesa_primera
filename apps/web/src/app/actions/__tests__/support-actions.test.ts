@@ -62,6 +62,13 @@ function queuedSupabase(options: {
 }
 
 describe('support actions', () => {
+  it('rechaza descripciones en blanco antes de acceder a la sesión', async () => {
+    await expect(createSupportIssue({ category: 'other', message: '  ' })).resolves.toEqual({
+      error: 'La descripción es obligatoria',
+    })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
   beforeEach(() => {
     jest.clearAllMocks()
     ;(checkDistributedRateLimit as jest.Mock).mockResolvedValue({ success: true })
