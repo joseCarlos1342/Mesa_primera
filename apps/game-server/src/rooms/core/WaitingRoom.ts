@@ -31,7 +31,7 @@ export interface WaitingRoomState {
   brokeTimers: Map<string, { clear(): void }>;
   /** Operación de cobro de banda pendiente aún no confirmada, por sesión (se reutiliza al reintentar). */
   debtOperations: Map<string, string>;
-  debtInFlight: Map<string, Promise<boolean>>;
+  debtInFlight: Map<string | symbol, Promise<boolean>>;
   /** Operaciones de cobro ya aplicadas a las fichas de la mesa. */
   appliedDebtOperations: Set<string>;
   /** Sesiones cuyo cobro quedó rechazado o incierto: no vuelven a jugar sin revisión. */
@@ -92,7 +92,7 @@ export function transferWaitingSeat(room: MesaRoom, previous: Player, next: Play
     waitingSeats.set(next, seat);
   }
   const waiting = room.waitingRoom;
-  function move<T>(map: Map<string, T>) {
+  function move<T>(map: Map<string, T> | Map<string | symbol, T>) {
     const value = map.get(oldId);
     if (value === undefined) return;
     map.delete(oldId);
@@ -118,13 +118,22 @@ function clearBrokeTimer(room: MesaRoom, sessionId: string) {
   room.waitingRoom.brokeTimers.delete(sessionId);
 }
 
-function startBrokeTimer(room: MesaRoom, sessionId: string) {
+// El mismo objeto de reserva sigue al jugador al reconectar. Una sesión
+// reutilizada no hereda decisiones, avisos ni débitos del ocupante previo.
+function currentOccupant(room: MesaRoom, seat: { sessionId: string }) {
+  const player = room.state.players.get(seat.sessionId);
+  return player && waitingSeats.get(player) === seat ? player : undefined;
+}
+
+function startBrokeTimer(room: MesaRoom, player: Player) {
+  const sessionId = player.id;
   clearBrokeTimer(room, sessionId);
-  const seat = waitingSeat(room.state.players.get(sessionId)!);
+  const seat = waitingSeat(player);
   const timer = room.clock.setTimeout(() => {
     const sessionId = seat.sessionId;
+    if (room.waitingRoom.brokeTimers.get(sessionId) !== timer) return;
     room.waitingRoom.brokeTimers.delete(sessionId);
-    const p = room.state.players.get(sessionId);
+    const p = currentOccupant(room, seat);
     if (p && (p.lobbyStatus === "broke_choosing" || p.lobbyStatus === "broke_rejected")) {
       room.clientMap.get(sessionId)?.send("broke-timeout", {});
       room.removePlayer(sessionId);
@@ -133,20 +142,18 @@ function startBrokeTimer(room: MesaRoom, sessionId: string) {
   room.waitingRoom.brokeTimers.set(sessionId, timer);
 }
 
-function setBroke(room: MesaRoom, sessionId: string, next: "broke_choosing" | "broke_rejected") {
-  const p = room.state.players.get(sessionId);
-  if (!p) return;
+function setBroke(room: MesaRoom, p: Player, next: "broke_choosing" | "broke_rejected") {
   p.lobbyStatus = next;
   p.isWaiting = true;
   p.isReady = false;
-  startBrokeTimer(room, sessionId);
+  startBrokeTimer(room, p);
 }
 
 /** Marca como "sin saldo" a quien no llega al pique mínimo. Idempotente. */
 export function markBrokePlayers(room: MesaRoom) {
-  room.state.players.forEach((p: Player, sessionId: string) => {
+  room.state.players.forEach((p: Player) => {
     if (!p.connected || p.chips >= room.state.minPique) return;
-    if (!p.lobbyStatus) setBroke(room, sessionId, "broke_choosing");
+    if (!p.lobbyStatus) setBroke(room, p, "broke_choosing");
     else { p.isWaiting = true; p.isReady = false; }
   });
   if (room.state.phase === "LOBBY" && rechargeTargets(room).length > 0
@@ -173,7 +180,7 @@ export async function handleBrokeChoice(room: MesaRoom, client: Client, message:
     const seat = waitingSeat(p);
     const pending = p.supabaseUserId ? await SupabaseService.hasPendingDepositRequest(p.supabaseUserId) : null;
     const { sessionId } = seat;
-    const current = room.state.players.get(sessionId);
+    const current = currentOccupant(room, seat);
     if (!current || current.lobbyStatus !== st) return;
     if (pending !== true) {
       room.clientMap.get(sessionId)?.send("recharge-not-found", { verifiable: pending !== null });
@@ -229,7 +236,7 @@ function resolveSpectator(room: MesaRoom, deadlinePassed: boolean) {
     room.waitingRoom.spectatorApproved.add(targetId);
     target.lobbyStatus = "spectator";
   } else {
-    setBroke(room, targetId, "broke_rejected");
+    setBroke(room, target, "broke_rejected");
   }
   room.broadcast("spectator-vote-result", { targetId, approved: outcome === "approved" });
 }
@@ -347,20 +354,35 @@ export function collectBandaDebts(room: MesaRoom, sessionId: string, operationId
     room.waitingRoom.debtOperations.set(sessionId, op);
     const attempts = 3;
     for (let attempt = 1; attempt <= attempts; attempt++) {
-      const result = await SupabaseService.collectPiqueBandaDebts(p.supabaseUserId, op);
+      let result;
+      try {
+        result = await SupabaseService.collectPiqueBandaDebts(p.supabaseUserId, op);
+      } catch {
+        break; // Sin acuse. Conservar la referencia para la siguiente conciliación.
+      }
       if (result.status === "confirmed") {
         const sessionId = seat.sessionId;
+        const payer = currentOccupant(room, seat);
         if (!room.waitingRoom.appliedDebtOperations.has(op)) {
           room.waitingRoom.appliedDebtOperations.add(op);
           for (const item of result.collected) {
-            const payer = room.state.players.get(sessionId);
             if (payer) payer.chips = Math.max(0, payer.chips - item.amountCents);
             room.state.players.forEach((other: Player) => {
               if (other.supabaseUserId === item.creditorUserId) other.chips += item.amountCents;
             });
-            room.broadcast("banda-pendiente-cobrada", { payerId: sessionId, amountCents: item.amountCents });
+          }
+          if (!payer) return false;
+          // Los avisos son posteriores al lote. Una caída del transporte no
+          // puede dejar un recibo confirmado aplicado a medias.
+          for (const item of result.collected) {
+            try {
+              room.broadcast("banda-pendiente-cobrada", { payerId: sessionId, amountCents: item.amountCents });
+            } catch {
+              console.warn("[WaitingRoom] No se pudo anunciar el cobro de banda.");
+            }
           }
         }
+        if (room.waitingRoom.debtOperations.get(sessionId) !== op) return false;
         room.waitingRoom.debtOperations.delete(sessionId);
         if (result.remainingCents > 0) {
           // No alcanzó para todo: el resto queda pendiente para revisión.
@@ -374,7 +396,7 @@ export function collectBandaDebts(room: MesaRoom, sessionId: string, operationId
       if (attempt < attempts) await new Promise<void>((resolve) => room.clock.setTimeout(resolve, room.waitingRoomTimeouts().debtRetry));
     }
     // Rechazo o resultado incierto: se conserva la operación para reconciliar con la misma clave.
-    room.waitingRoom.debtBlocked.add(seat.sessionId);
+    if (currentOccupant(room, seat)) room.waitingRoom.debtBlocked.add(seat.sessionId);
     console.error(`[WaitingRoom] Cobro de banda pendiente sin confirmar (session=${seat.sessionId}, op=${op})`);
     return false;
   })();
@@ -397,7 +419,7 @@ export async function onPlayerChipsChanged(room: MesaRoom, previousId: string): 
   const seat = waitingSeat(before);
   const clear = await collectBandaDebts(room, previousId);
   const { sessionId } = seat;
-  const p = room.state.players.get(sessionId);
+  const p = currentOccupant(room, seat);
   if (!clear || !p || !p.lobbyStatus || p.chips < room.state.minPique) return;
   clearBrokeTimer(room, sessionId);
   if (room.state.spectatorVoteTargetId === sessionId) endSpectatorVote(room);
@@ -432,12 +454,12 @@ export async function checkPendingRecharges(room: MesaRoom) {
     // Resuelta: si fue aprobada, WalletSync acredita las fichas.
     await syncPlayerWallet(room, p.supabaseUserId);
     const { sessionId } = seat;
-    const current = room.state.players.get(sessionId);
+    const current = currentOccupant(room, seat);
     if (!current || current.lobbyStatus !== "recharge_pending") continue;
     if (current.chips >= room.state.minPique) { await onPlayerChipsChanged(room, sessionId); continue; }
     removeRechargeTarget(room, sessionId);
     if (room.waitingRoom.spectatorApproved.has(sessionId)) current.lobbyStatus = "spectator";
-    else setBroke(room, sessionId, "broke_choosing");
+    else setBroke(room, current, "broke_choosing");
     room.clientMap.get(sessionId)?.send("recharge-rejected", {});
   }
   room.checkStartCountdown();
@@ -446,6 +468,20 @@ export async function checkPendingRecharges(room: MesaRoom) {
 /** Limpieza al salir un jugador: quita sus votos y deja de esperarlo. */
 export function onWaitingRoomPlayerRemoved(room: MesaRoom, sessionId: string) {
   clearBrokeTimer(room, sessionId);
+  // Tras una salida definitiva, la promesa anterior conserva su referencia,
+  // pero no pertenece a quien pueda reutilizar este identificador de sesión.
+  const inFlight = room.waitingRoom.debtInFlight;
+  const pending = inFlight.get(sessionId);
+  if (pending) {
+    // La mesa debe seguir viendo el cobro en curso para impedir transferencias.
+    const detached = Symbol();
+    inFlight.delete(sessionId);
+    inFlight.set(detached, pending);
+    const clear = () => inFlight.delete(detached);
+    void pending.then(clear, clear);
+  }
+  room.waitingRoom.debtOperations.delete(sessionId);
+  room.waitingRoom.debtBlocked.delete(sessionId);
   room.waitingRoom.spectatorApproved.delete(sessionId);
   room.waitingRoom.spectatorVotes.delete(sessionId);
   if (room.state.spectatorVoteTargetId === sessionId) endSpectatorVote(room);

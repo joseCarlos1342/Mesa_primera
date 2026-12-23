@@ -10,7 +10,7 @@ import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
 import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleSanctionKick } from '../commands/AdminCommand';
 import { SupabaseService } from '../../services/SupabaseService';
-import { checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
+import { onWaitingRoomPlayerRemoved, checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
 
 vi.mock('../../services/SupabaseService', () => ({ SupabaseService: { validateSupervisionToken: vi.fn(), getWalletSnapshot: vi.fn(), checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }), upsertTableSeats: vi.fn(), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn() } }));
 vi.mock('../core/WalletSync', { spy: true });
@@ -95,6 +95,70 @@ describe('ConnectionManager reconexión', () => {
     expect(room.state.rechargeWaitMinutes).toBe(5);
     expect(room.state.rechargeWaitTargetIds).toBe(latestTarget.sessionId);
     expect([...room.waitingRoom.spectatorApproved]).toEqual([latestTarget.sessionId]);
+  });
+
+  describe('Lectura de saldo simultánea con el cobro de banda',()=>{
+    beforeEach(()=>{
+      vi.clearAllMocks();
+      vi.stubEnv('VITEST',undefined);
+      vi.stubEnv('NODE_ENV','development');
+    });
+    afterEach(()=>vi.unstubAllEnvs());
+
+    const receipt={status:'confirmed' as const,collected:[{creditorUserId:'user-p2',amountCents:100}],remainingCents:0,idempotent:false};
+
+    it.each(['saldo anterior','saldo actualizado'])('el acreedor que vuelve con %s recibe una sola vez el importe',async order=>{
+      const {room,rejoin}=waitingTable();
+      room.state.players.get('p1')!.chips=1000;
+      const ack=Promise.withResolvers<typeof receipt>();
+      vi.mocked(SupabaseService.collectPiqueBandaDebts).mockReturnValueOnce(ack.promise);
+      const read=Promise.withResolvers<void>();
+      const wallet=Promise.withResolvers<{balanceCents:number;cursor:number}>();
+      vi.mocked(SupabaseService.getWalletSnapshot).mockImplementationOnce(()=>{
+        read.resolve();
+        return wallet.promise;
+      });
+      const joining=rejoin('p2');
+      await read.promise;
+      const debt=collectBandaDebts(room,'p1');
+      if(order==='saldo anterior'){
+        ack.resolve(receipt);
+        await debt;
+        wallet.resolve({balanceCents:1000,cursor:1});
+      } else {
+        wallet.resolve({balanceCents:1100,cursor:2});
+        await joining;
+        ack.resolve(receipt);
+      }
+      const creditor=await joining;
+      expect(await debt).toBe(true);
+      expect(room.state.players.get('p1')!.chips).toBe(900);
+      expect(room.state.players.get(creditor.sessionId)!.chips).toBe(1100);
+      expect(room.state.players.has('p2')).toBe(false);
+      expect(room.broadcast).toHaveBeenCalledExactlyOnceWith('banda-pendiente-cobrada',{payerId:'p1',amountCents:100});
+    });
+
+    it('tras salir no concede una plaza nueva con el saldo previo al cobro pendiente',async()=>{
+      const {room,client}=waitingTable();
+      room.state.players.get('p1')!.chips=6_000_000;
+      const ack=Promise.withResolvers<typeof receipt>();
+      vi.mocked(SupabaseService.collectPiqueBandaDebts).mockReturnValueOnce(ack.promise);
+      const debt=collectBandaDebts(room,'p1');
+      room.state.players.delete('p1');
+      onWaitingRoomPlayerRemoved(room,'p1');
+      const read=vi.mocked(SupabaseService.getWalletSnapshot);
+      read.mockResolvedValueOnce({balanceCents:6_000_000,cursor:1});
+      const join=()=>handleConnectionJoin(room,client('otra'),{userId:'user-p1'});
+      const failure=await join().then(()=>undefined,(cause:unknown)=>cause);
+      ack.resolve(receipt);
+      await debt;
+      expect(room.state.players.has('otra')).toBe(false);
+      expect(String(failure)).toContain('cobro');
+      read.mockResolvedValueOnce({balanceCents:5_999_900,cursor:2});
+      await join();
+      expect(room.state.players.get('otra')?.chips).toBe(5_999_900);
+      expect(room.state.players.get('p2')?.chips).toBe(1100);
+    });
   });
 
   it.each(['confirmed', 'rejected'] as const)('resuelve un único cobro %s en el asiento reconectado', async status => {

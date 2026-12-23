@@ -141,6 +141,13 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     throw new Error("Sala en recuperación: solo puede volver el roster original");
   }
 
+  // La lectura puede ser anterior o posterior al cobro. Solo el acuse
+  // aplica la banda a los asientos existentes. Una plaza nueva necesita
+  // una lectura que no se solape con ese cambio.
+  const waiting = r.waitingRoom;
+  const appliedBefore = waiting.appliedDebtOperations.size;
+  const balanceCurrent = () => waiting.debtInFlight.size === 0
+    && appliedBefore === waiting.appliedDebtOperations.size;
   const requestedNickname = normalizeNickname(options.nickname, `Jugador_${client.sessionId}`);
   const avatarUrl = normalizeAvatarUrl(options.avatarUrl);
   const requestedChips = normalizeJoinChips(options.chips ?? 0);
@@ -223,7 +230,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     transferVoiceSeat(oldPlayer, newPlayer);
 
     // Si reconecta en LOBBY, actualizar chips con el saldo actual de opciones
-    if (!r.recoveryLocked && r.state.phase === "LOBBY" && !newPlayer.lobbyStatus) {
+    if (!r.recoveryLocked && r.state.phase === "LOBBY" && !newPlayer.lobbyStatus && balanceCurrent()) {
       newPlayer.chips = chips;
       if (walletCursor !== null) setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
     } else if (walletCursor !== null && !hasWalletCursor(r, newPlayer.supabaseUserId)) {
@@ -358,6 +365,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     return;
   }
 
+  if (!balanceCurrent()) throw new Error("Saldo en revisión por cobro de banda. Intenta volver a entrar.");
   // ── Validación de saldo mínimo (usa minEntry personalizado si existe) ──
   const roomMinEntry = (r.metadata as MesaMetadataLike)?.minEntry || MIN_BALANCE_CENTS;
   if (chips < roomMinEntry) {
