@@ -682,6 +682,59 @@ describe('ConnectionManager reconexión', () => {
     expect(newClient.leave).toHaveBeenCalledWith(4403, expect.any(String));
   });
 
+  it.each([59_999, 60_000, 60_001])('Colyseus decide la reserva en PIQUE a los %i ms sin repetir efectos', async elapsed => {
+    vi.useFakeTimers();
+    try {
+      const { room, data, oldClient, newClient, player } = setup();
+      const token = 'reserva-p1';
+      Object.assign(oldClient, { reconnectionToken: token });
+      Object.assign(newClient, { reconnectionToken: 'renovada-p1' });
+      Object.assign(data.state, { turnPlayerId: 'p1' });
+      const sdk = new Room();
+      sdk.autoDispose = false;
+      const reserve = vi.fn(sdk.allowReconnection.bind(sdk));
+      Object.assign(data, { allowReconnection: reserve });
+      data.removePlayer.mockImplementation((id: string) => data.state.players.delete(id));
+      const leaving = handleConnectionLeave(room, oldClient, 1006);
+      expect(data.clearTurnTimer).toHaveBeenCalledOnce();
+      expect(player.connected).toBe(false);
+      expect(sdk.hasReservedSeat('p1', token)).toBe(true);
+      expect(sdk.hasReservedSeat('p1', 'ajeno')).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(elapsed);
+      const canRejoin = elapsed < 60_000;
+      expect(sdk.checkReconnectionToken(token)).toBe(canRejoin ? 'p1' : undefined);
+      expect(sdk.hasReservedSeat('p1', token)).toBe(canRejoin);
+      // Simular la llegada del transporte solo si Colyseus aún valida el token.
+      if (canRejoin) reserve.mock.results[0].value.resolve(newClient);
+      await leaving;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sdk.checkReconnectionToken(token)).toBeUndefined();
+      expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(false);
+      expect(data.transferMano).not.toHaveBeenCalled();
+      expect(oldClient.send).not.toHaveBeenCalled();
+
+      if (canRejoin) {
+        expect(player.connected).toBe(true);
+        expect(data.state.players.get('p1')).toBe(player);
+        expect(data.clientMap.get('p1')).toBe(newClient);
+        expect(data.startTurnTimer).toHaveBeenCalledOnce();
+        expect(data.removePlayer).not.toHaveBeenCalled();
+        expect(newClient.send).toHaveBeenCalledWith('private-cards', ['1O', '2O']);
+        expect(vi.mocked(newClient.send).mock.calls.filter(([name]) => name === 'private-cards')).toHaveLength(1);
+      } else {
+        expect(data.removePlayer).toHaveBeenCalledExactlyOnceWith('p1');
+        expect([...data.state.players.keys()]).toEqual(['p2']);
+        expect(data.clientMap.has('p1')).toBe(false);
+        expect(data.startTurnTimer).not.toHaveBeenCalled();
+        expect(newClient.send).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([1006, 4001])('preserva la gracia de 60s para desconexión %i', async (code) => {
     const { data, room, oldClient, newClient, player, resolve } = setup();
     const leaving = handleConnectionLeave(room, oldClient, code);

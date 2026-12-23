@@ -17,15 +17,16 @@ VALUES
 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role;
 
 INSERT INTO public.deposit_requests (id, user_id, amount_cents, status)
-VALUES ('00000000-0000-0000-0000-00000000a211', '00000000-0000-0000-0000-00000000a202', 100000, 'approved')
+VALUES ('00000000-0000-0000-0000-00000000a211', '00000000-0000-0000-0000-00000000a202', 1000000, 'approved')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.withdrawal_requests (id, user_id, amount_cents, status)
-VALUES ('00000000-0000-0000-0000-00000000a212', '00000000-0000-0000-0000-00000000a202', 100000, 'approved')
+VALUES ('00000000-0000-0000-0000-00000000a212', '00000000-0000-0000-0000-00000000a202', 1000000, 'approved')
 ON CONFLICT (id) DO NOTHING;
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000a201', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   (SELECT count(*)::int FROM public.deposit_requests WHERE id = '00000000-0000-0000-0000-00000000a211'),
@@ -40,6 +41,7 @@ SELECT is(
 );
 
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000a203', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   (SELECT count(*)::int FROM public.deposit_requests WHERE id = '00000000-0000-0000-0000-00000000a211'),

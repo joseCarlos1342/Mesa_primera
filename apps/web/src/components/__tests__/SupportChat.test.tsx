@@ -13,7 +13,7 @@ import {
   listUserTickets,
   uploadSupportAttachment,
 } from '@/app/actions/support'
-import { closeIssueTicket, getPlayerIssueMessages, listIssueTicketAttachments, listPlayerIssueTickets } from '@/app/actions/admin-issues'
+import { uploadIssueTicketImage, closeIssueTicket, getPlayerIssueMessages, listIssueTicketAttachments, listPlayerIssueTickets } from '@/app/actions/admin-issues'
 
 const socketHandlers = new Map<string, (payload: any) => void>()
 const socket = {
@@ -62,6 +62,7 @@ jest.mock('@/app/actions/admin-issues', () => ({
   listPlayerIssueTickets: jest.fn(),
   getPlayerIssueMessages: jest.fn(),
   listIssueTicketAttachments: jest.fn(),
+  uploadIssueTicketImage: jest.fn(),
   closeIssueTicket: jest.fn(),
 }))
 
@@ -119,6 +120,61 @@ describe('SupportChat', () => {
   afterEach(() => {
     jest.restoreAllMocks()
     Object.defineProperty(window, 'Audio', { configurable: true, writable: true, value: originalAudio })
+  })
+
+  it.each(['lectura','cierre','historial visible'])('aísla dos reclamos al cambiar con %s pendiente',async mode=>{
+    const issues = ['primero','segundo'].map(id=>({
+      id,user_id:'user-1',category:'caso_'+id,status:'en_revisión',
+      description:'Descripción '+id,created_at:'2026-07-16T10:00:00.000Z',
+    }))
+    const history = (id:string)=>({data:[{
+      id,ticket_id:id,message:'Respuesta '+id,from_admin:true,created_at:'2026-07-16T10:05:00.000Z',
+    }]})
+    ;(listPlayerIssueTickets as jest.Mock).mockResolvedValue({data:issues})
+    const pending = deferred<ReturnType<typeof history>>()
+    const closing = deferred<{data:undefined}>()
+    ;(getPlayerIssueMessages as jest.Mock)
+      .mockReturnValueOnce(mode==='lectura'?pending.promise:Promise.resolve(history('primero')))
+      .mockReturnValueOnce(mode==='historial visible'?pending.promise:Promise.resolve(history('segundo')))
+    if(mode==='cierre') (closeIssueTicket as jest.Mock).mockReturnValueOnce(closing.promise)
+    render(<SupportChat userId="user-1" />)
+    act(()=>window.dispatchEvent(new CustomEvent('open-support-chat',{detail:'issues'})))
+    fireEvent.click(await screen.findByRole('button',{name:/caso primero.*en_revisión/i}))
+    if(mode!=='lectura') await screen.findByText('Respuesta primero')
+    if(mode==='cierre') fireEvent.click(screen.getByRole('button',{name:'Cerrar caso'}))
+    fireEvent.click(screen.getByRole('button',{name:'Volver'}))
+    fireEvent.click(await screen.findByRole('button',{name:/caso segundo/i}))
+    if(mode==='historial visible') {
+      expect(screen.queryByText('Respuesta primero')).not.toBeInTheDocument()
+      await act(async ()=>pending.resolve(history('segundo')))
+    } else {
+      await screen.findByText('Respuesta segundo')
+      await act(async ()=>{
+        if(mode==='lectura') pending.resolve(history('primero'))
+        else closing.resolve({data:undefined})
+      })
+    }
+    expect(screen.getByText('Descripción segundo')).toBeVisible()
+    expect(screen.getByText('Respuesta segundo')).toBeVisible()
+    expect(screen.queryByText('Respuesta primero')).not.toBeInTheDocument()
+    expect(screen.queryByText('El caso fue cerrado por el jugador.')).not.toBeInTheDocument()
+  })
+
+  it('muestra un error sin redirigir cuando la firma de un adjunto llega vacía',async ()=>{
+    const popup={opener:window,location:{href:''},close:jest.fn()}
+    jest.spyOn(window,'open').mockReturnValue(popup as unknown as Window)
+    ;(getSupportAttachmentUrl as jest.Mock).mockResolvedValueOnce({})
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({data:{
+      messages:[],attachments:[{id:'a',file_name:'foto.png',storage_path:'u/t/a.png'}],
+    }})
+    const {container}=render(<SupportChat userId="user-1" embedded isAdmin ticketId="ticket-1" />)
+    const pick=jest.spyOn(container.querySelector<HTMLInputElement>('input[type=file]')!,'click')
+    fireEvent.click(screen.getByRole('button',{name:'Adjuntar archivo'}))
+    expect(pick).toHaveBeenCalledTimes(1)
+    fireEvent.click(await screen.findByRole('button',{name:/foto.png/}))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo abrir el adjunto.')
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(popup.location.href).toBe('')
   })
 
   it('abre la lista de reclamos desde una notificación de incidencia', async () => {
@@ -183,6 +239,38 @@ describe('SupportChat', () => {
     expect(screen.queryByRole('button', { name: 'Cerrar caso' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Volver' }))
     expect(await screen.findByRole('button', { name: /error en mesa o partida/i })).toBeInTheDocument()
+  })
+
+  it('recarga mensajes y adjuntos del reclamo tras confirmar la imagen', async () => {
+    const urls = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL }
+    URL.createObjectURL = jest.fn(() => 'blob:temporal')
+    const revoke = jest.fn()
+    URL.revokeObjectURL = revoke
+    const chat = render(<SupportChat userId="user-1" />)
+    try {
+      ;(listPlayerIssueTickets as jest.Mock).mockResolvedValueOnce({ data: [{
+        id: 'issue-1', user_id: 'user-1', category: 'table_error', status: 'open',
+        description: 'Error de mesa', created_at: '2026-07-16T10:00:00.000Z',
+      }] })
+      ;(uploadIssueTicketImage as jest.Mock).mockResolvedValueOnce({ data: { id: 'imagen' } })
+      act(() => window.dispatchEvent(new CustomEvent('open-support-chat', { detail: 'issues' })))
+      fireEvent.click(await screen.findByRole('button', { name: /error en mesa o partida/i }))
+      await waitFor(() => expect(getPlayerIssueMessages).toHaveBeenCalledWith('issue-1'))
+      ;(getPlayerIssueMessages as jest.Mock).mockResolvedValueOnce({ data: [{
+        id: 'nuevo', ticket_id: 'issue-1', message: 'Comprobante recibido', from_admin: true, created_at: '2026-07-16T10:05:00.000Z',
+      }] })
+      const file = new File(['png'], 'mesa.png', { type: 'image/png' })
+      fireEvent.change(screen.getByLabelText('Seleccionar imagen'), { target: { files: [file] } })
+      fireEvent.change(screen.getByLabelText(/describe qué muestra/i), { target: { value: 'Mesa bloqueada' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar imagen' }))
+      expect(await screen.findByText('Comprobante recibido')).toBeVisible()
+      expect(uploadIssueTicketImage).toHaveBeenCalledWith('issue-1', expect.any(FormData))
+      expect(listIssueTicketAttachments).toHaveBeenCalledTimes(2)
+    } finally {
+      chat.unmount()
+      Object.assign(URL, urls)
+    }
+    expect(revoke).toHaveBeenCalledWith('blob:temporal')
   })
 
   it('mantiene las acciones ocultas para un reclamo resuelto', async () => {
@@ -602,6 +690,96 @@ describe('SupportChat', () => {
     await act(async () => pending.resolve({ data: 'https://signed.test/foto.png' }))
     expect(popup.location.href).toBe('')
     expect(popup.close).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([true, false])('ofrece un enlace aislado si se bloquea la ventana (embedded: %s)', async embedded => {
+    const open = jest.spyOn(window, 'open').mockReturnValue(null)
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
+      messages: [], attachments: [{ id: 'a', file_name: 'foto.png', storage_path: 'u/t/a.png' }],
+    } })
+    render(<SupportChat userId="user-1" embedded={embedded} ticketId="ticket-1" />)
+    if (!embedded) act(() => window.dispatchEvent(new Event('open-support-chat')))
+    fireEvent.click(await screen.findByRole('button', { name: /foto.png/ }))
+    const link = await screen.findByRole('link', { name: /abrir foto.png/i })
+    expect(link).toHaveAttribute('href', 'https://signed.test/evidencia.png')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([true, false])('descarta enlaces de otra consulta o de transporte no seguro (consulta anterior · %s)', async changed => {
+    const popup = { opener: window, location: { href: '' }, close: jest.fn() }
+    jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const pending = deferred<{ data: string }>()
+    ;(getSupportAttachmentUrl as jest.Mock).mockReturnValueOnce(pending.promise)
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
+      messages: [], attachments: [{ id: 'a', file_name: 'foto.png', storage_path: 'u/t/a.png' }],
+    } })
+    render(<SupportChat userId="user-1" ticketId="ticket-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    fireEvent.click(await screen.findByRole('button', { name: /foto.png/ }))
+    if (changed) {
+      fireEvent.click(screen.getByRole('button', { name: 'Volver' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Nueva consulta' }))
+    }
+    await act(async () => pending.resolve({ data: changed ? 'https://signed.test/foto.png' : 'http://signed.test/foto.png' }))
+    expect(popup.location.href).toBe('')
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('link', { name: /abrir foto.png/i })).toBeNull()
+    if (!changed) expect(screen.getByRole('alert')).toHaveTextContent('No se pudo abrir el adjunto.')
+  })
+
+  it.each(['desmontar', 'Volver', 'Cerrar soporte'])('descarta la firma tardía al salir del chat (%s)', async salida => {
+    const popup = { opener: window, location: { href: '' }, close: jest.fn() }
+    jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const pending = deferred<{ data: string }>()
+    ;(getSupportAttachmentUrl as jest.Mock).mockReturnValueOnce(pending.promise)
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
+      messages: [], attachments: [{ id: 'a', file_name: 'foto.png', storage_path: 'u/t/a.png' }],
+    } })
+    const embedded = salida === 'desmontar'
+    const chat = render(<SupportChat userId="user-1" embedded={embedded} ticketId="ticket-1" />)
+    if (!embedded) act(() => window.dispatchEvent(new Event('open-support-chat')))
+    fireEvent.click(await screen.findByRole('button', { name: /foto.png/ }))
+    if (embedded) chat.unmount()
+    else fireEvent.click(screen.getByRole('button', { name: salida }))
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve({ data: 'https://signed.test/foto.png' }))
+    expect(popup.location.href).toBe('')
+    expect(popup.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('prepara hasta 800 caracteres de un reporte sin enviarlo automáticamente', async () => {
+    render(<SupportChat userId="user-1" />)
+    const report = 'a'.repeat(800) + 'no incluir'
+    act(() => window.dispatchEvent(new CustomEvent('open-support-chat', { detail: { report } })))
+    expect(await screen.findByLabelText('Mensaje para soporte')).toHaveValue(report.slice(0, 800))
+    expect(createSupportTicket).not.toHaveBeenCalled()
+    expect(appendSupportMessage).not.toHaveBeenCalled()
+  })
+
+  it('conserva un solo adjunto ante la misma confirmación por historial y subida', async () => {
+    const row = { id: 'adjunto', file_name: 'uno.png', storage_path: 'u/t/uno.png' }
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: { messages: [], attachments: [row] } })
+    ;(uploadSupportAttachment as jest.Mock).mockResolvedValueOnce({ data: row })
+    render(<SupportChat userId="user-1" embedded ticketId="ticket-1" />)
+    await screen.findByRole('button', { name: /uno.png/ })
+    const file = new File(['img'], 'uno.png', { type: 'image/png' })
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    await waitFor(() => expect(socket.emit).toHaveBeenCalledWith('support:attachment-added', expect.objectContaining({ fileName: 'uno.png' })))
+    expect(screen.getAllByRole('button', { name: /uno.png/ })).toHaveLength(1)
+  })
+
+  it('conserva el mensaje confirmado aunque falle el aviso en tiempo real', async () => {
+    render(<SupportChat userId="user-1" embedded ticketId="ticket-1" />)
+    await screen.findByText('Necesito ayuda con mi mesa')
+    socket.emit.mockImplementationOnce(() => { throw new Error('Conexión interrumpida') })
+    const input = screen.getByPlaceholderText('Escribe tu consulta...')
+    fireEvent.change(input, { target: { value: 'Mensaje confirmado' } })
+    await act(async () => { fireEvent.submit(input.closest('form')!) })
+    expect(appendSupportMessage).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Mensaje confirmado')).toBeVisible()
+    expect(input).toHaveValue('')
   })
 
   it('muestra adjuntos persistidos del historial y los abre en una ventana abierta en el clic', async () => {

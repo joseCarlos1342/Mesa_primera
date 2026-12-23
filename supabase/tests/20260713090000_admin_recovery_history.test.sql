@@ -48,7 +48,7 @@ ON CONFLICT (game_id) DO UPDATE SET
   resolved_at = EXCLUDED.resolved_at;
 
 INSERT INTO public.game_recovery_refunds (incident_id, user_id, amount_cents, operation_id, status)
-SELECT incident.id, '00000000-0000-0000-0000-000000000901', 100, operation_id, status
+SELECT incident.id, '00000000-0000-0000-0000-000000000901', 100, refunds.operation_id, refunds.status
 FROM public.game_recovery_incidents AS incident
 CROSS JOIN (VALUES
   ('00000000-0000-0000-0000-000000000905'::uuid, 'completed'),
@@ -59,6 +59,7 @@ ON CONFLICT (operation_id) DO UPDATE SET status = EXCLUDED.status;
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000901', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   (SELECT count(*)::int FROM public.list_admin_recovery_incidents()),
@@ -66,7 +67,7 @@ SELECT is(
   'El historial omite incidentes de partidas activas'
 );
 
-SELECT row_eq(
+SELECT results_eq(
   $$SELECT game_id, room_id, cause_code, status, resolution_reason, refunds_completed_count, refunds_total_count
     FROM public.list_admin_recovery_incidents()
     WHERE game_id = '00000000-0000-0000-0000-000000000903'$$,

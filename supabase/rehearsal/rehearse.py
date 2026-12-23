@@ -27,6 +27,7 @@ TESTS = ROOT / 'supabase/tests'
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261222230000_bonus_races.test.sql', 'bonus_races'),
     ('20261215231252_admin_recovery_proof_estable.test.sql', 'recovery_proof'),
     ('20261215155114_admin_room_commands_estable_races.test.sql', 'room_commands'),
     ('20261215135700_admin_operaciones_estable.test.sql', 'admin_operaciones'),
@@ -236,7 +237,8 @@ def main() -> None:
             sys.exit('La copia previa no admite el contrato anterior del panel')
         # Las mismas migraciones deben poder aplicarse a la copia recuperada.
         for name in ('20261215135700_admin_operaciones_estable.sql','20261215155114_admin_room_commands_estable.sql',
-                     '20261215165302_admin_recovery_estable.sql', '20261215231252_admin_recovery_proof_estable.sql'):
+                     '20261215165302_admin_recovery_estable.sql', '20261215231252_admin_recovery_proof_estable.sql',
+                     '20261222230000_restore_bonus_ledger_type.sql'):
             run(f'reaplicación de {name}', (MIGRATIONS / name).read_text(), 'admin_previous')
         if query("""SELECT to_regprocedure('public.admin_issue_room_command(jsonb)') IS NOT NULL
                      AND NOT has_table_privilege('authenticated','public.broadcast_messages','INSERT')

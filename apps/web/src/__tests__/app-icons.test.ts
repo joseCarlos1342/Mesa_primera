@@ -4,7 +4,7 @@ import path from 'path'
 
 import withPWAInit from '@ducanh2912/next-pwa'
 import { ICON_VERSION } from '@/lib/pwa/icon-version'
-import '../../next.config'
+import config from '../../next.config'
 
 jest.mock('@ducanh2912/next-pwa', () => jest.fn(() => (config: unknown) => config))
 
@@ -121,4 +121,19 @@ describe('Iconos de la app ("los 4 Ases")', () => {
     // Un <link rel="apple-touch-icon"> manual duplicaría el de metadata y sin versión.
     expect(layout).not.toMatch(/rel=["']apple-touch-icon/)
   })
+})
+
+it('publica el contacto canónico y separa la caché del manifiesto de la imagen social', async () => {
+  expect(await config.redirects?.()).toContainEqual({
+    source: '/security.txt', destination: '/.well-known/security.txt', permanent: true,
+  })
+  const headers = await config.headers?.()
+  const policy = (source: string, key: string) => headers?.find(h => h.source === source)
+    ?.headers.find(header => header.key === key)?.value
+  expect(policy('/(.*)', 'X-Frame-Options')).toBe('DENY')
+  expect(policy('/manifest.json', 'Cache-Control')).toBe('no-cache')
+  for (const source of ['/og-image', '/og-image.png']) {
+    expect(policy(source, 'Cross-Origin-Resource-Policy')).toBe('cross-origin')
+    expect(policy(source, 'Cache-Control')).toContain('immutable')
+  }
 })

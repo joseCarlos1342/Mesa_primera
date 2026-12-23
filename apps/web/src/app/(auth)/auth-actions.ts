@@ -157,6 +157,7 @@ async function checkAccountSanction(
     }
     return { blocked: false }
   } catch {
+    await supabase.auth.signOut({ scope: 'local' })
     return { blocked: true, error: SUPABASE_KEY_OUTAGE_MESSAGE }
   }
 }

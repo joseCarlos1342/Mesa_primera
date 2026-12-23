@@ -1,0 +1,70 @@
+// Mutaciones puntuales en una copia desechable. Nunca se edita el checkout.
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+const mutations = [
+  ['rooms/MesaRoom', '(actor?.supabaseUserId || actor) !== owner', 'actor !== currentPlayer', 'MesaRoomBoundaries', 'restaura la sesión con retirada previa'],
+  ['services/SupabaseService', '|| data.win_result.ledger_id === data.rake_result.ledger_id', '', 'SupabaseBoundary', 'no confirma un pago con identificador de asiento duplicado'],
+  ['services/SupabaseService', '|| data.win_result.balance_after !== data.rake_result.balance_before', '', 'SupabaseBoundary', 'no confirma un pago con saldo no encadenado'],
+  ['services/SupabaseService', '|| data.balance_after !== data.rake_result.balance_after', '', 'SupabaseBoundary', 'no confirma un pago con saldo final incoherente'],
+  ['rooms/MesaRoom', 'this.turnTimer !== timer || ', '', 'MesaRoomBoundaries', 'descarta la autoacción anterior al cambiar rearme'],
+  ['rooms/MesaRoom', 'confirmed = receipt?.success === true;', 'confirmed = true;', 'MesaRoomBoundaries', 'sin acuse positivo'],
+  ['rooms/MesaRoom', '{ ...context, operationId, requireReceipt: true }', '{ ...context, operationId, requireReceipt: false }', 'MesaRoomBoundaries', 'exige un recibo individual'],
+  ['rooms/MesaRoom', 'this.closingAwardsInFlight || this.closingRefundInFlight || this.financialReviewLocked || this.recoveryLocked || this.roomDisposed) return;\n    const gameId', 'this.closingRefundInFlight || this.financialReviewLocked || this.recoveryLocked || this.roomDisposed) return;\n    const gameId', 'MesaRoomBoundaries', 'al recibir dos órdenes'],
+  ['services/SupabaseService', ' || seen.has(debtId)', '', 'SupabaseFinancialFlows', 'recibo incoherente (deuda duplicada)'],
+  ['services/CrashRecoveryService', 'await this.markManualReview(checkpoint, reason);\n    return false;', 'return true;', 'recovery-boundary', 'ante una lectura parcial'],
+  ['services/CrashRecoveryService', 'room.clientMap.get(client.sessionId)!==client', '!room.clientMap.has(client.sessionId)', 'recovery-boundary', 'exige al actor del turno'],
+  ['app.config', 'if (!requireInternalReplayAccess(req, res)) return;\n            const replay =', 'const replay =', 'engine-http', 'una sesión de administrador'],
+  ['rooms/combinations', 'index < remainder', 'index <= remainder', 'invariants', 'conserva cada centésima'],
+  ['rooms/commands/RoomLifecycleCommand', 'if (r.spectators.has(client.sessionId)) return;', '', 'invariants', 'no entrega cartas'],
+  ['rooms/core/ConnectionManager', 'allowReconnection(client, 60)', 'allowReconnection(client, 59)', 'ConnectionManagerReconnection', 'Colyseus decide la reserva en PIQUE a los 59999'],
+  ['services/SupabaseService', 'result.operation_id !== operationId || ', '', 'SupabaseFinancialFlows', 'recibo incoherente (operación ajena)'],
+]
+
+const tmp = mkdtempSync(join(tmpdir(), 'mesa-mutaciones-'))
+const root = join(tmp, 'apps/game-server')
+let sequence = 0
+function test(files, expected) {
+  const out = join(tmp, expected ? (++sequence)+'-'+files[0]+'.json' : 'control.json')
+  const child = spawnSync('pnpm', ['--filter', 'game-server', 'exec', 'vitest', 'run',
+    '--root', root, '--no-cache', '--maxWorkers=1', '--reporter=json', '--outputFile='+out,
+    ...files.map(file => file + '.test.ts')], {timeout:120000,stdio:'inherit'})
+  if (child.error || child.signal) throw child.error ?? new Error(child.signal)
+  const result = JSON.parse(readFileSync(out,'utf8'))
+  const cases = result.testResults.flatMap(s => s.assertionResults)
+  if (!expected) {
+    if (child.status !== 0 || !cases.length || cases.some(c => c.status !== 'passed')) throw Error('Falló el control sin cambios')
+    for (const [,,,file,title] of mutations) {
+      if (!cases.some(c => c.fullName.includes(title))) throw Error('Falta el control de '+file+' '+title)
+    }
+    return
+  }
+  const killed = cases.find(c => c.status === 'failed' && c.fullName.includes(expected)
+    && c.failureMessages.some(message => /AssertionError/.test(message)))
+  if (child.status !== 1 || !killed) throw Error('Mutación sin fallo de aserción confirmado en '+expected)
+  process.stdout.write('Detectado por '+killed.fullName+'\n')
+}
+try {
+  mkdirSync(root, {recursive:true})
+  for (const name of ['src','package.json','tsconfig.json','vitest.config.ts']) {
+    cpSync('apps/game-server/'+name, join(root,name), {recursive:true})
+  }
+  mkdirSync(join(root, 'node_modules'))
+  for (const name of readdirSync('apps/game-server/node_modules')) {
+    if (!name.startsWith('.')) symlinkSync(resolve('apps/game-server/node_modules', name), join(root, 'node_modules', name), 'dir')
+  }
+  symlinkSync(resolve('apps/web'), join(tmp,'apps/web'), 'dir')
+  test([...new Set(mutations.map(row => row[3]))])
+  for (const [source,before,after,file,title] of mutations) {
+    const path = join(root,'src',source+'.ts')
+    const original = readFileSync(path,'utf8')
+    if (original.split(before).length !== 2) throw Error('Revisar punto de mutación en '+source)
+    writeFileSync(path,original.replace(before,after))
+    test([file], title)
+    writeFileSync(path,original)
+  }
+} finally {
+  rmSync(tmp,{recursive:true,force:true})
+}

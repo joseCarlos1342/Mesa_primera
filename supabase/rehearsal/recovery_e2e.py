@@ -17,7 +17,7 @@ prueba sustituye el `fetch` de supabase-js por llamadas a psql sobre esa base:
 las RPC del ledger y de recuperación son las reales. Sin RECOVERY_E2E la prueba
 se omite y la suite normal no la ejecuta.
 """
-import argparse, atexit, hashlib, os, pathlib, shutil, subprocess, sys, tempfile
+import argparse, atexit, hashlib, json, os, pathlib, shutil, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -72,9 +72,21 @@ def main() -> None:
     env.pop('NEXT_PUBLIC_SUPABASE_URL', None)
     vitest = GAME_SERVER / 'node_modules/.bin/vitest'
     # La matriz de reconexión N=2–7 ejecuta más de mil casos con PostgreSQL real.
-    result = subprocess.run([vitest, 'run', TEST], cwd=GAME_SERVER, env=env, timeout=600)
+    report = tmp / 'cases.json'
+    command = [vitest, 'run', TEST, '--reporter=default', '--reporter=json', f'--outputFile.json={report}']
+    if os.environ.get('MESA_RECOVERY_COVERAGE') == '1':
+        env['MESA_PRODUCT_COVERAGE'] = '1'
+        command.extend(['--coverage', '--coverage.reportsDirectory=coverage/recovery'])
+    result = subprocess.run(command, cwd=GAME_SERVER, env=env, timeout=600)
     if result.returncode:
         sys.exit(result.returncode)
+    result_json = json.loads(report.read_text())
+    cases = [case for suite in result_json['testResults'] for case in suite['assertionResults']]
+    if not cases or any(case['status'] != 'passed' for case in cases):
+        sys.exit('Recuperación incompleta. Hay casos sin ejecutar o sin aprobar.')
+    if os.environ.get('MESA_RECOVERY_COVERAGE') == '1':
+        target = GAME_SERVER / 'coverage/recovery/cases.json'
+        target.write_text(json.dumps(sorted(case['fullName'] for case in cases)))
     print('E2E DE RECUPERACIÓN COMPLETO')
 
 

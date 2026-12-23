@@ -41,14 +41,14 @@ export const ledgerWorker = new Worker(
         .from('wallets')
         .select('user_id, balance_cents');
 
-      if (walletsErr) {
-        console.error('[LedgerWorker] Error fetching wallets:', walletsErr);
-        return { error: walletsErr.message };
+      if (walletsErr || !Array.isArray(wallets)) {
+        // BullMQ considera exitoso cualquier valor retornado, incluso un objeto con error.
+        throw new Error('Conciliación incompleta al consultar billeteras');
       }
 
       const discrepancies: { userId: string; walletBalance: number; ledgerBalance: number }[] = [];
 
-      for (const wallet of (wallets || [])) {
+      for (const wallet of wallets) {
         // Get the last ledger entry balance for this user
         const { data: lastEntry, error: ledgerErr } = await supabase
           .from('ledger')
@@ -59,8 +59,7 @@ export const ledgerWorker = new Worker(
           .maybeSingle();
 
         if (ledgerErr) {
-          console.error(`[LedgerWorker] Error fetching ledger for ${wallet.user_id}:`, ledgerErr);
-          continue;
+          throw new Error('Conciliación incompleta al consultar el ledger');
         }
 
         const ledgerBalance = lastEntry?.balance_after_cents ?? 0;
@@ -77,12 +76,12 @@ export const ledgerWorker = new Worker(
       }
 
       if (discrepancies.length === 0) {
-        console.log(`[LedgerWorker] Reconciliation OK: ${wallets?.length || 0} wallets verified`);
+        console.log(`[LedgerWorker] Reconciliation OK: ${wallets.length} wallets verified`);
       } else {
         console.warn(`[LedgerWorker] Reconciliation found ${discrepancies.length} discrepancies`);
       }
 
-      return { checked: wallets?.length || 0, discrepancies };
+      return { checked: wallets.length, discrepancies };
     }
   },
   { connection: redisOptions }

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import NotFound from '../not-found'
 import AppError from '../error'
 import GlobalError from '../global-error'
 import AdminError from '../(admin)/admin/error'
@@ -61,4 +62,12 @@ describe('páginas de error', () => {
     expect(html).toContain('abc123')
     expect(html).not.toContain('datos privados')
   })
+})
+
+it('el 404 ofrece destinos públicos para volver, iniciar sesión y crear una cuenta', () => {
+  render(<NotFound />)
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Página no encontrada')
+  expect(screen.getByRole('link', { name: 'Ir al inicio' })).toHaveAttribute('href', '/')
+  expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login/player')
+  expect(screen.getByRole('link', { name: 'Crear cuenta' })).toHaveAttribute('href', '/register/player')
 })

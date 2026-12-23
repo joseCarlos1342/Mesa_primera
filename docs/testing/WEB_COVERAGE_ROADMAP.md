@@ -6,7 +6,21 @@ Este documento define el estado actual de cobertura de `apps/web`, el objetivo d
 
 No es un documento aspiracional generico. Es una hoja de ruta operativa para que el equipo pueda tomar el trabajo por fases, medir avance real y evitar inflar coverage con pruebas de poco valor.
 
-## Estado Actual Medido
+## Estado del producto medido el 22 de diciembre de 2026
+
+La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas ediciones. Ver [medición y escenarios](TESTING.md#cobertura-de-producto-al-100) para las bases y los comandos. Los resultados se obtuvieron con cambios locales y la superficie ampliada.
+
+| Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Estable | 99,53 % | 93,77 % | 99,36 % | 99,53 % | 637 | 10 | 205 |
+| Beta 1 | 99,42 % | 93,70 % | 98,87 % | 99,42 % | 697 | 18 | 247 |
+
+1. Revisar cada rama de soporte, mesa, lobby y administración en `coverage/product/report.json`. `auth-actions.ts` ya llega al 100 % en las cuatro métricas de ambas ediciones. En estable quedan 2 ramas en `support.ts` y 20 en `SupportChat.tsx`. En Beta quedan 1 y 22. Los fallos de carga, cambio y cierre de reclamos ya cuentan con regresiones reproducibles.
+2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.
+3. Conservar pruebas de límites entre las dos interfaces. Para replays, scripts de audio, cachés y componentes compartidos se ejecuta la implementación real con dependencias controladas. Repetir los casos concurrentes diez veces sin reintentos.
+4. Después de una medición completa, bajar la deuda máxima por métrica y comprobar el código nuevo respecto al SHA base. El cierre exige `pnpm test:coverage:strict` y evidencia funcional independiente.
+
+## Mediciones históricas anteriores a la ampliación
 
 > **Fuente de verdad operativa:** este bloque debe actualizarse con una corrida
 > completa asociada a un commit SHA. Los checkpoints históricos de este archivo
@@ -15,7 +29,7 @@ No es un documento aspiracional generico. Es una hoja de ruta operativa para que
 Fecha de referencia documentada: `2026-08-12` (Checkpoint 170).
 Commits de evidencia: `0779187`, `7f3bce0`, `eb43126`, `adb3971`, `4140f77`, `c71ce69`.
 
-Cobertura vigente conocida de `apps/web`:
+Cobertura histórica de `apps/web`:
 
 | Metrica | Valor actual |
 |---|---:|
@@ -102,7 +116,7 @@ Solo las ramas `B1` deben impulsar nuevos tests unitarios por defecto.
 
 Objetivo estrategico de largo plazo:
 
-- `98%` global en `statements`, `lines`, `functions` y `branches` para `apps/web`.
+- `100%` global en `statements`, `lines`, `functions` y `branches` para `apps/web`.
 
 Objetivo de calidad asociado:
 
@@ -112,7 +126,7 @@ Objetivo de calidad asociado:
 
 ## Realidad del Gap
 
-Mantener y extender el `98%` en la web ya no es un problema de baseline bajo; ahora es un trabajo de hardening sobre ramas específicas. Functions ya alcanzó la meta y no debe retroceder. La web incluye:
+La medición ampliada muestra trabajo pendiente en las cuatro métricas. La web incluye
 
 - App Router de Next.js.
 - formularios publicos de auth;
@@ -165,28 +179,11 @@ La unidad operativa correcta es una capacidad funcional:
 
 ### 5. Los gates deben endurecerse de forma gradual
 
-El gate final de `98%` ya esta definido, pero el trabajo real debe planificarse en etapas de adopcion para no bloquear avances del repo sin camino de remediacion.
+El control de cierre exige 100 %. Los umbrales anteriores siguen activos para su alcance original.
 
-## Alcance Actual de Coverage en Web
+## Alcance actual de cobertura web
 
-Hoy `apps/web/jest.config.mjs` incluye:
-
-- `src/proxy.ts`
-- `src/app/**/*.{ts,tsx}`
-- `src/components/**/*.{ts,tsx}`
-- `src/utils/**/*.{ts,tsx}`
-- `src/hooks/**/*.{ts,tsx}`
-- `src/lib/**/*.{ts,tsx}`
-
-Exclusiones actuales:
-
-- `*.d.ts`
-- `layout.tsx`
-- `loading.tsx`
-- `error.tsx`
-- `not-found.tsx`
-
-Esto mide también la frontera de CSP, canonicalizacion y sesión de `src/proxy.ts`. El problema restante es deficit real de pruebas sobre UI, hooks, wrappers y ramas de integraciones.
+La medición de producto incluye `apps/web/src`, `apps/web/worker`, scripts propios de `apps/web/public`, `apps/web/next.config.ts` y `packages/ui/src`. Abarca layouts, carga, errores, 404 e instrumentación. El inventario distingue declaraciones de tipos, código generado y auxiliares de pruebas. Los datos de los diagnósticos siguientes corresponden al alcance anterior.
 
 ## Diagnostico: Donde se Hunde la Cobertura
 
@@ -1252,7 +1249,7 @@ Mientras el repo no este cerca del objetivo final, el equipo debe operar con dos
 
 ### Gate estrategico final
 
-- `98%` global en web.
+- `100 %` en sentencias, ramas, funciones y líneas de cada edición, con cero elementos pendientes en los informes.
 
 ### Gate operativo por fase
 
@@ -1265,27 +1262,14 @@ Gate operativo vigente hoy en CI:
 - Web: `99%` statements, `91%` branches, `98%` functions, `99%` lines.
 - Game server: `89%` statements, `80%` branches, `89%` functions, `90%` lines.
 
-Justificacion:
-
-- fija en CI las tres métricas web que ya superan la meta estratégica;
-- mantiene presión para no retroceder en branches mientras continúa su campaña específica;
-- permite que `publish-game-server-image` vuelva a ejecutarse cuando la validación real pase.
-
-Ejemplo de endurecimiento recomendado:
-
-- Fase 1: fijar `30%`
-- Fase 2: fijar `45%`
-- Fase 3: fijar `60%`
-- Fase 4: fijar `75%`
-- Fase 5: fijar `85%`
-- Fase 6: fijar `92%`
-- Fase 7: fijar `98%`
+Conservar estos mínimos mientras se reduce el número absoluto de elementos pendientes del inventario ampliado. El control adicional compara cada métrica con `__tests__/limits.json` y exige cobertura del código nuevo respecto al SHA base. La progresión es 90 %, 95 %, 98 %, 99 % y 100 %. Cada paso mantiene los mínimos más altos que ya se hayan alcanzado.
 
 ## Comandos de Trabajo
 
-Medicion completa:
+Medición ampliada y control histórico de web
 
 ```bash
+COVERAGE_BASE=HEAD pnpm test:coverage:product
 pnpm --filter web test:coverage
 ```
 
@@ -1351,7 +1335,7 @@ Tendremos exito cuando:
 - las areas mas riesgosas esten protegidas primero;
 - el equipo pueda tomar el roadmap por lotes pequenos;
 - los checklists eviten trabajo ambiguo;
-- el gate final de `98%` deje de ser teorico y pase a ser sostenible.
+- el control estricto pase tres veces seguidas en el mismo candidato y se hayan verificado los escenarios críticos y las mutaciones.
 
 ## Checkpoint 11
 

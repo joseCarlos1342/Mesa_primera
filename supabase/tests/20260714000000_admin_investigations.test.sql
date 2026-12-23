@@ -42,6 +42,7 @@ ON CONFLICT (id) DO UPDATE SET game_id = NULL, room_id = EXCLUDED.room_id;
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000001401', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   public.create_admin_investigation(
@@ -176,6 +177,7 @@ FROM public.admin_dispute_cases
 WHERE id = ((SELECT data->>'id' FROM conflicting_investigation))::uuid;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000001401', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT throws_ok(
   format('SELECT public.approve_admin_investigation_compensation(%L::uuid)', (SELECT data->>'id' FROM conflicting_investigation)),

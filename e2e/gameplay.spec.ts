@@ -1,94 +1,75 @@
-import { test, expect, Page } from '@playwright/test';
+import { expect, test, type WebSocketRoute } from '@playwright/test'
+import { assertLocalTargetsOnly, createLocalPlayers, LOCAL_GAME_SERVER_URL, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
 
-const BASE = 'http://localhost:3000';
+test.use({
+  channel: 'chromium',
+  launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] },
+})
+test.describe.configure({ mode: 'default', timeout: 150_000 })
 
-/**
- * Gameplay E2E tests.
- *
- * Require: supabase local, game-server running, web dev server.
- * The game server auto-creates rooms on first join at /play/:id.
- */
-test.describe('Gameplay E2E', () => {
-  const ROOM = `e2e-gameplay-${Date.now()}`;
-
-  test('Player can join table and see lobby waiting state', async ({ page }) => {
-    await page.goto(`${BASE}/play/${ROOM}`);
-
-    // Wait for the websocket to connect and Board to mount
-    await page.waitForTimeout(2_000);
-
-    // The page should NOT show a hard error
-    const hasError = await page.locator('text=Error al conectar').isVisible().catch(() => false);
-    expect(hasError).toBe(false);
-
-    // A player chip display or the "Listo" button should be visible
-    const hasLobbyUI =
-      (await page.locator('button:has-text("Listo")').isVisible().catch(() => false)) ||
-      (await page.locator('[data-testid="board"]').isVisible().catch(() => false)) ||
-      (await page.locator('text=Esperando').isVisible().catch(() => false));
-    expect(hasLobbyUI).toBe(true);
-  });
-
-  test('Simulating brief disconnection shows reconnect overlay', async ({ page, context }) => {
-    await page.goto(`${BASE}/play/${ROOM}`);
-    await page.waitForTimeout(2_000);
-
-    // Go offline — the client should show the reconnect overlay
-    await context.setOffline(true);
-    await page.waitForTimeout(1_500);
-
-    const overlayVisible =
-      (await page.locator('text=Reconectando').isVisible().catch(() => false)) ||
-      (await page.locator('text=Sincronizando').isVisible().catch(() => false));
-    // Either the overlay appeared or the page is still stable (short disconnect)
-    // We mainly assert no crash
-    expect(await page.locator('text=Error al conectar').isVisible().catch(() => false)).toBe(false);
-
-    await context.setOffline(false);
-    await page.waitForTimeout(2_000);
-  });
-
-  test('Page reload mid-game preserves reconnection token and shows sync overlay', async ({ page }) => {
-    await page.goto(`${BASE}/play/${ROOM}`);
-    await page.waitForTimeout(2_000);
-
-    // Verify sessionStorage has a reconnection token for this room
-    const tokenBefore = await page.evaluate((room) => {
-      return sessionStorage.getItem(`reconnectionToken_${room}`);
-    }, ROOM);
-
-    // Token may be null if game server isn't running — skip gracefully
-    if (!tokenBefore) {
-      test.skip(true, 'No reconnection token found — game server may not be running');
-      return;
+for (const step of ['entrada', 'corte de transporte', 'recarga'] as const) {
+  test('Dos jugadores mantienen un único asiento tras ' + step + ' @multiplayer', async ({ browser }) => {
+    assertLocalTargetsOnly()
+    const tag = Date.now().toString(36)
+    const table = await seedLocalTable('QA sesión ' + tag)
+    const players = await createLocalPlayers(browser, 2, tag)
+    const [owner, peer] = players
+    const page = owner.page
+    const connections: WebSocketRoute[] = []
+    const upstream: WebSocketRoute[] = []
+    let resume = () => {}
+    const gate = new Promise<void>(resolve => { resume = resolve })
+    try {
+      const room = await seatPlayerByUI(peer, table.name)
+      // Interceptar solo el transporte de esta mesa. La respuesta sigue viniendo de Colyseus.
+      await page.routeWebSocket(url => url.port === new URL(LOCAL_GAME_SERVER_URL).port
+        && url.pathname.endsWith('/' + room), async socket => {
+        connections.push(socket)
+        if (connections.length > 1) await gate
+        upstream.push(socket.connectToServer())
+      })
+      expect(await seatPlayerByUI(owner, table.name)).toBe(room)
+      const tokenExists = () => page.evaluate(id => Boolean(sessionStorage.getItem('reconnectionToken_' + id)), room)
+      async function bothSeated() {
+        await expect.poll(tokenExists).toBe(true)
+        for (const player of players) {
+          const seats = player.page.locator('[data-testid^="waiting-player-"]')
+          await expect(seats).toHaveCount(2)
+          for (const {username} of players) await expect(seats.filter({hasText:username})).toHaveCount(1)
+        }
+      }
+      await bothSeated()
+      expect(connections).toHaveLength(1)
+      if (step === 'entrada') return
+      const seat = peer.page.locator('[data-testid^="waiting-player-"]',{hasText:owner.username})
+      const original = await seat.getAttribute('data-testid')
+      if (!original) throw Error('El otro jugador no recibió la identidad del asiento')
+      const methods: string[] = []
+      page.on('request', request => {
+        if (request.method() !== 'POST') return
+        const parts = new URL(request.url()).pathname.split('/')
+        if (parts.at(-3) === 'matchmake' && parts.at(-1) === room) methods.push(parts.at(-2)!)
+      })
+      const notice = page.getByText(/Sincronizando tu mesa|Reconectando a tu mesa|Volviendo a tu mesa/i).first()
+      if (step === 'corte de transporte') {
+        await Promise.all([upstream[0], connections[0]].map(socket =>
+          socket.close({code:4001, reason:'Corte de prueba'})))
+        await expect(notice).toBeVisible()
+      } else {
+        await page.reload({waitUntil:'domcontentloaded'})
+      }
+      await expect.poll(() => connections.length, {timeout:20_000}).toBeGreaterThan(1)
+      resume()
+      await expect(page.getByTestId('waiting-room')).toBeVisible({timeout:25_000})
+      await expect(notice).toBeHidden()
+      await bothSeated()
+      expect(methods).toContain('reconnect')
+      expect(methods).not.toContain('joinById')
+      await expect(seat).toHaveAttribute('data-testid', original)
+      expect(new URL(page.url()).pathname).toBe('/play/' + room)
+    } finally {
+      resume()
+      await Promise.all(players.map(player => player.context.close()))
     }
-
-    // Reload the page (simulates a user pressing F5 mid-game)
-    await page.reload();
-    await page.waitForTimeout(500);
-
-    // During reconnect, the "Sincronizando" overlay should appear briefly
-    // (it auto-clears after private-cards arrive or after 5s timeout)
-    const syncVisible =
-      (await page.locator('text=Sincronizando').isVisible().catch(() => false)) ||
-      (await page.locator('text=Reconectando').isVisible().catch(() => false));
-    // We don't hard-assert visibility because it may clear very fast in LOBBY,
-    // but we assert the page doesn't crash:
-    expect(await page.locator('text=Error al conectar').isVisible().catch(() => false)).toBe(false);
-
-    // After sync completes, the board should be visible again
-    await page.waitForTimeout(6_000); // wait past the 5s safety timeout
-    const boardVisible =
-      (await page.locator('[data-testid="board"]').isVisible().catch(() => false)) ||
-      (await page.locator('button:has-text("Listo")').isVisible().catch(() => false)) ||
-      (await page.locator('text=Esperando').isVisible().catch(() => false));
-    expect(boardVisible).toBe(true);
-
-    // The reconnection token should have been refreshed after successful reconnect
-    const tokenAfter = await page.evaluate((room) => {
-      return sessionStorage.getItem(`reconnectionToken_${room}`);
-    }, ROOM);
-    // Token should still exist (either same or refreshed)
-    expect(tokenAfter).toBeTruthy();
-  });
-});
+  })
+}

@@ -56,6 +56,20 @@ jobs:
         run: pnpm --filter web test:coverage
       - name: Game server coverage gate
         run: pnpm --filter game-server test:coverage
+      - name: Cobertura ampliada y propiedades
+        env:
+          PROPERTY_RUNS: "100"
+          COVERAGE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: pnpm test:coverage:product
+      - name: Resumen sin datos privados
+        if: always() && hashFiles('coverage/product/report.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: producto-${{ github.sha }}
+          path: coverage/product/report.json
+      - name: Mutaciones de reglas críticas
+        run: pnpm test:mutation
+      - run: pnpm test:stryker
       - name: Build web
         run: pnpm --filter web build
       - name: Upload web coverage
@@ -111,5 +125,10 @@ jobs:
           done
           cat /tmp/next-smoke.log
           exit 1
+      - name: Comunidad con Redis aislado
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          pnpm test:e2e e2e/community.spec.ts --retries=0
       - name: Ejecutar smoke e2e
-        run: pnpm --filter web exec playwright test --config ../../playwright.config.ts e2e/landing.spec.ts e2e/admin-auth-theme.spec.ts
+        run: pnpm --filter web exec playwright test --config ../../playwright.config.ts e2e/landing.spec.ts e2e/admin-auth-theme.spec.ts --retries=0

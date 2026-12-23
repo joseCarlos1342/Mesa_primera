@@ -3,7 +3,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
 
-SELECT plan(16);
+SELECT plan(18);
 
 INSERT INTO auth.users (id, aud, role, email, email_confirmed_at, created_at, updated_at)
 VALUES
@@ -16,14 +16,14 @@ VALUES
   ('00000000-0000-4000-8000-000000007102', 'amount_player', 'player')
 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role;
 
--- Reproduce el esquema remoto incluso si un entorno nuevo declara INT.
-ALTER TABLE public.deposit_requests ALTER COLUMN amount_cents TYPE bigint;
-ALTER TABLE public.withdrawal_requests ALTER COLUMN amount_cents TYPE bigint;
+-- Comprobar el tipo real sin reescribir columnas protegidas por triggers.
+SELECT col_type_is('public', 'deposit_requests', 'amount_cents', 'bigint', 'Los depósitos conservan precisión bigint');
+SELECT col_type_is('public', 'withdrawal_requests', 'amount_cents', 'bigint', 'Los retiros conservan precisión bigint');
 INSERT INTO public.deposit_requests (id, user_id, amount_cents, status)
 VALUES
   ('00000000-0000-4000-8000-000000007103', '00000000-0000-4000-8000-000000007102', 5000000, 'pending'),
   ('00000000-0000-4000-8000-000000007104', '00000000-0000-4000-8000-000000007102', 2147500000, 'pending'),
-  ('00000000-0000-4000-8000-000000007105', '00000000-0000-4000-8000-000000007102', 100000, 'pending');
+  ('00000000-0000-4000-8000-000000007105', '00000000-0000-4000-8000-000000007102', 1000000, 'pending');
 INSERT INTO public.withdrawal_requests (id, user_id, amount_cents, status)
 VALUES
   ('00000000-0000-4000-8000-000000007106', '00000000-0000-4000-8000-000000007102', 1000000, 'pending'),
@@ -48,7 +48,7 @@ SELECT is(public.process_admin_transaction('00000000-0000-4000-8000-000000007105
 SELECT is((SELECT status FROM public.deposit_requests WHERE id = '00000000-0000-4000-8000-000000007105'), 'pending', 'El estado nulo no rechaza la solicitud');
 SELECT ok(NOT has_function_privilege('anon', 'public.process_admin_transaction(uuid,text)', 'EXECUTE') AND has_function_privilege('authenticated', 'public.process_admin_transaction(uuid,text)', 'EXECUTE'), 'Solo authenticated puede invocar el wrapper');
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000007101","role":"authenticated","aal":"aal1"}', true);
-SELECT throws_ok($$SELECT public.process_admin_transaction('00000000-0000-4000-8000-000000007105', 'completed')$$, '42501', 'Se requiere autenticación multifactor', 'Exige MFA para aprobar');
+SELECT throws_ok($$SELECT public.process_admin_transaction('00000000-0000-4000-8000-000000007105', 'completed')$$, '42501', 'Se requiere administrador con MFA', 'Exige MFA para aprobar');
 
 SELECT * FROM finish();
 ROLLBACK;

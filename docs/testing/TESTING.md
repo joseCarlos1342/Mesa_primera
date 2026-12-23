@@ -60,12 +60,11 @@ restaurar un backup real con Vault y roles gestionados.
 
 ## Suites de base de datos en CI
 
-`.github/workflows/db-suites.yml` ejecuta en `main`, nightly y a mano:
+La programación nocturna de `.github/workflows/db-suites.yml` fija los SHA de `main` y `beta1-demo` y mide ambas ediciones. En cada push de una rama de publicación se usa el SHA del evento. El esquema privado solo se emplea en trabajos de confianza. Su ausencia hace fallar la validación. Las pruebas de cada edición requieren tener los cambios integrados en su propia rama.
 
-- la suite SQL completa con `rehearse.py`,
-- el e2e de recuperación con `recovery_e2e.py`.
+Para pgTAP se necesita la imagen de Supabase Postgres 17.12.0.006 identificada por el digest de `supabase/rehearsal/tap.py` en Docker local. El comando local exige la imagen disponible sin descargarla. Exportar `MESA_SCHEMA` y `MESA_REMOTE_VERSION` correspondientes a la misma copia de estructura. La prueba prepara un clúster temporal por socket local y un clon por archivo, sin puertos publicados.
 
-Ambos necesitan el dump de esquema, que no se versiona. Se guarda comprimido en
+El ensayo y la recuperación necesitan el dump de esquema, que no se versiona. Se guarda comprimido en
 los secrets `MESA_SCHEMA_DUMP_1..3` (gzip+base64 en trozos de 40 KB, por el
 límite de 48 KB por secret de GitHub Actions):
 
@@ -87,14 +86,11 @@ Para el panel, usar una cuenta sintética con rol asignado y TOTP verificado. In
 - `pnpm run test:e2e e2e/admin-blindness.spec.ts` se ejecuta solo en local con una mesa de prueba y tres jugadores sintéticos con saldo. Pasar al proceso `E2E_ADMIN_DEAL` como JSON con el nombre de la mesa en `tableName` y tres sesiones en `players`, cada una con `userId` y `accessToken` efímero. No guardar las sesiones en el repositorio ni imprimirlas. La prueba crea su propia sala, conecta al espectador antes del reparto, confirma que los tres jugadores recibieron cartas y comprueba la supervisión hasta pausar y cerrar esa misma sala. La prueba de `MesaRoom` comprueba también el contenido recibido por el cliente y la separación de los eventos de revelación.
 - El ensayo SQL incluye `20261215135700_admin_operaciones_estable.test.sql`. La migración de B1 usa la versión `20261215124930` y la de estable usa `20261215135700`. Cada una valida la presencia o ausencia de `public.beta_campaign` antes de cambiar el esquema. Se ensayan por separado con el motor y el panel de su edición. Usar el esquema local ya disponible, la versión correspondiente a ese esquema y `--restore-drill`. El ensayo de recuperación ejecuta por separado la matriz de PostgreSQL y Colyseus.
 
-La migración de órdenes de estable es `20261215155114_admin_room_commands_estable.sql`. Le sigue `20261215165302_admin_recovery_estable.sql`, que reserva al servidor la rotación de códigos tras verificar el TOTP. La migración `20261215231252_admin_recovery_proof_estable.sql` vincula esa verificación al administrador y al contenido del lote. La prueba comprueba que una autorización caducada, alterada o ya consumida no permita cambiar los códigos. Si el esquema de partida es anterior a `20261215135700`, `--restore-drill` también guarda y restaura la copia previa al panel en `admin_previous`, verifica los permisos anteriores y reaplica las cuatro migraciones. Con `--after 20261215135700` o posterior solo se ensaya la restauración del esquema migrado. La prueba de concurrencia exige un único consumo del permiso y una sola confirmación del resultado.
+La migración de órdenes de estable es `20261215155114_admin_room_commands_estable.sql`. Le sigue `20261215165302_admin_recovery_estable.sql`, que reserva al servidor la rotación de códigos tras verificar el TOTP. La migración `20261215231252_admin_recovery_proof_estable.sql` vincula esa verificación al administrador y al contenido del lote. La prueba comprueba que una autorización caducada, alterada o ya consumida no permita cambiar los códigos. Si el esquema de partida es anterior a `20261215135700`, `--restore-drill` también guarda y restaura la copia previa al panel en `admin_previous`, verifica los permisos anteriores y reaplica las cuatro migraciones del panel y la corrección de los bonos. Con `--after 20261215135700` o posterior solo se ensaya la restauración del esquema migrado. La prueba de concurrencia exige un único consumo del permiso y una sola confirmación del resultado.
 
 Para publicar, mantener el acceso cerrado hasta comprobar en conjunto el esquema, la web y el motor de la edición. Conservar los identificadores de las versiones anteriores y la copia verificada. Si falla el corte antes de admitir escrituras, recuperar la copia en un destino aislado y comprobar allí el acceso, los códigos de respaldo, la difusión y las funciones financieras de la edición antes de volver al conjunto anterior. Tras admitir escrituras, cerrar el acceso, conservar los recibos nuevos y conciliar el libro mayor. Reparar hacia adelante o aplicar una migración compensatoria ensayada. Volver solo a la web anterior deja operaciones incompatibles con los nuevos permisos.
 
-CI ejecuta solo los specs que funcionan sin backend (`e2e/landing.spec.ts` y
-`e2e/admin-auth-theme.spec.ts`) contra un servidor web con variables placeholder.
-El resto de la suite (13 specs, 62 tests) requiere Supabase, sesión o el game
-server, y se corre manualmente en QA.
+La CI de PR incluye landing, tema del acceso administrativo y comunidad con Redis efímero. Playwright descubre 70 pruebas en 20 archivos. La compilación local pasó en ambas ediciones. Se aprobaron 11 casos de portada y acceso administrativo, además de diez ejecuciones del caso de comunidad por edición con cero reintentos. Quedan 58 casos distintos por edición que requieren sesiones o servicios de QA. Para reproducir la comprobación de comunidad usar `pnpm test:e2e e2e/community.spec.ts --workers=1 --repeat-each=10 --retries=0`.
 
 ## Supabase local con el esquema real
 
@@ -169,18 +165,102 @@ Antes de cerrar cambios relevantes:
 4. si el cambio toca UI, considerar tambien Playwright;
 5. si cambia `DESIGN-*.md` o `src/design/*-theme.css`, correr `pnpm --filter web run design:lint`.
 
+## Cobertura de producto al 100 %
+
+Objetivo para estable y Beta 1 en cada aplicación y en cada archivo ejecutable. Debe quedar **cero deuda en sentencias, ramas, funciones y líneas**. El porcentaje redondeado no decide el cierre. La evidencia funcional y las mutaciones se revisan por separado.
+
+### Medición local del 22 de diciembre de 2026
+
+Las bases indican el punto de partida de las ramas de trabajo. La medición incluye cambios locales sin commit. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
+
+| Edición y base | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Estable `ca4a8b5b` | Web | 345 | 99,53 % | 93,77 % | 99,36 % | 99,53 % | 637 |
+| Estable `ca4a8b5b` | Motor | 70 | 93,78 % | 91,22 % | 92,72 % | 96,34 % | 622 |
+| Beta 1 `4af20a81` | Web | 359 | 99,42 % | 93,70 % | 98,87 % | 99,42 % | 697 |
+| Beta 1 `4af20a81` | Motor | 84 | 94,00 % | 91,79 % | 92,95 % | 96,54 % | 663 |
+
+En `MesaRoom.ts` quedan 213 ramas en estable y 244 en Beta 1. Al incorporar las ejecuciones de recuperación quedan 192 y 222, respectivamente. `SupabaseService.ts` y `auth-actions.ts` alcanzan el 100 % en las cuatro métricas en ambas ediciones. Siguen pendientes `CrashRecoveryService.ts` (61 ramas por edición), `ConnectionManager.ts` (38 y 40) y `WaitingRoom.ts` (36 en ambas). La recuperación financiera automática sigue bloqueada si falta evidencia durable.
+
+Se aprobaron 3.001 y 3.258 pruebas de web y 2.135 y 2.499 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+
+| Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
+|---|---:|---:|---:|---:|---:|
+| Estable | 94,18 % | 91,93 % | 92,72 % | 96,59 % | 572 |
+| Beta 1 | 94,32 % | 92,37 % | 92,96 % | 96,73 % | 616 |
+
+| Comando desde la raíz | Qué comprueba |
+|---|---|
+| `pnpm test:coverage` | Controles históricos de cada aplicación con sus umbrales actuales. |
+| `COVERAGE_BASE=HEAD pnpm test:coverage:product` | Ejecuta Jest y Vitest con inventario ampliado y compara las líneas modificadas respecto a la referencia. En PR se usa el SHA base. |
+| `pnpm test:coverage:strict` | Exige cero elementos sin cubrir en las cuatro métricas. Aún debe fallar. |
+| `pnpm test:coverage:infra` (solo Beta 1) | Node mide por separado el worker de coordinación y la herramienta local de preparación. Exige 100 % de líneas, ramas y funciones en ambos. No informa sentencias. |
+| `pnpm test:properties` | Cien casos por propiedad, comparación web y motor, reparto, validación de cartas y privacidad. Usar `PROPERTY_RUNS=1000` para la serie extendida. |
+| `pnpm test:stryker` | Verifica el informe JSON de ambos ejecutores y exige una prueba identificada por mutación detectada. |
+| `pnpm test:coverage:postgres` | En un entorno de confianza con `MESA_SCHEMA` y `MESA_REMOTE_VERSION`, contrasta las pruebas diferidas con los nombres aprobados por PostgreSQL. Combina únicamente mapas de cobertura idénticos en `coverage/combined.json`. |
+| `pnpm test:mutation` | Primero exige controles verdes. Cada cambio en la copia temporal debe provocar el fallo de la aserción esperada. |
+| `pnpm test:sql:standalone` | Contratos independientes, cada uno en un clúster temporal de PostgreSQL. |
+| `pnpm test:sql:tap` | Contratos con pgTAP, cada uno sobre un clon del esquema migrado en Docker sin red. |
+| `pnpm test:integration` | Restauración, SQL principal, independientes, pgTAP y recuperación. Requiere las dos variables del ensayo y los binarios locales. |
+| `pnpm test:multiplayer` | Diez repeticiones de cada caso marcado `@multiplayer`, un trabajador y cero reintentos. Requiere servicios locales y usuarios sintéticos. |
+
+`coverage/product/report.json` identifica edición, SHA, cambios locales, fecha, resultados, pruebas separadas y ubicaciones pendientes. Comparar la misma superficie y conservar los artefactos de cada ejecución. El inventario se contrasta con Git. Incluye el arranque del motor, workers, esquemas, configuración de Next, instrumentación, scripts propios, layouts, errores y UI compartida. Los máximos absolutos de `__tests__/limits.json` se reducen después de verificar una mejora. Mantener los controles históricos en paralelo. Objetivos sucesivos por métrica de 90, 95, 98, 99 y 100 %, sin rebajar los mínimos existentes.
+
+### Propiedades y mutaciones
+
+Las dos ediciones usan `fast-check` 4.11.1 y StrykerJS 10.2.0 con Node 24. Se comprobó la carga de los generadores tanto en Jest 30 como en Vitest 5. La semilla predeterminada es `20261222`. Cada propiedad ejecuta 100 ejemplos en los PR y 1.000 por la noche. Conservar la semilla, la ruta de reducción y el contraejemplo mínimo junto con el nombre del caso. Repetir **solo** la propiedad que falló, porque otra propiedad puede interpretar la ruta de forma diferente.
+
+```sh
+PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter game-server exec vitest run invariants.test.ts -t "$NOMBRE"
+PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter web exec jest replay-properties.test.ts -t "$NOMBRE" --runInBand
+```
+
+Las mutaciones dirigidas probaron 16 cambios en estable y 17 en Beta. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
+
+Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus cinco mutaciones se ejecutan en la copia temporal con el control de aserciones.
+
+### Qué se corrigió al reproducir los fallos
+
+- El temporizador conserva la mano, fase, identidad del jugador y reloj que lo iniciaron. Al recuperar la sesión durante una revelación se conserva el tiempo restante incluso si el jugador ya se retiró. Una prueba hace avanzar el reloj real de Colyseus hasta el milisegundo anterior al vencimiento y luego hasta el vencimiento.
+- El motor rechaza confirmaciones sin credenciales de servicio y verifica que los asientos del premio y la comisión sean distintos y sus saldos consecutivos. Las pérdidas no descuentan ganancias históricas.
+- En estable, una sesión rechazada por el control de acceso se cierra localmente. Un error de autenticación impide escribir en soporte incluso si llega un usuario residual. Un ajuste requiere el identificador del asiento y el saldo confirmado.
+- En las dos ediciones, un error de código MFA vuelve a habilitar el formulario. Una carga o un cierre tardío del reclamo anterior no sustituye el reclamo actual.
+
+### Escenarios y evidencias
+
+El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificadores de [GAME_SCENARIOS.md](../game/GAME_SCENARIOS.md) y exige por cada uno una prueba concreta aprobada en el informe de Vitest. Si se añade o se retira una regla, actualizar la relación en esa edición. El control encontró una prueba aprobada para cada uno de los 18 identificadores de estable y los 21 de Beta 1. Queda por verificar cada variante y los recorridos completos en navegador. E-014 aparece en el cuerpo del documento. E-018 cambia de significado según la edición. La tabla incluye otras pruebas relacionadas.
+
+| Edición | Escenario | Evidencia automatizada |
+|---|---|---|
+| Ambas | E-001, E-002, E-005, E-007 · paso, canto, cruzado y recogida | `MesaRoom.test.ts`, `e2e/qa-etapa3-lote13.spec.ts` |
+| Ambas | E-003, E-004, E-017 · juego simultáneo y destino del pique | `JuegoValidation.test.ts`, `MesaRoom.test.ts`, `e2e/qa-etapa3-lote14.spec.ts` |
+| Ambas | E-006 · siete jugadores | `DeckManager.test.ts`, `e2e/qa-etapa3-lote17.spec.ts` |
+| Ambas | E-008 · caída y revisión manual | `CrashRecoveryService.test.ts`, `recovery-e2e.pg.test.ts`, `20260713040000_game_recovery_idempotent_refunds.test.sql` |
+| Ambas | E-009 · empate y reparto | `invariants.test.ts`, `ShowdownCommand.test.ts`, lotes 15 y 16 |
+| Ambas | E-010, E-011 · moderación, cancelación, banda y rotación | `AdminCommand.test.ts`, `MesaRoom.test.ts`, `SupabaseFinancialFlows.test.ts` |
+| Ambas | E-012, E-013 · reemplazo y gracia | `ReemplazoDescartePhase.test.ts`, `ConnectionManagerReconnection.test.ts`, `e2e/gameplay.spec.ts` |
+| Ambas | E-014, E-015, E-016 · transferencias, quórum y reapertura | `TransferCommand.test.ts`, `WaitingRoomBroke.test.ts`, `MesaRoom.test.ts`, lote 12 |
+| Estable | E-018 · Saldos y confirmación | `MesaRoom.test.ts` y ensayos de cancelación y movimientos del ledger |
+| Beta 1 | E-018, E-019 · cierre, reserva y recarga | `beta-campaign.test.ts`, `MesaRoom.test.ts` y ensayos SQL de campaña y reserva |
+| Beta 1 | E-020, E-021 · envío único y límite acumulado | `BetaTransferCommand.test.ts`, `hand-budget.test.ts`, `invariants.test.ts`, recuperación PostgreSQL |
+
+Las pruebas HTTP usan Express en el equipo local, con el montaje de Colyseus y las dependencias externas simuladas. Cubren los rechazos de acceso y la lectura interna de replays, los avisos y el estado del motor. Las de voz de comunidad simulan el transporte de LiveKit, incluyendo la publicación que termina después de soltar el micrófono.
+
+El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. La validación real en navegador de los permisos continúa pendiente.
+
+Para cerrar un candidato faltan el inventario sin deuda, la revisión de cada escenario y mutante por edición, multijugador integrado, la revisión independiente de los cambios críticos y tres ejecuciones completas seguidas del mismo SHA. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
+
 ## Cobertura y Riesgo
 
 - Web: el umbral oficial lo gobierna el proyecto `apps/web`.
 - Game server: el umbral oficial lo gobierna `apps/game-server`.
 - `MesaRoom` y sus fases son zona critica: cualquier cambio en flujo de juego, reconexion, payout o apuestas debe venir con pruebas especificas.
 - El roadmap detallado de cobertura web vive en `docs/testing/WEB_COVERAGE_ROADMAP.md`.
-- Frentes flojos actuales de game-server: `MesaRoom.ts` por volumen de reglas, `AdminCommand.ts`, `CrashRecoveryService.ts`, `SupabaseService.ts` y `notification-dispatcher.ts` por ramas de error/dispatch. `RecoveryService.ts` y `ReplayPhaseService.ts` no existen en el árbol actual y no deben usarse como objetivos.
+- Frentes flojos actuales de game-server: `MesaRoom.ts` por volumen de reglas, `AdminCommand.ts`, `CrashRecoveryService.ts` y `notification-dispatcher.ts` por ramas de error/dispatch. `RecoveryService.ts` y `ReplayPhaseService.ts` no existen en el árbol actual y no deben usarse como objetivos.
 - Bitácora de mediciones y endurecimientos anteriores: `docs/archive/testing/coverage-log-2026.md`.
 - Gate operativo actual (fuente: `apps/web/jest.config.*` y `apps/game-server/vitest.config.ts`):
-  - Web: `99%` statements, `91%` branches, `98%` functions, `99%` lines. Este gate fija el avance del checkpoint 155 y evita regresar por debajo de la meta estratégica ya alcanzada en statements, functions y lines.
+  - Web: `99%` statements, `91%` branches, `98%` functions, `99%` lines. Este control preserva el alcance del checkpoint 155 en statements, functions y lines.
   - Game server: `89%` statements, `80%` branches, `89%` functions, `90%` lines.
-- Objetivo final estrategico sigue siendo `98%` en ambos frentes. Web ya supera la meta en functions y los gates operativos en las cuatro métricas; branches (`92.41%`) es su frente pendiente. Game-server mantiene gates escalonados hasta acercarse a la meta sin falsos rojos.
 - El script raíz conserva `test:handles` como diagnóstico explícito y no debe ejecutarse en cada commit: Jest documenta que `--detectOpenHandles` implica ejecución serial y tiene penalización significativa. `--openHandlesTimeout=5000` queda en las corridas normales.
 - La medicion web incorpora `src/proxy.ts` como frontera de CSP, canonicalizacion y sesion; el baseline debe recalcularse despues de cada cambio de superficie medida.
 - La gracia oficial de reconexión es de `60s`; los tests de `ConnectionManager.ts` deben cubrir éxito antes del límite y expulsión después del límite.

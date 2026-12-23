@@ -105,6 +105,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
   const [issues, setIssues] = useState<AdminIssueTicket[]>([]);
   const [selectedIssue, setSelectedIssue] = useState<AdminIssueTicket | null>(null);
   const [issueMessages, setIssueMessages] = useState<IssueTicketMessage[]>([]);
+  const issueView = useRef(0);
   const [attachmentVersion, setAttachmentVersion] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -120,8 +121,15 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
 
   useEffect(() => {
     if (!selectedIssue) return;
-    getPlayerIssueMessages(selectedIssue.id).then((result) => { if (result.data) setIssueMessages(result.data); });
-  }, [selectedIssue]);
+    let cancelled = false;
+    getPlayerIssueMessages(selectedIssue.id).then((result) => {
+      if (!cancelled && result.data) setIssueMessages(result.data);
+    });
+    return () => { cancelled = true; };
+  }, [selectedIssue, attachmentVersion]);
+
+  // Invalidar también un cierre anterior si se vuelve a abrir el mismo reclamo.
+  useLayoutEffect(() => () => { issueView.current++; }, [selectedIssue]);
 
   useEffect(() => {
     if (embedded) setIsOpen(true);
@@ -847,20 +855,16 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
               {selectedIssue.status !== 'closed' && selectedIssue.status !== 'resolved' ? (
                 <IssueAttachmentComposer
                   ticketId={selectedIssue.id}
-                  onUploaded={() => {
-                    setAttachmentVersion((version) => version + 1);
-                    getPlayerIssueMessages(selectedIssue.id).then((result) => {
-                      if (result.data) setIssueMessages(result.data);
-                    });
-                  }}
+                  onUploaded={() => setAttachmentVersion((version) => version + 1)}
                 />
               ) : null}
               {selectedIssue.status !== 'closed' && selectedIssue.status !== 'resolved' ? (
                 <button
                   type="button"
                   onClick={async () => {
+                    const viewAtRequest = issueView.current;
                     const result = await closeIssueTicket(selectedIssue.id);
-                    if (!result.error) {
+                    if (viewAtRequest === issueView.current && !result.error) {
                       setSelectedIssue({ ...selectedIssue, status: 'closed' });
                       setIssueMessages((current) => [
                         ...current,
@@ -882,7 +886,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
                 <li key={issue.id}>
                   <button
                     type="button"
-                    onClick={() => setSelectedIssue(issue)}
+                    onClick={() => { setIssueMessages([]); setSelectedIssue(issue); }}
                     className="-mx-2 flex min-h-[4.5rem] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-[#1b0d08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
                   >
                     <span className="min-w-0 flex-1 text-lg font-semibold text-text-premium">{issueCategoryLabel(issue.category)}</span>

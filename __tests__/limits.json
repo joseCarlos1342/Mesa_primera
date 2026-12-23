@@ -1,0 +1,25 @@
+{
+  "edition": "main",
+  "web": {
+    "statements": 205,
+    "branches": 637,
+    "functions": 10,
+    "lines": 205
+  },
+  "game-server": {
+    "statements": 533,
+    "branches": 622,
+    "functions": 98,
+    "lines": 261
+  },
+  "exclusions": {
+    "apps/web/src/types/supabase.ts": "0caf78ce15e7fbb4b5fb8a2ff556ca1cdb6a05cb",
+    "apps/web/src/types/admin-search.ts": "2ad6c437b8e3cc3512fd817b75a16ae418bec239"
+  },
+  "postgres": {
+    "statements": 499,
+    "branches": 572,
+    "functions": 98,
+    "lines": 244
+  }
+}

@@ -1,0 +1,721 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Client } from 'colyseus'
+import { Room } from 'colyseus'
+import * as actions from '../commands/PlayerActionCommand'
+import { MesaRoom } from '../MesaRoom'
+import { Player } from '../../schemas/GameState'
+
+const db = vi.hoisted(() => ({
+  checkTableAccess:vi.fn(),upsertTableSeats:vi.fn(),renewTableSeats:vi.fn(),getExternalWalletMovements:vi.fn(),
+  finishRoomCommand:vi.fn(), finishGameSession:vi.fn(), validateRecoveryIdentity:vi.fn(),
+  awardPot:vi.fn(), refundPlayer:vi.fn(), recordBet:vi.fn(), releaseTableSeats:vi.fn(),
+  renewResumedGameLease:vi.fn(), saveRecoveryCheckpoint:vi.fn(), recordRecoveryNextTurn:vi.fn(), verifyRecoveryFinancials:vi.fn(),
+  cancelActiveHand:vi.fn(), createGameSession:vi.fn(),
+}))
+const alert = vi.hoisted(() => ({
+  recoveryManualReview:vi.fn(), emitAsync:vi.fn(), refundFailed:vi.fn(), settlementFailed:vi.fn(),
+}))
+const redis = vi.hoisted(() => ({setex:vi.fn(),call:vi.fn(),del:vi.fn()}))
+vi.mock('../../services/SupabaseService',()=>({SupabaseService:db}))
+vi.mock('../../services/AlertService',()=>({AlertService:alert}))
+vi.mock('../../services/redis',()=>({redis,createRedisSubscriber:()=>({
+  subscribe:vi.fn().mockResolvedValue(undefined), on:vi.fn(), unsubscribe:vi.fn().mockResolvedValue(undefined),disconnect:vi.fn(),
+})}))
+vi.mock('../../services/LiveKitModerationService',()=>({
+  LiveKitModerationService:{unmuteParticipant:vi.fn().mockResolvedValue(true)},
+}))
+
+type Handler = (client:Client, message?:unknown)=>unknown
+type Entry = {player:Player,payout:number,rake:number,operationId:string}
+type PaymentOperations = {
+  runClosingAwards(plan:Entry[], publish:()=>void, context?:boolean):Promise<void>
+  confirmInterimAwards(plan:Entry[], recipient:(entry:Entry)=>Player|undefined):Promise<boolean>
+  confirmPotAward(player:Player,payout:number,rake:number,id:string,apply:()=>void):Promise<boolean>
+  ledgerWritesInFlight:number
+}
+function deferred<T>() {
+  let resolve!: (value:T)=>void
+  const promise = new Promise<T>(fulfill=>{resolve=fulfill})
+  return {promise,resolve}
+}
+
+function client(sessionId:string) {
+  return {sessionId,send:vi.fn(),leave:vi.fn()} as unknown as Client
+}
+
+let room:MesaRoom
+let payments:PaymentOperations
+let actors:Player[]
+let admin:Client
+const handlers = new Map<string,Handler>()
+function send(type:string, user:Client, body?:unknown) {
+  const receive=handlers.get(type)
+  if (!receive) throw Error('Falta manejador de '+type)
+  return receive(user,body)
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks()
+  for (const fn of [...Object.values(db),...Object.values(redis),...Object.values(alert)]) fn.mockReset()
+  handlers.clear()
+  alert.recoveryManualReview.mockResolvedValue(undefined)
+  alert.emitAsync.mockResolvedValue(undefined)
+  db.finishRoomCommand.mockResolvedValue(true)
+  db.releaseTableSeats.mockResolvedValue(true)
+  room = new MesaRoom()
+  room.roomId = 'mesa'
+  payments = room as unknown as PaymentOperations
+  vi.spyOn(room,'setMetadata').mockResolvedValue(undefined)
+  vi.spyOn(room,'metadata','get').mockReturnValue({
+    tableName:'',minPlayers:2,maxPlayers:7,activePlayers:3,totalReservedSeats:3,
+    minEntry:100,minPique:10,disabledChips:[25],isCustom:false,
+  })
+  vi.spyOn(room,'onMessage').mockImplementation((type,handler)=>{
+    if (typeof handler !== 'function') throw Error('Falta el manejador de '+String(type))
+    handlers.set(String(type),handler as Handler)
+    return () => handlers.delete(String(type))
+  })
+  await room.onCreate({tableName:'Primera', minEntry:100, minPique:10, disabledChips:[25]})
+  room.currentGameId='partida'
+  actors = ['a','b','c'].map(id=>{
+    const player = Object.assign(new Player(),{id,nickname:'Jugador '+id,supabaseUserId:'usuario-'+id,
+      chips:1200,connected:true,isReady:true})
+    room.state.players.set(id,player)
+    room.clientMap.set(id,client(id))
+    room.seatOrder.push(id)
+    return player
+  })
+  admin=client('observador')
+  room.spectators.set(admin.sessionId,admin)
+  room.spectatorAdminIds.set(admin.sessionId,'moderador')
+})
+
+afterEach(()=>{
+  room.clock.clear()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
+
+describe('Supervisión de la mesa',()=>{
+  it('solo la conexión registrada recibe un resumen sin manos, importes ni identidades privadas',async ()=>{
+    room.state.phase='PIQUE'
+    room.state.pot=875
+    room.setPlayerCards('a','1-O,7-E')
+    actors[2].connected=false
+    const previous=client(admin.sessionId)
+    send('admin:request-overview',previous)
+    expect(previous.send).not.toHaveBeenCalled()
+    send('admin:request-overview',admin)
+    const players=actors.map(({id,nickname,connected})=>({id,nickname,connected}))
+    expect(admin.send).toHaveBeenCalledWith('admin:overview',{phase:'EN JUEGO',players})
+    room.onBeforePatch()
+    room.onBeforePatch()
+    expect(admin.send).toHaveBeenCalledTimes(2)
+    await room.adminControl(room.adminHandId,'pause')
+    expect(admin.send).toHaveBeenLastCalledWith('admin:overview',{phase:'PAUSA',players})
+    room.recoveryLocked=true
+    send('admin:request-overview',admin)
+    expect(admin.send).toHaveBeenCalledTimes(3)
+    expect(room.adminOverview()).toBeNull()
+  })
+
+  it('el panel solo ve estado operativo, incluidos reconexión y bloqueo',()=>{
+    actors[1].connected=false
+    expect(room.adminOverview()).toEqual({
+      id:'mesa',gameId:'lobby_partida',name:'Mesa',status:'waiting',
+      min_bet_cents:expect.any(Number),max_players:room.state.maxPlayers,
+      players:actors.map((p,i)=>({id:p.id,display_name:p.nickname,seat_number:i+1,
+        status:p.connected?'Conectado':'Reconectando'})),
+    })
+    room.state.phase='GUERRA'
+    expect(room.adminOverview()?.status).toBe('playing')
+    room.state.adminPaused=true
+    expect(room.adminOverview()?.status).toBe('paused')
+    room.financialReviewLocked=true
+    expect(room.adminOverview()?.status).toBe('review')
+    Object.assign(room,{roomDisposed:true})
+    expect(room.adminOverview()).toBeNull()
+  })
+
+  it('el canal de voz distingue al jugador conectado, espectador y jugador retirado',()=>{
+    const voice=room.authorizeVoiceParticipant('usuario-a')
+    expect(voice).toEqual({authorized:true,role:'player',identity:expect.stringMatching(/^seat-/)})
+    expect(room.authorizeVoiceParticipant('usuario-a')).toEqual(voice)
+    actors[0].connected=false
+    expect(room.authorizeVoiceParticipant('usuario-a')).toEqual({authorized:false})
+    expect(room.authorizeVoiceParticipant('moderador')).toEqual({authorized:true,role:'admin_spectator'})
+  })
+
+  it('no entrega broadcasts binarios ni mensajes de juego a un observador en validación',async ()=>{
+    const player=room.clientMap.get('a')!
+    room.clients.push(admin,player)
+    room.recoveryLocked=true
+    await expect(room.onJoin(admin,{spectator:true})).rejects.toThrow('Supervisión no disponible')
+    const bytes=vi.spyOn(Room.prototype,'broadcastBytes').mockImplementation(()=>{})
+    const normal=vi.spyOn(Room.prototype,'broadcast').mockImplementation(()=>{})
+    const payload=new Uint8Array([1,2])
+    room.broadcastBytes('juego',payload,{except:player})
+    room.broadcast('juego',{phase:'GUERRA'})
+    expect(bytes).toHaveBeenCalledWith('juego',payload,{except:[player,admin]})
+    expect(normal).toHaveBeenCalledWith('juego',{phase:'GUERRA'},{except:[admin]})
+  })
+
+  it('resuelve una sanción con comprobante opaco y deniega una orden sin respaldo',async ()=>{
+    const payload={playerId:'a',requestId:'r1'}
+    await send('admin:resolve-player',admin,payload)
+    expect(admin.send).toHaveBeenCalledWith('admin:player-identity',{...payload,receipt:expect.stringMatching(/^[a-f0-9-]{36}$/)})
+    expect(redis.setex).toHaveBeenCalledWith(expect.stringMatching(/^sanction-receipt:moderador:/),30,
+      JSON.stringify({adminId:'moderador',roomId:'mesa',userId:'usuario-a'}))
+    const token=vi.mocked(admin.send).mock.calls[0][1] as {receipt:string}
+    redis.call.mockResolvedValueOnce(null)
+    await send('admin:sanction-kick',admin,{requestId:'r2',token:token.receipt})
+    expect(admin.send).toHaveBeenLastCalledWith('admin:sanction-kick-result',{requestId:'r2',kicked:false,voiceRemoved:false})
+    expect(room.state.players.get('a')).toBe(actors[0])
+    expect(db.cancelActiveHand).not.toHaveBeenCalled()
+  })
+
+  it('el bloqueo conserva el silencio y al levantarse solo desbloquea la identidad indicada',async ()=>{
+    vi.stubEnv('REDIS_URL','redis://127.0.0.1:6380')
+    room.mutedPlayerIds.add('usuario-b')
+    room.financialReviewLocked=true
+    await send('admin:unmute',admin,{playerId:'b'})
+    room.financialReviewLocked=false
+    room.recoveryLocked=true
+    await send('admin:unmute',admin,{playerId:'b'})
+    expect(redis.del).not.toHaveBeenCalled()
+    room.recoveryLocked=false
+    redis.del.mockResolvedValueOnce(1)
+    await send('admin:unmute',admin,{playerId:'b'})
+    expect(redis.del).toHaveBeenCalledWith('voice-muted:mesa:usuario-b')
+    expect(room.mutedPlayerIds.has('usuario-b')).toBe(false)
+    expect(room.clientMap.get('b')?.send).toHaveBeenCalledWith('admin:unmuted',{playerId:'b'})
+  })
+
+  it.each(['recoveryLocked','financialReviewLocked','adminPaused'])('rechaza decisiones durante %s',async lock=>{
+    Object.assign(lock==='adminPaused'?room.state:room,{[lock]:true})
+    const actor=room.clientMap.get('a')!
+    for(const name of ['toggleReady','propose_pique','vote_pique','broke-choice','spectator-vote','recharge-wait-vote',
+        'abandon','action','dismiss-reveal','llevo-juego','paso-juego-response','juego-validation-response',
+        'dismiss-showdown','declarar-juego','show-muck']){
+      await send(name,actor,{action:'voy',amount:10})
+    }
+    expect(room.state.players.size).toBe(3)
+    expect(actors[0]).toMatchObject({isReady:true,chips:1200})
+    expect(actor.send).not.toHaveBeenCalled()
+    expect(db.recordBet).not.toHaveBeenCalled()
+  })
+
+  it('en producción exige identidad comprobada y no confunde un token fallido con un asiento válido',async ()=>{
+    vi.stubEnv('NODE_ENV','production')
+    vi.stubEnv('VITEST',undefined)
+    const actor=room.clientMap.get('a')!
+    for (const msg of [undefined,{}, {userId:'a'}, {accessToken:'local'}]) {
+      await expect(room.onAuth(actor,msg)).rejects.toThrow('Identidad de jugador no verificada')
+    }
+    expect(db.validateRecoveryIdentity).not.toHaveBeenCalled()
+    db.validateRecoveryIdentity.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const credentials={userId:'usuario-a',accessToken:'local'}
+    await expect(room.onAuth(actor,credentials)).rejects.toThrow('Identidad de jugador no verificada')
+    await expect(room.onAuth(actor,credentials)).resolves.toBe(true)
+    expect(db.validateRecoveryIdentity).toHaveBeenCalledWith('local','usuario-a')
+    await expect(room.onAuth(admin,{spectator:true})).resolves.toBe(true)
+    expect(db.validateRecoveryIdentity).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Recibos administrativos y financieros',()=>{
+  const plan = () => actors.map((player,i)=>({player,payout:95,rake:5,operationId:'premio-'+i}))
+
+  it('distingue una orden obsoleta, una pausa aplicada y una entrega de recibo fallida',async ()=>{
+    room.state.phase='PIQUE'
+    expect(await room.adminControlWithReceipt('anterior','pause',undefined,'orden1')).toBe(false)
+    expect(room.state.adminPaused).toBe(false)
+    db.finishRoomCommand.mockRejectedValueOnce(Error('acuse perdido'))
+    expect(await room.adminControlWithReceipt('partida','pause',undefined,'orden2')).toBe(true)
+    expect(room.state.adminPaused).toBe(true)
+    expect(await room.adminControlWithReceipt('partida','resume',undefined,'orden3')).toBe(true)
+    expect(room.state.adminPaused).toBe(false)
+    expect(db.finishRoomCommand.mock.calls).toEqual([['orden1','rejected'],['orden2','applied'],['orden3','applied']])
+  })
+
+  it('un cierre incierto tras publicar premios exige revisión y no repite liquidaciones',async ()=>{
+    room.state.phase='SHOWDOWN'
+    Object.assign(room,{earlyAwardsPublished:true,recoveryGameSessionReady:true})
+    db.finishGameSession.mockRejectedValueOnce(Error('interrumpido')).mockResolvedValueOnce(false)
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('sin avisos'))
+    const close=()=>room.adminControlWithReceipt('partida','close',undefined,'cierre')
+    expect(await close()).toBe('unconfirmed')
+    expect(room.financialReviewLocked).toBe(true)
+    expect(await close()).toBe('unconfirmed')
+    expect(alert.recoveryManualReview).toHaveBeenCalledTimes(1)
+    expect(db.finishRoomCommand.mock.calls).toEqual([['cierre','unconfirmed'],['cierre','unconfirmed']])
+    expect(db.awardPot).not.toHaveBeenCalled()
+    expect(db.cancelActiveHand).not.toHaveBeenCalled()
+    expect(room.state.phase).toBe('SHOWDOWN')
+  })
+
+  it.each(['ledgerWritesInFlight','closingRefundInFlight','piqueSettlementInFlight','pendingPiqueSettlement'])(
+    'impide el cierre con %s después de publicar el resultado',async field=>{
+      room.state.phase='SHOWDOWN'
+      Object.assign(room,{earlyAwardsPublished:true,recoveryGameSessionReady:true,[field]:true})
+      expect(await room.adminControl('partida','close')).toBe(false)
+      expect(db.finishGameSession).not.toHaveBeenCalled()
+      expect(db.cancelActiveHand).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['closingAwardsInFlight','closingRefundInFlight','financialReviewLocked','recoveryLocked','roomDisposed'])(
+    'una liquidación bloqueada por %s no publica ni transmite órdenes',async field=>{
+      Object.assign(room,{[field]:true})
+      const publish=vi.fn()
+      await payments.runClosingAwards(plan(),publish)
+      expect(db.awardPot).not.toHaveBeenCalled()
+      expect(publish).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['final','intermedio'])('en pago %s parcial distingue confirmado, incierto y no enviado',async mode=>{
+    room.state.phase='SHOWDOWN'
+    room.state.pot=300
+    db.awardPot.mockResolvedValueOnce({success:true}).mockRejectedValueOnce(Error('respuesta perdida'))
+    alert.emitAsync.mockRejectedValueOnce(Error('sin entrega'))
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('sin entrega'))
+    const publish=vi.fn()
+    if(mode==='final') await payments.runClosingAwards(plan(),publish)
+    else expect(await payments.confirmInterimAwards(plan(),row=>row.player)).toBe(false)
+    expect(publish).not.toHaveBeenCalled()
+    expect(db.awardPot.mock.calls.map(args=>args[5].operationId)).toEqual(['premio-0','premio-1'])
+    expect(room.financialReviewLocked).toBe(true)
+    expect(payments.ledgerWritesInFlight).toBe(0)
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+    const metadata={confirmed:['premio-0'],unconfirmed:'premio-1',notSent:['premio-2']}
+    expect(room.currentTimeline.at(-1)).toMatchObject({event:'closing_awards_unconfirmed',...metadata})
+    expect(alert.emitAsync).toHaveBeenCalledWith(expect.objectContaining({
+      metadata,category:'settlement',dedupe_key:'settlement-review:premio-0',
+    }))
+    expect(room.state.pot).toBe(300)
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+  })
+
+  it.each(['pot','piquePot','phase','recipient','user','game','disposed'])(
+    'al cambiar %s durante una orden no publica ni inicia otro pago',async change=>{
+      room.state.phase='SHOWDOWN'
+      const publish=vi.fn()
+      db.awardPot.mockImplementationOnce(async ()=>{
+        if(change==='phase') room.state.phase='PIQUE'
+        if(change==='pot') room.state.pot+=1
+        if(change==='piquePot') room.state.piquePot+=1
+        if(change==='game') room.currentGameId='siguiente'
+        if(change==='disposed') Object.assign(room,{roomDisposed:true})
+        if(change==='recipient') room.state.players.delete('b')
+        if(change==='user') actors[1].supabaseUserId='ajeno'
+        return {success:true}
+      })
+      alert.recoveryManualReview.mockRejectedValue(Error('sin canal'))
+      await payments.runClosingAwards(plan(),publish)
+      expect(publish).not.toHaveBeenCalled()
+      expect(db.awardPot).toHaveBeenCalledTimes(1)
+      expect(payments.ledgerWritesInFlight).toBe(0)
+      if(change==='game'||change==='disposed') {
+        expect(room.currentTimeline).toHaveLength(0)
+        expect(alert.emitAsync).not.toHaveBeenCalled()
+      } else {
+        expect(room.financialReviewLocked).toBe(true)
+        expect(room.currentTimeline.at(-1)).toMatchObject({
+          confirmed:['premio-0'],unconfirmed:null,notSent:['premio-1','premio-2'],
+        })
+      }
+    },
+  )
+
+  it('un destinatario retirado antes del primer pago deja todos los recibos pendientes',async ()=>{
+    room.state.players.delete('a')
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('no disponible'))
+    const publish=vi.fn()
+    await payments.runClosingAwards(plan(),publish)
+    expect(room.financialReviewLocked).toBe(true)
+    expect(db.awardPot).not.toHaveBeenCalled()
+    expect(publish).not.toHaveBeenCalled()
+    expect(alert.emitAsync).toHaveBeenCalledWith(expect.objectContaining({
+      dedupe_key:'settlement-review:premio-0',
+      metadata:{confirmed:[],unconfirmed:null,notSent:['premio-0','premio-1','premio-2']},
+    }))
+  })
+
+  it('al perder un destinatario intermedio registra lo que queda sin repetir el primer crédito',async ()=>{
+    db.awardPot.mockResolvedValue({success:true})
+    expect(await payments.confirmInterimAwards(plan(),row=>row.player.id==='b'?undefined:row.player)).toBe(false)
+    expect(db.awardPot).toHaveBeenCalledTimes(1)
+    expect(room.currentTimeline.at(-1)).toMatchObject({
+      confirmed:['premio-0'],unconfirmed:null,notSent:['premio-1','premio-2'],
+    })
+  })
+
+  it('al recibir dos órdenes durante una escritura el motor publica una sola vez tras el último acuse',async ()=>{
+    const first=deferred<{success:boolean}>()
+    db.awardPot.mockReturnValueOnce(first.promise).mockResolvedValue({success:true})
+    const publish=vi.fn()
+    const running=payments.runClosingAwards(plan(),publish)
+    await payments.runClosingAwards(plan(),publish)
+    expect(db.awardPot).toHaveBeenCalledTimes(1)
+    expect(publish).not.toHaveBeenCalled()
+    first.resolve({success:true})
+    await running
+    expect(publish).toHaveBeenCalledOnce()
+    expect(db.awardPot.mock.calls.map(args=>args[5].operationId)).toEqual(['premio-0','premio-1','premio-2'])
+    expect(payments.ledgerWritesInFlight).toBe(0)
+  })
+
+  it.each(['closingRefundInFlight','pendingPiqueSettlement','aportante','ganador'])(
+    'sin canal de alertas conserva el asiento al salir con %s pendiente', field=>{
+      room.state.phase='GUERRA'
+      const actor=actors[0]
+      room.state.pot=100
+      actor.totalMainBet=100
+      if(field==='closingRefundInFlight') Object.assign(room,{closingRefundInFlight:true})
+      if(field==='pendingPiqueSettlement') Object.assign(room,{pendingPiqueSettlement:{winnerUserId:'usuario-a'}})
+      if(field==='ganador') {
+        room.state.phase='SHOWDOWN'
+        room.forcedShowdownRevealWinnerId='a'
+      }
+      alert.recoveryManualReview.mockRejectedValueOnce(Error('sin entrega'))
+      room.removePlayer('a')
+      expect(room.financialReviewLocked).toBe(true)
+      expect(alert.recoveryManualReview).toHaveBeenCalledWith('partida','mesa')
+      expect(room.state.players.get('a')).toBe(actor)
+      expect(actor.chips).toBe(1200)
+      expect(room.state.pot).toBe(100)
+      expect(db.releaseTableSeats).not.toHaveBeenCalled()
+    },
+  )
+})
+
+
+describe('Durabilidad y cambios de propietario de una mano',()=>{
+  const identity={gameId:'partida',recoveredRoomId:'mesa',ownerId:'propietario',fence:8}
+  function lease(){
+    return (room as unknown as {renewResumedLease(id:typeof identity):Promise<boolean>}).renewResumedLease(identity)
+  }
+  beforeEach(()=>{
+    room.state.phase='PIQUE'
+    room.state.turnPlayerId='b'
+    Object.assign(room,{
+      recoveryGameSessionReady:true,
+      recoveryRosterUserIds:actors.map(p=>p.supabaseUserId),
+      recoveredTurnBase:{gameId:'partida',version:4,hash:'anterior'},
+      recoveryContext:{ownerId:'propietario',fence:8,checkpointVersion:4},
+      currentTimeline:[{type:'PASS',playerId:'a'}],
+    })
+  })
+
+  it.each([[],['a','a']].map(ids=>({ids})))('rechaza un roster incompleto o duplicado $ids', async ({ids})=>{
+    Object.assign(room,{recoveryRosterUserIds:ids})
+    expect(await room.persistRecoveryCheckpoint()).toBe(false)
+    expect(db.saveRecoveryCheckpoint).not.toHaveBeenCalled()
+  })
+
+  it('ordena las escrituras, congela la mano y continúa tras el fallo del aviso',async ()=>{
+    const first=deferred<{success:boolean,error:string}>()
+    db.saveRecoveryCheckpoint.mockReturnValueOnce(first.promise).mockResolvedValueOnce({success:true})
+    alert.emitAsync.mockRejectedValueOnce(Error('sin alertas'))
+    room.state.pot=80
+    const save1=room.persistRecoveryCheckpoint()
+    room.state.pot=120
+    const save2=room.persistRecoveryCheckpoint()
+    room.state.pot=200
+    await vi.waitFor(()=>expect(db.saveRecoveryCheckpoint).toHaveBeenCalledTimes(1))
+    first.resolve({success:false,error:'conflicto'})
+    expect(await Promise.all([save1,save2])).toEqual([false,true])
+    const [a,b]=db.saveRecoveryCheckpoint.mock.calls.map(([data])=>data)
+    expect(a.privateState.gameState.pot).toBe(80)
+    expect(b.privateState.gameState.pot).toBe(120)
+    expect(b.stateHash).not.toBe(a.stateHash)
+    expect(b.checkpointVersion).toBe(a.checkpointVersion+1)
+    expect(alert.emitAsync).toHaveBeenCalledWith(expect.objectContaining({
+      game_id:'partida',metadata:{checkpointVersion:a.checkpointVersion,error:'conflicto'},
+    }))
+  })
+
+  it('omite al suplente de la siguiente mano, conservando al titular en espera',async ()=>{
+    actors[2].isWaiting=true
+    actors[1].isWaiting=true
+    room.state.dealerId='c'
+    room.state.activeManoId='a'
+    Object.assign(room,{recoveryRosterUserIds:['usuario-a','usuario-b']})
+    db.saveRecoveryCheckpoint.mockResolvedValue({success:true})
+    expect(await room.persistRecoveryCheckpoint()).toBe(true)
+    const {privateState}=db.saveRecoveryCheckpoint.mock.calls[0][0]
+    expect(privateState.seatOrder).toEqual(['a','b'])
+    expect(privateState.players.map((p:{sessionId:string})=>p.sessionId)).toEqual(['a','b'])
+    expect(privateState.gameState.dealerId).toBe('a')
+    expect(room.state.dealerId).toBe('c')
+  })
+
+  it('encadena versiones confirmadas y detiene el juego si se pierde la siguiente',async ()=>{
+    db.recordRecoveryNextTurn.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('sin avisos'))
+    await room.recordCompletedRecoveryTurn('partida','a',0)
+    const first=db.recordRecoveryNextTurn.mock.calls[0][0]
+    expect(first).toMatchObject({baseVersion:4,baseStateHash:'anterior',ownerId:'propietario',fence:8})
+    room.state.turnPlayerId='c'
+    room.recordEvent({type:'PASS',playerId:'b'},{checkpoint:false})
+    await room.recordCompletedRecoveryTurn('partida','b',1)
+    expect(db.recordRecoveryNextTurn.mock.calls[1][0]).toMatchObject({baseVersion:5,baseStateHash:first.stateHash})
+    expect(room.financialReviewLocked).toBe(true)
+    expect(alert.recoveryManualReview).toHaveBeenCalledWith('partida','mesa')
+    expect(db.saveRecoveryCheckpoint).not.toHaveBeenCalled()
+  })
+
+  it('una respuesta tardía del turno anterior no bloquea la nueva mano',async ()=>{
+    const save=deferred<boolean>()
+    db.recordRecoveryNextTurn.mockReturnValue(save.promise)
+    const pending=room.recordCompletedRecoveryTurn('partida','a',0)
+    room.currentGameId='nueva'
+    save.resolve(false)
+    await pending
+    expect(db.recordRecoveryNextTurn).toHaveBeenCalledTimes(1)
+    expect(room.financialReviewLocked).toBe(false)
+    expect(alert.recoveryManualReview).not.toHaveBeenCalled()
+  })
+
+  it.each([4999,5000,5001])('el permiso de sala vence exactamente a los 5000 ms tras esperar %i ms',async elapsed=>{
+    vi.useFakeTimers()
+    const response=deferred<boolean>()
+    db.renewResumedGameLease.mockReturnValueOnce(response.promise)
+    const pending=lease()
+    const signal=db.renewResumedGameLease.mock.calls[0][1] as AbortSignal
+    await vi.advanceTimersByTimeAsync(elapsed)
+    response.resolve(true)
+    expect(await pending).toBe(elapsed<5000)
+    expect(signal.aborted).toBe(elapsed>=5000)
+    expect(room.financialReviewLocked).toBe(elapsed>=5000)
+    expect(alert.recoveryManualReview).toHaveBeenCalledTimes(elapsed>=5000?1:0)
+    vi.clearAllTimers()
+  })
+
+  it('no renueva el permiso si la mano cambió antes o durante la petición',async ()=>{
+    const response=deferred<boolean>()
+    db.renewResumedGameLease.mockReturnValueOnce(response.promise)
+    const pending=lease()
+    room.currentGameId='otra'
+    response.resolve(true)
+    expect(await pending).toBe(false)
+    expect(await lease()).toBe(false)
+    expect(db.renewResumedGameLease).toHaveBeenCalledTimes(1)
+    expect(room.financialReviewLocked).toBe(false)
+  })
+})
+
+
+describe('Entrega de premios al asiento correcto',()=>{
+  it.each([undefined,null,{success:1},{success:false},{balance_after:1300}])(
+    'sin acuse positivo no acredita fichas al destinatario (%j)', async receipt=>{
+      db.awardPot.mockResolvedValueOnce(receipt)
+      const apply=vi.fn(()=>{ actors[0].chips+=100 })
+      expect(await payments.confirmPotAward(actors[0],100,0,'premio-a',apply)).toBe(false)
+      expect(apply).not.toHaveBeenCalled()
+      expect(actors[0].chips).toBe(1200)
+      expect(payments.ledgerWritesInFlight).toBe(0)
+      expect(room.financialReviewLocked).toBe(true)
+      expect(alert.recoveryManualReview).toHaveBeenCalledExactlyOnceWith('partida','mesa')
+    },
+  )
+
+  it.each(['financialReviewLocked','recoveryLocked','roomDisposed'])('no inicia escrituras con %s',async lock=>{
+    Object.assign(room,{[lock]:true})
+    const apply=vi.fn()
+    expect(await payments.confirmPotAward(actors[0],100,0,'premio-a',apply)).toBe(false)
+    expect(apply).not.toHaveBeenCalled()
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+
+  it('un acuse para el titular anterior no autoriza abonar al nuevo ocupante',async ()=>{
+    const response=deferred<{success:boolean}>()
+    db.awardPot.mockReturnValueOnce(response.promise)
+    const apply=vi.fn()
+    const pending=payments.confirmPotAward(actors[0],100,0,'premio-a',apply)
+    room.state.players.set('a',Object.assign(new Player(),{id:'a',supabaseUserId:'otro',chips:90}))
+    response.resolve({success:true})
+    expect(await pending).toBe(false)
+    expect(apply).not.toHaveBeenCalled()
+    expect(room.state.players.get('a')?.chips).toBe(90)
+    expect(room.financialReviewLocked).toBe(true)
+  })
+
+  it('exige un recibo individual con el contexto de mesa antes de publicar',async ()=>{
+    Object.defineProperty(room,'metadata',{configurable:true,get:()=>undefined})
+    db.awardPot.mockResolvedValueOnce({success:true})
+    const publish=vi.fn()
+    await payments.runClosingAwards([{player:actors[0],payout:95,rake:5,operationId:'premio-a'}],publish,true)
+    expect(db.awardPot).toHaveBeenCalledExactlyOnceWith('usuario-a',95,5,'partida',undefined,{
+      operationId:'premio-a',requireReceipt:true,roomId:'mesa',tableName:'Mesa VIP',
+      playersPresent:actors.map(p=>({odisplayName:p.nickname})),
+    })
+    expect(publish).toHaveBeenCalledOnce()
+    expect(room.financialReviewLocked).toBe(false)
+  })
+})
+
+
+describe('El vencimiento pertenece al turno que lo inició',()=>{
+  beforeEach(()=>{
+    room.state.phase='GUERRA'
+    room.state.turnPlayerId='a'
+  })
+
+  it.each(['rearme','jugador','fase','partida','decisión','sin decisión','sala bloqueada','sin transporte','desconectado','revisión'])(
+    'descarta la autoacción anterior al cambiar %s',change=>{
+      const action=vi.spyOn(actions,'handlePlayerAction').mockResolvedValue(undefined)
+      const schedule=vi.spyOn(room.clock,'setTimeout')
+      if(change.includes('decisión')) {
+        room.state.phase='GUERRA_LATERAL'
+        room.state.lateralDecision=change==='decisión'?'d1':''
+      }
+      room.startTurnTimer()
+      const [expire,ms]=schedule.mock.calls[0]
+      expect(ms).toBe(120000)
+      if(change==='rearme') room.startTurnTimer()
+      if(change==='jugador') room.state.turnPlayerId='b'
+      if(change==='fase') room.state.phase='DESCARTE'
+      if(change==='partida') room.currentGameId='siguiente'
+      if(change==='decisión') room.state.lateralDecision='d2'
+      if(change==='sala bloqueada') room.recoveryLocked=true
+      if(change==='sin transporte') room.clientMap.delete('a')
+      if(change==='desconectado') actors[0].connected=false
+      if(change==='revisión') room.financialReviewLocked=true
+      expire()
+      expect(action).not.toHaveBeenCalled()
+      expect(db.recordBet).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['PIQUE','GUERRA','GUERRA_JUEGO','CANTICOS','APUESTA_4_CARTAS','DESCARTE','GUERRA_LATERAL'])(
+    'conserva la acción prevista para el turno vigente en %s',phase=>{
+      const action=vi.spyOn(actions,'handlePlayerAction').mockResolvedValue(undefined)
+      const schedule=vi.spyOn(room.clock,'setTimeout')
+      room.state.phase=phase
+      if(phase==='GUERRA_LATERAL') room.state.lateralDecision='decisión'
+      room.startTurnTimer()
+      schedule.mock.calls[0][0]()
+      const expected=phase==='DESCARTE'?{action:'discard',droppedCards:[]}
+        :phase==='GUERRA_LATERAL'?{action:'paso',lateralDecision:'decisión'}:{action:'paso'}
+      expect(action).toHaveBeenCalledExactlyOnceWith(room,room.clientMap.get('a'),expected)
+    },
+  )
+
+  it.each(['recoveryLocked','financialReviewLocked','closingAwardsInFlight','closingRefundInFlight','desconectado'])(
+    'al vencer el showdown con %s deja el bote intacto',lock=>{
+      const schedule=vi.spyOn(room.clock,'setTimeout')
+      room.state.phase='SHOWDOWN_WAIT'
+      room.state.pot=900
+      room.forcedShowdownRevealWinnerId='a'
+      room.startShowdownAutoTimer()
+      const [expire,ms]=schedule.mock.calls[0]
+      expect(ms).toBe(30000)
+      if(lock==='desconectado') actors[0].connected=false
+      else Object.assign(room,{[lock]:true})
+      expire()
+      expect(db.awardPot).not.toHaveBeenCalled()
+      expect(room.state.pot).toBe(900)
+      expect(room.forcedShowdownRevealWinnerId).toBe('a')
+      expect(room.state.phase).toBe('SHOWDOWN_WAIT')
+    },
+  )
+})
+
+
+describe('Acceso durante la recuperación',()=>{
+  beforeEach(()=>{
+    room.recoveryLocked=true
+    Object.assign(room,{recoveryRosterUserIds:['usuario-a','usuario-b']})
+  })
+
+  it.each([{}, {userId:'invitado'}])('no consulta credenciales de quien no pertenece al roster %j',async options=>{
+    await expect(room.onAuth(client('x'),options)).rejects.toThrow('solo puede volver el roster original')
+    expect(db.validateRecoveryIdentity).not.toHaveBeenCalled()
+  })
+
+  it('un identificador válido por sí solo no devuelve las cartas',async ()=>{
+    const actor=client('otra-sesion')
+    const options={userId:'usuario-a',accessToken:'credencial-sintética'}
+    db.validateRecoveryIdentity.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await expect(room.onAuth(actor,options)).rejects.toThrow('identidad no verificada')
+    expect(actor.send).not.toHaveBeenCalled()
+    await expect(room.onAuth(actor,options)).resolves.toBe(true)
+    expect(db.validateRecoveryIdentity).toHaveBeenLastCalledWith(options.accessToken,options.userId)
+    expect(room.state.players.has(actor.sessionId)).toBe(false)
+  })
+
+  it.each([true,false])('bloquea al espectador durante y después de la restauración con bloqueo %s',async locked=>{
+    room.recoveryLocked=locked
+    Object.assign(room,{recoveryContext:{ownerId:'recovery',checkpointVersion:1,fence:7}})
+    const viewer=client('nuevo-observador')
+    await expect(room.onJoin(viewer,{spectator:true})).rejects.toThrow('Supervisión no disponible')
+    expect(room.spectators.has(viewer.sessionId)).toBe(false)
+    expect(viewer.send).not.toHaveBeenCalled()
+  })
+
+  it('rechaza propietarios vacíos, cercas inválidas y versiones sin sucesor seguro',async ()=>{
+    const validate=(room as unknown as {isRecoveryRoomContext(ctx:unknown):boolean})
+    const context={ownerId:'recovery',fence:1,checkpointVersion:42}
+    for (const input of [null,'',[],{...context,ownerId:' '},{...context,fence:0},{...context,fence:0.5},
+      {...context,fence:'1'},{...context,checkpointVersion:Number.MAX_SAFE_INTEGER}]){
+      expect(validate.isRecoveryRoomContext(input)).toBe(false)
+    }
+    expect(validate.isRecoveryRoomContext(context)).toBe(true)
+    expect(room.recoveryLocked).toBe(true)
+  })
+})
+
+describe('La revelación mantiene el plazo al recuperar el asiento',()=>{
+  it.each([true,false])('restaura la sesión con retirada previa %s y avanza una sola vez',async folded=>{
+    db.checkTableAccess.mockResolvedValue({blocked:false})
+    db.upsertTableSeats.mockResolvedValue(true)
+    db.renewTableSeats.mockResolvedValue(true)
+    db.getExternalWalletMovements.mockResolvedValue([])
+    const pique=vi.spyOn(room,'advanceTurnPhase2').mockImplementation(()=>{})
+    const discard=vi.spyOn(room,'advanceTurnPhaseDescarte').mockImplementation(()=>{})
+    room.state.phase='PIQUE_REVEAL'
+    room.state.turnPlayerId='a'
+    actors[0].isFolded=folded
+    actors[0].hasActed=true
+    actors[0].cards='1-O,2-O,3-O,4-O'
+    actors[0].revealedCards=actors[0].cards
+    if(!folded) room.pendingLlevoJuegoPlayerId='a'
+    room.startTurnTimer()
+    const timer=room.turnTimer
+    timer.tick(75000)
+    actors[0].connected=false
+    await room.onJoin(client('nueva'),{userId:'usuario-a',nickname:'Jugador a',chips:1200})
+    expect(room.state.turnPlayerId).toBe('nueva')
+    expect(room.state.players.has('a')).toBe(false)
+    expect(room.turnTimer).toBe(timer)
+    timer.tick(44999)
+    expect(room.state.phase).toBe('PIQUE_REVEAL')
+    timer.tick(1)
+    await Promise.resolve()
+    expect(room.state.phase).toBe(folded?'PIQUE':'DESCARTE')
+    expect(room.state.players.get('nueva')?.revealedCards).toBe('')
+    expect(pique).toHaveBeenCalledTimes(folded?1:0)
+    expect(discard).toHaveBeenCalledTimes(folded?0:1)
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+})
+
+
+it.each(['ausente','otra identidad','mismo asiento','otro asiento'])('un turno local distingue al jugador sin identificador, %s',mode=>{
+  const action=vi.spyOn(actions,'handlePlayerAction').mockResolvedValue(undefined)
+  room.state.turnPlayerId='a'
+  room.state.phase='GUERRA'
+  actors[0].supabaseUserId=''
+  room.startTurnTimer()
+  if(mode==='ausente') room.state.players.delete('a')
+  if(mode==='otra identidad') actors[0].supabaseUserId='otro'
+  if(mode==='otro asiento') {
+    actors[1].supabaseUserId=''
+    room.state.turnPlayerId='b'
+  }
+  room.turnTimer.tick(120000)
+  expect(action).toHaveBeenCalledTimes(mode==='mismo asiento'?1:0)
+})
