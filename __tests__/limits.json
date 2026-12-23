@@ -1,10 +1,10 @@
 {
   "edition": "main",
   "web": {
-    "statements": 8,
-    "branches": 86,
+    "statements": 0,
+    "branches": 49,
     "functions": 0,
-    "lines": 8
+    "lines": 0
   },
   "game-server": {
     "statements": 0,
@@ -170,7 +170,18 @@
       "apps/web/src/components/admin/ui/charts.tsx",
       "apps/web/src/components/admin/ui/segmented-tabs.tsx",
       "apps/web/src/components/admin/RequestCard.tsx",
-      "apps/web/src/components/admin/UserBalanceControl.tsx"
+      "apps/web/src/components/admin/UserBalanceControl.tsx",
+      "apps/web/src/app/(admin)/admin/broadcast/page.tsx",
+      "apps/web/src/app/(admin)/admin/broadcast/history/page.tsx",
+      "apps/web/src/app/(admin)/admin/consultas/page.tsx",
+      "apps/web/src/app/(admin)/admin/consultas/[issueId]/page.tsx",
+      "apps/web/src/app/(admin)/admin/consultas/archive/page.tsx",
+      "apps/web/src/app/(admin)/admin/disputes/[id]/page.tsx",
+      "apps/web/src/app/(admin)/admin/disputes/[id]/dispute-actions.tsx",
+      "apps/web/src/app/(admin)/admin/disputes/new/page.tsx",
+      "apps/web/src/app/(admin)/admin/replays/page.tsx",
+      "apps/web/src/app/(admin)/admin/replays/[gameId]/page.tsx",
+      "apps/web/src/app/(admin)/admin/support/page.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

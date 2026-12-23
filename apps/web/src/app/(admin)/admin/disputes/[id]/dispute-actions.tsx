@@ -45,6 +45,9 @@ export function DisputeActions({
   const [compensationReason, setCompensationReason] = useState('')
   const [cancellationReason, setCancellationReason] = useState('')
 
+  const confirmDecision = isPending || !notes.trim() ? undefined : showResolve ? handleResolve : handleDismiss
+  const confirmCancellation = isPending || cancellationReason.trim().length < 10 ? undefined : handleCancelCompensation
+
   function handleStart() {
     setError(null)
     startTransition(async () => {
@@ -55,7 +58,6 @@ export function DisputeActions({
   }
 
   function handleResolve() {
-    if (!notes.trim()) return
     setError(null)
     startTransition(async () => {
       const result = await resolveDispute(disputeId, { outcome, notes })
@@ -65,7 +67,6 @@ export function DisputeActions({
   }
 
   function handleDismiss() {
-    if (!notes.trim()) return
     setError(null)
     startTransition(async () => {
       const result = await dismissDispute(disputeId, notes)
@@ -99,7 +100,6 @@ export function DisputeActions({
   }
 
   function handleCancelCompensation() {
-    if (!cancellationReason.trim()) return
     setError(null)
     startTransition(async () => {
       const result = await cancelDisputeCompensation(disputeId, cancellationReason.trim())
@@ -175,7 +175,7 @@ export function DisputeActions({
             <label htmlFor="compensation-cancellation" className="mb-1.5 block text-[13px] font-medium text-adm-fg">Motivo de cancelación</label>
             <textarea id="compensation-cancellation" value={cancellationReason} onChange={(event) => setCancellationReason(event.target.value)} rows={3} className={`${controlClasses} h-10 px-3`} />
             <div className="flex gap-2">
-              <button onClick={handleCancelCompensation} disabled={isPending || cancellationReason.trim().length < 10} className={buttonClasses({ variant: 'danger', size: 'sm' })}>Confirmar cancelación</button>
+              <button onClick={confirmCancellation} disabled={!confirmCancellation} className={buttonClasses({ variant: 'danger', size: 'sm' })}>Confirmar cancelación</button>
               <button onClick={() => setShowCancellation(false)} className={buttonClasses({ variant: 'secondary', size: 'sm' })}>Volver</button>
             </div>
           </div>
@@ -252,8 +252,8 @@ export function DisputeActions({
             />
             <div className="flex gap-2">
               <button
-                onClick={showResolve ? handleResolve : handleDismiss}
-                disabled={isPending || !notes.trim()}
+                onClick={confirmDecision}
+                disabled={!confirmDecision}
                 className={buttonClasses({ variant: showResolve ? 'primary' : 'secondary', size: 'sm' })}
               >
                 {isPending ? 'Procesando…' : showResolve ? 'Confirmar resolución' : 'Confirmar descarte'}

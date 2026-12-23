@@ -44,6 +44,31 @@ describe('ConsultasPage', () => {
     mockCountArchived.mockResolvedValue({ data: 0 })
   })
 
+  it('distingue una denegación de lectura de una bandeja realmente vacía', async () => {
+    mockListAdminIssueTickets.mockResolvedValueOnce({ error: 'Lectura denegada' })
+    render(await ConsultasPage({ searchParams: Promise.resolve({ q: '' }) }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Lectura denegada')
+    expect(screen.queryByText('No hay reclamos formales pendientes.')).not.toBeInTheDocument()
+  })
+
+  it('enlaza los resultados codificando la referencia completa del recurso', async () => {
+    const rows = [
+      ['dispute', 'disputes/abc%2F1'],
+      ['replay', 'replays/abc%2F1'],
+    ] as const
+    mockGlobalSearch.mockResolvedValueOnce({ data: {
+      query: 'abc', detected: { raw: 'abc', type: 'uuid', normalized: 'abc' },
+      searched_at: '2026-05-25T10:00:00.000Z',
+      matches: rows.map(([entity], i) => ({
+        entity, id: 'abc/1', label: 'Resultado ' + i, detail: '2026-99-99T00:00:00Z',
+      })),
+    } })
+    render(await ConsultasPage({ searchParams: Promise.resolve({ q: 'abc' }) }))
+    rows.forEach(([, path], i) => {
+      expect(screen.getByText('Resultado ' + i).closest('a')).toHaveAttribute('href', '/admin/' + path)
+    })
+  })
+
   it('muestra guia de consulta cuando no hay query', async () => {
     render(await ConsultasPage({ searchParams: Promise.resolve({ q: '   ' }) }))
 
