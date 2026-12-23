@@ -1,9 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 // Los tests inyectan dependencias; impedir la inicialización de clientes reales.
-vi.mock('colyseus', () => ({ matchMaker: {} }));
-vi.mock('../SupabaseService', () => ({ SupabaseService: {} }));
-vi.mock('../AlertService', () => ({ AlertService: {} }));
+import * as coordination from '../RecoveryCoordination';
+import { IncompleteRecoveryBatch } from '../RecoveryCoordination';
+const replacements = vi.hoisted(() => ({
+  rooms: {create:vi.fn(), remoteRoomCall:vi.fn()},
+  db: {
+    claimRecoveryIncident:vi.fn(), saveRecoveredRoomMapping:vi.fn(), renewRecoveredRoomMappingLease:vi.fn(),
+    deriveRecoveryRefunds:vi.fn(), expireRecoveryIncidentAndRefund:vi.fn(),
+  },
+  alerts: {recoveryManualReview:vi.fn(), emitAsync:vi.fn()},
+}));
+vi.mock('colyseus', () => ({ matchMaker: replacements.rooms }));
+vi.mock('../SupabaseService', () => ({ SupabaseService: replacements.db }));
+vi.mock('../AlertService', () => ({ AlertService: replacements.alerts }));
 import {
   CrashRecoveryService,
   type CrashRecoveryDependencies,
@@ -384,7 +394,7 @@ describe("CrashRecoveryService", () => {
 
   it('no abre incidentes si se detiene mientras carga checkpoints', async () => {
     let resolve!: (value: typeof validCheckpoint[]) => void;
-    const deps = createDependencies({ loadPendingRecoveryCheckpoints: vi.fn(() => new Promise(r => { resolve = r; })) });
+    const deps = createDependencies({ loadPendingRecoveryCheckpoints: vi.fn(() => new Promise<typeof validCheckpoint[]>(r => { resolve = r; })) });
     const service = new CrashRecoveryService(deps);
     const loading = service.recoverPendingCheckpoints();
     service.stop();
@@ -603,7 +613,7 @@ describe("CrashRecoveryService", () => {
   });
 
   it.each([
-    ["snapshot inválido", null],
+    ["snapshot inválido", null, undefined],
     ["hash inválido", privateState, "hash-no-valido"],
   ])("abre incidente y escala a revisión manual para un checkpoint con %s", async (_caseName, invalidPrivateState, invalidStateHash) => {
     const dependencies = createDependencies({
@@ -977,6 +987,470 @@ describe("CrashRecoveryService", () => {
     expect(dependencies.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
     expect(dependencies.schedule).not.toHaveBeenCalled();
     expect(dependencies.disposeReplacementRoom).not.toHaveBeenCalled();
+    service.stop();
+  });
+});
+
+describe('Continuidad de incidentes y permisos de recuperación', () => {
+  // Las dependencias de estos ensayos son dobles locales. El arranque público
+  // debe seguir rechazando la reanudación sin evidencia financiera durable.
+  type Checkpoint = typeof validCheckpoint;
+  type Internal = {
+    createIncidentWithRetry(checkpoint:Checkpoint,input:{gameId:string; roomId:string; detectedAt:Date; causeCode:string}):Promise<{success:boolean;error?:string}>;
+    retryDeferredCleanup(checkpoint:Checkpoint):Promise<void>;
+    incidentRetries: Map<string,{attempt:number}>;
+    manualReviewRetries: Map<string,{attempt:number}>;
+    cleanupRetries: Map<string,{attempt:number}>;
+    incidentInFlight:Map<string,Promise<unknown>>;
+    manualReviewInFlight:Map<string,Promise<unknown>>;
+    cleanupInFlight:Map<string,Promise<unknown>>;
+    dependencies: CrashRecoveryDependencies;
+    financialStateAllowsRecovery(checkpoint: Checkpoint): Promise<boolean>;
+    createReplacement(checkpoint: Checkpoint): Promise<string | undefined>;
+    expireRecovery(checkpoint: Checkpoint): Promise<void>;
+    replacementRoomIds: Map<string,string>;
+    markManualReview(checkpoint: Checkpoint, reason: string): Promise<{success:boolean; error?:string}>;
+    scheduleTask(callback: () => Promise<void>, delay: number): () => void;
+    disposeReplacementRoom(gameId: string): Promise<void>;
+  };
+  function controller(overrides: Partial<CrashRecoveryDependencies> = {}) {
+    const queue: {run: () => Promise<void>; delay: number}[] = [];
+    const deps = createDependencies({
+      schedule: (run, delay) => queue.push({run,delay}),
+      cancelSchedule: vi.fn(),
+      ...overrides,
+    });
+    const service = new CrashRecoveryService(deps);
+    const internal = service as unknown as Internal;
+    async function next(delay: number) {
+      const timer = queue.shift();
+      expect(timer?.delay).toBe(delay);
+      await timer!.run();
+    }
+    return {queue, deps, service, internal, next};
+  }
+
+  it.each([null, [], 7, {phase:12}])('un estado no interpretable se remite a revisión (%j)', async gameState => {
+    const state = {gameState};
+    const invalid = {...validCheckpoint, privateState:state, stateHash:createHash('sha256').update(stableJson(state)).digest('hex')};
+    const {service,deps} = controller({loadPendingRecoveryCheckpoints: vi.fn().mockResolvedValue([invalid])});
+    expect(await service.start()).toEqual({});
+    expect(deps.createRecoveryIncident).toHaveBeenCalledWith(expect.objectContaining({causeCode:'invalid_checkpoint'}));
+    expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+    expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+    expect(deps.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+    service.stop();
+  });
+
+  it.each(['roomId','gameId'] as const)('conserva el identificador disponible si falta %s', async missing => {
+    const incomplete = {...validCheckpoint, [missing]:' '};
+    const {service,deps} = controller({loadPendingRecoveryCheckpoints:vi.fn().mockResolvedValue([incomplete])});
+    expect(await service.start()).toEqual({});
+    expect(deps.emitRecoveryManualReviewAlert).toHaveBeenCalledExactlyOnceWith({
+      gameId:missing==='gameId'?undefined:'game-1',
+      roomId:missing==='roomId'?undefined:'original-room-1',
+      reason:expect.stringContaining('identificadores'),
+    });
+    expect(deps.createRecoveryIncident).not.toHaveBeenCalled();
+    service.stop();
+  });
+
+  it('descarta un fallo de lectura al detenerse y no programa más análisis', async () => {
+    const delayed = Promise.withResolvers<never>();
+    const {service,deps,queue} = controller({loadPendingRecoveryCheckpoints:vi.fn().mockReturnValueOnce(delayed.promise)});
+    const scan = service.start();
+    service.stop();
+    delayed.reject(Error('cerrado'));
+    expect(await scan).toEqual({});
+    expect(await service.start()).toEqual({});
+    expect(deps.loadPendingRecoveryCheckpoints).toHaveBeenCalledOnce();
+    expect(deps.emitRecoveryInfrastructureAlert).not.toHaveBeenCalled();
+    expect(queue).toHaveLength(0);
+  });
+
+  it('cancelar dos veces o programar tras stop no reactiva el temporizador',async()=>{
+    const {internal,deps,service,next,queue}=controller();
+    const effect=vi.fn().mockResolvedValue(undefined);
+    const cancel=internal.scheduleTask(effect,125);
+    cancel();
+    cancel();
+    await next(125);
+    service.stop();
+    internal.scheduleTask(effect,100)();
+    expect(deps.cancelSchedule).toHaveBeenCalledExactlyOnceWith(1);
+    expect(queue).toHaveLength(0);
+    expect(effect).not.toHaveBeenCalled();
+  });
+
+  it.each(['revisión','sin evidencia'])('renueva el permiso original y tras cuatro fallos exige %s',async mode=>{
+    const renew=vi.fn().mockResolvedValueOnce({renewed:false}).mockResolvedValueOnce({renewed:true})
+      .mockRejectedValue(Error('permiso no renovado'));
+    const {internal,service,deps,next,queue}=controller({
+      renewRecoveredRoomMappingLease:renew,
+      markRecoveryIncidentManualReview:vi.fn().mockResolvedValue({success:true,status:mode==='revisión'?'manual_review':'resumed',updated:true}),
+    });
+    try{
+      expect(await internal.createReplacement(validCheckpoint)).toBe('recovered-room-1');
+      const mapping=vi.mocked(deps.saveRecoveredRoomMapping).mock.calls[0][0];
+      expect(mapping).toEqual({gameId:'game-1',originalRoomId:'original-room-1',recoveredRoomId:'recovered-room-1',ownerId:expect.any(String),fence:1});
+      for(const delay of [10_000,1000,10_000,1000,2000,4000]){
+        expect(deps.disposeReplacementRoom).not.toHaveBeenCalled();
+        await next(delay);
+      }
+      expect(renew.mock.calls).toEqual(Array.from({length:6},()=>[mapping]));
+      expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledExactlyOnceWith({
+        gameId:'game-1', reason:expect.stringContaining('permiso no renovado'),
+      });
+      expect(deps.disposeReplacementRoom).toHaveBeenCalledTimes(mode==='revisión'?1:0);
+      if(mode==='revisión') expect(deps.disposeReplacementRoom).toHaveBeenCalledWith('recovered-room-1');
+      expect(deps.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+      expect(queue).toHaveLength(0);
+    }finally{service.stop()}
+  });
+
+  it.each(['claim','creación','mapping'])('un fallo de %s revalida el bloqueo antes de solicitar un segundo reemplazo',async cause=>{
+    const {internal,service,deps,next,queue}=controller();
+    if(cause==='claim') vi.mocked(deps.claimRecoveryIncident).mockResolvedValueOnce({claimed:false});
+    if(cause==='creación') vi.mocked(deps.createReplacementRoom).mockRejectedValueOnce(Error('sin sala'));
+    if(cause==='mapping') vi.mocked(deps.saveRecoveredRoomMapping).mockResolvedValueOnce({success:false});
+    expect(await internal.createReplacement(validCheckpoint)).toBeUndefined();
+    expect(deps.disposeReplacementRoom).toHaveBeenCalledTimes(cause==='mapping'?1:0);
+    expect(internal.replacementRoomIds.has('game-1')).toBe(false);
+    await next(1000);
+    expect(deps.claimRecoveryIncident).toHaveBeenCalledOnce();
+    expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+    expect(queue).toHaveLength(0);
+    expect(deps.deriveRecoveryRefunds).not.toHaveBeenCalled();
+    service.stop();
+  });
+
+  it('si el plazo ya venció no reclama ni crea una sala',async()=>{
+    const {internal,service,deps,queue}=controller();
+    expect(await internal.createReplacement({...validCheckpoint,recoveryDeadlineAt:deps.now()})).toBeUndefined();
+    expect(deps.claimRecoveryIncident).not.toHaveBeenCalled();
+    expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+    expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+    expect(queue).toHaveLength(0);
+    service.stop();
+  });
+
+  it.each(['futuro','sin fecha','vencido'])('con autorización simulada respeta el plazo persistido (%s)',async when=>{
+    const date = when==='futuro'?validCheckpoint.recoveryDeadlineAt:when==='sin fecha'?undefined:new Date(0);
+    const {internal,service,deps,queue}=controller({loadPendingRecoveryCheckpoints:vi.fn().mockResolvedValue([{...validCheckpoint,recoveryDeadlineAt:date}])});
+    // Simular una única autorización para ejercitar la coordinación posterior.
+    // Al vencer, la política real vuelve a rechazar el acceso al dinero.
+    const gate=vi.spyOn(internal,'financialStateAllowsRecovery').mockResolvedValueOnce(true);
+    try{
+      const rooms=await service.start();
+      if(when==='futuro'){
+        expect(rooms).toEqual({'original-room-1':'recovered-room-1'});
+        expect(queue.map(item=>item.delay)).toEqual([120000,10000]);
+        await queue[0].run();
+        expect(deps.disposeReplacementRoom).toHaveBeenCalledExactlyOnceWith('recovered-room-1');
+      }else{
+        expect(rooms).toEqual({});
+        expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+      }
+      expect(gate).toHaveBeenCalledTimes(when==='sin fecha'?1:2);
+      expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+      expect(deps.deriveRecoveryRefunds).not.toHaveBeenCalled();
+    }finally{gate.mockRestore();service.stop()}
+  });
+
+  it.each(['cancelled_crash','recovery_pending','fallo de lectura'])(
+    'la expiración aislada conserva las referencias y somete el reintento a revisión (%s)',async status=>{
+      const {internal,service,deps,next}=controller();
+      internal.replacementRoomIds.set('game-1','sala-copia');
+      const gate=vi.spyOn(internal,'financialStateAllowsRecovery').mockResolvedValueOnce(true);
+      if(status==='fallo de lectura') vi.mocked(deps.deriveRecoveryRefunds).mockRejectedValueOnce(Error('sin respaldo'));
+      vi.mocked(deps.expireRecoveryIncidentAndRefund).mockResolvedValueOnce({success:true,status});
+      try{
+        await internal.expireRecovery(validCheckpoint);
+        expect(deps.deriveRecoveryRefunds).toHaveBeenCalledExactlyOnceWith('game-1');
+        if(status==='fallo de lectura'){
+          expect(deps.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+          expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledWith({gameId:'game-1',reason:'sin respaldo'});
+        }else{
+          expect(deps.expireRecoveryIncidentAndRefund).toHaveBeenCalledExactlyOnceWith({
+            gameId:'game-1',refunds:[{userId:'player-1',amountCents:500000,operationId:expect.stringMatching(/^[a-f0-9-]{36}$/)}],
+          });
+        }
+        if(status==='recovery_pending'){
+          expect(deps.disposeReplacementRoom).not.toHaveBeenCalled();
+          await next(1000);
+          expect(gate).toHaveBeenCalledTimes(2);
+          expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+          expect(deps.deriveRecoveryRefunds).toHaveBeenCalledOnce();
+          expect(deps.expireRecoveryIncidentAndRefund).toHaveBeenCalledOnce();
+        }
+        expect(deps.disposeReplacementRoom).toHaveBeenCalledExactlyOnceWith('sala-copia');
+      }finally{gate.mockRestore();service.stop()}
+    },
+  );
+  it('los adaptadores mantienen el propietario, el permiso y las referencias de la operación', async () => {
+    const service = new CrashRecoveryService();
+    const ports = (service as unknown as Internal).dependencies;
+    const {rooms,db,alerts} = replacements;
+    const gameId='mano';
+    const roomId='reemplazo';
+    const ownerId='controlador';
+    const context={ownerId,fence:9,checkpointVersion:4};
+    const mapping={gameId,originalRoomId:'original',recoveredRoomId:roomId,ownerId,fence:9};
+    const refunds=[{userId:'ana',amountCents:345,operationId:'anulación'}];
+    db.claimRecoveryIncident.mockResolvedValueOnce({claimed:true,fence:9});
+    db.saveRecoveredRoomMapping.mockResolvedValueOnce({success:true});
+    db.renewRecoveredRoomMappingLease.mockResolvedValueOnce({renewed:false});
+    db.deriveRecoveryRefunds.mockResolvedValueOnce({success:true,refunds:[{userId:'ana',amountCents:345}]});
+    db.expireRecoveryIncidentAndRefund.mockResolvedValueOnce({success:true,status:'cancelled_crash'});
+    rooms.create.mockResolvedValueOnce({roomId,privateState:'no publicar'});
+    try{
+      expect(await ports.hasUnresolvedFinancialOperation(gameId)).toEqual({success:false,error:expect.stringContaining('evidencia financiera')});
+      expect(await ports.claimRecoveryIncident({gameId,ownerId})).toEqual({claimed:true,fence:9});
+      expect(db.claimRecoveryIncident).toHaveBeenCalledExactlyOnceWith({gameId,ownerId});
+      expect(await ports.createReplacementRoom({recovery:privateState,recoveryContext:context})).toEqual({roomId});
+      expect(rooms.create).toHaveBeenCalledExactlyOnceWith('mesa',{recovery:privateState,recoveryContext:context});
+      expect(await ports.saveRecoveredRoomMapping(mapping)).toEqual({success:true});
+      expect(db.saveRecoveredRoomMapping).toHaveBeenCalledExactlyOnceWith(mapping);
+      expect(await ports.renewRecoveredRoomMappingLease(mapping)).toEqual({renewed:false});
+      expect(db.renewRecoveredRoomMappingLease).toHaveBeenCalledExactlyOnceWith(mapping);
+      expect(await ports.deriveRecoveryRefunds(gameId)).toEqual({success:true,refunds:[{userId:'ana',amountCents:345}]});
+      expect(db.deriveRecoveryRefunds).toHaveBeenCalledExactlyOnceWith(gameId);
+      expect(await ports.expireRecoveryIncidentAndRefund({gameId,refunds})).toEqual({success:true,status:'cancelled_crash'});
+      expect(db.expireRecoveryIncidentAndRefund).toHaveBeenCalledExactlyOnceWith({gameId,refunds});
+      await ports.disposeReplacementRoom(roomId);
+      expect(rooms.remoteRoomCall).toHaveBeenCalledExactlyOnceWith(roomId,'discardFailedRecoveryReplacement');
+      await ports.emitRecoveryManualReviewAlert({roomId,reason:'sin partida'});
+      expect(alerts.recoveryManualReview).not.toHaveBeenCalled();
+      await ports.emitRecoveryManualReviewAlert({roomId,reason:'inconsistente',gameId});
+      expect(alerts.recoveryManualReview).toHaveBeenCalledExactlyOnceWith(gameId,roomId);
+      await ports.emitRecoveryInfrastructureAlert({roomId,gameId,event:'replacement_retry',reason:'sin permiso'});
+      expect(alerts.emitAsync).toHaveBeenCalledExactlyOnceWith({
+        severity:'critical',category:'recovery_infrastructure',title:'Reintento de sala de recuperación',
+        message:'sin permiso',game_id:gameId,room_id:roomId,metadata:{event:'replacement_retry',reason:'sin permiso'},
+      });
+    }finally{service.stop()}
+  });
+
+  it('una lectura parcial no ejecuta la siguiente mano si tampoco se puede avisar',async()=>{
+    const partial = new IncompleteRecoveryBatch([{gameId:'g1',roomId:'s1'},{gameId:'g2',roomId:'s2'}]);
+    const deps = createDependencies({
+      loadPendingRecoveryCheckpoints:vi.fn().mockRejectedValueOnce(partial),
+      emitRecoveryManualReviewAlert:vi.fn().mockRejectedValueOnce(Error('sin canal')),
+    });
+    const log=vi.fn();
+    const service=new CrashRecoveryService(deps,createRecoveryObserver({logger:{log},metrics:createRecoveryMetrics()}));
+    try{
+      expect(await service.start()).toEqual({});
+      await vi.waitFor(()=>expect(log).toHaveBeenCalledWith(expect.objectContaining({
+        event:'manual_review',errCode:'checkpoint_load_alert_failed',gameId:'g1',roomId:'s1',
+      })));
+      expect(deps.emitRecoveryManualReviewAlert).toHaveBeenCalledTimes(2);
+      expect(deps.createRecoveryIncident).not.toHaveBeenCalled();
+      expect(deps.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled();
+    }finally{service.stop();resetRecoveryHealth()}
+  });
+
+  it.each([Error('fallo'), 'sin respuesta', undefined])('un alta fallida conserva una única alarma de reintento (%s)',async failure=>{
+    const save=vi.fn().mockResolvedValue({success:true});
+    if(failure===undefined) save.mockResolvedValueOnce({success:false});
+    else save.mockRejectedValueOnce(failure);
+    const {service,deps,next,queue}=controller({createRecoveryIncident:save,emitRecoveryManualReviewAlert:vi.fn().mockRejectedValueOnce(Error('sin transporte'))});
+    try{
+      expect(await service.start()).toEqual({});
+      expect(deps.emitRecoveryManualReviewAlert).toHaveBeenCalledExactlyOnceWith({
+        roomId:'original-room-1',gameId:'game-1',reason:failure instanceof Error?failure.message:failure??'No se pudo abrir el incidente',
+      });
+      await next(1000);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save.mock.calls[0]).toEqual(save.mock.calls[1]);
+      expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+      expect(deps.claimRecoveryIncident).not.toHaveBeenCalled();
+      expect(queue).toHaveLength(0);
+    }finally{service.stop()}
+  });
+
+  it('si la revisión falla dos veces con mensajes de transporte comparte el reintento',async()=>{
+    const save=vi.fn().mockRejectedValueOnce('sin respuesta').mockRejectedValueOnce(Error('sin conexión'))
+      .mockResolvedValueOnce({success:true,status:'manual_review',updated:true});
+    const {service,internal,queue,next}=controller({markRecoveryIncidentManualReview:save});
+    expect(await internal.markManualReview(validCheckpoint,'comprobar')).toEqual({success:false,error:'sin respuesta'});
+    expect(await internal.markManualReview(validCheckpoint,'comprobar')).toEqual({success:false,error:'sin conexión'});
+    expect(queue).toHaveLength(1);
+    await next(1000);
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(queue).toHaveLength(0);
+    service.stop();
+    expect(await internal.markManualReview(validCheckpoint,'tarde')).toEqual({success:false,error:'Servicio detenido'});
+    expect(save).toHaveBeenCalledTimes(3);
+  });
+
+  it('dos resultados inciertos del mismo claim comparten una sola entrada de cuarentena',async()=>{
+    const {service,deps,internal}=controller({claimRecoveryIncident:vi.fn().mockRejectedValue(Error('sin conexión'))});
+    await internal.createReplacement(validCheckpoint);
+    await internal.createReplacement(validCheckpoint);
+    const {quarantinedReplacements}=internal as unknown as {quarantinedReplacements:Map<string,unknown[]>};
+    expect(quarantinedReplacements.get('game-1')).toHaveLength(1);
+    expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+    expect(deps.saveRecoveredRoomMapping).not.toHaveBeenCalled();
+    service.stop();
+  });
+  it.each(['antes de abrir','durante el alta','antes de clasificar','entre lecturas'])(
+    'una parada %s impide programar trabajo nuevo', async point=>{
+      const reserve=Promise.withResolvers<number>();
+      const scan = vi.fn().mockReturnValue(reserve.promise);
+      const materialize=vi.fn();
+      const {service,internal,deps,queue}=controller({
+        loadPendingRecoveryCheckpoints:vi.fn().mockResolvedValue(point==='entre lecturas'?[]:[{...validCheckpoint,privateState:null}]),
+        ...(point==='entre lecturas'?{reserveExpiredResumedReviews:scan,materializeSuccessorDiscards:materialize}:{}),
+      });
+      if(point==='antes de abrir'){
+        service.stop();
+        expect(await internal.createIncidentWithRetry(validCheckpoint,{
+          roomId:'s',gameId:'g',detectedAt:deps.now(),causeCode:'process_restart',
+        })).toEqual({success:false,error:'Servicio detenido'});
+        expect(deps.createRecoveryIncident).not.toHaveBeenCalled();
+      }else{
+        vi.mocked(deps.createRecoveryIncident).mockImplementationOnce(async()=>{
+          service.stop();
+          return {success:point==='antes de clasificar'};
+        });
+        const run=service.start();
+        if(point==='entre lecturas'){
+          expect(scan).toHaveBeenCalledOnce();
+          service.stop();
+          reserve.resolve(1);
+        }
+        expect(await run).toEqual({});
+      }
+      expect(materialize).not.toHaveBeenCalled();
+      expect(deps.markRecoveryIncidentManualReview).not.toHaveBeenCalled();
+      expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+      expect(queue).toHaveLength(0);
+    },
+  );
+
+  it.each(['deadline','replacement'] as const)('detener antes de %s interrumpe la continuación autorizada',async boundary=>{
+    const {service,internal,deps}=controller();
+    // Inyectar la parada en la frontera entre dos callbacks asíncronos.
+    const original=coordination.continueIncident;
+    const spy=vi.spyOn(coordination,'continueIncident').mockImplementationOnce((cause,ports)=>original(cause,{
+      ...ports,
+      [boundary]:()=>{ service.stop(); return ports[boundary](); },
+    }));
+    vi.spyOn(internal,'financialStateAllowsRecovery').mockResolvedValueOnce(true);
+    try{
+      expect(await service.start()).toEqual({});
+      expect(spy).toHaveBeenCalledOnce();
+      expect(deps.claimRecoveryIncident).not.toHaveBeenCalled();
+      expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+      expect(deps.cancelSchedule).toHaveBeenCalledTimes(boundary==='replacement'?1:0);
+    }finally{spy.mockRestore();service.stop()}
+  });
+
+  it.each(['fase no admitida','checkpoint inválido'])('jamás reanuda un alta rechazada por %s',async mode=>{
+    const state={gameState:{phase:'BARAJANDO'}};
+    const stateHash=mode==='fase no admitida'?createHash('sha256').update(stableJson(state)).digest('hex'):'distinto';
+    const {service,deps,next,queue}=controller({
+      loadPendingRecoveryCheckpoints:vi.fn().mockResolvedValue([{...validCheckpoint,privateState:state,stateHash}]),
+      createRecoveryIncident:vi.fn().mockResolvedValue({success:false,error:'ocupada'}),
+    });
+    try{
+      expect(await service.start()).toEqual({});
+      expect(await service.start()).toEqual({});
+      expect(queue).toHaveLength(1);
+      await next(1000);
+      expect(queue.map(t=>t.delay)).toEqual([2000]);
+      expect(deps.createRecoveryIncident).toHaveBeenCalledTimes(3);
+      expect(deps.markRecoveryIncidentManualReview).not.toHaveBeenCalled();
+      expect(deps.claimRecoveryIncident).not.toHaveBeenCalled();
+    }finally{service.stop()}
+  });
+
+  it('un motivo externo al motor solo reintenta el alta, sin inventar una continuación', async()=>{
+    const open=vi.fn().mockResolvedValueOnce({success:false}).mockResolvedValueOnce({success:true});
+    const {service,internal,deps,next,queue}=controller({createRecoveryIncident:open});
+    const input={gameId:'game-1',roomId:'original-room-1',detectedAt:deps.now(),causeCode:'operator_review'};
+    await internal.createIncidentWithRetry(validCheckpoint,input);
+    await next(1000);
+    expect(open.mock.calls).toEqual([[input],[input]]);
+    expect(queue).toHaveLength(0);
+    expect(deps.claimRecoveryIncident).not.toHaveBeenCalled();
+    expect(deps.markRecoveryIncidentManualReview).not.toHaveBeenCalled();
+    service.stop();
+  });
+
+  it.each(['incident','manualReview','cleanup'] as const)(
+    'un reintento obsoleto de %s deja intacto el trabajo que lo reemplazó',async kind=>{
+      const {service,internal,deps,next,queue}=controller();
+      if(kind==='incident'){
+        vi.mocked(deps.createRecoveryIncident).mockResolvedValueOnce({success:false,error:'base ocupada'});
+        await service.start();
+      }else if(kind==='manualReview'){
+        vi.mocked(deps.markRecoveryIncidentManualReview).mockRejectedValueOnce(Error('timeout'));
+        await internal.markManualReview(validCheckpoint,'comprobar');
+      }else{
+        internal.replacementRoomIds.set('game-1','sala');
+        vi.mocked(deps.disposeReplacementRoom).mockRejectedValueOnce(Error('transporte'));
+        await internal.expireRecovery(validCheckpoint);
+      }
+      // El temporizador anterior ya fue entregado al planificador. Simular el
+      // reemplazo de su entrada antes de que el event loop ejecute la tarea.
+      const retryMap = internal[`${kind}Retries`];
+      const replacement={attempt:2};
+      retryMap.set('game-1',replacement);
+      await next(1000);
+      expect(retryMap.get('game-1')).toBe(replacement);
+      expect(queue).toHaveLength(0);
+      expect(deps.createRecoveryIncident).toHaveBeenCalledTimes(kind==='incident'?1:0);
+      expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledTimes(kind==='incident'?0:1);
+      expect(deps.disposeReplacementRoom).toHaveBeenCalledTimes(kind==='cleanup'?1:0);
+      service.stop();
+    },
+  );
+
+  it.each(['incident','manualReview','cleanup'] as const)(
+    'la respuesta en vuelo de %s no borra el trabajo posterior de la misma mano',async kind=>{
+      const {service,internal,deps}=controller();
+      const inFlight=internal[`${kind}InFlight`];
+      const started=Promise.withResolvers<void>();
+      const finish=Promise.withResolvers<void>();
+      const wait=async()=>{started.resolve();await finish.promise};
+      let task:Promise<unknown>;
+      if(kind==='incident'){
+        vi.mocked(deps.createRecoveryIncident).mockImplementationOnce(async()=>{await wait();return {success:true}});
+        task=service.start();
+      }else if(kind==='manualReview'){
+        vi.mocked(deps.markRecoveryIncidentManualReview).mockImplementationOnce(async()=>{await wait();return {success:true,status:'manual_review'}});
+        task=internal.markManualReview(validCheckpoint,'diagnóstico');
+      }else{
+        internal.replacementRoomIds.set('game-1','sala');
+        vi.mocked(deps.disposeReplacementRoom).mockImplementationOnce(wait);
+        task=internal.expireRecovery(validCheckpoint);
+      }
+      await started.promise;
+      expect(inFlight.has('game-1')).toBe(true);
+      const duplicate=kind==='cleanup'?internal.retryDeferredCleanup(validCheckpoint):undefined;
+      const later=Promise.resolve();
+      inFlight.set('game-1',later);
+      finish.resolve();
+      await Promise.all([task,duplicate]);
+      expect(inFlight.get('game-1')).toBe(later);
+      expect(deps.disposeReplacementRoom).toHaveBeenCalledTimes(kind==='cleanup'?1:0);
+      service.stop();
+      await internal.retryDeferredCleanup(validCheckpoint);
+      expect(deps.disposeReplacementRoom).toHaveBeenCalledTimes(kind==='cleanup'?1:0);
+    },
+  );
+
+  it('un mapping rechazado solo descarta la sala original si ya hay otra posterior',async()=>{
+    const {service,internal,deps}=controller();
+    vi.mocked(deps.saveRecoveredRoomMapping).mockImplementationOnce(async()=>{
+      internal.replacementRoomIds.set('game-1','sala-nueva');
+      return {success:false};
+    });
+    expect(await internal.createReplacement(validCheckpoint)).toBeUndefined();
+    expect(deps.disposeReplacementRoom).toHaveBeenCalledExactlyOnceWith('recovered-room-1');
+    expect(internal.replacementRoomIds.get('game-1')).toBe('sala-nueva');
     service.stop();
   });
 });

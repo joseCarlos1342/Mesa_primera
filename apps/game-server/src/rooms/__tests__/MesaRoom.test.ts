@@ -19266,6 +19266,67 @@ describe('MesaRoom via Colyseus Testing', () => {
       };
     }
 
+    function pendingRecovery() {
+      const snapshot = createStableRecoverySnapshot('PIQUE');
+      snapshot.runtime.piqueRoundNo = 2;
+      snapshot.runtime.piqueContributions = [['old-a', 200_000]];
+      snapshot.runtime.piqueStaked = [['old-a', 200_000], ['old-b', 0]];
+      snapshot.runtime.pendingPiqueSettlement = {
+        gameId: snapshot.currentGameId, operationId: 'pique-2', roundNo: 2,
+        winnerSessionId: 'old-a', winnerUserId: 'user-0', refundCents: 200_000,
+        payers: [{sessionId:'old-b', userId:'user-1', owedCents:500_000, chargedCents:125_000}],
+        aborting: false, attempts: 1,
+      };
+      return snapshot;
+    }
+
+    it.each(['CLEANUP','REOPEN_BETTING'] as const)('restaura el pique pendiente sin cobrarlo de nuevo al continuar por %s', async continuation => {
+      const snapshot = pendingRecovery();
+      snapshot.runtime.pendingPiqueContinuation = continuation;
+      const refunds = vi.mocked(SupabaseService.refundPlayer).mockClear();
+      const settle = vi.mocked(SupabaseService.settlePiqueRestart).mockClear();
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', {
+        recovery:snapshot, recoveryContext:{ownerId:'owner',fence:3,checkpointVersion:7},
+      });
+      snapshot.runtime.pendingPiqueSettlement!.payers[0].chargedCents = 500_000;
+      expect(room.pendingPiqueSettlement).toMatchObject({operationId:'pique-2',payers:[{userId:'user-1',chargedCents:125_000}]});
+      expect(room.pendingPiqueContinuation).toBe(continuation);
+      expect(room.piqueStaked).toEqual(new Map([['old-a',200_000],['old-b',0]]));
+      expect(room.recoveryLocked).toBe(true);
+      expect(room.turnTimer).toBeUndefined();
+      expect(settle).not.toHaveBeenCalled();
+      expect(refunds).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {runtime:[]}, {runtime:null}, {runtime:'ninguno'},
+      {pendingPiqueSettlement:[]}, {pendingPiqueSettlement:42}, {pendingPiqueSettlement:{}},
+      {piqueStaked:[['old-a',-1]]}, {piqueStaked:[['old-a',0.5]]},
+      {pendingPiqueContinuation:'NINGUNA'}, {pendingPiqueReopenCallers:[null]},
+      {pendingPiqueReopenCallers:[{playerId:'old-b',amount:0.1}]},
+    ])('rechaza el runtime corrupto antes de consultar el ledger (%j)', async invalid=>{
+      const snapshot=pendingRecovery();
+      if ('runtime' in invalid) Object.assign(snapshot,invalid);
+      else Object.assign(snapshot.runtime,invalid);
+      const verify=vi.mocked(SupabaseService.verifyRecoveryFinancials).mockClear();
+      await expect(colyseus.createRoom<MesaRoom>('mesa_primera',{ recovery:snapshot })).rejects.toThrow('Snapshot de recuperación inválido');
+      expect(verify).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {operationId:''},{gameId:''},{roundNo:0},{winnerSessionId:0},{winnerUserId:''},
+      {refundCents:0},{aborting:1},{attempts:1.5},{payers:null},{payers:[null]},
+      ...[{userId:''},{owedCents:0},{chargedCents:12.5},{chargedCents:-1},{chargedCents:501}].map(change=>({
+        payers:[{sessionId:'old-b',userId:'user-1',owedCents:500,chargedCents:100,...change}],
+      })),
+    ])('impide una liquidación pendiente inválida antes de consultar el ledger (%j)',async invalid=>{
+      const snapshot=pendingRecovery();
+      Object.assign(snapshot.runtime.pendingPiqueSettlement!,invalid);
+      const verify=vi.mocked(SupabaseService.verifyRecoveryFinancials).mockClear();
+      await expect(colyseus.createRoom<MesaRoom>('mesa_primera',{recovery:snapshot})).rejects.toThrow('Snapshot de recuperación inválido');
+      expect(verify).not.toHaveBeenCalled();
+    });
+
     async function heartbeatRoom() {
       const room = await colyseus.createRoom<MesaRoom>('mesa_primera', {
         recovery: createStableRecoverySnapshot('PIQUE'),
