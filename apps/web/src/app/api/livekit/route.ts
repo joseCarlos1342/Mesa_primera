@@ -16,11 +16,12 @@ function sanitizeParticipantName(value: unknown, fallback: string) {
   if (typeof value !== 'string') return fallback;
   const cleaned = Array.from(value.trim())
     .filter((char) => {
-      const codePoint = char.codePointAt(0) ?? 0;
+      const codePoint = char.charCodeAt(0);
       return codePoint > 31 && codePoint !== 127;
     })
+    .slice(0, 80)
     .join('');
-  return cleaned ? cleaned.slice(0, 80) : fallback;
+  return cleaned || fallback;
 }
 
 export async function POST(request: NextRequest) {
@@ -135,6 +136,9 @@ export async function POST(request: NextRequest) {
     try {
       authorization = await authorizationResponse.json() as { ok?: unknown; authorized?: unknown; role?: unknown; identity?: unknown };
     } catch {
+      return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
+    }
+    if (!authorization || typeof authorization !== 'object') {
       return NextResponse.json({ error: 'No se pudo verificar la autorización de la sala.' }, { status: 503 });
     }
     const hasValidRole = authorization.role === 'player' || authorization.role === 'admin_spectator';

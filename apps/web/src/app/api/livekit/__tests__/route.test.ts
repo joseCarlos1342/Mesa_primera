@@ -31,6 +31,7 @@ const mockFetch = jest.fn()
 
 describe('POST /api/livekit', () => {
   const originalEnv = process.env
+  const originalFetch = global.fetch
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -80,6 +81,7 @@ describe('POST /api/livekit', () => {
 
   afterAll(() => {
     process.env = originalEnv
+    global.fetch = originalFetch
   })
 
   it.each(['', 'wss://otra.example.test'])('sin el destino verificado no emite tokens ni contacta al motor %#', async expected => {
@@ -90,6 +92,102 @@ describe('POST /api/livekit', () => {
     expect(response.status).toBe(503)
     expect(AccessToken).not.toHaveBeenCalled()
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  const requestVoice = (body = JSON.stringify({ room: 'mesa-1' })) =>
+    POST(new Request('https://mesa.test/api/livekit', { method: 'POST', body }) as Parameters<typeof POST>[0])
+
+  it.each(['{', 'null', '1', '[]'])('rechaza un cuerpo inválido antes de leer la sesión %#', async raw => {
+    const response = await requestVoice(raw)
+    expect(response.status).toBe(400)
+    expect(mockCreateClient).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(AccessToken).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ full_name: '  Lu\u0000z\u007f  ' }, 'cuenta@example.test', 'Luz'],
+    [{ username: '\t\n' }, 'cuenta@example.test', 'cuenta'],
+    [{ username: 45 }, undefined, 'user-auth-1'],
+    [{ username: 'A'.repeat(79) + '🙂x' }, undefined, 'A'.repeat(79) + '🙂'],
+  ] as const)('normaliza nombres sin cortar caracteres ni aceptar el asiento del espectador %#', async (user_metadata, email, name) => {
+    mockCreateClient.mockResolvedValueOnce({ auth: { getUser: async () => ({
+      data: { user: { id: 'user-auth-1', user_metadata, email } }, error: null,
+    }) } })
+    mockFetch.mockResolvedValueOnce(Response.json({
+      ok: true, authorized: true, role: 'admin_spectator', identity: 'asiento-ajeno',
+    }))
+    mockRedisGet.mockResolvedValueOnce('1')
+    const response = await requestVoice()
+    expect(response.status).toBe(200)
+    expect(AccessToken).toHaveBeenCalledWith('api-key', 'api-secret', {
+      identity: 'user-auth-1', name, ttl: '5m',
+    })
+    expect(addGrant).toHaveBeenCalledWith({ roomJoin: true, room: 'mesa-1', canPublish: false })
+    expect(response.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it.each(['GAME_SERVER_URL', 'INTERNAL_API_SECRET'])('no consulta al motor sin %s', async name => {
+    process.env[name] = '  '
+    expect((await requestVoice()).status).toBe(500)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(AccessToken).not.toHaveBeenCalled()
+  })
+
+  it('aplica el segundo límite aunque el usuario todavía tenga cupo', async () => {
+    mockCheckDistributedRateLimit.mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({ success: false, reset: 27 })
+    const response = await requestVoice()
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).toBe('27')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(mockCheckDistributedRateLimit).toHaveBeenLastCalledWith('rate_limit:livekit:ip:127.0.0.1', 30, 60)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(AccessToken).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['sala ausente', 404, '{}', 403], ['motor sin conexión', 502, '{}', 503],
+    ['JSON truncado', 200, '{', 503], ['JSON nulo', 200, 'null', 503],
+  ] as const)('no firma ni lee moderación cuando llega %s', async (_, status, body, expected) => {
+    mockFetch.mockResolvedValueOnce(new Response(body, { status }))
+    const response = await requestVoice()
+    expect(response.status).toBe(expected)
+    expect(await response.json()).not.toHaveProperty('token')
+    expect(mockRedisGet).not.toHaveBeenCalled()
+    expect(AccessToken).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['límite', mockGetClientIp], ['motor', mockFetch], ['moderación', mockRedisGet],
+  ] as const)('descarta fallos sin tipo al verificar %s y no registra su contenido', async (_, fail) => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      fail.mockRejectedValueOnce('detalle privado')
+      const response = await requestVoice()
+      expect(response.status).toBe(503)
+      expect(JSON.stringify(await response.json())).not.toContain('detalle privado')
+      expect(log).toHaveBeenCalledWith(expect.any(String), 'unknown')
+      expect(AccessToken).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it('no filtra errores de firma opacos ni errores de tiempo de espera del motor', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      mockFetch.mockRejectedValueOnce(Object.assign(Error('detalle privado'), { name: 'TimeoutError' }))
+      expect((await requestVoice()).status).toBe(503)
+      expect(log).toHaveBeenCalledWith(expect.any(String), 'TimeoutError')
+      expect(AccessToken).not.toHaveBeenCalled()
+      toJwt.mockRejectedValueOnce('detalle privado')
+      expect((await requestVoice()).status).toBe(500)
+      expect(log).toHaveBeenLastCalledWith('Error generating LiveKit token:', 'unknown')
+      expect(JSON.stringify(log.mock.calls)).not.toContain('detalle privado')
+    } finally {
+      log.mockRestore()
+    }
   })
 
   it('descarta una firma demorada cuando ya caducó la autorización del asiento', async () => {

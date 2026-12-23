@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 162,
-    "branches": 610,
+    "statements": 129,
+    "branches": 586,
     "functions": 15,
-    "lines": 162
+    "lines": 129
   },
   "game-server": {
     "statements": 0,
@@ -34,7 +34,10 @@
       "apps/web/src/components/admin/ui/sheet.tsx",
       "apps/web/src/app/(admin)/admin/spectate/[roomId]/page.tsx",
       "apps/web/src/app/(admin)/admin/rules/page.tsx",
-      "apps/web/src/app/(admin)/admin/tables/page.tsx"
+      "apps/web/src/app/(admin)/admin/tables/page.tsx",
+      "apps/web/src/app/api/livekit/route.ts",
+      "apps/web/src/components/VoiceChat.tsx",
+      "apps/web/src/utils/supabase/env.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",
