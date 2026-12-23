@@ -78,7 +78,6 @@ export default function ReplayViewer({ params }: { params: Promise<{ gameId: str
   }
 
   const getPlayerName = (id: string) => {
-    if (!id) return '—';
     if (sessionIdToNickname[id]) return sessionIdToNickname[id];
     const p = players.find((pl: any) => pl.userId === id);
     return p?.nickname || id.substring(0, 6);

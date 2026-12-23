@@ -25,7 +25,11 @@ interface DirectChatProps {
 const timeFormat = new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit" });
 
 /** Chat directo: pantalla completa en móvil, panel lateral desde `sm`. */
-export function DirectChat({ friend, onClose }: DirectChatProps) {
+export function DirectChat(props: DirectChatProps) {
+  return <Conversation key={props.friend.profile.id} {...props} />;
+}
+
+function Conversation({ friend, onClose }: DirectChatProps) {
   const [messages, setMessages] = useState<DirectMessage[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [loading, setLoading] = useState(true);
@@ -36,22 +40,33 @@ export function DirectChat({ friend, onClose }: DirectChatProps) {
   const [supabase] = useState(() => createClient());
 
   useEffect(() => {
-    const fetchSession = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) setCurrentUserId(user.id);
-    };
-    fetchSession();
+    let active = true;
+    const peer = friend.profile.id;
+    let owner: string | undefined;
+    let pending: DirectMessage[] | null = [];
+    const belongs = (msg: DirectMessage) =>
+      (msg.sender_id === peer && msg.receiver_id === owner) ||
+      (msg.sender_id === owner && msg.receiver_id === peer);
 
-    const fetchMessages = async () => {
-      setLoading(true);
-      const data = (await getDirectMessages(friend.profile.id)) as DirectMessage[];
-      setMessages(data);
-      setLoading(false);
-    };
-
-    fetchMessages();
+    async function load() {
+      try {
+        const [session, history] = await Promise.all([supabase.auth.getUser(), getDirectMessages(peer)]);
+        if (!active || session.error || !session.data.user?.id) return;
+        owner = session.data.user.id;
+        setCurrentUserId(session.data.user.id);
+        const rows = new Map<string, DirectMessage>();
+        for (const message of [...history, ...pending!] as DirectMessage[]) {
+          if (belongs(message)) rows.set(message.id, message);
+        }
+        setMessages([...rows.values()]);
+      } catch {
+        // Una lectura incompleta no acredita la identidad de los participantes.
+        setCurrentUserId(null);
+      } finally {
+        pending = null;
+        setLoading(false);
+      }
+    }
 
     const channel = supabase
       .channel(`chat-${friend.profile.id}`)
@@ -60,14 +75,18 @@ export function DirectChat({ friend, onClose }: DirectChatProps) {
         { event: "INSERT", schema: "public", table: "direct_messages" },
         (payload: { new: DirectMessage }) => {
           const msg = payload.new;
-          if (msg.sender_id === friend.profile.id || msg.receiver_id === friend.profile.id) {
-            setMessages((prev) => [...prev, msg]);
+          if (!active) return;
+          if (pending) pending.push(msg);
+          else if (owner && belongs(msg)) {
+            setMessages(prev => prev.some(row => row.id === msg.id) ? prev : [...prev, msg]);
           }
         },
       )
       .subscribe();
 
+    void load();
     return () => {
+      active = false;
       supabase.removeChannel(channel);
     };
   }, [friend.profile.id, supabase]);
@@ -80,7 +99,7 @@ export function DirectChat({ friend, onClose }: DirectChatProps) {
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMessage.trim() || sending) return;
+    if (!currentUserId || !newMessage.trim() || sending) return;
 
     setSending(true);
     setSendError(null);
@@ -124,7 +143,7 @@ export function DirectChat({ friend, onClose }: DirectChatProps) {
           <button
             type="submit"
             aria-label="Enviar mensaje"
-            disabled={!newMessage.trim() || sending}
+            disabled={!currentUserId || !newMessage.trim() || sending}
             aria-busy={sending || undefined}
             className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-brand-gold text-[#0a0a0a] transition-colors hover:bg-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:opacity-50"
           >
@@ -140,6 +159,8 @@ export function DirectChat({ friend, onClose }: DirectChatProps) {
             <Skeleton className="ml-auto h-14 w-1/2" />
             <Skeleton className="h-14 w-3/5" />
           </div>
+        ) : !currentUserId ? (
+          <p role="alert">No se pudo verificar la conversación. Vuelve a abrir el chat.</p>
         ) : messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center py-12 text-center">
             <MessageCircle className="mb-3 h-9 w-9 text-[#c5a059]" aria-hidden="true" />
@@ -149,7 +170,7 @@ export function DirectChat({ friend, onClose }: DirectChatProps) {
         ) : (
           <ul className="space-y-3">
             {messages.map((msg) => {
-              const isMe = currentUserId ? msg.sender_id === currentUserId : msg.sender_id !== friend.profile.id;
+              const isMe = msg.sender_id === currentUserId;
               return (
                 <li key={msg.id} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
                   <div

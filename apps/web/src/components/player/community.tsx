@@ -35,8 +35,7 @@ export function CommunityProvider({ userId, children }: { userId: string; childr
     choose(null)
   }
   const { invite, send, setNotice, notice, open } = community
-  function answer(accept: boolean) {
-    if (!invite) return
+  function answer(id: string, accept: boolean) {
     if (accept) {
       const issue = getBlockingBrowserRequirements()[0]
       if (issue) return setNotice(issue.hint)
@@ -44,15 +43,15 @@ export function CommunityProvider({ userId, children }: { userId: string; childr
         return setNotice('Gira el teléfono en horizontal y pulsa Aceptar.')
       }
     }
-    send('answer', { id: invite.id, accept })
+    send('answer', { id, accept })
   }
   const invitation = invite && (
     <section role="status" className="rounded-xl border border-brand-gold bg-surface-wood p-4 text-base shadow-xl">
       <p className="font-semibold text-text-premium">{invite.from} te invita a {invite.table}</p>
       <p className="py-2 text-text-premium">Entrada {formatCurrency(invite.entry)} · Pique {formatCurrency(invite.pique)}</p>
       <div className="flex gap-3">
-        <button type="button" className={compact} onClick={() => answer(false)}>Rechazar</button>
-        <button type="button" className={playerButton.primary + ' flex-1'} onClick={() => answer(true)}>Aceptar</button>
+        <button type="button" className={compact} onClick={() => answer(invite.id, false)}>Rechazar</button>
+        <button type="button" className={playerButton.primary + ' flex-1'} onClick={() => answer(invite.id, true)}>Aceptar</button>
       </div>
     </section>
   )

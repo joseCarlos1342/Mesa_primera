@@ -12,6 +12,13 @@ describe('FriendsList', () => {
   const onChat = jest.fn(); const onRemove = jest.fn(); const onAction = jest.fn(); const onRefresh = jest.fn(); const onAdd = jest.fn()
   beforeEach(() => { jest.clearAllMocks(); (inviteToPlay as jest.Mock).mockResolvedValue({ success: true }); (updateFriendNickname as jest.Mock).mockResolvedValue({ success: true }) })
 
+  it('conserva una sola arroba para el apodo público', () => {
+    render(<FriendsList friends={[{ ...friend, profile: { ...friend.profile, username: '@beto' } }]}
+      onChat={onChat} onRemove={onRemove} onAction={onAction} onRefresh={onRefresh} />)
+    expect(screen.getByText(/· @beto/)).toBeVisible()
+    expect(screen.queryByText(/@@beto/)).toBeNull()
+  })
+
   it('mapea el estado de presencia a su etiqueta y colores', () => {
     expect(presenceOf('online').label).toBe('En línea')
     expect(presenceOf('in-game').label).toBe('En partida')
