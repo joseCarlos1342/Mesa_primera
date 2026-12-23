@@ -166,6 +166,110 @@ describe("LiveKitModerationService", () => {
     expect(JSON.stringify(vi.mocked(AlertService.emitAsync).mock.calls)).not.toContain("cuenta-privada");
   });
 
+  it("sin proveedor ni asiento efímero no confirma ni deja una baja contra una cuenta", async () => {
+    const room = {roomId:"mesa"};
+    vi.stubEnv("LIVEKIT_URL", undefined);
+    try {
+      await expect(clearPreviousVoices(room, "u1", "actual")).resolves.toBe(true);
+      await expect(retireVoiceSeat(room, "u1", "u1")).resolves.toBe(false);
+      expect(redis.zadd).not.toHaveBeenCalled();
+      expect(removeParticipant).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("si el acuse no se puede leer vuelve a intentar solo el asiento antiguo", async () => {
+    const room = {roomId:"mesa"};
+    const seat = "seat-00000000-0000-4000-8000-000000000014";
+    removeParticipant.mockRejectedValueOnce(Error("sin conexión"));
+    vi.mocked(redis.get).mockRejectedValueOnce(Error("lectura")).mockRejectedValueOnce(Error("lectura"));
+    await expect(retireVoiceSeat(room,"u1",seat)).resolves.toBe(false);
+    await expect(clearPreviousVoices(room,"u1","actual")).resolves.toBe(true);
+    expect(removeParticipant).toHaveBeenCalledTimes(2);
+    expect(removeParticipant).toHaveBeenLastCalledWith("mesa",seat,{revokeTokenTs:expect.any(BigInt)});
+    expect(redis.zrem).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("voice-removals"),JSON.stringify(["mesa",seat]));
+  });
+
+  it("ignora retiradas mal formadas y procesa solo el asiento válido del lote", async () => {
+    const seat = "seat-00000000-0000-4000-8000-000000000013";
+    const entry = JSON.stringify(["mesa", seat]);
+    vi.mocked(redis.eval).mockResolvedValueOnce(['[1,"cuenta"]','["mesa",42]','["mesa","cuenta"]',entry]);
+    await retryVoiceRemovals();
+    expect(removeParticipant).toHaveBeenCalledExactlyOnceWith("mesa", seat, {revokeTokenTs: expect.any(BigInt)});
+    expect(redis.zrem).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("voice-removals"), entry);
+  });
+
+  it("un proveedor lento no solapa dos lotes ni impide el sondeo siguiente", async () => {
+    vi.useFakeTimers();
+    const entry = JSON.stringify(["mesa", "seat-00000000-0000-4000-8000-000000000013"]);
+    const pending = Promise.withResolvers<void>();
+    removeParticipant.mockReturnValueOnce(pending.promise);
+    vi.mocked(redis.eval).mockResolvedValueOnce([entry]).mockResolvedValueOnce([]);
+    const stop = startVoiceRemovals();
+    try {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(redis.eval).toHaveBeenCalledTimes(1);
+      expect(removeParticipant).toHaveBeenCalledTimes(1);
+      expect(redis.zrem).not.toHaveBeenCalled();
+      pending.resolve();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(redis.eval).toHaveBeenCalledTimes(2);
+      expect(redis.zrem).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("voice-removals"), entry);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["reserva","limpieza"])("aísla un fallo tardío de %s sin repetir la revocación", async stage => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reservation = Promise.withResolvers<string[]>();
+    vi.mocked(redis.eval).mockReturnValueOnce(reservation.promise);
+    try {
+      const result = retryVoiceRemovals().catch((error:unknown) => error);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await result).toEqual(Error("Redis no respondió a tiempo"));
+      if (stage === "reserva") {
+        reservation.reject(Error("expirado"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(removeParticipant).not.toHaveBeenCalled();
+        expect(redis.zrem).not.toHaveBeenCalled();
+      } else {
+        vi.mocked(redis.zrem).mockRejectedValueOnce(Error("limpieza"));
+        reservation.resolve([JSON.stringify(["mesa","seat-00000000-0000-4000-8000-000000000013"])]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(removeParticipant).toHaveBeenCalledTimes(1);
+        expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("respuesta tardía"));
+      }
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("un rechazo sin Error del proveedor y de la alerta no se convierte en un acuse", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const seat = "seat-00000000-0000-4000-8000-000000000013";
+      vi.mocked(redis.zadd).mockRejectedValueOnce(Error()).mockRejectedValueOnce(Error());
+      vi.mocked(AlertService.emitAsync).mockRejectedValueOnce(Error("aviso"));
+      removeParticipant.mockRejectedValueOnce("detalle privado");
+      getParticipant.mockRejectedValueOnce("detalle privado");
+      await expect(retireVoiceSeat({roomId:"mesa"},"jugador",seat)).resolves.toBe(false);
+      await expect(LiveKitModerationService.muteParticipant("mesa", seat)).resolves.toBe(false);
+      expect(redis.setex).not.toHaveBeenCalled();
+      expect(updateParticipant).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("registrar la alerta"), {room:"mesa",seat});
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("expulsando"), "unknown");
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("moderar"), "unknown");
+      expect(JSON.stringify(log.mock.calls)).not.toContain("detalle privado");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it.each(["eval", "setex"] as const)("termina la retirada una vez aunque %s responda fuera de plazo", async command => {
     vi.useFakeTimers();
     const seat = "seat-00000000-0000-4000-8000-000000000012";
