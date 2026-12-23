@@ -489,7 +489,8 @@ function GameRoomSession() {
         joinedRoom.onLeave((code) => {
           if (cancelled() || activeRoom !== joinedRoom) return
           activeRoom = undefined
-          if (code === SEAT_RELEASED_CLOSE_CODE || code === 1000) return seatReleased()
+          // El motor cierra con 4000 la pestaña a la que sustituyó otra conexión.
+          if (code === SEAT_RELEASED_CLOSE_CODE || code === 4000 || code === 1000) return seatReleased()
           reconnectDeadline(roomId)
           setRoom(null)
           setError('')
