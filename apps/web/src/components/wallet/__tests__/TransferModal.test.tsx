@@ -36,6 +36,12 @@ beforeEach(() => {
   }))
 })
 
+it('oculta la opción de envío si no hay otro asiento disponible', () => {
+  render(<TransferModal balance={wallet.balance_cents} className="" table={{ room: {} as never, recipients: [], minEntry: 0 }} />)
+  expect(screen.queryByRole('button', { name: 'Enviar fichas' })).toBeNull()
+  expect(mockStatus).not.toHaveBeenCalled()
+})
+
 it('recibir no consume el envío y confirmar dos veces genera una sola operación', async () => {
   open('50000', ' Beto ')
   const confirm = await screen.findByRole('button', { name: 'Confirmar envío' })
@@ -176,7 +182,7 @@ it.each(['consulta', 'destinatario', 'envío'])('descarta una respuesta tardía 
     if (stage === 'consulta') {
       mockStatus.mockReturnValueOnce(late.promise)
       render(<TransferModal balance={wallet.balance_cents} className=""
-        table={{ room: {} as never, recipients: [], minEntry: 0 }} />)
+        table={{ room: {} as never, recipients: [{ id: 'p2', username: 'Beto' }], minEntry: 0 }} />)
       fireEvent.click(button('Enviar fichas'))
     } else {
       if (stage === 'destinatario') mockLookup.mockReturnValueOnce(late.promise)

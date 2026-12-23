@@ -780,7 +780,10 @@ describe('SupabaseService — Extended Coverage', () => {
 
     it('transferFromTable llama a transfer_from_table y devuelve el recibo', async () => {
       mockRpc.mockResolvedValue({
-        data: { success: true, idempotent: false, recipient_name: 'Ana', sender_balance_after: 90000 },
+        data: {
+          success: true, idempotent: false, recipient_name: 'Ana', sender_balance_after: 90000,
+          operation_id: 'op-1', recipient_id: 'recipient-1', amount_cents: 100000,
+        },
         error: null,
       });
       const input = { operationId: 'op-1', senderId: 'sender-1', roomId: 'room-1', recipientId: 'recipient-1', amountCents: 100000 };
@@ -810,9 +813,34 @@ describe('SupabaseService — Extended Coverage', () => {
       await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
 
       mockRpc.mockResolvedValueOnce({ data: { success: true, recipient_name: 7, sender_balance_after: '1' }, error: null });
-      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({
-        success: true, idempotent: false, recipientName: undefined, senderBalanceAfter: undefined,
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
+    });
+
+    it.each([
+      { operation_id: undefined },
+      { operation_id: 'op-2' },
+      { recipient_id: 'c' },
+      { amount_cents: 100001 },
+      { sender_balance_after: -1 },
+      { sender_balance_after: 0.01 },
+      { sender_balance_after: Number.MAX_SAFE_INTEGER + 1 },
+      { idempotent: 'true' },
+    ])('no confirma un recibo incoherente (%j) y permite recuperar el original', async (change) => {
+      const input = { operationId: 'OP-1', senderId: 's', roomId: 'r', recipientId: 'B', amountCents: 100000 };
+      const receipt = {
+        success: true, idempotent: true, operation_id: 'op-1', recipient_id: 'b',
+        amount_cents: 100000, sender_balance_after: 0, recipient_name: null,
+      };
+      mockRpc.mockResolvedValueOnce({ data: { ...receipt, ...change }, error: null });
+
+      await expect(SupabaseService.transferFromTable(input)).resolves.toMatchObject({
+        success: false, retryable: true,
       });
+      mockRpc.mockResolvedValueOnce({ data: receipt, error: null });
+      await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({
+        success: true, idempotent: true, recipientName: undefined, senderBalanceAfter: 0,
+      });
+      expect(mockRpc.mock.calls.at(-1)).toEqual(mockRpc.mock.calls.at(-2));
     });
 
     it('validateSupervisionToken consumes a matching token atomically', async () => {

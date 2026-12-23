@@ -406,6 +406,31 @@ describe('envío en sala de espera', () => {
     }
   })
 
+  it('conserva la orden sin reenviar a otro asiento si Beto se desconecta tras un fallo', async () => {
+    const players = makePlayers()
+    const { props, room, onMessage, rerender } = showTable(players)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'p2' } })
+    fireEvent.change(screen.getByLabelText('Cantidad de fichas'), { target: { value: '1000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar envío' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar envío' }))
+    const request = (room.send as jest.Mock).mock.calls[0][1]
+    const receive = (onMessage as jest.Mock).mock.calls[0][1]
+    receive({ operationId: request.operationId, success: false, retryable: true, error: 'Sin confirmar' })
+    await screen.findByRole('button', { name: 'Reintentar envío' })
+
+    for (const id of ['p3', 'p2']) {
+      const others = players.map(p => p.id === 'p2' ? { ...p, id, connected: id !== 'p2' } : p)
+      rerender(<WaitingRoom {...props} players={others} />)
+      expect(screen.getByRole('dialog')).toHaveTextContent(/historial/i)
+      expect(screen.queryByRole('button', { name: /Reintentar envío|Editar/ })).toBeNull()
+    }
+
+    rerender(<WaitingRoom {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar envío' }))
+    expect(room.send).toHaveBeenCalledTimes(2)
+    expect(room.send).toHaveBeenLastCalledWith('beta-transfer', request)
+  })
+
   it('no admite destinatario ausente, su salida al confirmar ni cuenta atrás', async () => {
     const players = [...makePlayers(), { id: 'p3', nickname: 'Caro', chips: 5_000_000, isReady: false, connected: true }]
     const { props, rerender, room } = showTable(players)

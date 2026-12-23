@@ -1618,14 +1618,19 @@ export class SupabaseService {
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
       if (typeof data?.error === 'string') return { success: false, error: data.error, retryable: false };
-      if (data?.success !== true) {
+      if (data?.success !== true ||
+          data.operation_id !== input.operationId.toLowerCase() ||
+          data.recipient_id !== input.recipientId.toLowerCase() ||
+          data.amount_cents !== input.amountCents ||
+          !Number.isSafeInteger(data.sender_balance_after) || data.sender_balance_after < 0 ||
+          typeof data.idempotent !== 'boolean') {
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
       return {
         success: true,
-        idempotent: data.idempotent === true,
+        idempotent: data.idempotent,
         recipientName: typeof data.recipient_name === 'string' ? data.recipient_name : undefined,
-        senderBalanceAfter: typeof data.sender_balance_after === 'number' ? data.sender_balance_after : undefined,
+        senderBalanceAfter: data.sender_balance_after,
       };
     } catch (e) {
       console.error('[SupabaseService] transfer_from_table falló.');
