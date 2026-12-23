@@ -466,3 +466,14 @@ describe('admin table actions', () => {
     await expect(getLobbyTables()).rejects.toThrow('tables failed')
   })
 })
+
+it('limita la consulta al asiento o su referencia', async () => {
+  const limit = jest.fn().mockResolvedValue({ data: [{ id: 'l1', user: null }], error: null })
+  const or = jest.fn(() => ({ limit }))
+  const ledger = { select: jest.fn(() => ({ or })) }
+  ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], ledger: [ledger] }))
+  const id = '00000000-0000-4000-8000-000000000010'
+  await expect(getLedgerEntries(1, id)).resolves.toMatchObject([{ id: 'l1' }])
+  expect(or).toHaveBeenCalledWith('id.eq.' + id + ',reference_id.eq.' + id)
+  expect(limit).toHaveBeenCalledWith(1)
+})

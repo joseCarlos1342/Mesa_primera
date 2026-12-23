@@ -28,7 +28,7 @@ function buildSupabase({ user = adminUser, role = 'admin', rpcResult = { data: [
   user?: typeof adminUser | null
   role?: string | null
   rpcResult?: { data: unknown; error: { message: string } | null }
-  recoveryRows?: { id: string; game_id: string; acknowledged_at: string | null }[]
+  recoveryRows?: { id: string; game_id: string; acknowledged_at: string | null }[] | null
   recoveryError?: { message: string } | null
 } = {}) {
   const profileQuery = profileRoleQuery(role)
@@ -127,8 +127,9 @@ describe('getAdminRecoveryIncidentPage', () => {
     jest.clearAllMocks()
   })
 
-  it('valida filtros y solicita una página terminal con cursor estable', async () => {
+  it.each([{ recoveryRows: [] }, { recoveryRows: null }])('valida filtros y cursor sin metadatos de incidencia (%j)', async ({ recoveryRows }) => {
     const supabase = buildSupabase({
+      recoveryRows,
       rpcResult: {
         data: [{
           game_id: '00000000-0000-0000-0000-000000000111',

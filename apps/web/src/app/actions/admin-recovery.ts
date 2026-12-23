@@ -1,6 +1,6 @@
 'use server'
 
-import { hasAal2 } from './admin-guard'
+import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
@@ -118,17 +118,7 @@ export type AdminRecoveryRefund = {
 
 async function verifyAdmin() {
   const supabase = await createClient()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData.user) throw new Error('No autenticado')
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userData.user.id)
-    .single()
-
-  if (profile?.role !== 'admin') throw new Error('Acceso denegado')
-  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
+  await ensureAdminWithAal2(supabase)
   return supabase
 }
 
@@ -256,12 +246,11 @@ export async function reconcileRecoveryRefund(input: {
   alreadyReconciled: boolean
 }>> {
   const parsed = reconcileRecoveryRefundSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Refund inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
-  const supabase = await verifyAdmin()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData.user) return { error: 'No autenticado' }
-  const rateLimit = await checkRateLimit(`rate_limit:admin_recovery_reconcile:${userData.user.id}:${parsed.data.refundId}`, 3, 3600)
+  const supabase = await createClient()
+  const adminId = await ensureAdminWithAal2(supabase)
+  const rateLimit = await checkRateLimit(`rate_limit:admin_recovery_reconcile:${adminId}:${parsed.data.refundId}`, 3, 3600)
   if (!rateLimit.success) return { error: 'Demasiados intentos de conciliación. Inténtalo más tarde.' }
   const { data, error } = await supabase.rpc('reconcile_game_recovery_refund', {
     p_refund_id: parsed.data.refundId,
@@ -323,7 +312,7 @@ export async function acknowledgeRecoveryIncident(incidentId: string): Promise<R
   alreadyAcknowledged: boolean
 }>> {
   const parsedIncidentId = recoveryIncidentIdSchema.safeParse(incidentId)
-  if (!parsedIncidentId.success) return { error: parsedIncidentId.error.issues[0]?.message ?? 'Incidente inválido' }
+  if (!parsedIncidentId.success) return { error: parsedIncidentId.error.issues[0].message }
 
   const supabase = await verifyAdmin()
   const { data, error } = await supabase.rpc('acknowledge_game_recovery_incident', {
@@ -358,7 +347,7 @@ export async function closeRecoveryIncident(input: {
   alreadyClosed: boolean
 }>> {
   const parsed = closeRecoveryIncidentSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Cierre inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
   const supabase = await verifyAdmin()
   const { data, error } = await supabase.rpc('close_game_recovery_incident', {

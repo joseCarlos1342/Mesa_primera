@@ -60,6 +60,32 @@ describe('GET /api/admin/recovery/export', () => {
     expect(getAdminRecoveryIncidentExport).toHaveBeenCalledWith({ status: 'manual_review' })
   })
 
+  it.each([['sesión', 401], ['perfil', 403]] as const)('no exporta con un error de %s', async (stage, status) => {
+    const error = new Error('sin confirmar')
+    if (stage === 'sesión') getUser.mockResolvedValue({ data: { user: { id: 'admin-1' } }, error })
+    else single.mockResolvedValue({ data: { role: 'admin' }, error })
+    const response = await GET(new Request('http://localhost/api/admin/recovery/export'))
+    expect(response.status).toBe(status)
+    expect(checkRateLimit).not.toHaveBeenCalled()
+    expect(getAdminRecoveryIncidentExport).not.toHaveBeenCalled()
+  })
+
+  it('rechaza fechas invertidas antes de consultar incidentes', async () => {
+    const response = await GET(new Request('http://localhost/api/admin/recovery/export?from=2026-07-02&to=2026-07-01'))
+    expect(response.status).toBe(400)
+    expect(getAdminRecoveryIncidentExport).not.toHaveBeenCalled()
+  })
+
+  it('admite una sola fecha de inicio y conserva las celdas ausentes en el CSV', async () => {
+    ;(getAdminRecoveryIncidentExport as jest.Mock).mockResolvedValue([{
+      roomId: 'Mesa "A"', gameId: 'g1', cause: 'caída', status: 'manual_review',
+      resolutionReason: null, completedRefunds: 0, totalRefunds: 2, detectedAt: '2026-07-03', resolvedAt: null,
+    }])
+    const response = await GET(new Request('http://localhost/api/admin/recovery/export?from=2026-07-02'))
+    expect(getAdminRecoveryIncidentExport).toHaveBeenCalledWith(expect.objectContaining({ from: '2026-07-02', to: undefined }))
+    expect((await response.text()).split('\r\n')[1]).toBe('"Mesa ""A""","g1","caída","manual_review","","0","2","2026-07-03",""')
+  })
+
   it('rechaza filtros inválidos sin consultar exportación', async () => {
     const response = await GET(new Request('http://localhost/api/admin/recovery/export?status=active') as never)
 

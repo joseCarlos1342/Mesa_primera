@@ -52,6 +52,19 @@ describe('admin audit actions', () => {
     ;(createClient as jest.Mock).mockReset()
   })
 
+  it('conserva la fila sin atribuir nombres si falta el perfil del administrador', async () => {
+    const log = auditLogQuery({ data: [{ id: 'fila', admin_id: 'autor' }], error: null })
+    const profiles = adminProfilesQuery(null)
+    ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
+      profiles: [roleQuery('admin'), profiles], admin_audit_log: [log],
+    }))
+    await expect(getAuditLog({ limit: NaN })).resolves.toEqual([
+      { id: 'fila', admin_id: 'autor', admin: null },
+    ])
+    expect(log.limit).toHaveBeenCalledWith(200)
+    expect(profiles.inFilter).toHaveBeenCalledWith('id', ['autor'])
+  })
+
   it('registra acción admin con defaults derivados del adminId', async () => {
     const insert = jest.fn().mockResolvedValue({ error: null })
     ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({ admin_audit_log: [{ insert }] }))

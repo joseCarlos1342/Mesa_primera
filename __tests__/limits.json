@@ -1,10 +1,10 @@
 {
   "edition": "main",
   "web": {
-    "statements": 37,
-    "branches": 248,
+    "statements": 35,
+    "branches": 219,
     "functions": 2,
-    "lines": 37
+    "lines": 35
   },
   "game-server": {
     "statements": 0,
@@ -101,7 +101,17 @@
       "apps/web/src/app/actions/replays.ts",
       "apps/web/src/app/(player)/replays/[gameId]/page.tsx",
       "apps/web/src/components/replay/ReplayBoard.tsx",
-      "apps/web/src/components/IssueAttachmentComposer.tsx"
+      "apps/web/src/components/IssueAttachmentComposer.tsx",
+      "apps/web/src/app/actions/admin-audit.ts",
+      "apps/web/src/app/actions/admin-broadcast.ts",
+      "apps/web/src/app/actions/admin-dashboard-metrics.ts",
+      "apps/web/src/app/actions/admin-ledger.ts",
+      "apps/web/src/app/actions/admin-nav.ts",
+      "apps/web/src/app/actions/admin-rake.ts",
+      "apps/web/src/app/actions/admin-recovery.ts",
+      "apps/web/src/app/actions/admin-sanctions.ts",
+      "apps/web/src/app/actions/admin-settings.ts",
+      "apps/web/src/app/api/admin/recovery/export/route.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",
