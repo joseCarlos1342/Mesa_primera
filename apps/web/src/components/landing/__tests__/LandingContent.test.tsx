@@ -7,7 +7,7 @@ import { DeckBoard } from '../sections/DeckBoard'
 
 jest.mock('next/image', () => ({
   __esModule: true,
-  default: ({ priority: _priority, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { priority?: boolean }) => (
+  default: ({ priority: _priority, unoptimized: _unoptimized, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { priority?: boolean; unoptimized?: boolean }) => (
     <img {...props} alt={props.alt ?? ''} />
   ),
 }))
@@ -77,6 +77,7 @@ function tutorialsSection(): HTMLElement {
 describe('LandingContent', () => {
   beforeEach(() => {
     global.fetch = jest.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve('WEBVTT\n') }) as unknown as typeof fetch
+    jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     observers = []
     Object.defineProperty(window, 'IntersectionObserver', {
       writable: true,
@@ -96,6 +97,7 @@ describe('LandingContent', () => {
   })
 
   afterEach(() => {
+    jest.restoreAllMocks()
     jest.clearAllMocks()
     Object.defineProperty(window, 'IntersectionObserver', { writable: true, configurable: true, value: originalIntersectionObserver })
     Element.prototype.scrollIntoView = originalScrollIntoView
@@ -256,6 +258,10 @@ describe('LandingContent', () => {
     })
 
     expect(screen.getAllByRole('button', { name: 'El club' })[0]).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(screen.getByRole('button', { name: /abrir menú/i }))
+    const menu = within(document.getElementById('menu-movil')!)
+    expect(menu.getByRole('button', { name: 'El club' })).toHaveClass('text-brand-gold-light')
+    expect(menu.getByRole('button', { name: 'Tutoriales' })).not.toHaveClass('text-brand-gold-light')
   })
 
   it('presenta los tres pasos y los enlaces de confianza', () => {
@@ -383,10 +389,10 @@ describe('LandingContent', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('mantiene el foco dentro del tutorial con Tab', () => {
+  it('mantiene el foco dentro del tutorial con Tab', async () => {
     render(<LandingContent />)
 
-    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo iniciar sesión/i }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo iniciar sesión/i })) })
     const dialog = screen.getByRole('dialog')
     const video = dialog.querySelector('video') as HTMLVideoElement
     const back = screen.getByRole('button', { name: /volver a tutoriales/i })
@@ -416,13 +422,15 @@ describe('LandingContent', () => {
     expect(firstGame).toHaveTextContent('Vertical y mesa horizontal')
   })
 
-  it('ignora Tab cuando el diálogo no tiene elementos enfocables', () => {
+  it('conserva el foco en un diálogo sin controles al pulsar Tab', async () => {
     render(<LandingContent />)
 
-    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo cargar saldo/i }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo cargar saldo/i })) })
     const dialog = screen.getByRole('dialog')
     dialog.querySelectorAll('button, video').forEach((el) => el.remove())
-    expect(() => fireEvent.keyDown(dialog, { key: 'Tab' })).not.toThrow()
+    dialog.focus()
+    expect(fireEvent.keyDown(dialog, { key: 'Tab' })).toBe(false)
+    expect(dialog).toHaveFocus()
   })
 
   it('renderiza las preguntas frecuentes como acordeón con el texto en el DOM', () => {
@@ -432,6 +440,27 @@ describe('LandingContent', () => {
     expect(screen.getByRole('heading', { name: /¿dónde queda primera riverada los 4 ases/i, level: 3 })).toBeInTheDocument()
     expect(screen.getByText(/valida tu número de celular/i)).toBeInTheDocument()
     expect(document.querySelectorAll('#faq details')).toHaveLength(4)
+  })
+
+  it('ofrece el mapa sin depender de IntersectionObserver', () => {
+    Object.defineProperty(window, 'IntersectionObserver', { writable: true, configurable: true, value: undefined })
+    render(<LandingContent />)
+    expect(screen.getByTestId('location-map-dynamic')).toBeVisible()
+    expect(screen.queryByText('Cargando mapa…')).toBeNull()
+  })
+
+  it('abre y cierra el tutorial incluso si el documento perdió el foco', () => {
+    render(<LandingContent />)
+    const card = document.getElementById('instalar-app')!
+    const active = jest.spyOn(document, 'activeElement', 'get').mockReturnValueOnce(null)
+    try {
+      fireEvent.click(card)
+      const dialog = screen.getByRole('dialog')
+      fireEvent.click(dialog)
+      expect(dialog).not.toBeInTheDocument()
+    } finally {
+      active.mockRestore()
+    }
   })
 
   it('carga el mapa solo cuando su espacio entra en pantalla', () => {

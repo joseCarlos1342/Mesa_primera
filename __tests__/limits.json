@@ -2,7 +2,7 @@
   "edition": "main",
   "web": {
     "statements": 9,
-    "branches": 128,
+    "branches": 118,
     "functions": 1,
     "lines": 9
   },
@@ -148,7 +148,12 @@
       "apps/web/src/components/dashboard/PlayerDashboard.tsx",
       "apps/web/src/components/navigation/BottomNav.tsx",
       "apps/web/src/components/IssueAttachmentList.tsx",
-      "apps/web/src/components/rules/RulebookAccordion.tsx"
+      "apps/web/src/components/rules/RulebookAccordion.tsx",
+      "apps/web/src/components/landing/LandingNav.tsx",
+      "apps/web/src/components/landing/LocationMap.tsx",
+      "apps/web/src/components/landing/sections/FaqLocation.tsx",
+      "apps/web/src/components/landing/sections/TutorialsSection.tsx",
+      "apps/web/src/components/landing/tutorials/TutorialVideoPlayer.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

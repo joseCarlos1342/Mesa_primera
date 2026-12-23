@@ -69,8 +69,6 @@ export function LocationMapInner() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!containerRef.current) return
-
     let map: import('maplibre-gl').Map | null = null
     // La importación es asíncrona: si el efecto se limpia antes (StrictMode, navegación rápida),
     // no se debe crear el mapa; si no, quedan dos instancias superpuestas en el mismo contenedor.
