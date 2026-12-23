@@ -26,6 +26,10 @@ import { createHash } from 'node:crypto';
 import { stableJson } from '../RecoveryPolicy';
 import type { RecoverySnapshotV1 } from '../../rooms/MesaRoom';
 import {boot} from '@colyseus/testing';
+import type { Client } from 'colyseus';
+import config from '@colyseus/tools';
+import { createRecoveredDiscardRoom } from '../../rooms/RecoveredDiscardRoom';
+import { readDiscardReceipt, readSuccessorReceipt } from '../RecoverySuccessor';
 
 describe('identidad del asiento de jugador', () => {
   it('exige rol player confirmado y el mismo usuario autenticado, también en recovery', async () => {
@@ -147,8 +151,188 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       fence: 5, checkpoint_version: 11, base_state_hash: baseHash, operation_id: operationId, private_state: state };
   }
 
+  it.each([null, 'respuesta', []])('rechaza un recibo sin estructura %j', data => {
+    expect(() => readDiscardReceipt(input, data)).toThrow('Recibo de descarte inválido');
+    expect(() => readSuccessorReceipt(input, data)).toThrow('Recibo de sucesor inválido');
+  });
+
+  it('rechaza partidas sin estado y descartes duplicados o que siguen en la mano', () => {
+    const row = {...discardReceipt(), checkpoint_version: 12, discard_operation_id: operationId};
+    const state = row.private_state;
+    state.gameState.turnPlayerId = 's2';
+    const mano = state.players[0];
+    mano.publicState.hasActed = true;
+    mano.publicState.cardCount = 2;
+    mano.serverState.cards = '01-C,02-C';
+    mano.serverState.pendingDiscardCards = ['03-C','04-C'];
+    state.deck = ['03-C','04-C'];
+    expect(readDiscardReceipt(input, row)?.checkpointVersion).toBe(12);
+    expect(() => readDiscardReceipt(input, {...row, private_state:{...state, gameState:null}}))
+      .toThrow('Recibo de descarte inválido');
+    for (const pending of [['03-C'], ['03-C','03-C'], ['03-C','01-C'], ['03-C',' ']]) {
+      mano.serverState.pendingDiscardCards = pending;
+      state.deck = [...pending];
+      expect(() => readDiscardReceipt(input, row)).toThrow('Recibo de descarte inválido');
+    }
+  });
+
+  it.each(['ausente','retirada','en espera'])('exige una Mano activa en los pasos siguientes (%s)', reason => {
+    const row = {...discardReceipt(), checkpoint_version: 13, discard_operation_id: operationId, step_operation_id: operationId};
+    const state = row.private_state;
+    state.gameState.phase = 'COMPLETAR_DESCARTE';
+    state.gameState.turnPlayerId = 's2';
+    for (const [i, seat] of state.players.entries()) {
+      seat.serverState.cards = i ? '01-O,02-O,03-O,04-O' : '01-C,02-C,03-C,04-C';
+      Object.assign(seat.publicState, {hasActed:true, cardCount:4});
+    }
+    state.deck = ['05-C'];
+    expect(readDiscardReceipt(input,row)?.stepOperationId).toBe(operationId);
+    if (reason === 'ausente') state.gameState.activeManoId = 'sin-asiento';
+    if (reason === 'retirada') state.players[0].publicState.isFolded = true;
+    if (reason === 'en espera') state.players[0].publicState.isWaiting = true;
+    expect(() => readDiscardReceipt(input, row)).toThrow('Recibo de descarte inválido');
+  });
+
+  function recoveredRoom() {
+    const state = discardReceipt().private_state;
+    const capture = { ...input, checkpointVersion: 11, privateState: state, fence: 5,
+      operationId, baseStateHash: receipt(state).state_hash };
+    const service = {
+      loadSuccessorDiscard: vi.fn<CrashRecoveryService['loadSuccessorDiscard']>().mockResolvedValue(capture),
+      applyRecoveredDiscard: vi.fn<CrashRecoveryService['applyRecoveredDiscard']>().mockResolvedValue(false),
+      applyNextRecoveredDiscard: vi.fn<CrashRecoveryService['applyNextRecoveredDiscard']>().mockResolvedValue(false),
+      dealRecoveredReplacements: vi.fn<CrashRecoveryService['dealRecoveredReplacements']>().mockResolvedValue(false),
+    };
+    const DiscardRoom = createRecoveredDiscardRoom(service, input);
+    const room = new DiscardRoom();
+    room.roomId = input.roomId;
+    const hide = vi.spyOn(room, 'setPrivate').mockResolvedValue(undefined);
+    const timer = vi.spyOn(room.clock, 'setTimeout');
+    const disconnect = vi.spyOn(room, 'disconnect').mockResolvedValue(undefined);
+    type Handler = (client: Client, message?: unknown) => unknown;
+    const handlers = new Map<string, Handler>();
+    vi.spyOn(room, 'onMessage').mockImplementation((name, handler) => {
+      if (typeof handler !== 'function') throw Error('Falta el manejador');
+      handlers.set(String(name), handler as Handler);
+      return () => handlers.delete(String(name));
+    });
+    function connect() {
+      const send = vi.fn();
+      const client = { auth: users[0], ref: {readyState: WebSocket.OPEN}, send } as unknown as Client;
+      room.clients.push(client);
+      return {client, send, join: () => room.onJoin(client, {}, users[0]),
+        discard: (msg: unknown) => handlers.get('discard')!(client, msg),
+        sync: () => handlers.get('request-resync')!(client) };
+    }
+    return {room, service, capture, hide, timer, disconnect, connect};
+  }
+
+  it.each(['sin captura', 'sin Mano'])('no habilita descartes %s', async reason => {
+    const {room, service, capture, hide, timer} = recoveredRoom();
+    if (reason === 'sin captura') service.loadSuccessorDiscard.mockResolvedValue(null);
+    else capture.privateState.gameState.activeManoId = 'desconocida';
+    const failure = await room.onCreate().catch((cause: unknown) => cause);
+    expect(failure).toEqual(new Error('Descarte no disponible'));
+    expect(hide).toHaveBeenCalledExactlyOnceWith(true);
+    expect(timer).not.toHaveBeenCalled();
+  });
+
+  it('mantiene la sala privada durante una ventana de 60 segundos sin renovarla por reingresos', async () => {
+    const {room, connect, timer, disconnect, service} = recoveredRoom();
+    await room.onCreate();
+    const first = connect();
+    service.loadSuccessorDiscard.mockResolvedValueOnce(null);
+    await expect(first.join()).rejects.toThrow('Descarte no disponible');
+    expect(first.send).toHaveBeenCalledExactlyOnceWith('recovery-unavailable', {});
+    room.onLeave(first.client);
+    const current = connect();
+    await current.join();
+    await expect(connect().join()).rejects.toThrow('Asiento ocupado');
+    room.onLeave(first.client);
+    await first.sync();
+    await first.discard({operationId, cards: []});
+    expect(first.send).toHaveBeenCalledTimes(1);
+    expect(service.applyRecoveredDiscard).not.toHaveBeenCalled();
+    await current.sync();
+    expect(current.send).toHaveBeenCalledTimes(2);
+    expect(current.send).toHaveBeenLastCalledWith('private-cards', ['02-C']);
+    expect(timer).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 60_000);
+    expect(disconnect).not.toHaveBeenCalled();
+    timer.mock.calls[0][0]();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('descarta lecturas anteriores sin reenviar cartas ni pedir otro reparto', async () => {
+    const {room, connect, service, capture} = recoveredRoom();
+    await room.onCreate();
+    const seat = connect();
+    service.loadSuccessorDiscard.mockResolvedValueOnce({...capture, checkpointVersion: 14});
+    await seat.join();
+    const previous = structuredClone(capture);
+    previous.checkpointVersion = 13;
+    previous.privateState.gameState.phase = 'COMPLETAR_DESCARTE';
+    previous.privateState.players[0].serverState.pendingDiscardCards = ['03-C'];
+    service.loadSuccessorDiscard.mockResolvedValueOnce(previous);
+    await seat.sync();
+    expect(seat.send).toHaveBeenCalledExactlyOnceWith('private-cards', ['02-C']);
+    expect(service.dealRecoveredReplacements).not.toHaveBeenCalled();
+    service.loadSuccessorDiscard.mockResolvedValueOnce({...previous, checkpointVersion: 15});
+    await seat.sync();
+    expect(service.dealRecoveredReplacements).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      connected: [users[0]], roomId: input.roomId, baseVersion: 10,
+    }));
+    expect(service.loadSuccessorDiscard).toHaveBeenCalledTimes(4);
+  });
+
+  it('rechaza mensajes inválidos y descartes antes de la primera lectura sin escribir', async () => {
+    const {room, connect, service, capture} = recoveredRoom();
+    await room.onCreate();
+    const seat = connect();
+    const read = Promise.withResolvers<typeof capture>();
+    service.loadSuccessorDiscard.mockReturnValueOnce(read.promise);
+    const joining = seat.join();
+    await seat.discard({operationId, cards: []});
+    expect(seat.send).toHaveBeenCalledExactlyOnceWith('discard-result', {accepted:false});
+    read.resolve(capture);
+    await joining;
+    for (const message of [null, 'discard', {}, {operationId, cards: ['01-O','01-O']},
+        {operationId, cards: ['08-O']}, {operationId, cards: [7]}]) {
+      seat.send.mockClear();
+      await seat.discard(message);
+      expect(seat.send).toHaveBeenCalledExactlyOnceWith('discard-result', {accepted:false});
+    }
+    expect(service.applyRecoveredDiscard).not.toHaveBeenCalled();
+    expect(service.applyNextRecoveredDiscard).not.toHaveBeenCalled();
+  });
+
+  it('solo entrega el error de la operación o de la lectura al transporte vigente', async () => {
+    const {room, connect, service, capture} = recoveredRoom();
+    await room.onCreate();
+    const seat = connect();
+    await seat.join();
+    const command = {operationId, cards:['02-C']};
+    service.applyRecoveredDiscard.mockRejectedValueOnce(Error('acuse perdido'));
+    await seat.discard(command);
+    expect(seat.send).toHaveBeenLastCalledWith('recovery-unavailable', {});
+    seat.send.mockClear();
+    const read = Promise.withResolvers<typeof capture>();
+    const write = Promise.withResolvers<boolean>();
+    service.loadSuccessorDiscard.mockReturnValueOnce(read.promise);
+    service.applyRecoveredDiscard.mockReturnValueOnce(write.promise);
+    const syncing = seat.sync();
+    const applying = seat.discard(command);
+    room.onLeave(seat.client);
+    const next = connect();
+    await next.join();
+    read.reject(Error('lectura tardía'));
+    write.reject(Error('acuse tardío'));
+    await Promise.all([syncing, applying]);
+    expect(service.applyRecoveredDiscard).toHaveBeenCalledTimes(2);
+    expect(seat.send).not.toHaveBeenCalled();
+    expect(next.send).toHaveBeenCalledExactlyOnceWith('private-cards', ['02-C']);
+  });
+
   it('tres transportes: descarta solo la Mano y vuelve por identidad tras perder el acuse', async () => {
-    const {createRecoveredDiscardRoom} = await import('../../rooms/RecoveredDiscardRoom');
     const ids = [...users, '00000000-0000-0000-0000-000000000003'];
     const origin = discardReceipt();
     const state = origin.private_state;
@@ -189,7 +373,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       return {data:{accepted:true,operation_id:operationId},error:null};
     });
     const RoomClass = createRecoveredDiscardRoom(service,input);
-    const server = await boot({initializeGameServer:s => {s.define('descarte',RoomClass);}},25687);
+    const server = await boot(config({initializeGameServer:s => {s.define('descarte',RoomClass);}}),25687);
     try {
       const room = await server.createRoom('descarte');
       const join = (i:number) => server.connectTo(room,{userId:ids[i],accessToken:ids[i]});
@@ -211,7 +395,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       await vi.waitFor(()=>expect(thirdInbox).toContainEqual({type:'private-cards',data:[]}));
       b.send('discard',{...cmd,actorId:ids[0]});
       await vi.waitFor(()=>expect(second).toContainEqual({type:'discard-result',data:{accepted:false}}));
-      const closing=room.clients.find(x=>x.sessionId===c.sessionId)!;
+      const closing=room.clients.find((x: Client) =>x.sessionId===c.sessionId)!;
       const socket=vi.spyOn(closing.ref,'readyState','get').mockReturnValue(2);
       first.length=0;
       a.send('discard',cmd);
@@ -313,7 +497,6 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
   });
 
   it('tres transportes: descartes restantes en orden de asiento y reparto sin admins, ledger ni filtraciones', async () => {
-    const {createRecoveredDiscardRoom} = await import('../../rooms/RecoveredDiscardRoom');
     const ids = [...users, '00000000-0000-0000-0000-000000000003'];
     const firstOp = '00000000-0000-0000-0000-000000000041';
     const origin = discardReceipt();
@@ -368,7 +551,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       token === 'admin' ? {userId:ids[0],role:'admin'} : ids.includes(String(token)) ? {userId:String(token),role:'player'} : null);
     const access = vi.spyOn(SupabaseService,'checkTableAccess').mockResolvedValue({blocked:false});
     const service = new CrashRecoveryService();
-    const server = await boot({initializeGameServer:s => {s.define('reemplazos',createRecoveredDiscardRoom(service,input));}},25688);
+    const server = await boot(config({initializeGameServer:s => {s.define('reemplazos',createRecoveredDiscardRoom(service,input));}}),25688);
     try {
       const room = await server.createRoom('reemplazos');
       await expect(server.connectTo(room,{userId:ids[0],accessToken:'admin'})).rejects.toThrow();
@@ -392,7 +575,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       await vi.waitFor(() => expect(ib).toContainEqual({type:'private-cards',data:['01-O','07-E','02-E']}));
       expect(mockRpc).toHaveBeenCalledWith('apply_next_recovered_discard',expect.objectContaining({p_actor_id:ids[1],p_operation_id:op2,p_connected:ids}));
       // Sin el transporte abierto de B no se escribe el último descarte.
-      const closing = room.clients.find(x => x.sessionId === b.sessionId)!;
+      const closing = room.clients.find((x: Client) => x.sessionId === b.sessionId)!;
       const socket = vi.spyOn(closing.ref,'readyState','get').mockReturnValue(2);
       c.send('discard',{operationId:op3,cards:['05-B','06-E']});
       await vi.waitFor(() => expect(ic.filter(m => m.type === 'discard-result')).toHaveLength(2));
@@ -602,7 +785,7 @@ describe("SupabaseService recovery queries", () => {
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
     vi.resetModules();
     try {
-      const { SupabaseService: offline } = await import('../SupabaseService');
+      const { SupabaseService: offline } = await import('../SupabaseService.js');
       expect(await offline.renewResumedGameLease({gameId:'g', recoveredRoomId:'r', ownerId:'o', fence:2}, new AbortController().signal)).toBe(false);
       expect(mockRpc).not.toHaveBeenCalled();
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
@@ -714,7 +897,7 @@ describe("SupabaseService recovery queries", () => {
     try {
       process.env.SUPABASE_SERVICE_ROLE_KEY = '';
       vi.resetModules();
-      const { SupabaseService: withoutKey } = await import('../SupabaseService');
+      const { SupabaseService: withoutKey } = await import('../SupabaseService.js');
       await expect(withoutKey.loadPendingRecoveryCheckpoints()).rejects.toThrow('service_role');
       expect(mockRpc).not.toHaveBeenCalled();
     } finally {

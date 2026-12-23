@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/RecoveredDiscardRoom', 'if (capture.checkpointVersion < seat.version) return false;', '', 'SupabaseRecovery', 'descarta lecturas anteriores sin reenviar cartas'],
+  ['rooms/RecoveredDiscardRoom', "if (!mano) throw new Error('Descarte no disponible');", 'if (!mano) return;', 'SupabaseRecovery', 'no habilita descartes sin Mano'],
+  ['rooms/RecoveredDiscardRoom', "if (this.live(client)) client.send('recovery-unavailable',{});", "client.send('recovery-unavailable',{});", 'SupabaseRecovery', 'solo entrega el error de la operación'],
+  ['services/RecoverySuccessor', 'mano.publicState.cardCount !== 4 || new Set(pending).size !== pending.length ||', 'mano.publicState.cardCount !== 4 ||', 'SupabaseRecovery', 'rechaza partidas sin estado y descartes duplicados'],
   ['index','exitCode = 1;', 'exitCode = 0;', 'CrashProcessHandlers','si una cola falla igualmente cierra'],
   ['index','}, 30_000);', '}, 29_999);', 'CrashProcessHandlers', 'si Socket.IO no cierra el plazo'],
   ['services/community', 'live.entry !== invitation.entry', 'false', 'community-socket', 'no entrega condiciones obsoletas'],
