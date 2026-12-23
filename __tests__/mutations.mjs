@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/MesaRoom', 'this.showdownAutoTimer !== timer || ', '', 'MesaRoomBoundaries', 'ignora la expiración de una muestra anterior tras rearmado'],
+  ['rooms/MesaRoom', 'activePlayers.some(p => !seats.has(p.id))', 'activePlayers.some(p => !p.hasActed && !seats.has(p.id))', 'MesaRoomBoundaries', 'con un asiento inválido de voy'],
+  ['rooms/MesaRoom', 'player && !player.isWaiting && !this.seatOrder.includes(id)', 'false', 'MesaRoomBoundaries', 'con un asiento inválido de pasador con derecho'],
+  ['rooms/MesaRoom', 'message?.playerId !== undefined && message.playerId !== this.state.turnPlayerId', 'false', 'MesaRoomBoundaries', 'un cierre tardío de la primera muestra'],
+  ['rooms/commands/ShowdownCommand', '.filter(p => !p.isFolded && !p.isWaiting);', '.filter(p => !p.isFolded && !p.isWaiting && p.connected);', 'MesaRoomBoundaries', 'tras muestra heredada conserva'],
+  ['rooms/MesaRoom', 'if (!player || player.isWaiting || player.isFolded) return this.lockForUnpayablePot();', 'if (!player || player.isFolded) return this.lockForUnpayablePot();', 'MesaRoomBoundaries', 'reclamante inválido (en espera)'],
   ['rooms/phases/DeclararJuegoPhase', 'p.connected || !p.isAllIn', 'true', 'MesaRoomBoundaries', 'no reabre una declaración contra un único resto'],
   ['rooms/MesaRoom', "const keepRoster = phase === 'APUESTA_4_CARTAS' || this.isLateDecisionPhase;", "const keepRoster = phase === 'APUESTA_4_CARTAS';", 'MesaRoomBoundaries', 'GUERRA espera a quien aún no respondió'],
   ['rooms/MesaRoom', 'p.connected || this.isLateDecisionPhase', 'p.connected', 'MesaRoomBoundaries', 'al retirarse la Mano el siguiente titular'],

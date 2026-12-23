@@ -3090,3 +3090,573 @@ describe('Última decisión antes de la muestra',()=>{
     expect(db.refundPlayer).not.toHaveBeenCalled()
   })
 })
+
+describe('Interrupciones en el registro y en el relevo',()=>{
+  beforeEach(()=>{
+    room.state.phase='PIQUE'
+    room.state.turnPlayerId='b'
+    room.recoveryRosterUserIds=actors.map(p=>p.supabaseUserId)
+    Object.assign(room,{recoveryGameSessionReady:true})
+    db.saveRecoveryCheckpoint.mockResolvedValue({success:true})
+  })
+
+  it('un adaptador sin persistencia no confirma el registro ni da por guardado un turno',async()=>{
+    const save=db.saveRecoveryCheckpoint
+    try{
+      Object.assign(db,{saveRecoveryCheckpoint:undefined})
+      expect(await room.persistRecoveryCheckpoint()).toBe(false)
+      expect(save).not.toHaveBeenCalled()
+      expect(db.recordRecoveryNextTurn).not.toHaveBeenCalled()
+    }finally{
+      db.saveRecoveryCheckpoint=save
+    }
+  })
+
+  it('una escritura fallida en la cola anterior no reemplaza la foto nueva',async()=>{
+    const previous=deferred<boolean>()
+    Object.assign(room,{recoveryCheckpointQueue:previous.promise.then(()=>{throw Error('sin transporte')})})
+    const run=room.persistRecoveryCheckpoint()
+    room.state.turnPlayerId='c'
+    previous.resolve(true)
+    expect(await run).toBe(true)
+    expect(db.saveRecoveryCheckpoint).toHaveBeenCalledOnce()
+    expect(db.saveRecoveryCheckpoint.mock.calls[0][0]).toMatchObject({
+      gameId:'partida',roomId:'mesa',rosterUserIds:['usuario-a','usuario-b','usuario-c'],
+      privateState:{gameState:{turnPlayerId:'b'}},
+    })
+  })
+
+  it('al desechar la sala aborta la renovación actual aunque la solicitud anterior ya respondió',async()=>{
+    db.finishGameSession.mockResolvedValueOnce(true)
+    vi.useFakeTimers()
+    const identity={gameId:'partida',recoveredRoomId:'mesa',ownerId:'propietario',fence:8}
+    const context=room as unknown as {renewResumedLease(id:typeof identity):Promise<boolean>}
+    const first=deferred<boolean>()
+    const second=deferred<boolean>()
+    db.renewResumedGameLease.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const early=context.renewResumedLease(identity)
+    const late=context.renewResumedLease(identity)
+    const [oldSignal,newSignal]=db.renewResumedGameLease.mock.calls.map(c=>c[1] as AbortSignal)
+    first.resolve(true)
+    expect(await early).toBe(true)
+    expect(oldSignal.aborted).toBe(false)
+    expect(newSignal.aborted).toBe(false)
+    await room.onDispose()
+    expect(newSignal.aborted).toBe(true)
+    expect(await late).toBe(false)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(db.renewResumedGameLease).toHaveBeenCalledTimes(2)
+    expect(alert.recoveryManualReview).not.toHaveBeenCalled()
+  })
+
+  it('una sala recuperada que se descarta conserva la evidencia si el canal de revisión está caído',async()=>{
+    Object.assign(room,{restoredGameId:'partida'})
+    room.state.piquePot=200
+    room.piqueContributions.set('a',200)
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('no disponible'))
+    await room.onDispose()
+    await room.onDispose()
+    expect(alert.recoveryManualReview).toHaveBeenCalledExactlyOnceWith('partida','mesa')
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(room.piqueContributions.get('a')).toBe(200)
+    expect(room.state.piquePot).toBe(200)
+  })
+
+  it('al terminar la recuperación fuera de una fase con decisión no instala un reloj',()=>{
+    room.state.phase='LOBBY'
+    const recovered=room as unknown as {resumeRecoveryTimer():void}
+    recovered.resumeRecoveryTimer()
+    expect(room.turnTimer).toBeUndefined()
+    room.state.phase='PIQUE'
+    recovered.resumeRecoveryTimer()
+    expect(room.turnTimer?.active).toBe(true)
+    expect(room.state.turnPlayerId).toBe('b')
+  })
+
+  it('sin conexión para un asiento con saldo insuficiente el aviso no se desvía al vecino',()=>{
+    room.state.phase='LOBBY'
+    room.state.minPique=1300
+    room.clientMap.delete('b')
+    db.getExternalWalletMovements.mockResolvedValue([])
+    room.notifyInsufficientBalance()
+    for(const id of ['a','c']){
+      const notices=vi.mocked(room.clientMap.get(id)!.send).mock.calls.filter(([type])=>type==='insufficient-balance')
+      expect(notices).toHaveLength(1)
+      expect(notices[0][1]).toMatchObject({required:1300,current:1200})
+    }
+    expect(admin.send).not.toHaveBeenCalled()
+  })
+
+  it('sin configuración de entrada el panel muestra el mínimo por defecto y oculta las cartas',()=>{
+    vi.spyOn(room,'metadata','get').mockReturnValueOnce({} as MesaRoom['metadata']).mockReturnValueOnce({} as MesaRoom['metadata'])
+    actors[1].cards='7-O,6-O,5-O,1-O'
+    const view=room.adminOverview()
+    expect(view).toMatchObject({name:'Mesa',min_bet_cents:5_000_000,status:'playing'})
+    expect(JSON.stringify(view)).not.toContain(actors[1].cards)
+  })
+
+  it('un envío tardío de cartas a un jugador que ya salió no se convierte en una difusión',()=>{
+    room.state.players.delete('a')
+    room.setPlayerCards('a','1-E,5-E,6-E,7-E',true)
+    for(const socket of [...room.clientMap.values(),admin]) expect(socket.send).not.toHaveBeenCalled()
+    expect(actors[0].cards).toBe('')
+    expect(actors[0].revealedCards).toBe('')
+  })
+
+  it('una segunda salida de un jugador ausente conserva la posición del turno y el saldo del sucesor',()=>{
+    room.state.activeManoId=room.state.dealerId='b'
+    room.removePlayer('a')
+    room.removePlayer('a')
+    expect(room.seatOrder).toEqual(['b','c'])
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(room.state.activeManoId).toBe('b')
+    expect(room.state.players.get('b')?.chips).toBe(1200)
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+})
+
+describe('La validación se detiene antes de un débito tardío',()=>{
+  it.each(['bloqueo financiero','recuperación','cambio de fase'])('el vencimiento no decide por el jugador tras %s',change=>{
+    room.state.activeManoId='a'
+    actors[1].cards='1-O,5-O,6-O,7-O'
+    const timer=vi.spyOn(room.clock,'setTimeout')
+    room.startJuegoValidation(actors,[actors[1]])
+    const timeout=timer.mock.calls.find(([,delay])=>delay===30_000)?.[0]
+    if(typeof timeout!=='function') throw Error('Falta el vencimiento de validación')
+    room.juegoValidationResponses.set('a',{action:'call',amount:100,userId:'usuario-a'})
+    if(change==='bloqueo financiero') room.financialReviewLocked=true
+    if(change==='recuperación') room.recoveryLocked=true
+    if(change==='cambio de fase') room.state.phase='DESCARTE'
+    timeout()
+    expect(room.state.phase).toBe(change==='cambio de fase'?'DESCARTE':'JUEGO_VALIDACION')
+    expect([...room.juegoValidationResponses.keys()]).toEqual(['a'])
+    expect(db.recordBet).not.toHaveBeenCalled()
+    expect(actors[0].chips).toBe(1200)
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+
+  it.each(['recoveryLocked','roomDisposed','financialReviewLocked'])('durante %s no reabre apuestas ni debita la respuesta',async lock=>{
+    room.state.phase='JUEGO_VALIDACION'
+    room.state.turnPlayerId=''
+    Object.assign(room,{[lock]:true})
+    const validation=room as unknown as {
+      reopenBettingAfterValidation():void
+      collectValidationCallerContributions(rows:{playerId:string,amount:number}[]):Promise<Map<string,number>|null>
+    }
+    room.juegoValidationResponses.set('b',{action:'call',amount:100})
+    room.resolveJuegoValidation(actors,[])
+    validation.reopenBettingAfterValidation()
+    expect(await validation.collectValidationCallerContributions([{playerId:'b',amount:100}])).toBeNull()
+    expect(room.state.phase).toBe('JUEGO_VALIDACION')
+    expect(room.state.turnPlayerId).toBe('')
+    expect(db.recordBet).not.toHaveBeenCalled()
+    expect(actors[1].chips).toBe(1200)
+  })
+
+  it('si el último en pasar se llevó juego se muestra su pique antes de cerrar el principal',async()=>{
+    room.state.phase='APUESTA_4_CARTAS'
+    room.state.piquePot=300
+    actors[1].cards='1-O,5-O,6-O,7-O'
+    actors[1].passedWithJuego=actors[1].isFolded=actors[2].isFolded=true
+    await room.resolveAndStartDescarte()
+    expect(room.state.phase).toBe('SHOWDOWN')
+    expect(room.pendingPiqueWinnerIds).toEqual(['b'])
+    expect(actors[1].revealedCards).toBe(actors[1].cards)
+    expect(room.state.piquePot).toBe(300)
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+})
+
+describe('Beta 1, trazabilidad del principal y cierre de la campaña',()=>{
+  it('solo expone la referencia operativa en el resumen y deniega la recarga al espectador',()=>{
+    const sender=room as unknown as {sendHandReference():void}
+    const seat=room.clientMap.get('a')!
+    sender.sendHandReference()
+    expect(seat.send).not.toHaveBeenCalled()
+    room.references={room:'sala-42',table:'mesa-3',game:'mano-privada'}
+    sender.sendHandReference()
+    expect(seat.send).toHaveBeenCalledExactlyOnceWith('hand-reference',{table:'mesa-3',game:'mano-privada'})
+    const view=room.adminOverview()
+    expect(view).toMatchObject({display_reference:'sala-42',table_reference:'mesa-3'})
+    expect(JSON.stringify(view)).not.toContain('mano-privada')
+    send('broke-choice',admin,{choice:'recharge_submitted'})
+    send('broke-choice',seat,{choice:'recharge_submitted'})
+    expect(seat.send).toHaveBeenLastCalledWith('recharge-not-found',{verifiable:true})
+    expect(admin.send).not.toHaveBeenCalled()
+    expect(actors[0].chips).toBe(1200)
+  })
+
+  it.each(['cupo exacto','una centésima libre','sin aporte','sin integración'])(
+    'un resto financiado solo por pique exige origen y cupo agotado (%s)',state=>{
+      Object.assign(actors[0],{cards:'1-O,5-O,6-O,7-O',isAllIn:true,
+        handBetCents:state==='una centésima libre'?9_999_999:10_000_000})
+      actors[1].totalMainBet=actors[2].totalMainBet=100
+      room.state.pot=200
+      if(state!=='sin aporte') room.piqueStaked.set('a',100)
+      if(state!=='sin integración'){
+        room.state.piquePot=100
+        room.resolvePiqueAfterApuesta4()
+      }
+      const separate=state==='cupo exacto'
+      expect(room.needsLateralDeclarationRoster()).toBe(separate)
+      expect(room.mainPotLevels()).toEqual(separate?[0,100]:[100])
+      const pots=room.calculateSidePots(actors)
+      expect(pots.map(row=>row.amount)).toEqual(separate?[100,200]:[room.state.pot])
+      expect(pots[0].eligiblePlayerIds.includes('a')).toBe(separate)
+      expect(db.awardPot).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['confirmación','revisión','recuperación','salida','cancelación','otra partida'])(
+    'el ganador espera el cierre durable y conserva el cupo ante %s',async state=>{
+      room.state.phase='APUESTA_4_CARTAS'
+      actors[1].isFolded=actors[2].isFolded=true
+      actors[0].handBetCents=10_000_000
+      room.state.pot=actors[0].totalMainBet=500
+      Object.assign(room,{recoveryGameSessionReady:true})
+      db.awardPot.mockResolvedValueOnce({success:true})
+      const close=deferred<boolean>()
+      db.finishGameSession.mockReturnValueOnce(close.promise)
+      const task=room.finishApuesta4WithoutOpponents([actors[0]],'fin')
+      await vi.waitFor(()=>expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida'))
+      expect(actors[0].chips).toBe(1200)
+      expect(room.state.pot).toBe(500)
+      if(state==='revisión') room.financialReviewLocked=true
+      if(state==='recuperación') room.recoveryLocked=true
+      if(state==='salida') Object.assign(room,{roomDisposed:true})
+      if(state==='cancelación') Object.assign(room,{pendingHandCancellation:{gameId:'partida'}})
+      if(state==='otra partida') room.currentGameId='posterior'
+      close.resolve(true)
+      await task
+      expect(actors[0].chips).toBe(state==='confirmación'?1700:1200)
+      expect(actors[0].handBetCents).toBe(10_000_000)
+      expect(room.state.pot).toBe(state==='confirmación'?0:500)
+      expect(db.awardPot).toHaveBeenCalledExactlyOnceWith('usuario-a',500,0,'partida',undefined,
+        expect.objectContaining({operationId:'fin-partida-a',requireReceipt:true}))
+    },
+  )
+
+  it('una petición atrasada de otra partida no cierra la mano vigente',async()=>{
+    const owner=room as unknown as {confirmHandClose(gameId:string):Promise<boolean>}
+    room.state.phase='GUERRA'
+    Object.assign(room,{recoveryGameSessionReady:true})
+    expect(await owner.confirmHandClose('anterior')).toBe(false)
+    expect(db.finishGameSession).not.toHaveBeenCalled()
+    expect(room.financialReviewLocked).toBe(false)
+    expect(room.state.phase).toBe('GUERRA')
+  })
+
+  it.each(['recibo perdido','revisión'])('no devuelve un aporte confirmado al perder el cierre por %s',async state=>{
+    room.state.phase='GUERRA'
+    Object.assign(room,{recoveryGameSessionReady:true})
+    room.state.pot=actors[0].totalMainBet=500
+    db.refundPlayer.mockImplementationOnce(async()=>{
+      if(state==='revisión') room.financialReviewLocked=true
+      return {success:true}
+    })
+    db.finishGameSession.mockRejectedValueOnce(Error('sin canal'))
+    await room.resetRoomState()
+    expect(db.finishGameSession).toHaveBeenCalledTimes(state==='revisión'?0:1)
+    expect(db.refundPlayer).toHaveBeenCalledOnce()
+    expect(room.financialReviewLocked).toBe(true)
+    expect(room.state.pot).toBe(500)
+    expect(room.state.phase).toBe('GUERRA')
+    expect(actors[0].chips).toBe(1200)
+    expect(room.currentTimeline.at(-1)).toMatchObject({event:'closing_awards_unconfirmed',confirmed:['refund-main-partida-usuario-a'],notSent:[]})
+  })
+
+  it('conserva un premio confirmado sin publicarlo si cambia la mano antes del cierre',async()=>{
+    room.state.phase='SHOWDOWN_WAIT'
+    room.state.turnPlayerId='a'
+    actors[1].isFolded=actors[2].isFolded=true
+    room.state.pot=actors[0].totalMainBet=500
+    Object.assign(room,{recoveryGameSessionReady:true})
+    db.awardPot.mockResolvedValueOnce({success:true})
+    const close=deferred<boolean>()
+    db.finishGameSession.mockReturnValueOnce(close.promise)
+    const work=room.awardPot('a')
+    await vi.waitFor(()=>expect(db.finishGameSession).toHaveBeenCalledOnce())
+    room.state.pot+=100
+    close.resolve(true)
+    await work
+    expect(actors[0].chips).toBe(1200)
+    expect(room.financialReviewLocked).toBe(true)
+    expect(db.saveReplay).not.toHaveBeenCalled()
+    expect(room.currentTimeline.at(-1)).toMatchObject({confirmed:['showdown-single-partida-a'],notSent:[]})
+  })
+
+  it('no filtra los datos de la mano cuando falla guardar replay o estadísticas',async()=>{
+    const error=vi.spyOn(console,'error').mockImplementation(()=>{})
+    actors[0].cards='1-C,5-C,6-C,7-C'
+    db.saveReplay.mockRejectedValueOnce(Error(actors[0].cards))
+    db.updatePlayerStats.mockRejectedValue(Error(actors[0].cards))
+    room.persistShowdownResults('a',[{winnerId:'a',potAmount:500,payout:400,rake:100}],400,100,[actors[0]])
+    await Promise.resolve()
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('replay_save_failed'))
+    expect(error).toHaveBeenCalledTimes(4)
+    expect(JSON.stringify(error.mock.calls)).not.toContain(actors[0].cards)
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+})
+
+describe('Integridad de los asientos antes del pique',()=>{
+  beforeEach(()=>{
+    room.state.phase='PIQUE'
+    room.state.activeManoId='a'
+    room.state.turnPlayerId='a'
+    room.state.piquePot=300
+    room.piqueContributions.set('a',300)
+    room.piqueRoundNo=1
+    actors[0].cards='1-O,5-O,6-O,7-O'
+  })
+
+  it.each(['sin oponentes','reapertura','dos activos'])(
+    'si un titular pendiente no está en el orden de asientos, detiene el pique (%s)',async situation=>{
+      actors[1].isFolded=situation!=='dos activos'
+      actors[1].hasActed=actors[2].isFolded=true
+      room.seatOrder=['b','c']
+      if(situation==='reapertura') room.piquePreBetPasserIds.add('b')
+      const complete=vi.spyOn(room,'startPhase3CompletarMano').mockImplementation(()=>{})
+      const restart=vi.spyOn(room,'restartPique').mockImplementation(()=>{})
+      room.advanceTurnPhase2()
+      expect(room.financialReviewLocked).toBe(true)
+      expect(room.state.turnPlayerId).toBe('')
+      expect(room.state.piquePot).toBe(300)
+      expect(room.piqueContributions.get('a')).toBe(300)
+      expect(room.piqueReopenActive).toBe(false)
+      expect(complete).not.toHaveBeenCalled()
+      expect(restart).not.toHaveBeenCalled()
+      expect(db.settlePiqueRestart).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['solo ausente','otro reclamante','en espera','retirado'])(
+    'no elige un ganador incompleto ni revela cartas con un reclamante inválido (%s)',situation=>{
+      room.state.phase='JUEGO_VALIDACION'
+      const broadcast=vi.spyOn(room,'broadcast').mockImplementation(()=>{})
+      if(situation!=='solo ausente') room.juegoValidationResponses.set('a',{action:'claim-juego'})
+      if(situation==='en espera') actors[1].isWaiting=true
+      else if(situation==='retirado') actors[1].isFolded=true
+      else room.state.players.delete('b')
+      room.juegoValidationResponses.set('b',{action:'claim-juego'})
+      room.resolveJuegoValidation(actors,[actors[0],actors[1]])
+      expect(room.financialReviewLocked).toBe(true)
+      expect(room.state.phase).toBe('JUEGO_VALIDACION')
+      expect(actors[0].isFolded).toBe(false)
+      expect(actors[0].revealedCards).toBe('')
+      expect(room.state.activeManoId).toBe('a')
+      expect(room.state.piquePot).toBe(300)
+      expect(room.pendingPiqueWinnerIds).toEqual([])
+      expect(broadcast).not.toHaveBeenCalledWith('pique-fold-reveal',expect.anything())
+      expect(db.awardPot).not.toHaveBeenCalled()
+    },
+  )
+
+  it('al reclamar la Mano entrega la prioridad al sucesor antes de abrir la muestra',()=>{
+    room.state.phase='JUEGO_VALIDACION'
+    room.juegoValidationResponses.set('a',{action:'claim-juego',userId:'usuario-a'})
+    room.resolveJuegoValidation(actors,[actors[0]])
+    expect(room.state.phase).toBe('SHOWDOWN')
+    expect(room.state.activeManoId).toBe('b')
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(room.pendingPiqueWinnerIds).toEqual(['a'])
+    expect(actors[0].revealedCards).toBe('1-O,5-O,6-O,7-O')
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+})
+
+describe('El pique no consume la reserva de otro jugador',()=>{
+  it.each(['muestra heredada','resolución'])('tras %s conserva al rival y su opción de igualar durante la gracia',async route=>{
+    room.state.activeManoId='b'
+    room.state.turnPlayerId='a'
+    room.state.pot=200
+    actors[0].totalMainBet=actors[1].totalMainBet=100
+    actors[2].isFolded=true
+    room.state.phase=route==='muestra heredada'?'PIQUE_REVEAL':'COMPLETAR'
+    // La validación actual ya no produce esta marca. Se conserva la ruta de compatibilidad.
+    if(route==='muestra heredada'){
+      room.juegoValidationCallerId='a'
+      room.state.currentMaxBet=100
+      actors[0].hasActed=true
+      actors[0].roundBet=100
+    }
+    const previous=room.clientMap.get('b')!
+    const reservation=new Deferred<Client>()
+    vi.spyOn(room,'allowReconnection').mockReturnValueOnce(reservation)
+    db.awardPot.mockResolvedValue({success:true})
+    db.getExternalWalletMovements.mockResolvedValue([])
+    const leave=room.onLeave(previous,1006)
+    try{
+      expect(actors[1].connected).toBe(false)
+      if(route==='muestra heredada') send('dismiss-reveal',room.clientMap.get('a')!)
+      else await room.afterPiqueResolution()
+      expect(db.awardPot).not.toHaveBeenCalled()
+      expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+      expect(room.state.turnPlayerId).toBe('b')
+      expect(room.turnTimer).toBeUndefined()
+      expect(room.state.pot).toBe(200)
+    }finally{
+      reservation.resolve(client('b'))
+      await leave
+    }
+    expect(room.turnTimer?.active).toBe(true)
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+  })
+})
+
+describe('Decisiones pendientes y cierres que ya cambiaron de mano',()=>{
+  it.each(['rearmado','otra partida','desechada'])('ignora la expiración de una muestra anterior tras %s',state=>{
+    room.state.phase='SHOWDOWN_WAIT'
+    room.state.turnPlayerId='a'
+    room.state.pot=actors[0].totalMainBet=200
+    actors[1].isFolded=actors[2].isFolded=true
+    const schedule=vi.spyOn(room.clock,'setTimeout')
+    room.startShowdownAutoTimer()
+    const expire=schedule.mock.calls.find(([,delay])=>delay===30_000)?.[0]
+    if(typeof expire!=='function') throw Error('Falta el temporizador de la muestra')
+    if(state==='rearmado') room.startShowdownAutoTimer()
+    if(state==='otra partida') room.currentGameId='nueva'
+    if(state==='desechada') Object.assign(room,{roomDisposed:true})
+    const active=room.showdownAutoTimer
+    db.awardPot.mockResolvedValue({success:true})
+    expire()
+    expect(db.awardPot).not.toHaveBeenCalled()
+    expect(room.showdownAutoTimer).toBe(active)
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(actors[0].chips).toBe(1200)
+  })
+
+  it('si el reloj vence después de pasar a descarte no limpia el principal ni fuerza la muestra',()=>{
+    room.state.phase='SHOWDOWN'
+    room.state.pot=actors[0].totalMainBet=200
+    const schedule=vi.spyOn(room.clock,'setTimeout')
+    room.startShowdownAutoTimer()
+    const expire=schedule.mock.calls.find(([,delay])=>delay===30_000)?.[0]
+    if(typeof expire!=='function') throw Error('Falta el temporizador de la muestra')
+    room.state.phase='DESCARTE'
+    expire()
+    expect(room.state.phase).toBe('DESCARTE')
+    expect(room.state.pot).toBe(200)
+    expect(db.awardPot).not.toHaveBeenCalled()
+    expect(room.financialReviewLocked).toBe(false)
+  })
+
+  it('si no hay respuesta pendiente de apuesta, no inventa un exceso al quedar sin conexiones',()=>{
+    actors.forEach(p=>{p.connected=false})
+    expect(room.refundUncalledBet()).toBe(0)
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+  })
+
+  it('un turno huérfano de descarte conserva la prioridad de la Mano si existe',()=>{
+    room.state.phase='DESCARTE'
+    room.state.activeManoId='c'
+    room.advanceTurnPhaseDescarte('perdido')
+    expect(room.state.turnPlayerId).toBe('c')
+    expect(room.turnTimer?.active).toBe(true)
+  })
+
+  it('sin ancla ni Mano en descarte se inicia una sola reposición al terminar todos',()=>{
+    room.state.phase='DESCARTE'
+    actors.forEach(p=>{p.hasActed=true})
+    const replace=vi.spyOn(room,'startPhaseReemplazoDescarte').mockImplementation(()=>{})
+    room.advanceTurnPhaseDescarte('perdido')
+    expect(replace).toHaveBeenCalledOnce()
+    expect(room.turnTimer).toBeUndefined()
+  })
+
+  it('la rotación ya consumida no salta otro asiento en la limpieza',async()=>{
+    room.state.dealerId=room.state.activeManoId='a'
+    room.state.phase='SHOWDOWN'
+    room.attemptManoRotation('a','revelación')
+    expect(room.state.dealerId).toBe('b')
+    await room.cleanupRound()
+    expect(room.state.dealerId).toBe('b')
+    expect(room.state.phase).toBe('LOBBY')
+  })
+
+  it('sin sucesor sentado mantiene al repartidor actual',()=>{
+    room.seatOrder=['a']
+    room.state.dealerId='a'
+    room.attemptManoRotation('a','retirada')
+    expect(room.state.dealerId).toBe('a')
+    expect(room.seatOrder).toEqual(['a'])
+  })
+
+  it('el cierre de un lateral no puede forzar el regreso al lobby sin liquidarlo',()=>{
+    Object.assign(room,{declarationLateral:{gameId:'partida'}})
+    room.state.phase='GUERRA_LATERAL'
+    room.state.reservedMainPot=300
+    room.state.pot=700
+    room.restartLobby()
+    expect(room.financialReviewLocked).toBe(true)
+    expect(room.state.phase).toBe('GUERRA_LATERAL')
+    expect(room.state.pot).toBe(700)
+    expect(room.state.reservedMainPot).toBe(300)
+    expect(db.awardPot).not.toHaveBeenCalled()
+  })
+})
+
+describe('Titulares que ya decidieron y siguen en la mano',()=>{
+  it.each(['voy','pasador con derecho a reabrir','duplicado'])(
+    'con un asiento inválido de %s no completa cartas ni ordena el cobro de banda',state=>{
+      room.state.phase='PIQUE'
+      room.state.activeManoId='a'
+      room.state.turnPlayerId='a'
+      room.state.piquePot=100
+      room.piqueContributions.set('a',100)
+      room.piqueRoundNo=1
+      actors.forEach(p=>{p.hasActed=true})
+      actors[2].isFolded=true
+      room.seatOrder=state==='duplicado'?['a','b','b','c']:['a','c']
+      if(state==='pasador con derecho a reabrir'){
+        actors[1].isFolded=true
+        room.piquePassPlayerIds.add('b')
+        room.piquePreBetPasserIds.add('b')
+      }
+      const complete=vi.spyOn(room,'startPhase3CompletarMano').mockImplementation(()=>{})
+      const restart=vi.spyOn(room,'restartPique').mockImplementation(()=>{})
+      room.advanceTurnPhase2()
+      expect(room.financialReviewLocked).toBe(true)
+      expect(complete).not.toHaveBeenCalled()
+      expect(restart).not.toHaveBeenCalled()
+      expect(room.state.piquePot).toBe(100)
+      expect(db.settlePiqueRestart).not.toHaveBeenCalled()
+      expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+      if(state==='pasador con derecho a reabrir') expect(room.piquePreBetPasserIds.has('b')).toBe(true)
+    },
+  )
+})
+
+it('un cierre tardío de la primera muestra no oculta las cartas ni cancela el reloj de la segunda',async()=>{
+  room.state.phase='PIQUE'
+  room.state.activeManoId=room.state.turnPlayerId='a'
+  room.state.players.set('d',Object.assign(new Player(),{id:'d',nickname:'D',supabaseUserId:'usuario-d',chips:1200,connected:true}))
+  room.seatOrder.push('d')
+  room.clientMap.set('d',client('d'))
+  room.piqueFoldCount.set('a',1)
+  room.piqueFoldCount.set('b',1)
+  actors[0].cards='1-O,3-O'
+  actors[1].cards='2-C,5-C'
+  await send('action',room.clientMap.get('a')!,{action:'paso'})
+  expect(room.state.phase).toBe('PIQUE_REVEAL')
+  expect(actors[0].revealedCards).toBe('1-O,3-O')
+  send('dismiss-reveal',room.clientMap.get('c')!,{playerId:'a'})
+  expect(room.state.turnPlayerId).toBe('b')
+  expect(actors[0].revealedCards).toBe('')
+  await send('action',room.clientMap.get('b')!,{action:'paso'})
+  expect(room.state.phase).toBe('PIQUE_REVEAL')
+  const timer=room.turnTimer
+  send('dismiss-reveal',room.clientMap.get('d')!,{playerId:'a'})
+  expect(actors[1].revealedCards).toBe('2-C,5-C')
+  expect(room.state.turnPlayerId).toBe('b')
+  expect(room.turnTimer).toBe(timer)
+  expect(timer.active).toBe(true)
+  send('dismiss-reveal',room.clientMap.get('d')!,{playerId:'b'})
+  expect(actors[1].revealedCards).toBe('')
+  expect(room.state.phase).toBe('PIQUE')
+  expect(room.state.turnPlayerId).toBe('c')
+  expect(db.settlePiqueRestart).not.toHaveBeenCalled()
+})
