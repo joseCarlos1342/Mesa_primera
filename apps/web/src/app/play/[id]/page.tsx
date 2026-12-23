@@ -297,6 +297,8 @@ function GameRoomSession() {
 
     function seatReleased() {
       abandonedRef.current = true
+      setRoom(null)
+      setMyCards('')
       clearSeatSession(roomId)
       setIsReconnecting(false)
       setError('Ya no ocupas un asiento en esta mesa. Vuelve a las mesas para elegir otra.')
@@ -487,8 +489,7 @@ function GameRoomSession() {
         joinedRoom.onLeave((code) => {
           if (cancelled() || activeRoom !== joinedRoom) return
           activeRoom = undefined
-          if (code === SEAT_RELEASED_CLOSE_CODE) return seatReleased()
-          if (code === 1000) return
+          if (code === SEAT_RELEASED_CLOSE_CODE || code === 1000) return seatReleased()
           reconnectDeadline(roomId)
           setRoom(null)
           setError('')

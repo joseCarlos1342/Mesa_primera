@@ -1656,6 +1656,22 @@ describe('GameRoomPage', () => {
     expect(screen.getByText('Sala de espera')).toBeInTheDocument()
   })
 
+  it('un cierre normal del servidor retira tablero, cartas y reserva sin abrir otro asiento', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ phase: 'APUESTA_4_CARTAS' })
+    act(() => messageHandlers.get('private-cards')!(['1O', '7C']))
+    expect(screen.getByTestId('board')).toHaveTextContent('cards=1O,7C')
+    act(() => _leaveHandler!(1000))
+    expect(screen.queryByTestId('board')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Volver a las mesas' })).toBeEnabled()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(sessionStorage.getItem('seatOwner_room-123')).toBeNull()
+    await act(async () => jest.advanceTimersByTimeAsync(60_001))
+    expect(mockReconnect).not.toHaveBeenCalled()
+    expect(mockJoinById).toHaveBeenCalledTimes(1)
+  })
+
   it('ante cierre 4403 libera el asiento sin recargar ni atribuir la salida a un admin', async () => {
     render(<GameRoomPage />)
     await flushJoinDelay()
