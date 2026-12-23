@@ -33,7 +33,10 @@ export default function SpectatePage() {
   const [moderationError, setModerationError] = useState('');
 
   useEffect(() => {
-    if (!roomId) return;
+    if (!roomId) {
+      setError('Falta el identificador de la sala');
+      return;
+    }
     let disposed = false;
     let overviewTimeout: ReturnType<typeof setTimeout> | undefined;
     setRoom(null);
@@ -43,6 +46,12 @@ export default function SpectatePage() {
     setLoading(true);
     setError('');
     let activeRoom: Room | undefined;
+
+    // El transporte puede entregar eventos ya encolados tras cambiar de sala.
+    const whileActive = <Args extends unknown[],>(handle: (...args: Args) => void) =>
+      (...args: Args) => {
+        if (!disposed) handle(...args);
+      };
 
     async function joinAsSpectator() {
       try {
@@ -61,49 +70,45 @@ export default function SpectatePage() {
         activeRoom = joinedRoom;
         setRoom(joinedRoom);
 
-        joinedRoom.onMessage('admin:overview', (summary: typeof gameState) => {
-          if (disposed) return;
+        joinedRoom.onMessage('admin:overview', whileActive((summary: typeof gameState) => {
           clearTimeout(overviewTimeout);
           setError(current => current === OVERVIEW_TIMEOUT ? '' : current);
           setGameState(summary);
           setLoading(false);
-        });
-        joinedRoom.onMessage('admin:mute-failed', () => setModerationError('No se pudo silenciar al jugador.'));
-        joinedRoom.onMessage('admin:unmute-failed', () => setModerationError('No se pudo confirmar la reactivación de la voz.'));
-        joinedRoom.onError((code, message) => {
+        }));
+        joinedRoom.onMessage('admin:mute-failed', whileActive(() => setModerationError('No se pudo silenciar al jugador.')));
+        joinedRoom.onMessage('admin:unmute-failed', whileActive(() => setModerationError('No se pudo confirmar la reactivación de la voz.')));
+        joinedRoom.onError(whileActive((code, message) => {
           clearTimeout(overviewTimeout);
-          if (disposed) return;
           setLoading(false);
           setError(message || 'Error de conexión');
-        });
+        }));
 
-        joinedRoom.onMessage('admin:moderation-state', (data: { mutedPlayerIds?: string[] }) => {
+        joinedRoom.onMessage('admin:moderation-state', whileActive((data: { mutedPlayerIds?: string[] }) => {
           setMutedPlayerIds(new Set(data.mutedPlayerIds || []));
-        });
-        joinedRoom.onMessage('admin:moderation-blocked', (data: { reason?: string }) => {
+        }));
+        joinedRoom.onMessage('admin:moderation-blocked', whileActive((data: { reason?: string }) => {
           if (data?.reason === 'active_hand_requires_manual_review') setModerationBlocked(true);
           if (data?.reason === 'voice_not_confirmed') setModerationError('Jugador retirado. No se confirmó la desconexión de voz.')
           if (data?.reason === 'close_not_confirmed') setModerationError('No se confirmó el cierre de la sala. Actualiza el listado de mesas.');
-        });
-        joinedRoom.onMessage('admin:unmuted', (data: { playerId: string }) => {
+        }));
+        joinedRoom.onMessage('admin:unmuted', whileActive((data: { playerId: string }) => {
           setMutedPlayerIds((current) => {
             const next = new Set(current);
             next.delete(data.playerId);
             return next;
           });
-        });
+        }));
 
-        joinedRoom.onLeave(() => {
+        joinedRoom.onLeave(whileActive(() => {
           clearTimeout(overviewTimeout);
-          if (disposed) return;
           setLoading(false);
           setError('Desconectado de la sala');
-        });
-        overviewTimeout = setTimeout(() => {
-          if (disposed) return;
+        }));
+        overviewTimeout = setTimeout(whileActive(() => {
           setLoading(false);
           setError(OVERVIEW_TIMEOUT);
-        }, 10_000);
+        }), 10_000);
         joinedRoom.send('admin:request-overview');
       } catch (err: unknown) {
         clearTimeout(overviewTimeout);
@@ -122,8 +127,7 @@ export default function SpectatePage() {
     };
   }, [roomId]);
 
-  function handleKick(playerId: string) {
-    if (!room) return;
+  function handleKick(room: Room, playerId: string) {
     const activeHand = gameState.phase !== 'LOBBY';
     const question = activeHand
       ? '¿Retirar a este jugador? La mano en curso se cancelará y se devolverán los aportes.'
@@ -133,18 +137,9 @@ export default function SpectatePage() {
     }
   }
 
-  function handleMute(playerId: string) {
-    if (!room) return;
+  function handleMute(room: Room, playerId: string) {
     setModerationError('');
     room.send(mutedPlayerIds.has(playerId) ? 'admin:unmute' : 'admin:mute', { playerId, reason: 'Moderación de voz' });
-  }
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <Loader2 className="size-6 animate-spin text-adm-fg-muted" />
-      </div>
-    );
   }
 
   if (error) {
@@ -155,6 +150,14 @@ export default function SpectatePage() {
         <Link href="/admin/alerts" className="text-[13px] font-medium text-adm-accent hover:underline">
           Volver a Alertas
         </Link>
+      </div>
+    );
+  }
+
+  if (loading || !room) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Loader2 className="size-6 animate-spin text-adm-fg-muted" />
       </div>
     );
   }
@@ -255,7 +258,7 @@ export default function SpectatePage() {
                 {/* Moderation Buttons */}
                 <div className="flex gap-2 mt-3 pt-3 border-t border-adm-line">
                   <button
-                    onClick={() => handleMute(p.id)}
+                    onClick={() => handleMute(room, p.id)}
                     className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-adm-line-strong bg-adm-surface px-2 text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover"
                      title={mutedPlayerIds.has(p.id) ? 'Reactivar voz' : 'Silenciar voz'}
                   >
@@ -263,7 +266,7 @@ export default function SpectatePage() {
                      {mutedPlayerIds.has(p.id) ? 'Unmute' : 'Mute'}
                   </button>
                   <button
-                    onClick={() => handleKick(p.id)}
+                    onClick={() => handleKick(room, p.id)}
                     className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-adm-line-strong bg-adm-surface px-2 text-[13px] font-medium text-adm-fg transition-colors hover:bg-adm-hover hover:text-adm-danger"
                     title="Retirar de la mesa"
                   >

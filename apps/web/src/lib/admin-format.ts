@@ -27,7 +27,9 @@ export function formatNumber(value: number) {
 /** "hace 5 min", "hace 3 h", "hace 2 d" desde una fecha ISO. */
 export function formatAge(iso: string | null | undefined, now = Date.now()) {
   if (!iso) return null
-  const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000))
+  const elapsed = now - new Date(iso).getTime()
+  if (!Number.isFinite(elapsed)) return null
+  const minutes = Math.max(0, Math.floor(elapsed / 60_000))
   if (minutes < 1) return 'hace un momento'
   if (minutes < 60) return `hace ${minutes} min`
   const hours = Math.floor(minutes / 60)
@@ -37,7 +39,7 @@ export function formatAge(iso: string | null | undefined, now = Date.now()) {
 
 /** Minutos a "45 min", "3 h 10 min", "2 d 4 h". */
 export function formatDuration(minutes: number | null | undefined) {
-  if (minutes === null || minutes === undefined || Number.isNaN(minutes)) return '—'
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) return '—'
   const total = Math.round(minutes)
   if (total < 60) return `${total} min`
   const hours = Math.floor(total / 60)

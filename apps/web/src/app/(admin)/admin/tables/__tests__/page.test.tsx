@@ -64,6 +64,7 @@ describe('AdminTablesPage', () => {
     mockGetTablesList.mockResolvedValue([
       {
         id: 'table-1',
+        display_reference: 'M-72',
         name: 'Mesa comun',
         game_type: 'primera',
         max_players: 7,
@@ -102,6 +103,27 @@ describe('AdminTablesPage', () => {
     expect(revalidate).toBe(0)
   })
 
+  it('distingue una lista vacía confirmada de una conexión fallida', async () => {
+    mockGetActiveGames.mockResolvedValueOnce([])
+    render(await AdminTablesPage())
+    expect(screen.getByText('Sin partidas en vivo')).toBeVisible()
+    expect(screen.queryByText(/No se pudieron consultar/)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Supervisar' })).toBeNull()
+  })
+
+  it('conserva la identidad de una sala aunque llegue un estado nuevo', async () => {
+    // Simula un estado del motor aún desconocido para esta versión del cliente.
+    const status = 'sincronizando' as Awaited<ReturnType<typeof getActiveGames>>[number]['status']
+    mockGetActiveGames.mockResolvedValueOnce([{
+      gameId: 'g1', id: 'sala-23', name: 'Sala de prueba', status,
+      min_bet_cents: 100000, max_players: 7, players: [], table_reference: 'M-23',
+    }])
+    render(await AdminTablesPage())
+    expect(screen.getByText('sincronizando')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Supervisar' })).toHaveAttribute('href', '/admin/spectate/sala-23')
+    expect(screen.getByText(/M-23 ·/)).toBeVisible()
+  })
+
   it('renderiza salas en vivo, auditoria financiera y configuraciones', async () => {
     render(await AdminTablesPage())
 
@@ -116,6 +138,7 @@ describe('AdminTablesPage', () => {
     expect(screen.getByText('Mesa libre, esperando jugadores.')).toBeInTheDocument()
     expect(screen.getByText('1 mesas en el local')).toBeInTheDocument()
     expect(screen.getAllByText('Mesa comun')).toHaveLength(4)
+    expect(screen.getByText(/M-72 · 7 jugadores/)).toBeVisible()
     expect(screen.getByRole('button', { name: /Eliminar table-1 sm/ })).toBeInTheDocument()
   })
 

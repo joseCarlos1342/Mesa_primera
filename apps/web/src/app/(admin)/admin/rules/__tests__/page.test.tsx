@@ -18,6 +18,14 @@ describe('AdminRulesPage', () => {
     mockGetRulebook.mockResolvedValue('# Reglamento vigente')
   })
 
+  it('impide guardar un reglamento vacío cuando se pierde la lectura', async () => {
+    mockGetRulebook.mockRejectedValueOnce(new Error('Sin conexión'))
+    render(await AdminRulesPage())
+    expect(screen.getByRole('alert')).toHaveTextContent('El editor queda bloqueado')
+    expect(screen.queryByLabelText('Editor de reglas')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Volver a cargar' })).toHaveAttribute('href', '/admin/rules')
+  })
+
   it('carga el reglamento y lo entrega al editor', async () => {
     render(await AdminRulesPage())
 
