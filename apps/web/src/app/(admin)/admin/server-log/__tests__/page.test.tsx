@@ -1,5 +1,5 @@
 import { act } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ServerLogPage from '../page'
 import { getServerAlerts, resolveAlert, type ServerAlert } from '@/app/actions/admin-server-alerts'
 import { createClient } from '@/utils/supabase/client'
@@ -174,14 +174,20 @@ describe('ServerLogPage', () => {
   it('conserva la alerta y permite reintentar si falla su resolución', async () => {
     mockResolveAlert.mockRejectedValueOnce(new Error('Sin confirmar'))
     render(<ServerLogPage />)
-    await screen.findByText('Patron sospechoso')
-    fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
+    const row = (await screen.findByText('Patron sospechoso')).closest('article')
+    if (!row) throw new Error('Falta la fila de la alerta pendiente')
+    const resolve = () => within(row).getByRole('button', { name: /resolver/i })
+    fireEvent.click(resolve())
     expect(await screen.findByRole('alert')).toHaveTextContent(/confirmar/)
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    await waitFor(() => expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument())
-    expect(mockResolveAlert).toHaveBeenCalledTimes(2)
+    expect(mockResolveAlert).toHaveBeenCalledTimes(1)
+    expect(row).toBeInTheDocument()
+    // El error puede renderizarse antes de que React termine la transición.
+    await waitFor(() => expect(resolve()).toBeEnabled())
+    fireEvent.click(resolve())
+    await waitFor(() => expect(row).not.toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument()
+    expect(mockResolveAlert.mock.calls).toEqual([['alert-critical'], ['alert-critical']])
   })
 
   it('incorpora alertas realtime y limpia el canal al desmontar', async () => {
