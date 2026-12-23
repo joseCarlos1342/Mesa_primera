@@ -117,6 +117,20 @@ describe('AdminReplayDetailPage', () => {
     expect(grid).toHaveClass(...expectedClass.split(' '))
   })
 
+  it('recupera movimientos de una partida antigua sin reconstruir manos o eventos inexistentes', async () => {
+    const legacy = { ...replay, version: 1, frames: [], admin_timeline: null,
+      players: null, timeline: null, final_hands: null, pot_breakdown: null }
+    mockGetAdminReplayDetail.mockResolvedValue({
+      replay: legacy as unknown as ReplayDetail,
+      ledger: [{ ...ledger[0]!, user_id: 'jugador-123456', display_reference: 'MAN-9' }],
+    })
+    render(await AdminReplayDetailPage({ params: Promise.resolve({ gameId: replay.game_id }) }))
+    expect(screen.getAllByText('MAN-9 · jugador-')).toHaveLength(2)
+    expect(screen.getByText('Eventos').parentElement?.nextElementSibling?.querySelector('p')).toHaveTextContent(/^0$/)
+    expect(screen.queryByText('Manos Finales')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('replay-controller')).not.toBeInTheDocument()
+  })
+
   it('muestra legacy y empty state de ledger cuando no hay frames ni movimientos', async () => {
     mockGetAdminReplayDetail.mockResolvedValue({
       replay: { ...replay, version: 1, frames: [], admin_timeline: null, final_hands: {}, pot_breakdown: {}, players: [], timeline: [] },

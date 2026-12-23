@@ -18,6 +18,36 @@ describe('BroadcastHistoryPage', () => {
     jest.restoreAllMocks()
   })
 
+  it.each([
+    ['2026-05-25T11:59:01Z', 'hace un momento'],
+    ['2026-05-25T11:59:00Z', 'hace 1m'],
+    ['2026-05-24T12:00:01Z', 'hace 23h'],
+    ['2026-05-24T12:00:00Z', 'hace 1d'],
+  ])('muestra la antigüedad correcta del envío de %s', async (created_at, expected) => {
+    mockGetBroadcastHistory.mockResolvedValue([{
+      id: 'envio-1', type: 'promo', created_at, title: 'Bono', body: 'Ver reglas',
+      audience_count: 1, read_count: 1, push_sent_count: 1, push_failed_count: 0,
+    }])
+    render(<BroadcastHistoryPage />)
+    expect(await screen.findByText(expected)).toBeVisible()
+  })
+
+  it('abre únicamente el envío solicitado por URL con su código visible', async () => {
+    const original = window.location.href
+    try {
+      window.history.replaceState(null, '', '?id=aviso%2F1')
+      mockGetBroadcastHistory.mockResolvedValue([{
+        id: 'aviso/1', type: 'promo', display_reference: 'AV-5', title: 'Bono', body: 'Ver reglas',
+        created_at: '2026-05-25T11:30:00Z', audience_count: 2, read_count: 0, push_sent_count: 2, push_failed_count: 0,
+      }])
+      render(<BroadcastHistoryPage />)
+      expect(await screen.findByText('AV-5 · Bono')).toBeVisible()
+      expect(mockGetBroadcastHistory).toHaveBeenCalledWith(1, 'aviso/1')
+    } finally {
+      window.history.replaceState(null, '', original)
+    }
+  })
+
   it('muestra loading y luego historial con estadisticas de envio', async () => {
     mockGetBroadcastHistory.mockResolvedValue([
       {

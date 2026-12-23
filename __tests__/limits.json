@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 11,
-    "branches": 91,
+    "statements": 0,
+    "branches": 36,
     "functions": 0,
-    "lines": 11
+    "lines": 0
   },
   "game-server": {
     "statements": 0,
@@ -181,7 +181,20 @@
       "apps/web/src/components/admin/LedgerFilters.tsx",
       "apps/web/src/components/admin/SupportConversationList.tsx",
       "apps/web/src/components/admin/UserLedgerTable.tsx",
-      "apps/web/src/components/admin/admin-nav.ts"
+      "apps/web/src/components/admin/admin-nav.ts",
+      "apps/web/src/app/(admin)/admin/broadcast/page.tsx",
+      "apps/web/src/app/(admin)/admin/broadcast/history/page.tsx",
+      "apps/web/src/app/(admin)/admin/consultas/page.tsx",
+      "apps/web/src/app/(admin)/admin/consultas/[issueId]/page.tsx",
+      "apps/web/src/app/(admin)/admin/consultas/archive/page.tsx",
+      "apps/web/src/app/(admin)/admin/disputes/[id]/page.tsx",
+      "apps/web/src/app/(admin)/admin/disputes/[id]/dispute-actions.tsx",
+      "apps/web/src/app/(admin)/admin/disputes/new/page.tsx",
+      "apps/web/src/app/(admin)/admin/replays/page.tsx",
+      "apps/web/src/app/(admin)/admin/replays/[gameId]/page.tsx",
+      "apps/web/src/app/(admin)/admin/support/page.tsx",
+      "apps/web/src/app/(admin)/admin/disputes/page.tsx",
+      "apps/web/src/app/(admin)/admin/audit/page.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

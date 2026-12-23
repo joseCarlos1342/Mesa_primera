@@ -59,6 +59,21 @@ describe('NewDisputePage', () => {
     expect(push).toHaveBeenCalledWith('/admin/disputes/dispute-1')
   })
 
+  it('avisa de la auditoría pendiente sin crear otro expediente', async () => {
+    const alert = jest.spyOn(window, 'alert').mockImplementation(() => {})
+    try {
+      mockCreateDispute.mockResolvedValueOnce({ data: { id: 'd-2' }, auditPending: true })
+      render(<NewDisputePage />)
+      fireEvent.change(screen.getByLabelText('Título *'), { target: { value: 'Revisión de partida' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Crear investigación' }))
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/admin/disputes/d-2'))
+      expect(alert).toHaveBeenCalledWith('Expediente creado. Falta confirmar la auditoría. No repitas la operación.')
+      expect(mockCreateDispute).toHaveBeenCalledTimes(1)
+    } finally {
+      alert.mockRestore()
+    }
+  })
+
   it('ignora evidencia serializada por URL y muestra error de creación', async () => {
     params = new URLSearchParams({ evidence: '{malformed' })
     mockCreateDispute.mockResolvedValue({ error: 'No autorizado' })

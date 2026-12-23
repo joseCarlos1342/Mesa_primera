@@ -36,7 +36,7 @@ describe('AdminBroadcastPage', () => {
   })
 
   afterEach(() => {
-    jest.runOnlyPendingTimers()
+    act(() => { jest.runOnlyPendingTimers() })
     jest.useRealTimers()
     jest.restoreAllMocks()
   })
@@ -105,6 +105,34 @@ describe('AdminBroadcastPage', () => {
     act(() => { jest.advanceTimersByTime(5000) })
     expect(title).toHaveValue('Siguiente aviso')
     expect(mockSendBroadcast).toHaveBeenCalledTimes(1)
+  })
+
+  it('conserva lo editado durante el envío y evita repetir la orden en curso', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof sendBroadcast>>>()
+    mockSendBroadcast.mockReturnValueOnce(pending.promise)
+    render(<AdminBroadcastPage />)
+    const title = screen.getByPlaceholderText('Ej: Nuevo Gran Torneo el viernes...')
+    fireEvent.change(title, { target: { value: 'Primer aviso' } })
+    fireEvent.change(screen.getByPlaceholderText(/Escribe los detalles aquí/), { target: { value: 'Mensaje' } })
+    fireEvent.submit(title.closest('form')!)
+    fireEvent.change(title, { target: { value: 'Segundo aviso' } })
+    fireEvent.submit(title.closest('form')!)
+    expect(mockSendBroadcast).toHaveBeenCalledTimes(1)
+    expect(mockSendBroadcast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Primer aviso' }))
+    await act(async () => pending.resolve({ success: true, broadcastId: 'b1', audienceCount: 10 }))
+    expect(title).toHaveValue('Segundo aviso')
+  })
+
+  it('mantiene el borrador sin afirmar entrega ante un rechazo sin mensaje', async () => {
+    mockSendBroadcast.mockRejectedValueOnce('error de transporte')
+    render(<AdminBroadcastPage />)
+    const title = screen.getByPlaceholderText('Ej: Nuevo Gran Torneo el viernes...')
+    fireEvent.change(title, { target: { value: 'Recordatorio' } })
+    fireEvent.change(screen.getByPlaceholderText(/Escribe los detalles aquí/), { target: { value: 'Mensaje' } })
+    fireEvent.click(screen.getByRole('button', { name: /ejecutar/i }))
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Error al enviar broadcast: No se pudo confirmar el envío.'))
+    expect(title).toHaveValue('Recordatorio')
+    expect(screen.queryByText(/destinatarios en la aplicación/i)).not.toBeInTheDocument()
   })
 
   it('informa errores de envio y desbloquea el boton', async () => {

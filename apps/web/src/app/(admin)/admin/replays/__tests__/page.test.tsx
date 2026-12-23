@@ -62,6 +62,19 @@ describe('AdminReplaysPage', () => {
     expect(screen.getAllByText(/^24 .*21:00$/)).toHaveLength(2)
   })
 
+  it('mantiene la partida consultable cuando no hay resumen financiero', async () => {
+    mockGetAllReplays.mockResolvedValue([{
+      game_id: 'game-55', played_at: '2026-05-25T02:00:00.000Z', total_pot: 1000,
+      total_rake: 0, winner_id: null, players: [], display_reference: 'P-55',
+    }] as Awaited<ReturnType<typeof getAllReplays>>)
+    mockGetAdminReplaysSummary.mockResolvedValueOnce(null)
+    render(await AdminReplaysPage())
+    expect(screen.getByText(/resumen no disponible/)).toBeVisible()
+    expect(screen.getAllByText('No disponible')).toHaveLength(3)
+    expect(screen.getAllByRole('link', { name: /ver/i })[0]).toHaveAttribute('href', '/admin/replays/game-55')
+    expect(screen.getAllByText(/^P-55 · /)).toHaveLength(2)
+  })
+
   it('usa el summary global, no la muestra visible, para los cards', async () => {
     mockGetAllReplays.mockResolvedValue([
       {
