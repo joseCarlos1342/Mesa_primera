@@ -165,6 +165,15 @@ describe('Reparto ante cortes del transporte privado',()=>{
   })
 })
 
+it('el parche anterior al alta no publica una mesa vacía ni altera la supervisión', () => {
+  const opening = new MesaRoom()
+  const observer = client('esperando')
+  opening.spectators.set(observer.sessionId, observer)
+  expect(opening.broadcastPatch()).toBe(false)
+  expect(observer.send).not.toHaveBeenCalled()
+  expect(opening.state).toBeUndefined()
+})
+
 describe('Supervisión de la mesa',()=>{
   it('solo la conexión registrada recibe un resumen sin manos, importes ni identidades privadas',async ()=>{
     room.state.phase='PIQUE'
