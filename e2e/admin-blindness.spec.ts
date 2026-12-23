@@ -22,7 +22,7 @@ function visibleOverview(value: unknown): boolean {
 
 type Seat = {
   roomId: string
-  state: { phase: string }
+  state: { phase: string; adminPaused: boolean }
   connection: { isOpen: boolean }
   onMessage(type: string, listener: (cards: unknown) => void): void
   send(type: string, payload: object): void
@@ -155,12 +155,19 @@ test('el espectador solo recibe resúmenes durante el reparto de una mano', asyn
   const panel = await context.newPage()
   await panel.goto('/admin/tables')
   const controls = panel.locator(`a[href="${route}"]`).locator('..')
-  await controls.getByRole('button', { name: 'Pausar', exact: true }).click()
-  await expect.poll(() => phases.has('PAUSA')).toBe(true)
+  await test.step('El panel confirma la pausa de la misma sala', async () => {
+    const pause = controls.getByRole('button', { name: 'Pausar', exact: true })
+    await pause.click()
+    await expect(controls.getByRole('button', { name: 'Reanudar', exact: true })).toBeVisible()
+  })
+  await test.step('Los tres jugadores y el espectador reciben la pausa', async () => {
+    await expect.poll(() => seats.every(seat => seat.connection.isOpen && seat.state.adminPaused)).toBe(true)
+    await expect.poll(() => phases.has('PAUSA')).toBe(true)
+    await expect(page.getByText('PAUSA', { exact: true })).toBeVisible()
+  })
   const metrics = page.getByText('Fase', { exact: true }).locator('../..')
   await expect(metrics.getByText('Jugadores', { exact: true })).toBeVisible()
   await expect(metrics.getByText(/^(Pozo|Última Acción)$/i)).toHaveCount(0)
-  await expect(controls.getByRole('button', { name: 'Reanudar', exact: true })).toBeVisible()
   await closeRoom(panel, roomId)
   expect(forbidden).toBe(false)
 })
