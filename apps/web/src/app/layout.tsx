@@ -1,3 +1,4 @@
+import { DocumentScripts } from "./document-scripts";
 import { BETA_DESCRIPTION, FAQ_ITEMS } from '@/components/landing/public-content'
 import type { Metadata, Viewport } from "next";
 import { headers } from 'next/headers'
@@ -227,53 +228,55 @@ export default async function RootLayout({
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="theme-color" content="#10b981" />
         {/* Preconnects innecesarios en landing pública eliminados */}
-        <script
-          nonce={nonce}
-          suppressHydrationWarning
-          dangerouslySetInnerHTML={{
-            __html: runtimeSupabaseEnvScript,
-          }}
-        />
-        <script
-          nonce={nonce}
-          suppressHydrationWarning
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(organizationJsonLd),
-          }}
-        />
-        <script
-          nonce={nonce}
-          suppressHydrationWarning
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(localBusinessJsonLd),
-          }}
-        />
-        <script
-          nonce={nonce}
-          suppressHydrationWarning
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(webAppJsonLd),
-          }}
-        />
-        <script
-          nonce={nonce}
-          suppressHydrationWarning
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(webSiteJsonLd),
-          }}
-        />
-        <script
-          nonce={nonce}
-          suppressHydrationWarning
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(faqPageJsonLd),
-          }}
-        />
+        <DocumentScripts config={runtimePublicSupabaseEnv}>
+          <script
+            nonce={nonce}
+            suppressHydrationWarning
+            dangerouslySetInnerHTML={{
+              __html: runtimeSupabaseEnvScript,
+            }}
+          />
+          <script
+            nonce={nonce}
+            suppressHydrationWarning
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{
+              __html: JSON.stringify(organizationJsonLd),
+            }}
+          />
+          <script
+            nonce={nonce}
+            suppressHydrationWarning
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{
+              __html: JSON.stringify(localBusinessJsonLd),
+            }}
+          />
+          <script
+            nonce={nonce}
+            suppressHydrationWarning
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{
+              __html: JSON.stringify(webAppJsonLd),
+            }}
+          />
+          <script
+            nonce={nonce}
+            suppressHydrationWarning
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{
+              __html: JSON.stringify(webSiteJsonLd),
+            }}
+          />
+          <script
+            nonce={nonce}
+            suppressHydrationWarning
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{
+              __html: JSON.stringify(faqPageJsonLd),
+            }}
+          />
+        </DocumentScripts>
       </head>
       <body
         className={`${alegreya.variable} ${sourceSans.variable} ${geistMono.variable} antialiased`}

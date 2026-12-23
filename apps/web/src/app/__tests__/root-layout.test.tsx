@@ -1,3 +1,5 @@
+import { render } from '@testing-library/react'
+import { DocumentScripts } from '../document-scripts'
 import { headers } from 'next/headers'
 import { renderToStaticMarkup } from 'react-dom/server'
 import RootLayout from '../layout'
@@ -72,5 +74,39 @@ describe('Documento HTML inicial', () => {
   it('sin configuración entrega todas las claves públicas vacías', async () => {
     const { runtime } = await renderDocument({})
     expect(runtime).toEqual(Object.fromEntries(Object.keys(publicConfig).map(key => [key, ''])))
+  })
+})
+
+describe('Configuración pública ante el montaje de un documento', () => {
+  const previous = window.__MESA_PRIMERA_RUNTIME_ENV__
+  afterEach(() => {
+    if (previous) window.__MESA_PRIMERA_RUNTIME_ENV__ = previous
+    else delete window.__MESA_PRIMERA_RUNTIME_ENV__
+  })
+
+  it('en un 404 sin HTML inicial instala la configuración sin insertar scripts inertes', () => {
+    delete window.__MESA_PRIMERA_RUNTIME_ENV__
+    const { container } = render(
+      <DocumentScripts config={publicConfig}><script nonce="prueba" /></DocumentScripts>,
+    )
+    expect(window.__MESA_PRIMERA_RUNTIME_ENV__).toEqual(publicConfig)
+    expect(container.querySelector('script')).toBeNull()
+  })
+
+  it('al hidratar conserva los scripts del servidor sin sustituir la configuración ya instalada', () => {
+    window.__MESA_PRIMERA_RUNTIME_ENV__ = publicConfig
+    const scripts = (
+      <DocumentScripts config={{ ...publicConfig }}>
+        <script nonce="peticion" type="application/ld+json">{'{"@type":"WebSite"}'}</script>
+      </DocumentScripts>
+    )
+    const container = document.createElement('div')
+    container.innerHTML = renderToStaticMarkup(scripts)
+    const initial = container.querySelector('script')
+    expect(initial?.nonce).toBe('peticion')
+    const view = render(scripts, { container, hydrate: true })
+    view.rerender(scripts)
+    expect(container.querySelector('script')).toBe(initial)
+    expect(window.__MESA_PRIMERA_RUNTIME_ENV__).toBe(publicConfig)
   })
 })

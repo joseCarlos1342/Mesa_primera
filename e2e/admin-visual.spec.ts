@@ -218,6 +218,12 @@ test('recorrido visual del admin', async ({ browser, baseURL }) => {
           .filter({ hasText: /no pudimos mostrar|no se pudo cargar esta sección|algo salió mal|error al cargar/i }).count()) {
           problems.push(`[${theme}/${viewport.name}] ${route} mostró una pantalla de error`)
         }
+        await expect.poll(() => page.evaluate(() => {
+          const runtime = (window as Window & {
+            __MESA_PRIMERA_RUNTIME_ENV__?: { NEXT_PUBLIC_SUPABASE_URL?: string }
+          }).__MESA_PRIMERA_RUNTIME_ENV__
+          return Boolean(runtime?.NEXT_PUBLIC_SUPABASE_URL)
+        }), { message: 'Falta la configuración pública en ' + route }).toBe(true)
         const overflow = await page.evaluate(() => ({
           scroll: document.documentElement.scrollWidth,
           inner: window.innerWidth,
@@ -226,7 +232,7 @@ test('recorrido visual del admin', async ({ browser, baseURL }) => {
           problems.push(`[${theme}/${viewport.name}] ${route} desbordamiento horizontal ${overflow.scroll}px > ${overflow.inner}px`)
         }
 
-        await page.screenshot({ path: path.join(dir, `${slug(route)}.png`), fullPage: true })
+        await page.screenshot({ path: path.join(dir, `${slug(route)}.png`), fullPage: true, caret: 'initial' })
         await context.close()
       }
     }
