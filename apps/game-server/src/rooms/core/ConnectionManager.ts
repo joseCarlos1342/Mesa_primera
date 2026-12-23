@@ -43,23 +43,26 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
     room.mutedPlayerIds.delete(identity);
     return;
   }
+  // Colyseus puede redirigir client.ref a otro transporte durante la consulta.
+  const transport = client.ref;
+  const current = () => client.ref === transport && room.state.players.get(client.sessionId) === player;
   let persisted = false;
   try {
     persisted = Boolean(await redis.get(`voice-muted:${room.roomId}:${identity}`));
   } catch {
     return;
   }
-  if (room.state.players.get(client.sessionId) !== player || !room.mutedPlayerIds.has(identity)) return;
+  if (!current() || !room.mutedPlayerIds.has(identity)) return;
   if (!persisted) {
     room.mutedPlayerIds.delete(identity);
     await LiveKitModerationService.unmuteParticipant(room.roomId, voiceIdentity(player));
-    if (room.state.players.get(client.sessionId) === player && !room.mutedPlayerIds.has(identity)) {
+    if (current() && !room.mutedPlayerIds.has(identity)) {
       client.send("admin:unmuted", { playerId: client.sessionId });
     }
     return;
   }
   await LiveKitModerationService.muteParticipant(room.roomId, voiceIdentity(player));
-  if (room.state.players.get(client.sessionId) === player && room.mutedPlayerIds.has(identity)) {
+  if (current() && room.mutedPlayerIds.has(identity)) {
     client.send("admin:muted", { reason: "Silenciado por admin", muted: true });
   }
 }
@@ -215,13 +218,9 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     newPlayer.isFolded = r.state.phase === "LOBBY" ? false : oldPlayer.isFolded;
     newPlayer.connected = true;
     newPlayer.deviceId = oldPlayer.deviceId;
-    // Prefer fresh userId from options (fixes ghost players created without auth)
-    newPlayer.supabaseUserId = options.userId || oldPlayer.supabaseUserId;
+    // existingPlayerEntry exige una identidad no vacía coincidente con el titular.
+    newPlayer.supabaseUserId = oldPlayer.supabaseUserId;
     transferVoiceSeat(oldPlayer, newPlayer);
-
-    if (!newPlayer.supabaseUserId) {
-      AlertService.identity(requestedNickname, client.sessionId, r.roomId);
-    }
 
     // Si reconecta en LOBBY, actualizar chips con el saldo actual de opciones
     if (!r.recoveryLocked && r.state.phase === "LOBBY" && !newPlayer.lobbyStatus) {
@@ -528,22 +527,27 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     pendingReconnections.set(r, roomPending);
   }
   roomPending.set(client.sessionId, pending);
+  // Una segunda caída puede reservar el mismo jugador y la misma sesión
+  // mientras aún se está autorizando el transporte anterior.
+  const ownsReservation = () => roomPending.get(client.sessionId) === pending
+    && !pending.cancelled && r.state.players.get(client.sessionId) === player;
   try {
     console.log(`[MesaRoom] Otorgando 60s de reconexión para ${player.nickname}...`);
     const reconnection = r.allowReconnection(client, 60);
     if (typeof reconnection.reject === 'function') pending.reject = () => reconnection.reject();
     const reconnectedClient = await reconnection;
 
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
-      reconnectedClient.leave(4403, "Player no longer in room");
-      return;
-    }
+    const canResume = () => {
+      if (ownsReservation()) return true;
+      // Al sustituir una reserva, ambas pueden compartir el mismo socket.
+      // Solo la vigente puede cerrarlo por expulsión o retirada del jugador.
+      if (roomPending.get(client.sessionId) === pending) reconnectedClient.leave(4403, "Player no longer in room");
+      return false;
+    };
+    if (!canResume()) return;
 
     await reapplyVoiceMute(r, player, reconnectedClient);
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
-      reconnectedClient.leave(4403, "Player no longer in room");
-      return;
-    }
+    if (!canResume()) return;
     player.connected = true;
     r.clientMap.set(client.sessionId, reconnectedClient);
     if (r.recoveryLocked) r.noteRecoveryRosterChange();
@@ -568,7 +572,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     if (r.recoveryLocked) await r.unlockRecoveryWhenRosterReturns();
 
   } catch (e) {
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
+    if (!ownsReservation()) return;
     if (r.financialReviewLocked) return;
     console.log(`[RECONNECT:GRACE_EXPIRED] ${player.nickname} (${client.sessionId}) — grace period agotado, phase=${r.state.phase}`);
 
@@ -626,7 +630,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     await revokeVoiceParticipant(r, player);
   } finally {
     if (roomPending.get(client.sessionId) === pending) roomPending.delete(client.sessionId);
-    if (roomPending.size === 0) pendingReconnections.delete(r);
+    if (roomPending.size === 0 && pendingReconnections.get(r) === roomPending) pendingReconnections.delete(r);
   }
 }
 
