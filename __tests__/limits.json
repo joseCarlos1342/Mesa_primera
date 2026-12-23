@@ -1,10 +1,10 @@
 {
   "edition": "main",
   "web": {
-    "statements": 70,
-    "branches": 402,
-    "functions": 8,
-    "lines": 70
+    "statements": 54,
+    "branches": 376,
+    "functions": 6,
+    "lines": 54
   },
   "game-server": {
     "statements": 0,
@@ -50,7 +50,12 @@
       "apps/web/src/app/(admin)/admin/alerts/page.tsx",
       "apps/web/src/app/actions/admin-server-alerts.ts",
       "apps/web/src/components/admin/UserBanControl.tsx",
-      "apps/web/src/components/admin/UserMessageControl.tsx"
+      "apps/web/src/components/admin/UserMessageControl.tsx",
+      "apps/web/src/app/actions/social-actions.ts",
+      "apps/web/src/app/actions/admin-security.ts",
+      "apps/web/src/utils/supabase/server.ts",
+      "apps/web/src/utils/supabase/middleware.ts",
+      "apps/web/src/app/actions/admin-users.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

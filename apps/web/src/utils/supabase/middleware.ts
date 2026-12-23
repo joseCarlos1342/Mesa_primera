@@ -120,13 +120,13 @@ export async function updateSession(
 
     if (profileError || !profile) {
       // Fallback: last_device_id column might not exist yet (migration pending)
-      const { data: fallback } = await supabase
+      const { data: fallback, error: fallbackError } = await supabase
         .from('profiles')
         .select('role, phone, username, full_name, avatar_url, has_pin')
         .eq('id', user.id)
         .single()
-      role = fallback?.role || 'player'
-      playerProfile = fallback
+      playerProfile = fallbackError ? null : fallback
+      role = fallbackError ? 'player' : fallback?.role || 'player'
     } else {
       role = profile.role || 'player'
       lastDeviceId = profile.last_device_id ?? null
@@ -248,13 +248,10 @@ export async function updateSession(
         if (isMfaPage || isMfaSetupPage || isAdminPasswordPage) {
           return supabaseResponse
         }
-        // Un admin logueado NO debe estar en páginas de auth genéricas o en el lobby del player
-        // Si no está ya en /admin, lo mandamos para allá
-        if (!isAdminPath || isAuthPage) {
-          const url = request.nextUrl.clone()
-          url.pathname = '/admin'
-          return NextResponse.redirect(url)
-        }
+        // Tanto la raíz como las páginas de acceso llevan al panel.
+        const url = request.nextUrl.clone()
+        url.pathname = '/admin'
+        return NextResponse.redirect(url)
       } else {
         // Jugador autenticado en la raíz → redirigir al dashboard
         if (isRootPage) {
