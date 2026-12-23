@@ -12,6 +12,9 @@
     "functions": 0,
     "lines": 0
   },
+  "typesOnly": {
+    "apps/game-server/src/rooms/phases/IGamePhase.ts": "7afa89abdf5acde167533a25172bd9ecd71cd1ab"
+  },
   "exclusions": {
     "apps/web/src/types/supabase.ts": "0caf78ce15e7fbb4b5fb8a2ff556ca1cdb6a05cb",
     "apps/web/src/types/admin-search.ts": "2ad6c437b8e3cc3512fd817b75a16ae418bec239"

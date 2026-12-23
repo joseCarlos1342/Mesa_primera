@@ -6,14 +6,14 @@ Este documento define el estado actual de cobertura de `apps/web`, el objetivo d
 
 No es un documento aspiracional generico. Es una hoja de ruta operativa para que el equipo pueda tomar el trabajo por fases, medir avance real y evitar inflar coverage con pruebas de poco valor.
 
-## Estado del producto medido el 22 de diciembre de 2026
+## Estado del producto medido el 23 de diciembre de 2026
 
 La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas ediciones. Ver [medición y escenarios](TESTING.md#cobertura-de-producto-al-100) para las bases y los comandos. La medición local usa la superficie ampliada. Los SHA corresponden a los informes guardados de cada edición.
 
 | Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Estable `5ca73bbf` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
-| Beta 1 `7bd788dc` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+| Estable `38759f6d` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+| Beta 1 `82c4a28c` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
 
 1. Comprobar que `coverage/product/report.json` mantiene vacío el inventario de pendientes. Los límites por archivo ya protegen `auth-actions.ts`, `admin-issues.ts`, `support.ts`, `SupportChat.tsx`, la autorización de voz y la supervisión de salas al 100 % en las cuatro métricas.
 2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.

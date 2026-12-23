@@ -188,18 +188,18 @@ Antes de cerrar cambios relevantes:
 
 Objetivo para estable y Beta 1 en cada aplicación y en cada archivo ejecutable. Debe quedar **cero deuda en sentencias, ramas, funciones y líneas**. El porcentaje redondeado no decide el cierre. La evidencia funcional y las mutaciones se revisan por separado.
 
-### Medición local del 22 de diciembre de 2026
+### Medición local del 23 de diciembre de 2026
 
 Cada SHA identifica el árbol verificado en local, sin cambios pendientes. El informe local de cada edición indica el SHA y si había cambios pendientes. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
 
 | Edición y commit | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Estable `5ca73bbf` | Web | 348 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Estable `5ca73bbf` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Beta 1 `7bd788dc` | Web | 362 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Beta 1 `7bd788dc` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `38759f6d` | Web | 348 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `38759f6d` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `82c4a28c` | Web | 362 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `82c4a28c` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
 
-La web cubre las 10.924 ramas de estable y las 11.677 de Beta 1. El motor cubre las 7.264 y las 8.202 ramas respectivas antes y después de combinar los resultados de recuperación. Las tres secciones de `__tests__/limits.json` exigen cero pendientes en las cuatro métricas. El control comprueba también el inventario de archivos. La certificación de un candidato exige además repetir las integraciones, los escenarios y las mutaciones para ese mismo commit.
+La web cubre las 10.929 ramas de estable y las 11.682 de Beta 1. El motor cubre las 7.256 y las 8.195 ramas respectivas antes y después de combinar los resultados de recuperación. Las tres secciones de `__tests__/limits.json` exigen cero pendientes en las cuatro métricas. El control compara el inventario de Git con el informe. La interfaz `IGamePhase.ts` permanece en el inventario sin sentencias ejecutables. La huella de su contenido en `typesOnly` exige revisarla si cambia. La certificación de un candidato exige además repetir las integraciones, los escenarios y las mutaciones para ese mismo commit.
 
 | `MesaRoom.ts` | Sentencias cubiertas | Ramas cubiertas | Funciones cubiertas | Líneas cubiertas |
 |---|---:|---:|---:|---:|
@@ -216,7 +216,7 @@ La recuperación comprueba que la Mano y el turno siguen al titular aunque cambi
 
 Las pruebas de liquidación provocan fallos de transporte después del recibo. Verifican el cargo y el abono completos, la limpieza del bote y un único reinicio. Si cambia el titular, el saldo disponible deja de cubrir el cargo o cambia el bote, se conserva la referencia para conciliación y se bloquea la mesa sin aplicar fichas.
 
-Se aprobaron 3.603 y 3.823 pruebas de web y 3.080 y 3.510 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+Se aprobaron 3.605 y 3.825 pruebas de web y 3.088 y 3.519 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
 
 | Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---:|---:|---:|---:|---:|
@@ -227,9 +227,9 @@ Se aprobaron 3.603 y 3.823 pruebas de web y 3.080 y 3.510 de motor, respectivame
 |---|---|
 | `pnpm test:coverage` | Controles históricos de cada aplicación con sus umbrales actuales. |
 | `COVERAGE_BASE=HEAD pnpm test:coverage:product` | Ejecuta Jest y Vitest con inventario ampliado y compara las líneas modificadas respecto a la referencia. En PR se usa el SHA base. |
-| `pnpm test:coverage:strict` | Exige cero elementos sin cubrir en las cuatro métricas. Aún debe fallar. |
+| `pnpm test:coverage:strict` | Exige cero elementos sin cubrir en las cuatro métricas. Rechaza también cualquier archivo ejecutable sin sentencias medidas. |
 | `pnpm test:coverage:infra` (solo Beta 1) | Node mide por separado el worker de coordinación y la herramienta local de preparación. Exige 100 % de líneas, ramas y funciones en ambos. No informa sentencias. |
-| `pnpm test:properties` | Cien casos por propiedad, comparación web y motor, reparto, validación de cartas y privacidad. Usar `PROPERTY_RUNS=1000` para la serie extendida. |
+| `pnpm test:properties` | Cien casos por propiedad. Incluye comparación web y motor, pozos laterales de dos a siete jugadores, descartes, apuestas inválidas y privacidad. Usar `PROPERTY_RUNS=1000` para la serie extendida. |
 | `pnpm test:stryker` | Verifica el informe JSON de ambos ejecutores y exige una prueba identificada por mutación detectada. |
 | `pnpm test:coverage:postgres` | En un entorno de confianza con `MESA_SCHEMA` y `MESA_REMOTE_VERSION`, contrasta las pruebas diferidas con los nombres aprobados por PostgreSQL. Combina únicamente mapas de cobertura idénticos en `coverage/combined.json`. |
 | `pnpm test:mutation` | Primero exige controles verdes. Cada cambio en la copia temporal debe provocar el fallo de la aserción esperada. |
@@ -249,12 +249,13 @@ PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter game-server exec vi
 PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter web exec jest replay-properties.test.ts -t "$NOMBRE" --runInBand
 ```
 
-Las mutaciones dirigidas detectaron 136 cambios en cada edición, incluidos el cobro parcial, la sustitución del titular y la lectura de saldo durante el cobro. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Los nuevos casos detectan una sanción sin titular, una apuesta fraccionaria superior al saldo, la sustitución del autor de una respuesta y la entrega del principal durante la gracia de otro rival. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
+Las pruebas detectaron 144 mutaciones dirigidas en estable y 146 en Beta 1, incluidas las que alteran el cobro parcial, la sustitución del titular y la lectura de saldo durante el cobro. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Los nuevos casos detectan una sanción sin titular, una apuesta fraccionaria superior al saldo, la sustitución del autor de una respuesta y la entrega del principal durante la gracia de otro rival. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
 
-Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus mutaciones dirigidas (48 en estable y 49 en Beta) se ejecutan en la copia temporal con el control de aserciones.
+Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts` y `PotManager.ts`. Para esos archivos se introducen cambios dirigidos en una copia temporal y se exige que falle la aserción prevista. A `MesaRoom.ts` le corresponden 48 en estable y 50 en Beta 1.
 
 ### Qué se corrigió al reproducir los fallos
 
+- Una apuesta rechazada sin solicitar el cobro podía bloquear la mesa si el jugador salía antes de terminar la acción. El motor registra la operación pendiente justo antes de solicitar el débito y protege al titular hasta publicar el resultado. En estable se rechaza también un importe de `2 ** 53` antes de limitarlo al saldo disponible.
 - En estable, un retirado que había cubierto el lateral solo hasta la penúltima apuesta podía generar una comisión de 30.000 en vez de 25.000 centésimas, o de 20.000 en vez de 10.000 en empate. La prueba comprueba lo pagado al ganador y a la casa en cada nivel.
 - Ambas ediciones esperan la apertura de la mano antes de repartir. Un rechazo, una desconexión de la base o una respuesta a partir de 15 segundos impiden repartir. El alta tardía no vuelve a iniciar la mano.
 - Una respuesta de validación pertenece al jugador que la envió. La mesa comprueba su identidad al cerrar la ronda y antes y después del débito. La moderación también conserva al titular al esperar la cola. Una sanción sin identidad se rechaza antes de solicitar la cancelación.
@@ -284,15 +285,19 @@ El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificad
 | Ambas | E-010, E-011 · moderación, cancelación, banda y rotación | `AdminCommand.test.ts`, `MesaRoom.test.ts`, `SupabaseFinancialFlows.test.ts` |
 | Ambas | E-012, E-013 · reemplazo y gracia | `ReemplazoDescartePhase.test.ts`, `ConnectionManagerReconnection.test.ts`, `e2e/gameplay.spec.ts` |
 | Ambas | E-014, E-015, E-016 · transferencias, quórum y reapertura | `TransferCommand.test.ts`, `WaitingRoomBroke.test.ts`, `MesaRoom.test.ts`, lote 12 |
-| Estable | E-018 · Saldos y confirmación | `MesaRoom.test.ts` y ensayos de cancelación y movimientos del ledger |
+| Estable | E-018 · Saldos y confirmación | `MesaRoom.test.ts`, `e2e/qa-etapa3-lote15.spec.ts` y ensayos de movimientos del ledger |
 | Beta 1 | E-018, E-019 · cierre, reserva y recarga | `beta-campaign.test.ts`, `MesaRoom.test.ts` y ensayos SQL de campaña y reserva |
 | Beta 1 | E-020, E-021 · envío único y límite acumulado | `BetaTransferCommand.test.ts`, `hand-budget.test.ts`, `invariants.test.ts`, recuperación PostgreSQL |
 
 Las pruebas HTTP usan Express en el equipo local, con el montaje de Colyseus y las dependencias externas simuladas. Cubren los rechazos de acceso y la lectura interna de replays, los avisos y el estado del motor. Las de voz de comunidad simulan el transporte de LiveKit, incluyendo la publicación que termina después de soltar el micrófono.
 
-El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. En Beta 1 también pasaron los ensayos de Auth, REST, Storage y recuperación administrativa en un clon local, el cierre de altas y las cuotas de SMS de 30 y 0 en clones independientes. La validación real en navegador de los permisos continúa pendiente.
+El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. En Beta 1 también pasaron los ensayos de Auth, REST, Storage y recuperación administrativa en un clon local, el cierre de altas y las cuotas de SMS de 30 y 0 en clones independientes.
 
-Para cerrar un candidato faltan la revisión de cada escenario y mutante por edición, multijugador integrado, la revisión independiente de los cambios críticos y tres ejecuciones completas seguidas del mismo SHA. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
+### Evidencia de navegador y cierre
+
+El 23 de diciembre, `pnpm test:e2e:local once` aprobó 12 pruebas multijugador y 60 de navegador en cada edición, todas al primer intento. Los cierres corresponden a estable `8eff51b5` y Beta 1 `dcebfc3d`, antes de corregir el bloqueo por apuestas rechazadas. Los ensayos usan cuentas sintéticas y un clon local. El caso de supervisión comprueba que se han repartido cartas privadas a los jugadores mientras el espectador recibe solo información pública.
+
+El informe de producto vincula 18 identificadores de escenario en estable y 21 en Beta 1 a casos aprobados. Para cerrar un candidato hay que revisar los escenarios y mutaciones de esa edición, conservar la revisión independiente de los cambios críticos y completar tres ejecuciones consecutivas del mismo SHA. Cada ejecución exige el modo `full` con diez vueltas multijugador y la serie de navegador, además de cobertura, propiedades, integraciones y mutaciones. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
 
 ## Cobertura y Riesgo
 

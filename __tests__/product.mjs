@@ -20,14 +20,18 @@ export function product(path) {
   return !/^(?:apps\/(?:web|game-server)|packages\/ui)\/(?:eslint\.config\.mjs|postcss\.config\.mjs|jest\.config\.mjs|vitest\.config\.ts|jest\.setup\.ts)$/.test(path)
 }
 
-export function check(files, summary, limits, complete = []) {
+export function check(files, summary, limits, complete = [], typesOnly = new Set()) {
   const errors = []
   if (!files.length) throw new Error('Inventario vacío')
   for (const path of files) if (!Object.hasOwn(summary,path)) errors.push('Sin medir ' + path)
   const protectedFiles = new Set(complete)
   for (const path of protectedFiles) {
     if (!files.includes(path)) errors.push('Fuera del inventario protegido ' + path)
-    else if (summary[path]?.statements.total === 0) errors.push('Sin sentencias medidas en ' + path)
+  }
+  for (const [path,row] of Object.entries(summary)) {
+    if (!row.statements.total && (protectedFiles.has(path) || !typesOnly.has(path))) {
+      errors.push('Sin sentencias medidas en ' + path)
+    }
   }
   for (const key of metrics) {
     let missing = 0
@@ -100,7 +104,9 @@ export function verifyCoverage({app, files, policy, folder, report, untracked, b
   for (const path of new Set(skipped)) if (path !== 'apps/game-server/src/rooms/__tests__/recovery-e2e.pg.test.ts') report.errors.push('Prueba omitida en '+path)
   if (!tests.numPassedTests) report.errors.push('Sin pruebas ejecutadas en '+app)
   const limits = strict ? Object.fromEntries(metrics.map(k=>[k,0])) : policy[app]
-  report.errors.push(...check(files,summary,limits,policy.complete[app]).map(e=>app+' '+e))
+  // Las declaraciones siguen en el inventario y se revisan si cambia su contenido.
+  const typesOnly = new Set(Object.keys(policy.typesOnly))
+  report.errors.push(...check(files,summary,limits,policy.complete[app],typesOnly).map(e=>app+' '+e))
   report.suites[app] = { files:files.length, total, pending, passed:tests.numPassedTests,
     skipped:skipped.length, excludedBySuite:[...new Set(skipped)] }
 }
@@ -113,9 +119,9 @@ function main() {
   if (base) git('rev-parse','--verify','--end-of-options',base+'^{commit}')
   const report = { edition:policy.edition, commit:git('rev-parse','HEAD').trim(),
     dirty:!!git('status','--porcelain').trim(), date:new Date().toISOString(), errors:[], suites:{} }
-  for (const [path,hash] of Object.entries(policy.exclusions)) {
+  for (const [path,hash] of Object.entries({...policy.exclusions,...policy.typesOnly})) {
     if (!existsSync(path) || git('hash-object',path).trim() !== hash) {
-      report.errors.push('Revisar exclusión por cambio de contenido en '+path)
+      report.errors.push('Revisar declaración de tipos modificada en '+path)
     }
   }
   const output = resolve('coverage/product')
