@@ -66,7 +66,13 @@ const issueCategoryOptions: ReadonlyArray<{ value: SupportIssueCategory; label: 
   { value: 'other', label: 'Otro problema', description: 'Cuéntanos qué ocurrió.' },
 ];
 
-export function SupportChat({ userId, adminId, isAdmin = false, embedded = false, ticketId: initialTicketId }: SupportChatProps) {
+export function SupportChat(props: SupportChatProps) {
+  // Los borradores, las ventanas pendientes y los mensajes pertenecen a una sola consulta.
+  const scope = JSON.stringify([props.userId, props.adminId, props.isAdmin, props.ticketId]);
+  return <SupportConversation key={scope} {...props} />;
+}
+
+function SupportConversation({ userId, adminId, isAdmin = false, embedded = false, ticketId: initialTicketId }: SupportChatProps) {
   const [isOpen, setIsOpen] = useState(embedded);
   const [view, setView] = useState<'list' | 'chat' | 'issue' | 'issues'>(isAdmin || initialTicketId ? 'chat' : 'list');
   const [activeTicketId, setActiveTicketId] = useState<string | null>(initialTicketId || null);
@@ -277,14 +283,16 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
   const submitIssue = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isReportingIssue || !issueMessage.trim()) return;
+    const transactionReference = isFinancialIssue ? issueReference.trim() || undefined : undefined;
+    const tableReference = issueCategory === 'table_error' ? issueTableReference.trim() || undefined : undefined;
     setIsReportingIssue(true);
     setIssueError(null);
     try {
       const result = await createSupportIssue({
         category: issueCategory,
         message: issueMessage.trim(),
-        transactionReference: isFinancialIssue ? issueReference.trim() || undefined : undefined,
-        tableReference: issueCategory === 'table_error' ? issueTableReference.trim() || undefined : undefined,
+        transactionReference,
+        tableReference,
         occurredAt: new Date().toISOString(),
       });
       if (result.error || !result.data) {
@@ -293,7 +301,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       }
 
       const ticketId = result.data.ticket_id;
-      setSelectedIssue({ id: ticketId, user_id: userId, category: issueCategory, description: issueMessage.trim(), transaction_reference: isFinancialIssue ? issueReference.trim() || null : null, table_reference: issueCategory === 'table_error' ? issueTableReference.trim() || null : null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      setSelectedIssue({ id: ticketId, user_id: userId, category: issueCategory, description: issueMessage.trim(), transaction_reference: transactionReference ?? null, table_reference: tableReference ?? null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
       setIssueMessages([{ id: result.data.message_id, ticket_id: ticketId, message: issueMessage.trim(), from_admin: false, created_at: new Date().toISOString() }]);
       setIssueMessage('');
       setIssueReference('');
@@ -304,19 +312,19 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     }
   };
 
-  const handleCloseTicket = useCallback(async () => {
-    if (!activeTicketId || isFinalized) return;
+  // Solo el botón de una consulta activa y sin finalizar ofrece el cierre.
+  const handleCloseTicket = async (ticketId: string) => {
     const thread = conversation.current;
     setIsClosingTicket(true);
     try {
-      const result = await closeSupportTicket(activeTicketId);
+      const result = await closeSupportTicket(ticketId);
       if (result.error) { console.error('Error closing ticket:', result.error); return; }
       if (thread === conversation.current) setTicketStatus('finalized');
-      emitSocketEvent('support:ticket-finalized', { ticketId: activeTicketId, closedByRole: isAdmin ? 'admin' : 'player' });
+      emitSocketEvent('support:ticket-finalized', { ticketId, closedByRole: isAdmin ? 'admin' : 'player' });
     } finally {
       setIsClosingTicket(false);
     }
-  }, [activeTicketId, isFinalized, emitSocketEvent, isAdmin]);
+  };
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -425,7 +433,6 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
 
   const openAttachment = useCallback(async (attachment: SupportAttachment) => {
     if (!attachment.storage_path || openingAttachmentId) return;
-    const thread = conversation.current;
     setFallback(null);
     setOpeningAttachmentId(attachment.id);
     setAttachmentError(null);
@@ -437,11 +444,9 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
       request.popup = popup;
       if (popup) popup.opener = null;
       const result = await getSupportAttachmentUrl(attachment.storage_path);
+      // La limpieza de useLayoutEffect cancela la solicitud y cierra la
+      // ventana al salir de esta vista, incluso al volver al mismo ticket.
       if (pendingOpen.current !== request) return;
-      if (thread !== conversation.current) {
-        popup?.close();
-        return;
-      }
       if (result.error || !result.data) {
         popup?.close();
         setAttachmentError(result.error || 'No se pudo abrir el adjunto.');
@@ -459,7 +464,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
     } catch {
       if (pendingOpen.current !== request) return;
       request.popup?.close();
-      if (thread === conversation.current) setAttachmentError('No se pudo abrir el adjunto.');
+      setAttachmentError('No se pudo abrir el adjunto.');
     } finally {
       if (pendingOpen.current === request) {
         pendingOpen.current = null;
@@ -677,7 +682,7 @@ export function SupportChat({ userId, adminId, isAdmin = false, embedded = false
         <div className="flex justify-end pt-3">
           <button
             type="button"
-            onClick={handleCloseTicket}
+            onClick={() => void handleCloseTicket(activeTicketId)}
             disabled={isClosingTicket}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#8b6b2e]/60 px-3 text-base font-semibold text-[#d9d3bf] transition-colors hover:border-[#e74c3c]/70 hover:text-[#f08a7e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:opacity-50"
           >

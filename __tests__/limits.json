@@ -1,31 +1,34 @@
 {
   "edition": "main",
   "web": {
-    "statements": 205,
-    "branches": 617,
+    "statements": 193,
+    "branches": 590,
     "functions": 10,
-    "lines": 205
+    "lines": 193
   },
   "game-server": {
-    "statements": 219,
-    "branches": 248,
-    "functions": 24,
-    "lines": 98
+    "statements": 0,
+    "branches": 0,
+    "functions": 0,
+    "lines": 0
   },
   "exclusions": {
     "apps/web/src/types/supabase.ts": "0caf78ce15e7fbb4b5fb8a2ff556ca1cdb6a05cb",
     "apps/web/src/types/admin-search.ts": "2ad6c437b8e3cc3512fd817b75a16ae418bec239"
   },
   "postgres": {
-    "statements": 199,
-    "branches": 233,
-    "functions": 24,
-    "lines": 87
+    "statements": 0,
+    "branches": 0,
+    "functions": 0,
+    "lines": 0
   },
   "complete": {
     "web": [
       "apps/web/src/app/(auth)/auth-actions.ts",
-      "apps/web/src/app/actions/admin-issues.ts"
+      "apps/web/src/app/actions/admin-issues.ts",
+      "apps/web/src/app/actions/support.ts",
+      "apps/web/src/components/BroadcastBanner.tsx",
+      "apps/web/src/components/SupportChat.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

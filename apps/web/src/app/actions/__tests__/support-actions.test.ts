@@ -55,6 +55,13 @@ function queuedSupabase(options: {
 }
 
 describe('support actions', () => {
+  it('rechaza descripciones en blanco antes de acceder a la sesión', async () => {
+    await expect(createSupportIssue({ category: 'other', message: '  ' })).resolves.toEqual({
+      error: 'La descripción es obligatoria',
+    })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
   beforeEach(() => {
     jest.clearAllMocks()
   })
@@ -955,6 +962,13 @@ describe('support actions', () => {
   })
 
   const adjustment = { ticketId, deltaCents: -100000, reason: 'Corrección del reclamo' }
+
+  it.each([0, -1, 99_999, -100_001])('rechaza ajustes de %i centavos antes de contactar al servidor', async deltaCents => {
+    await expect(resolveSupportIssueAdjustment({ ...adjustment, deltaCents })).resolves.toEqual({
+      error: 'El ajuste debe ser múltiplo de $1.000 COP',
+    })
+    expect(createClient).not.toHaveBeenCalled()
+  })
 
   it('no permite ajustar con sesión vencida', async () => {
     const client = queuedSupabase({ authUser: null })

@@ -122,6 +122,152 @@ describe('SupportChat', () => {
     Object.defineProperty(window, 'Audio', { configurable: true, writable: true, value: originalAudio })
   })
 
+  it('limpia mensajes y borrador al cambiar de titular y consulta sin desmontar el panel', async () => {
+    const panel = render(<SupportChat userId="user-1" embedded ticketId="ticket-1" />)
+    await screen.findByText('Necesito ayuda con mi mesa')
+    fireEvent.change(screen.getByPlaceholderText('Escribe tu consulta...'), { target: { value: 'Texto privado' } })
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: { messages: [] } })
+    await act(async () => { panel.rerender(<SupportChat userId="user-2" embedded ticketId="ticket-2" />) })
+    expect(screen.queryByText('Necesito ayuda con mi mesa')).not.toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Escribe tu consulta...')).toHaveValue('')
+    expect(getSupportTicketHistory).toHaveBeenLastCalledWith('ticket-2')
+  })
+
+  it('no muestra consultas sin titular ni lee historial sin un ticket activo', async () => {
+    const panel = render(<SupportChat userId="" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    expect(screen.getByRole('heading', { name: 'Soporte' })).toBeVisible()
+    expect(listUserTickets).not.toHaveBeenCalled()
+    panel.rerender(<SupportChat isAdmin userId="player" adminId="user-1" embedded />)
+    expect(screen.getByText('Sin mensajes previos')).toBeVisible()
+    expect(getSupportTicketHistory).not.toHaveBeenCalled()
+  })
+
+  it('un navegador sin audio recibe el mensaje y no recarga adjuntos de otro ticket', async () => {
+    const audio = jest.fn(() => { throw new Error('Audio no disponible') })
+    Object.defineProperty(window, 'Audio', { configurable: true, value: audio })
+    const dispatch = jest.spyOn(window, 'dispatchEvent')
+    render(<SupportChat userId="user-1" ticketId="ticket-1" />)
+    await waitFor(() => expect(socketHandlers.has('support:attachment-added')).toBe(true))
+    const message = { ticketId: 'ticket-1', messageId: 'm', message: 'Consulta atendida', from: 'admin' }
+    await act(async () => {
+      socketHandlers.get('support:attachment-added')!({ ticketId: 'ticket-2' })
+      socketHandlers.get('support:message-created')!(message)
+    })
+    expect(audio).toHaveBeenCalledTimes(1)
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'support-notification', detail: message }))
+    expect(getSupportTicketHistory).not.toHaveBeenCalled()
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    expect(await screen.findByText('Consulta atendida')).toBeVisible()
+  })
+
+  it('conserva un borrador del operador sin recibo y solo emite el mensaje confirmado', async () => {
+    ;(appendSupportMessage as jest.Mock).mockResolvedValueOnce({ error: 'Sin recibo' })
+      .mockResolvedValueOnce({ data: { message_id: 'm' } })
+    render(<SupportChat userId="player" adminId="user-1" embedded isAdmin ticketId="ticket-1" />)
+    await screen.findByText('Necesito ayuda con mi mesa')
+    const input = screen.getByPlaceholderText('Responder al usuario...')
+    fireEvent.change(input, { target: { value: 'Respuesta del operador' } })
+    await act(async () => { fireEvent.submit(input.closest('form')!) })
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo confirmar')
+    expect(input).toHaveValue('Respuesta del operador')
+    expect(socket.emit).not.toHaveBeenCalledWith('support:message-created', expect.anything())
+    await act(async () => { fireEvent.submit(input.closest('form')!) })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Respuesta del operador')).toHaveLength(1)
+    expect(socket.emit).toHaveBeenCalledWith('support:message-created', expect.objectContaining({
+      ticketId: 'ticket-1', from: 'admin', messageId: 'm',
+    }))
+  })
+
+  it.each([
+    ['transfer_missing', /transferencia no recibida/i, 'Referencia del movimiento'],
+    ['table_error', /error en mesa o partida/i, 'Mesa'],
+  ] as const)('no inventa referencias para %s ni pierde el texto al faltar el recibo', async (category, label, field) => {
+    ;(createSupportIssue as jest.Mock).mockResolvedValueOnce({})
+    render(<SupportChat userId="user-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    fireEvent.click(screen.getByRole('button', { name: /reportar un problema/i }))
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    const message = screen.getByLabelText('¿Qué pasó?')
+    const form = message.closest('form')!
+    fireEvent.submit(form)
+    expect(createSupportIssue).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText(field), { target: { value: '   ' } })
+    fireEvent.change(message, { target: { value: 'Recibo ausente' } })
+    fireEvent.submit(form)
+    expect(await screen.findByText(/no fue posible registrar el reclamo/i)).toBeVisible()
+    expect(createSupportIssue).toHaveBeenCalledWith(expect.objectContaining({
+      category, tableReference: undefined, transactionReference: undefined,
+    }))
+    expect(message).toHaveValue('Recibo ausente')
+  })
+
+  it('serializa las firmas, conserva el nombre local e ignora errores tras cerrar', async () => {
+    const popup = { opener: window, location: { href: '' }, close: jest.fn() }
+    jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    let fail!: (error: Error) => void
+    const pending = new Promise<never>((_, reject) => { fail = reject })
+    ;(getSupportAttachmentUrl as jest.Mock).mockReturnValueOnce(pending)
+    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
+      messages: [], attachments: [{ id: 'a', file_name: 'foto.png', storage_path: 'u/t/a.png' }],
+    } })
+    ;(uploadSupportAttachment as jest.Mock).mockResolvedValueOnce({ data: {
+      id: 'b', storage_path: 'u/t/b.png', file_name: '',
+    } })
+    render(<SupportChat userId="user-1" ticketId="ticket-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    const photo = await screen.findByRole('button', { name: /foto.png/ })
+    const file = new File(['png'], 'recibo.png', { type: 'image/png' })
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    const receipt = await screen.findByRole('button', { name: /recibo.png/ })
+    fireEvent.click(photo)
+    fireEvent.click(receipt)
+    expect(getSupportAttachmentUrl).toHaveBeenCalledTimes(1)
+    expect(getSupportAttachmentUrl).toHaveBeenCalledWith('u/t/a.png')
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar soporte' }))
+    await act(async () => { fail(Error('Firma caducada')) })
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(popup.location.href).toBe('')
+    await act(async () => { window.dispatchEvent(new Event('open-support-chat')) })
+    await screen.findByRole('button', { name: /recibo.png/ })
+    expect(screen.queryByText('No se pudo abrir el adjunto.')).not.toBeInTheDocument()
+  })
+
+  it('emite el cierre desde soporte con el rol de administración', async () => {
+    ;(closeSupportTicket as jest.Mock).mockResolvedValueOnce({ data: { closed_by_role: 'admin' } })
+    render(<SupportChat userId="player" adminId="user-1" isAdmin ticketId="ticket-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    fireEvent.click(await screen.findByRole('button', { name: /cerrar consulta/i }))
+    expect(await screen.findByText('Consulta finalizada')).toBeVisible()
+    expect(socket.emit).toHaveBeenCalledWith('support:ticket-finalized', {
+      ticketId: 'ticket-1', closedByRole: 'admin',
+    })
+  })
+
+  it('conserva la respuesta del jugador ante un error de envío en la hoja flotante', async () => {
+    ;(appendSupportMessage as jest.Mock).mockRejectedValueOnce(Error('Sin red'))
+    render(<SupportChat userId="user-1" ticketId="ticket-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    await screen.findByText('Necesito ayuda con mi mesa')
+    const input = screen.getByPlaceholderText('Escribe tu mensaje…')
+    fireEvent.change(input, { target: { value: 'Sigo sin saldo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo confirmar el envío')
+    expect(input).toHaveValue('Sigo sin saldo')
+    expect(screen.queryByText('Sigo sin saldo')).not.toBeInTheDocument()
+    expect(socket.emit).not.toHaveBeenCalledWith('support:message-created', expect.anything())
+  })
+
+  it('volver en soporte no consulta la lista privada del jugador', async () => {
+    render(<SupportChat userId="player" adminId="user-1" isAdmin ticketId="ticket-1" />)
+    act(() => window.dispatchEvent(new Event('open-support-chat')))
+    await screen.findByText('Necesito ayuda con mi mesa')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Volver' })) })
+    expect(listUserTickets).not.toHaveBeenCalled()
+    expect(getSupportTicketHistory).toHaveBeenLastCalledWith('ticket-1')
+  })
+
   it.each(['lectura','cierre','historial visible'])('aísla dos reclamos al cambiar con %s pendiente',async mode=>{
     const issues = ['primero','segundo'].map(id=>({
       id,user_id:'user-1',category:'caso_'+id,status:'en_revisión',
@@ -672,41 +818,6 @@ describe('SupportChat', () => {
     expect(open).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['desmontar', 'Volver', 'Cerrar soporte'])('descarta la firma tardía al salir del chat (%s)', async salida => {
-    const popup = { opener: window, location: { href: '' }, close: jest.fn() }
-    jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
-    const pending = deferred<{ data: string }>()
-    ;(getSupportAttachmentUrl as jest.Mock).mockReturnValueOnce(pending.promise)
-    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
-      messages: [], attachments: [{ id: 'a', file_name: 'foto.png', storage_path: 'u/t/a.png' }],
-    } })
-    const embedded = salida === 'desmontar'
-    const chat = render(<SupportChat userId="user-1" embedded={embedded} ticketId="ticket-1" />)
-    if (!embedded) act(() => window.dispatchEvent(new Event('open-support-chat')))
-    fireEvent.click(await screen.findByRole('button', { name: /foto.png/ }))
-    if (embedded) chat.unmount()
-    else fireEvent.click(screen.getByRole('button', { name: salida }))
-    expect(popup.close).toHaveBeenCalledTimes(1)
-    await act(async () => pending.resolve({ data: 'https://signed.test/foto.png' }))
-    expect(popup.location.href).toBe('')
-    expect(popup.close).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([true, false])('ofrece un enlace aislado si se bloquea la ventana (embedded: %s)', async embedded => {
-    const open = jest.spyOn(window, 'open').mockReturnValue(null)
-    ;(getSupportTicketHistory as jest.Mock).mockResolvedValueOnce({ data: {
-      messages: [], attachments: [{ id: 'a', file_name: 'foto.png', storage_path: 'u/t/a.png' }],
-    } })
-    render(<SupportChat userId="user-1" embedded={embedded} ticketId="ticket-1" />)
-    if (!embedded) act(() => window.dispatchEvent(new Event('open-support-chat')))
-    fireEvent.click(await screen.findByRole('button', { name: /foto.png/ }))
-    const link = await screen.findByRole('link', { name: /abrir foto.png/i })
-    expect(link).toHaveAttribute('href', 'https://signed.test/evidencia.png')
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(open).toHaveBeenCalledTimes(1)
-  })
-
   it.each([true, false])('descarta enlaces de otra consulta o de transporte no seguro (consulta anterior · %s)', async changed => {
     const popup = { opener: window, location: { href: '' }, close: jest.fn() }
     jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
@@ -729,7 +840,7 @@ describe('SupportChat', () => {
     if (!changed) expect(screen.getByRole('alert')).toHaveTextContent('No se pudo abrir el adjunto.')
   })
 
-  it.each(['desmontar', 'Volver', 'Cerrar soporte'])('descarta la firma tardía al salir del chat (%s)', async salida => {
+  it.each(['desmontar', 'Volver', 'Cerrar soporte', 'cambiar titular'])('descarta la firma tardía al salir del chat (%s)', async salida => {
     const popup = { opener: window, location: { href: '' }, close: jest.fn() }
     jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     const pending = deferred<{ data: string }>()
@@ -742,7 +853,9 @@ describe('SupportChat', () => {
     if (!embedded) act(() => window.dispatchEvent(new Event('open-support-chat')))
     fireEvent.click(await screen.findByRole('button', { name: /foto.png/ }))
     if (embedded) chat.unmount()
-    else fireEvent.click(screen.getByRole('button', { name: salida }))
+    else if (salida === 'cambiar titular') {
+      await act(async () => { chat.rerender(<SupportChat userId="user-2" ticketId="ticket-2" />) })
+    } else fireEvent.click(screen.getByRole('button', { name: salida }))
     expect(popup.close).toHaveBeenCalledTimes(1)
     await act(async () => pending.resolve({ data: 'https://signed.test/foto.png' }))
     expect(popup.location.href).toBe('')
@@ -1031,7 +1144,9 @@ describe('SupportChat', () => {
   })
 
   it('inicia un nuevo ticket desde la lista flotante y desde un chat embebido finalizado', async () => {
-    ;(getSupportTicket as jest.Mock).mockResolvedValue({ data: { status: 'finalized' } })
+    ;(getSupportTicket as jest.Mock).mockImplementation(async (id: string) => ({
+      data: { status: id === 'ticket-final' ? 'finalized' : 'pending' },
+    }))
     ;(getSupportTicketHistory as jest.Mock).mockResolvedValue({ data: { messages: [], attachments: [] } })
     const { rerender } = render(<SupportChat userId="user-1" />)
 
@@ -1043,8 +1158,9 @@ describe('SupportChat', () => {
 
     rerender(<SupportChat userId="user-1" embedded ticketId="ticket-final" />)
     expect(await screen.findByText('Chat finalizado')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /iniciar nueva consulta/i }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /iniciar nueva consulta/i })) })
     expect(screen.getByPlaceholderText('Escribe tu consulta...')).toBeEnabled()
+    expect(getSupportTicket).toHaveBeenLastCalledWith('uuid-ticket')
   })
 
   it('inicia nueva solicitud desde el chat flotante finalizado', async () => {

@@ -104,7 +104,7 @@ async function supportAccess(supabase: Awaited<ReturnType<typeof createClient>>)
 
 export async function createSupportIssue(input: z.input<typeof supportIssueSchema>): Promise<ActionResult<{ ticket_id: string; message_id: string }>> {
   const parsed = supportIssueSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El reclamo es inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError !== null) return { error: authError }
@@ -125,7 +125,7 @@ export async function createSupportIssue(input: z.input<typeof supportIssueSchem
 
 export async function resolveSupportIssueAdjustment(input: z.input<typeof supportIssueAdjustmentSchema>): Promise<ActionResult<{ ledger_id: string; balance_after: number }>> {
   const parsed = supportIssueAdjustmentSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El ajuste es inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError !== null) return { error: authError }
