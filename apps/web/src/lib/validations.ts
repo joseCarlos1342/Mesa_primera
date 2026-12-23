@@ -119,7 +119,7 @@ export const adminRecoveryCodeSchema = z
   .refine(value => /^[A-HJ-NP-Z2-9-]+$/.test(value), MESSAGES.recoveryCode)
   .transform(value => value.replace(/-/g, ''))
   .refine(value => value.length === 12, MESSAGES.recoveryCode)
-  .transform(value => (value.match(/.{1,4}/g) ?? []).join('-'))
+  .transform(value => [value.slice(0, 4), value.slice(4, 8), value.slice(8)].join('-'))
 
 /**
  * Monto de depósito en COP (sin centavos).
@@ -205,23 +205,23 @@ export type DepositInput = z.infer<typeof depositSchema>
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+type FieldIssue = { path: readonly PropertyKey[]; message: string }
+
 /**
  * Convierte errores Zod en un objeto plano `{ campo: "mensaje" }`.
  * Usa el primer error de cada campo para mantener los mensajes cortos.
  * Compatible con Zod v4 (.issues) y v3 (.errors).
  */
 export function flattenZodErrors(
-  zodError: z.ZodError
+  zodError: { issues?: readonly FieldIssue[]; errors?: readonly FieldIssue[] }
 ): Record<string, string> {
-  const result: Record<string, string> = {}
-  const issues = (zodError as any).issues ?? (zodError as any).errors ?? []
+  const result = new Map<string, string>()
+  const issues = zodError.issues ?? zodError.errors ?? []
   for (const issue of issues) {
     const field = issue.path.join('.')
-    if (!result[field]) {
-      result[field] = issue.message
-    }
+    if (!result.has(field)) result.set(field, issue.message)
   }
-  return result
+  return Object.fromEntries(result)
 }
 
 /**

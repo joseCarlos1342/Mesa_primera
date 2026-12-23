@@ -90,6 +90,22 @@ describe('redis utils', () => {
     delete (global as { redis?: unknown }).redis
   })
 
+  it.each([null, false, true, 0, -1, 0.5, 'inválido', Number.MAX_SAFE_INTEGER + 1])(
+    'rechaza el contador distribuido inválido %j sin conceder intentos',
+    async counter => {
+      MockRedis.eval.mockResolvedValueOnce(counter)
+      const { checkDistributedRateLimit } = await loadRedisModule('redis://localhost:6380')
+      await expect(checkDistributedRateLimit('voz:acceso', 2, 60)).rejects.toThrow('Distributed rate limiter unavailable')
+      expect(MockRedis.eval).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('sin servidor no devuelve valores de sesión previos', async () => {
+    const { redis } = await loadRedisModule()
+    await expect(redis.get('voz:sesion')).resolves.toBeNull()
+    expect(MockRedis.get).not.toHaveBeenCalled()
+  })
+
   it('usa fallback en memoria cuando Redis no esta configurado', async () => {
     const { checkRateLimit, redis } = await loadRedisModule()
 

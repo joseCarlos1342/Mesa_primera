@@ -8,6 +8,24 @@ describe('verifyTurnstile', () => {
     jest.resetModules()
   })
 
+  it('deniega la verificación de producción sin secreto ni petición saliente', async () => {
+    const env = process.env
+    try {
+      process.env = { ...env, NODE_ENV: 'production' }
+      delete process.env.TURNSTILE_SECRET_KEY
+      jest.spyOn(console, 'error').mockImplementation(() => {})
+      globalThis.fetch = jest.fn()
+      const { verifyTurnstile } = await import('@/lib/security/turnstile')
+      await expect(verifyTurnstile(new FormData())).resolves.toEqual({
+        success: false,
+        error: 'Verificación de seguridad no disponible temporalmente. Inténtalo más tarde.',
+      })
+      expect(globalThis.fetch).not.toHaveBeenCalled()
+    } finally {
+      process.env = env
+    }
+  })
+
   it('rejects whitespace-only token when secret key is configured', async () => {
     process.env.TURNSTILE_SECRET_KEY = 'secret-key'
 

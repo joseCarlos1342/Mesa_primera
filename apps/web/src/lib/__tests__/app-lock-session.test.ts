@@ -95,3 +95,16 @@ describe('app-lock-session', () => {
     expect(document.cookie).not.toContain(`${AUTH_BYPASS_KEY}=true`)
   })
 })
+
+it('mantiene el bloqueo si el navegador impide leer las cookies', () => {
+  sessionStorage.removeItem(AUTH_BYPASS_KEY)
+  const cookie = jest.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+    throw new DOMException('Cookies bloqueadas', 'SecurityError')
+  })
+  try {
+    expect(consumeAuthBypass()).toBe(false)
+    expect(cookie).toHaveBeenCalledTimes(1)
+  } finally {
+    cookie.mockRestore()
+  }
+})

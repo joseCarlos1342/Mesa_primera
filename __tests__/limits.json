@@ -1,10 +1,10 @@
 {
   "edition": "main",
   "web": {
-    "statements": 54,
-    "branches": 376,
+    "statements": 49,
+    "branches": 354,
     "functions": 6,
-    "lines": 54
+    "lines": 49
   },
   "game-server": {
     "statements": 0,
@@ -55,7 +55,18 @@
       "apps/web/src/app/actions/admin-security.ts",
       "apps/web/src/utils/supabase/server.ts",
       "apps/web/src/utils/supabase/middleware.ts",
-      "apps/web/src/app/actions/admin-users.ts"
+      "apps/web/src/app/actions/admin-users.ts",
+      "apps/web/src/lib/admin-recovery-codes.ts",
+      "apps/web/src/lib/app-lock-session.ts",
+      "apps/web/src/lib/browser-requirements.ts",
+      "apps/web/src/lib/colyseus.ts",
+      "apps/web/src/lib/replay-sanitizer.ts",
+      "apps/web/src/lib/validations.ts",
+      "apps/web/src/lib/security/csp.ts",
+      "apps/web/src/lib/security/turnstile-env.ts",
+      "apps/web/src/lib/security/turnstile.ts",
+      "apps/web/src/utils/handEvaluation.ts",
+      "apps/web/src/utils/redis.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

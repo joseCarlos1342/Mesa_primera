@@ -96,3 +96,24 @@ describe('sanitizeReplayFrames', () => {
     ])
   })
 })
+
+it('no filtra cartas de rivales al encontrar asientos vacíos en la repetición', () => {
+  const rival = { userId: 'rival', privateCards: ['A♠'] }
+  const frames = [{ players: [null, 'vacío', rival] }]
+  expect(sanitizeReplayFrames(frames, 'jugador')).toEqual([
+    { players: [null, 'vacío', { userId: 'rival' }] },
+  ])
+  expect(rival.privateCards).toEqual(['A♠'])
+})
+
+it('solo permite ver las manos de terceros al confirmar una repetición completa', () => {
+  const players = [{ userId: 'rival', privateCards: ['7-O'] }]
+  const hint = { cards: ['7-C'], type: 'turno' }
+  const frames = [{ players, hint }]
+  expect(sanitizeReplayFrames(frames, 'lector', { completedReplay: true })).toEqual([
+    { players, hint: { type: 'turno' } },
+  ])
+  expect(sanitizeReplayFrames(frames, 'lector', { completedReplay: false })).toEqual([
+    { players: [{ userId: 'rival' }], hint: { type: 'turno' } },
+  ])
+})

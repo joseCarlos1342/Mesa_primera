@@ -304,3 +304,17 @@ describe('detectBrowserEnvironment', () => {
 		expect(env.jsHeapSizeLimitMb).toBeNull()
 	})
 })
+
+it('detecta la disponibilidad de captura sin pedir permiso al usuario', async () => {
+	const { detectBrowserEnvironment } = await import('../browser-requirements')
+	const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+	const getUserMedia = jest.fn()
+	try {
+		Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+		expect(detectBrowserEnvironment().hasGetUserMedia).toBe(true)
+		expect(getUserMedia).not.toHaveBeenCalled()
+	} finally {
+		if (previous) Object.defineProperty(navigator, 'mediaDevices', previous)
+		else Reflect.deleteProperty(navigator, 'mediaDevices')
+	}
+})

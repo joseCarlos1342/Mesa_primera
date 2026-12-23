@@ -14,6 +14,16 @@ describe('buildContentSecurityPolicy', () => {
     process.env.SOCKET_URL = originalSocketUrl
   })
 
+  it('conserva los orígenes seguros por defecto sin configuración del servidor', () => {
+    delete process.env.GAME_SERVER_URL
+    delete process.env.SOCKET_URL
+    const policy = buildContentSecurityPolicy({ nonce: 'test', isDevelopment: false })
+    const connect = policy.split(';').find(item => item.trim().startsWith('connect-src'))
+    expect(connect).toContain('https://vps24726.cubepath.net')
+    expect(connect).toContain('wss://vps24726.cubepath.net')
+    expect(connect).not.toContain('undefined')
+  })
+
   it('uses a nonce in production instead of unsafe script directives', () => {
     const csp = buildContentSecurityPolicy({
       nonce: 'test-nonce',
