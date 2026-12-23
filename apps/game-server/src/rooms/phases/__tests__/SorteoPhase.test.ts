@@ -22,6 +22,7 @@ interface TestRoom {
     players: Map<string, Player>;
   };
   piquePassPlayerIds: Set<string>;
+  canDealOpening: boolean;
   piqueRoundNo: number;
   piqueContributions: Map<string, number>;
   piqueStaked: Map<string, number>;
@@ -74,6 +75,7 @@ function room(overrides: Partial<TestRoom> = {}): TestRoom {
       players,
     },
     piquePassPlayerIds: new Set(['old-pass']),
+    canDealOpening: true,
     piqueRoundNo: 0,
     piqueContributions: new Map<string, number>(),
     piqueStaked: new Map<string, number>(),

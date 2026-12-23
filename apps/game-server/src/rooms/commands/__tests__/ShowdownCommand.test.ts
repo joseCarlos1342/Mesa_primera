@@ -193,7 +193,7 @@ describe('ShowdownCommand branch behavior', () => {
 
     handleJuegoValidationResponse(r as any, client('p1'), { action: 'claim-juego' });
 
-    expect(r.juegoValidationResponses.get('p1')).toEqual({ action: 'claim-juego', amount: undefined });
+    expect(r.juegoValidationResponses.get('p1')).toEqual({ action: 'claim-juego', amount: undefined, userId: 'user-1' });
     expect(r.juegoValidationPendingIds.size).toBe(0);
     expect(r.resolveJuegoValidation).toHaveBeenCalledWith(
       expect.arrayContaining([expect.objectContaining({ id: 'p1' })]),

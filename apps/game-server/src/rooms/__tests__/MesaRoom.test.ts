@@ -87,7 +87,7 @@ vi.mock('../../services/SupabaseService', () => {
       lookupUserByPhone: vi.fn().mockResolvedValue({ success: true, userId: 'u-found', name: 'Found User' }),
       saveReplay: vi.fn().mockResolvedValue(undefined),
       finishGameSession: vi.fn().mockResolvedValue(true),
-      createGameSession: vi.fn().mockResolvedValue(undefined),
+      createGameSession: vi.fn().mockResolvedValue(true),
       validateSupervisionToken: vi.fn().mockResolvedValue({ valid: true, adminId: 'admin-1' }),
        validateRecoveryIdentity: vi.fn().mockResolvedValue(true),
        checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),

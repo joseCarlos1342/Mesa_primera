@@ -369,8 +369,9 @@ export function handleJuegoValidationResponse(room: MesaRoom, client: Client, me
     if (!Number.isSafeInteger(betAmount) || betAmount < r.state.minPique) return; // No puede apostar menos del mínimo
   }
 
-  // Guardar respuesta
-  r.juegoValidationResponses.set(playerId, { action: action!, amount });
+  const userId = r.state.players.get(playerId)?.supabaseUserId;
+  if (!userId?.trim()) return;
+  r.juegoValidationResponses.set(playerId, { action: action!, amount, userId });
   r.juegoValidationPendingIds.delete(playerId);
 
   console.log(`[MesaRoom] JUEGO_VALIDACION: ${r.state.players.get(playerId)?.nickname} → ${action}${amount ? ` $${amount}` : ''}`);

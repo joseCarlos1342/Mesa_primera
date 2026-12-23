@@ -39,8 +39,10 @@ export const sorteoPhase: IGamePhase = {
       r.createDeck();
       r.shuffleDeck();
 
-      r.clock.setTimeout(() => {
-        if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
+      r.clock.setTimeout(async () => {
+        const opening = r.pendingGameCreation;
+        if (opening) await opening;
+        if (!isDealGeneration(r, generation) || !r.canDealOpening || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
         r.state.phase = "SORTEO_MANO";
         updateDealPhase(r, participants, 'SORTEO_MANO');
         console.log(`[MesaRoom] Fase 1: Sorteo de La Mano buscando un Oro...`);
@@ -190,8 +192,10 @@ export const piquePhase: IGamePhase = {
     }
     const participants = registerDeal(r, 'BARAJANDO', orderedPlayers);
 
-    r.clock.setTimeout(() => {
-      if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
+    r.clock.setTimeout(async () => {
+      const opening = r.pendingGameCreation;
+      if (opening) await opening;
+      if (!isDealGeneration(r, generation) || !r.canDealOpening || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
       r.state.phase = "PIQUE_DEAL";
       updateDealPhase(r, participants, 'PIQUE_DEAL');
       console.log(`[MesaRoom] Repartiendo 2 cartas de pique por jugador...`);

@@ -175,13 +175,13 @@ describe('QA Lote 1: entrada al chico', () => {
     expect(players[3].cards).toBe('');
     if (isFirstGame) {
       timeouts.mock.calls[0][0](); // intro, crea sesión
-      timeouts.mock.calls[1][0](); // barajado inicial
+      await timeouts.mock.calls[1][0](); // barajado inicial y alta de la mano
       tick.mock.calls[1][0](); // primer Oro en el primer asiento elegible
       tick.mock.calls[1][0]();
       timeouts.mock.calls[2][0](); // nuevo mazo para pique
     }
     const index = isFirstGame ? 3 : 0;
-    timeouts.mock.calls[index][0]();
+    await timeouts.mock.calls[index][0]();
     for (let i = 0; i < 4; i++) tick.mock.calls[isFirstGame ? 2 : 1][0]();
     timeouts.mock.calls[index + 1][0](); // entra PIQUE
     await vi.mocked(SupabaseService.createGameSession).mock.results[0].value;
@@ -232,7 +232,7 @@ describe('QA Lote 1: sorteo, rotación y oráculo de evaluación', () => {
     { count, winnerSeat: 0 }, { count, winnerSeat: count - 1 },
   ]);
 
-  it.each(sorteos)('reparte sin perder cartas: $count asientos y Oro en asiento $winnerSeat (base 0)', ({ count, winnerSeat }) => {
+  it.each(sorteos)('reparte sin perder cartas: $count asientos y Oro en asiento $winnerSeat (base 0)', async ({ count, winnerSeat }) => {
     const { room, players, tick, readyAll } = lobby(count);
     const timeout = vi.spyOn(room.clock, 'setTimeout');
     const suitDraws = createDeck().filter(card => !card.endsWith('-O'));
@@ -243,7 +243,7 @@ describe('QA Lote 1: sorteo, rotación y oráculo de evaluación', () => {
     readyAll();
     for (let i = 0; i < 5; i++) tick.mock.calls[0][0]();
     timeout.mock.calls[0][0](); // STARTING → BARAJANDO
-    timeout.mock.calls[1][0](); // BARAJANDO → SORTEO_MANO
+    await timeout.mock.calls[1][0](); // BARAJANDO → SORTEO_MANO
     expectInventarioCompleto(room);
     const sorteoTick = tick.mock.calls[1][0];
     for (const card of draws) {
