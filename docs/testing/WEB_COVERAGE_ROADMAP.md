@@ -8,14 +8,14 @@ No es un documento aspiracional generico. Es una hoja de ruta operativa para que
 
 ## Estado del producto medido el 22 de diciembre de 2026
 
-La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas ediciones. Ver [medición y escenarios](TESTING.md#cobertura-de-producto-al-100) para las bases y los comandos. Los resultados se obtuvieron con cambios locales y la superficie ampliada.
+La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas ediciones. Ver [medición y escenarios](TESTING.md#cobertura-de-producto-al-100) para las bases y los comandos. La medición local usa la superficie ampliada. Los SHA corresponden a los informes guardados de cada edición.
 
 | Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Estable | 99,53 % | 93,96 % | 99,36 % | 99,53 % | 617 | 10 | 205 |
-| Beta 1 | 99,42 % | 93,88 % | 98,87 % | 99,42 % | 677 | 18 | 247 |
+| Estable `900a7478` | 99,76 % | 94,94 % | 99,36 % | 99,76 % | 522 | 10 | 102 |
+| Beta 1 `9d348b86` | 99,69 % | 94,76 % | 99,06 % | 99,69 % | 586 | 15 | 129 |
 
-1. Revisar cada rama de soporte, mesa, lobby y administración en `coverage/product/report.json`. `auth-actions.ts` y `admin-issues.ts` ya llegan al 100 % en las cuatro métricas de ambas ediciones. En estable quedan 2 ramas en `support.ts` y 20 en `SupportChat.tsx`. En Beta quedan 1 y 22. Los fallos de carga, cambio y cierre de reclamos ya cuentan con regresiones reproducibles.
+1. Priorizar la mesa de juego, el lobby, la comunidad y las acciones administrativas según `coverage/product/report.json`. Los límites por archivo ya protegen `auth-actions.ts`, `admin-issues.ts`, `support.ts`, `SupportChat.tsx`, la autorización de voz y la supervisión de salas al 100 % en las cuatro métricas.
 2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.
 3. Conservar pruebas de límites entre las dos interfaces. Para replays, scripts de audio, cachés y componentes compartidos se ejecuta la implementación real con dependencias controladas. Repetir los casos concurrentes diez veces sin reintentos.
 4. Después de una medición completa, bajar la deuda máxima por métrica y comprobar el código nuevo respecto al SHA base. El cierre exige `pnpm test:coverage:strict` y evidencia funcional independiente.

@@ -1,6 +1,7 @@
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import GameRoomPage from '../page'
+import { useParams } from 'next/navigation'
 import { client } from '@/lib/colyseus'
 import { createClient } from '@/utils/supabase/client'
 import { resolveRecoveredRoom } from '@/app/actions/recovery'
@@ -19,6 +20,7 @@ jest.mock('next/dynamic', () => ({
     if ('phase' in props) {
       return (
         <div data-testid="board">
+          <button onClick={() => (props.onJuegoValidationResolved as () => void)()}>Resolver validación</button>
            Board {String(props.phase)} cards={String(props.myCards)} disabled={JSON.stringify(props.disabledChips)} juego={JSON.stringify(props.validJuegoOption)} validation={JSON.stringify(props.juegoValidation)} reopen={String(props.piqueReopenActive)} paso={JSON.stringify(props.pasoJuegoChoice)}
           <button onClick={() => (props.onPasoJuegoResolved as () => void)()}>Resolver paso</button>
         </div>
@@ -177,6 +179,19 @@ function emitState(overrides: Record<string, unknown> = {}) {
   })
 }
 
+// La conexión puede completarse después de navegar a otra mesa.
+function deferredRead(stage: 'wallets' | 'profiles') {
+  const client = makeSupabase()
+  const read = Promise.withResolvers<{ data: { balance_cents: number; currency: string; last_device_id: string } | null; error?: Error }>()
+  const query = client.from.getMockImplementation()!
+  const single = jest.fn(() => read.promise)
+  client.from.mockImplementation(table => table !== stage ? query(table) : {
+    select: jest.fn(() => ({ eq: jest.fn(() => ({ single })) })),
+  } as unknown as ReturnType<typeof query>)
+  mockCreateClient.mockReturnValue(client as unknown as ReturnType<typeof createClient>)
+  return { client, read, single }
+}
+
 describe('GameRoomPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -220,6 +235,272 @@ describe('GameRoomPage', () => {
     emitState({ phase: 'APUESTA_4_CARTAS', adminPaused: false })
     expect(screen.getByTestId('voice-chat')).toBe(voice)
     expect(screen.getByTestId('board').closest('[inert]')).toBeNull()
+  })
+
+  it.each(['wallets', 'profiles'] as const)('no termina la entrada después de salir durante la lectura de %s', async stage => {
+    const { client, read, single } = deferredRead(stage)
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(single).toHaveBeenCalledTimes(1)
+    page.unmount()
+    await act(async () => read.resolve({ data: { balance_cents: 6_000_000, currency: 'DEMO', last_device_id: 'device' } }))
+    expect(client.auth.getSession).not.toHaveBeenCalled()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each(['getUser', 'getSession'] as const)('no reserva asientos si se sale durante %s', async method => {
+    const supabase = makeSupabase()
+    const pending = Promise.withResolvers<unknown>()
+    ;(supabase.auth[method] as jest.Mock).mockReturnValueOnce(pending.promise)
+    mockCreateClient.mockReturnValue(supabase as unknown as ReturnType<typeof createClient>)
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(supabase.auth[method]).toHaveBeenCalledTimes(1)
+    page.unmount()
+    await act(async () => pending.resolve({ data: { user: { id: 'user-1' }, session: { access_token: 'local' } } }))
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(mockResolveRecoveredRoom).not.toHaveBeenCalled()
+    if (method === 'getUser') expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it.each(['pendiente', 'rechazada'])('una entrada %s al desmontar no altera el nuevo asiento ni solicita recuperación', async outcome => {
+    const pending = Promise.withResolvers<ReturnType<typeof makeRoom>>()
+    mockJoinById.mockReturnValueOnce(pending.promise as unknown as ReturnType<typeof client.joinById>)
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).toHaveBeenCalledTimes(1)
+    page.unmount()
+    sessionStorage.setItem('reconnectionToken_room-123', 'asiento-posterior')
+    await act(async () => {
+      if (outcome === 'pendiente') pending.resolve(makeRoom())
+      else pending.reject(Error('Sin acceso'))
+    })
+    if (outcome === 'pendiente') expect(leave).toHaveBeenCalledWith(false)
+    expect(leave).toHaveBeenCalledTimes(outcome === 'pendiente' ? 1 : 0)
+    expect(send).not.toHaveBeenCalled()
+    expect(mockResolveRecoveredRoom).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('asiento-posterior')
+  })
+
+  it('la conexión anterior no puede cerrar la sesión ni desactivar la voz de la siguiente', async () => {
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    const late = new Map(messageHandlers)
+    page.unmount()
+    const mute = jest.fn()
+    window.addEventListener('admin-voice-muted', mute)
+    sessionStorage.setItem('reconnectionToken_room-123', 'otro-token')
+    try {
+      act(() => {
+        _leaveHandler!(4403)
+        late.get('admin:muted')!({ muted: true })
+        late.get('private-cards')!(['1O'])
+        stateHandler!({ phase: 'JUEGO', players: new Map() })
+        errorHandler!(4000, 'Mesa anterior')
+        late.get('ForceLogout')!({})
+        late.get('broke-timeout')!({})
+      })
+      expect(mute).not.toHaveBeenCalled()
+      expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('otro-token')
+      expect(leave).toHaveBeenCalledTimes(1)
+      expect(leave).toHaveBeenCalledWith(false)
+      expect(push).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('admin-voice-muted', mute)
+    }
+  })
+
+  it('un estado inicial parcial usa las reglas de la primera partida y limpia la configuración anterior', async () => {
+    localStorage.removeItem('avatarUrl')
+    localStorage.setItem('deviceId', 'equipo-local')
+    const supabase = makeSupabase()
+    const query = supabase.from.getMockImplementation()!
+    supabase.from.mockImplementation(table => {
+      const source = query(table)
+      if (table === 'profiles') return { select: jest.fn(() => ({
+        eq: jest.fn(() => ({ single: jest.fn(async () => ({ data: { last_device_id: '' } })) })),
+      })) } as ReturnType<typeof query>
+      return source
+    })
+    mockCreateClient.mockReturnValue(supabase as unknown as ReturnType<typeof createClient>)
+    mockJoinById.mockResolvedValueOnce(makeRoom({ state: { minPlayers: 0, isFirstGame: undefined } }) as never)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).toHaveBeenCalledWith('room-123', expect.objectContaining({
+      avatarUrl: 'as-oros', deviceId: 'equipo-local',
+    }))
+    emitState({ minPique: undefined, proposedPique: undefined, proposedPiqueBy: undefined,
+      piqueVotesFor: undefined, piqueVotesAgainst: undefined, piqueVotersTotal: undefined, currentMaxBet: undefined })
+    expect(screen.getByText('Sala de espera')).toBeVisible()
+    expect(screen.getByRole('button', { name: /estoy listo/i })).toBeEnabled()
+    act(() => messageHandlers.get('room-config')!({ disabledChips: [1000] }))
+    emitState({ phase: 'APUESTA_4_CARTAS' })
+    expect(screen.getByTestId('board')).toHaveTextContent('disabled=[1000]')
+    act(() => messageHandlers.get('room-config')!({}))
+    expect(screen.getByTestId('board')).toHaveTextContent('disabled=[]')
+  })
+
+  it('libera orientación y sala aunque el navegador rechace el desbloqueo', async () => {
+    const unlock = jest.fn(() => { throw new DOMException('Sin bloqueo') })
+    Object.defineProperty(window.screen, 'orientation', { configurable: true, value: { unlock } })
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    page.unmount()
+    expect(unlock).toHaveBeenCalledTimes(1)
+    expect(leave).toHaveBeenCalledWith(false)
+  })
+
+  it('salir dos veces antes de navegar libera el asiento una sola vez', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState()
+    const exit = screen.getByRole('button', { name: 'Abrir menu' })
+    send.mockClear()
+    fireEvent.click(exit)
+    fireEvent.click(exit)
+    expect(send.mock.calls).toEqual([['abandon']])
+    expect(leave.mock.calls).toEqual([[true]])
+    expect(push.mock.calls).toEqual([['/lobby']])
+  })
+
+  it('un mapeo recibido después de salir no abre una sala recuperada', async () => {
+    const lookup = Promise.withResolvers<Awaited<ReturnType<typeof resolveRecoveredRoom>>>()
+    sessionStorage.setItem('reconnectionToken_room-123', 'caducado')
+    mockReconnect.mockRejectedValueOnce(Error('expired'))
+    mockResolveRecoveredRoom.mockReturnValueOnce(lookup.promise)
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockResolveRecoveredRoom).toHaveBeenCalledTimes(1)
+    page.unmount()
+    await act(async () => lookup.resolve({
+      status: 'resumed', recoveredRoomId: 'nueva', deadline: new Date(Date.now() + 10000).toISOString(),
+    }))
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('salir antes de arrancar cancela el acceso a la sesión y la reserva', async () => {
+    const page = render(<GameRoomPage />)
+    page.unmount()
+    await flushJoinDelay()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it.each(['rechazo', 'éxito'])('una reconexión tardía no reemplaza el token posterior al salir (%s)', async result => {
+    sessionStorage.setItem('reconnectionToken_room-123', 'anterior')
+    const pending = Promise.withResolvers<ReturnType<typeof makeRoom>>()
+    mockReconnect.mockReturnValueOnce(pending.promise as unknown as ReturnType<typeof client.reconnect>)
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockReconnect).toHaveBeenCalledTimes(1)
+    page.unmount()
+    sessionStorage.setItem('reconnectionToken_room-123', 'actual')
+    await act(async () => {
+      if (result === 'rechazo') pending.reject(Error('expired'))
+      else pending.resolve(makeRoom())
+    })
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('actual')
+    expect(leave).toHaveBeenCalledTimes(result === 'rechazo' ? 0 : 1)
+    expect(mockResolveRecoveredRoom).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('no deduce fichas del almacenamiento si no pudo verificar la billetera', async () => {
+    const { read } = deferredRead('wallets')
+    read.resolve({ data: null })
+    sessionStorage.setItem('chips_room-123', '99000000')
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(screen.getByText(/no se pudo verificar el saldo/i)).toBeVisible()
+  })
+
+  it('un error sin mensaje tras agotar la búsqueda conserva un único intento de recuperación', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    sessionStorage.setItem('reconnectionToken_room-123', 'anterior')
+    mockReconnect.mockRejectedValueOnce({ code: 4404 })
+    mockJoinById.mockRejectedValueOnce({})
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(warning).toHaveBeenCalledWith('Fallo al reconectar:', { code: 4404 })
+    expect(mockResolveRecoveredRoom).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Error al conectar con la sala')).toBeVisible()
+  })
+
+  it('ante un error de transporte sin texto muestra un mensaje legible', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    act(() => errorHandler!(4000))
+    expect(screen.getByText('Ocurrió un error inesperado al conectar al servidor.')).toBeVisible()
+  })
+
+  it('sale de la verificación aunque el navegador bloquee el almacenamiento', () => {
+    mockGateBlocked = true
+    try {
+      render(<GameRoomPage />)
+      jest.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(() => { throw Error('Bloqueado') })
+      fireEvent.click(screen.getByRole('button', { name: 'Volver a las mesas' }))
+      expect(push).toHaveBeenCalledWith('/lobby')
+      expect(mockJoinById).not.toHaveBeenCalled()
+    } finally {
+      mockGateBlocked = false
+    }
+  })
+
+  it('al cambiar la ruta desmonta la mesa anterior antes de solicitar la siguiente', async () => {
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState()
+    expect(screen.queryByText('Sentándote a la mesa…')).toBeNull()
+    jest.mocked(useParams).mockReturnValue({ id: 'room-456' })
+    try {
+      page.rerender(<GameRoomPage />)
+      expect(leave).toHaveBeenCalledWith(false)
+      expect(screen.getByText('Sentándote a la mesa…')).toBeVisible()
+      await flushJoinDelay()
+      expect(mockJoinById).toHaveBeenLastCalledWith('room-456', expect.anything())
+      expect(sessionStorage.getItem('reconnectionToken_room-456')).toBe('fresh-token')
+    } finally {
+      jest.mocked(useParams).mockReturnValue({ id: 'room-123' })
+    }
+  })
+
+  it('rechaza el saldo acompañado de un error incluso si parece válido', async () => {
+    const { read } = deferredRead('wallets')
+    read.resolve({
+      data: { balance_cents: 6_000_000, currency: 'DEMO', last_device_id: 'device' },
+      error: new Error('unconfirmed'),
+    })
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(screen.getByText(/no se pudo verificar el saldo/i)).toBeVisible()
+  })
+
+  it('una ruta sin identificador informa el problema sin reservar asiento', async () => {
+    jest.mocked(useParams).mockReturnValue({ id: '' })
+    try {
+      render(<GameRoomPage />)
+      await flushJoinDelay()
+      expect(screen.getByText(/Falta el identificador de la mesa/)).toBeVisible()
+      expect(mockJoinById).not.toHaveBeenCalled()
+    } finally {
+      jest.mocked(useParams).mockReturnValue({ id: 'room-123' })
+    }
+  })
+
+  it('StrictMode reserva un solo asiento y lo cierra una vez', async () => {
+    const page = render(<StrictMode><GameRoomPage /></StrictMode>)
+    await flushJoinDelay()
+    expect(mockJoinById).toHaveBeenCalledTimes(1)
+    expect(leave).not.toHaveBeenCalled()
+    page.unmount()
+    expect(leave).toHaveBeenCalledTimes(1)
   })
 
   it('entra a la sala, guarda token y muestra lobby sin ghosts', async () => {
@@ -494,6 +775,8 @@ describe('GameRoomPage', () => {
     })
     expect(screen.getByText(/Ana \+\$/)).toBeInTheDocument()
     expect(screen.getByText(/validation=\{"hasJuego":true/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Resolver validación' }))
+    expect(screen.getByTestId('board')).toHaveTextContent('validation=null')
 
     act(() => {
       messageHandlers.get('error')?.({ message: 'Pique mínimo no alcanzado' })
@@ -939,17 +1222,28 @@ describe('GameRoomPage', () => {
     expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token')
   })
 
-  it('muestra overlay de reconexion y programa recarga si la sala se cierra inesperadamente', async () => {
-    render(<GameRoomPage />)
+  it.each([true, false])('solo recarga a los tres segundos si la mesa sigue abierta (%s)', async abierta => {
+    const page = render(<GameRoomPage />)
     await flushJoinDelay()
-
+    // jsdom avisa por la consola al recibir una navegación real de Location.reload.
+    const navigation = jest.spyOn(console, 'error').mockImplementation(() => {})
     act(() => {
-      _leaveHandler?.(4000)
+      _leaveHandler!(4000)
+      _leaveHandler!(4000)
     })
-
-    expect(await screen.findByText('Sincronizando tu mesa...')).toBeInTheDocument()
-    expect(jest.getTimerCount()).toBeGreaterThan(0)
-    jest.clearAllTimers()
+    expect(screen.getByText('Sincronizando tu mesa...')).toBeVisible()
+    await act(async () => jest.advanceTimersByTimeAsync(2_999))
+    expect(navigation).not.toHaveBeenCalled()
+    if (!abierta) page.unmount()
+    await act(async () => jest.advanceTimersByTimeAsync(1))
+    expect(navigation).toHaveBeenCalledTimes(abierta ? 1 : 0)
+    if (abierta) {
+      expect(navigation).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringMatching(/not implemented: navigation/i),
+        stack: expect.stringContaining('Location.reload'),
+      }))
+    }
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token')
   })
 
   it('ante cierre 4403 libera el asiento sin recargar ni atribuir la salida a un admin', async () => {
