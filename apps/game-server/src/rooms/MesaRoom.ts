@@ -162,6 +162,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private recoveredTurnBase?: { gameId: string; version: number; hash: string };
   private restoredGameId?: string;
   private roomDisposed = false;
+  public get isDisposedForJoin(): boolean { return this.roomDisposed; }
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private leaseRequest?: AbortController;
   private recoveryRosterGeneration = 0;

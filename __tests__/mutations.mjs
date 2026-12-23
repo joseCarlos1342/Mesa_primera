@@ -5,6 +5,15 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/commands/PlayerActionCommand', 'const submit = () => SupabaseService.recordBet', 'const submit = async () => await SupabaseService.recordBet', 'PlayerActionValidation', 'publica el aporte al recibir el acuse'],
+  ['rooms/commands/PlayerActionCommand', 'room.isDisposedForJoin || room.hasPendingHandCancellation()) return false;\n    const uncertain', 'room.hasPendingHandCancellation()) return false;\n    const uncertain', 'PlayerActionValidation', 'no reintenta ni ejecuta una apuesta tras desechar la sala en PIQUE'],
+  ['rooms/commands/PlayerActionCommand', 'r.snapshotBuilder.discardEvent(eventIdx);\n        void r.persistRecoveryCheckpoint();', 'r.snapshotBuilder.discardEvent(eventIdx);', 'PlayerActionValidation', 'el último checkpoint excluye una apuesta denegada'],
+  ['rooms/commands/PlayerActionCommand', 'pique.reopened !== room.piqueReopenActive', 'false', 'PlayerActionValidation', 'el pique en cola no se cobra al cambiar de reapertura'],
+  ['rooms/commands/PlayerActionCommand', 'if (!sameTurn) return \'stop\';', '', 'PlayerActionValidation', 'un rechazo con saldo insuficiente'],
+  ['rooms/commands/PlayerActionCommand', 'r.currentTimeline.splice(eventIdx, 1);', 'r.currentTimeline.pop();', 'PlayerActionValidation', 'al fallar la apuesta conserva el evento posterior'],
+  ['services/ReplayV2', 'frame.eventIdx--;', '', 'PlayerActionValidation', 'al fallar la apuesta conserva el evento posterior'],
+  ['rooms/commands/PlayerActionCommand', 'room.piqueRoundNo !== roundNo', 'false', 'PlayerActionValidation', 'un débito confirmado no se aplica a un contexto distinto (ronda)'],
+  ['rooms/commands/PlayerActionCommand', 'if (uncertain && actingSeat()', 'if (false && actingSeat()', 'PlayerActionValidation', 'dos apuestas simultáneas y un acuse perdido'],
   ['rooms/core/WaitingRoom', 'if (result.remainingCents > 0)', 'if (false)', 'WaitingRoomBroke', 'un cobro parcial confirmado'],
   ['rooms/core/WaitingRoom', 'waitingSeats.get(player) === seat', 'true', 'WaitingRoomBroke', 'el cobro tardío de una deuda'],
   ['rooms/core/WaitingRoom', 'if (room.waitingRoom.brokeTimers.get(sessionId) !== timer) return;', '', 'WaitingRoomBroke', 'un vencimiento ya encolado'],
