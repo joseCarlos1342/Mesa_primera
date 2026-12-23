@@ -136,7 +136,24 @@ La migración de órdenes de B1 es `20261215155113_admin_room_commands_b1.sql`. 
 
 Para publicar, mantener el acceso cerrado hasta comprobar en conjunto el esquema, la web y el motor de la edición. Conservar los identificadores de las versiones anteriores y la copia verificada. Si falla el corte antes de admitir escrituras, recuperar la copia en un destino aislado y comprobar allí el acceso, los códigos de respaldo, la difusión y las funciones financieras de la edición antes de volver al conjunto anterior. Tras admitir escrituras, cerrar el acceso, conservar los recibos nuevos y conciliar el libro mayor. Reparar hacia adelante o aplicar una migración compensatoria ensayada. Volver solo a la web anterior deja operaciones incompatibles con los nuevos permisos.
 
-La CI de PR incluye landing, tema del acceso administrativo y comunidad con Redis efímero. Playwright descubre 70 pruebas en 20 archivos. La compilación local pasó en ambas ediciones. Se aprobaron 11 casos de portada y acceso administrativo, además de diez ejecuciones del caso de comunidad por edición con cero reintentos. Quedan 58 casos distintos por edición que requieren sesiones o servicios de QA. Para reproducir la comprobación de comunidad usar `pnpm test:e2e e2e/community.spec.ts --workers=1 --repeat-each=10 --retries=0`.
+El inventario de Playwright contiene 72 pruebas en 20 archivos. En PR se ejecutan 11 casos públicos de portada y acceso al panel, la comunidad con Redis y las seis dimensiones de la mesa. La vista `/play/demo` solo se sirve en desarrollo. El flujo arranca Next en otro puerto y conserva la prueba de producción.
+
+### Navegador con servicios locales
+
+En Linux se necesitan Chromium de Playwright, PostgreSQL cliente, Redis con `redis-cli`, `socat` y `bubblewrap` con espacios de nombres de red habilitados. Usa un checkout limpio sin archivos de entorno y un clon desechable de esta edición iniciado mediante `local_supabase.sh` con `MESA_SB_WORKDIR` explícito. No reutilices una base con datos personales o sesiones de otros ensayos. El proceso comprueba los destinos locales y no inicia, reinicia ni elimina el clon. En Beta 1 habilita solo la campaña local. Los perfiles, mesas, reclamos y asientos de prueba se conservan en el clon hasta que termine el ensayo.
+
+| Comando | Alcance |
+|---|---|
+| `pnpm test:e2e:local once` | Una vuelta multijugador y los demás casos de navegador. |
+| `pnpm test:e2e:local` | Diez vueltas multijugador, seguidas por los demás casos. |
+| `pnpm test:e2e:local multiplayer` | Diez vueltas con Redis, motor y navegadores independientes. |
+| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. El panel necesita un replay terminado en el clon. |
+
+El servidor de ensayo de `e2e/helpers/servidor-local.ts` limita los repartos reproducibles a las mesas QA de los lotes 13 a 17. Cada variante debe resolverse en la primera mano y dejar una marca ligada al identificador de la partida. Las apuestas, el reloj, el descarte, la liquidación y la recuperación los ejecuta el motor. Para ensayar también el barajado normal usa `pnpm test:e2e` sobre los servicios de desarrollo con sus credenciales de prueba. El micrófono es sintético y este ensayo no certifica el transporte de audio de LiveKit.
+
+Las pruebas integradas usan `E2E_PG_URL`, `E2E_SUPABASE_SERVICE_ROLE_KEY` y `E2E_INTERNAL_SECRET` del clon. El lanzador entrega las variables solo a los procesos de prueba y obtiene sus claves del estado local de la CLI. `E2E_LOCAL_FIXTURES=player,admin,deal` prepara un usuario de confianza, un administrador con segundo factor y tres sesiones para el reparto. El recorrido visual comprueba los detalles a partir de registros del clon y de una mesa activa. La incidencia vencida queda en revisión manual sin reintegro automático.
+
+Cada ejecución escribe en `coverage/e2e/<commit>/<ejecución>/` los nombres, resultados e intentos de los casos. Solo `cierre.json` acredita la finalización del modo seleccionado. Una omisión, un reintento o la caída de un servicio invalida la ejecución. La CI nocturna usa los SHA fijados al inicio para ambas ediciones y mantiene la copia privada del esquema fuera de los PR. Las sesiones, capturas y respuestas del servidor no se publican.
 
 ## Supabase local con el esquema real
 

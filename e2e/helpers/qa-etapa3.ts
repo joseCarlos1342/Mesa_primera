@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { enterPlayerCredentials } from './player-session'
 import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
@@ -9,6 +10,13 @@ export const LOCAL_GAME_SERVER_URL = process.env.E2E_GAME_SERVER_URL ?? 'http://
 export const LOCAL_PG_URL = process.env.E2E_PG_URL?.trim() ?? ''
 export const LOCAL_INTERNAL_SECRET = process.env.E2E_INTERNAL_SECRET?.trim() ?? ''
 const LOCAL_SERVICE_ROLE_KEY = process.env.E2E_SUPABASE_SERVICE_ROLE_KEY?.trim()
+
+// Con cartas fijadas, el objetivo se comprueba en una sola mano por variante.
+export function limiteDeManos(aleatorias: number) {
+  return process.env.E2E_SCRIPTED_DEALS === 'local' ? 1 : aleatorias
+}
+
+const cierres = new WeakMap<Page, number>()
 
 export interface QaPlayer {
   index: number
@@ -217,6 +225,12 @@ export async function createLocalPlayers(
       },
     ])
     const page = await context.newPage()
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).port !== new URL(LOCAL_GAME_SERVER_URL).port) return
+      socket.on('framesent', ({ payload }) => {
+        if (payload.includes('dismiss-showdown')) cierres.set(page, (cierres.get(page) ?? 0) + 1)
+      })
+    })
     // Aislar la IP de login same-origin para evitar el límite 5/min al crear N<=7 contextos seguidos.
     const loginIp = `10.${(Math.floor(Date.now() / 1000) % 200) + 1}.${idx}.${Math.floor(Math.random() * 200) + 1}`
     const loginRouteUrl = `${LOCAL_WEB_URL}/login/player`
@@ -331,35 +345,19 @@ export async function assertPrivateCardsIsolated(
   return true
 }
 
-/**
- * Emite el clic real en "Cerrar" desde todos los contextos en paralelo y exige
- * que al menos dos contextos disparen efectivamente la acción en la carrera multicliente.
- */
-export async function dismissShowdownConcurrently(players: QaPlayer[]): Promise<number> {
-  await Promise.all(
-    players.map((p) =>
-      expect(p.page.getByRole('button', { name: /^cerrar$/i })).toBeVisible({ timeout: 15_000 }),
-    ),
-  )
-  const results = await Promise.all(
-    players.map((p) =>
-      p.page
-        .getByRole('button', { name: /^cerrar$/i })
-        .evaluate((el: HTMLButtonElement) => {
-          el.click()
-          return true
-        })
-        .catch(() => false),
-    ),
-  )
-  const emitted = results.filter(Boolean).length
-  expect(emitted, 'La carrera de cierre requiere al menos 2 clientes emitiendo el clic').toBeGreaterThanOrEqual(
-    Math.min(2, players.length),
-  )
-  await expect(players[0].page.getByRole('heading', { name: /mostrando cartas/i })).toBeHidden({
-    timeout: 15_000,
-  })
-  return emitted
+// El clic por sí solo no demuestra que el cliente emitió la orden. Se observa
+// el tráfico de cada página, incluida la que acaba de recuperar su conexión.
+export async function dismissShowdownConcurrently(players: QaPlayer[]): Promise<void> {
+  const buttons = players.map(({ page }) => page.getByRole('button', { name: /^cerrar$/i }))
+  await Promise.all(buttons.map(button => expect(button).toBeVisible({ timeout: 15_000 })))
+  const before = players.map(({ page }) => cierres.get(page) ?? 0)
+  await Promise.all(buttons.map(button => button.evaluate((el: HTMLButtonElement) => el.click())))
+  await expect.poll(() => players.map(({ page }, i) => (cierres.get(page) ?? 0) - before[i]),
+    { message: 'Cada asiento debe enviar exactamente un cierre por showdown' },
+  ).toEqual(players.map(() => 1))
+  await Promise.all(players.map(({ page }) =>
+    expect(page.getByRole('heading', { name: /mostrando cartas/i })).toBeHidden({ timeout: 15_000 }),
+  ))
 }
 
 // Durante el sorteo y el reparto ningún cliente tiene necesariamente el turno.
@@ -658,6 +656,7 @@ export async function verifyHandMCI(opts: {
   previousGameIds: string[]
   players: QaPlayer[]
   walletsBefore: WalletSnapshot
+  expectedDeal?: number
   expectReplay?: boolean
 }): Promise<{ gameId: string; walletsAfter: WalletSnapshot; rakeCents: number; ledgerRows: LedgerRow[] }> {
   const { previousGameIds, players, walletsBefore, expectReplay = false } = opts
@@ -675,6 +674,9 @@ export async function verifyHandMCI(opts: {
     }, { timeout: 15_000 })
     .toBe(true)
 
+  if (opts.expectedDeal && process.env.E2E_SCRIPTED_DEALS === 'local') {
+    expect(readFileSync('/tmp/repartos/' + gameId, 'utf8')).toBe(String(opts.expectedDeal))
+  }
   const ledgerRows = getLedgerForGame(gameId)
   expect(ledgerRows.length).toBeGreaterThan(0)
 

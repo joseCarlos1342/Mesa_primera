@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
@@ -327,7 +328,7 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
     // Tres saldos de 55.000 fichas y dos jugadores con el cupo completo.
     // El short stack con mejor mano tras DESCARTE va all-in ($45.000 < $50.000) → 60% de prob. de ganar
     // el principal mientras uno de los 2 deep stacks gana el lateral (en <=6 intentos: >99.6%).
-    for (let attempt = 1; attempt <= 6 && !verifiedDistinctPotWinners; attempt++) {
+    for (let attempt = 1; attempt <= limiteDeManos(6) && !verifiedDistinctPotWinners; attempt++) {
       const tag = `l15_${Date.now().toString(36)}_${attempt}`
       const { tableId, name: tableName } = await seedLocalTable(`QA Lote 15 ${tag}`)
       const players = await createLocalPlayers(browser, 5, tag)
@@ -362,6 +363,7 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
         expect(handTrace.foldedContributorUserIds.length).toBe(2)
 
         const mci = await verifyHandMCI({
+          expectedDeal: 15,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,
