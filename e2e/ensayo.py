@@ -194,7 +194,7 @@ def exercise(work, mode, sha, evidence):
         # conservan para que una fuga de plazas afecte a las siguientes pruebas.
         def browser_suite(name, selectors, settings, minimum, expected=None):
             with service("env", "NODE_OPTIONS=--max-old-space-size=6144",
-                         "pnpm", "--filter", "web", "exec", "next", "dev", "--webpack",
+                         "pnpm", "--filter", "web", "exec", "next", "dev", "--turbopack",
                          "--hostname", "127.0.0.1", "--port", "3000",
                          env=env, log=work / ("web-" + name + ".log")) as web:
                 ready(web, HOST + "3000/login/player")
