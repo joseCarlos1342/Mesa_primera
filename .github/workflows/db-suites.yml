@@ -202,3 +202,67 @@ jobs:
           sudo apt-get install -y redis-server
           pnpm --filter web exec playwright install --with-deps chromium
           pnpm test:e2e e2e/community.spec.ts --workers=1 --repeat-each=10 --retries=0
+
+  navegador-local:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: versiones
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.versiones.outputs.matriz) }}
+    name: Navegador y diez ciclos de multijugador
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      HAS_SCHEMA_DUMP: ${{ secrets.MESA_SCHEMA_DUMP_1 != '' && secrets.MESA_SCHEMA_DUMP_2 != '' && secrets.MESA_SCHEMA_DUMP_3 != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: "pnpm"
+      - name: Comprobar copia de esquema
+        if: env.HAS_SCHEMA_DUMP != 'true'
+        run: |
+          echo "::error::Validación incompleta por falta de la copia del esquema"
+          exit 1
+      - name: Instalar dependencias
+        if: env.HAS_SCHEMA_DUMP == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Preparar las herramientas del ensayo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client socat redis-tools redis-server bubblewrap
+          pnpm --filter web exec playwright install --with-deps chromium
+      - name: Preparar dump de esquema
+        if: env.HAS_SCHEMA_DUMP == 'true'
+        env:
+          MESA_SCHEMA_DUMP_1: ${{ secrets.MESA_SCHEMA_DUMP_1 }}
+          MESA_SCHEMA_DUMP_2: ${{ secrets.MESA_SCHEMA_DUMP_2 }}
+          MESA_SCHEMA_DUMP_3: ${{ secrets.MESA_SCHEMA_DUMP_3 }}
+        run: |
+          printf '%s' "$MESA_SCHEMA_DUMP_1$MESA_SCHEMA_DUMP_2$MESA_SCHEMA_DUMP_3" | base64 -d | gunzip > supabase/rehearsal/schema.sql
+          chmod 600 supabase/rehearsal/schema.sql
+      - name: Ejecutar solo en el clon desechable del runner
+        env:
+          MESA_SB_WORKDIR: ${{ runner.temp }}/mesa-supabase
+          SUPABASE_TELEMETRY_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          test -z "$(docker ps -aq --filter name=Mesa_primera_local)"
+          test -z "$(docker volume ls -q --filter name=Mesa_primera_local)"
+          trap 'bash supabase/rehearsal/local_supabase.sh stop > "$RUNNER_TEMP/cierre.log" 2>&1' EXIT
+          bash supabase/rehearsal/local_supabase.sh > "$RUNNER_TEMP/inicio.log" 2>&1
+          pnpm test:e2e:local
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: navegador-${{ matrix.edition }}-${{ matrix.sha }}
+          path: coverage/e2e/${{ matrix.sha }}/*/*.json
+          if-no-files-found: error

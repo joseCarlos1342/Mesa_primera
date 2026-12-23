@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
@@ -311,7 +312,7 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
 
       for (
         let round = 1;
-        round <= 6 && (!verifiedValidation || !verifiedMixedDiscard || !verifiedGuerraToCanticosAndDeclare);
+        round <= limiteDeManos(6) && (!verifiedValidation || !verifiedMixedDiscard || !verifiedGuerraToCanticosAndDeclare);
         round++
       ) {
         const gamesBefore = getKnownGameIds(allIds)
@@ -324,6 +325,7 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
         expect(handTrace.checkedPrivacyMidHand, 'No se completó la verificación de privacidad entre navegadores').toBe(true)
 
         await verifyHandMCI({
+          expectedDeal: 14,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,

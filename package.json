@@ -31,6 +31,7 @@
     "test:integration": "python3 -B supabase/rehearsal/rehearse.py --schema \"${MESA_SCHEMA:?Indica una copia local}\" --after \"${MESA_REMOTE_VERSION:?Indica la versión de la copia}\" --restore-drill && pnpm test:sql:standalone && pnpm test:sql:tap && python3 -B supabase/rehearsal/recovery_e2e.py --schema \"$MESA_SCHEMA\" --after \"$MESA_REMOTE_VERSION\"",
     "test:multiplayer": "pnpm test:e2e --grep @multiplayer --repeat-each=10 --workers=1 --retries=0",
     "test:handles:web": "pnpm --filter web exec jest --ci --runInBand --detectOpenHandles --no-cache",
+    "test:e2e:local": "python3 -B e2e/ensayo.py",
     "test:e2e": "pnpm --filter web exec playwright test --config ../../playwright.config.ts",
     "review:uncommitted": "coderabbit review --uncommitted",
     "review:branch": "coderabbit review --base main --deep",

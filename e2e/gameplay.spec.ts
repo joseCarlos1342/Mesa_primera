@@ -1,5 +1,5 @@
 import { expect, test, type WebSocket as ObservedSocket } from '@playwright/test'
-import { assertLocalTargetsOnly, createLocalPlayers, leaveTableByUI, LOCAL_GAME_SERVER_URL, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
+import { assertLocalTargetsOnly, clickReadyByUI, createLocalPlayers, leaveTableByUI, LOCAL_GAME_SERVER_URL, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
 
 test.use({
   channel: 'chromium',
@@ -7,7 +7,7 @@ test.use({
 })
 test.describe.configure({ mode: 'default', timeout: 150_000 })
 
-for (const step of ['entrada', 'corte de transporte', 'recarga'] as const) {
+for (const step of ['entrada', 'corte de transporte', 'recarga', 'relevo en otra pestaña'] as const) {
   test('Dos jugadores mantienen un único asiento tras ' + step + ' @multiplayer', async ({ browser }) => {
     assertLocalTargetsOnly()
     const tag = Date.now().toString(36)
@@ -72,13 +72,37 @@ for (const step of ['entrada', 'corte de transporte', 'recarga'] as const) {
         if (route.request().method() === 'POST') await gate
         await route.continue()
       })
-      if (step === 'corte de transporte') {
+      if (step !== 'recarga') {
         await page.evaluate(() => { window.dispatchEvent(new Event('qa-disconnect')) })
         await expect(notice).toBeVisible()
       } else {
         await page.reload({waitUntil:'domcontentloaded'})
       }
       await expect.poll(() => methods, { timeout: 20_000 }).toContain('reconnect')
+      if (step === 'relevo en otra pestaña') {
+        // La sesión anterior sigue esperando la respuesta de matchmake. La misma
+        // cuenta recupera la plaza desde otro documento, sin copiar sessionStorage.
+        const replacement = await owner.context.newPage()
+        await replacement.goto(page.url())
+        await expect(replacement.getByTestId('waiting-room')).toBeVisible({ timeout: 25_000 })
+        await expect(replacement.locator('[data-testid^="waiting-player-"]')).toHaveCount(2)
+        const current = await seat.getAttribute('data-testid')
+        if (!current) throw Error('Falta el asiento tras el relevo')
+        resume()
+        await expect(page.getByText(/la sesión de mesa venció|ya no ocupas un asiento/i).first())
+          .toBeVisible({ timeout: 25_000 })
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await expect(page.getByText(/ya no ocupas un asiento/i)).toBeVisible()
+        expect(methods).not.toContain('joinById')
+        expect(await tokenExists()).toBe(false)
+        await expect(seat).toHaveAttribute('data-testid', current)
+        await expect(peer.page.locator('[data-testid^="waiting-player-"]')).toHaveCount(2)
+        const titular = { ...owner, page: replacement }
+        await clickReadyByUI(titular)
+        await expect(seat).toHaveAttribute('data-ready', 'true')
+        await Promise.all([leaveTableByUI(titular), leaveTableByUI(peer)])
+        return
+      }
       resume()
       await expect(page.getByTestId('waiting-room')).toBeVisible({timeout:25_000})
       await expect(notice).toBeHidden()

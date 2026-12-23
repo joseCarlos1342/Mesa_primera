@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
@@ -404,7 +405,7 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
       let verifiedReconnect = false
       let verifiedTieAndConcurrentClose = false
 
-      for (let round = 1; round <= 10 && (!verifiedReconnect || !verifiedTieAndConcurrentClose); round++) {
+      for (let round = 1; round <= limiteDeManos(10) && (!verifiedReconnect || !verifiedTieAndConcurrentClose); round++) {
         const gamesBefore = getKnownGameIds(allIds)
         const walletsBefore = getWallets(allIds)
 
@@ -436,6 +437,7 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
         }
 
         const mci = await verifyHandMCI({
+          expectedDeal: 16,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,

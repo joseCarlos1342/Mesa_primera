@@ -1,0 +1,243 @@
+"""Ensayo Linux aislado contra un clon desechable ya iniciado con local_supabase.sh."""
+import argparse
+import json
+import os
+from pathlib import Path
+from datetime import datetime, timezone
+import secrets
+import signal
+import subprocess as sp
+import tempfile
+import time
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+from contextlib import ExitStack, contextmanager
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = "http://127.0.0.1:"
+EDITION = json.loads((ROOT / "__tests__/limits.json").read_text())["edition"]
+
+
+def require(value, message):
+    if not value:
+        raise SystemExit("Validación incompleta. " + message)
+
+
+@contextmanager
+def service(*command, env, log):
+    with log.open("wb") as output:
+        process = sp.Popen(command, env=env, stdout=output, stderr=sp.STDOUT, start_new_session=True)
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=15)
+                except sp.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+
+
+def ready(process, address):
+    deadline = time.monotonic() + 90
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            with urlopen(address, timeout=30) as response:
+                if response.status == 200:
+                    return
+        except OSError:
+            time.sleep(0.5)
+    raise SystemExit("No se pudo iniciar el servicio local en " + address)
+
+
+def results(suites):
+    for suite in suites:
+        for spec in suite.get("specs", []):
+            for test in spec["tests"]:
+                attempts = test["results"]
+                # No exponer mensajes, solicitudes, direcciones privadas ni tokens.
+                failed_attempt = next((a for a in attempts if a["status"] != "passed"), {})
+                location = (failed_attempt.get("error") or {}).get("location") or {}
+                yield {
+                    "failureFile": Path(location.get("file", "")).name,
+                    "failureLine": location.get("line"),
+                    "file": spec["file"], "line": spec["line"], "title": spec["title"],
+                    "project": test["projectName"], "runs": len(attempts),
+                    "status": attempts[0]["status"] if attempts else "missing",
+                }
+        yield from results(suite.get("suites", []))
+
+
+def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None):
+    print(f"Iniciando {name} en {EDITION} · {sha[:12]}", flush=True)
+    output = work / (name + ".json")
+    env = dict(env, PLAYWRIGHT_JSON_OUTPUT_NAME=str(output))
+    with (work / (name + ".log")).open("wb") as log:
+        result = sp.run(["pnpm", "test:e2e", "--workers=1", "--retries=0", "--max-failures=1",
+                         "--reporter=json", "--output=/tmp/test-results", *selectors],
+                        stdout=log, stderr=sp.STDOUT, env=env)
+    require(output.exists(), "Playwright no produjo un informe de " + name)
+    raw = json.loads(output.read_text())
+    cases = list(results(raw["suites"]))
+    failed = [case for case in cases if case["status"] != "passed" or case["runs"] != 1]
+    inventory = {(c["file"], c["line"], c["title"], c["project"]) for c in cases}
+    complete = len(cases) == len(inventory) >= minimum and (expected is None or inventory == expected)
+    ok = result.returncode == 0 and not raw["errors"] and complete and not failed
+    report = dict(edition=EDITION, commit=sha, suite=name, ok=bool(ok), cases=cases)
+    (evidence / (name + ".json")).write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    print(f"{name} · {len(cases) - len(failed)} de {len(cases)} aprobadas", flush=True)
+    for case in sorted(failed, key=lambda c: c["status"] in ("skipped", "missing"))[:5]:
+        print(case["file"], case["line"], case["status"],
+              case["failureFile"], case["failureLine"] or "", flush=True)
+    require(complete, "Inventario incompleto, duplicado o distinto en " + name)
+    require(ok, "Fallos, omisiones o reintentos en " + name)
+    return inventory
+
+
+def exercise(work, mode, sha, evidence):
+    env = dict(os.environ)
+    with ExitStack() as stack:
+        def start(name, *command):
+            return stack.enter_context(service(*command, env=env, log=work / (name + ".log")))
+
+        for port in (54321, 54322):
+            start(f"proxy-{port}", "socat", f"TCP4-LISTEN:{port},bind=127.0.0.1,reuseaddr,fork",
+                  f"UNIX-CONNECT:{work}/{port}")
+        redis = start("redis", "redis-server", "--save", "", "--dir", "/tmp", "--bind", "127.0.0.1")
+        ready_redis = False
+        for _ in range(50):
+            if redis.poll() is not None:
+                break
+            if sp.run(["redis-cli", "ping"], capture_output=True).stdout.strip() == b"PONG":
+                ready_redis = True
+                break
+            time.sleep(0.1)
+        require(ready_redis, "Redis local no confirmó PONG")
+        if EDITION == "beta1-demo":
+            with (work / "campaign.log").open("wb") as log:
+                enabled = sp.run(["psql", "-XqAtw", "-v", "ON_ERROR_STOP=1",
+                                  "-f", "supabase/snippets/prepare_beta1.sql", "-c",
+                                  "select pg_temp.prepare_beta1('local',now()) where not exists "
+                                  "(select from public.beta_campaign); "
+                                  "update public.beta_campaign set enabled=true where target='local'; "
+                                  "select public.beta_campaign_active('local')"],
+                                 env=env, stdout=sp.PIPE, stderr=log)
+            require(enabled.returncode == 0 and enabled.stdout.strip() == b"t", "Campaña local inactiva")
+        game = start("game", "pnpm", "--filter", "game-server", "exec", "tsx", "../../e2e/helpers/servidor-local.ts")
+        ready(game, HOST + "2567/health")
+        # Liberar las compilaciones de Next entre vueltas. Redis y el motor se
+        # conservan para que una fuga de plazas afecte a las siguientes pruebas.
+        def browser_suite(name, selectors, settings, minimum, expected=None):
+            with service("env", "NODE_OPTIONS=--max-old-space-size=6144",
+                         "pnpm", "--filter", "web", "exec", "next", "dev", "--webpack",
+                         "--hostname", "127.0.0.1", "--port", "3000",
+                         env=env, log=work / ("web-" + name + ".log")) as web:
+                ready(web, HOST + "3000/login/player")
+                cases = run_suite(name, selectors, settings, work, sha, evidence, minimum, expected)
+                require(all(proc.poll() is None for proc in (redis, game, web)),
+                        "Un servicio se detuvo durante la prueba")
+                return cases
+
+        if mode in ("full", "multiplayer", "once"):
+            expected = None
+            for number in range(1, 2 if mode == "once" else 11):
+                expected = browser_suite(f"multijugador-{number}", ["--grep", "@multiplayer"], env, 12, expected)
+        if mode in ("full", "browser", "once"):
+            browser_suite("navegador", ["--grep-invert", "@multiplayer"],
+                          dict(env, E2E_LOCAL_FIXTURES="player,admin,deal"), 60)
+
+
+def launch(mode):
+    require(not sp.check_output(["git", "status", "--porcelain"]), "Se necesita un commit sin cambios pendientes")
+    sha = sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    workdir = os.environ.get("MESA_SB_WORKDIR")
+    require(workdir, "Indica el directorio del clon desechable en MESA_SB_WORKDIR")
+    config = Path(workdir) / "supabase/config.toml"
+    require(config.exists() and 'project_id = "Mesa_primera_local"' in config.read_text().splitlines(),
+            "El proyecto no corresponde al ensayo local")
+    env = {key: os.environ[key] for key in ("HOME", "PATH")}
+    env.update(DOCKER_HOST="unix:///var/run/docker.sock", SUPABASE_TELEMETRY_DISABLED="1", PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN="false")
+    result = sp.run(["pnpm", "exec", "supabase", "--workdir", workdir, "status", "-o", "json"],
+                    env=env, capture_output=True)
+    require(result.returncode == 0, "Arranca primero el clon desechable")
+    sb = json.loads(result.stdout)
+    db = urlsplit(sb["DB_URL"])
+    require(sb["API_URL"] == HOST + "54321" and db.scheme == "postgresql" and db.hostname == "127.0.0.1"
+            and db.port == 54322 and db.username == "postgres" and db.path == "/postgres"
+            and db.password and not db.query and not db.fragment, "Destinos locales no válidos")
+    require(not any((ROOT / folder / (".env" + suffix)).exists()
+                    for folder in ("", "apps/web", "apps/game-server")
+                    for suffix in ("", ".local", ".development", ".development.local", ".e2e.local")),
+            "Usa un checkout limpio sin archivos de entorno")
+    internal = secrets.token_urlsafe(42)
+    env.update(CI="true", NODE_ENV="development", NEXT_TELEMETRY_DISABLED="1",
+               NEXT_PUBLIC_SUPABASE_URL=sb["API_URL"], SUPABASE_URL=sb["API_URL"],
+               NEXT_PUBLIC_SUPABASE_ANON_KEY=sb["ANON_KEY"], SUPABASE_ANON_KEY=sb["ANON_KEY"],
+               SUPABASE_SERVICE_ROLE_KEY=sb["SERVICE_ROLE_KEY"], E2E_SUPABASE_SERVICE_ROLE_KEY=sb["SERVICE_ROLE_KEY"],
+               PGHOST=db.hostname, PGPORT=str(db.port), PGDATABASE="postgres", PGUSER=db.username, PGPASSWORD=db.password,
+               E2E_SUPABASE_URL=sb["API_URL"], E2E_PG_URL=sb["DB_URL"],
+               REDIS_URL="redis://127.0.0.1:6379", REDIS_HOST="127.0.0.1", REDIS_PORT="6379",
+               GAME_SERVER_URL=HOST + "2567", NEXT_PUBLIC_GAME_SERVER_URL=HOST + "2567",
+               SOCKET_URL=HOST + "2568", SOCKET_PORT="2568", NEXT_PUBLIC_SOCKET_URL=HOST + "2568",
+               APP_URL=HOST + "3000", PLAYWRIGHT_BASE_URL=HOST + "3000", E2E_GAME_SERVER_URL=HOST + "2567",
+               INTERNAL_API_SECRET=internal, E2E_INTERNAL_SECRET=internal, E2E_SCRIPTED_DEALS="local",
+               REPLAY_STORAGE_DIR="/tmp/replays")
+    if EDITION == "beta1-demo":
+        env["MESA_BETA_TARGET"] = "local"
+
+    # Los únicos enlaces de la red aislada son sockets Unix privados hacia el clon.
+    with tempfile.TemporaryDirectory(prefix="mesa-") as tmp, ExitStack() as stack:
+        work = Path(tmp)
+        for port in (54321, 54322):
+            link = work / str(port)
+            proxy = stack.enter_context(service("socat", f"UNIX-LISTEN:{link},fork",
+                                                 f"TCP4:127.0.0.1:{port}", env=env, log=work / f"link-{port}.log"))
+            for _ in range(50):
+                if link.is_socket():
+                    break
+                time.sleep(0.1)
+            require(proxy.poll() is None and link.is_socket(), "No se creó el canal local")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        evidence = ROOT / "coverage/e2e" / sha / (stamp + "-" + secrets.token_hex(4))
+        evidence.mkdir(parents=True, exist_ok=False)
+        paths = [evidence, work]
+        cmd = ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--dev", "/dev", "--proc", "/proc",
+               "--tmpfs", "/tmp", "--tmpfs", "/dev/shm", "--die-with-parent"]
+        for path in paths:
+            cmd.extend(["--bind", str(path), str(path)])
+        for folder in ("qa-artifacts", "apps/web/.next"):
+            directory = ROOT / folder
+            directory.mkdir(parents=True, exist_ok=True)
+            cmd.extend(["--tmpfs", str(directory)])
+        for name in ("next-env.d.ts", "tsconfig.json"):
+            path = ROOT / "apps/web" / name
+            if not path.exists():
+                require(name == "next-env.d.ts", "No se encontró tsconfig.json")
+                path.touch(exist_ok=False)
+                stack.callback(path.unlink, missing_ok=True)
+            clone = work / name
+            clone.write_bytes(path.read_bytes())
+            cmd.extend(["--bind", str(clone), str(path)])
+        cmd.extend(["--", "python3", "-B", "-c",
+                    "from pathlib import Path; from e2e.ensayo import exercise; import sys; "
+                    "Path('/tmp/replays').mkdir(); Path('/tmp/repartos').mkdir(); "
+                    "exercise(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]))",
+                    tmp, mode, sha, str(evidence)])
+        require(sp.run(cmd, env=env).returncode == 0, "Falló la matriz de navegador")
+    finish(evidence, sha, mode)
+
+
+def finish(evidence, sha, mode):
+    require(sha == sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            and not sp.check_output(["git", "status", "--porcelain"]), "El código cambió durante el ensayo")
+    record = dict(commit=sha, edition=EDITION, mode=mode, finished=datetime.now(timezone.utc).isoformat())
+    (evidence / "cierre.json").write_text(json.dumps(record, indent=2))
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once"), default="full", nargs="?")
+    launch(parser.parse_args().mode)
