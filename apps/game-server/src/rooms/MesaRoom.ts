@@ -150,6 +150,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /** Versión monotónica del último checkpoint durable de recuperación. */
   private recoveryCheckpointVersion = 0;
   private recoveryGameSessionReady = false;
+  private closedGameId?: string;
   private introBeforeGameCreation?: string;
   public transfersInFlight = 0;
   /** Usuarios con una transferencia de mesa en vuelo (una por usuario). */
@@ -1120,6 +1121,35 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     return result;
   }
 
+  /** El premio ya fue acreditado. Solo queda confirmar el estado de la partida. */
+  private async finishPublishedHand(hand: string, retryLock?: number): Promise<boolean> {
+    const gameId = this.currentGameId;
+    if (this.closedGameId === gameId) return true;
+    this.closingAwardsInFlight = true;
+    this.ledgerWritesInFlight++;
+    try {
+      const finished = await SupabaseService.finishGameSession(gameId).catch(() => false);
+      if (this.roomDisposed || gameId !== this.currentGameId) return false;
+      if (!finished) {
+        if (this.financialReviewLocked) return false;
+        this.lockForFinancialReview('Mesa bloqueada: no se confirmó el cierre de la mano.');
+        this.pendingAdminClose = { hand, lock: this.financialLockEpoch };
+        void AlertService.recoveryManualReview(gameId, this.roomId).catch(() => undefined);
+        return false;
+      }
+      if (this.financialLockEpoch === retryLock) {
+        this.financialLockState = false;
+        this.pendingAdminClose = undefined;
+      }
+      this.closedGameId = gameId;
+      this.recoveryGameSessionReady = false;
+    } finally {
+      this.ledgerWritesInFlight--;
+      this.closingAwardsInFlight = false;
+    }
+    return true;
+  }
+
   public async adminControl(gameId: string, action: string, playerId?: string): Promise<boolean | "voice_pending" | "hand_cancelled" | "unconfirmed"> {
     const pending = this.pendingAdminClose;
     const retry = action === "close" && pending?.hand === gameId && pending?.lock === this.financialLockEpoch
@@ -1145,29 +1175,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (this.handAwardsPublished && this.state.phase !== "LOBBY") {
         if (this.ledgerWritesInFlight || this.pendingPiqueSettlement ||
             this.apuesta4PiqueClosing || this.piqueSettlementInFlight || this.hasPendingHandCancellation()) return false;
-        // El replay puede seguir guardándose. Confirmar el cierre sin repetir los premios.
-        const closingGame = this.currentGameId;
-        this.closingAwardsInFlight = true;
-        try {
-          // Una vez solicitado, el cierre puede haberse aplicado incluso sin acuse.
-          receipt.outcome = "unconfirmed";
-          const finished = await SupabaseService.finishGameSession(closingGame).catch(() => false);
-          if (this.roomDisposed || closingGame !== this.currentGameId) return receipt.outcome;
-          if (!finished) {
-            if (this.financialReviewLocked) return receipt.outcome;
-            this.lockForFinancialReview('Mesa bloqueada: no se confirmó el cierre de la mano.');
-            this.pendingAdminClose = { hand: gameId, lock: this.financialLockEpoch };
-            void AlertService.recoveryManualReview(closingGame, this.roomId).catch(() => undefined);
-            return receipt.outcome;
-          }
-          if (retry && this.financialLockEpoch === pending?.lock) {
-            this.financialLockState = false;
-            this.pendingAdminClose = undefined;
-          }
-          this.recoveryGameSessionReady = false;
-        } finally {
-          this.closingAwardsInFlight = false;
-        }
+        // Una vez solicitado, el cierre puede haberse aplicado incluso sin acuse.
+        receipt.outcome = "unconfirmed";
+        if (!await this.finishPublishedHand(gameId, retry ? pending.lock : undefined)) return receipt.outcome;
         this.cleanupRound();
       } else if (this.state.phase !== "LOBBY" && !await cancel(null, "Cierre administrativo de sala")) {
         return receipt.outcome ?? false;
@@ -2458,11 +2468,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       // El pozo sigue visible, pero sus aportes ya no se pueden devolver.
       this.earlyAwardsPublished = true;
       this.apuesta4CleanupPending = true;
-      this.clock.setTimeout(() => {
-        if (!this.apuesta4CleanupPending || this.roomDisposed || this.financialReviewLocked || this.recoveryLocked
-            || this.currentGameId !== gameId || this.state.phase !== phase) return;
-        this.cleanupRound();
-      }, 3000);
+      this.scheduleEarlyCleanup(gameId, phase);
     });
   }
 
@@ -2612,13 +2618,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         || this.financialReviewLocked || this.recoveryLocked) return;
     this.clearApuesta4PiquePreview();
     this.state.turnPlayerId = '';
-    const phase = this.state.phase;
-    this.clock.setTimeout(() => {
-      // Solo cleanupRound consume la evidencia del premio al confirmar el cierre.
-      if (!this.apuesta4CleanupPending) return;
-      if (this.currentGameId === gameId && this.state.phase === phase
-          && !this.financialReviewLocked && !this.recoveryLocked) this.cleanupRound();
-    }, 3000);
+    this.scheduleEarlyCleanup(gameId, this.state.phase);
   }
 
   // ── JUEGO_VALIDACION: re-pregunta tras all-check con juego detectado ──
@@ -3021,13 +3021,26 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         }
       }
       if (!canContinue()) return noteInterrupted(rows.length);
-      this.closingAwardsInFlight = false;
-      publish(rows);
     } finally {
       this.closingAwardsInFlight = false;
       this.ledgerWritesInFlight -= 1;
       users.forEach(user => this.apuesta4CreditsInFlight.delete(user));
     }
+    // La publicación puede iniciar el cierre de la sesión. Liberar solo los
+    // indicadores de este pago antes de entregarle el control, sin otro await.
+    publish(rows);
+  }
+
+  private scheduleEarlyCleanup(gameId: string, phase: string) {
+    // El final anticipado no genera replay. Confirmar desde ahora, aunque la
+    // sala se destruya antes de que expire el reloj de presentación.
+    const closing = this.recoveryGameSessionReady ? this.finishPublishedHand(this.adminHandId) : undefined;
+    this.clock.setTimeout(async () => {
+      if (closing && !await closing) return;
+      if (!this.apuesta4CleanupPending || this.roomDisposed || this.financialReviewLocked || this.recoveryLocked
+          || this.currentGameId !== gameId || this.state.phase !== phase) return;
+      this.cleanupRound();
+    }, 3000);
   }
 
   private recordUnconfirmedAwards(confirmed: string[], unconfirmed: string | null, notSent: string[]) {

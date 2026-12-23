@@ -350,6 +350,97 @@ describe('Recibos administrativos y financieros',()=>{
     expect(db.finishRoomCommand.mock.calls).toEqual([['orden1','rejected'],['orden2','applied'],['orden3','applied']])
   })
 
+  it.each(['confirmado','sin acuse','mano distinta','sala cerrada','revisión'])(
+    'el fin sin replay confirma la partida antes de volver al lobby: %s',async outcome=>{
+      room.state.phase='APUESTA_4_CARTAS'
+      room.state.pot=actors[0].totalMainBet=500
+      actors[1].isFolded=actors[2].isFolded=true
+      Object.assign(room,{recoveryGameSessionReady:true})
+      const close=deferred<boolean>()
+      db.finishGameSession.mockReturnValueOnce(close.promise)
+      db.awardPot.mockResolvedValueOnce({success:true})
+      const timer=vi.spyOn(room.clock,'setTimeout')
+      await room.finishApuesta4WithoutOpponents([actors[0]],'fin')
+      const cleanup=timer.mock.calls.find(([,delay])=>delay===3000)?.[0]
+      if(typeof cleanup!=='function') throw Error('Falta el cierre visual')
+      expect(actors[0].chips).toBe(1700)
+      // Incluso si se destruye la sala y no queda un reloj, la petición ya salió.
+      expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+      const elapsed=cleanup()
+      expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+      expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+      expect(payments.ledgerWritesInFlight).toBe(1)
+      expect(await room.adminControl('partida','close')).toBe(false)
+      if(outcome==='mano distinta') room.currentGameId='otra'
+      if(outcome==='sala cerrada') Object.assign(room,{roomDisposed:true})
+      if(outcome==='revisión') room.financialReviewLocked=true
+      close.resolve(outcome!=='sin acuse')
+      await elapsed
+      expect(room.closingAwardsInFlight).toBe(false)
+      expect(payments.ledgerWritesInFlight).toBe(0)
+      expect(room.state.phase).toBe(outcome==='confirmado'?'LOBBY':'APUESTA_4_CARTAS')
+      if(outcome==='sin acuse'){
+        expect(room.financialReviewLocked).toBe(true)
+        expect(alert.recoveryManualReview).toHaveBeenCalledExactlyOnceWith('partida','mesa')
+        db.finishGameSession.mockResolvedValueOnce(true)
+        vi.spyOn(room,'disconnect').mockResolvedValue(undefined)
+        const retry=room.adminControl('partida','close')
+        expect(payments.ledgerWritesInFlight).toBe(1)
+        expect(await retry).toBe(true)
+        expect(payments.ledgerWritesInFlight).toBe(0)
+        expect(room.state.phase).toBe('LOBBY')
+      }
+      expect(db.awardPot).toHaveBeenCalledOnce()
+      expect(db.refundPlayer).not.toHaveBeenCalled()
+      expect(db.cancelActiveHand).not.toHaveBeenCalled()
+      expect(actors[0].chips).toBe(1700)
+    },
+  )
+
+  it('el fin sin replay solicita el cierre del premio aunque la sala se destruya antes de los tres segundos',async()=>{
+    room.state.phase='APUESTA_4_CARTAS'
+    room.state.pot=actors[0].totalMainBet=500
+    actors[1].isFolded=actors[2].isFolded=true
+    Object.assign(room,{recoveryGameSessionReady:true})
+    const close=deferred<boolean>()
+    db.finishGameSession.mockReturnValueOnce(close.promise)
+    db.awardPot.mockResolvedValueOnce({success:true})
+    await room.endHandEarlyAfterFoldOut()
+    expect(db.awardPot).toHaveBeenCalledOnce()
+    expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+    expect(room.closingAwardsInFlight).toBe(true)
+    await room.onDispose()
+    close.resolve(true)
+    await vi.waitFor(()=>expect(room.closingAwardsInFlight).toBe(false))
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(db.finishGameSession).toHaveBeenCalledOnce()
+    expect(alert.recoveryManualReview).toHaveBeenCalledExactlyOnceWith('partida','mesa')
+  })
+
+  it('el fin sin replay conserva el acuse si el panel cierra durante la animación',async()=>{
+    room.state.phase='APUESTA_4_CARTAS'
+    room.state.pot=actors[0].totalMainBet=500
+    actors[1].isFolded=actors[2].isFolded=true
+    Object.assign(room,{recoveryGameSessionReady:true})
+    db.finishGameSession.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    db.awardPot.mockResolvedValueOnce({success:true})
+    const stop=vi.spyOn(room,'disconnect').mockResolvedValue(undefined)
+    const timer=vi.spyOn(room.clock,'setTimeout')
+    await room.finishApuesta4WithoutOpponents([actors[0]],'fin')
+    const cleanup=timer.mock.calls.find(([,delay])=>delay===3000)?.[0]
+    if(typeof cleanup!=='function') throw Error('Falta el cierre visual')
+    await vi.waitFor(()=>expect(room.closingAwardsInFlight).toBe(false))
+    expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+    expect(await room.adminControl('partida','close')).toBe(true)
+    await cleanup()
+    expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+    expect(room.state.phase).toBe('LOBBY')
+    expect(stop).toHaveBeenCalledOnce()
+    expect(room.financialReviewLocked).toBe(false)
+    expect(db.awardPot).toHaveBeenCalledOnce()
+    expect(db.cancelActiveHand).not.toHaveBeenCalled()
+  })
+
   it('un cierre incierto tras publicar premios exige revisión y no repite liquidaciones',async ()=>{
     room.state.phase='SHOWDOWN'
     Object.assign(room,{earlyAwardsPublished:true,recoveryGameSessionReady:true})

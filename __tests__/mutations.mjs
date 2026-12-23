@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/MesaRoom', 'if (this.closedGameId === gameId) return true;', '', 'MesaRoomBoundaries', 'el fin sin replay conserva el acuse'],
+  ['rooms/MesaRoom', 'this.recoveryGameSessionReady ? this.finishPublishedHand(this.adminHandId) : undefined', 'undefined', 'MesaRoomBoundaries', 'el fin sin replay solicita el cierre del premio'],
+  ['rooms/MesaRoom', 'if (closing && !await closing) return;', '', 'MesaRoomBoundaries', 'el fin sin replay confirma la partida antes de volver al lobby: confirmado'],
+  ['rooms/MesaRoom', 'if (!finished) {', 'if (false) {', 'MesaRoomBoundaries', 'el fin sin replay confirma la partida antes de volver al lobby: sin acuse'],
   ['rooms/commands/PlayerActionCommand', 'Number.isSafeInteger(amount)', 'Number.isInteger(amount)', 'invariants', 'la cola rechaza importes inválidos'],
   ['rooms/commands/PlayerActionCommand', 'uniqueDroppedCards.size === droppedCards.length', 'true', 'invariants', 'el descarte solo consume cartas'],
   ['rooms/core/PotManager', 'p.eligible !== false', 'true', 'invariants', 'conserva los aportes al formar pozos'],
