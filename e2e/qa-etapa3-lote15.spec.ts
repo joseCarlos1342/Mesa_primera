@@ -25,6 +25,10 @@ test.use({
   },
 })
 
+// Contar lo que sale realmente por el WebSocket, incluso si el motor
+// descarta un duplicado sin generar un segundo asiento contable.
+const saldosSent = new WeakMap<QaPlayer, number>()
+
 const CARD_POINTS: Record<number, number> = {
   1: 16,
   2: 12,
@@ -297,6 +301,7 @@ async function playLote15Hand(
             await dialog.getByRole('button', { name: 'Cancelar' }).filter({ hasText: 'Cancelar' }).click()
             await expect(dialog).toBeHidden()
             await expect(saldos).toBeEnabled()
+            expect(saldosSent.get(p)).toBe(0)
             expect(getWallets([p.userId])[p.userId]).toBe(4_500_000)
 
             await saldos.click()
@@ -366,6 +371,17 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
         const deepStackIds = new Set(players.slice(3, 5).map((p) => p.userId))
         const allIds = players.map((p) => p.userId)
 
+        for (const player of players) {
+          saldosSent.set(player, 0)
+          player.page.on('websocket', socket => {
+            if (new URL(socket.url()).port !== new URL(LOCAL_GAME_SERVER_URL).port) return
+            socket.on('framesent', ({ payload }) => {
+              if (payload.includes('action') && payload.includes('saldos')) {
+                saldosSent.set(player, (saldosSent.get(player) ?? 0) + 1)
+              }
+            })
+          })
+        }
         const roomId = await seatPlayerByUI(players[0], tableName)
         for (let i = 1; i < players.length; i++) {
           expect(await seatPlayerByUI(players[i], tableName)).toBe(roomId)
@@ -381,6 +397,9 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
 
         expect(handTrace.checkedPrivacyMidHand, 'No se completó la verificación de privacidad entre navegadores').toBe(true)
         expect(handTrace.confirmedSaldos).toBe(true)
+        for (const player of players) {
+          expect(saldosSent.get(player)).toBe(player.userId === handTrace.allInHeroUserId ? 1 : 0)
+        }
         expect(handTrace.sawShowdown).toBe(true)
         expect(handTrace.foldedContributorUserIds.length).toBe(2)
 

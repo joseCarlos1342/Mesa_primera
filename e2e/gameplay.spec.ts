@@ -122,6 +122,16 @@ for (const step of ['entrada', 'corte de transporte', 'recarga', 'relevo en otra
       expect(connections[1].isClosed()).toBe(false)
       expect(methods.filter(method => method === 'reconnect')).toHaveLength(1)
       expect(methods).not.toContain('joinById')
+      // El primer token ya se consumió. Recargar otra vez exige que la página
+      // haya guardado el que acaba de emitir el motor para el mismo asiento.
+      if (step === 'recarga') {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await expect(page.getByTestId('waiting-room')).toBeVisible({ timeout: 25_000 })
+        await bothSeated()
+        expect(methods).toEqual(['reconnect', 'reconnect'])
+        expect(connections).toHaveLength(3)
+        expect(connections[2].isClosed()).toBe(false)
+      }
       await expect(seat).toHaveAttribute('data-testid', original)
       expect(new URL(page.url()).pathname).toBe('/play/' + room)
       await Promise.all(players.map(leaveTableByUI))
