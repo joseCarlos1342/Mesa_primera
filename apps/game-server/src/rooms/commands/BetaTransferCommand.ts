@@ -63,7 +63,16 @@ export async function handleBetaTransfer(room: MesaRoom, client: Client, message
   const payload = message as { operationId?: unknown; recipientSessionId?: unknown; amountCents?: unknown } | null;
   const { operationId, recipientSessionId, amountCents } = payload ?? {};
   const validId = typeof operationId === 'string' && UUID.test(operationId);
-  const reject = (error: string, retryable = false) => client.send('beta-transfer-result', {
+  const reply = (result: Record<string, unknown>) => {
+    if (room.clientMap.get(client.sessionId) !== client || room.spectators.has(client.sessionId)) return;
+    try {
+      client.send('beta-transfer-result', result);
+    } catch {
+      // El cierre del transporte no altera el recibo ni el cursor ya confirmado.
+      console.warn('[BetaTransferCommand] No se pudo entregar el resultado.');
+    }
+  };
+  const reject = (error: string, retryable = false) => reply({
     success: false, operationId: validId ? operationId : undefined, error, retryable,
   });
   if (!validId || typeof recipientSessionId !== 'string' || typeof amountCents !== 'number'
@@ -120,7 +129,7 @@ export async function handleBetaTransfer(room: MesaRoom, client: Client, message
     unconfirmed.delete(room);
     applyConfirmed(room, senderId, senderLease, result.sender);
     applyConfirmed(room, recipientId, recipientLease, result.recipient);
-    client.send('beta-transfer-result', {
+    reply({
       success: true, operationId, amountCents, display_reference: result.display_reference, senderBalanceAfter: result.sender.balanceCents,
     });
   } finally {

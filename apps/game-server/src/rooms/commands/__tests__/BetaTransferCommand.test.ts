@@ -77,6 +77,28 @@ describe('Envío demo en la sala de espera', () => {
     if (state === 'espectador') expect(client.send).not.toHaveBeenCalled();
   });
 
+  it.each(['sustituido','espectador','cerrado','revisión','recuperación'])(
+    'la respuesta tardía respeta el estado del transporte y de la sala (%s)', async reason => {
+      const {room,a,b,client,send}=setup();
+      const result=Promise.withResolvers<typeof done>();
+      rpc.mockReturnValueOnce(result.promise);
+      const countdown=vi.spyOn(room,'checkStartCountdown').mockImplementation(()=>{});
+      const sending=send();
+      if (reason === 'sustituido') room.clientMap.set('a',{sessionId:'a',send:vi.fn()} as unknown as Client);
+      if (reason === 'espectador') room.spectators.set('a',client);
+      if (reason === 'cerrado') vi.mocked(client.send).mockImplementation(()=>{throw Error('cerrado')});
+      if (reason === 'revisión') room.financialReviewLocked=true;
+      if (reason === 'recuperación') room.recoveryLocked=true;
+      result.resolve(done);
+      await sending;
+      expect([a.chips,b.chips]).toEqual([5_000_000,15_000_000]);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(room.transfersInFlight).toBe(0);
+      expect(client.send).toHaveBeenCalledTimes(['sustituido','espectador'].includes(reason)?0:1);
+      expect(countdown).toHaveBeenCalledTimes(['revisión','recuperación'].includes(reason)?0:1);
+    },
+  );
+
   it('exige al menos la entrada de la sala en SQL y conserva las fichas ante un rechazo', async () => {
     const { room, a, b, send, reply } = setup();
     Object.defineProperty(room, 'metadata', { value: { minEntry: 6_000_000 } });

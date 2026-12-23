@@ -65,6 +65,12 @@ export function clearWalletCursor(room: MesaRoom, userId: string): void {
   stateOf(room).deposits.delete(userId);
 }
 
+/** El transporte puede cambiar durante la lectura del ledger. */
+export function walletClient(room: MesaRoom, sessionId: string) {
+  const client = room.clientMap.get(sessionId);
+  return client?.sessionId === sessionId && !room.spectators.has(sessionId) ? client : undefined;
+}
+
 /** Último depósito aplicado, aunque la notificación de Redis se adelante al sondeo. */
 export function lastCreditedDeposit(room: MesaRoom, userId: string) {
   return stateOf(room).deposits.get(userId);
@@ -127,7 +133,7 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
 
   // El cursor ya avanzó. Un fallo del transporte no revierte un movimiento confirmado.
   try {
-    room.clientMap.get(sessionId)?.send("wallet-updated", { deltaCents: delta, chips: player.chips });
+    walletClient(room, sessionId)?.send("wallet-updated", { deltaCents: delta, chips: player.chips });
   } catch {
     console.warn('[WalletSync] No se pudo notificar el cambio de saldo.');
   }

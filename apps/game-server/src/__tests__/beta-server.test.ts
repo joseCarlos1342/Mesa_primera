@@ -7,9 +7,9 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchMaker, type Client } from 'colyseus';
 import app from '../app.config';
-import { trackBetaSeat } from '../rooms/core/TableSeats';
+import { hasBetaSeat, trackBetaSeat } from '../rooms/core/TableSeats';
 import { cancelPendingPlayerReconnection } from '../rooms/core/ConnectionManager';
-import type { BetaMesaRoom } from '../rooms/BetaMesaRoom';
+import { BetaMesaRoom } from '../rooms/BetaMesaRoom';
 import type { MesaRoom } from '../rooms/MesaRoom';
 import { recoveryPermit } from '../services/RecoveryPolicy';
 import { SupabaseService } from '../services/SupabaseService';
@@ -18,6 +18,7 @@ import { markRecoveryDegraded, resetRecoveryHealth } from '../services/RecoveryO
 
 vi.mock('../services/SupabaseService', () => ({
   SupabaseService: {
+    validateSupervisionToken: vi.fn(async () => ({valid:true,adminId:'admin'})),
     validateRecoveryIdentity: vi.fn(async () => true),
     getVerifiedPlayerDevice: vi.fn(async () => 'actual'),
     getPlayerDevices: vi.fn(async () => new Map([['jugador', 'actual']])),
@@ -120,10 +121,69 @@ describe('admisión por la sala registrada en el motor', () => {
     { min_pique_cents: 10_100_000, min_entry_cents: 11_000_000 }, { disabled_chips: [0] },
     { disabled_chips: [100_000, 100_000] }, { disabled_chips: [100_000, 200_000, 500_000, 1e6, 2e6, 5e6] },
     { table_category: 'common' },
+    { table_category: 'common', min_entry_cents:5_000_000 },
+    { table_category: 'common', min_entry_cents:5_000_000, min_pique_cents:500_000 },
   ])('rechaza configuración ausente o inválida %#', async patch => {
     vi.mocked(SupabaseService.getBetaTable).mockResolvedValueOnce(patch && { ...catalogRow('Mesa 1'), ...patch });
     await expect(matchMaker.createRoom('mesa', options)).rejects.toThrow(/mesa/i);
     expect(await matchMaker.query({ name: 'mesa' })).toHaveLength(0);
+  });
+
+  it('una mesa común admite la entrada, el pique y las fichas del catálogo', async () => {
+    vi.mocked(SupabaseService.getBetaTable).mockResolvedValueOnce({
+      ...catalogRow('Mesa 1'), table_category:'common',min_entry_cents:5_000_000,min_pique_cents:500_000,disabled_chips:[],
+    });
+    const created = await matchMaker.createRoom('mesa',options);
+    const room = matchMaker.getLocalRoomById(created.roomId) as BetaMesaRoom;
+    expect(room.state.minPique).toBe(500_000);
+    expect(room.metadata).toMatchObject({minEntry:5_000_000,isCustom:false,disabledChips:[]});
+    expect(hasBetaSeat(room,options.userId)).toBe(false);
+    trackBetaSeat(room, options.userId,'reserva');
+    expect(hasBetaSeat(room,options.userId)).toBe(true);
+    expect(hasBetaSeat(room,'otro')).toBe(false);
+  });
+
+  it.each(['catálogo','referencias'])('no reabre una sala que se descartó mientras esperaba %s',async stage => {
+    const room = new BetaMesaRoom();
+    room.roomId = 'pendiente';
+    if (stage === 'catálogo') {
+      vi.mocked(SupabaseService.getBetaTable).mockImplementationOnce(async name => {
+        await room.onDispose();
+        return catalogRow(name);
+      });
+    } else {
+      vi.mocked(SupabaseService.trackingRoom).mockImplementationOnce(async () => {
+        await room.onDispose();
+        return {table:'t',room:'r',game:undefined};
+      });
+    }
+    await expect(room.onCreate(options)).rejects.toThrow('Mesa no disponible');
+    const created = await matchMaker.createRoom('mesa',options);
+    expect(matchMaker.getLocalRoomById(created.roomId)).toBeDefined();
+  });
+
+  it('reserva la admisión simultánea por identidad y mantiene al supervisor sin asiento', async () => {
+    const created = await matchMaker.createRoom('mesa',options);
+    const room = matchMaker.getLocalRoomById(created.roomId) as BetaMesaRoom;
+    const player = { sessionId:'p1',send:vi.fn(),leave:vi.fn() } as unknown as Client;
+    const admin = { sessionId:'admin',send:vi.fn() } as unknown as Client;
+    await expect(room.onAuth(player,{})).rejects.toThrow('Identidad');
+    room.recoveryLocked = true;
+    room.recoveryRosterUserIds = ['original'];
+    await expect(room.onAuth(player,options)).rejects.toThrow('Identidad');
+    room.recoveryLocked = false;
+    await expect(room.onJoin(player,{userId:''})).rejects.toThrow('Ingreso');
+    const gate = Promise.withResolvers<boolean>();
+    vi.mocked(SupabaseService.canJoinBeta).mockReturnValueOnce(gate.promise);
+    const pending = room.onJoin(player,{...options,deviceId:'actual',chips:8_000_000});
+    await expect(room.onJoin(admin,options)).rejects.toThrow('Ingreso');
+    gate.resolve(true);
+    await pending;
+    await room.onJoin(admin,{spectator:true,supervisionToken:'test'});
+    expect(room.state.players.size).toBe(1);
+    expect(room.spectators.has('admin')).toBe(true);
+    expect(admin.send).toHaveBeenCalledWith('spectator:joined',{roomId:room.roomId});
+    expect(admin.send).not.toHaveBeenCalledWith('private-cards',expect.anything());
   });
 
   it('da prioridad a recuperaciones internas durante el arranque y libera el cupo de las fallidas', async () => {
@@ -196,6 +256,21 @@ describe('frontera HTTP y Colyseus', () => {
     }] as never);
     const response = await fetch(base + '/health');
     expect(await response.json()).toMatchObject({ activeGames: 1, activePlayers: 0, roomCountersReliable: true });
+  });
+  it.each([undefined, {activePlayers:-1,totalReservedSeats:1}, {activePlayers:2,totalReservedSeats:1},
+    {activePlayers:1,totalReservedSeats:8}, {activePlayers:1,totalReservedSeats:1.5}])(
+    'no acepta contadores inválidos %#', async metadata => {
+      vi.spyOn(matchMaker.driver,'query').mockResolvedValueOnce([{metadata}] as never);
+      const response=await fetch(base+'/ready');
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({roomCountersReliable:false});
+    },
+  );
+  it('una sala sin plazas reservadas no bloquea el despliegue',async () => {
+    vi.spyOn(matchMaker.driver,'query').mockResolvedValueOnce([{metadata:{activePlayers:0,totalReservedSeats:0}}] as never);
+    const response=await fetch(base+'/ready');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({activeRooms:1,activeGames:0,roomCountersReliable:true});
   });
   it('no da luz verde si los contadores no son fiables', async () => {
     vi.spyOn(matchMaker.driver, 'query').mockRejectedValueOnce(new Error('desconectado'));

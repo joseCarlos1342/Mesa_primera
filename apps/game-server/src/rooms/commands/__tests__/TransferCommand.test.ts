@@ -64,6 +64,61 @@ describe('TransferCommand', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
+  it('un mensaje ausente no alcanza la operación financiera', async () => {
+    const {run, senderClient, room} = setup();
+    await run(null as never);
+    expect(lastReply(senderClient)).toEqual({success:false,error:'Datos inválidos'});
+    expect(SupabaseService.transferFromTable).not.toHaveBeenCalled();
+    expect(room.transfersInFlight).toBe(0);
+  });
+
+  it.each(['salida','otro usuario','espectador','transporte ajeno'])('no publica la transferencia en un asiento obsoleto tras %s', async reason => {
+    const {run, senderClient, recipientClient, players, room} = setup({recipientInRoom:true});
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({success:true, recipientName:'Receptor'});
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockImplementation(async userId => {
+      if (userId === SENDER) return [{sequence:11,type:'transfer',direction:'debit',amount_cents:200_000}];
+      if (reason === 'salida') players.delete('s2');
+      if (reason === 'otro usuario') players.set('s2',player({supabaseUserId:'otro'}));
+      if (reason === 'espectador') room.spectators.add('s2');
+      if (reason === 'transporte ajeno') recipientClient.sessionId = 's3';
+      return [{sequence:21,type:'transfer',direction:'credit',amount_cents:200_000}];
+    });
+    await run(valid);
+    expect(recipientClient.send).not.toHaveBeenCalled();
+    expect(lastReply(senderClient)).toMatchObject({success:true,operationId:OP,newBalance:300_000});
+    expect(SupabaseService.transferFromTable).toHaveBeenCalledTimes(1);
+    expect(redis.publish).toHaveBeenCalledExactlyOnceWith('wallet_credit', JSON.stringify({userId:RECIPIENT}));
+    expect(room.transfersInFlight).toBe(0);
+  });
+
+  it('el fallo del aviso no contradice el recibo de una transferencia confirmada', async () => {
+    const {run,senderClient,recipientClient,players} = setup({recipientInRoom:true});
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({success:true,recipientName:'Receptor'});
+    ledgerAfterTransfer(200_000);
+    recipientClient.send.mockImplementation((type:string) => {
+      if(type === 'transfer-received') throw Error('transporte cerrado');
+    });
+    await run(valid);
+    const replies = senderClient.send.mock.calls.filter(([type]) => type === 'transfer-result');
+    expect(replies).toEqual([['transfer-result',expect.objectContaining({success:true,operationId:OP})]]);
+    expect(players.get('s2')!.chips).toBe(300_000);
+    expect(SupabaseService.transferFromTable).toHaveBeenCalledTimes(1);
+  });
+
+  it('un emisor que se desconecta al recibir el resultado no genera otro acuse', async () => {
+    const {run,senderClient,room,players} = setup();
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({success:true,recipientName:'Receptor'});
+    ledgerAfterTransfer(200_000);
+    senderClient.send.mockImplementation((type:string) => {
+      if(type === 'transfer-result') throw Error('desconectado');
+    });
+    await run(valid);
+    expect(senderClient.send.mock.calls.filter(([type]) => type === 'transfer-result')).toHaveLength(1);
+    expect(players.get('s1')!.chips).toBe(300_000);
+    expect(room.transfersInFlight).toBe(0);
+    expect(room.transferringUserIds.size).toBe(0);
+  });
+
   it('aplica débito y crédito leyendo el ledger, sin tocar fichas a mano', async () => {
     const { players, senderClient, recipientClient, run } = setup({ recipientInRoom: true });
     vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true, recipientName: 'Receptor' });

@@ -3,7 +3,7 @@ import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
 import { redis } from "../../services/redis";
-import { WALLET_CREDIT_CHANNEL, syncPlayerWallet } from "../core/WalletSync";
+import { WALLET_CREDIT_CHANNEL, syncPlayerWallet, walletClient } from "../core/WalletSync";
 
 /**
  * TransferCommand — transferencia desde la mesa (docs/finance/transferencias-protocolo.md).
@@ -43,7 +43,14 @@ function findSessionByUserId(room: MesaRoom, userId: string): string | null {
 
 export async function handleTransfer(room: MesaRoom, client: Client, message: TransferPayload): Promise<void> {
   if (room.spectators.has(client.sessionId)) return;
-  const reply = (payload: TransferReply | Record<string, unknown>) => client.send("transfer-result", payload);
+  const reply = (payload: TransferReply | Record<string, unknown>) => {
+    try {
+      client.send("transfer-result", payload);
+    } catch {
+      // Un transporte cerrado no modifica el recibo ni dispara un segundo acuse.
+      console.warn("[TransferCommand] No se pudo entregar el resultado de la transferencia.");
+    }
+  };
 
   const sender = room.state.players.get(client.sessionId) as Player | undefined;
   if (!sender || !sender.supabaseUserId) {
@@ -127,11 +134,19 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
     });
 
     if (recipientSessionId && !result.idempotent) {
-      room.clientMap.get(recipientSessionId)?.send("transfer-received", {
-        senderName: sender.nickname,
-        amountCents,
-        newBalance: room.state.players.get(recipientSessionId)?.chips ?? 0,
-      });
+      const recipient = room.state.players.get(recipientSessionId);
+      if (recipient?.supabaseUserId === recipientUserId) {
+        try {
+          walletClient(room, recipientSessionId)?.send("transfer-received", {
+            senderName: sender.nickname,
+            amountCents,
+            newBalance: recipient.chips,
+          });
+        } catch {
+          // El emisor ya recibió el resultado confirmado por la base.
+          console.warn("[TransferCommand] No se pudo notificar al destinatario.");
+        }
+      }
     }
   } catch {
     console.error("[TransferCommand] Error inesperado.");

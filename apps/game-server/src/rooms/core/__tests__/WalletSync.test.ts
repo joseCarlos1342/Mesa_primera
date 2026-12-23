@@ -3,7 +3,7 @@ import { EventEmitter } from 'events';
 
 vi.mock('../../../services/SupabaseService', () => ({
   SupabaseService: {
-    getExternalWalletMovements: vi.fn(),
+    getExternalWalletMovements: vi.fn(), getPlayerDevices: vi.fn(),
     renewTableSeats: vi.fn().mockResolvedValue(true),
     releaseTableSeats: vi.fn().mockResolvedValue(true),
   },
@@ -38,7 +38,8 @@ import {
   releaseTableSeat,
   startTableSeatHeartbeat,
 } from '../TableSeats';
-import { setupSessionKickListener } from '../../../services/SessionEnforcer';
+import { createRedisSubscriber } from '../../../services/redis';
+import { handleSessionKick, setupSessionKickListener, BetaSessionGuard } from '../../../services/SessionEnforcer';
 
 const USER_A = '00000000-0000-4000-8000-00000000000a';
 const USER_B = '00000000-0000-4000-8000-00000000000b';
@@ -50,7 +51,8 @@ function makeRoom(players: Record<string, FakePlayer>, phase = 'LOBBY') {
   const room = {
     roomId: 'sala-1',
     state: { phase, players: new Map(Object.entries(players)) },
-    clientMap: new Map(Object.keys(players).map((id) => [id, { send }])),
+    clientMap: new Map(Object.keys(players).map((id) => [id, { sessionId:id, send }])),
+    spectators: new Set<string>(),
     clients: [],
     clock: { setInterval: vi.fn() },
   };
@@ -327,6 +329,59 @@ describe('WalletSync', () => {
 });
 
 describe('SessionEnforcer + wallet_credit', () => {
+  it('un fallo al crear el canal no expulsa a jugadores ni pierde su saldo', () => {
+    const {room,send}=makeRoom({s1:{nickname:'Ana',supabaseUserId:USER_A,chips:500,deviceId:'d1'}});
+    const warning=vi.spyOn(console,'warn').mockImplementation(()=>{});
+    try {
+      vi.mocked(createRedisSubscriber).mockImplementationOnce(()=>{throw Error('sin Redis')});
+      setupSessionKickListener(room);
+      expect(warning).toHaveBeenCalledTimes(1);
+      expect(room.state.players.get('s1').chips).toBe(500);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it('la baja de una sesión sin transporte no se entrega a otra cuenta', () => {
+    const {room,send}=makeRoom({
+      s1:{nickname:'Ana',supabaseUserId:USER_A,chips:500,deviceId:'d1'},
+      s2:{nickname:'Luz',supabaseUserId:USER_B,chips:300,deviceId:'d2'},
+    });
+    room.clientMap.delete('s1');
+    handleSessionKick(room,USER_A,'d3');
+    expect(send).not.toHaveBeenCalled();
+    expect(room.state.players.get('s2').chips).toBe(300);
+  });
+
+  it('Beta deniega la restauración sin dispositivo ni confirmación de perfil', async () => {
+    const {room,send}=makeRoom({s1:{nickname:'Ana',supabaseUserId:USER_A,chips:500}});
+    const restore=vi.fn();
+    const guard=room.sessions=new BetaSessionGuard(room,restore);
+    const old={sessionId:'s1',ref:{readyState:WebSocket.OPEN}};
+    const devices=vi.mocked(SupabaseService.getPlayerDevices);
+    devices.mockReset();
+    await expect(guard.canRestore(old as never)).resolves.toBe(false);
+    expect(guard.wasRefused(old as never)).toBe(true);
+    const actor=room.state.players.get('s1');
+    Object.assign(actor,{deviceId:'d1',connected:true});
+    handleSessionKick(room,USER_A,undefined as never);
+    await guard.reconcile(USER_B);
+    expect(devices).not.toHaveBeenCalled();
+    devices.mockResolvedValueOnce(null);
+    await expect(guard.canRestore({...old} as never)).resolves.toBe(false);
+    expect(guard.isUnavailable(actor)).toBe(true);
+    expect(restore).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    const leave=vi.fn();
+    room.clientMap.set('s1',{send,leave});
+    devices.mockResolvedValueOnce(new Map([[USER_A,'nuevo']]));
+    await guard.reconcile();
+    await guard.reconcile();
+    expect(devices).toHaveBeenCalledTimes(2);
+    expect(leave).toHaveBeenCalledExactlyOnceWith(4001,'Session replaced');
+  });
+
   it('suscribe ambos canales y no confunde un aviso de saldo con un kick', async () => {
     const { room } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 0, deviceId: 'dev-1' } });
     setupSessionKickListener(room);

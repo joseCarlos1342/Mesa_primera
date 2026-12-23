@@ -100,6 +100,41 @@ afterEach(()=>{
   vi.unstubAllEnvs()
 })
 
+it('Guerra limpia las apuestas y abre cánticos solo al finalizar el turno de la Mano', async () => {
+  const betting=vi.spyOn(room,'advanceTurnBetting').mockResolvedValue(undefined)
+  const chants=vi.spyOn(room,'startPhase4Canticos').mockImplementation(()=>{})
+  room.state.activeManoId='b'
+  room.state.currentMaxBet=500
+  room.state.highestBetPlayerId='c'
+  for(const actor of actors) Object.assign(actor,{roundBet:500,hasActed:true})
+  room.startPhase5Guerra()
+  expect(room.state).toMatchObject({phase:'GUERRA',highestBetPlayerId:'',currentMaxBet:0})
+  for(const actor of actors) expect(actor).toMatchObject({roundBet:0,hasActed:false})
+  expect(betting).toHaveBeenCalledExactlyOnceWith('b',expect.any(Function))
+  expect(chants).not.toHaveBeenCalled()
+  await betting.mock.calls[0][1]!()
+  expect(chants).toHaveBeenCalledTimes(1)
+})
+
+it('un transporte desconocido no recibe cartas ni se registra por pedir resincronización', () => {
+  const stranger=client('fuera')
+  send('request-resync',stranger)
+  expect(room.clientMap.has('fuera')).toBe(false)
+  expect(stranger.send).not.toHaveBeenCalled()
+})
+
+it('la resincronización de Beta incluye la mesa pero omite la referencia de partida en el lobby', () => {
+  Object.assign(room,{references:{room:'r',table:'t',game:'g'}})
+  const player=room.clientMap.get('a')!
+  for (const phase of ['LOBBY','GUERRA']) {
+    room.state.phase=phase
+    send('request-resync',player)
+    expect(player.send).toHaveBeenLastCalledWith('room-config',expect.objectContaining({
+      table:'t',game:phase==='LOBBY'?undefined:'g',
+    }))
+  }
+})
+
 describe('Reparto ante cortes del transporte privado',()=>{
   it('un envío fallido no entrega al primer jugador las cartas del segundo',async()=>{
     const next=vi.fn()
