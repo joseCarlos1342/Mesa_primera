@@ -5,6 +5,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/phases/DeclararJuegoPhase', 'p.connected || !p.isAllIn', 'true', 'MesaRoomBoundaries', 'no reabre una declaración contra un único resto'],
+  ['rooms/MesaRoom', "const keepRoster = phase === 'APUESTA_4_CARTAS' || this.isLateDecisionPhase;", "const keepRoster = phase === 'APUESTA_4_CARTAS';", 'MesaRoomBoundaries', 'GUERRA espera a quien aún no respondió'],
+  ['rooms/MesaRoom', 'p.connected || this.isLateDecisionPhase', 'p.connected', 'MesaRoomBoundaries', 'al retirarse la Mano el siguiente titular'],
+  ['rooms/MesaRoom', 'row.player = current;', '', 'MesaRoomBoundaries', 'publica el premio showdown una vez'],
+  ['rooms/MesaRoom', 'p !== winner && !p.isWaiting && !p.isFolded', 'p !== winner && p.connected && !p.isWaiting && !p.isFolded', 'MesaRoomBoundaries', 'no admite una orden de premio único'],
+  ['rooms/phases/ShowdownPhase', '(r.isLateDecisionPhase && p.hasActed) || p.connected || p.isAllIn', 'p.connected || p.isAllIn', 'MesaRoomBoundaries', 'incluye al rival que ya igualó'],
+  ['rooms/core/ConnectionManager', 'r.isLateDecisionPhase || mainDepartureRequiresReview', 'mainDepartureRequiresReview', 'MesaRoomBoundaries', 'al salir voluntariamente con aporte'],
+  ['rooms/core/ConnectionManager', 'sendDeclarationOption(client, player);', 'void 0;', 'MesaRoomBoundaries', 'tras desconexión nativa entrega la opción manual'],
   ['rooms/MesaRoom', 'row.userId.trim() && recipient(row)', 'recipient(row)', 'MesaRoomBoundaries', 'detiene todo el cierre antes del primer premio'],
   ['rooms/MesaRoom', 'this.state.piquePot !== totalPique || ', '', 'MesaRoomBoundaries', 'no confirma la segunda parte si cambia el estado de pozo'],
   ['rooms/MesaRoom', 'const remaining = this.getPlayers().filter(p => !p.isFolded && !p.isWaiting);', 'const remaining = this.getPlayers().filter(p => !p.isFolded && !p.isWaiting && p.connected);', 'MesaRoomBoundaries', 'no liquida el principal de un rival en gracia por desconexión durante el pago'],
