@@ -61,20 +61,12 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
     const oldTurn = room.state.turnPlayerId;
     const gameId = room.currentGameId;
     const eventCount = room.currentTimeline.length;
-    // La acción encolada conserva al aportante hasta publicar el débito, no
-    // solo hasta que se resuelve la promesa de la RPC.
-    const openingDebit = (phase === 'PIQUE' && message?.action === 'voy')
-      || (phase === 'APUESTA_4_CARTAS' && ['voy', 'igualar', 'resto'].includes(message?.action));
-    const userId = openingDebit && oldTurn === client.sessionId && room.state.phase === phase
-      ? room.state.players.get(oldTurn)?.supabaseUserId : '';
-    if (userId) {
-      room.openingBetInFlightUserId = userId;
-      room.ledgerWritesInFlight += 1;
-    }
     try {
       await handlePlayerActionUnlocked(room, client, message);
     } finally {
-      if (userId) {
+      // La cola retiene al titular hasta publicar el resultado, incluido el
+      // reintento de una misma operación si se perdió el primer recibo.
+      if (room.openingBetInFlightUserId) {
         room.ledgerWritesInFlight -= 1;
         room.openingBetInFlightUserId = '';
       }
@@ -83,6 +75,13 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
   });
   room.actionQueue = operation.then(() => undefined, () => undefined);
   await operation;
+}
+
+// Marcar solo al iniciar el cobro. Una salida entre el rechazo de la
+// entrada y la liberación de la cola no deja dinero por conciliar.
+function beginOpeningDebit(room: MesaRoom, userId: string) {
+  room.openingBetInFlightUserId = userId;
+  room.ledgerWritesInFlight += 1;
 }
 
 /** Confirma un único aporte de este asiento y reparto antes de cambiar la mesa. */
@@ -114,6 +113,7 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
     const meta = { roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
     // Esperar directamente la promesa de la RPC. Otra microtarea entre el acuse
     // y la publicación permitiría procesar una baja antes de registrar el aporte.
+    beginOpeningDebit(room, userId);
     const submit = () => SupabaseService.recordBet(userId, actualBet, gameId, undefined, meta);
     const lostReceipt = (cause: unknown) => ({ success: false, uncertain: true, error: String(cause) });
     const actingSeat = () => {
@@ -344,14 +344,15 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       const lateralDecision = r.state.lateralDecision;
       const operationId = `bet-${gameId}-${player.id}-${phase}-${kind}${r.currentTimeline.length}`;
       let result: Awaited<ReturnType<typeof SupabaseService.recordBet>> | undefined;
-      r.ledgerWritesInFlight += 1;
+      if (phase === 'APUESTA_4_CARTAS') beginOpeningDebit(r, player.supabaseUserId);
+      else r.ledgerWritesInFlight += 1;
       try {
         result = await SupabaseService.recordBet(player.supabaseUserId, cents, gameId, undefined,
           { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId });
       } catch (cause) {
         result = { success: false, uncertain: true, error: String(cause) };
       } finally {
-        r.ledgerWritesInFlight -= 1;
+        if (phase !== 'APUESTA_4_CARTAS') r.ledgerWritesInFlight -= 1;
       }
       if (r.isDisposedForJoin || r.hasPendingHandCancellation() || r.financialReviewLocked || r.recoveryLocked || r.currentGameId !== gameId) return 'stop';
       const current = phase === 'GUERRA_LATERAL' ? r.resolveDeclarationLateralPlayer(player) : r.state.players.get(player.id) === player ? player : undefined;

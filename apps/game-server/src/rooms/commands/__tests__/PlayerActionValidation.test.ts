@@ -121,6 +121,49 @@ describe('Acciones en cola y confirmación de apuestas', () => {
     expect(room.ledgerWritesInFlight).toBe(0)
   })
 
+  it.each(['PIQUE', 'APUESTA_4_CARTAS'])(
+    'una salida con débito real pendiente conserva la evidencia en %s', async phase => {
+      room.state.phase = phase
+      const pending = Promise.withResolvers<typeof receipt>()
+      bet.mockReturnValueOnce(pending.promise)
+      const queued = act('voy', { amount: 100 })
+      await Promise.resolve()
+      expect(bet).toHaveBeenCalledTimes(1)
+      expect(room.ledgerWritesInFlight).toBe(1)
+      room.removePlayer('a')
+      expect(room.state.players.get('a')).toBe(player)
+      expect(room.financialReviewLocked).toBe(true)
+      pending.resolve(receipt)
+      await queued
+      expect(room.ledgerWritesInFlight).toBe(0)
+      expect(room.openingBetInFlightUserId).toBe('')
+      expect(room.financialReviewLocked).toBe(true)
+    },
+  )
+
+  it.each(['PIQUE', 'APUESTA_4_CARTAS'])(
+    'una salida tras rechazar el importe no congela la mesa en %s', async phase => {
+      room.state.phase = phase
+      room.state.players.set('b', Object.assign(new Player(), {
+        id: 'b', connected: true, supabaseUserId: 'bea', chips: 1000,
+      }))
+      vi.spyOn(room, 'updateLobbyMetadata').mockImplementation(() => {})
+      vi.spyOn(SupabaseService, 'releaseTableSeats').mockResolvedValue(true)
+      const rejected = act('voy', { amount: 0 })
+      // El servidor ya respondió. La cola aún no ha ejecutado su finally.
+      await Promise.resolve()
+      expect(client.send).toHaveBeenCalledWith('error', { message: 'El importe de la apuesta no es válido' })
+      room.removePlayer('a')
+      await rejected
+      expect(bet).not.toHaveBeenCalled()
+      expect(room.financialReviewLocked).toBe(false)
+      expect(alert).not.toHaveBeenCalled()
+      expect(room.state.players.has('a')).toBe(false)
+      expect(room.seatOrder).toEqual(['b'])
+      unchanged()
+    },
+  )
+
   it('dos apuestas simultáneas y un acuse perdido comparten un único efecto contable', async () => {
     const pending = Promise.withResolvers<typeof unknownReceipt>()
     bet.mockReturnValueOnce(pending.promise)

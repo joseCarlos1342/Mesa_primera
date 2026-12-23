@@ -5,6 +5,16 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/commands/PlayerActionCommand', 'Number.isSafeInteger(amount)', 'Number.isInteger(amount)', 'invariants', 'la cola rechaza importes inválidos'],
+  ['rooms/commands/PlayerActionCommand', 'uniqueDroppedCards.size === droppedCards.length', 'true', 'invariants', 'el descarte solo consume cartas'],
+  ['rooms/core/PotManager', 'p.eligible !== false', 'true', 'invariants', 'conserva los aportes al formar pozos'],
+  ['rooms/core/PotManager', '(level - prevLevel) * contributors.length', '(level - prevLevel) * eligible.length', 'invariants', 'conserva los aportes al formar pozos'],
+  ['rooms/commands/PlayerActionCommand', "if (action === 'voy' && !validateBetAmount(amount))", "if (action === 'voy' && !Number.isInteger(amount))", 'invariants', 'la cola rechaza importes inválidos sin consumir el turno en GUERRA'],
+  ['rooms/commands/PlayerActionCommand', 'if (message.amount !== undefined && !validateBetAmount(message.amount)) {', 'if (message.amount !== undefined && !validateBetAmount(message.amount)) { r.clearTurnTimer();', 'invariants', 'la cola rechaza importes inválidos sin consumir el turno en PIQUE'],
+  ['rooms/commands/PlayerActionCommand', 'beginOpeningDebit(room, userId);', '', 'PlayerActionValidation', 'una salida con débito real pendiente conserva la evidencia en PIQUE'],
+  ['rooms/commands/PlayerActionCommand', "if (phase === 'APUESTA_4_CARTAS') beginOpeningDebit(r, player.supabaseUserId);", "if (phase === 'APUESTA_4_CARTAS') r.ledgerWritesInFlight += 1;", 'PlayerActionValidation', 'una salida con débito real pendiente conserva la evidencia en APUESTA_4_CARTAS'],
+  ['rooms/MesaRoom', 'recipient.chips += uncalled;', 'recipient.chips += uncalled; recipient.handBetCents -= uncalled;', 'invariants', 'E-021 devolver el exceso con recibo'],
+  ['rooms/core/hand-budget', 'Math.min(player.chips, remainingHandBudget(player))', 'remainingHandBudget(player)', 'invariants', 'E-021 las apuestas y devoluciones'],
   ["rooms/MesaRoom", "if (!this.state) return;", "", "MesaRoomBoundaries", "el parche anterior al alta"],
   ["rooms/MesaRoom", "if (this.roomDisposed) throw new Error(\"Sala cerrada durante la recuperación\");", "", "MesaRoomBoundaries", "descarta el relevo si el ledger responde después del cierre"],
   ["rooms/core/ConnectionManager", "if (r.isDisposedForJoin) throw new Error(\"Sala cerrada durante la supervisión\");", "", "MesaRoomBoundaries", "una autorización de supervisión tardía"],
