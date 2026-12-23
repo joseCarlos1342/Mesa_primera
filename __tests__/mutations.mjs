@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/core/ConnectionManager', 'room.turnTimer?.active === false && !room.state.adminPaused', 'room.turnTimer?.active === true && !room.state.adminPaused', 'MesaRoomBoundaries', 'retoma una revelación vencida'],
+  ['rooms/MesaRoom', 'Math.max(0, this.seatOrder.indexOf(this.state.activeManoId))', '0', 'MesaRoomBoundaries', 'no salta el pique si falta el asiento'],
+  ['rooms/MesaRoom', 'if (!p || p.isWaiting || p.isFolded || p.hasActed) continue;', 'if (!p || p.isFolded || p.hasActed) continue;', 'MesaRoomBoundaries', 'nunca entrega el turno a quien está en espera'],
+  ['rooms/MesaRoom', 'player.supabaseUserId.trim() !== payer.userId || ', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (pagador)'],
+  ['rooms/MesaRoom', ' || player.chips < payer.chargedCents', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (saldo)'],
+  ['rooms/MesaRoom', 'winner.supabaseUserId.trim() !== pending.winnerUserId || ', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (ganador)'],
   ['rooms/MesaRoom', '(actor?.supabaseUserId || actor) !== owner', 'actor !== currentPlayer', 'MesaRoomBoundaries', 'restaura la sesión con retirada previa'],
   ['services/SupabaseService', '|| data.win_result.ledger_id === data.rake_result.ledger_id', '', 'SupabaseBoundary', 'no confirma un pago con identificador de asiento duplicado'],
   ['services/SupabaseService', '|| data.win_result.balance_after !== data.rake_result.balance_before', '', 'SupabaseBoundary', 'no confirma un pago con saldo no encadenado'],

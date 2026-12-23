@@ -12,10 +12,10 @@ La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas edicione
 
 | Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Estable | 99,53 % | 93,77 % | 99,36 % | 99,53 % | 637 | 10 | 205 |
-| Beta 1 | 99,42 % | 93,70 % | 98,87 % | 99,42 % | 697 | 18 | 247 |
+| Estable | 99,53 % | 93,96 % | 99,36 % | 99,53 % | 617 | 10 | 205 |
+| Beta 1 | 99,42 % | 93,88 % | 98,87 % | 99,42 % | 677 | 18 | 247 |
 
-1. Revisar cada rama de soporte, mesa, lobby y administración en `coverage/product/report.json`. `auth-actions.ts` ya llega al 100 % en las cuatro métricas de ambas ediciones. En estable quedan 2 ramas en `support.ts` y 20 en `SupportChat.tsx`. En Beta quedan 1 y 22. Los fallos de carga, cambio y cierre de reclamos ya cuentan con regresiones reproducibles.
+1. Revisar cada rama de soporte, mesa, lobby y administración en `coverage/product/report.json`. `auth-actions.ts` y `admin-issues.ts` ya llegan al 100 % en las cuatro métricas de ambas ediciones. En estable quedan 2 ramas en `support.ts` y 20 en `SupportChat.tsx`. En Beta quedan 1 y 22. Los fallos de carga, cambio y cierre de reclamos ya cuentan con regresiones reproducibles.
 2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.
 3. Conservar pruebas de límites entre las dos interfaces. Para replays, scripts de audio, cachés y componentes compartidos se ejecuta la implementación real con dependencias controladas. Repetir los casos concurrentes diez veces sin reintentos.
 4. Después de una medición completa, bajar la deuda máxima por métrica y comprobar el código nuevo respecto al SHA base. El cierre exige `pnpm test:coverage:strict` y evidencia funcional independiente.

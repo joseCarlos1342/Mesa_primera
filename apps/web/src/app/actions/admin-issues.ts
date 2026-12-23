@@ -37,7 +37,7 @@ async function getAdminClient() {
 
 export async function listAdminIssueTickets(): Promise<Result<AdminIssueTicket[]>> {
   const { supabase, error: authError } = await getAdminClient()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   const { data, error } = await supabase
     .from('issue_tickets')
@@ -52,7 +52,7 @@ export async function listAdminIssueTickets(): Promise<Result<AdminIssueTicket[]
 
 export async function listAdminArchivedIssueTickets(): Promise<Result<AdminIssueTicket[]>> {
   const { supabase, error: authError } = await getAdminClient()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   const { data, error } = await supabase
     .from('issue_tickets')
@@ -67,7 +67,7 @@ export async function listAdminArchivedIssueTickets(): Promise<Result<AdminIssue
 
 export async function countAdminArchivedIssueTickets(): Promise<Result<number>> {
   const { supabase, error: authError } = await getAdminClient()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   const { count, error } = await supabase
     .from('issue_tickets')
@@ -80,7 +80,7 @@ export async function countAdminArchivedIssueTickets(): Promise<Result<number>> 
 
 export async function getAdminIssueTicket(issueId: string): Promise<Result<AdminIssueTicket>> {
   const { supabase, error: authError } = await getAdminClient()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
   const { data, error } = await supabase.from('issue_tickets')
     .select('id, user_id, category, description, transaction_reference, table_reference, occurred_at, status, resolution_notes, created_at, updated_at')
     .eq('id', issueId).single()
@@ -103,7 +103,7 @@ export async function appendIssueTicketMessage(ticketId: string, message: string
   const trimmed = message.trim()
   if (!trimmed || trimmed.length > 5000) return { error: 'El mensaje es inválido' }
   const { supabase, error: authError } = await getAdminClient()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
   const { data, error } = await supabase.rpc('append_issue_ticket_message', { p_ticket_id: ticketId, p_message: trimmed, p_from_admin: true }) as { data: { success: boolean; message_id?: string; error?: string } | null; error: { message: string } | null }
   if (error || !data?.success || !data.message_id) return { error: data?.error || 'No fue posible enviar la respuesta' }
   return { data: { message_id: data.message_id } }
@@ -121,7 +121,7 @@ export async function getPlayerIssueMessages(ticketId: string): Promise<Result<I
 
 export async function getAdminIssueMessages(ticketId: string): Promise<Result<IssueTicketMessage[]>> {
   const { supabase, error: authError } = await getAdminClient()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
   const { data, error } = await supabase.from('issue_ticket_messages').select('id, ticket_id, message, from_admin, created_at').eq('ticket_id', ticketId).order('created_at', { ascending: true })
   if (error) return { error: 'No fue posible cargar el historial' }
   return { data: (data || []) as IssueTicketMessage[] }
