@@ -1,24 +1,32 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { sendPlayerNotice } from '@/app/actions/admin-broadcast'
 import { Button } from './ui/button'
 import { Textarea } from './ui/field'
 import { AdminSheet } from './ui/sheet'
 
-export function UserMessageControl({ userId, userName }: { userId: string; userName: string }) {
+type Recipient = { userId: string; userName: string }
+
+export function UserMessageControl(props: Recipient) {
+  return <MessageForm key={props.userId} {...props} />
+}
+
+function MessageForm({ userId, userName }: Recipient) {
   const [state, setState] = useState<'closed' | 'editing' | 'sending' | 'failed' | 'sent'>('closed')
   const [body, setBody] = useState('')
   const sending = state === 'sending'
 
-  function close() {
-    if (sending) return
+  const inFlight = useRef(false)
+  const close = useCallback(() => {
+    if (inFlight.current) return
     setBody('')
     setState('closed')
-  }
+  }, [])
 
   async function send() {
-    if (sending || !body.trim()) return
+    if (inFlight.current || !body.trim()) return
+    inFlight.current = true
     setState('sending')
     try {
       await sendPlayerNotice(userId, body)
@@ -26,6 +34,8 @@ export function UserMessageControl({ userId, userName }: { userId: string; userN
       setState('sent')
     } catch {
       setState('failed')
+    } finally {
+      inFlight.current = false
     }
   }
 

@@ -52,6 +52,18 @@ describe('admin server alert actions', () => {
     jest.clearAllMocks()
   })
 
+  it.each(['perfil', 'sesión'])('detiene la lectura si coinciden datos y error de %s', async stage => {
+    const role = roleQuery()
+    const auth = buildAuth()
+    const error = new Error('sin confirmar')
+    if (stage === 'perfil') role.single.mockResolvedValueOnce({ data: { role: 'admin' }, error })
+    else auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } }, error })
+    const db = queuedSupabase({ profiles: [role] }, auth)
+    ;(createClient as jest.Mock).mockResolvedValue(db)
+    await expect(getServerAlerts()).rejects.toThrow(stage === 'perfil' ? 'Acceso denegado' : 'No autenticado')
+    expect(db.from).not.toHaveBeenCalledWith('server_alerts')
+  })
+
   it('lista alertas del servidor para admins con límite explícito', async () => {
     const alerts = [
       {
