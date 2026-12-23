@@ -30,7 +30,8 @@ for (const theme of ['dark', 'light'] as const) {
     await page.screenshot({ animations: 'disabled', path: path.join(OUT, `${theme}-broadcast.png`), fullPage: true })
 
     // La demo permite gestionar sanciones y prohíbe ajustar el saldo.
-    await page.goto('/admin/users')
+    await page.getByRole('link', { name: 'Usuarios', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/users$/)
     const sanctions = page.getByRole('button', { name: /^Sanciones/ }).first()
     await expect(sanctions).toBeVisible()
     await expect(page.getByRole('button', { name: 'Ajustar saldo' })).toHaveCount(0)

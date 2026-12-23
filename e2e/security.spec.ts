@@ -1,38 +1,60 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '@playwright/test'
+import { loginPlayer } from './helpers/player-session'
+import { assertLocalTargetsOnly, createLocalPlayers, getKnownGameIds, getWallets, leaveTableByUI, seatPlayerByUI, seedLocalTable } from './helpers/qa-etapa3'
 
-test.describe('Security & Rate Limiting E2E', () => {
-  test('Rate limiting denies excessive action spamming', async ({ page }) => {
-    await page.goto('/play/e2e-test-room-1234');
-    
-    const voyButton = page.locator('button:has-text("VOY")');
-    await expect(voyButton).toBeVisible();
+test.use({
+  channel: 'chromium',
+  launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] },
+})
 
-    // Rapidly click the betting button 50 times in less than a second.
-    await Promise.all(
-      Array.from({ length: 50 }, () => voyButton.click({ force: true })),
-    );
+test('la segunda sesión desplaza a la primera en el mismo dispositivo de confianza', async ({ browser, baseURL }) => {
+  assertLocalTargetsOnly()
+  const first = await browser.newContext({ baseURL })
+  const second = await browser.newContext({ baseURL })
+  try {
+    const previous = await first.newPage()
+    const current = await second.newPage()
+    await loginPlayer(previous)
+    await expect(previous).toHaveURL(/\/dashboard$/)
+    await loginPlayer(current)
+    await expect(current).toHaveURL(/\/dashboard$/)
+    await previous.goto('/dashboard')
+    await expect(previous).toHaveURL(/\/login\/player/)
+    expect((await first.cookies()).some(cookie => cookie.name === 'session_device_id')).toBe(false)
+    await current.reload()
+    await expect(current).toHaveURL(/\/dashboard$/)
+    expect((await second.cookies()).some(cookie => cookie.name === 'session_device_id')).toBe(true)
+  } finally {
+    await Promise.all([first.close(), second.close()])
+  }
+})
 
-    // The client must remain usable after the burst; a hard connection error is a failure.
-    await expect(page.locator('text=Error al conectar')).toBeHidden();
-  });
-
-  test('Device Fingerprinting flags concurrent logins on the same device', async ({ browser }) => {
-    // Context 1
-    const context1 = await browser.newContext();
-    const page1 = await context1.newPage();
-    
-    // Context 2 simulates the same exact fingerprint if forced
-    const context2 = await browser.newContext();
-    const page2 = await context2.newPage();
-    
-    // In a real environment we would inject a specific mock Device ID to the client
-    await page1.goto('/play/e2e-test-room-fingerprint');
-    await page2.goto('/play/e2e-test-room-fingerprint');
-    
-    await expect(page1).not.toHaveURL(/error/i);
-    await expect(page2).not.toHaveURL(/error/i);
-    
-    await context1.close();
-    await context2.close();
-  });
-});
+test('una ráfaga de confirmaciones no inicia una mano ni reserva dos plazas @multiplayer', async ({ browser }) => {
+  test.setTimeout(120_000)
+  const tag = Date.now().toString(36)
+  const table = await seedLocalTable('QA doble acción ' + tag)
+  const players = await createLocalPlayers(browser, 2, tag)
+  const [owner, peer] = players
+  try {
+    const room = await seatPlayerByUI(owner, table.name)
+    expect(await seatPlayerByUI(peer, table.name)).toBe(room)
+    const ids = players.map(player => player.userId)
+    const initial = getWallets(ids)
+    const ready = owner.page.getByRole('button', { name: 'Estoy listo', exact: true })
+    const seat = peer.page.locator('[data-testid^="waiting-player-"]', { hasText: owner.username })
+    await expect(seat).toHaveAttribute('data-ready', 'false')
+    await ready.evaluate((button: HTMLButtonElement) => {
+      for (let i = 0; i < 50; i++) button.click()
+    })
+    await expect(seat).toHaveAttribute('data-ready', 'true')
+    await expect(peer.page.locator('[data-testid^="waiting-player-"]')).toHaveCount(2)
+    await expect(peer.page.getByTestId('waiting-countdown')).toBeHidden()
+    await owner.page.getByRole('button', { name: 'Ya no estoy listo' }).click()
+    await expect(seat).toHaveAttribute('data-ready', 'false')
+    expect(getKnownGameIds(ids)).toEqual([])
+    expect(getWallets(ids)).toEqual(initial)
+    await Promise.all(players.map(leaveTableByUI))
+  } finally {
+    await Promise.all(players.map(player => player.context.close()))
+  }
+})

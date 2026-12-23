@@ -10,6 +10,7 @@ import {
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -45,7 +46,7 @@ async function bet5000(player: QaPlayer): Promise<void> {
   const plusBtn = page.getByRole('button', { name: /^\+$/ }).first()
   await expect(plusBtn).toBeVisible({ timeout: 5_000 })
   await plusBtn.click()
-  const confirmBtn = page.getByRole('button', { name: /^IR!\s*\$5[.,]000/i }).first()
+  const confirmBtn = page.getByRole('button', { name: /^IR!\s+5\.000$/i }).first()
   await expect(confirmBtn).toBeVisible({ timeout: 5_000 })
   await confirmBtn.click()
 }
@@ -105,14 +106,14 @@ async function playLote13Hand(players: QaPlayer[]): Promise<L13HandResult> {
         // En showdown intermedio de pique: solo se revelan las 4 cartas del reclamante ("Pasó con juego"),
         // los rivales activos siguen ocultos ("Cartas no disponibles") y el pie muestra Pique activo.
         await expect(overlay).toContainText(/pasó con juego/i)
-        await expect(overlay).toContainText(/pique\s+\$/i)
+        await expect(overlay).toContainText(/pique\s+[\d.,]+/i)
         await expect(overlay).toContainText(/cartas no disponibles/i)
         expect(await overlay.locator('img[alt*=" de "]').count()).toBe(4)
       } else {
         res.sawFinalShowdown = true
         // En showdown final tras pique ya liquidado: el pique ya no aparece en el pie y se revelan las cartas del principal.
         if (res.sawIntermediatePiqueShowdown) {
-          await expect(overlay).not.toContainText(/pique\s+\$/i)
+          await expect(overlay).not.toContainText(/pique\s+[\d.,]+/i)
           expect(await overlay.locator('img[alt*=" de "]').count()).toBe(8)
         }
       }
@@ -240,7 +241,7 @@ async function playLote13Hand(players: QaPlayer[]): Promise<L13HandResult> {
       }
 
       // PIQUE fijo ("VOY $...").
-      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s*\$/i }).first()
+      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s+[\d.,]+$/i }).first()
       if (await voyFixedBtn.isVisible().catch(() => false)) {
         await voyFixedBtn.click()
         await expect(voyFixedBtn).toBeHidden({ timeout: 10_000 })
@@ -320,7 +321,7 @@ async function playLote13Hand(players: QaPlayer[]): Promise<L13HandResult> {
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 

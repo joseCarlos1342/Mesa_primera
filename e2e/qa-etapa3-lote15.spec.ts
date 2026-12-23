@@ -15,6 +15,7 @@ import {
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -231,7 +232,7 @@ async function playLote15Hand(
       }
 
       // PIQUE fijo ("VOY $...").
-      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s*\$/i }).first()
+      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s+[\d.,]+$/i }).first()
       if (await voyFixedBtn.isVisible().catch(() => false)) {
         await voyFixedBtn.click()
         await expect(voyFixedBtn).toBeHidden({ timeout: 10_000 })
@@ -243,20 +244,20 @@ async function playLote15Hand(
       const pasoBtn = page.getByRole('button', { name: /^paso$/i })
       if (await pasoBtn.isVisible().catch(() => false)) {
         const irCallBtn = page.getByRole('button', { name: /^ir\s+[\d.,]+$/i }).first()
-        const irRestoBtn = page.getByRole('button', { name: /^ir resto\s*\$/i }).first()
+        const irRestoBtn = page.getByRole('button', { name: /^ir resto\s+[\d.,]+$/i }).first()
         const hasCallBtn = await irCallBtn.isVisible().catch(() => false)
         const hasRestoBtn = await irRestoBtn.isVisible().catch(() => false)
         const ownCount = (await readOwnPrivateCards(page)).length
 
         if (ownCount === 2) {
           // PIQUE: Mano abre $5.000.
-          await betDenom(p, '5k', /^IR!\s*\$5[.,]000/i)
+          await betDenom(p, '5k', /^IR!\s+5\.000$/i)
           await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
         } else if (discarded.size === 0) {
           // APUESTA_4_CARTAS: todos aportan $5.000 al pozo principal (incluidos futuros retirados).
           if (!opened4CardBet && !hasCallBtn) {
             opened4CardBet = true
-            await betDenom(p, '5k', /^IR!\s*\$5[.,]000/i)
+            await betDenom(p, '5k', /^IR!\s+5\.000$/i)
             await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
           } else if (hasCallBtn) {
             await irCallBtn.click()
@@ -269,7 +270,7 @@ async function playLote15Hand(
           // GUERRA antes de abrir $50.000: los short stacks hacen check; el primer deep stack abre $50.000.
           if (deepStackIds.has(p.userId) && !hasCallBtn && !hasRestoBtn) {
             openedGuerra50k = true
-            await betDenom(p, '50k', /^IR!\s*\$50[.,]000/i)
+            await betDenom(p, '50k', /^IR!\s+50\.000$/i)
             await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
           } else {
             await pasoBtn.click()
@@ -293,7 +294,7 @@ async function playLote15Hand(
         } else if (!openedCanticos5k && deepStackIds.has(p.userId)) {
           // CANTICOS: un deep stack abre $5.000 para ampliar el pozo lateral e ir directo a SHOWDOWN.
           openedCanticos5k = true
-          await betDenom(p, '5k', /^IR!\s*\$5[.,]000/i)
+          await betDenom(p, '5k', /^IR!\s+5\.000$/i)
           await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
         } else {
           await pasoBtn.click()
@@ -305,7 +306,7 @@ async function playLote15Hand(
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 
