@@ -646,6 +646,26 @@ describe('Identidad al confirmar la moderación', () => {
     expect(r.targetClient.leave).not.toHaveBeenCalled();
   });
 
+  it.each(['sin Redis','sin cuenta'])('no silencia sin poder asociar el registro (%s)', async mode => {
+    if (mode === 'sin cuenta') r.state.players.get('p1')!.supabaseUserId = '';
+    else vi.stubEnv('REDIS_URL',undefined);
+    await handleAdminMute(mesa,sender,{playerId:'p1'});
+    expect(redis.setex).not.toHaveBeenCalled();
+    expect(r.mutedPlayerIds.size).toBe(0);
+    expect(r.targetClient.send).not.toHaveBeenCalled();
+    expect(admin.send).toHaveBeenCalledExactlyOnceWith('admin:mute-failed',{playerId:'p1'});
+  });
+
+  it('un observador que perdió el transporte no interrumpe la notificación del silencio', async () => {
+    const disconnected = client('cerrado');
+    Reflect.deleteProperty(disconnected, 'send');
+    r.spectators = new Map([[disconnected.sessionId, disconnected], [admin.sessionId, admin]]);
+    vi.spyOn(LiveKitModerationService,'muteParticipant').mockResolvedValue(true);
+    await handleAdminMute(mesa,sender,{playerId:'p1'});
+    expect(admin.send).toHaveBeenCalledExactlyOnceWith('admin:moderation-state',{mutedPlayerIds:['p1']});
+    expect(r.targetClient.send).toHaveBeenCalledWith('admin:muted', expect.objectContaining({ muted: true }));
+  });
+
   it.each(['intruso','sin objetivo','ausente','sin Redis','sin cuenta'])('reactivación inválida (%s)', async mode => {
     if (mode === 'intruso') r.spectators.clear();
     if (mode === 'ausente') r.state.players.clear();

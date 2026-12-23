@@ -4333,9 +4333,13 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public sendPrivateCards(sessionId: string): void {
     const client = this.clientMap.get(sessionId);
     const player = this.state.players.get(sessionId);
-    if (client && player) {
-      const cards = player.cards ? player.cards.split(',').filter(Boolean) : [];
+    if (!client || !player || client.sessionId !== sessionId || this.spectators.has(sessionId)) return;
+    const cards = player.cards ? player.cards.split(',').filter(Boolean) : [];
+    try {
       client.send("private-cards", cards);
+    } catch {
+      // Las cartas ya están asignadas. La sesión recuperada pedirá la misma mano.
+      console.warn("[MesaRoom] No se pudo enviar la mano privada.");
     }
   }
 

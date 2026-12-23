@@ -100,6 +100,48 @@ afterEach(()=>{
   vi.unstubAllEnvs()
 })
 
+describe('Reparto ante cortes del transporte privado',()=>{
+  it('un envío fallido no entrega al primer jugador las cartas del segundo',async()=>{
+    const next=vi.fn()
+    vi.spyOn(room.clock,'setTimeout').mockImplementation(callback=>{
+      next.mockImplementation(callback)
+      return {clear:vi.fn()} as unknown as ReturnType<typeof room.clock.setTimeout>
+    })
+    const tick=vi.fn()
+    vi.spyOn(room.clock,'setInterval').mockImplementation(callback=>{
+      tick.mockImplementation(callback)
+      return {clear:vi.fn()} as unknown as ReturnType<typeof room.clock.setInterval>
+    })
+    vi.spyOn(room,'createDeck').mockImplementation(()=>{room.deck=['6-E','5-E','4-C','3-C','2-O','1-O']})
+    vi.spyOn(room,'shuffleDeck').mockImplementation(()=>{})
+    room.state.dealerId='a'
+    await room.startPhase2Pique()
+    await next()
+    const failed=vi.mocked(room.clientMap.get('a')!.send)
+    failed.mockImplementationOnce(()=>{throw new Error('socket cerrado')})
+    expect(()=>tick()).not.toThrow()
+    tick()
+    tick()
+    expect(actors.map(player=>player.cards)).toEqual(['1-O,2-O','3-C,4-C','5-E,6-E'])
+    expect(actors.map(player=>player.cardCount)).toEqual([2,2,2])
+    expect(room.deck).toEqual([])
+    const replacement=client('a')
+    room.clientMap.set('a',replacement)
+    room.sendPrivateCards('a')
+    expect(replacement.send).toHaveBeenCalledExactlyOnceWith('private-cards',['1-O','2-O'])
+    expect(admin.send).not.toHaveBeenCalled()
+  })
+
+  it.each(['observador','sesión ajena'] as const)('no envía cartas a un transporte incorrecto (%s)',caso=>{
+    const wrong=caso==='observador'?client('a'):room.clientMap.get('b')!
+    if(caso==='observador') room.spectators.set('a',wrong)
+    room.clientMap.set('a',wrong)
+    room.setPlayerCards('a','1-O,2-O')
+    expect(wrong.send).not.toHaveBeenCalled()
+    expect(actors[0].cards).toBe('1-O,2-O')
+  })
+})
+
 describe('Supervisión de la mesa',()=>{
   it('solo la conexión registrada recibe un resumen sin manos, importes ni identidades privadas',async ()=>{
     room.state.phase='PIQUE'
@@ -3476,6 +3518,44 @@ describe('El pique no consume la reserva de otro jugador',()=>{
 })
 
 describe('Decisiones pendientes y cierres que ya cambiaron de mano',()=>{
+  it('al desconectarse el titular se invalida Saldos y el regreso recibe una decisión nueva',()=>{
+    Object.assign(room.state,{phase:'APUESTA_4_CARTAS',turnPlayerId:'a',activeManoId:'a'})
+    room.startTurnTimer()
+    const initial=room.state.saldosDecision
+    expect(initial).not.toBe('')
+    actors[0].connected=false
+    room.onBeforePatch()
+    expect(room.state.saldosDecision).toBe('')
+    actors[0].connected=true
+    room.onBeforePatch()
+    expect(room.state.saldosDecision).not.toBe('')
+    expect(room.state.saldosDecision).not.toBe(initial)
+    expect(db.recordBet).not.toHaveBeenCalled()
+  })
+
+  it('el vencimiento cierra una muestra pagada una sola vez sin volver a acreditar',()=>{
+    room.state.phase='SHOWDOWN'
+    const schedule=vi.spyOn(room.clock,'setTimeout')
+    const cleanup=vi.spyOn(room,'cleanupRound').mockImplementation(()=>{})
+    const data={
+      overallWinnerId:'a',totalPayout:185,totalRake:15,activePlayers:[actors[0]],
+      potWinners:[{winnerId:'a',potAmount:200,payout:185,rake:15}],persisted:true,
+    }
+    room.pendingShowdownData=data
+    const finish=vi.spyOn(room,'finalizeShowdown')
+    room.startShowdownAutoTimer()
+    const expire=schedule.mock.calls.find(([,delay])=>delay===30_000)?.[0]
+    if(typeof expire!=='function') throw Error('Falta el temporizador de la muestra')
+    expire()
+    expire()
+    expect(finish).toHaveBeenCalledExactlyOnceWith('a',data.potWinners,185,15,data.activePlayers)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(room.pendingShowdownData).toBeNull()
+    expect(room.showdownAutoTimer).toBeUndefined()
+    expect(db.awardPot).not.toHaveBeenCalled()
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+  })
+
   it.each(['rearmado','otra partida','desechada'])('ignora la expiración de una muestra anterior tras %s',state=>{
     room.state.phase='SHOWDOWN_WAIT'
     room.state.turnPlayerId='a'

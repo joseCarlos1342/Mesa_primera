@@ -5,6 +5,15 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/MesaRoom', ' || this.spectators.has(sessionId)) return;\n    const cards', ' ) return;\n    const cards', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (observador)'],
+  ['rooms/MesaRoom', 'client.sessionId !== sessionId || this.spectators.has(sessionId)', 'this.spectators.has(sessionId)', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (sesión ajena)'],
+  ['rooms/core/DealParticipants', 'if (dealt.has(card)) return lockInterruptedDeal(room);', '', 'SorteoPhase', 'el pique no abre apuestas si dos jugadores'],
+  ['rooms/core/DealParticipants', 'if (!player.connected) waiting = true;', '', 'SorteoPhase', 'COMPLETAR conserva el orden de reparto'],
+  ['rooms/core/DealParticipants', 'count !== 2', 'count > 2', 'SorteoPhase', 'un pique incompleto conserva la carta'],
+  ['rooms/phases/SorteoPhase', 'const playerIds = r.seatOrder;', 'const playerIds = Array.from(r.state.players.keys());', 'SorteoPhase', 'el sorteo conserva el asiento tras reingresar'],
+  ['rooms/core/WalletSync', 'if (!rows) return null;', 'if (!rows) return 0;', 'WaitingRoomBroke', 'si el ledger falla (sin respuesta)'],
+  ['rooms/core/WalletSync', 'if (row.sequence <= cursor', 'if (row.sequence < cursor', 'WalletSync', 'no aplica dos veces la misma fila del ledger'],
+  ['rooms/core/WalletSync', 'void room.onPlayerChipsChanged?.(sessionId)?.catch', 'void Promise.resolve().catch', 'WalletSync', 'mantiene la recarga y reevalúa el asiento'],
   ['rooms/commands/AdminCommand', 'room.state.players.get(sessionId) === original', 'room.state.players.has(sessionId)', 'AdminCommand', 'sin identidad estable no retira al sustituto'],
   ['rooms/commands/AdminCommand', 'if (authorized && !authorized()) return false;', '', 'AdminCommand', 'no ejecuta la baja si cambia la autoridad'],
   ['rooms/commands/AdminCommand', 'value.expiresAt <= now', 'value.expiresAt < now', 'AdminCommand', 'un comprobante local expira a los treinta segundos'],
@@ -106,7 +115,12 @@ function test(files, expected) {
   const result = JSON.parse(readFileSync(out,'utf8'))
   const cases = result.testResults.flatMap(s => s.assertionResults)
   if (!expected) {
-    if (child.status !== 0 || !cases.length || cases.some(c => c.status !== 'passed')) throw Error('Falló el control sin cambios')
+    const failed = cases.filter(c => c.status !== 'passed')
+    if (child.status !== 0 || !cases.length || failed.length) {
+      const detail = failed.map(c => c.fullName).concat(result.testResults
+        .filter(s => s.status === 'failed' && !s.assertionResults.length).map(s => s.name))
+      throw Error('Falló el control sin cambios en ' + detail.join(', '))
+    }
     for (const [,,,file,title] of mutations) {
       if (!cases.some(c => c.fullName.includes(title))) throw Error('Falta el control de '+file+' '+title)
     }
