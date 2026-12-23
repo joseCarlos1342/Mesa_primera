@@ -5,7 +5,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/commands/TransferCommand', 'if (!recorded)', 'if (true)', 'TransferCommand', 'reconoce el mismo recibo aunque el primer débito'],
+  ['rooms/commands/TransferCommand', 'if (delta === null && findSessionByUserId(room, senderUserId))', 'if (false)', 'TransferCommand', 'dos lecturas fallidas del débito'],
+  ['services/SupabaseService', ".eq('operation_id', input.operationId)\n        .eq('origin', 'table')", ".eq('origin', 'table')", 'SupabaseBoundary', 'solo reconoce la transferencia ya asentada'],
 ['rooms/commands/ShowdownCommand', 'if (!player || !player.passedWithJuego) return;', 'if (!player || !player.passedWithJuego) return r.clearTurnTimer();', 'ShowdownCommand', 'rechazar Llevo Juego sin haber pasado'],
+  ['rooms/commands/TransferCommand', 'recipient?.supabaseUserId === recipientUserId', 'recipient', 'TransferCommand', 'no publica la transferencia en un asiento obsoleto tras otro usuario'],
+  ['rooms/core/WalletSync', 'client?.sessionId === sessionId && ', '', 'TransferCommand', 'no publica la transferencia en un asiento obsoleto tras transporte ajeno'],
+  ['rooms/core/WalletSync', ' && !room.spectators.has(sessionId)', '', 'TransferCommand', 'no publica la transferencia en un asiento obsoleto tras espectador'],
+  ['rooms/core/WaitingRoomVotes', 'if (ballot.choice !== "wait" && ballot.choice !== "no_wait") continue;', '', 'WaitingRoomVotes', 'una opción desconocida no consume el primer voto válido'],
   ['rooms/commands/ShowdownCommand', "r.forcedShowdownRevealWinnerId && (r.state.pot > 0 || r.state.piquePot > 0)", "r.forcedShowdownRevealWinnerId && r.state.pot > 0", 'ShowdownCommand', 'una muestra sin ganador verificable protege el principal 0 y el pique 500'],
   ['rooms/commands/ShowdownCommand', 'if (!player && r.state.piquePot > 0) return r.lockForUnpayablePot();', '', 'ShowdownCommand', 'sin titular para Llevo Juego solo continúa'],
   ['rooms/core/PotManager', 'room.openingBetInFlightUserId === player.supabaseUserId', 'false', 'PotManager', 'durante la apertura solo retiene la identidad'],

@@ -1429,6 +1429,28 @@ export class SupabaseService {
     }
   }
 
+  /** Consulta de solo lectura. null distingue un fallo de un recibo ausente. */
+  static async hasTableTransferReceipt(input: {
+    operationId: string; senderId: string; roomId: string; recipientId: string; amountCents: number;
+  }): Promise<boolean | null> {
+    if (!supabaseKey) return null;
+    try {
+      const { data, error } = await supabase.from('player_transfers')
+        .select('operation_id')
+        .eq('operation_id', input.operationId)
+        .eq('origin', 'table')
+        .eq('room_id', input.roomId)
+        .eq('sender_id', input.senderId)
+        .eq('recipient_id', input.recipientId)
+        .eq('amount_cents', input.amountCents)
+        .maybeSingle();
+      if (error) return null;
+      return data?.operation_id === input.operationId.toLowerCase();
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Transferencia desde la mesa vía `transfer_from_table` (idempotente por
    * operationId). Distingue error de negocio (no reintentar) de fallo de red o

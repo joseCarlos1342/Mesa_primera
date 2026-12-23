@@ -36,14 +36,14 @@ function selection(data: unknown, error: unknown = null) {
   return query;
 }
 
-let db: typeof import('../SupabaseService').SupabaseService;
+let db: typeof import('../SupabaseService.js').SupabaseService;
 beforeEach(async () => {
   vi.resetAllMocks();
   vi.stubEnv('MESA_BETA_TARGET', 'local');
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-service-role-key');
   vi.stubEnv('SUPABASE_URL', 'http://localhost:54321');
   vi.resetModules();
-  db = (await import('../SupabaseService')).SupabaseService;
+  db = (await import('../SupabaseService.js')).SupabaseService;
 });
 
 afterEach(() => {
@@ -54,6 +54,24 @@ afterEach(() => {
 
 
 describe('Recibos de dinero y apuestas', () => {
+  it('solo reconoce la transferencia ya asentada con todos los datos de la orden', async () => {
+    const input = {operationId:'ABC',senderId:'p1',recipientId:'p2',amountCents:200_000,roomId:'r'};
+    const query = selection({operation_id:'abc'});
+    await expect(db.hasTableTransferReceipt(input)).resolves.toBe(true);
+    expect(from).toHaveBeenCalledExactlyOnceWith('player_transfers');
+    expect(query.select).toHaveBeenCalledExactlyOnceWith('operation_id');
+    expect(query.eq.mock.calls).toEqual([
+      ['operation_id','ABC'],['origin','table'],['room_id','r'],['sender_id','p1'],
+      ['recipient_id','p2'],['amount_cents',200_000],
+    ]);
+    selection(null);
+    await expect(db.hasTableTransferReceipt(input)).resolves.toBe(false);
+    selection({operation_id:'abc'}, {message:'lectura incompleta'});
+    await expect(db.hasTableTransferReceipt(input)).resolves.toBeNull();
+    selection(null).maybeSingle.mockRejectedValueOnce(Error('offline'));
+    await expect(db.hasTableTransferReceipt(input)).resolves.toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
+  });
   it.each([
     ['identificador de asiento duplicado', { rake_result: { ...rake, ledger_id: 'win' } }],
     ['saldo final incoherente', { balance_after: 55 }],
@@ -177,7 +195,7 @@ describe('Conexión no disponible', () => {
   beforeEach(async () => {
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
     vi.resetModules();
-    db = (await import('../SupabaseService')).SupabaseService;
+    db = (await import('../SupabaseService.js')).SupabaseService;
   });
   afterEach(() => {
     expect(rpc).not.toHaveBeenCalled();
@@ -220,6 +238,9 @@ describe('Conexión no disponible', () => {
   });
 
   it('no inventa saldo, movimientos, destinatarios ni recargas pendientes', async () => {
+    await expect(db.hasTableTransferReceipt({
+      operationId:'abc',senderId:'p1',recipientId:'p2',amountCents:200_000,roomId:'r',
+    })).resolves.toBeNull();
     await expect(db.getWalletBalance('p1')).resolves.toBeNull();
     await expect(db.getWalletSnapshot('p1')).resolves.toBeNull();
     await expect(db.getExternalWalletMovements('p1', 4)).resolves.toBeNull();
@@ -370,7 +391,7 @@ describe('Identidad, supervisión y órdenes administrativas', () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', undefined);
     vi.resetModules();
     client.mockImplementationOnce(() => { throw new Error('offline'); });
-    const isolated = (await import('../SupabaseService')).SupabaseService;
+    const isolated = (await import('../SupabaseService.js')).SupabaseService;
     await expect(isolated.getSocketIdentity('token')).resolves.toBeNull();
     expect(client).toHaveBeenLastCalledWith('http://127.0.0.1:54321', expect.any(String), expect.any(Object));
     expect(getUser).not.toHaveBeenCalled();

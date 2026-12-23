@@ -7,6 +7,11 @@ const ballot = (voterId: string, choice: 'wait' | 'no_wait', at: number, minutes
 describe('resolveRechargeWaitVote', () => {
   const eligible = ['p1', 'p2', 'p4'];
 
+  it('una opción desconocida no consume el primer voto válido del jugador', () => {
+    const invalid = {...ballot('p1','wait',1,15),choice:'quizá'} as unknown as RechargeWaitBallot;
+    expect(resolveRechargeWaitVote(eligible, [invalid,ballot('p1','wait',2,5)])).toEqual({decision:'wait',minutes:5});
+  });
+
   it('gana esperar por mayoría y usa el tiempo del primero que votó esperar', () => {
     expect(resolveRechargeWaitVote(eligible, [
       ballot('p2', 'wait', 20, 5), ballot('p1', 'wait', 10, 15), ballot('p4', 'no_wait', 30),
