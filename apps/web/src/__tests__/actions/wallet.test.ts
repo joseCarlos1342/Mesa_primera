@@ -176,3 +176,26 @@ it('reconoce el UUID normalizado de una recarga ingresada en mayúsculas', async
   expect(await claimBetaRecharge(operation.toUpperCase())).toHaveProperty('receipt')
   expect(session.rpc).toHaveBeenCalledWith('claim_beta_credit', { p_kind: 'recharge', p_operation_id: operation })
 })
+
+it('interrumpe la paginación si el cursor del ledger deja de avanzar', async () => {
+  const page = Array.from({ length: 100 }, (_, i) => ({ ...entry, sequence: 200 - i }))
+  query.limit.mockResolvedValueOnce({ data: page }).mockResolvedValueOnce({ data: page })
+  await expect(getWalletHistory()).resolves.toEqual({ error: 'No pudimos confirmar tus movimientos de fichas.' })
+  expect(query.lt).toHaveBeenCalledWith('sequence', 101)
+  expect(query.limit).toHaveBeenCalledTimes(2)
+})
+
+it.each(['42501', '55000', 'offline'])('distingue indisponibilidad de un recibo incierto (%s)', async code => {
+  abortSignal.mockResolvedValueOnce({ data: credit, error: { message: 'interno', code } })
+  await expect(claimBetaRecharge(operation)).resolves.toEqual({
+    error: expect.stringContaining(code === 'offline' ? 'misma solicitud' : 'contacta a soporte'),
+  })
+  expect(revalidatePath).not.toHaveBeenCalled()
+})
+
+it('incluye la referencia pública de una recarga confirmada', async () => {
+  abortSignal.mockResolvedValueOnce({ data: { ...credit, display_reference: 'REC-2' }, error: null })
+  await expect(claimBetaRecharge(operation)).resolves.toEqual({
+    receipt: { id: ledgerId, balanceAfter: credit.balance_after, display_reference: 'REC-2' },
+  })
+})

@@ -11,6 +11,12 @@ describe('beta-registration (AUTH-01)', () => {
     else process.env.BETA_INVITE_CODES = originalCodes
   })
 
+  it('no admite la ausencia de código en el registro por invitación', () => {
+    process.env.BETA_REGISTRATION_MODE = 'invite_only'
+    process.env.BETA_INVITE_CODES = 'ejemplo'
+    expect(checkBetaRegistrationAccess()).toEqual({ allowed: false, error: expect.stringContaining('requiere') })
+  })
+
   it('exige apertura explícita en producción', () => {
     const env = process.env as Record<string, string | undefined>
     const previous = env.NODE_ENV

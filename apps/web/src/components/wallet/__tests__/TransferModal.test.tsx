@@ -1,9 +1,13 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { remainingHandLimit } from '@/config/table-presets'
+import { TransferModal } from '../TransferModal'
 import { WalletContent } from '../WalletContent'
 
+const mockStatus = jest.fn()
 const mockLookup = jest.fn()
 const mockSend = jest.fn()
 jest.mock('@/app/actions/transfer', () => ({
+  getBetaTransferStatus: () => mockStatus(),
   lookupBetaRecipient: (...args: unknown[]) => mockLookup(...args),
   sendBetaTransfer: (...args: unknown[]) => mockSend(...args),
 }))
@@ -132,4 +136,68 @@ it('mantiene la misma operación cuando el servidor pide reintentar', async () =
   fireEvent.click(button('Reintentar envío'))
   expect(await screen.findByText('Envío confirmado')).toBeInTheDocument()
   expect(mockSend.mock.calls[0]).toEqual(mockSend.mock.calls[1])
+})
+
+it.each([
+  [0, 10_000_000], [9_999_999, 1], [10_000_000, 0], [10_000_001, 0], [-1, 0], [0.5, 0], [NaN, 0],
+])('aplica el límite acumulado y cierra el cupo si el aporte es inválido (%s)', (bet, expected) => {
+  expect(remainingHandLimit(bet)).toBe(expected)
+})
+
+it('no abre una orden sin un generador de identificadores seguro', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(crypto, 'randomUUID')
+  Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: undefined })
+  try {
+    open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tu navegador no permite confirmar')
+    expect(mockSend).not.toHaveBeenCalled()
+  } finally {
+    if (descriptor) Object.defineProperty(crypto, 'randomUUID', descriptor)
+    else Reflect.deleteProperty(crypto, 'randomUUID')
+  }
+})
+
+it('evita dos envíos simultáneos antes de que React deshabilite el botón', async () => {
+  open()
+  const confirm = await screen.findByRole('button', { name: 'Confirmar envío' })
+  mockSend.mockImplementationOnce(async () => {
+    fireEvent.click(confirm)
+    return { success: false }
+  })
+  fireEvent.click(confirm)
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo realizar el envío.')
+  expect(mockSend).toHaveBeenCalledTimes(1)
+})
+
+it.each(['consulta', 'destinatario', 'envío'])('descarta una respuesta tardía de %s tras el plazo', async stage => {
+  jest.useFakeTimers()
+  const late = Promise.withResolvers<unknown>()
+  try {
+    if (stage === 'consulta') {
+      mockStatus.mockReturnValueOnce(late.promise)
+      render(<TransferModal balance={wallet.balance_cents} className=""
+        table={{ room: {} as never, recipients: [], minEntry: 0 }} />)
+      fireEvent.click(button('Enviar fichas'))
+    } else {
+      if (stage === 'destinatario') mockLookup.mockReturnValueOnce(late.promise)
+      open()
+      if (stage === 'envío') {
+        mockSend.mockReturnValueOnce(late.promise)
+        fireEvent.click(await screen.findByRole('button', { name: 'Confirmar envío' }))
+      }
+    }
+    await act(() => jest.advanceTimersByTimeAsync(12_001))
+    const notice = screen.getByRole('alert').textContent
+    await act(async () => {
+      late.resolve(stage === 'consulta' ? { used: true } : stage === 'destinatario'
+        ? { user: { id: 'tardío', username: 'Tarde' } }
+        : { success: true, operationId: mockSend.mock.calls[0][0], amountCents: 5_000_000, senderBalanceAfter: 5_000_000 })
+    })
+    expect(screen.getByRole('alert').textContent).toBe(notice)
+    expect(screen.queryByText('Envío confirmado')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Confirmar envío' })).toBeNull()
+    expect(mockSend).toHaveBeenCalledTimes(stage === 'envío' ? 1 : 0)
+  } finally {
+    jest.useRealTimers()
+  }
 })

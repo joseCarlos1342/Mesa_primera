@@ -92,3 +92,15 @@ it('solo acepta una reserva válida del servicio para un celular colombiano', as
   check.mockRejectedValueOnce(new Error('timeout'))
   expect(await reserveBetaSms(phone, 'resend')).toBeNull()
 })
+
+it('dirige consultas y reservas a local cuando no hay un destino explícito', async () => {
+  delete process.env.MESA_BETA_TARGET
+  expect(await betaCampaignError()).toBeNull()
+  expect(serviceRpc).toHaveBeenCalledWith('beta_campaign_active', { p_target: 'local' })
+  const ticket = '00000000-0000-4000-8000-000000000010'
+  check.mockResolvedValueOnce({ data: ticket, error: null })
+  expect(await reserveBetaSms('+573001234567', 'register')).toBe(ticket)
+  expect(serviceRpc).toHaveBeenCalledWith('beta_reserve_sms', {
+    p_target: 'local', p_phone: '+573001234567', p_purpose: 'register',
+  })
+})

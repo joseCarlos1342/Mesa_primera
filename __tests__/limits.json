@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 33,
-    "branches": 225,
+    "statements": 26,
+    "branches": 202,
     "functions": 7,
-    "lines": 33
+    "lines": 26
   },
   "game-server": {
     "statements": 0,
@@ -127,7 +127,20 @@
       "apps/web/src/app/actions/recovery.ts",
       "apps/web/src/components/auth/registration-photo.tsx",
       "apps/web/src/components/auth/avatar-selector.tsx",
-      "apps/web/src/components/auth/AuthForm.tsx"
+      "apps/web/src/components/auth/AuthForm.tsx",
+      "apps/web/src/app/actions/wallet.ts",
+      "apps/web/src/components/wallet/TransferModal.tsx",
+      "apps/web/src/app/(player)/wallet/recharge/page.tsx",
+      "apps/web/src/components/wallet/RechargePanel.tsx",
+      "apps/web/src/components/wallet/TransactionModal.tsx",
+      "apps/web/src/instrumentation.ts",
+      "apps/web/src/lib/tracking.ts",
+      "apps/web/src/utils/beta-bridge.ts",
+      "apps/web/src/lib/security/beta-publication.ts",
+      "apps/web/src/lib/security/beta-registration.ts",
+      "apps/web/src/lib/security/beta-campaign.ts",
+      "apps/web/src/lib/security/beta-target.ts",
+      "apps/web/src/config/table-presets.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",
