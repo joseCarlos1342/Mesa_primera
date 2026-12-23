@@ -68,7 +68,7 @@ export async function getWalletData() {
       created_at: tx.created_at,
       description: tx.description || null
     })),
-    ...(depositRequests || []).filter(dr => dr.status !== 'completed').map(dr => ({
+    ...(depositRequests || []).filter(dr => dr.status !== 'completed' && dr.status !== 'approved').map(dr => ({
       id: dr.id,
       type: 'deposit',
       amount_cents: dr.amount_cents,
@@ -77,7 +77,7 @@ export async function getWalletData() {
       proof_url: dr.proof_url,
       observations: dr.observations
     })),
-    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed').map(wr => ({
+    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed' && wr.status !== 'approved').map(wr => ({
       id: wr.id,
       type: 'withdrawal',
       amount_cents: wr.amount_cents,
@@ -131,7 +131,7 @@ export async function getWalletHistory() {
       created_at: tx.created_at,
       description: tx.description || null
     })),
-    ...(depositRequests || []).filter(dr => dr.status !== 'completed').map(dr => ({
+    ...(depositRequests || []).filter(dr => dr.status !== 'completed' && dr.status !== 'approved').map(dr => ({
       id: dr.id,
       type: 'deposit',
       amount_cents: dr.amount_cents,
@@ -140,7 +140,7 @@ export async function getWalletHistory() {
       proof_url: dr.proof_url,
       observations: dr.observations
     })),
-    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed').map(wr => ({
+    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed' && wr.status !== 'approved').map(wr => ({
       id: wr.id,
       type: 'withdrawal',
       amount_cents: wr.amount_cents,
@@ -154,7 +154,7 @@ export async function getWalletHistory() {
 }
 
 export async function createDepositRequest(amount: number, proofUrl: string, observations?: string) {
-  const amountParsed = depositAmountSchema.safeParse(Math.round(amount))
+  const amountParsed = depositAmountSchema.safeParse(amount)
   if (!amountParsed.success) {
     return { error: amountParsed.error.issues?.[0]?.message ?? 'Monto inválido' }
   }
@@ -165,6 +165,13 @@ export async function createDepositRequest(amount: number, proofUrl: string, obs
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
   if (authError || !user) return { error: 'No authenticated' }
+
+  // Storage guarda cada comprobante directamente bajo el ID de su propietario.
+  const prefix = user.id + '/'
+  if (typeof proofUrl !== 'string' || !proofUrl.startsWith(prefix) ||
+      !/^[^./\\%][^/\\%]*$/.test(proofUrl.slice(prefix.length))) {
+    return { error: 'Comprobante inválido' }
+  }
 
   const { data: wallet, error: lookupError } = await supabase
     .from('wallets')

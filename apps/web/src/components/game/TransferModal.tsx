@@ -76,9 +76,13 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   }
 
   function handleClose() {
-    reset()
+    if (loading) return
+    if (!retryable) reset()
     onClose()
   }
+
+  // Un cambio de transporte no cancela el plazo de una orden pendiente.
+  useEffect(() => () => clearReplyTimer(), [])
 
   // Escuchar respuestas del servidor Colyseus
   useEffect(() => {
@@ -91,6 +95,8 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
       if (data.success) {
         if (!data.operationId || !amount || data.amountCents !== amount) return
         sentAmount.current = null
+        setRetryable(false)
+        setError('')
         setResult({ amountCents: amount, recipientName: data.recipientName, newBalance: data.newBalance })
         setStep('result')
       } else {
@@ -102,6 +108,8 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     }
 
     const handleLookup = (data: { success: boolean; userId?: string; name?: string; avatar_url?: string | null; error?: string }) => {
+      if (sentAmount.current) return
+      clearReplyTimer()
       setLoading(false)
       if (data.success && data.userId && data.name) {
         setRecipient({
@@ -120,18 +128,20 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     const offLookup = room.onMessage('lookup-result', handleLookup)
 
     return () => {
-      clearReplyTimer()
       offTransfer()
       offLookup()
     }
   }, [room, isOpen])
 
   async function handleSearch() {
-    if (!phone.trim() || !room) return
+    if (loading || !phone.trim() || !room) return
     setLoading(true)
     setError('')
 
-    // Use Colyseus message instead of HTTP server action to avoid cookie/auth issues
+    replyTimerRef.current = setTimeout(() => {
+      setLoading(false)
+      setError('No recibimos respuesta de la mesa.')
+    }, REPLY_TIMEOUT_MS)
     room.send('lookup-player', { phone: phone.trim() })
     // Result arrives via room.onMessage('lookup-result')
   }
@@ -197,7 +207,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
       </AuthButton>
     ) : step === 'confirm-transfer' ? (
       <div className="grid grid-cols-2 gap-3">
-        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading}>
+        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading || retryable}>
           Cancelar
         </AuthButton>
         <AuthButton onClick={handleTransfer} pending={loading} disabled={loading} icon={!loading ? <ArrowRightLeft className="h-5 w-5" aria-hidden="true" /> : undefined}>
@@ -222,6 +232,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
         canGoBack ? (
           <button
             type="button"
+            disabled={loading || retryable}
             onClick={goBack}
             aria-label="Volver al paso anterior"
             className="-ml-2 inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-[#d9d3bf] transition-colors hover:bg-[#35180f] hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
@@ -242,6 +253,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
             prefix="+57"
             mono
             maxLength={10}
+            disabled={loading}
             value={phone}
             data-autofocus
             onChange={(e) => { setPhone(e.target.value.replace(/\D/g, '').slice(0, 10)); setError(''); }}

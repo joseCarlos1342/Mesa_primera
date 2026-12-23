@@ -66,6 +66,13 @@ describe('DepositForm', () => {
     return container.querySelector('form')!
   }
 
+  it.each(['9999.99', '10000.01', '50000000.01'])('rechaza %s antes de subir el comprobante', amount => {
+    fireEvent.submit(prepareRequest(amount))
+    expect(screen.getByPlaceholderText('0')).toHaveAttribute('aria-invalid', 'true')
+    expect(authGetUserMock).not.toHaveBeenCalled()
+    expect(uploadMock).not.toHaveBeenCalled()
+  })
+
   it('impide subir el soporte sin monto o con observaciones fuera del límite', () => {
     const form = prepareRequest('')
     fireEvent.submit(form)

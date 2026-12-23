@@ -141,6 +141,12 @@ describe('Transfer Server Actions', () => {
       expect(mockSupabase.rpc).not.toHaveBeenCalled()
     })
 
+    it('no cobra a la cuenta de otra sesión si cambió el emisor durante la revisión', async () => {
+      await expect(transferToPlayer(OP, RECIPIENT, 100000, 'user-2')).resolves.toHaveProperty('error')
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+      expect(redis.publish).not.toHaveBeenCalled()
+    })
+
     it('llama a transfer_from_wallet con el operationId y avisa a la mesa del receptor', async () => {
       mockSupabase.rpc.mockResolvedValue({
         data: { success: true, operation_id: OP, recipient_id: RECIPIENT, sender_balance_after: 450000, recipient_name: 'PlayerTwo', amount_cents: 100000 },

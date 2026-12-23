@@ -359,6 +359,57 @@ describe('GameTransferModal', () => {
     expect(await screen.findByText('12345')).toBeVisible()
   })
 
+  it('conserva la orden durante un cambio de conexión y al reabrir tras el plazo', async () => {
+    jest.useFakeTimers()
+    try {
+      const room = makeRoom()
+      const next = makeRoom()
+      const onClose = jest.fn()
+      const view = (current: MockRoom, isOpen = true) =>
+        <GameTransferModal isOpen={isOpen} onClose={onClose} room={asRoom(current)} myChips={250000} />
+      const { rerender } = render(view(room))
+      const op = await reachReviewAndSend(room)
+      room.emitMessage('lookup-result', { success: true, userId: 'otra', name: 'Otro' })
+      expect(screen.queryByText('Otro')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Volver al paso anterior' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+      expect(onClose).not.toHaveBeenCalled()
+      rerender(view(next))
+      act(() => { jest.advanceTimersByTime(15_000) })
+      expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+      expect(onClose).toHaveBeenCalledTimes(1)
+      rerender(view(next, false))
+      rerender(view(next))
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+      expect(next.send).toHaveBeenCalledWith('transfer', { operationId: op, recipientUserId: 'user-2', amountCents: 100000 })
+      next.emitMessage('transfer-result', { success: true, operationId: op, amountCents: 100000 })
+      fireEvent.click(screen.getByRole('button', { name: 'Volver a la mesa' }))
+      expect(screen.getByPlaceholderText('3001234567')).toHaveValue('')
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('impide otra búsqueda simultánea y libera el teléfono cuando vence el plazo', () => {
+    jest.useFakeTimers()
+    try {
+      const room = makeRoom()
+      render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+      const input = screen.getByPlaceholderText('3001234567')
+      fireEvent.change(input, { target: { value: '3001234567' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(room.send).toHaveBeenCalledTimes(1)
+      expect(input).toBeDisabled()
+      act(() => { jest.advanceTimersByTime(15_000) })
+      expect(input).toBeEnabled()
+      expect(screen.getByText('No recibimos respuesta de la mesa.')).toBeVisible()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
   it('reintenta con el mismo operationId e ignora respuestas de otra operación', async () => {
     const room = makeRoom()
     render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)

@@ -13,6 +13,7 @@ interface TransferModalProps {
   isOpen: boolean
   onClose: () => void
   currentBalance: number
+  senderId: string
 }
 
 type Step = 'search' | 'confirm-recipient' | 'amount' | 'confirm-transfer' | 'result'
@@ -36,7 +37,15 @@ const STEP_NUMBER: Partial<Record<Step, number>> = { search: 1, 'confirm-recipie
 
 const MIN_TRANSFER_CENTS = 100000
 
-export function TransferModal({ isOpen, onClose, currentBalance }: TransferModalProps) {
+async function withTimeout<T>(request: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout>
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Sin respuesta')), 15_000)
+  })
+  return Promise.race([request, deadline]).finally(() => clearTimeout(timer))
+}
+
+export function TransferModal({ isOpen, onClose, currentBalance, senderId }: TransferModalProps) {
   const [step, setStep] = useState<Step>('search')
   const [phone, setPhone] = useState('')
   const [recipient, setRecipient] = useState<RecipientInfo | null>(null)
@@ -80,7 +89,8 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   }
 
   function handleClose() {
-    reset()
+    if (loading) return
+    if (!retryable) reset()
     onClose()
   }
 
@@ -91,23 +101,22 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   }
 
   async function handleSearch() {
-    if (!phone.trim()) return
+    if (loading || !phone.trim()) return
     setLoading(true)
     setError('')
 
-    const res = await lookupUserByPhone(phone.trim())
-
-    if (res.error) {
-      setError(res.error)
+    try {
+      const res = await withTimeout(lookupUserByPhone(phone.trim()))
+      if (res.error) setError(res.error)
+      else if (res.user) {
+        setRecipient(res.user)
+        setStep('confirm-recipient')
+      }
+    } catch {
+      setError('Error al buscar usuario')
+    } finally {
       setLoading(false)
-      return
     }
-
-    if (res.user) {
-      setRecipient(res.user)
-      setStep('confirm-recipient')
-    }
-    setLoading(false)
   }
 
   async function handleTransfer() {
@@ -121,7 +130,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
 
     let res: Awaited<ReturnType<typeof transferToPlayer>>
     try {
-      res = await transferToPlayer(operationId, recipient.id, amountCents)
+      res = await withTimeout(transferToPlayer(operationId, recipient.id, amountCents, senderId))
     } catch {
       res = { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
     }
@@ -129,6 +138,14 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
     if (res.error) {
       setError(res.error)
       setRetryable('retryable' in res && res.retryable === true)
+      setLoading(false)
+      return
+    }
+
+    if (res.success !== true || res.operationId !== operationId || res.amountCents !== amountCents ||
+        !Number.isSafeInteger(res.senderBalanceAfter) || res.senderBalanceAfter < 0) {
+      setError('No pudimos confirmar la transferencia. Inténtalo de nuevo.')
+      setRetryable(true)
       setLoading(false)
       return
     }
@@ -174,7 +191,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
       </AuthButton>
     ) : step === 'confirm-transfer' ? (
       <div className="grid grid-cols-2 gap-3">
-        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading}>
+        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading || retryable}>
           Cancelar
         </AuthButton>
         <AuthButton onClick={handleTransfer} pending={loading} disabled={loading} icon={<ArrowRightLeft className="h-5 w-5" aria-hidden="true" />}>
@@ -199,6 +216,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
         canGoBack ? (
           <button
             type="button"
+            disabled={loading || retryable}
             onClick={goBack}
             aria-label="Volver al paso anterior"
             className="-ml-2 inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-[#d9d3bf] transition-colors hover:bg-[#35180f] hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
@@ -219,6 +237,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
             prefix="+57"
             mono
             maxLength={10}
+            disabled={loading}
             value={phone}
             data-autofocus
             onChange={(e) => {

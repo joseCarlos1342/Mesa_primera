@@ -56,7 +56,7 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
       setFieldError('amount', 'Ingresa un monto válido')
       return false
     }
-    const r = depositAmountSchema.safeParse(Math.round(n))
+    const r = depositAmountSchema.safeParse(n)
     if (!r.success) {
       setFieldError('amount', r.error.issues[0].message)
       return false

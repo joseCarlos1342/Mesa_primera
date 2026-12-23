@@ -63,11 +63,15 @@ export async function lookupUserByPhone(phone: string) {
  * cada reintento: la base devuelve el mismo recibo y nunca cobra dos veces.
  * `retryable` indica un fallo transitorio que se puede reintentar.
  */
-export async function transferToPlayer(operationId: string, recipientId: string, amountCents: number) {
+export async function transferToPlayer(operationId: string, recipientId: string, amountCents: number, expectedSender?: string) {
   const supabase = await createClient()
 
   const { data: { user }, error: authError } = await supabase.auth.getUser()
   if (authError || !user) return { error: 'No autenticado' }
+
+  if (expectedSender !== undefined && expectedSender !== user.id) {
+    return { error: 'La sesión cambió. Vuelve a abrir la billetera.' }
+  }
 
   const parsed = transferSchema.safeParse({ operationId, recipientId, amountCents })
   if (!parsed.success) {
