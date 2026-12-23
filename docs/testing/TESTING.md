@@ -175,12 +175,12 @@ Cada SHA identifica el árbol verificado en local, sin cambios pendientes. El in
 
 | Edición y commit | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Estable `900a7478` | Web | 345 | 99,76 % | 94,94 % | 99,36 % | 99,76 % | 522 |
-| Estable `900a7478` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Beta 1 `9d348b86` | Web | 359 | 99,69 % | 94,76 % | 99,06 % | 99,69 % | 586 |
-| Beta 1 `9d348b86` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `6d0b6fcd` | Web | 347 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `6d0b6fcd` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `dc29461d` | Web | 361 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `dc29461d` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
 
-El motor cubre las 7.232 ramas en estable y las 8.178 de Beta 1 antes y después de combinar los resultados de recuperación. Los límites globales del motor y de la combinación con PostgreSQL admiten cero pendientes en las cuatro métricas. El cierre del producto todavía requiere completar la web, las integraciones y las campañas de mutaciones.
+La web cubre las 10.911 ramas de estable y las 11.663 de Beta 1. El motor cubre las 7.245 y las 8.191 ramas respectivas antes y después de combinar los resultados de recuperación. Las tres secciones de `__tests__/limits.json` exigen cero pendientes en las cuatro métricas. El control comprueba también el inventario de archivos. La certificación de un candidato exige además repetir las integraciones, los escenarios y las mutaciones para ese mismo commit.
 
 En ambas ediciones, `MesaRoom.ts`, `ConnectionManager.ts`, `WaitingRoom.ts`, `SupabaseService.ts`, `CrashRecoveryService.ts`, `RecoveryCoordination.ts`, `RecoverySnapshot.ts`, `admin-issues.ts` y `auth-actions.ts` llegan al **100 % de las cuatro métricas**. La lista `complete` de `__tests__/limits.json` protege cada ruta por separado. El control falla si desaparece un archivo, queda sin sentencias medidas o pierde cobertura, aunque el total global mejore. La recuperación financiera automática sigue bloqueada si falta evidencia durable.
 
@@ -190,12 +190,12 @@ La recuperación comprueba que la Mano y el turno siguen al titular aunque cambi
 
 Las pruebas de liquidación provocan fallos de transporte después del recibo. Verifican el cargo y el abono completos, la limpieza del bote y un único reinicio. Si cambia el titular, el saldo disponible deja de cubrir el cargo o cambia el bote, se conserva la referencia para conciliación y se bloquea la mesa sin aplicar fichas.
 
-Se aprobaron 3.091 y 3.349 pruebas de web y 3.054 y 3.487 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+Se aprobaron 3.598 y 3.817 pruebas de web y 3.070 y 3.503 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
 
 | Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---:|---:|---:|---:|---:|
-| Estable | 97,72 % | 96,75 % | 98,26 % | 98,80 % | 233 |
-| Beta 1 | 97,79 % | 97,01 % | 98,13 % | 98,83 % | 243 |
+| Estable | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 | 100 % | 100 % | 100 % | 100 % | 0 |
 
 | Comando desde la raíz | Qué comprueba |
 |---|---|
@@ -240,6 +240,10 @@ Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 
 - En estable, una sesión rechazada por el control de acceso se cierra localmente. Un error de autenticación impide escribir en soporte incluso si llega un usuario residual. Un ajuste requiere el identificador del asiento y el saldo confirmado.
 - En las dos ediciones, un error de código MFA vuelve a habilitar el formulario. Una carga o un cierre tardío del reclamo anterior no sustituye el reclamo actual.
 
+- Si la sesión del panel cambia durante una operación, se ocultan los datos anteriores y se exige volver a abrir la vista. Una respuesta antigua no puede sustituir a la nueva. Las operaciones de recuperación exigen que coincidan el identificador y el estado confirmado del recibo. Un recibo de reembolso incompleto deja la operación pendiente.
+- La reconexión web exige que la reserva guardada corresponda al usuario actual. Una reserva antigua sin titular requiere volver a elegir mesa. En estable, publicar el motor antes de la web para que `lookup-player` devuelva el `requestId` que comprueba el cliente nuevo. El motor admite clientes anteriores.
+- El reintento de una transferencia conserva su referencia al cerrar y abrir el diálogo en la misma sesión de la pestaña. Si se recarga la página tras perder la respuesta, comprobar el historial antes de repetir la operación. La referencia en memoria no sobrevive a la recarga.
+
 ### Escenarios y evidencias
 
 El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificadores de [GAME_SCENARIOS.md](../game/GAME_SCENARIOS.md) y exige por cada uno una prueba concreta aprobada en el informe de Vitest. Si se añade o se retira una regla, actualizar la relación en esa edición. El control encontró una prueba aprobada para cada uno de los 18 identificadores de estable y los 21 de Beta 1. Queda por verificar cada variante y los recorridos completos en navegador. E-014 aparece en el cuerpo del documento. E-018 cambia de significado según la edición. La tabla incluye otras pruebas relacionadas.
@@ -262,7 +266,7 @@ Las pruebas HTTP usan Express en el equipo local, con el montaje de Colyseus y l
 
 El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. En Beta 1 también pasaron los ensayos de Auth, REST, Storage y recuperación administrativa en un clon local, el cierre de altas y las cuotas de SMS de 30 y 0 en clones independientes. La validación real en navegador de los permisos continúa pendiente.
 
-Para cerrar un candidato faltan el inventario sin deuda, la revisión de cada escenario y mutante por edición, multijugador integrado, la revisión independiente de los cambios críticos y tres ejecuciones completas seguidas del mismo SHA. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
+Para cerrar un candidato faltan la revisión de cada escenario y mutante por edición, multijugador integrado, la revisión independiente de los cambios críticos y tres ejecuciones completas seguidas del mismo SHA. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
 
 ## Cobertura y Riesgo
 
