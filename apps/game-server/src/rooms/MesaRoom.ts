@@ -417,6 +417,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (context !== undefined && !this.isRecoveryRoomContext(context)) throw new Error("Contexto de recuperación inválido");
       const evidence = await SupabaseService.verifyRecoveryFinancials(
         options.recovery.currentGameId, MesaRoom.recoveryFinancialExpectation(options.recovery));
+      if (this.roomDisposed) throw new Error("Sala cerrada durante la recuperación");
       if (!evidence.verified) {
         console.error(JSON.stringify({ event: 'recovery_evidence_mismatch', roomId: this.roomId }));
       }
