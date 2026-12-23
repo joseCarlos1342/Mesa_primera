@@ -34,7 +34,7 @@ describe('socket service', () => {
 
   it('warns instead of emitting broadcast before notifications namespace is initialized', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { emitBroadcastToClients } = await import('../socket');
+    const { emitBroadcastToClients } = await import('../socket.js');
 
     emitBroadcastToClients({
       broadcastId: 'broadcast-1',
@@ -78,7 +78,7 @@ describe('socket service', () => {
     }));
     vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    const { initializeSocketIOServer, emitBroadcastToClients } = await import('../socket');
+    const { initializeSocketIOServer, emitBroadcastToClients } = await import('../socket.js');
     const result = initializeSocketIOServer();
 
     expect(result.io).toBe(socketServer);
@@ -131,7 +131,7 @@ describe('socket service', () => {
       }),
     }));
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { initializeSocketIOServer } = await import('../socket');
+    const { initializeSocketIOServer } = await import('../socket.js');
     initializeSocketIOServer();
 
     const identity = { userId: 'user-1', role: 'admin', aal: 'aal2', exp: 101 };
@@ -250,7 +250,7 @@ describe('socket service', () => {
     }));
     getSocketIdentity.mockResolvedValue(null);
 
-    const { initializeSocketIOServer } = await import('../socket');
+    const { initializeSocketIOServer } = await import('../socket.js');
     initializeSocketIOServer();
 
     const next = vi.fn();
@@ -276,7 +276,7 @@ describe('socket service', () => {
       }),
     }));
 
-    const { initializeSocketIOServer } = await import('../socket');
+    const { initializeSocketIOServer } = await import('../socket.js');
     initializeSocketIOServer();
 
     const supportAuth = namespaces['/support'].use.mock.calls[0][0];
@@ -301,5 +301,145 @@ describe('socket service', () => {
       await authMiddleware({ handshake: { auth: { accessToken: 'tok-p' } }, data: {} }, playerNext);
       expect(playerNext).toHaveBeenCalledWith();
     }
+  });
+});
+describe('Permisos y entrega privada de soporte', () => {
+  const ticketId = '11111111-1111-4111-8111-111111111111';
+  const messageId = '22222222-2222-4222-8222-222222222222';
+  const payload = { ticketId, messageId, attachmentId:messageId };
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ now: 100_000 });
+    vi.clearAllMocks();
+    canAccessSupportTicket.mockResolvedValue(true);
+    getSupportTicketEventState.mockResolvedValue(null);
+    getSupportMessageEvent.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.doUnmock('http');
+    vi.doUnmock('socket.io');
+  });
+
+  async function server() {
+    function channel() {
+      return {
+        use: vi.fn(), on: vi.fn(), sockets: new Map<string,unknown>(),
+        adapter: { rooms:new Map<string,Set<string>>() },
+      };
+    }
+    const support = channel();
+    const notifications = channel();
+    const api = { of: (name:string) => name==='/support' ? support : name==='/notifications' ? notifications : channel() };
+    const setup = vi.fn();
+    vi.doMock('http', () => ({createServer: () => ({ listen:vi.fn() })}));
+    vi.doMock('socket.io', () => ({ Server:function Server(_http:unknown,options:unknown) { setup(options); return api; } }));
+    const { initializeSocketIOServer } = await import('../socket.js');
+    initializeSocketIOServer();
+    function connect(role = 'player', exp = 110, namespace = support) {
+      const handlers = new Map<string,(data?:unknown) => Promise<void>>();
+      const client = {
+        data:{identity:{userId:'cuenta',role,aal:'aal2',exp}}, connected:true,id:'origen',
+        request:{headers:{},socket:{remoteAddress:'127.0.0.1'}},
+        on:(name:string,handler:(data?:unknown)=>Promise<void>)=>handlers.set(name,handler),
+        join:vi.fn(),leave:vi.fn(),emit:vi.fn(),disconnect:vi.fn(),
+      };
+      namespace.on.mock.calls.find(([name])=>name==='connection')![1](client);
+      const send = (name:string, body?:unknown) => handlers.get('support:'+name)!(body);
+      return {client,handlers,send};
+    }
+    const reader = { data:{identity:{role:'admin',aal:'aal2',exp:110}},emit:vi.fn() };
+    support.sockets.set('lector',reader);
+    support.adapter.rooms.set('support:admins', new Set(['inexistente','lector']));
+    support.adapter.rooms.set('ticket:'+ticketId,new Set(['lector','origen']));
+    return {connect,reader,support,notifications,options:setup.mock.calls[0][0]};
+  }
+
+  it('un fallo de identidad bloquea la conexión y la caducidad impide registrar nuevos handlers',async()=>{
+    const {support,notifications,connect,options} = await server();
+    const origin = vi.fn();
+    options.cors.origin(undefined,origin);
+    expect(origin).toHaveBeenCalledExactlyOnceWith(null,true);
+    const next=vi.fn();
+    getSocketIdentity.mockRejectedValueOnce(new Error('sin conexión'));
+    const socket={handshake:{auth:{}},data:{}};
+    await support.use.mock.calls[0][0](socket,next);
+    expect(next).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:'unauthorized'}));
+    expect(socket.data).toEqual({});
+    for(const channel of [support, notifications]){
+      const {client,handlers}=connect('player',100,channel);
+      expect(client.disconnect).toHaveBeenCalledTimes(1);
+      expect([...handlers.keys()]).toEqual(['disconnect']);
+      expect(client.join).not.toHaveBeenCalled();
+    }
+  });
+
+  it('descarta eventos sin estructura, consultas inválidas y la atención iniciada por el jugador',async()=>{
+    const {connect, reader} = await server();
+    const {send,client}=connect();
+    for(const name of ['ticket-created','message-created','ticket-attended','ticket-finalized','attachment-added']){
+      await send(name,null);
+      await send(name,{ticketId:'no es un identificador'});
+    }
+    await send('join','inexistente');
+    await send('leave','inexistente');
+    await send('ticket-attended',payload);
+    await send('message-created',{ticketId,messageId:42});
+    expect(client.join).not.toHaveBeenCalled();
+    expect(client.leave).not.toHaveBeenCalled();
+    expect(canAccessSupportTicket).not.toHaveBeenCalled();
+    expect(reader.emit).not.toHaveBeenCalled();
+  });
+
+  it('una denegación evita cargar detalles privados y emitir señales de soporte',async()=>{
+    const {connect,reader}=await server();
+    const player=connect();
+    const admin=connect('admin');
+    canAccessSupportTicket.mockResolvedValue(false);
+    for(const name of ['ticket-created','message-created','ticket-finalized','attachment-added']) await player.send(name,payload);
+    await admin.send('ticket-attended',payload);
+    expect(canAccessSupportTicket).toHaveBeenCalledTimes(5);
+    expect(getSupportMessageEvent).not.toHaveBeenCalled();
+    expect(getSupportTicketEventState).not.toHaveBeenCalled();
+    expect(reader.emit).not.toHaveBeenCalled();
+  });
+
+  it('verifica el estado persistido y la identidad del actor antes de notificar cambios',async()=>{
+    const {connect,reader}=await server();
+    const player=connect();
+    const admin=connect('admin');
+    await player.send('message-created',payload);
+    await player.send('ticket-finalized',payload);
+    getSupportTicketEventState.mockResolvedValueOnce({status:'finalized',closedByRole:'admin'});
+    await player.send('ticket-finalized',payload);
+    getSupportTicketEventState.mockResolvedValueOnce({status:'attended',lastMessageFrom:'player'});
+    await admin.send('ticket-attended',payload);
+    expect(reader.emit).not.toHaveBeenCalled();
+    getSupportTicketEventState.mockResolvedValueOnce({status:'attended',lastMessageFrom:'admin'});
+    await admin.send('ticket-attended',{ticketId});
+    expect(reader.emit).toHaveBeenCalledExactlyOnceWith('support:ticket-attended',{ticketId});
+  });
+
+  it('no difunde un mensaje si la sesión vence durante la consulta',async()=>{
+    const {connect,reader}=await server();
+    const {send}=connect();
+    getSupportMessageEvent.mockImplementationOnce(async()=>{
+      vi.setSystemTime(110_000);
+      return {messageId,ticketId,from:'player',message:'reservado'};
+    });
+    await send('message-created',payload);
+    expect(getSupportMessageEvent).toHaveBeenCalledTimes(1);
+    expect(reader.emit).not.toHaveBeenCalled();
+  });
+
+  it.each([true,false])('la creación identifica al titular y acota los datos de vista previa (texto=%s)',async text=>{
+    const {connect,reader}=await server();
+    const {send}=connect();
+    await send('ticket-created',{ticketId,userId:'otra',username:text?'a'.repeat(121):null,preview:text?'b'.repeat(201):5});
+    expect(reader.emit).toHaveBeenCalledExactlyOnceWith('support:ticket-created',{
+      ticketId,userId:'cuenta',username:text?'a'.repeat(120):'',preview:text?'b'.repeat(200):'',
+    });
   });
 });

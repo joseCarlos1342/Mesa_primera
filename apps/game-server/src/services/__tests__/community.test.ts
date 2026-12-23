@@ -3,7 +3,7 @@ import type { MesaRoom } from '../../rooms/MesaRoom';
 import { communitySeats, invitationTable, updateCommunityTable } from '../community-tables';
 import { chatText } from '../community-store';
 import { enterVoice, leaveVoice } from '../community-voice';
-import { retireVoiceSeat } from '../voice-removals';
+import { clearPreviousVoices, retireVoiceSeat } from '../voice-removals';
 
 vi.mock('../voice-removals', () => ({
   retireVoiceSeat: vi.fn(async () => true), clearPreviousVoices: vi.fn(async () => true),
@@ -58,13 +58,18 @@ it('valida texto plano, límites y caracteres de control', () => {
   expect(chatText('🎴'.repeat(300))).toHaveLength(600);
 });
 
-it('la voz solo permite micrófono y se revoca una sola vez por identidad', async () => {
+function voiceConfig() {
   vi.stubEnv('MESA_BETA_TARGET', 'beta1-demo');
   vi.stubEnv('MESA_BETA_LIVEKIT_URL', 'wss://voice.example.test');
   vi.stubEnv('LIVEKIT_URL', 'wss://voice.example.test');
   vi.stubEnv('LIVEKIT_API_KEY', 'local');
   vi.stubEnv('LIVEKIT_API_SECRET', 'test'.repeat(12));
-  const profile = { name: 'Ana', key: 'alias', avatar: null };
+  return { name: 'Ana', key: 'alias', avatar: null };
+}
+
+it('la voz solo permite micrófono y se revoca una sola vez por identidad', async () => {
+  const profile = voiceConfig();
+  vi.mocked(retireVoiceSeat).mockClear();
   const result = await enterVoice('a', profile, () => true);
   expect(result?.seat).toMatch(/^seat-/);
   const claims = JSON.parse(Buffer.from(result!.token.split('.')[1], 'base64url').toString());
@@ -75,4 +80,40 @@ it('la voz solo permite micrófono y se revoca una sola vez por identidad', asyn
   await leaveVoice('a', result!.seat);
   await leaveVoice('a', result!.seat);
   expect(retireVoiceSeat).toHaveBeenCalledTimes(1);
+});
+
+it('ignora plazas sin identidad al contar los asientos de comunidad', () => {
+  room.state.players.set('incompleto', {supabaseUserId:'',connected:true});
+  try {
+    publish();
+    expect(communitySeats()).toEqual({connected:new Set(['a']),reserved:new Set(['a'])});
+  } finally { room.state.players.delete('incompleto'); }
+});
+
+it.each(['limpieza','antes de emitir','después de emitir'])('libera la reserva de voz tras un fallo en %s', async mode => {
+  const profile = voiceConfig();
+  if (mode === 'limpieza') vi.mocked(clearPreviousVoices).mockResolvedValueOnce(false);
+  const active = vi.fn(() => false);
+  if (mode === 'después de emitir') active.mockReturnValueOnce(true);
+  expect(await enterVoice('a', profile, active)).toBeNull();
+  expect(active).toHaveBeenCalledTimes(mode === 'limpieza' ? 0 : mode === 'antes de emitir' ? 1 : 2);
+  const next = await enterVoice('a', profile, () => true);
+  expect(next?.seat).toMatch(/^seat-/);
+  await leaveVoice('a', next!.seat);
+});
+
+it('una emisión cancelada no elimina la reserva que se concedió a otra pestaña', async () => {
+  const profile = voiceConfig();
+  const pending = Promise.withResolvers<boolean>();
+  const clear = vi.mocked(clearPreviousVoices);
+  clear.mockReturnValueOnce(pending.promise);
+  const initial = enterVoice('a', profile, () => false);
+  const seat = clear.mock.calls.at(-1)![2];
+  await leaveVoice('a', seat);
+  const next = await enterVoice('a',profile,()=>true);
+  pending.resolve(true);
+  await expect(initial).resolves.toBeNull();
+  expect(next?.seat).not.toBe(seat);
+  expect(await enterVoice('a',profile,()=>true)).toBeNull();
+  await leaveVoice('a',next!.seat);
 });

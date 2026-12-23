@@ -195,7 +195,9 @@ export function installCommunity(namespace: Namespace, scheduleExpiry: (socket: 
       const invitation = { ...table, host: userId, from: member.profile.name,
         id: randomUUID(), expires: Date.now() + 60_000 };
       if (!await offer(search, invitation)) return notice('El jugador ya tiene una invitación o dejó de buscar.');
-      if (!current(socket) || guest.search !== search || !invitationTable(input.roomId, userId)) return notice(closed);
+      const live = invitationTable(input.roomId, userId);
+      if (!current(socket) || guest.search !== search || !live || invitation.expires <= Date.now()
+          || live.entry !== invitation.entry || live.pique !== invitation.pique) return notice(closed);
       for (const client of guest.connections) {
         if (outside(client)) client.emit('invitation', { ...table, from: invitation.from,
           id: invitation.id, expires: invitation.expires });
@@ -210,7 +212,8 @@ export function installCommunity(namespace: Namespace, scheduleExpiry: (socket: 
       const search = member.search;
       const invite = await answer(search.key, input.id);
       if (!invite) return notice(closed);
-      for (const client of member.connections) client.emit('answered', invite.id);
+      if (!outside(socket) || member.search !== search) return;
+      for (const client of member.connections) if (outside(client)) client.emit('answered', invite.id);
       if (!input.accept) return;
       const [profile, balance] = await Promise.all([verify(), SupabaseService.getWalletBalance(userId)]);
       const table = invitationTable(invite.roomId, invite.host);
