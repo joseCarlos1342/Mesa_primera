@@ -12,13 +12,13 @@ La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas edicione
 
 | Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Estable `900a7478` | 99,76 % | 94,94 % | 99,36 % | 99,76 % | 522 | 10 | 102 |
-| Beta 1 `9d348b86` | 99,69 % | 94,76 % | 99,06 % | 99,69 % | 586 | 15 | 129 |
+| Estable `6d0b6fcd` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+| Beta 1 `dc29461d` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
 
-1. Priorizar la mesa de juego, el lobby, la comunidad y las acciones administrativas según `coverage/product/report.json`. Los límites por archivo ya protegen `auth-actions.ts`, `admin-issues.ts`, `support.ts`, `SupportChat.tsx`, la autorización de voz y la supervisión de salas al 100 % en las cuatro métricas.
+1. Comprobar que `coverage/product/report.json` mantiene vacío el inventario de pendientes. Los límites por archivo ya protegen `auth-actions.ts`, `admin-issues.ts`, `support.ts`, `SupportChat.tsx`, la autorización de voz y la supervisión de salas al 100 % en las cuatro métricas.
 2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.
 3. Conservar pruebas de límites entre las dos interfaces. Para replays, scripts de audio, cachés y componentes compartidos se ejecuta la implementación real con dependencias controladas. Repetir los casos concurrentes diez veces sin reintentos.
-4. Después de una medición completa, bajar la deuda máxima por métrica y comprobar el código nuevo respecto al SHA base. El cierre exige `pnpm test:coverage:strict` y evidencia funcional independiente.
+4. Mantener en cero los límites de deuda de cada métrica y comprobar el código nuevo respecto al SHA base. El cierre exige `pnpm test:coverage:strict` y evidencia funcional independiente.
 
 ## Mediciones históricas anteriores a la ampliación
 
