@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/MesaRoom', "if (result?.success !== true) error = String(result?.error ?? 'acuse ausente');", "if (!result?.success) error = String(result?.error ?? 'acuse ausente');", 'MesaRoomBoundaries', 'bloquea la devolución ante éxito textual'],
+  ['rooms/MesaRoom', 'original.roundBet - matched !== amount || ', '', 'MesaRoomBoundaries', 'un estado diferente tras cambiar segunda apuesta'],
+  ['rooms/MesaRoom', 'const players = [principal, ...contenders].map(betSnapshot);', 'const players = [principal, ...contenders];', 'MesaRoomBoundaries', 'si se altera cartas del rival'],
+  ['rooms/MesaRoom', 'const levels = [lateral.principalStake, contenders[0].totalMainBet];', 'const levels = this.mainPotLevels();', 'MesaRoomBoundaries', 'descuenta el aporte completo del ganador'],
   ['rooms/core/ConnectionManager', 'room.turnTimer?.active === false && !room.state.adminPaused', 'room.turnTimer?.active === true && !room.state.adminPaused', 'MesaRoomBoundaries', 'retoma una revelación vencida'],
   ['rooms/MesaRoom', 'Math.max(0, this.seatOrder.indexOf(this.state.activeManoId))', '0', 'MesaRoomBoundaries', 'no salta el pique si falta el asiento'],
   ['rooms/MesaRoom', 'if (!p || p.isWaiting || p.isFolded || p.hasActed) continue;', 'if (!p || p.isFolded || p.hasActed) continue;', 'MesaRoomBoundaries', 'nunca entrega el turno a quien está en espera'],
