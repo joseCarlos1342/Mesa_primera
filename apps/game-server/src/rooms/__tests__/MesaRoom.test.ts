@@ -9021,97 +9021,54 @@ describe('MesaRoom via Colyseus Testing', () => {
   // ───────────────────────────────────────────────────────────
 
   describe('lookup-player', () => {
-    it('returns lookup result for valid phone', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-1' });
-
+    it.each([
+      { phone: '3001234567', expected: { success: true, userId: 'u-found' } },
+      { phone: undefined, expected: { success: false, error: 'Número inválido' } },
+      { phone: 12345, expected: { success: false, error: 'Número inválido' } },
+      { phone: '3007654321', expected: { success: false, error: 'Error al buscar usuario' } },
+    ])('correlaciona el resultado de teléfono $phone con su consulta', async ({ phone, expected }) => {
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', { tableId: 'test-lookup' });
       const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l1', userId: 'supa-l1', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', { phone: '3001234567' });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(true);
-      expect(lookupResult.userId).toBe('u-found');
+      if (phone === '3007654321') vi.mocked(SupabaseService.lookupUserByPhone).mockRejectedValueOnce(new Error('DB down'));
+      const message = { phone, requestId: 'consulta-1' };
+      const received = p1.waitForMessage('lookup-result');
+      p1.send('lookup-player', message);
+      await expect(received).resolves.toMatchObject({ ...expected, requestId: message.requestId });
     });
 
-    it('returns error for missing phone', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-2' });
-
+    it('correlaciona búsquedas simultáneas aunque se resuelvan en orden inverso', async () => {
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', { tableId: 'lookup-overlap' });
       const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l2', userId: 'supa-l2', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', {});
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(false);
-      expect(lookupResult.error).toBe('Número inválido');
+      const first = Promise.withResolvers<{ success: boolean; userId: string }>();
+      const lookup = vi.mocked(SupabaseService.lookupUserByPhone);
+      lookup.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ success: true, userId: 'otro' });
+      const latest = p1.waitForMessage('lookup-result');
+      p1.send('lookup-player', { phone: '3001234567', requestId: 'a' });
+      p1.send('lookup-player', { phone: '3007654321', requestId: 'b' });
+      const result: unknown = await latest;
+      const delayed = p1.waitForMessage('lookup-result');
+      first.resolve({ success: true, userId: 'original' });
+      await expect(delayed).resolves.toEqual({ requestId: 'a', success: true, userId: 'original' });
+      expect(result).toEqual({ requestId: 'b', success: true, userId: 'otro' });
     });
 
-    it('returns error for non-string phone', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-3' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l3', userId: 'supa-l3', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', { phone: 12345 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(false);
-    });
-
-    it('handles service error gracefully', async () => {
-      vi.mocked(SupabaseService.lookupUserByPhone).mockRejectedValueOnce(new Error('DB down'));
-
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-4' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l4', userId: 'supa-l4', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', { phone: '3001234567' });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(false);
-      expect(lookupResult.error).toBe('Error al buscar usuario');
-    });
-
-    it('spectator cannot lookup (silently ignored)', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-5' });
-
+    it('procesa el mensaje del espectador sin consultar teléfonos ni enviar datos', async () => {
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', { tableId: 'test-lookup-5' });
       await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l5', userId: 'supa-l5', chips: 10_000_000 });
       const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      const lookupSpy = vi.mocked(SupabaseService.lookupUserByPhone);
-      const callsBefore = lookupSpy.mock.calls.length;
-
-      admin.send('lookup-player', { phone: '3001234567' });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupSpy.mock.calls.length).toBe(callsBefore);
+      const serverClient = room.spectators.get(admin.sessionId)!;
+      const send = vi.spyOn(serverClient, 'send');
+      const lookup = vi.mocked(SupabaseService.lookupUserByPhone).mockClear();
+      const received = room.waitForMessage('lookup-player');
+      admin.send('lookup-player', { phone: '3001234567', requestId: 'supervision' });
+      const [sender] = await received;
+      expect(sender).toBe(serverClient);
+      expect(lookup).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalledWith('lookup-result', expect.anything());
     });
   });
 
+  // ───────────────────────────────────────────────────────────
   // ───────────────────────────────────────────────────────────
   // transfer handler
   // ───────────────────────────────────────────────────────────

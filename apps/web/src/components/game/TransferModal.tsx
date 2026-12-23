@@ -35,6 +35,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   const [result, setResult] = useState<{ recipientName?: string; amountCents: number; newBalance?: number } | null>(null)
   // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
   const operationIdRef = useRef<string | null>(null)
+  const lookupId = useRef<string | null>(null)
   const sentAmount = useRef<number | null>(null)
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [retryable, setRetryable] = useState(false)
@@ -90,10 +91,10 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
 
     const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; newBalance?: number; error?: string; retryable?: boolean }) => {
       // Una respuesta de otra operación (p. ej. de un intento ya abandonado) no aplica aquí.
-      if (data.operationId && data.operationId !== operationIdRef.current) return
       const amount = sentAmount.current
+      if (!amount || data.operationId !== operationIdRef.current) return
       if (data.success) {
-        if (!data.operationId || !amount || data.amountCents !== amount) return
+        if (data.amountCents !== amount) return
         sentAmount.current = null
         setRetryable(false)
         setError('')
@@ -107,8 +108,9 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
       setLoading(false)
     }
 
-    const handleLookup = (data: { success: boolean; userId?: string; name?: string; avatar_url?: string | null; error?: string }) => {
-      if (sentAmount.current) return
+    const handleLookup = (data: { requestId?: string; success: boolean; userId?: string; name?: string; avatar_url?: string | null; error?: string }) => {
+      if (!lookupId.current || data.requestId !== lookupId.current) return
+      lookupId.current = null
       clearReplyTimer()
       setLoading(false)
       if (data.success && data.userId && data.name) {
@@ -138,11 +140,13 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     setLoading(true)
     setError('')
 
+    lookupId.current = crypto.randomUUID()
     replyTimerRef.current = setTimeout(() => {
+      lookupId.current = null
       setLoading(false)
       setError('No recibimos respuesta de la mesa.')
     }, REPLY_TIMEOUT_MS)
-    room.send('lookup-player', { phone: phone.trim() })
+    room.send('lookup-player', { phone: phone.trim(), requestId: lookupId.current })
     // Result arrives via room.onMessage('lookup-result')
   }
 
