@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/core/ConnectionManager', 'roomPending.size === 0 && pendingReconnections.get(r) === roomPending', 'roomPending.size === 0', 'ConnectionManagerReconnection', 'la limpieza antigua no borra una tercera reserva'],
+  ['rooms/core/ConnectionManager', 'client.ref === transport && ', '', 'ConnectionManagerReconnection', 'la consulta anterior no cierra ni notifica al nuevo transporte al terminar Redis'],
+  ['rooms/core/ConnectionManager', 'if (roomPending.get(client.sessionId) === pending) reconnectedClient.leave', 'reconnectedClient.leave', 'ConnectionManagerReconnection', 'si Colyseus entrega un solo transporte para dos esperas'],
+  ['rooms/core/ConnectionManager', 'returning && originalLease !== betaSeatLease(r, options.userId)', 'false', 'ConnectionManagerReconnection', 'comprueba la misma reserva después de consultar saldo'],
+  ['rooms/core/ConnectionManager', 'roomPending.get(client.sessionId) === pending\n    && !pending.cancelled', '!pending.cancelled', 'ConnectionManagerReconnection', 'la reserva antigua no puede retirar al titular'],
+  ['rooms/core/ConnectionManager', 'if (!ownsReservation()) return;', 'if (pending.cancelled) return;', 'ConnectionManagerReconnection', 'la reserva antigua no puede retirar al titular ni revelar cartas tras una nueva caída (vencimiento)'],
   ['rooms/MesaRoom', 'patches(clients.filter(client => !this.observers.has(client)), state, timing)', 'patches(clients, state, timing)', 'MesaRoomBoundaries', 'entrega el estado y sus parches únicamente al jugador'],
   ['rooms/MesaRoom', '? blank.getFullState(client, timing) : full(client, timing)', '? full(client, timing) : full(client, timing)', 'MesaRoomBoundaries', 'entrega el estado y sus parches únicamente al jugador'],
   ['rooms/MesaRoom', '!this.hasUniqueSeats(this.getPlayers().filter(p => !p.isWaiting))', '!this.hasUniqueSeats(remaining)', 'MesaRoomBoundaries', 'comprueba el asiento en gracia antes de volver a repartir'],

@@ -1,10 +1,11 @@
 import { departedVoice, resolveVoiceAuthorization } from '../voice-authorization';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AlertService } from '../../services/AlertService';
 import { Room, type Client } from 'colyseus';
 import type { MesaRoom } from '../MesaRoom';
 import { cancelPendingPlayerReconnection, handleConnectionJoin, handleConnectionLeave } from '../core/ConnectionManager';
 import { Player } from '../../schemas/GameState';
-import { releaseTableSeat, verifyBetaSeats } from '../core/TableSeats';
+import { releaseTableSeat, verifyBetaSeats, trackBetaSeat } from '../core/TableSeats';
 import { getWalletCursor, setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
@@ -14,7 +15,7 @@ import { checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handl
 
 vi.mock('../../services/SupabaseService', () => ({ SupabaseService: {
   canJoinBeta: vi.fn().mockResolvedValue(true), isBetaCampaignActive: vi.fn().mockResolvedValue(true),
-  checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
+  validateSupervisionToken: vi.fn(), getPlayerDevices: vi.fn(), recoverBetaSeat: vi.fn(), checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
   reserveBetaSeat: vi.fn(), getWalletSnapshot: vi.fn(), releaseTableSeats: vi.fn(),
   renewTableSeats: vi.fn().mockResolvedValue(true), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn(),
 } }));
@@ -201,7 +202,7 @@ describe('ConnectionManager reconexión', () => {
     collect.mockImplementation(() => new Promise(resolve => {
       finish = () => resolve(status === 'confirmed'
         ? { status, collected: [{ creditorUserId: 'user-p2', amountCents: 100 }], remainingCents: 0, idempotent: false }
-        : { status, error: 'rechazado' });
+        : { status, errorCode: 'REJECTED', error: 'rechazado' });
     }));
     room.state.players.get('p1')!.chips = 1000;
     const first = onPlayerChipsChanged(room, 'p1');
@@ -750,7 +751,7 @@ describe('ConnectionManager reconexión', () => {
       const sdkRoom = new Room();
       sdkRoom.autoDispose = false;
       Object.assign(oldClient, { reconnectionToken: 'token-p1' });
-      data.allowReconnection = sdkRoom.allowReconnection.bind(sdkRoom) as typeof data.allowReconnection;
+      Object.assign(data, { allowReconnection: sdkRoom.allowReconnection.bind(sdkRoom) });
       const leaving = handleConnectionLeave(room, oldClient, 1006);
       expect(sdkRoom.hasReservedSeat('p1', 'token-p1')).toBe(true);
       if (kind === 'kick') await handleAdminKick(room, admin, { playerId: 'p1' });
@@ -890,7 +891,7 @@ describe('ConnectionManager reconexión', () => {
       const sdkRoom = new Room();
       sdkRoom.autoDispose = false;
       Object.assign(oldClient, { reconnectionToken: 'token-p1' });
-      data.allowReconnection = sdkRoom.allowReconnection.bind(sdkRoom) as typeof data.allowReconnection;
+      Object.assign(data, { allowReconnection: sdkRoom.allowReconnection.bind(sdkRoom) });
 
       const leaving = handleConnectionLeave(room, oldClient, 1006);
       expect(sdkRoom.hasReservedSeat('p1', 'token-p1')).toBe(true);
@@ -1054,5 +1055,545 @@ describe('ConnectionManager reconexión', () => {
       if (oldRedisUrl === undefined) delete process.env.REDIS_URL;
       else process.env.REDIS_URL = oldRedisUrl;
     }
+  });
+});
+
+describe('Transporte, moderación y titularidad durante la reserva', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:6379');
+    vi.mocked(LiveKitModerationService.unmuteParticipant).mockResolvedValue(true);
+    vi.mocked(LiveKitModerationService.removeParticipant).mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each(['vigente', 'retirado', 'silenciado otra vez'])('al caducar el silencio avisa solo al titular vigente (%s)', async state => {
+    const { room, data, resolve, oldClient, newClient, player } = setup();
+    data.mutedPlayerIds.add('user-1');
+    vi.mocked(redis.get).mockResolvedValueOnce(null);
+    vi.mocked(LiveKitModerationService.unmuteParticipant).mockImplementationOnce(async () => {
+      if (state === 'retirado') data.state.players.delete('p1');
+      if (state === 'silenciado otra vez') data.mutedPlayerIds.add('user-1');
+      return true;
+    });
+    const reservation = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await reservation;
+    expect(redis.get).toHaveBeenCalledExactlyOnceWith('voice-muted:room-1:user-1');
+    expect(LiveKitModerationService.unmuteParticipant).toHaveBeenCalledOnce();
+    expect(data.mutedPlayerIds.has('user-1')).toBe(state === 'silenciado otra vez');
+    if (state === 'vigente') {
+      expect(newClient.send).toHaveBeenCalledWith('admin:unmuted', { playerId: 'p1' });
+    } else expect(newClient.send).not.toHaveBeenCalledWith('admin:unmuted', expect.anything());
+    if (state === 'retirado') {
+      expect(newClient.leave).toHaveBeenCalledExactlyOnceWith(4403, expect.any(String));
+      expect(newClient.send).not.toHaveBeenCalled();
+      expect(data.clientMap.has('p1')).toBe(false);
+      expect(player.connected).toBe(false);
+    } else {
+      expect(newClient.send).toHaveBeenCalledWith('private-cards', ['1O','2O']);
+      expect(data.clientMap.get('p1')).toBe(newClient);
+    }
+  });
+
+  it.each(['sin Redis', 'lectura fallida'])('no inventa una orden de voz con %s', async state => {
+    const { room, data, resolve, oldClient, newClient } = setup();
+    data.mutedPlayerIds.add('user-1');
+    if (state === 'sin Redis') vi.stubEnv('REDIS_URL', undefined);
+    else vi.mocked(redis.get).mockRejectedValueOnce(Error('sin respuesta'));
+    const reservation = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await reservation;
+    expect(data.mutedPlayerIds.has('user-1')).toBe(state === 'lectura fallida');
+    expect(LiveKitModerationService.unmuteParticipant).not.toHaveBeenCalled();
+    expect(newClient.send).not.toHaveBeenCalledWith('admin:unmuted', expect.anything());
+    expect(newClient.send).toHaveBeenCalledWith('private-cards', ['1O','2O']);
+  });
+
+  it('la supervisión recibe los identificadores de asiento silenciados sin usuarios ni cartas', async () => {
+    const { room, data, newClient } = setup();
+    Object.assign(data, { broadcast: vi.fn() });
+    data.mutedPlayerIds.add('user-1').add('p2');
+    vi.mocked(SupabaseService.validateSupervisionToken).mockResolvedValueOnce({ valid:true, adminId:'admin' });
+    const observer = Object.assign(newClient, { sessionId:'supervisor' });
+    await handleConnectionJoin(room, observer, { spectator:true, supervisionToken:'prueba' });
+    expect(vi.mocked(observer.send).mock.calls).toEqual([
+      ['spectator:joined', { roomId:'room-1' }],
+      ['admin:moderation-state', { mutedPlayerIds:['p1','p2'] }],
+    ]);
+    expect(room.state.players.has('supervisor')).toBe(false);
+    expect(room.clientMap.has('supervisor')).toBe(false);
+  });
+
+  it.each([undefined, 'ajeno'])('un usuario fuera del roster no entra durante la recuperación (%s)', async userId => {
+    const { room, newClient } = setup();
+    room.recoveryLocked=true;
+    room.recoveryRosterUserIds=['user-1'];
+    await expect(handleConnectionJoin(room,newClient,{userId})).rejects.toThrow('roster original');
+    expect(SupabaseService.checkTableAccess).not.toHaveBeenCalled();
+    expect(newClient.send).not.toHaveBeenCalled();
+  });
+
+  it.each(['sanción', 'bloqueo financiero'])('comprueba de nuevo el acceso tras consultar la base por %s', async state => {
+    const { room, newClient, player } = setup();
+    player.connected=false;
+    vi.mocked(SupabaseService.checkTableAccess).mockImplementationOnce(async()=>{
+      if (state==='bloqueo financiero') room.financialReviewLocked=true;
+      return {blocked:state==='sanción'};
+    });
+    await expect(handleConnectionJoin(room,newClient,{userId:'user-1'})).rejects.toThrow(
+      state==='sanción' ? 'sanción activa' : 'revisión financiera',
+    );
+    expect(room.state.players.get('p1')).toBe(player);
+    expect(player.connected).toBe(false);
+    expect(newClient.send).not.toHaveBeenCalled();
+  });
+
+  it.each([4000,1006])('cancela la introducción una vez al abandonar con código %i', async code=>{
+    const { room, data, oldClient, player, reject }=setup();
+    room.state.phase='STARTING';
+    const cancel=vi.fn();
+    Object.assign(data,{cancelUnwrittenIntro:cancel});
+    const task=handleConnectionLeave(room,oldClient,code);
+    if (code===1006) {
+      expect(cancel).not.toHaveBeenCalled();
+      reject(Error('plazo agotado'));
+    }
+    await task;
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(player);
+    expect(data.removePlayer).toHaveBeenCalledExactlyOnceWith('p1');
+  });
+
+  it('conserva la evidencia del pique al agotar la reserva con otro competidor activo', async()=>{
+    const { room, data, oldClient, reject }=setup();
+    room.state.piquePot=100;
+    room.piqueContributions=new Map([['p1',100]]);
+    const task=handleConnectionLeave(room,oldClient,1006);
+    reject(Error('plazo agotado'));
+    await task;
+    expect(data.removePlayer).toHaveBeenCalledExactlyOnceWith('p1');
+    expect(data.resetRoomState).not.toHaveBeenCalled();
+    expect(room.piqueContributions.get('p1')).toBe(100);
+    expect(room.state.piquePot).toBe(100);
+  });
+
+  it('mantiene independientes dos reservas simultáneas en la misma sala',async()=>{
+    const {room,data,oldClient,newClient,resolve}=setup();
+    const second={sessionId:'p2',send:vi.fn(),leave:vi.fn()} as unknown as Client;
+    const wait=Promise.withResolvers<Client>();
+    data.allowReconnection.mockReturnValueOnce(Object.assign(wait.promise,{reject:vi.fn()}));
+    const firstLeave=handleConnectionLeave(room,oldClient,1006);
+    const secondLeave=handleConnectionLeave(room,second,1006);
+    wait.resolve(newClient);
+    await firstLeave;
+    expect(data.clientMap.get('p1')).toBe(newClient);
+    expect(data.resetRoomState).not.toHaveBeenCalled();
+    expect(cancelPendingPlayerReconnection(room,'p1')).toBe(false);
+    resolve(second);
+    await secondLeave;
+    expect(data.clientMap.get('p2')).toBe(second);
+    expect(second.send).not.toHaveBeenCalledWith('private-cards',expect.anything());
+    expect(data.removePlayer).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('Identidad y saldo al sustituir el transporte',()=>{
+  beforeEach(()=>{
+    vi.clearAllMocks();
+    vi.stubEnv('VITEST',undefined);
+    vi.stubEnv('NODE_ENV','development');
+    vi.stubEnv('REDIS_URL','redis://127.0.0.1:6379');
+    vi.mocked(SupabaseService.checkTableAccess).mockResolvedValue({blocked:false});
+    vi.mocked(syncPlayerWallet).mockResolvedValue(0);
+  });
+  afterEach(()=>{
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  function returning(phase='PIQUE') {
+    const {room,data,newClient}=setup();
+    const player=Object.assign(new Player(),{id:'p1',nickname:'Ana',supabaseUserId:'user-1',
+      chips:6_000_000,connected:false,cards:'1-O,2-O'});
+    room.state.players.set('p1',player);
+    room.state.phase=phase;
+    Object.assign(room.state,{lateralAwards:[{winnerId:'p1'},{winnerId:'p2'}]});
+    const client=Object.assign(newClient,{sessionId:'nueva'});
+    const join=()=>handleConnectionJoin(room,client,{userId:'user-1',chips:999_999_999});
+    return {room,data,player,client,join};
+  }
+
+  it('no sustituye al jugador ni revela cartas cuando no hay saldo verificable',async()=>{
+    const {room,player,client,join}=returning();
+    vi.mocked(SupabaseService.getWalletSnapshot).mockResolvedValueOnce(null);
+    await expect(join()).rejects.toThrow('verificar el saldo');
+    expect(room.state.players.get('p1')).toBe(player);
+    expect(room.state.players.has('nueva')).toBe(false);
+    expect(client.send).not.toHaveBeenCalled();
+  });
+
+  it.each(['LOBBY','PIQUE','GUERRA_LATERAL'])('recupera por usuario y conserva al ganador del lateral en %s',async phase=>{
+    const {room,client,join}=returning(phase);
+    if(phase==='GUERRA_LATERAL') setWalletCursor(room,'user-1',12);
+    room.references={room:'ref-sala',table:'ref-mesa',game:'ref-mano'};
+    vi.mocked(SupabaseService.getWalletSnapshot).mockResolvedValueOnce({balanceCents:8_000_000,cursor:10});
+    await join();
+    expect(room.state.players.has('p1')).toBe(false);
+    expect(room.state.players.get('nueva')?.chips).toBe(phase==='LOBBY'?8_000_000:6_000_000);
+    expect(room.state.lateralAwards.map(row=>row.winnerId)).toEqual(['nueva','p2']);
+    expect(room.seatOrder).toEqual(['nueva','p2']);
+    expect(getWalletCursor(room,'user-1')).toBe(phase==='GUERRA_LATERAL'?12:10);
+    expect(client.send).toHaveBeenCalledWith('room-config',expect.objectContaining({table:'ref-mesa',game:phase==='LOBBY'?undefined:'ref-mano'}));
+    if(phase==='LOBBY') expect(client.send).not.toHaveBeenCalledWith('private-cards',expect.anything());
+    else expect(client.send).toHaveBeenCalledWith('private-cards',['1-O','2-O']);
+  });
+
+  it('un jugador en espera conserva su sitio fuera del orden de reparto',async()=>{
+    const {room,player,join}=returning();
+    room.seatOrder=['p2'];
+    player.cards='';
+    player.isWaiting=true;
+    vi.mocked(SupabaseService.getWalletSnapshot).mockResolvedValueOnce({balanceCents:8_000_000,cursor:10});
+    await join();
+    expect(room.seatOrder).toEqual(['p2']);
+    expect(room.state.players.get('nueva')?.isWaiting).toBe(true);
+  });
+
+  it.each(['sustitución','revisión'])('protege el reingreso si cambia el estado durante la consulta de silencio por %s',async change=>{
+    const {room,data,client,join}=returning();
+    const replacement={sessionId:'nueva',send:vi.fn()} as unknown as Client;
+    data.mutedPlayerIds.add('user-1');
+    vi.mocked(SupabaseService.getWalletSnapshot).mockResolvedValueOnce({balanceCents:6_000_000,cursor:10});
+    vi.mocked(redis.get).mockImplementationOnce(async()=>{
+      if(change==='sustitución'){
+        data.state.players.delete('nueva');
+        data.clientMap.set('nueva',replacement);
+      } else room.financialReviewLocked=true;
+      return '1';
+    });
+    await join();
+    if(change==='sustitución'){
+      expect(client.leave).toHaveBeenCalledExactlyOnceWith(4403,expect.any(String));
+      expect(data.clientMap.get('nueva')).toBe(replacement);
+      expect(client.send).not.toHaveBeenCalled();
+    } else {
+      expect(room.financialReviewLocked).toBe(true);
+      expect(data.clientMap.get('nueva')).toBe(client);
+      expect(syncPlayerWallet).not.toHaveBeenCalled();
+    }
+    expect(data.checkStartCountdown).not.toHaveBeenCalled();
+    expect(data.startTurnTimer).not.toHaveBeenCalled();
+  });
+
+  it('al entrar a mitad de mano usa la configuración y el saldo de la mesa sin repartir',async()=>{
+    const {room,newClient}=setup();
+    const client=Object.assign(newClient,{sessionId:'p3'});
+    Object.assign(room.metadata,{disabledChips:[25],minEntry:5_000_000,minPique:900_000,isCustom:true});
+    room.references={room:'ref-sala',table:'ref-mesa',game:'ref-mano'};
+    vi.mocked(SupabaseService.reserveBetaSeat).mockResolvedValueOnce({balanceCents:7_000_000,cursor:27});
+    await handleConnectionJoin(room,client,{userId:'user-3',chips:9});
+    expect(room.state.players.get('p3')).toMatchObject({isWaiting:true,chips:7_000_000});
+    expect(room.seatOrder).toEqual(['p1','p2']);
+    expect(client.send).toHaveBeenCalledExactlyOnceWith('room-config',{
+      disabledChips:[25],minEntry:5_000_000,minPique:900_000,isCustom:true,table:'ref-mesa',game:'ref-mano',
+    });
+    expect(getWalletCursor(room,'user-3')).toBe(27);
+  });
+
+  it('una incorporación sin identidad previa emite el aviso sin consultar otra cartera',async()=>{
+    const {room,newClient}=setup();
+    const client=Object.assign(newClient,{sessionId:'visor'});
+    const warn=vi.spyOn(AlertService,'identity').mockImplementation(()=>{});
+    room.state.phase='LOBBY';
+    room.references={room:'ref-sala',table:'ref-mesa',game:'ref-mano'};
+    await handleConnectionJoin(room,client,{nickname:'Invitado',chips:8_000_000});
+    expect(warn).toHaveBeenCalledExactlyOnceWith('Invitado','visor','room-1');
+    expect(room.state.players.get('visor')?.supabaseUserId).toBe('');
+    expect(SupabaseService.getWalletSnapshot).not.toHaveBeenCalled();
+    expect(client.send).toHaveBeenCalledWith('room-config',expect.objectContaining({table:'ref-mesa',game:undefined}));
+    expect(client.send).not.toHaveBeenCalledWith('private-cards',expect.anything());
+  });
+});
+
+
+describe('Dos interrupciones sucesivas del mismo asiento',()=>{
+  afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();});
+
+  it.each(['acuse','vencimiento'])('la reserva antigua no puede retirar al titular ni revelar cartas tras una nueva caída (%s)',async mode=>{
+    const {room,data,oldClient,newClient,player,resolve}=setup();
+    const outdated=Promise.withResolvers<Client>();
+    data.allowReconnection.mockReturnValueOnce(Object.assign(outdated.promise,{reject:vi.fn()}));
+    const previous=handleConnectionLeave(room,oldClient,1006);
+    const second={sessionId:'p1',send:vi.fn(),leave:vi.fn()} as unknown as Client;
+    const current=handleConnectionLeave(room,second,1006);
+    if(mode==='acuse') outdated.resolve(second);
+    else outdated.reject(Error('caducó la primera reserva'));
+    await previous;
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(player.connected).toBe(false);
+    expect(second.send).not.toHaveBeenCalled();
+    expect(data.clientMap.has('p1')).toBe(false);
+    resolve(newClient);
+    await current;
+    expect(player.connected).toBe(true);
+    expect(data.clientMap.get('p1')).toBe(newClient);
+    expect(newClient.send).toHaveBeenCalledWith('private-cards',['1O','2O']);
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(cancelPendingPlayerReconnection(room,'p1')).toBe(false);
+  });
+
+  it.each([4000,1006])('conserva el asiento si el reinicio de la sala vacía requiere revisión (%i)',async code=>{
+    const {room,data,oldClient}=setup();
+    room.state.phase='LOBBY';
+    data.state.players.delete('p2');
+    data.resetRoomState.mockImplementationOnce(()=>{room.financialReviewLocked=true;});
+    await handleConnectionLeave(room,oldClient,code);
+    expect(data.resetRoomState).toHaveBeenCalledOnce();
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.allowReconnection).not.toHaveBeenCalled();
+    expect(room.state.players.has('p1')).toBe(true);
+  });
+});
+
+
+describe('Beta 1, plaza original ante una caída del proveedor',()=>{
+  beforeEach(()=>{
+    vi.clearAllMocks();
+    vi.stubEnv('VITEST',undefined);
+    vi.stubEnv('NODE_ENV','development');
+    vi.mocked(SupabaseService.checkTableAccess).mockResolvedValue({blocked:false});
+    vi.mocked(LiveKitModerationService.removeParticipant).mockResolvedValue(true);
+  });
+  afterEach(()=>{
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it.each(['denegada','nueva reserva','sala cerrada','revisión'])('no reabre la plaza con la confirmación anterior si queda %s',async state=>{
+    const {room,newClient,player}=setup();
+    player.connected=false;
+    trackBetaSeat(room,'user-1','reserva');
+    vi.mocked(SupabaseService.renewTableSeats).mockImplementationOnce(async()=>{
+      if(state==='nueva reserva') trackBetaSeat(room,'user-1','nueva');
+      return state!=='denegada';
+    });
+    const invalidLease=state==='denegada'||state==='nueva reserva';
+    if(!invalidLease) vi.mocked(SupabaseService.getWalletSnapshot).mockImplementationOnce(async()=>{
+      if(state==='sala cerrada') Object.assign(room,{isDisposedForJoin:true});
+      else room.financialReviewLocked=true;
+      return {balanceCents:7_000_000,cursor:17};
+    });
+    await expect(handleConnectionJoin(room,newClient,{userId:'user-1'})).rejects.toThrow(invalidLease?'reserva de Beta 1':'revisión financiera');
+    expect(SupabaseService.renewTableSeats).toHaveBeenCalledExactlyOnceWith('room-1',['user-1']);
+    expect(SupabaseService.getWalletSnapshot).toHaveBeenCalledTimes(invalidLease?0:1);
+    expect(SupabaseService.reserveBetaSeat).not.toHaveBeenCalled();
+    expect(newClient.send).not.toHaveBeenCalled();
+    expect(room.state.players.get('p1')).toBe(player);
+    expect(player.connected).toBe(false);
+    expect(getWalletCursor(room,'user-1')).toBeUndefined();
+  });
+
+  it.each(['LOBBY','PIQUE'])('la reconexión nativa devuelve solo las referencias vigentes en %s',async phase=>{
+    const {room,oldClient,newClient,resolve}=setup();
+    room.state.phase=phase;
+    room.references={room:'privada',table:'mesa',game:'mano'};
+    const work=handleConnectionLeave(room,oldClient,1006);
+    resolve(newClient);
+    await work;
+    expect(newClient.send).toHaveBeenCalledWith('room-config',expect.objectContaining({
+      table:'mesa',game:phase==='LOBBY'?undefined:'mano',
+    }));
+    expect(JSON.stringify(vi.mocked(newClient.send).mock.calls)).not.toContain('privada');
+  });
+
+  it.each(['retirado','denegada','sustituida','sin respuesta','recuperada','cerrada','sin reserva'])(
+    'comprueba la sesión antes de devolver el asiento tras la interrupción (%s)',async state=>{
+      vi.useFakeTimers();
+      const {room,oldClient,player,reject,data}=setup();
+      Object.assign(player,{deviceId:'actual'});
+      Object.assign(room,{sessions:{wasRefused:()=>false,isUnavailable:()=>true}});
+      if(state!=='sin reserva') trackBetaSeat(room,'user-1','reserva');
+      const devices=vi.mocked(SupabaseService.getPlayerDevices);
+      const restore=vi.mocked(SupabaseService.recoverBetaSeat);
+      devices.mockImplementationOnce(async()=>{
+        if(state==='retirado') data.state.players.delete('p1');
+        return null;
+      }).mockResolvedValue(new Map([['user-1','actual']]));
+      restore.mockImplementation(async()=>{
+        if(state==='sustituida') trackBetaSeat(room,'user-1','nueva');
+        if(state==='cerrada') room.financialReviewLocked=true;
+        if(state==='sin respuesta' && restore.mock.calls.length===1) return null;
+        return state!=='denegada';
+      });
+      const work=handleConnectionLeave(room,oldClient,1006);
+      reject(Error('plazo agotado'));
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(devices).toHaveBeenCalledOnce();
+      expect(restore).not.toHaveBeenCalled();
+      expect(data.removePlayer).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      if(state==='sin reserva') expect(restore).not.toHaveBeenCalled();
+      else if(state!=='retirado') expect(restore).toHaveBeenCalledExactlyOnceWith('user-1','room-1','reserva','actual');
+      if(state==='sin respuesta'){
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(restore).toHaveBeenCalledTimes(2);
+      }
+      if(state==='recuperada'||state==='sin respuesta'||state==='sin reserva'){
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(data.removePlayer).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      await work;
+      expect(data.removePlayer).toHaveBeenCalledTimes(['denegada','recuperada','sin respuesta','sin reserva'].includes(state)?1:0);
+      expect(oldClient.send).not.toHaveBeenCalled();
+      expect(data.clientMap.has('p1')).toBe(false);
+      expect(cancelPendingPlayerReconnection(room,'p1')).toBe(false);
+    },
+  );
+});
+
+describe('Autorización tardía tras sustituir el transporte',()=>{
+  beforeEach(()=>{
+    vi.clearAllMocks();
+    vi.stubEnv('REDIS_URL','redis://127.0.0.1:6379');
+  });
+  afterEach(()=>vi.unstubAllEnvs());
+
+  function sharedTransport() {
+    const {room,oldClient,data,newClient:current,resolve}=setup();
+    const first=Promise.withResolvers<Client>();
+    const intermediate={
+      sessionId:'p1', ref:{close:vi.fn()}, send:vi.fn(),
+      leave(code:number,reason:string){ this.ref.close(code,reason); },
+    };
+    const active={close:vi.fn()};
+    Object.assign(current,{ref:active});
+    data.allowReconnection.mockReturnValueOnce(Object.assign(first.promise,{reject:vi.fn()}));
+    const start=()=>{
+      const work=handleConnectionLeave(room,oldClient,1006);
+      first.resolve(intermediate as unknown as Client);
+      return work;
+    };
+    const replace=async()=>{
+      const next=handleConnectionLeave(room,intermediate as unknown as Client,1006);
+      // Room.allowReconnection redirige previousClient.ref al nuevo socket.
+      intermediate.ref=active;
+      resolve(current);
+      await next;
+      expect(data.clientMap.get('p1')).toBe(current);
+      expect(current.send).toHaveBeenCalledWith('private-cards',['1O','2O']);
+    };
+    return {room,data,current,intermediate,active,start,replace};
+  }
+
+  it.each(['Redis','silenciar','reactivar'])('la consulta anterior no cierra ni notifica al nuevo transporte al terminar %s',async stage=>{
+    const {data,intermediate,active,start,replace,current}=sharedTransport();
+    const entered=Promise.withResolvers<void>();
+    const release=Promise.withResolvers<void>();
+    data.mutedPlayerIds.add('user-1');
+    const pause=async()=>{entered.resolve();await release.promise;};
+    vi.mocked(redis.get).mockImplementationOnce(async()=>{
+      if(stage==='Redis') await pause();
+      return stage==='silenciar'?'1':null;
+    }).mockResolvedValue('1');
+    const mute=vi.mocked(LiveKitModerationService.muteParticipant).mockResolvedValue(true);
+    const unmute=vi.mocked(LiveKitModerationService.unmuteParticipant).mockResolvedValue(true);
+    if(stage==='silenciar') mute.mockImplementationOnce(async()=>{await pause();return true;});
+    if(stage==='reactivar') unmute.mockImplementationOnce(async()=>{await pause();return true;});
+    const previous=start();
+    await entered.promise;
+    await replace();
+    release.resolve();
+    await previous;
+    expect(active.close).not.toHaveBeenCalled();
+    expect(intermediate.send).not.toHaveBeenCalled();
+    expect(data.clientMap.get('p1')).toBe(current);
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.mutedPlayerIds.has('user-1')).toBe(stage!=='reactivar');
+    expect(unmute).toHaveBeenCalledTimes(stage==='reactivar'?1:0);
+  });
+
+  it('la limpieza antigua no borra una tercera reserva abierta en un mapa nuevo',async()=>{
+    const {room,data,start,replace,current}=sharedTransport();
+    const entered=Promise.withResolvers<void>();
+    const release=Promise.withResolvers<void>();
+    const canRestore=vi.fn().mockImplementationOnce(async()=>{entered.resolve();await release.promise;return false;}).mockResolvedValue(true);
+    Object.assign(room,{sessions:{canRestore,isOpen:()=>true,wasRefused:()=>false,isUnavailable:()=>false}});
+    const previous=start();
+    await entered.promise;
+    await replace();
+    const third=Promise.withResolvers<Client>();
+    const reject=vi.fn(()=>third.reject(Error('cancelada por moderación')));
+    data.allowReconnection.mockReturnValueOnce(Object.assign(third.promise,{reject}));
+    const latest=handleConnectionLeave(room,current,1006);
+    release.resolve();
+    await previous;
+    expect(cancelPendingPlayerReconnection(room,'p1')).toBe(true);
+    await latest;
+    expect(reject).toHaveBeenCalledOnce();
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(cancelPendingPlayerReconnection(room,'p1')).toBe(false);
+  });
+});
+
+
+it('si Colyseus entrega un solo transporte para dos esperas, solo la última lo activa',async()=>{
+  const {room,data,oldClient,newClient,resolve}=setup();
+  const first=handleConnectionLeave(room,oldClient,1006);
+  const latest=handleConnectionLeave(room,oldClient,1006);
+  resolve(newClient);
+  await Promise.all([first,latest]);
+  expect(newClient.leave).not.toHaveBeenCalled();
+  expect(data.clientMap.get('p1')).toBe(newClient);
+  expect(vi.mocked(newClient.send).mock.calls.filter(([type])=>type==='private-cards')).toEqual([
+    ['private-cards',['1O','2O']],
+  ]);
+  expect(data.removePlayer).not.toHaveBeenCalled();
+});
+
+describe('Reserva de Beta con sesión de dispositivo',()=>{
+  afterEach(()=>vi.unstubAllEnvs());
+  it.each(['dispositivo','saldo','sesión','denegada','vigente'])('comprueba la misma reserva después de consultar %s',async change=>{
+    vi.clearAllMocks();
+    vi.stubEnv('VITEST',undefined);
+    vi.stubEnv('NODE_ENV','development');
+    const {room,newClient}=setup();
+    const prior=Object.assign(new Player(),{id:'p1',nickname:'Ana',deviceId:'movil',supabaseUserId:'user-1',
+      connected:false,cards:'1-O,2-O',chips:6_000_000});
+    room.state.players.set('p1',prior);
+    Object.assign(room,{sessions:{}});
+    const client=Object.assign(newClient,{sessionId:'nuevo'});
+    trackBetaSeat(room,'user-1','original');
+    vi.mocked(SupabaseService.recoverBetaSeat).mockResolvedValueOnce(change!=='denegada');
+    vi.mocked(SupabaseService.getWalletSnapshot).mockImplementation(async()=>{
+      if(change==='saldo') trackBetaSeat(room,'user-1','sustituta');
+      return {balanceCents:6_000_000,cursor:4};
+    });
+    vi.mocked(SupabaseService.getPlayerDevices).mockImplementation(async()=>{
+      if(change==='sesión') trackBetaSeat(room,'user-1','sustituta');
+      return new Map([['user-1',change==='dispositivo'?'otro':'movil']]);
+    });
+    const joining=handleConnectionJoin(room,client,{userId:'user-1',deviceId:'movil'});
+    if(change==='vigente'){
+      await joining;
+      expect(client.send).toHaveBeenCalledWith('private-cards',['1-O','2-O']);
+      expect(room.state.players.has('p1')).toBe(false);
+    } else {
+      const failure=await joining.then(()=>undefined,(cause:unknown)=>cause);
+      expect(client.send).not.toHaveBeenCalled();
+      expect(failure).toBeInstanceOf(Error);
+      expect(String(failure)).toContain(change==='dispositivo'?'Sesión de jugador':'reserva de Beta 1');
+      expect(room.state.players.get('p1')).toBe(prior);
+      expect(getWalletCursor(room,'user-1')).toBeUndefined();
+    }
+    expect(SupabaseService.recoverBetaSeat).toHaveBeenCalledExactlyOnceWith('user-1','room-1','original','movil');
+    expect(SupabaseService.renewTableSeats).not.toHaveBeenCalled();
+    expect(SupabaseService.reserveBetaSeat).not.toHaveBeenCalled();
   });
 });

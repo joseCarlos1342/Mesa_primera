@@ -53,23 +53,26 @@ export async function reapplyVoiceMute(room: MesaRoom, player: Player, client: C
     room.mutedPlayerIds.delete(identity);
     return;
   }
+  // Colyseus puede redirigir client.ref a otro transporte durante la consulta.
+  const transport = client.ref;
+  const current = () => client.ref === transport && room.state.players.get(player.id) === player;
   let persisted = false;
   try {
     persisted = Boolean(await redis.get(`voice-muted:${room.roomId}:${identity}`));
   } catch {
     return;
   }
-  if (room.state.players.get(player.id) !== player || !room.mutedPlayerIds.has(identity)) return;
+  if (!current() || !room.mutedPlayerIds.has(identity)) return;
   if (!persisted) {
     room.mutedPlayerIds.delete(identity);
     await LiveKitModerationService.unmuteParticipant(room.roomId, voiceIdentity(player));
-    if (room.state.players.get(player.id) === player && !room.mutedPlayerIds.has(identity)) {
+    if (current() && !room.mutedPlayerIds.has(identity)) {
       client.send("admin:unmuted", { playerId: client.sessionId });
     }
     return;
   }
   await LiveKitModerationService.muteParticipant(room.roomId, voiceIdentity(player));
-  if (room.state.players.get(player.id) === player && room.mutedPlayerIds.has(identity)) {
+  if (current() && room.mutedPlayerIds.has(identity)) {
     client.send("admin:muted", { reason: "Silenciado por admin", muted: true });
   }
 }
@@ -157,6 +160,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   const returning = options.userId
     ? Array.from(r.state.players.values()).find(player => player.supabaseUserId === options.userId)
     : undefined;
+  const originalLease = returning && betaSeatLease(r, options.userId);
   if (!returning && !await SupabaseService.canJoinBeta(options.userId)) {
     throw new Error('No pudimos confirmar tu acceso a Beta 1. Vuelve al lobby e inténtalo de nuevo.');
   }
@@ -184,7 +188,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   if (process.env.NODE_ENV !== 'test' && !process.env.VITEST && options.userId) {
     if (returning) {
       // Recuperar un asiento propio durante una pausa no abre una plaza nueva.
-      const lease = betaSeatLease(r, options.userId);
+      const lease = originalLease;
       if (lease) {
         const confirmed = r.sessions
           ? deviceId && await SupabaseService.recoverBetaSeat(options.userId, r.roomId, lease, deviceId)
@@ -221,6 +225,9 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     }
   }
   if (r.financialReviewLocked || r.isDisposedForJoin) throw new Error('Sala bloqueada o en revisión financiera');
+  if (returning && originalLease !== betaSeatLease(r, options.userId)) {
+    throw new Error('No se pudo confirmar la reserva de Beta 1.');
+  }
 
   const playerEntries = Array.from(r.state.players.entries()) as Array<[string, Player]>;
   if (!options.userId && deviceId && playerEntries.some(([, player]) => !player.supabaseUserId && player.deviceId === deviceId)) {
@@ -280,13 +287,9 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     newPlayer.isFolded = r.state.phase === "LOBBY" ? false : oldPlayer.isFolded;
     newPlayer.connected = true;
     newPlayer.deviceId = deviceId || oldPlayer.deviceId;
-    // Prefer fresh userId from options (fixes ghost players created without auth)
-    newPlayer.supabaseUserId = options.userId || oldPlayer.supabaseUserId;
+    // existingPlayerEntry exige una identidad no vacía coincidente con el titular.
+    newPlayer.supabaseUserId = oldPlayer.supabaseUserId;
     transferVoiceSeat(oldPlayer, newPlayer);
-
-    if (!newPlayer.supabaseUserId) {
-      AlertService.identity(requestedNickname, client.sessionId, r.roomId);
-    }
 
     // Una transferencia puede confirmarse mientras se lee el saldo de reingreso.
     const applied = getWalletCursor(r, newPlayer.supabaseUserId);
@@ -591,27 +594,29 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     pendingReconnections.set(r, roomPending);
   }
   roomPending.set(client.sessionId, pending);
+  // Una segunda caída puede reservar el mismo jugador y la misma sesión
+  // mientras aún se está autorizando el transporte anterior.
+  const ownsReservation = () => roomPending.get(client.sessionId) === pending
+    && !pending.cancelled && r.state.players.get(client.sessionId) === player;
   try {
     const expires = Date.now() + 60_000;
     const reconnection = r.allowReconnection(client, 60);
     if (typeof reconnection.reject === 'function') pending.reject = () => reconnection.reject();
     const reconnectedClient = await reconnection;
 
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
-      reconnectedClient.leave(4403, "Player no longer in room");
-      return;
-    }
+    const canResume = () => {
+      if (ownsReservation()) return true;
+      // Al sustituir una reserva, ambas pueden compartir el mismo socket.
+      // Solo la vigente puede cerrarlo por expulsión o retirada del jugador.
+      if (roomPending.get(client.sessionId) === pending) reconnectedClient.leave(4403, "Player no longer in room");
+      return false;
+    };
+    if (!canResume()) return;
 
     const allowed = !r.sessions || await r.sessions.canRestore(reconnectedClient);
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
     if (!r.sessions) await reapplyVoiceMute(r, player, reconnectedClient);
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
-      reconnectedClient.leave(4403, "Player no longer in room");
-      return;
-    }
+    if (!canResume()) return;
     if (r.sessions && (!allowed || !r.sessions.isOpen(reconnectedClient))) {
-      // Una baja posterior ya puede haber registrado una nueva espera.
-      if (roomPending.get(client.sessionId) !== pending) return;
       // El token corto ya se consumió. Conservar solo el tiempo restante para
       // que la sesión vigente pueda recuperar la plaza por userId.
       await waitForReturn(pending, Math.max(0, expires - Date.now()));
@@ -642,7 +647,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     if (r.recoveryLocked) await r.unlockRecoveryWhenRosterReturns();
 
   } catch (e) {
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
+    if (!ownsReservation()) return;
     if (r.financialReviewLocked) return;
 
     // Guard: si el jugador logró reconectarse justo antes de la expiración
@@ -657,8 +662,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     // Una caída del proveedor no equivale a una salida. Mantener la plaza
     // desconectada, sin cartas, hasta poder decidir con una lectura válida.
     if (r.sessions?.isUnavailable(player)) {
-      const stillPending = () => !pending.cancelled && !r.isDisposedForJoin && !r.financialReviewLocked
-        && r.state.players.get(client.sessionId) === player && !player.connected;
+      const stillPending = () => ownsReservation() && !r.isDisposedForJoin && !r.financialReviewLocked && !player.connected;
       let outageAtExpiry = false;
       while (stillPending()) {
         const devices = await SupabaseService.getPlayerDevices([player.supabaseUserId]);
@@ -735,7 +739,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     await revokeVoiceParticipant(r, player);
   } finally {
     if (roomPending.get(client.sessionId) === pending) roomPending.delete(client.sessionId);
-    if (roomPending.size === 0) pendingReconnections.delete(r);
+    if (roomPending.size === 0 && pendingReconnections.get(r) === roomPending) pendingReconnections.delete(r);
   }
 }
 
