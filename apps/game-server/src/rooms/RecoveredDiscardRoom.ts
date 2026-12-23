@@ -37,13 +37,15 @@ export function createRecoveredDiscardRoom(service:Service, {gameId,sourceFence,
       await this.setPrivate(true);
       const capture = await service.loadSuccessorDiscard(this.origin());
       if (!capture) throw new Error('Descarte no disponible');
+      const {players, gameState} = capture.privateState;
+      const mano = players.find(p => p.sessionId === gameState.activeManoId);
+      if (!mano) throw new Error('Descarte no disponible');
       // Un intento fallido o una sala vacía no destruyen la ventana de reingreso.
       // Este límite de vida no renueva el permiso más corto de PostgreSQL.
       this.autoDispose = false;
       this.clock.setTimeout(() => { void this.disconnect(); },60_000);
       this.roster = new Set(capture.privateState.rosterUserIds);
-      const {players, gameState} = capture.privateState;
-      this.manoUserId = players.find(p => p.sessionId === gameState.activeManoId)?.serverState.supabaseUserId ?? '';
+      this.manoUserId = mano.serverState.supabaseUserId;
       this.maxClients = this.roster.size;
       this.onMessage('request-resync', client => this.sync(client));
       this.onMessage('discard', (client, message:unknown) => this.discard(client,message));
@@ -80,10 +82,10 @@ export function createRecoveredDiscardRoom(service:Service, {gameId,sourceFence,
         const player = capture?.privateState.players.find(p => p.serverState.supabaseUserId === client.auth);
         if (!capture || !player) throw new Error();
         if (!this.live(client) || read !== seat.read) return false;
-        if (capture.checkpointVersion >= seat.version) {
-          seat.version = capture.checkpointVersion;
-          client.send('private-cards', player.serverState.cards.split(',').filter(Boolean));
-        }
+        // Una lectura antigua tampoco puede autorizar otro reparto.
+        if (capture.checkpointVersion < seat.version) return false;
+        seat.version = capture.checkpointVersion;
+        client.send('private-cards', player.serverState.cards.split(',').filter(Boolean));
         this.dealIfPending(capture.privateState);
         return true;
       } catch {
