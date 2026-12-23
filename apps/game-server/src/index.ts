@@ -25,6 +25,7 @@ if (typeof WebSocket === "undefined") {
 let socketHttpServer: HTTPServer | null = null;
 let socketIo: SocketIOServer | null = null;
 let shuttingDown = false;
+let exitCode = 0;
 let stopVoiceRemovals: (() => void) | undefined;
 let stopNotificationDispatcher: (() => void) | null = null;
 let stopBetaVoiceCleanup: (() => void) | null = null;
@@ -60,7 +61,9 @@ listen(app, 2567).then(async () => {
  * jugadores cuando se entra aquí; igual cerramos todo de forma ordenada con
  * un timeout de 30s como red de seguridad.
  */
-async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
+async function gracefulShutdown(signal: string, requestedCode = 0): Promise<void> {
+    // Una caída durante el drenaje también debe llegar al supervisor.
+    exitCode = Math.max(exitCode, requestedCode);
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[shutdown] Recibido ${signal}, iniciando apagado limpio...`);

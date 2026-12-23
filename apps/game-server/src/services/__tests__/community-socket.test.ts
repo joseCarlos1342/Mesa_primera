@@ -469,6 +469,13 @@ it('no entrega condiciones obsoletas cuando cambia la entrada mientras se regist
     await work;
     expect(guest.read('invitation')).toBeUndefined();
     expect(host.read('notice')).toMatch(/venció/);
+    const [, , , invitationKey, raw] = db.eval.mock.calls[0];
+    const previous = JSON.parse(raw);
+    expect(db.eval).toHaveBeenNthCalledWith(2,expect.any(String),1,invitationKey,previous.id);
+    db.eval.mockResolvedValueOnce(1);
+    await host.send('invite',target);
+    expect(guest.read('invitation')).toMatchObject({entry:500_001});
+    expect(guest.read('invitation').id).not.toBe(previous.id);
   } finally { tableFixture.metadata.minEntry = 500_000; }
 });
 

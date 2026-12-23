@@ -7,6 +7,7 @@ describe("installCrashProcessHandlers", () => {
     { scenario: 'no inicia servicios secundarios si shutdown ocurre durante recovery', early: true },
     { scenario: 'inicia y detiene el dispatcher OneSignal sin cargar VAPID', early: false },
     { scenario: 'drena una sola vez tras un fallo de recuperación y otra señal', early:false, crash:true },
+    { scenario: 'una caída durante el drenaje eleva el código de salida sin cerrar dos veces', early:false, crashDuring:true },
     { scenario: 'si una cola falla igualmente cierra las demás', early:false, queueFails:true },
     { scenario: 'un error de HTTP por callback también informa del fallo', early:false, httpFails:true },
     { scenario: 'un error al cerrar Socket.IO no cancela el drenaje', early:false, ioFails:true },
@@ -84,6 +85,7 @@ describe("installCrashProcessHandlers", () => {
       if (stuck) vi.useFakeTimers();
       if (crash) drain('uncaughtException');
       else listeners.get('SIGTERM')!();
+      if ('crashDuring' in options) drain('uncaughtException');
       listeners.get('SIGINT')!();
       if (beforeListen) ready();
       if (early) finishRecovery();
@@ -97,7 +99,7 @@ describe("installCrashProcessHandlers", () => {
         return;
       }
       await vi.waitFor(() => expect(exit).toHaveBeenCalled());
-      const failed = crash || closeFails || 'queueFails' in options || 'httpFails' in options || 'ioFails' in options;
+      const failed = crash || 'crashDuring' in options || closeFails || 'queueFails' in options || 'httpFails' in options || 'ioFails' in options;
       expect(exit).toHaveBeenCalledExactlyOnceWith(failed ? 1 : 0);
       expect(boot).toHaveBeenCalledTimes(beforeListen ? 0 : 1);
       expect(closed.close).toHaveBeenCalledTimes(3);

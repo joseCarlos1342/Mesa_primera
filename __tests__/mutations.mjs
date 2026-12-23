@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['index', 'exitCode = Math.max(exitCode, requestedCode);', 'if (!shuttingDown) exitCode = requestedCode;', 'CrashProcessHandlers', 'una caída durante el drenaje'],
+  ['services/community', 'await answer(search.key, invitation.id);', '', 'community-socket', 'no entrega condiciones obsoletas cuando cambia la entrada'],
+  ['rooms/RecoveredDiscardRoom', 'if (connected.length !== this.roster.size) return;', '', 'SupabaseRecovery', 'el reparto espera al último transporte'],
   ['rooms/commands/BetaTransferCommand', "if (room.clientMap.get(client.sessionId) !== client || room.spectators.has(client.sessionId)) return;", '', 'BetaTransferCommand', 'la respuesta tardía respeta el estado del transporte'],
   ['services/engine-health', 'if (seats > 0) activeGames++', 'activeGames++', 'beta-server', 'una sala sin plazas reservadas no bloquea'],
   ['services/beta-bridge', 'if (++requests > 200)', 'if (++requests >= 200)', 'beta-bridge', 'el límite de coordinación admite 200 solicitudes'],
@@ -21,7 +24,7 @@ const mutations = [
   ['services/LiveKitAuthorizationService', "typeof body.roomId !== 'string' || ", '', 'LiveKitAuthorizationService', 'rechaza identificadores sin texto'],
   ['services/voice-removals', 'if (running) return;', '', 'LiveKitModerationService', 'un proveedor lento no solapa dos lotes'],
   ['rooms/voice-authorization', 'identity && previous.supabaseUserId === next.supabaseUserId', 'identity', 'voice-authorization', 'transfiere la voz solo al mismo usuario'],
-  ['rooms/RecoveredDiscardRoom', 'if (capture.checkpointVersion < seat.version) return false;', '', 'SupabaseRecovery', 'descarta lecturas anteriores sin reenviar cartas'],
+  ['rooms/RecoveredDiscardRoom', 'if (capture.checkpointVersion < this.latestVersion) return false;', '', 'SupabaseRecovery', 'descarta lecturas anteriores sin reenviar cartas'],
   ['rooms/RecoveredDiscardRoom', "if (!mano) throw new Error('Descarte no disponible');", 'if (!mano) return;', 'SupabaseRecovery', 'no habilita descartes sin Mano'],
   ['rooms/RecoveredDiscardRoom', "if (this.live(client)) client.send('recovery-unavailable',{});", "client.send('recovery-unavailable',{});", 'SupabaseRecovery', 'solo entrega el error de la operación'],
   ['services/RecoverySuccessor', 'mano.publicState.cardCount !== 4 || new Set(pending).size !== pending.length ||', 'mano.publicState.cardCount !== 4 ||', 'SupabaseRecovery', 'rechaza partidas sin estado y descartes duplicados'],
