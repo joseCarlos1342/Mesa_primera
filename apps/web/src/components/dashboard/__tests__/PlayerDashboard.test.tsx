@@ -36,6 +36,13 @@ describe('PlayerDashboard', () => {
     jest.clearAllMocks()
   })
 
+  it('mantiene el saldo confirmado si la lista de movimientos está ausente', async () => {
+    mockGetWalletData.mockResolvedValueOnce({ wallet: { balance_cents: 125000 } } as never)
+    render(<PlayerDashboard />)
+    expect(await screen.findByText('1.250')).toBeInTheDocument()
+    expect(screen.getByText(/aún no tienes movimientos/i)).toBeInTheDocument()
+  })
+
   it('prioriza datos nuevos del servidor frente a una consulta pendiente', async () => {
     let finish = () => {}
     mockGetWalletData.mockImplementationOnce(() => new Promise(resolve => {

@@ -115,6 +115,41 @@ describe('NotificationCenter', () => {
     jest.spyOn(window, 'Audio').mockImplementation(() => ({ volume: 0, play: jest.fn().mockResolvedValue(undefined) } as unknown as HTMLAudioElement))
   })
 
+  it('limita el contador visible y cierra el panel sin marcar lecturas', async () => {
+    setupSupabase(Array.from({ length: 10 }, (_, index) => ({ ...notifications[0], id: 'n' + index })))
+    render(<NotificationCenter userId="user-1" />)
+    fireEvent.click(await screen.findByText('9+'))
+    expect(screen.getByText('10 sin leer')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar notificaciones' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(updateSelectMock).not.toHaveBeenCalled()
+  })
+
+  it('descarta avisos recibidos después de cambiar de titular', async () => {
+    const { rerender } = render(<NotificationCenter userId="user-1" />)
+    await screen.findByText('1')
+    const old = realtimeHandler!
+    setupSupabase([])
+    rerender(<NotificationCenter userId="user-2" />)
+    await act(async () => old({ new: { ...notifications[0], id: 'antigua' } }))
+    expect(window.Audio).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    expect(screen.getByText('Estás al día.')).toBeVisible()
+  })
+
+  it.each([{ data: null }, { data: [{ id: 'n1', read_at: null }] }])(
+    'mantiene el aviso sin leer hasta confirmar la marca de tiempo %j', async ({ data }) => {
+      updateResult = { data, error: null }
+      render(<NotificationCenter userId="user-1" />)
+      fireEvent.click(await screen.findByText('1'))
+      const mark = screen.getByRole('button', { name: /marcar todas como leídas/i })
+      await act(async () => fireEvent.click(mark))
+      expect(updateSelectMock).toHaveBeenCalledTimes(1)
+      expect(mark).toBeEnabled()
+      expect(screen.getByText('1 sin leer')).toBeVisible()
+    },
+  )
+
   it('carga notificaciones iniciales y muestra contador de no leídas', async () => {
     render(<NotificationCenter userId="user-1" />)
 

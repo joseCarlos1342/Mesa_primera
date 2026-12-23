@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 26,
-    "branches": 202,
-    "functions": 7,
-    "lines": 26
+    "statements": 17,
+    "branches": 147,
+    "functions": 4,
+    "lines": 17
   },
   "game-server": {
     "statements": 0,
@@ -140,7 +140,23 @@
       "apps/web/src/lib/security/beta-registration.ts",
       "apps/web/src/lib/security/beta-campaign.ts",
       "apps/web/src/lib/security/beta-target.ts",
-      "apps/web/src/config/table-presets.ts"
+      "apps/web/src/config/table-presets.ts",
+      "apps/web/src/components/NotificationCenter.tsx",
+      "apps/web/src/components/OneSignalPushOptIn.tsx",
+      "apps/web/src/components/OrientationPortrait.tsx",
+      "apps/web/src/components/PWAInstallPrompt.tsx",
+      "apps/web/src/components/providers/AppLockProvider.tsx",
+      "apps/web/src/components/dashboard/PlayerDashboard.tsx",
+      "apps/web/src/components/navigation/BottomNav.tsx",
+      "apps/web/src/components/IssueAttachmentList.tsx",
+      "apps/web/src/components/rules/RulebookAccordion.tsx",
+      "apps/web/src/components/DeviceSetup.tsx",
+      "apps/web/src/components/pwa-lock-screen.tsx",
+      "apps/web/src/components/dashboard/beta-guide.tsx",
+      "apps/web/src/components/player/PlayerSheet.tsx",
+      "apps/web/src/components/player/Reference.tsx",
+      "apps/web/src/components/player/bug-report.tsx",
+      "apps/web/src/app/(player)/replays/mesa/[roomId]/page.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

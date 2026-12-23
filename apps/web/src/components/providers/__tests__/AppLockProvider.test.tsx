@@ -516,6 +516,27 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       expect(screen.getByTestId('locked')).toHaveTextContent('true')
     })
 
+    it('no pide desbloqueo al navegador si se perdió la credencial local', async () => {
+      localStorage.setItem('mesa_primera_app_lock_enabled:test-user', 'true')
+      const get = jest.fn()
+      Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get } })
+      await act(async () => { renderProvider() })
+      await act(async () => { screen.getByTestId('unlock-btn').click() })
+      expect(get).not.toHaveBeenCalled()
+      expect(screen.getByTestId('locked')).toHaveTextContent('true')
+    })
+
+    it('no migra la preferencia de una cuenta desmontada durante la consulta del dispositivo', async () => {
+      const supported = Promise.withResolvers<boolean>()
+      jest.spyOn(PublicKeyCredential, 'isUserVerifyingPlatformAuthenticatorAvailable').mockReturnValue(supported.promise)
+      localStorage.setItem('mesa_primera_app_lock_enabled', 'true')
+      const view = renderProvider()
+      view.unmount()
+      await act(async () => supported.resolve(true))
+      expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBe('true')
+      expect(localStorage.getItem('mesa_primera_app_lock_enabled:test-user')).toBeNull()
+    })
+
     it('rechaza una credencial diferente a la inscrita', async () => {
       localStorage.setItem('mesa_primera_app_lock_enabled:test-user', 'true')
       localStorage.setItem('mesa_primera_lock_credential_id:test-user', 'CQ==')
@@ -525,6 +546,19 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       await act(async () => { renderProvider() })
       await act(async () => { screen.getByTestId('unlock-btn').click() })
       expect(screen.getByTestId('locked')).toHaveTextContent('true')
+    })
+
+    it('evita dos altas biométricas simultáneas y libera el bloqueo al cancelar', async () => {
+      const pending = Promise.withResolvers<null>()
+      const create = jest.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(null)
+      Object.defineProperty(navigator, 'credentials', { configurable: true, value: { create } })
+      await act(async () => { render(<AppLockProvider userId="test-user"><ControlConsumer /></AppLockProvider>) })
+      const button = screen.getByTestId('enroll-btn')
+      await act(async () => { button.click(); button.click() })
+      expect(create).toHaveBeenCalledTimes(1)
+      await act(async () => pending.resolve(null))
+      await act(async () => button.click())
+      expect(create).toHaveBeenCalledTimes(2)
     })
 
     it('enroll retorna error cuando falla la persistencia local inesperadamente', async () => {

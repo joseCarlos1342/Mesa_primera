@@ -118,7 +118,6 @@ export function PWAInstallPrompt({ loginAt }: { loginAt?: string }) {
   };
 
   const handleInstall = async () => {
-    if (busy) return;
     if (!deferredPrompt) {
       setShowGuide(true);
       return;

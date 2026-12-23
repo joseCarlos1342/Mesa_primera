@@ -279,3 +279,18 @@ it('publica el anexo aparte de las reglas oficiales y escapa etiquetas', async (
   expect(local.getByRole('listitem')).toHaveTextContent('Lunes')
   expect(local.getByText('<script>texto</script>')).toBeInTheDocument()
 })
+
+it('preserva subtítulos, listas ordenadas y numeración inicial del anexo', async () => {
+  jest.mocked(getRulebook).mockResolvedValueOnce('## Ingreso\r\n\r\n3. Presenta tu **código**\n4. Toma asiento')
+  render(<PublicRulesPage />)
+  const local = within(await screen.findByRole('region', { name: 'Anexo del local' }))
+  expect(local.getByRole('heading', { name: 'Ingreso', level: 4 })).toBeVisible()
+  expect(local.getByRole('list')).toHaveAttribute('start', '3')
+  expect(local.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Presenta tu código', 'Toma asiento'])
+})
+
+it('distingue un anexo inaccesible de uno vacío', async () => {
+  jest.mocked(getRulebook).mockRejectedValueOnce(new Error('offline'))
+  render(<PublicRulesPage />)
+  expect(await screen.findByText('No se pudo cargar el anexo del local.')).toBeVisible()
+})

@@ -118,6 +118,47 @@ it('si se deniega el permiso conserva el formulario de texto y su motivo', async
   expect(createSupportIssue).toHaveBeenCalledWith({ category: 'beta_bug', message: '[Bug beta · Inicio] No entendí cómo hacerlo · El historial' })
 })
 
+it('copia la referencia confirmada y ofrece selección manual si el navegador lo impide', async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  const writeText = jest.fn().mockRejectedValueOnce(new Error('denegado')).mockResolvedValueOnce(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  try {
+    jest.mocked(createSupportIssue).mockResolvedValueOnce({ data: { ticket_id: '', message_id: 'm' } })
+      .mockResolvedValueOnce({ data: { ticket_id: 'interno', message_id: 'm', display_reference: 'R-123' } })
+    render(<BugReport origin="Inicio" compact />)
+    open()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'No veo el historial' } })
+    click('Enviar')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/confirmar/)
+    expect(screen.queryByText('Referencia')).toBeNull()
+    click('Enviar')
+    await screen.findByRole('status')
+    click('Copiar R-123')
+    expect(await screen.findByText(/Selecciona el código/)).toBeVisible()
+    click('Copiar R-123')
+    expect(await screen.findByText('Copiado')).toBeVisible()
+    expect(writeText.mock.calls).toEqual([['R-123'], ['R-123']])
+  } finally {
+    if (original) Object.defineProperty(navigator, 'clipboard', original)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+it('el botón compacto no hereda el recordatorio ni el borrador al cambiar de cuenta', () => {
+  sessionStorage.setItem('mesa:beta:report:a', '1')
+  const { rerender } = render(<BugReport origin="Lobby" compact playerId="a" />)
+  expect(screen.getByRole('button', { name: /Reporte pendiente/ })).toBeVisible()
+  open()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Borrador privado' } })
+  rerender(<BugReport origin="Lobby" compact />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText(/Reporte pendiente/)).toBeNull()
+  open()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
+  expect(sessionStorage.getItem('mesa:beta:report:a')).toBe('1')
+})
+
 it('en la mesa no usa el micrófono y recuerda solo la marca de ese jugador al volver al lobby', async () => {
   const table = render(view('Mesa'))
   open()

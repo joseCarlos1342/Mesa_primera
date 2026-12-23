@@ -8,7 +8,6 @@ type ScreenOrientationWithLock = ScreenOrientation & {
 }
 
 function getIsMobile(): boolean {
-  if (typeof window === "undefined") return false
   return (
     /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
     ("ontouchstart" in window &&
@@ -22,7 +21,6 @@ function getIsMobile(): boolean {
  */
 export function OrientationPortrait() {
   useEffect(() => {
-    if (typeof window === "undefined") return
     if (!getIsMobile()) return
 
     const orientation = window.screen.orientation as

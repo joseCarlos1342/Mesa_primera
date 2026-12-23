@@ -17,7 +17,13 @@ function clock(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map(part => String(part).padStart(2, '0')).join(':')
 }
 
-export function BugReport({ origin, playerId, compact = false }: { readonly origin: Origin, readonly playerId?: string, readonly compact?: boolean }) {
+type ReportProps = { readonly origin: Origin, readonly playerId?: string, readonly compact?: boolean }
+
+export function BugReport(props: ReportProps) {
+  return <PlayerReport key={props.playerId} {...props} />
+}
+
+function PlayerReport({ origin, playerId, compact = false }: ReportProps) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [kind, setKind] = useState<string>(reportKinds[0])
@@ -45,11 +51,10 @@ export function BugReport({ origin, playerId, compact = false }: { readonly orig
     }
   }, [marker])
 
-  function mark(pending: boolean) {
-    if (!marker) return
+  function mark(key: string, pending: boolean) {
     try {
-      if (pending) sessionStorage.setItem(marker, '1')
-      else sessionStorage.removeItem(marker)
+      if (pending) sessionStorage.setItem(key, '1')
+      else sessionStorage.removeItem(key)
       setMarked(pending)
       setErrorMessage('')
       if (pending) setOpen(false)
@@ -66,7 +71,6 @@ export function BugReport({ origin, playerId, compact = false }: { readonly orig
   }
 
   async function send() {
-    if (!canSend) return
     setSending(true)
     setErrorMessage('')
     try {
@@ -78,7 +82,7 @@ export function BugReport({ origin, playerId, compact = false }: { readonly orig
         return
       }
       setReference(result.data.display_reference ?? result.data.ticket_id)
-      if (marked) mark(false)
+      if (marked && marker) mark(marker, false)
       setAttempt(null)
       recorder.discard()
       setDraft('')
@@ -124,7 +128,7 @@ export function BugReport({ origin, playerId, compact = false }: { readonly orig
             type="button"
             className={`${playerButton.primary} w-full disabled:opacity-60`}
             disabled={!canSend}
-            onClick={send}
+            onClick={canSend ? send : undefined}
           >
             {sending ? 'Enviando…' : audio ? 'Enviar audio' : 'Enviar'}
           </button>
@@ -135,12 +139,12 @@ export function BugReport({ origin, playerId, compact = false }: { readonly orig
         ) : (
           <div className="space-y-4">
             {inGame && marker && !marked && (
-              <button type="button" className={`${playerButton.secondary} w-full`} disabled={sending} onClick={() => mark(true)}>
+              <button type="button" className={`${playerButton.secondary} w-full`} disabled={sending} onClick={() => mark(marker, true)}>
                 <Bookmark className="size-5 shrink-0" aria-hidden="true" />Marcar para contar después
               </button>
             )}
-            {marked && !active && !audio && (
-              <button type="button" className={`${playerButton.secondary} w-full`} disabled={sending} onClick={() => mark(false)}>
+            {marked && marker && !active && !audio && (
+              <button type="button" className={`${playerButton.secondary} w-full`} disabled={sending} onClick={() => mark(marker, false)}>
                 Quitar recordatorio
               </button>
             )}

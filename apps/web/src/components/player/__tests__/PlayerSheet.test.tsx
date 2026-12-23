@@ -36,6 +36,13 @@ describe('PlayerSheet', () => {
     expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-describedby')
   })
 
+  it('deja pasar teclas de escritura sin cerrar el diálogo', () => {
+    const close = jest.fn()
+    render(<PlayerSheet open title="Editar" onClose={close}><input aria-label="Dato" /></PlayerSheet>)
+    expect(fireEvent.keyDown(screen.getByLabelText('Dato'), { key: 'a' })).toBe(true)
+    expect(close).not.toHaveBeenCalled()
+  })
+
   it('cierra con Escape', () => {
     const onClose = jest.fn()
     render(
