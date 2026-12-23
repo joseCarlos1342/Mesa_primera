@@ -7,19 +7,34 @@
     "lines": 247
   },
   "game-server": {
-    "statements": 347,
-    "branches": 450,
-    "functions": 44,
-    "lines": 143
+    "statements": 224,
+    "branches": 256,
+    "functions": 28,
+    "lines": 99
   },
   "exclusions": {
     "apps/web/src/types/supabase.ts": "0caf78ce15e7fbb4b5fb8a2ff556ca1cdb6a05cb",
     "apps/web/src/types/admin-search.ts": "65df8e8210229f0350fefa46c4219a3c6f7aba21"
   },
   "postgres": {
-    "statements": 322,
-    "branches": 410,
-    "functions": 44,
-    "lines": 130
+    "statements": 209,
+    "branches": 243,
+    "functions": 28,
+    "lines": 92
+  },
+  "complete": {
+    "web": [
+      "apps/web/src/app/(auth)/auth-actions.ts",
+      "apps/web/src/app/actions/admin-issues.ts"
+    ],
+    "game-server": [
+      "apps/game-server/src/rooms/MesaRoom.ts",
+      "apps/game-server/src/rooms/core/ConnectionManager.ts",
+      "apps/game-server/src/rooms/core/RecoverySnapshot.ts",
+      "apps/game-server/src/rooms/core/WaitingRoom.ts",
+      "apps/game-server/src/services/CrashRecoveryService.ts",
+      "apps/game-server/src/services/RecoveryCoordination.ts",
+      "apps/game-server/src/services/SupabaseService.ts"
+    ]
   }
 }

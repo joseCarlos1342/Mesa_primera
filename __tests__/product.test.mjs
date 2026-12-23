@@ -59,3 +59,31 @@ test('una línea con dos sentencias queda cubierta si se ejecuta una de ellas', 
   assert.deepEqual(gaps.statements,[3,8,8])
   assert.deepEqual(gaps.lines,[8])
 })
+
+test('una mejora global no compensa una regresión en un módulo al 100 %', () => {
+  const full = { total: 100000, covered: 100000 }
+  const row = { branches: full, statements: full, functions: full, lines: full }
+  const limits = { branches: 10, statements: 10, functions: 10, lines: 10 }
+  const files = ['MesaRoom.ts','otro.ts']
+  for (const key of Object.keys(limits)) {
+    const pending = { ...row, [key]: { ...full, covered: 99999, pct: 100 } }
+    const errors = check(files, {'MesaRoom.ts': pending, 'otro.ts': row}, limits, ['MesaRoom.ts'])
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /MesaRoom\.ts/)
+    assert.ok(errors[0].includes(key))
+    assert.deepEqual(check(files, {'MesaRoom.ts': row,'otro.ts': pending}, limits, ['MesaRoom.ts']), [])
+  }
+})
+
+test('un módulo protegido no puede desaparecer ni quedar sin código medido', () => {
+  const zero = { total: 0, covered: 0 }
+  const row = { branches: zero, statements: zero, functions: zero, lines: zero }
+  const limits = { branches: 0, statements: 0, functions: 0, lines: 0 }
+  assert.match(check(['otro.ts'], {'otro.ts': row}, limits, ['MesaRoom.ts']).join(), /MesaRoom\.ts/)
+  assert.match(check(['MesaRoom.ts'], {'MesaRoom.ts': row}, limits, ['MesaRoom.ts']).join(), /MesaRoom\.ts/)
+})
+
+test('las funciones con contador negativo se cuentan como pendientes', () => {
+  const data = {s:{}, f:{1:-1}, fnMap:{1:{decl:{start:{line:8}}}}, b:{}}
+  assert.deepEqual(uncovered(data), {functions:[8]})
+})
