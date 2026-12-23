@@ -19,6 +19,8 @@ class Evidencia(unittest.TestCase):
     def suite(self, *statuses, minimum=1, expected=None):
         test = {"projectName": "general", "results": [{"status": s} for s in statuses]}
         if statuses and statuses[0] == "failed":
+            test["results"][0].update(duration=3050, steps=[
+                {"duration": 300}, {"duration": 2750, "title": "dato privado", "error": {"message": "dato privado"}}])
             test["results"][0]["error"] = {"message": "dato privado", "location": {
                 "file": "/directorio/ayuda.ts", "line": 4}}
         spec = {"file": "mesa.spec.ts", "title": "reserva", "line": 12, "tests": [test]}
@@ -44,6 +46,7 @@ class Evidencia(unittest.TestCase):
         self.assertNotIn("dato privado", text)
         self.assertNotIn("/directorio", text)
         case = json.loads(text)["cases"][0]
+        self.assertEqual((case["durationMs"], case["failedStep"]), (3050, 2))
         self.assertEqual((case["failureFile"], case["failureLine"]), ("ayuda.ts", 4))
 
     def test_conserva_el_inventario_de_la_primera_vuelta(self):

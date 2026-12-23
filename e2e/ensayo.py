@@ -60,6 +60,9 @@ def results(suites):
                 failed_attempt = next((a for a in attempts if a["status"] != "passed"), {})
                 location = (failed_attempt.get("error") or {}).get("location") or {}
                 yield {
+                    "durationMs": sum(a.get("duration", 0) for a in attempts),
+                    "failedStep": next((i for i, step in enumerate(failed_attempt.get("steps", []), 1)
+                                        if step.get("error")), None),
                     "failureFile": Path(location.get("file", "")).name,
                     "failureLine": location.get("line"),
                     "file": spec["file"], "line": spec["line"], "title": spec["title"],
@@ -89,7 +92,8 @@ def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None)
     print(f"{name} · {len(cases) - len(failed)} de {len(cases)} aprobadas", flush=True)
     for case in sorted(failed, key=lambda c: c["status"] in ("skipped", "missing"))[:5]:
         print(case["file"], case["line"], case["status"],
-              case["failureFile"], case["failureLine"] or "", flush=True)
+              case["failureFile"], case["failureLine"] or "", "paso", case["failedStep"] or "-",
+              case["durationMs"], "ms", flush=True)
     require(complete, "Inventario incompleto, duplicado o distinto en " + name)
     require(ok, "Fallos, omisiones o reintentos en " + name)
     return inventory

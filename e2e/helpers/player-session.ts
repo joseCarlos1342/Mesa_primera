@@ -36,10 +36,10 @@ export async function enterPlayerCredentials(page: Page, phone: string, pin: str
 }
 
 /** Login de jugador por celular + PIN y verificación del dispositivo si se solicita. */
-export async function loginPlayer(page: Page) {
-  const { phone, pin, otp } = requirePlayerQaCredentials()
+export async function loginPlayer(page: Page, account?: PlayerLogin & { device: string }) {
+  const { phone, pin, otp } = account ?? requirePlayerQaCredentials()
   await page.goto('/login/player')
-  const device = process.env.E2E_TRUSTED_DEVICE_ID?.trim()
+  const device = account?.device ?? process.env.E2E_TRUSTED_DEVICE_ID?.trim()
   if (device) {
     await page.context().addCookies([{
       name: 'device_trusted_id', value: device, url: new URL(page.url()).origin, httpOnly: true, sameSite: 'Lax',
