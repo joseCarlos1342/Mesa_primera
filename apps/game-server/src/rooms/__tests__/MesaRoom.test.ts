@@ -19368,28 +19368,33 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(internalRoom.turnTimer).toBeUndefined();
       expect(internalRoom.showdownAutoTimer).toBeUndefined();
 
-      const ana = await colyseus.connectTo(room, {
-        userId: 'user-a', nickname: 'Otra Ana', avatarUrl: 'other', chips: 10_000_000,
+      // Vuelve primero quien tiene el turno. La mesa aún espera al resto.
+      const beto = await colyseus.connectTo(room, {
+        userId: 'user-b', nickname: 'Otro Beto', avatarUrl: 'other', chips: 10_000_000,
       });
-      expect(internalRoom.seatOrder).toEqual([ana.sessionId, 'old-session-b']);
-      expect(room.state.players.get(ana.sessionId)?.totalMainBet).toBe(1_000_000);
-      expect(room.state.players.get(ana.sessionId)?.connected).toBe(true);
+      expect(internalRoom.seatOrder).toEqual(['old-session-a', beto.sessionId]);
+      expect(room.state.turnPlayerId).toBe(beto.sessionId);
+      expect(room.state.players.get(beto.sessionId)?.hasActed).toBe(false);
       expect(internalRoom.turnTimer).toBeUndefined();
-
-      room.state.turnPlayerId = ana.sessionId;
-      room.state.players.get(ana.sessionId)!.hasActed = false;
-      ana.send('action', { action: 'paso' });
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(room.state.players.get(ana.sessionId)?.hasActed).toBe(false);
+      const synced = new Promise<void>(resolve => beto.onMessage('room-config', () => resolve()));
+      beto.send('action', { action: 'paso' });
+      beto.send('request-resync');
+      await synced;
+      expect(room.state.players.get(beto.sessionId)?.hasActed).toBe(false);
+      expect(room.state.turnPlayerId).toBe(beto.sessionId);
 
       await expect(colyseus.connectTo(room, {
         userId: 'outsider', nickname: 'Outsider', avatarUrl: 'outsider', chips: 10_000_000,
       })).rejects.toThrow('recuperación');
       expect(room.state.players.size).toBe(2);
 
-      const beto = await colyseus.connectTo(room, {
-        userId: 'user-b', nickname: 'Otro Beto', avatarUrl: 'other', chips: 10_000_000,
+      const ana = await colyseus.connectTo(room, {
+        userId: 'user-a', nickname: 'Otra Ana', avatarUrl: 'other', chips: 10_000_000,
       });
+      expect(room.state.players.get(ana.sessionId)?.totalMainBet).toBe(1_000_000);
+      expect(room.state.players.get(ana.sessionId)?.connected).toBe(true);
+      expect(room.state.activeManoId).toBe(ana.sessionId);
+      expect(room.state.turnPlayerId).toBe(beto.sessionId);
        expect(internalRoom.seatOrder).toEqual([ana.sessionId, beto.sessionId]);
        expect(room.state.players.get(beto.sessionId)?.declinedGuerraJuegoBet).toBe(true);
        expect(internalRoom.recoveryLocked).toBe(false);
@@ -19558,6 +19563,107 @@ describe('MesaRoom via Colyseus Testing', () => {
       } finally { pauseUnlock.mockRestore(); }
       return room;
     }
+
+    it.each(['estado inválido','turno ausente','orden incompleto','escritura interrumpida','confirmación perdida','permiso rechazado','cambio de roster'])(
+      'conserva el bloqueo y los aportes durante la reanudación ante %s', async cause => {
+        const room = await heartbeatRoom();
+        const save = vi.mocked(SupabaseService.recordRecoveryRosterCheckpoint).mockClear();
+        const resolve = vi.mocked(SupabaseService.resolveRecoveryIncident).mockClear();
+        const renew = vi.mocked(SupabaseService.renewResumedGameLease).mockClear();
+        const alert = vi.mocked(AlertService.recoveryManualReview).mockClear();
+        vi.mocked(SupabaseService.refundPlayer).mockClear();
+        vi.mocked(SupabaseService.awardPot).mockClear();
+        const originalPot = room.state.pot;
+        const chips = Array.from(room.state.players.values(), player => player.chips);
+        const discard = vi.spyOn(room, 'disconnect').mockResolvedValue(undefined);
+        const invalid = ['estado inválido','turno ausente','orden incompleto'].includes(cause);
+        if (cause === 'estado inválido') room.state.activeManoId = 'jugador-ausente';
+        if (cause === 'turno ausente') room.state.turnPlayerId = 'jugador-ausente';
+        if (cause === 'orden incompleto') room.seatOrder.pop();
+        if (cause === 'escritura interrumpida') save.mockRejectedValueOnce(Error('falló la copia'));
+        if (cause === 'confirmación perdida') {
+          resolve.mockResolvedValueOnce({success:false, updated:false, uncertain:true});
+          vi.mocked(SupabaseService.confirmRecoveryResumed).mockResolvedValueOnce(false);
+          alert.mockRejectedValueOnce(Error('canal no disponible'));
+        }
+        if (cause === 'permiso rechazado') {
+          renew.mockResolvedValueOnce(false);
+          alert.mockRejectedValueOnce(Error('canal no disponible'));
+        }
+        if (cause === 'cambio de roster') renew.mockImplementationOnce(async () => {
+          room.noteRecoveryRosterChange();
+          return true;
+        });
+        try {
+          await room.unlockRecoveryWhenRosterReturns();
+          expect(room.recoveryLocked).toBe(true);
+          expect(room.turnTimer).toBeUndefined();
+          expect(save).toHaveBeenCalledTimes(invalid ? 0 : 1);
+          expect(resolve).toHaveBeenCalledTimes(invalid || cause === 'escritura interrumpida' ? 0 : 1);
+          expect(renew).toHaveBeenCalledTimes(['permiso rechazado','cambio de roster'].includes(cause) ? 1 : 0);
+          expect(discard).toHaveBeenCalledTimes(cause === 'permiso rechazado' ? 0 : 1);
+          expect(room.financialReviewLocked).toBe(cause === 'permiso rechazado');
+          expect(alert).toHaveBeenCalledTimes(['confirmación perdida','permiso rechazado'].includes(cause) ? 1 : 0);
+          expect(room.state.pot).toBe(originalPot);
+          expect(Array.from(room.state.players.values(), player => player.chips)).toEqual(chips);
+          expect(SupabaseService.refundPlayer).not.toHaveBeenCalled();
+          expect(SupabaseService.awardPot).not.toHaveBeenCalled();
+        } finally {
+          discard.mockRestore();
+        }
+      },
+    );
+
+    it.each(['activeManoId','turnPlayerId','phase','partida','orden','asiento'] as const)(
+      'prueba la identidad en la reanudación si cambia %s mientras se guarda la partida', async key => {
+        const room = await heartbeatRoom();
+        const discard = vi.spyOn(room, 'disconnect').mockResolvedValue(undefined);
+        const resolve = vi.mocked(SupabaseService.resolveRecoveryIncident).mockClear();
+        const save = vi.mocked(SupabaseService.recordRecoveryRosterCheckpoint).mockClear();
+        save.mockImplementationOnce(async () => {
+          if (key === 'orden') room.seatOrder.reverse();
+          else if (key === 'asiento') room.seatOrder.pop();
+          else if (key === 'partida') room.currentGameId = 'otra';
+          else if (key === 'phase') room.state.phase = 'DESCARTE';
+          else room.state[key] = room.seatOrder.find(id => id !== room.state[key])!;
+          return true;
+        });
+        try {
+          await room.unlockRecoveryWhenRosterReturns();
+          expect(save).toHaveBeenCalledOnce();
+          expect(resolve).not.toHaveBeenCalled();
+          expect(room.recoveryLocked).toBe(true);
+          expect(room.turnTimer).toBeUndefined();
+          expect(discard).toHaveBeenCalledOnce();
+        } finally {
+          discard.mockRestore();
+        }
+      },
+    );
+
+    it.each(['activeManoId','turnPlayerId','titulares','orden'] as const)(
+      'prueba la identidad en la reanudación antes del guardado cuando cambian %s', async key => {
+        const room = await heartbeatRoom();
+        const discard = vi.spyOn(room, 'disconnect').mockResolvedValue(undefined);
+        const save = vi.mocked(SupabaseService.recordRecoveryRosterCheckpoint).mockClear();
+        const resolve = vi.mocked(SupabaseService.resolveRecoveryIncident).mockClear();
+        if (key === 'orden') room.seatOrder.reverse();
+        else if (key === 'titulares') {
+          const [a,b] = Array.from(room.state.players.values());
+          [a.supabaseUserId,b.supabaseUserId] = [b.supabaseUserId,a.supabaseUserId];
+        } else room.state[key] = room.seatOrder.find(id => id !== room.state[key])!;
+        try {
+          await room.unlockRecoveryWhenRosterReturns();
+          expect(save).not.toHaveBeenCalled();
+          expect(resolve).not.toHaveBeenCalled();
+          expect(discard).toHaveBeenCalledOnce();
+          expect(room.recoveryLocked).toBe(true);
+          expect(room.turnTimer).toBeUndefined();
+        } finally {
+          discard.mockRestore();
+        }
+      },
+    );
 
     it('heartbeat: espera el roster confirmado y serializa renovaciones de la misma mano', async () => {
       const room = await heartbeatRoom();
