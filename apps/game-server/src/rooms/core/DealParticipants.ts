@@ -85,3 +85,40 @@ function stillDealing(deal: ActiveDeal, player: Player): boolean {
 export function finishDeal(room: MesaRoom, participants: DealParticipant[]): void {
   if (activeDeals.get(room)?.participants === participants) activeDeals.delete(room);
 }
+
+/** El intervalo terminó, pero los asientos siguen protegidos hasta entregar el turno. */
+export function scheduleDealTransition(
+  room: MesaRoom,
+  participants: DealParticipant[],
+  delayMs: number,
+  advance: () => void,
+): void {
+  const resume = () => {
+    const deal = activeDeals.get(room);
+    if (deal?.participants !== participants || deal.phase !== room.state.phase
+        || room.financialReviewLocked || room.recoveryLocked) return;
+    const dealt = new Set<string>();
+    let waiting = false;
+    for (const participant of participants) {
+      const player = resolveDealParticipant(room, participant);
+      if (!player) return lockInterruptedDeal(room);
+      const cards = player.cards.split(',').filter(Boolean);
+      const count = cards.length;
+      for (const card of cards) {
+        if (dealt.has(card)) return lockInterruptedDeal(room);
+        dealt.add(card);
+      }
+      if ((deal.phase === 'PIQUE_DEAL' && count !== 2) || (deal.phase === 'COMPLETAR' && count !== 4)) {
+        return lockInterruptedDeal(room);
+      }
+      if (!player.connected) waiting = true;
+    }
+    if (waiting) {
+      room.clock.setTimeout(resume, 1000);
+      return;
+    }
+    finishDeal(room, participants);
+    advance();
+  };
+  room.clock.setTimeout(resume, delayMs);
+}

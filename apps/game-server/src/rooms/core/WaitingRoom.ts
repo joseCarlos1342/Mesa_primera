@@ -2,7 +2,7 @@ import type { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
-import { syncPlayerWallet } from "./WalletSync";
+import { lastCreditedDeposit, syncPlayerWalletChecked } from "./WalletSync";
 import {
   isRechargeWaitMinutes,
   isRechargeWaitVoteSettled,
@@ -74,7 +74,7 @@ function setRechargeTargets(room: MesaRoom, ids: string[]) {
 
 // Los callbacks pertenecen al mismo asiento, incluso tras varias reconexiones.
 // Un ingreso nuevo después de una salida definitiva obtiene otra referencia.
-const waitingSeats = new WeakMap<Player, { sessionId: string }>();
+const waitingSeats = new WeakMap<Player, { sessionId: string; previousDeposit?: number }>();
 function waitingSeat(player: Player) {
   let seat = waitingSeats.get(player);
   if (!seat) {
@@ -125,6 +125,14 @@ function currentOccupant(room: MesaRoom, seat: { sessionId: string }) {
   return player && waitingSeats.get(player) === seat ? player : undefined;
 }
 
+function notifySeat(room: MesaRoom, sessionId: string, type: string, data: object) {
+  try {
+    room.clientMap.get(sessionId)?.send(type, data);
+  } catch {
+    console.warn('[WaitingRoom] No se pudo notificar al asiento.');
+  }
+}
+
 function startBrokeTimer(room: MesaRoom, player: Player) {
   const sessionId = player.id;
   clearBrokeTimer(room, sessionId);
@@ -135,7 +143,13 @@ function startBrokeTimer(room: MesaRoom, player: Player) {
     room.waitingRoom.brokeTimers.delete(sessionId);
     const p = currentOccupant(room, seat);
     if (p && (p.lobbyStatus === "broke_choosing" || p.lobbyStatus === "broke_rejected")) {
-      room.clientMap.get(sessionId)?.send("broke-timeout", {});
+      // El cobro pendiente decide si la recarga alcanza. No expulsar al titular
+      // ni dejarlo sin plazo en caso de que siga necesitando fichas.
+      if (room.waitingRoom.debtInFlight.has(sessionId) && p.chips >= room.state.minPique) {
+        startBrokeTimer(room, p);
+        return;
+      }
+      notifySeat(room, sessionId, "broke-timeout", {});
       room.removePlayer(sessionId);
     }
   }, room.waitingRoomTimeouts().brokeChoice);
@@ -183,10 +197,11 @@ export async function handleBrokeChoice(room: MesaRoom, client: Client, message:
     const current = currentOccupant(room, seat);
     if (!current || current.lobbyStatus !== st) return;
     if (pending !== true) {
-      room.clientMap.get(sessionId)?.send("recharge-not-found", { verifiable: pending !== null });
+      notifySeat(room, sessionId, "recharge-not-found", { verifiable: pending !== null });
       return;
     }
     clearBrokeTimer(room, sessionId);
+    seat.previousDeposit = lastCreditedDeposit(room, current.supabaseUserId);
     current.lobbyStatus = "recharge_pending";
     setRechargeTargets(room, [...rechargeTargets(room), sessionId]);
     scheduleRechargePoll(room);
@@ -365,12 +380,18 @@ export function collectBandaDebts(room: MesaRoom, sessionId: string, operationId
         const payer = currentOccupant(room, seat);
         if (!room.waitingRoom.appliedDebtOperations.has(op)) {
           room.waitingRoom.appliedDebtOperations.add(op);
+          const credited = new Set<Player>();
           for (const item of result.collected) {
             if (payer) payer.chips = Math.max(0, payer.chips - item.amountCents);
             room.state.players.forEach((other: Player) => {
-              if (other.supabaseUserId === item.creditorUserId) other.chips += item.amountCents;
+              if (other.supabaseUserId !== item.creditorUserId) return;
+              other.chips += item.amountCents;
+              if (other.lobbyStatus && other.chips >= room.state.minPique) credited.add(other);
             });
           }
+          // Una banda cobrada también puede devolver al acreedor a la mesa.
+          // Revisar tras aplicar el lote entero, sin esperar otra RPC dentro del cobro.
+          for (const other of credited) void onPlayerChipsChanged(room, other.id);
           if (!payer) return false;
           // Los avisos son posteriores al lote. Una caída del transporte no
           // puede dejar un recibo confirmado aplicado a medias.
@@ -427,7 +448,7 @@ export async function onPlayerChipsChanged(room: MesaRoom, previousId: string): 
   // En LOBBY vuelve a la mesa de inmediato; en partida espera al siguiente LOBBY.
   if (room.state.phase === "LOBBY") p.isWaiting = false;
   removeRechargeTarget(room, sessionId);
-  room.clientMap.get(sessionId)?.send("recharge-credited", { chips: p.chips });
+  notifySeat(room, sessionId, "recharge-credited", { chips: p.chips });
   room.checkStartCountdown();
 }
 
@@ -452,15 +473,22 @@ export async function checkPendingRecharges(room: MesaRoom) {
     const pending = await SupabaseService.hasPendingDepositRequest(p.supabaseUserId);
     if (pending !== false) continue; // pendiente o desconocido: se mantiene
     // Resuelta: si fue aprobada, WalletSync acredita las fichas.
-    await syncPlayerWallet(room, p.supabaseUserId);
+    const delta = await syncPlayerWalletChecked(room, p.supabaseUserId);
+    if (delta === null) continue;
     const { sessionId } = seat;
     const current = currentOccupant(room, seat);
     if (!current || current.lobbyStatus !== "recharge_pending") continue;
-    if (current.chips >= room.state.minPique) { await onPlayerChipsChanged(room, sessionId); continue; }
+    if (current.chips >= room.state.minPique) {
+      // Un cambio de saldo ya activó la revisión de deuda en WalletSync.
+      if (delta === 0) await onPlayerChipsChanged(room, sessionId);
+      continue;
+    }
     removeRechargeTarget(room, sessionId);
     if (room.waitingRoom.spectatorApproved.has(sessionId)) current.lobbyStatus = "spectator";
     else setBroke(room, current, "broke_choosing");
-    room.clientMap.get(sessionId)?.send("recharge-rejected", {});
+    if (lastCreditedDeposit(room, current.supabaseUserId) === seat.previousDeposit) {
+      notifySeat(room, sessionId, "recharge-rejected", {});
+    }
   }
   room.checkStartCountdown();
 }

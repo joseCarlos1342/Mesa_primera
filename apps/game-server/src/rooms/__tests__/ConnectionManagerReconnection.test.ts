@@ -17,7 +17,7 @@ vi.mock('../../services/SupabaseService', () => ({ SupabaseService: {
   canJoinBeta: vi.fn().mockResolvedValue(true), isBetaCampaignActive: vi.fn().mockResolvedValue(true),
   validateSupervisionToken: vi.fn(), getPlayerDevices: vi.fn(), recoverBetaSeat: vi.fn(), checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
   reserveBetaSeat: vi.fn(), getWalletSnapshot: vi.fn(), releaseTableSeats: vi.fn(),
-  renewTableSeats: vi.fn().mockResolvedValue(true), collectPiqueBandaDebts: vi.fn(), hasPendingDepositRequest: vi.fn(),
+  renewTableSeats: vi.fn().mockResolvedValue(true), collectPiqueBandaDebts: vi.fn(), getExternalWalletMovements: vi.fn().mockResolvedValue([]), hasPendingDepositRequest: vi.fn(),
 } }));
 vi.mock('../core/WalletSync', { spy: true });
 vi.mock('../../services/redis', () => ({ redis: { get: vi.fn(), call: vi.fn(), setex: vi.fn(), del: vi.fn(), zadd: vi.fn() } }));
@@ -308,8 +308,10 @@ describe('ConnectionManager reconexión', () => {
     expect(room.state.rechargeWaitTargetIds).toBe(next.sessionId);
     const checking = checkPendingRecharges(room);
     const latest = await rejoin(next.sessionId);
+    setWalletCursor(room, 'user-p1', 14);
     reply(false);
     await checking;
+    expect(SupabaseService.getExternalWalletMovements).toHaveBeenCalledWith('user-p1', 14);
     expect(room.state.rechargeWaitTargetIds).toBe('');
     expect(room.state.players.get(latest.sessionId)?.lobbyStatus).toBe('broke_choosing');
     expect(latest.send).toHaveBeenCalledWith('recharge-rejected', {});
