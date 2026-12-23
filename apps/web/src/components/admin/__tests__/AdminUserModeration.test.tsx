@@ -70,6 +70,86 @@ describe('admin user moderation controls', () => {
     document.body.style.overflow = ''
   })
 
+  it('un segundo envío antes de actualizar la interfaz no entrega dos avisos', async () => {
+    render(<UserMessageControl userId="user-1" userName="Ana" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mensaje para Ana' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Una sola vez' } })
+    const send = screen.getByRole('button', { name: 'Enviar' })
+    ;(sendPlayerNotice as jest.Mock).mockImplementationOnce(async () => {
+      fireEvent.click(send)
+      return { success: true }
+    })
+    fireEvent.click(send)
+    expect(await screen.findByRole('status')).toHaveTextContent('Ana')
+    expect(sendPlayerNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('aísla el borrador y la confirmación al cambiar el destinatario', async () => {
+    const pending = Promise.withResolvers<{ success: boolean }>()
+    ;(sendPlayerNotice as jest.Mock).mockReturnValueOnce(pending.promise)
+    const page = render(<UserMessageControl userId="user-1" userName="Ana" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mensaje para Ana' }))
+    const field = screen.getByRole('textbox', { name: 'Mensaje' })
+    fireEvent.change(field, { target: { value: '  ' } })
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
+    fireEvent.change(field, { target: { value: 'Solo para Ana' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(field).toBeDisabled()
+    page.rerender(<UserMessageControl userId="user-2" userName="Beto" />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Mensaje para Beto' }))
+    await act(async () => pending.resolve({ success: true }))
+    expect(screen.getByRole('textbox', { name: 'Mensaje' })).toHaveValue('')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(sendPlayerNotice).toHaveBeenCalledTimes(1)
+    expect(sendPlayerNotice).toHaveBeenCalledWith('user-1', 'Solo para Ana')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it.each(['', '0', '-1', '1.5', '366'])('rechaza la duración %j sin cambiarla por otra sanción', async duration => {
+    render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sancionar/i }))
+    const apply = screen.getByRole('button', { name: 'Aplicar' })
+    expect(apply).toBeDisabled()
+    fireEvent.change(await screen.findByLabelText('Motivo'), { target: { value: 'Conducta reiterada' } })
+    fireEvent.change(screen.getByLabelText('Duración'), { target: { value: duration } })
+    fireEvent.click(apply)
+    expect(await screen.findByText(/duración debe ser un entero entre 1 y 365/i)).toBeVisible()
+    expect(mockCreateSanction).not.toHaveBeenCalled()
+  })
+
+  it('preserva la sanción confirmada sin duplicados si la segunda consulta falla', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof createSanction>>>()
+    mockCreateSanction.mockReturnValueOnce(pending.promise)
+    mockGetActiveSanctions.mockResolvedValueOnce([sanction]).mockRejectedValueOnce(new Error('red'))
+    render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sancionar/i }))
+    fireEvent.change(await screen.findByLabelText('Motivo'), { target: { value: sanction.reason } })
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await act(async () => pending.resolve({ success: true, sanction }))
+    expect(await screen.findByText('Sanción aplicada exitosamente')).toBeVisible()
+    expect(screen.getAllByText(sanction.reason)).toHaveLength(1)
+    expect(mockCreateSanction).toHaveBeenCalledTimes(1)
+  })
+
+  it('conserva una sanción sin vencimiento si se cancela la revocación', async () => {
+    const legacy = { ...sanction, sanction_type: 'anterior' as SanctionRecord['sanction_type'], expires_at: null, display_reference: 'SAN-8' }
+    mockGetActiveSanctions.mockResolvedValueOnce([legacy])
+    window.confirm = jest.fn(() => false)
+    render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sanciones/i }))
+    expect(await screen.findByText('anterior')).toBeVisible()
+    expect(screen.queryByText(/Expira:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /revocar/i }))
+    expect(mockRevokeSanction).not.toHaveBeenCalled()
+    expect(screen.getByText(/Abuso de chat/)).toBeVisible()
+    expect(screen.getByText(/SAN-8/)).toBeVisible()
+  })
+
   it('descarta las sanciones anteriores al pasar a otro usuario', async () => {
     const { rerender } = render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
     fireEvent.click(screen.getByRole('button', { name: /sanciones/i }))

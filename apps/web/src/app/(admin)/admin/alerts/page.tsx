@@ -76,6 +76,7 @@ export default function AdminAlertsPage() {
 function HelpRequests({ requestId }: { requestId: string | null }) {
   const [requests, setRequests] = useState<HelpRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<'active' | 'all'>('active');
   const [updating, setUpdating] = useState<string | null>(null);
   const [notesInput, setNotesInput] = useState<Record<string, string>>({});
@@ -113,8 +114,9 @@ function HelpRequests({ requestId }: { requestId: string | null }) {
 
   // Initial fetch
   useEffect(() => {
+    const loadRequestId = ++loadRequestIdRef.current;
     async function load() {
-      const loadRequestId = ++loadRequestIdRef.current;
+      setLoadFailed(false);
       setLoading(true);
       const query = supabase
         .from('table_help_requests')
@@ -127,40 +129,42 @@ function HelpRequests({ requestId }: { requestId: string | null }) {
         query.in('status', ['pending', 'attending']);
       }
 
-      const { data: rows } = await query;
-      const data = rows && await numberRequests(supabase, rows as HelpRequest[]);
+      const { data: rows, error } = await query;
+      if (error || !Array.isArray(rows)) throw new Error('No se pudieron consultar las solicitudes');
+      const data = await numberRequests(supabase, rows as HelpRequest[]);
       if (loadRequestId !== loadRequestIdRef.current) return;
-      if (data) {
-        // Fetch usernames
-        const userIds = [...new Set(data.map((r: HelpRequest) => r.user_id))];
-        const { data: profiles } = await supabase
-          .from('profiles')
-          .select('id, username')
-          .in('id', userIds);
+      // Fetch usernames
+      const userIds = [...new Set(data.map((r: HelpRequest) => r.user_id))];
+      const { data: profiles } = await supabase
+        .from('profiles')
+        .select('id, username')
+        .in('id', userIds);
 
-        if (loadRequestId !== loadRequestIdRef.current) return;
-        const profileMap = new Map((profiles || []).map((p: { id: string; username: string }) => [p.id, p.username] as const));
-        const loaded = data.map((r: HelpRequest) => ({ ...r, username: profileMap.get(r.user_id) || 'Desconocido' }));
-        const reconciled = new Map<string, HelpRequest>(loaded.map((request: HelpRequest) => [request.id, request] as const));
-        realtimeRequestsRef.current.forEach((eventRequest, id) => {
-          const current = reconciled.get(id);
-          if (current) {
-            reconciled.set(id, { ...current, ...eventRequest });
-          } else if (isCompleteHelpRequest(eventRequest)) {
-            reconciled.set(id, eventRequest);
-          }
-        });
-        const reconciledRequests: HelpRequest[] = [...reconciled.values()];
-        setRequests(reconciledRequests.filter((request) => {
-          if (requestId) return request.id === requestId;
-          const hasRealtimeUpdate = realtimeRequestsRef.current.has(request.id);
-          return !hasRealtimeUpdate || filterRef.current === 'all' || request.status === 'pending' || request.status === 'attending';
-        }));
-      }
       if (loadRequestId !== loadRequestIdRef.current) return;
+      const profileMap = new Map<string, string>((profiles || []).map((p: { id: string; username: string }) => [p.id, p.username] as const));
+      const loaded = data.map((r: HelpRequest) => ({ ...r, username: profileMap.get(r.user_id) || 'Desconocido' }));
+      const reconciled = new Map<string, HelpRequest>(loaded.map((request: HelpRequest) => [request.id, request] as const));
+      realtimeRequestsRef.current.forEach((eventRequest, id) => {
+        const current = reconciled.get(id);
+        if (current) {
+          reconciled.set(id, { ...current, ...eventRequest });
+        } else if (isCompleteHelpRequest(eventRequest)) {
+          reconciled.set(id, eventRequest);
+        }
+      });
+      const reconciledRequests: HelpRequest[] = [...reconciled.values()];
+      setRequests(reconciledRequests.filter((request) => {
+        if (requestId) return request.id === requestId;
+        const hasRealtimeUpdate = realtimeRequestsRef.current.has(request.id);
+        return !hasRealtimeUpdate || filterRef.current === 'all' || request.status === 'pending' || request.status === 'attending';
+      }));
       setLoading(false);
     }
-    load();
+    void load().catch(() => {
+      if (loadRequestId !== loadRequestIdRef.current) return;
+      setLoadFailed(true);
+      setLoading(false);
+    });
   }, [filter, supabase, requestId]);
 
   // Realtime subscription
@@ -339,11 +343,14 @@ function HelpRequests({ requestId }: { requestId: string | null }) {
           }
         />
 
+        {loadFailed && (
+          <p role="alert" className="text-sm text-adm-danger">No se pudieron consultar las solicitudes. Vuelve a cargar la lista.</p>
+        )}
         {loading ? (
           <div className="space-y-3" aria-busy="true">
             {[0, 1].map((key) => <Skeleton key={key} className="h-28 rounded-xl" />)}
           </div>
-        ) : requests.length === 0 ? (
+        ) : requests.length === 0 ? !loadFailed && (
           <Card>
             <EmptyState
               icon={<CheckCircle2 />}

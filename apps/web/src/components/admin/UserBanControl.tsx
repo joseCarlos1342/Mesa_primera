@@ -77,8 +77,10 @@ function UserSanctions({ userId, isBanned, userName, layout = 'default' }: UserB
   }
 
   async function handleCreateSanction() {
-    if (!sanctionReason.trim()) {
-      setResult({ type: 'error', message: 'El motivo de la sanción es obligatorio' })
+    const durationNum = Number(sanctionDuration)
+    if (sanctionType !== 'permanent_ban' &&
+        (!Number.isInteger(durationNum) || durationNum < 1 || durationNum > 365)) {
+      setResult({ type: 'error', message: 'La duración debe ser un entero entre 1 y 365.' })
       return
     }
 
@@ -86,7 +88,6 @@ function UserSanctions({ userId, isBanned, userName, layout = 'default' }: UserB
     try {
       let expiresAt: string | undefined
       if (sanctionType !== 'permanent_ban') {
-        const durationNum = parseInt(sanctionDuration, 10) || 7
         const ms = sanctionDurationUnit === 'months'
           ? durationNum * 30 * 24 * 60 * 60 * 1000
           : durationNum * 24 * 60 * 60 * 1000

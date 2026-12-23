@@ -1,7 +1,7 @@
 "use server";
 
 import { labels, tracked } from '@/lib/tracking'
-import { hasAal2 } from './admin-guard'
+import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { z } from "zod";
@@ -25,24 +25,9 @@ export type ServerAlert = {
   created_at: string;
 };
 
-async function verifyAdmin() {
-  const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData?.user) throw new Error("No autenticado");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
-  return { supabase, userId: userData.user.id };
-}
-
 export async function getServerAlerts(limit = 100, id?: string): Promise<ServerAlert[]> {
-  const { supabase } = await verifyAdmin();
+  const supabase = await createClient();
+  await ensureAdminWithAal2(supabase);
 
   const query = supabase
     .from("server_alerts")
@@ -66,7 +51,8 @@ export async function getServerAlerts(limit = 100, id?: string): Promise<ServerA
 }
 
 export async function resolveAlert(alertId: string): Promise<string> {
-  const { supabase } = await verifyAdmin();
+  const supabase = await createClient();
+  await ensureAdminWithAal2(supabase);
   const { data, error } = await supabase.rpc('admin_resolve_server_alert', { p_alert_id: z.uuid().parse(alertId) });
   if (error || typeof data !== 'string' || !Number.isFinite(Date.parse(data))) {
     throw new Error('No se pudo confirmar la resolución de la alerta.');
@@ -75,7 +61,8 @@ export async function resolveAlert(alertId: string): Promise<string> {
 }
 
 export async function getUnresolvedAlertCount(): Promise<number> {
-  const { supabase } = await verifyAdmin();
+  const supabase = await createClient();
+  await ensureAdminWithAal2(supabase);
 
   const { count, error } = await supabase
     .from("server_alerts")

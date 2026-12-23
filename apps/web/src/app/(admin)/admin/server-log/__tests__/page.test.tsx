@@ -96,6 +96,58 @@ describe('ServerLogPage', () => {
     mockResolveAlert.mockResolvedValue('2026-12-15T02:15:18Z')
   })
 
+  it('muestra la sala sin inventar un juego y diferencia el historial vacío', async () => {
+    mockGetServerAlerts.mockResolvedValueOnce([{
+      ...alerts[0]!, room_id: 'sala-sin-partida', game_id: null, room_reference: undefined, game_reference: undefined,
+    }])
+    render(<ServerLogPage />)
+    expect(await screen.findByText(/Sala: sala-sin-partida/)).toBeVisible()
+    expect(screen.queryByText(/Juego:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /mostrar resueltas/i }))
+    fireEvent.change(screen.getByPlaceholderText('Buscar en alertas...'), { target: { value: 'inexistente' } })
+    expect(screen.getByText('Sin alertas')).toBeVisible()
+  })
+
+  it('conserva un aviso recibido antes de la consulta inicial sin duplicar su entrega', async () => {
+    const request = Promise.withResolvers<ServerAlert[]>()
+    mockGetServerAlerts.mockReturnValueOnce(request.promise)
+    const live = { ...alerts[1]!, title: 'Nuevo aviso' }
+    const page = render(<ServerLogPage />)
+    await act(async () => {
+      realtimeHandler!({ new: live })
+      realtimeHandler!({ new: live })
+    })
+    await act(async () => request.resolve([alerts[0]!]))
+    expect(screen.getAllByText('Nuevo aviso')).toHaveLength(1)
+    expect(screen.getByText('Patron sospechoso')).toBeVisible()
+    page.unmount()
+    const calls = mockGetServerAlerts.mock.calls.length
+    act(() => realtimeHandler!({ new: alerts[2]! }))
+    expect(mockGetServerAlerts).toHaveBeenCalledTimes(calls)
+  })
+
+  it('ignora avisos de otra sala al seguir el identificador de una alerta', async () => {
+    mockParams = 'id=alert-warning'
+    mockGetServerAlerts.mockResolvedValueOnce([alerts[1]!])
+    render(<ServerLogPage />)
+    expect(await screen.findByText('Documento pendiente')).toBeVisible()
+    await act(async () => realtimeHandler!({ new: alerts[0]! }))
+    expect(mockGetServerAlerts.mock.calls).toEqual([[1, 'alert-warning']])
+    await act(async () => realtimeHandler!({ new: alerts[1]! }))
+    expect(mockGetServerAlerts).toHaveBeenLastCalledWith(1, 'alert-warning')
+    expect(screen.getAllByText('Documento pendiente')).toHaveLength(1)
+  })
+
+  it('enriquece solo la fila anunciada y conserva las demás alertas', async () => {
+    mockGetServerAlerts.mockResolvedValueOnce([alerts[1]!]).mockResolvedValueOnce([alerts[0]!])
+    render(<ServerLogPage />)
+    await screen.findByText('Documento pendiente')
+    await act(async () => realtimeHandler!({ new: { ...alerts[0]!, display_reference: undefined } }))
+    expect(screen.getByText('ALE-1')).toBeVisible()
+    expect(screen.getByText('Documento pendiente')).toBeVisible()
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+  })
+
   it('carga alertas no resueltas con categorias, contador y sala/juego', async () => {
     render(<ServerLogPage />)
 
@@ -287,13 +339,21 @@ describe('ServerLogPage', () => {
     expect(screen.getByText('Alerta ya resuelta')).toBeInTheDocument()
   })
 
-  it('muestra empty state si la carga falla', async () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    mockGetServerAlerts.mockRejectedValue(new Error('server offline'))
-
+  it('distingue una consulta sin resultados de la denegación de acceso', async () => {
+    mockGetServerAlerts.mockRejectedValueOnce(new Error('denegación interna'))
     render(<ServerLogPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo consultar el registro')
+    expect(screen.queryByText('Sin alertas pendientes')).toBeNull()
+    expect(screen.queryByText(/denegación interna/)).toBeNull()
+    await act(async () => realtimeHandler!({ new: alerts[1]! }))
+    expect(screen.getByText('Documento pendiente')).toBeVisible()
+    expect(screen.getByRole('alert')).toBeVisible()
+  })
 
-    expect(await screen.findByText('Sin alertas pendientes')).toBeInTheDocument()
-    expect(consoleError).toHaveBeenCalledWith('Error loading alerts:', expect.any(Error))
+  it('presenta el estado vacío cuando el servidor confirma que no hay alertas', async () => {
+    mockGetServerAlerts.mockResolvedValueOnce([])
+    render(<ServerLogPage />)
+    expect(await screen.findByText('Sin alertas pendientes')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
