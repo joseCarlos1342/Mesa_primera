@@ -40,7 +40,9 @@ for (const theme of ['dark', 'light'] as const) {
     await page.screenshot({ animations: 'disabled', path: path.join(OUT, `${theme}-users-sanctions.png`) })
     await page.keyboard.press('Escape')
     // Diálogo del sistema (AdminSheet): opaco y con el tema activo
-    await page.goto('/admin/tables')
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await page.getByRole('link', { name: 'Mesas', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/tables$/)
     await page.getByRole('button', { name: /nueva mesa/i }).click()
     const sheet = page.getByRole('dialog', { name: 'Nueva mesa' })
     await expect(sheet).toBeVisible()
