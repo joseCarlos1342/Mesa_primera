@@ -1,3 +1,5 @@
+import { useParams } from 'next/navigation'
+
 import { act } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import SpectatePage from '../page'
@@ -98,6 +100,96 @@ describe('SpectatePage', () => {
 
   afterEach(() => {
     jest.restoreAllMocks()
+  })
+
+  it('no solicita credenciales sin sala y permite salir del error', async () => {
+    jest.mocked(useParams).mockReturnValue({ roomId: '' })
+    try {
+      render(<SpectatePage />)
+      expect(mockGenerateSupervisionToken).not.toHaveBeenCalled()
+      expect(screen.getByRole('link', { name: /volver a alertas/i })).toHaveAttribute('href', '/admin/alerts')
+    } finally {
+      jest.mocked(useParams).mockReturnValue({ roomId: 'room-123' })
+    }
+  })
+
+  it.each(['token', 'entrada', 'rechazo'])('abandona la supervisión si la respuesta de %s llega tras salir', async stage => {
+    const token = Promise.withResolvers<{ token: string }>()
+    const join = Promise.withResolvers<ReturnType<typeof makeRoom>>()
+    if (stage === 'token') mockGenerateSupervisionToken.mockReturnValueOnce(token.promise)
+    else mockJoinById.mockReturnValueOnce(join.promise as unknown as ReturnType<typeof client.joinById>)
+    const page = render(<SpectatePage />)
+    if (stage !== 'token') await waitFor(() => expect(mockJoinById).toHaveBeenCalledTimes(1))
+    page.unmount()
+    const room = makeRoom()
+    await act(async () => {
+      if (stage === 'token') token.resolve({ token: 'caducado' })
+      else if (stage === 'entrada') join.resolve(room)
+      else join.reject(new Error('Sala desconectada'))
+    })
+    if (stage === 'token') expect(mockJoinById).not.toHaveBeenCalled()
+    if (stage === 'entrada') expect(leave).toHaveBeenCalledWith(true)
+    expect(leave).toHaveBeenCalledTimes(stage === 'entrada' ? 1 : 0)
+    expect(room.onMessage).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('reactiva solo al jugador silenciado y espera la confirmación del motor', async () => {
+    render(<SpectatePage />)
+    await waitFor(() => expect(stateHandler).toBeDefined())
+    emitState()
+    act(() => messageHandlers.get('admin:moderation-state')!({ mutedPlayerIds: ['player-1'] }))
+    const unmute = screen.getByRole('button', { name: 'Unmute' })
+    expect(unmute).toHaveAttribute('title', 'Reactivar voz')
+    fireEvent.click(unmute)
+    expect(send).toHaveBeenCalledWith('admin:unmute', { playerId: 'player-1', reason: 'Moderación de voz' })
+    act(() => messageHandlers.get('admin:unmute-failed')!({}))
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo confirmar la reactivación')
+    expect(unmute).toHaveTextContent('Unmute')
+    fireEvent.click(unmute)
+    act(() => messageHandlers.get('admin:unmuted')!({ playerId: 'player-1' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Mute' })).toHaveLength(2)
+    act(() => messageHandlers.get('admin:moderation-state')!({ mutedPlayerIds: ['player-2'] }))
+    expect(screen.getByTitle('Reactivar voz')).toHaveTextContent('Unmute')
+    act(() => messageHandlers.get('admin:moderation-state')!({}))
+    expect(screen.queryByTitle('Reactivar voz')).toBeNull()
+  })
+
+  it('descarta los mensajes y errores antiguos al supervisar otra sala', async () => {
+    const page = render(<SpectatePage />)
+    await waitFor(() => expect(stateHandler).toBeDefined())
+    emitState()
+    const previous = new Map(messageHandlers)
+    const oldError = errorHandler!
+    const oldLeave = leaveHandler!
+    jest.mocked(useParams).mockReturnValue({ roomId: 'room-456' })
+    try {
+      page.rerender(<SpectatePage />)
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+      expect(leave).toHaveBeenCalledTimes(1)
+      emitState({ phase: 'LOBBY', players: [{ id: 'p3', nickname: 'Luz', connected: true }] })
+      act(() => {
+        oldError(4001, 'Error antiguo')
+        oldLeave()
+        previous.get('admin:overview')!({ phase: 'ANTERIOR', players: [] })
+        previous.get('admin:moderation-state')!({ mutedPlayerIds: ['p3'] })
+        previous.get('admin:moderation-blocked')!({ reason: 'active_hand_requires_manual_review' })
+        previous.get('admin:mute-failed')!({})
+        previous.get('admin:unmute-failed')!({})
+      })
+      expect(screen.getByText('Luz')).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.queryByText(/no fue retirado/)).toBeNull()
+      expect(screen.getByRole('button', { name: 'Mute' })).toBeVisible()
+      act(() => {
+        messageHandlers.get('admin:moderation-state')!({ mutedPlayerIds: ['p3'] })
+        previous.get('admin:unmuted')!({ playerId: 'p3' })
+      })
+      expect(screen.getByRole('button', { name: 'Unmute' })).toBeVisible()
+    } finally {
+      jest.mocked(useParams).mockReturnValue({ roomId: 'room-123' })
+    }
   })
 
   it('genera token, entra como espectador y renderiza estado sin exponer cartas', async () => {

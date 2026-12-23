@@ -9,6 +9,119 @@ import { AttentionRow, Delta, KpiTile, MetricRow } from '../ui/kpi'
 import { PageHeader, SectionHeading } from '../ui/page-header'
 import { SegmentedTabs } from '../ui/segmented-tabs'
 
+import { AdminSheet } from '../ui/sheet'
+import {
+  ageTone, formatAge, formatDayLabel, formatDuration, formatNumber, percentChange,
+  formatCompactCurrency,
+} from '@/lib/admin-format'
+
+describe('Presentación del panel', () => {
+  const now = Date.UTC(2026, 11, 20)
+  it.each([
+    [-60, 'hace un momento'], [0, 'hace un momento'], [1, 'hace 1 min'],
+    [59, 'hace 59 min'], [60, 'hace 1 h'], [2879, 'hace 47 h'], [2880, 'hace 2 d'],
+  ] as const)('expresa la antigüedad de %i minutos sin anticipar la siguiente unidad', (minutes, expected) => {
+    expect(formatAge(new Date(now - minutes * 60_000).toISOString(), now)).toBe(expected)
+  })
+
+  it('escala la alerta al superar cuatro y veinticuatro horas, sin redondeo', () => {
+    const start = new Date(now).toISOString()
+    const hour = 3_600_000
+    expect(ageTone(null)).toBe('neutral')
+    expect(ageTone(start, now + 4 * hour)).toBe('neutral')
+    expect(ageTone(start, now + 4 * hour + 1)).toBe('warning')
+    expect(ageTone(start, now + 24 * hour)).toBe('warning')
+    expect(ageTone(start, now + 24 * hour + 1)).toBe('danger')
+    expect(formatAge(undefined)).toBeNull()
+    expect(formatDayLabel('2026-01-01')).toMatch(/^1\s+(?:de\s+)?ene\b/i)
+  })
+
+  it.each([
+    [null, '—'], [undefined, '—'], [NaN, '—'], [59.49, '59 min'], [59.5, '1 h'],
+    [61, '1 h 1 min'], [1440, '1 d'], [3120, '2 d 4 h'],
+  ] as const)('muestra la duración de %s minutos', (minutes, expected) => {
+    expect(formatDuration(minutes)).toBe(expected)
+  })
+
+  it('distingue un periodo sin base de un cambio de signo o una variación nula', () => {
+    expect(percentChange(0, 0)).toBe(0)
+    expect(percentChange(3, 0)).toBeNull()
+    expect(percentChange(3, -6)).toBe(150)
+    expect(percentChange(2, 8)).toBe(-75)
+    expect(formatNumber(1234567)).toBe('1.234.567')
+  })
+
+  it('compacta los pesos desde 100.000 tras redondear los centavos', () => {
+    expect(formatCompactCurrency(9_999_949)).toMatch(/^\$\s*99\.999$/)
+    expect(formatCompactCurrency(9_999_950)).toMatch(/^\$\s*100\s*(?:k|mil)$/i)
+    expect(formatCompactCurrency(-12_340_000)).toMatch(/^-\$\s*123,4\s*(?:k|mil)$/i)
+  })
+
+  it('omite una antigüedad corrupta en lugar de mostrar NaN al operador', () => {
+    expect(formatAge('fecha desconocida', now)).toBeNull()
+    expect(formatDuration(Infinity)).toBe('—')
+  })
+})
+
+describe('AdminSheet', () => {
+  it('al montarse abierto enfoca el primer campo disponible y retiene el recorrido de Tab', () => {
+    const close = jest.fn()
+    const { unmount } = render(
+      <AdminSheet open onClose={close} title="Editar" size="lg" footer={<button>Aplicar</button>}>
+        <input disabled aria-label="Id" />
+        <input aria-label="Nombre" />
+      </AdminSheet>,
+    )
+    const panel = screen.getByRole('dialog', { name: 'Editar' })
+    expect(panel).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByLabelText('Nombre')).toHaveFocus()
+    expect(document.body.style.overflow).toBe('hidden')
+    const first = panel.querySelector('button')!
+    const last = screen.getByRole('button', { name: 'Aplicar' })
+    first.focus()
+    expect(fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(last).toHaveFocus()
+    expect(fireEvent.keyDown(last, { key: 'Tab' })).toBe(false)
+    expect(first).toHaveFocus()
+    expect(fireEvent.keyDown(first, { key: 'Tab' })).toBe(true)
+    expect(fireEvent.keyDown(first, { key: 'Enter' })).toBe(true)
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.keyDown(first, { key: 'Escape' })
+    expect(close).toHaveBeenCalledTimes(1)
+    unmount()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('conserva el foco de origen y el contenedor del tema al abrir y cerrar sin campos', () => {
+    const close = jest.fn()
+    const layout = render(<div className="admin-layout"><button>Origen</button></div>)
+    const origin = screen.getByRole('button', { name: 'Origen' })
+    origin.focus()
+    const content = (open: boolean) => (
+      <AdminSheet open={open} title="Resumen" description="Solo lectura" onClose={close}>
+        Sin cambios
+      </AdminSheet>
+    )
+    const { rerender } = render(content(false))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    rerender(content(true))
+    const dialog = screen.getByRole('dialog')
+    expect(layout.container).toContainElement(dialog)
+    expect(dialog).toHaveAccessibleDescription('Solo lectura')
+    const button = dialog.querySelector('button')!
+    expect(button).toHaveFocus()
+    button.disabled = true
+    expect(fireEvent.keyDown(dialog, { key: 'Tab' })).toBe(true)
+    button.disabled = false
+    fireEvent.click(button)
+    expect(close).toHaveBeenCalledTimes(1)
+    rerender(content(false))
+    expect(origin).toHaveFocus()
+  })
+})
+
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ children, href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
