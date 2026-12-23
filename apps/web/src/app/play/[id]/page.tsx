@@ -300,6 +300,8 @@ function GameRoomSession() {
       setRoom(null)
       setMyCards('')
       clearSeatSession(roomId)
+      sessionStorage.setItem(`returnOnly_${roomId}`, 'released')
+      setLoading(false)
       setIsReconnecting(false)
       setError('Ya no ocupas un asiento en esta mesa. Vuelve a las mesas para elegir otra.')
     }
@@ -326,6 +328,8 @@ function GameRoomSession() {
       try {
         const nickKey = `nickname_${roomId}`
         const savedToken = sessionStorage.getItem(tokenKey)
+        // Recargar una URL antigua no equivale a elegir de nuevo la mesa en el lobby.
+        if (!savedToken && !attempt.recovered && sessionStorage.getItem(`returnOnly_${roomId}`) === 'released') return seatReleased()
         let nick = sessionStorage.getItem(nickKey)
         let joinedRoom: Room | undefined
 
@@ -346,6 +350,7 @@ function GameRoomSession() {
             return
           }
           if (result === 'expired') {
+            sessionStorage.setItem(`returnOnly_${roomId}`, 'released')
             sessionStorage.removeItem(tokenKey)
             sessionStorage.removeItem(deadlineKey)
           } else {

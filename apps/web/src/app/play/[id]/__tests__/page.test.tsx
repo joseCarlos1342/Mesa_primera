@@ -1297,6 +1297,24 @@ describe('GameRoomPage', () => {
     }))
   })
 
+  it('tras vencer el token permite la recuperación confirmada al consultar el estado', async () => {
+    saveSeat('expired-token')
+    mockReconnect.mockRejectedValueOnce(new Error('expired'))
+    mockResolveRecoveredRoom.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      status: 'resumed', recoveredRoomId: 'mapped-789', deadline: new Date().toISOString(),
+    })
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(screen.getByText(/la sesión de mesa venció/i)).toBeVisible()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar estado' }))
+    expect(await screen.findByText(/La mesa se reanudó/)).toBeVisible()
+    await flushJoinDelay()
+    expect(mockJoinById).toHaveBeenCalledTimes(1)
+    expect(mockJoinById).toHaveBeenCalledWith('mapped-789', expect.objectContaining({ userId: 'user-1' }))
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token')
+  })
+
   it('distingue la sesión vencida y evita reservar un asiento nuevo sin consentimiento', async () => {
     saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
@@ -1672,6 +1690,26 @@ describe('GameRoomPage', () => {
     expect(mockJoinById).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['vencida', 'sustituida'])('recargar una pestaña %s no crea una plaza sin pasar por el lobby', async causa => {
+    if (causa === 'vencida') {
+      saveSeat('expired-token')
+      mockReconnect.mockRejectedValue(new Error('expired'))
+    }
+
+    const first = render(<GameRoomPage />)
+    await flushJoinDelay()
+    if (causa === 'sustituida') act(() => { _leaveHandler?.(4000) })
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    first.unmount()
+    mockJoinById.mockClear()
+    mockReconnect.mockClear()
+
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(mockReconnect).not.toHaveBeenCalled()
+    expect(screen.getByText(/Ya no ocupas un asiento en esta mesa/)).toBeInTheDocument()
+  })
   it.each([4403, 4000])('ante cierre %i libera el asiento sin recargar ni atribuir la salida a un admin', async code => {
     render(<GameRoomPage />)
     await flushJoinDelay()
