@@ -67,7 +67,7 @@ export function handleShowMuck(room: MesaRoom, client: Client, message: ShowMuck
   const player = r.state.players.get(client.sessionId);
   // Solo el ganador puede decidir
   if (!player?.connected || client.sessionId !== r.state.turnPlayerId) return;
-  if (message.action !== 'show' && message.action !== 'hide' && message.action !== 'muck') return;
+  if (!message || message.action !== 'show' && message.action !== 'hide' && message.action !== 'muck') return;
   r.clearTurnTimer();
   r.clearShowdownAutoTimer();
 
@@ -219,9 +219,9 @@ export function handleLlevoJuego(room: MesaRoom, client: Client): void {
   if (r.state.phase !== "DESCARTE") return;
   if (r.state.turnPlayerId !== client.sessionId) return;
 
-  r.clearTurnTimer();
   const player = r.state.players.get(client.sessionId);
   if (!player || !player.passedWithJuego) return;
+  r.clearTurnTimer();
 
   player.hasActed = true;
   player.revealedCards = player.cards;
@@ -350,7 +350,7 @@ export function handleJuegoValidationResponse(room: MesaRoom, client: Client, me
   const playerId = client.sessionId;
   if (!r.juegoValidationPendingIds.has(playerId)) return; // Ya respondió o no es parte
 
-  const { action, amount } = message;
+  const { action, amount } = message ?? {};
   if (!['pass', 'call', 'claim-juego'].includes(action || '')) return;
 
   // Validar: solo jugadores con juego pueden elegir "claim-juego"

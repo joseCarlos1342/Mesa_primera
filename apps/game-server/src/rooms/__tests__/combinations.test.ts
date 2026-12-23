@@ -1,6 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import { evaluateHand, compareHands, HandEvaluation, evaluateHandWithManoBonus, resolveHandWinners, splitAmount } from '../combinations';
 
+it('sin candidatos no existe un ganador ni siquiera por la ventaja de la Mano', () => {
+  expect(resolveHandWinners([], 'p1')).toEqual([]);
+});
+
+it('los palos por nombre y los códigos cortos conservan la misma puntuación', () => {
+  expect(evaluateHand('1-Oros,6-Oros,7-Oros,2-Copas')).toEqual({type:'CHIVO',points:55});
+  expect(evaluateHand('1-Oros,6-Oros,7-Oros,2-Copas')).toEqual(evaluateHand('1-O,6-O,7-O,2-C'));
+});
+
+it('un rango sin valor en la tabla no aporta puntos al palo ni a la suma de Primera', () => {
+  expect(evaluateHand('8-O,6-O')).toEqual({type:'NINGUNA',points:18});
+  expect(evaluateHand('8-O,1-C,2-E,7-B')).toEqual({type:'PRIMERA',points:49});
+});
+
 describe('Combinations & Hand Evaluation', () => {
   it.each([
     { rank: 1, points: 16 }, { rank: 2, points: 12 }, { rank: 3, points: 13 },

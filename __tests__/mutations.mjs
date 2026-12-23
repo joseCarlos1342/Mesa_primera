@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+['rooms/commands/ShowdownCommand', 'if (!player || !player.passedWithJuego) return;', 'if (!player || !player.passedWithJuego) return r.clearTurnTimer();', 'ShowdownCommand', 'rechazar Llevo Juego sin haber pasado'],
+  ['rooms/commands/ShowdownCommand', "r.forcedShowdownRevealWinnerId && (r.state.pot > 0 || r.state.piquePot > 0)", "r.forcedShowdownRevealWinnerId && r.state.pot > 0", 'ShowdownCommand', 'una muestra sin ganador verificable protege el principal 0 y el pique 500'],
+  ['rooms/commands/ShowdownCommand', 'if (!player && r.state.piquePot > 0) return r.lockForUnpayablePot();', '', 'ShowdownCommand', 'sin titular para Llevo Juego solo continúa'],
+  ['rooms/core/PotManager', 'room.openingBetInFlightUserId === player.supabaseUserId', 'false', 'PotManager', 'durante la apertura solo retiene la identidad'],
+  ['rooms/core/PotManager', "pendingShowdownData && !player.isWaiting", 'pendingShowdownData', 'PotManager', 'conserva al jugador del pique integrado'],
   ['services/LiveKitAuthorizationService', "{ ok: true, authorized: true, role: 'admin_spectator' }", "{ ok: true, ...result }", 'LiveKitAuthorizationService', 'el permiso de espectador nunca incluye cartas'],
   ['services/LiveKitAuthorizationService', "typeof body.roomId !== 'string' || ", '', 'LiveKitAuthorizationService', 'rechaza identificadores sin texto'],
   ['services/voice-removals', 'if (running) return;', '', 'LiveKitModerationService', 'un proveedor lento no solapa dos lotes'],

@@ -113,7 +113,8 @@ export const showdownPhase: IGamePhase = {
         potWinners.push(award);
       }
 
-      overallWinnerId = winnerIds[0] ?? overallWinnerId;
+      // planPotAwards rechaza un pozo sin ganadores antes de iniciar la muestra.
+      overallWinnerId = winnerIds[0];
     }
 
     // Determine overall winner for display (last/largest pot winner)

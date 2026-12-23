@@ -139,12 +139,11 @@ export function calculateSidePots(activePlayers: ReadonlyArray<SidePotPlayer>): 
     const contributors = sorted.filter((p) => p.totalMainBet >= level);
     const eligible = contributors.filter((p) => p.eligible !== false);
     const potAmount = (level - prevLevel) * contributors.length;
-    if (potAmount > 0) {
-      sidePots.push({
-        amount: potAmount,
-        eligiblePlayerIds: eligible.map((p) => p.id),
-      });
-    }
+    // Cada nivel es positivo, estrictamente creciente y procede de un contribuyente.
+    sidePots.push({
+      amount: potAmount,
+      eligiblePlayerIds: eligible.map((p) => p.id),
+    });
     prevLevel = level;
   }
 
