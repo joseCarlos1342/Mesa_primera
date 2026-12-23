@@ -117,7 +117,7 @@ export function PiqueRevealOverlay({ room, players }: PiqueRevealOverlayProps) {
 
       {/* Dismiss button */}
       <button
-        onClick={() => room.send('dismiss-reveal')}
+        onClick={() => room.send('dismiss-reveal', { playerId: revealedPlayer.id })}
         className="mt-6 md:mt-8 landscape:mt-3 h-10 md:h-12 landscape:h-9 px-6 md:px-8
           bg-[#0a180e]/90 text-[#d4af37] border border-[#d4af37]/40
           rounded-xl font-black text-xs md:text-sm

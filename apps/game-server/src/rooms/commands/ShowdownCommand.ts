@@ -154,7 +154,7 @@ export function handleDismissReveal(room: MesaRoom, client?: Client, nextPiqueSe
 
     // Verificar cuántos quedan activos
     const remaining = Array.from(r.state.players.values() as IterableIterator<Player>)
-      .filter(p => !p.isFolded && !p.isWaiting && p.connected);
+      .filter(p => !p.isFolded && !p.isWaiting);
 
     if (remaining.length <= 1) {
       void r.finishApuesta4WithoutOpponents(remaining, 'refund-caller-solo');

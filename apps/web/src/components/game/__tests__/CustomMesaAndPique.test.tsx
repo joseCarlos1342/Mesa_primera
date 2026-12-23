@@ -125,7 +125,7 @@ describe('PiqueRevealOverlay', () => {
     mockUseGSAPCallback?.()
     fireEvent.click(screen.getByText('Continuar'))
 
-    expect(send).toHaveBeenCalledWith('dismiss-reveal')
+    expect(send).toHaveBeenCalledWith('dismiss-reveal', { playerId: 'p1' })
     expect(gsap.matchMedia).toHaveBeenCalled()
   })
 

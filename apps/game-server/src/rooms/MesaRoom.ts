@@ -442,8 +442,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       await handlePlayerAction(this, client, message);
     });
 
-    this.onMessage("dismiss-reveal", (client) => {
+    this.onMessage("dismiss-reveal", (client, message?: { playerId?: string }) => {
       if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      // Los clientes anteriores no indicaban qué muestra estaban viendo.
+      if (message?.playerId !== undefined && message.playerId !== this.state.turnPlayerId) return;
       handleDismissReveal(this, client);
     });
 
@@ -1536,7 +1538,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public startShowdownAutoTimer() {
     this.clearShowdownAutoTimer();
     console.log(`[MesaRoom] Showdown auto-timer started: ${SHOWDOWN_TIMEOUT_SECONDS}s`);
-    this.showdownAutoTimer = this.clock.setTimeout(() => {
+    const gameId = this.currentGameId;
+    const timer = this.clock.setTimeout(() => {
+      if (this.showdownAutoTimer !== timer || this.currentGameId !== gameId || this.roomDisposed) return;
       console.log(`[MesaRoom] Showdown auto-timer expired — advancing to LOBBY`);
       this.showdownAutoTimer = undefined;
       if (this.financialReviewLocked || this.recoveryLocked || this.closingAwardsInFlight || this.closingRefundInFlight) return;
@@ -1559,6 +1563,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         }
       }
     }, SHOWDOWN_TIMEOUT_SECONDS * 1000);
+    this.showdownAutoTimer = timer;
   }
 
   /** Limpia el timer de auto-avance de showdown. */
@@ -1799,6 +1804,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     // IMPORTANT: Exclude isWaiting players — they are spectators and cannot act
     const activePlayers = Array.from(this.state.players.values() as IterableIterator<Player>)
       .filter(p => !p.isFolded && !p.isWaiting);
+    // Quien ya apostó o tiene derecho a reabrir también necesita un asiento
+    // único antes de cobrar banda o completar el reparto.
+    const seats = new Set(this.seatOrder);
+    if (seats.size !== this.seatOrder.length || activePlayers.some(p => !seats.has(p.id))) {
+      return lockInterruptedDeal(this);
+    }
     const pendingToAct = activePlayers.some(p => !p.hasActed);
     if (activePlayers.length < 2 && !pendingToAct) {
       // ── REAPERTURA: solo si hay passers previos a la apuesta y no estamos ya en reapertura ──
@@ -1827,20 +1838,6 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       else this.clearTurnTimer();
       return;
     }
-    // Nadie más necesita actuar
-    const activeInPique = Array.from(this.state.players.values() as IterableIterator<Player>)
-      .filter(p => !p.isFolded && !p.isWaiting);
-
-    if (activeInPique.length < 2) {
-      // ── REAPERTURA: solo si hay passers previos a la apuesta y no estamos ya en reapertura ──
-      if (!this.piqueReopenActive && this.piquePreBetPasserIds.size > 0) {
-        this.reopenPiqueForPassers();
-        return;
-      }
-      this.restartPique();
-      return;
-    }
-
     // Limpiar estado de reapertura al avanzar a Completar
     this.piqueReopenActive = false;
     this.piqueReopenPendingIds.clear();
@@ -1854,6 +1851,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * antes de cobrar banda.
    */
   public reopenPiqueForPassers() {
+    for (const id of this.piquePreBetPasserIds) {
+      const player = this.state.players.get(id);
+      if (player && !player.isWaiting && !this.seatOrder.includes(id)) return lockInterruptedDeal(this);
+    }
     this.piqueReopenActive = true;
     this.piqueReopenPendingIds.clear();
 
@@ -2244,9 +2245,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public afterPiqueResolution() {
     if (this.closingAwardsInFlight || this.apuesta4CleanupPending || !this.ensureMainPotReconciled()) return;
     const remaining = Array.from(this.state.players.values() as IterableIterator<Player>)
-      .filter(p => !p.isFolded && !p.isWaiting && (p.connected || p.isAllIn));
-    if (remaining.length <= 1 && (!this.ensurePiqueResolvedForClose()
-        || !this.ensureShowdownPotsHaveEligiblePlayers(this.calculateSidePots(remaining)))) return;
+      .filter(p => !p.isFolded && !p.isWaiting);
+    // La reserva impide adjudicar el principal al único conectado. Se
+    // conserva el bloqueo de un pique pendiente sin quórum para resolverlo.
+    if (remaining.filter(p => p.connected || p.isAllIn).length <= 1 && !this.ensurePiqueResolvedForClose()) return;
+    if (remaining.length <= 1 && !this.ensureShowdownPotsHaveEligiblePlayers(this.calculateSidePots(remaining))) return;
 
     console.log(`[MesaRoom] Jugadores restantes para pot principal: ${remaining.length}`);
 
@@ -2738,31 +2741,27 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   ) {
     // 1. Determinar todos los ganadores con la regla única de comparación.
     // El bono se aplica antes de decidir si el pique debe dividirse.
-    const claimantPlayers = claimants
-      .map((id) => this.state.players.get(id))
-      .filter((player): player is Player => Boolean(player));
+    const claimantPlayers: Player[] = [];
+    for (const id of claimants) {
+      const player = this.state.players.get(id);
+      if (!player || player.isWaiting || player.isFolded) return this.lockForUnpayablePot();
+      claimantPlayers.push(player);
+    }
     const winnerIds = resolveHandWinners(claimantPlayers, this.state.activeManoId);
 
-    // 2. Todos los claimants: folded, revelar cartas
-    for (const cid of claimants) {
-      const p = this.state.players.get(cid);
-      if (!p) continue;
+    // Validar el grupo completo antes de retirar, revelar o transferir la Mano.
+    for (const p of claimantPlayers) {
       p.isFolded = true;
       p.passedWithJuego = true;
       p.revealedCards = p.cards;
       if (p.id === this.state.activeManoId) this.transferMano();
     }
-
-    // Broadcast reveal para todos los claimants
-    for (const cid of claimants) {
-      const p = this.state.players.get(cid);
-      if (p) {
-        this.broadcast("pique-fold-reveal", {
-          playerId: cid,
-          llevaJuego: true,
-          cards: p.cards,
-        });
-      }
+    for (const p of claimantPlayers) {
+      this.broadcast("pique-fold-reveal", {
+        playerId: p.id,
+        llevaJuego: true,
+        cards: p.cards,
+      });
     }
 
     if (callers.length === 0) {
