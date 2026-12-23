@@ -1680,6 +1680,24 @@ describe('Aportes durante la validación de juego',()=>{
     expect(room.state.pot).toBe(0)
   })
 
+  it.each(['relevo ajeno','cliente ausente'])('no dirige un rechazo a un tercero por %s',async change=>{
+    const ack=deferred<{success:false}>()
+    db.recordBet.mockReturnValueOnce(ack.promise)
+    const old=room.clientMap.get('a')!
+    const other=client('a')
+    const pending=collect(calls)
+    if(change==='relevo ajeno'){
+      actors[0].supabaseUserId='otro'
+      room.clientMap.set('a',other)
+    }else room.clientMap.delete('a')
+    ack.resolve({success:false})
+    expect(await pending).toEqual(new Map([['b',400]]))
+    expect(old.send).not.toHaveBeenCalled()
+    expect(other.send).not.toHaveBeenCalled()
+    expect(actors.map(p=>p.chips)).toEqual([1200,800,1200])
+    expect(room.state.pot).toBe(400)
+  })
+
   it('no continúa con el siguiente aporte si llega un rechazo en otra fase',async()=>{
     const ack=deferred<{success:false}>()
     db.recordBet.mockReturnValueOnce(ack.promise)
@@ -2255,4 +2273,197 @@ describe('Conciliación de los premios del pique de cuatro cartas',()=>{
       expect(actors.map(p=>p.totalMainBet)).toEqual([0,100,100])
     },
   )
+})
+
+describe('Devoluciones por origen al interrumpir la mesa',()=>{
+  beforeEach(()=>{
+    room.state.phase='APUESTA_4_CARTAS'
+    room.state.pot=300
+    actors[0].totalMainBet=300
+    room.state.piquePot=200
+    room.piqueContributions.set('b',200)
+    db.refundPlayer.mockResolvedValue({success:true})
+    alert.refundFailed.mockResolvedValue(undefined)
+  })
+
+  it.each(['duplicado','sin titular','aporte principal','aporte pique','otra partida','descarte','revisión'])(
+    'no publica la devolución parcial si cambia %s durante el primer acuse',async change=>{
+      const ack=deferred<{success:true}>()
+      db.refundPlayer.mockReturnValueOnce(ack.promise)
+      const work=room.refundAllActiveBets()
+      expect(db.refundPlayer).toHaveBeenCalledOnce()
+      expect(room.refundAllActiveBets()).toBeUndefined()
+      if(change==='duplicado') actors[2].supabaseUserId='usuario-b'
+      if(change==='sin titular') room.state.players.delete('b')
+      if(change==='aporte principal') actors[0].totalMainBet++
+      if(change==='aporte pique') room.piqueContributions.set('b',201)
+      if(change==='otra partida') room.currentGameId='siguiente'
+      if(change==='descarte') Object.assign(room,{roomDisposed:true})
+      if(change==='revisión') room.financialReviewLocked=true
+      ack.resolve({success:true})
+      await work
+      const both=change==='aporte principal'
+      expect(db.refundPlayer).toHaveBeenCalledTimes(both?2:1)
+      expect(room.financialReviewLocked).toBe(change!=='otra partida')
+      if(change==='otra partida'){
+        expect(alert.emitAsync).not.toHaveBeenCalled()
+      }else{
+        const refs=['refund-main-partida-usuario-a','refund-pique-partida-usuario-b']
+        expect(alert.emitAsync).toHaveBeenCalledWith(expect.objectContaining({metadata:{
+          confirmed:refs.slice(0,both?2:1),unconfirmed:null,notSent:refs.slice(both?2:1),
+        }}))
+      }
+      expect(payments.ledgerWritesInFlight).toBe(0)
+      expect(room.state.pot).toBe(300)
+      expect(room.state.piquePot).toBe(200)
+      expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+    },
+  )
+
+  it.each([null,{success:false},{success:'true'}])('conserva la operación incierta si falla además el canal de alertas (%j)',async result=>{
+    db.refundPlayer.mockResolvedValueOnce({success:true}).mockResolvedValueOnce(result)
+    alert.refundFailed.mockRejectedValueOnce(Error('canal no disponible'))
+    await room.refundAllActiveBets()
+    expect(alert.refundFailed).toHaveBeenCalledExactlyOnceWith('usuario-b',200,'partida','sin acuse','mesa')
+    expect(room.currentTimeline.at(-1)).toMatchObject({
+      confirmed:['refund-main-partida-usuario-a'],unconfirmed:'refund-pique-partida-usuario-b',notSent:[],
+    })
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+    expect(room.financialReviewLocked).toBe(true)
+  })
+
+  it('retiene el asiento que aportó solo al pique hasta conciliar el cierre',async()=>{
+    const ack=deferred<{success:true}>()
+    db.refundPlayer.mockReturnValueOnce(ack.promise)
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('sin canal'))
+    const work=room.refundAllActiveBets()
+    room.removePlayer('b')
+    ack.resolve({success:true})
+    await work
+    expect(room.state.players.get('b')).toBe(actors[1])
+    expect(actors[1].chips).toBe(1200)
+    expect(db.releaseTableSeats).not.toHaveBeenCalled()
+    expect(db.refundPlayer).toHaveBeenCalledOnce()
+    expect(room.financialReviewLocked).toBe(true)
+  })
+
+  it('devuelve principal y pique al mismo titular por dos referencias distintas, incluso tras reingreso',async()=>{
+    room.piqueContributions.clear()
+    room.piqueContributions.set('a',200)
+    const ack=deferred<{success:true}>()
+    db.refundPlayer.mockReturnValueOnce(ack.promise)
+    const work=room.refundAllActiveBets()
+    db.checkTableAccess.mockResolvedValue({blocked:false})
+    db.upsertTableSeats.mockResolvedValue(true)
+    db.renewTableSeats.mockResolvedValue(true)
+    db.getExternalWalletMovements.mockResolvedValue([])
+    actors[0].connected=false
+    await room.onJoin(client('otra'),{userId:'usuario-a',nickname:'Jugador a',chips:1200})
+    ack.resolve({success:true})
+    await work
+    expect(db.refundPlayer.mock.calls.map(([id,amount,game,opts])=>[id,amount,game,opts.operationId,opts.requireReceipt])).toEqual([
+      ['usuario-a',300,'partida','refund-main-partida-usuario-a',true],
+      ['usuario-a',200,'partida','refund-pique-partida-usuario-a',true],
+    ])
+    expect(room.state.phase).toBe('LOBBY')
+    expect(room.state.players.get('otra')?.chips).toBe(1700)
+    expect(actors[0].chips).toBe(1200)
+    expect(room.state.pot+room.state.piquePot).toBe(0)
+    expect(room.piqueContributions.size).toBe(0)
+    expect(room.financialReviewLocked).toBe(false)
+  })
+})
+
+describe('Salidas durante decisiones y pausas',()=>{
+  it.each(['DESCARTE','COMPLETAR_DESCARTE'])('si sale el último rival en %s sin importe pendiente, limpia solo una vez',phase=>{
+    room.state.phase=phase
+    actors[1].isFolded=true
+    actors[2].isWaiting=true
+    const cleanup=vi.spyOn(room,'cleanupRound').mockImplementation(()=>{})
+    room.removePlayer('a')
+    expect(room.seatOrder).toEqual(['b','c'])
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(db.awardPot).not.toHaveBeenCalled()
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+  })
+
+  it.each(['GUERRA','CANTICOS','GUERRA_JUEGO'])('descarta el canto de quien sale en %s y mantiene el orden',async phase=>{
+    room.state.phase=phase
+    room.state.turnPlayerId='a'
+    room.pendingPasoJuegoPlayerId='a'
+    room.pendingPasoJuegoPhase='GUERRA'
+    const inventory=[...room.deck].sort()
+    actors[0].cards=room.deck.splice(-2).join(',')
+    expect(actors[0].cards.split(',')).toHaveLength(2)
+    const next=vi.spyOn(room,'advanceTurnBetting').mockResolvedValue(undefined)
+    room.removePlayer('a')
+    expect(room.pendingPasoJuegoPlayerId).toBe('')
+    expect(room.pendingPasoJuegoPhase).toBe('')
+    expect(next).toHaveBeenCalledExactlyOnceWith('b',expect.any(Function))
+    expect([...room.deck].sort()).toEqual(inventory)
+    expect(room.state.players.has('a')).toBe(false)
+  })
+
+  it('mantiene el asiento y la evidencia si hay un aporte sin conciliar durante un canto',()=>{
+    room.state.phase='APUESTA_4_CARTAS'
+    room.pendingPasoJuegoPlayerId='b'
+    actors[1].totalMainBet=350
+    alert.recoveryManualReview.mockRejectedValueOnce(Error('sin canal'))
+    room.removePlayer('b')
+    expect(room.financialReviewLocked).toBe(true)
+    expect(room.state.players.get('b')).toBe(actors[1])
+    expect(actors[1].totalMainBet).toBe(350)
+    expect(db.releaseTableSeats).not.toHaveBeenCalled()
+    expect(alert.recoveryManualReview).toHaveBeenCalledExactlyOnceWith('partida','mesa')
+  })
+
+  it.each([false,true])('recupera al suplente por orden durante la pausa con asiento huérfano=%s',async orphan=>{
+    room.state.phase='PIQUE'
+    room.state.turnPlayerId='a'
+    actors[1].supabaseUserId=''
+    if(orphan) room.seatOrder.splice(0,1)
+    const advance=vi.spyOn(room,'advanceTurnPhase2').mockImplementation(()=>{})
+    expect(await room.adminControl('partida','pause')).toBe(true)
+    room.removePlayer('a')
+    expect(advance).not.toHaveBeenCalled()
+    expect(await room.adminControl('partida','resume')).toBe(true)
+    expect(advance).toHaveBeenCalledExactlyOnceWith('b')
+    expect(room.state.adminPaused).toBe(false)
+  })
+
+  it('no reactiva temporizadores cancelados mientras la mesa seguía en pausa',async()=>{
+    room.state.phase='PIQUE'
+    const effect=vi.fn()
+    const timer=room.clock.setTimeout(effect,100)
+    expect(await room.adminControl('partida','pause')).toBe(true)
+    expect(timer.paused).toBe(true)
+    timer.clear()
+    expect(await room.adminControl('partida','resume')).toBe(true)
+    expect(timer.active).toBe(false)
+    expect(effect).not.toHaveBeenCalled()
+  })
+
+  it.each([true,false])('recupera el dealer de un roster sin conexiones con orden disponible=%s',ordered=>{
+    room.state.phase='PIQUE'
+    room.state.dealerId='a'
+    room.state.activeManoId='a'
+    actors[1].connected=actors[2].connected=false
+    actors[1].isWaiting=actors[2].isWaiting=true
+    room.seatOrder=ordered?['a','c','b']:['a']
+    room.removePlayer('a')
+    expect(room.state.dealerId).toBe(ordered?'c':'b')
+    expect(room.state.activeManoId).toBe(room.state.dealerId)
+    expect(room.state.players.has('a')).toBe(false)
+  })
+})
+
+
+it.each([null,{}, {version:1,gameState:{phase:'PIQUE'}}])('rechaza un estado de recuperación incompleto sin alterar los asientos (%j)',snapshot=>{
+  const ids=[...room.seatOrder]
+  expect(()=>room.restoreFromRecoverySnapshot(snapshot)).toThrow('Snapshot de recuperación inválido')
+  expect([...room.seatOrder]).toEqual(ids)
+  expect(room.state.players.size).toBe(3)
+  expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+  expect(db.refundPlayer).not.toHaveBeenCalled()
+  expect(db.awardPot).not.toHaveBeenCalled()
 })

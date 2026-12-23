@@ -158,6 +158,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private discardRecoveryReplacementWithoutRefund = false;
   private recoveryContext?: RecoveryRoomContext;
   private recoveryBaseHash?: string;
+  private restoredSeats?: { users: string[]; mano: number; turn: number; phase: string };
   private recoveredTurnBase?: { gameId: string; version: number; hash: string };
   private restoredGameId?: string;
   private roomDisposed = false;
@@ -574,6 +575,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.currentGameId = snapshot.currentGameId;
     this.restoredGameId = snapshot.currentGameId;
     this.recoveryRosterUserIds = [...snapshot.rosterUserIds];
+    // Los sessionId cambian al volver. La posición y el titular de cada
+    // asiento deben seguir siendo los de la partida verificada.
+    this.restoredSeats = {
+      users: this.seatOrder.map(id => this.state.players.get(id)!.supabaseUserId),
+      mano: this.seatOrder.indexOf(snapshot.gameState.activeManoId),
+      turn: this.seatOrder.indexOf(snapshot.gameState.turnPlayerId),
+      phase: snapshot.gameState.phase,
+    };
     this.apuesta4OriginalManoId = snapshot.runtime.apuesta4OriginalManoId;
     this.pasoPendienteIds = new Set(snapshot.runtime.pasoPendienteIds);
     this.currentTimeline = [...snapshot.runtime.currentTimeline];
@@ -632,12 +641,21 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const baseStateHash = this.recoveryBaseHash;
     if (!context || !baseStateHash) { this.discardFailedRecoveryReplacement(); return; }
     const generation = this.recoveryRosterGeneration;
+    const seats = this.restoredSeats;
+    const sameSeats = () => seats && this.currentGameId === this.restoredGameId && this.state.phase === seats.phase
+      && this.seatOrder.length === seats.users.length
+      && this.seatOrder[seats.mano] === this.state.activeManoId && this.seatOrder[seats.turn] === this.state.turnPlayerId
+      && this.seatOrder.every((id, i) => this.state.players.get(id)?.supabaseUserId === seats.users[i]);
     const stillCurrent = () => generation === this.recoveryRosterGeneration && this.hasExactRecoveryRoster()
-      && !this.roomDisposed && !this.financialReviewLocked && !this.discardRecoveryReplacementWithoutRefund && this.recoveryLocked;
+      && sameSeats() && !this.roomDisposed && !this.financialReviewLocked
+      && !this.discardRecoveryReplacementWithoutRefund && this.recoveryLocked;
     const work = async () => {
-      // Congelar los valores (incluidos eventos anidados) tal como JSON los transporta a PostgreSQL.
+      // Congelar los valores tal como JSON los transporta a PostgreSQL.
       const snapshot = this.captureCheckpointPayload();
-      if (!isRecoverySnapshotV1(snapshot)) { this.discardFailedRecoveryReplacement(); return; }
+      if (!isRecoverySnapshotV1(snapshot) || !sameSeats()) {
+        this.discardFailedRecoveryReplacement();
+        return;
+      }
       const stateHash = crypto.createHash('sha256').update(stableJson(snapshot)).digest('hex');
       const saved = await SupabaseService.recordRecoveryRosterCheckpoint({
         gameId: this.currentGameId, roomId: this.roomId, ownerId: context.ownerId, fence: context.fence,
