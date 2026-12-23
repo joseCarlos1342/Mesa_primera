@@ -131,12 +131,25 @@ async function playLote15Hand(
           expect(p.page.getByRole('button', { name: /^cerrar$/i })).toBeVisible({ timeout: 15_000 }),
         ),
       )
-      // En el showdown de 3 finalistas (allInHero + 2 deep stacks) deben mostrarse 12 cartas (3 × 4).
-      const overlay = players[0].page.locator('section[aria-label="Resultado de la mano"]')
-      const revealedCount = await overlay.locator('img[alt*=" de "]').count()
-      expect(revealedCount).toBe(12)
+      // SHOWDOWN empieza antes de que la base confirme los premios. La
+      // revelación se publica después, en otro parche de Colyseus.
+      expect(foldedContributors.size).toBe(2)
+      await Promise.all(players.map(async ({ page }) => {
+        const overlay = page.getByRole('region', { name: 'Resultado de la mano' })
+        const cards = overlay.locator('img[alt*=" de "]')
+        await expect(cards).toHaveCount(12, { timeout: 15_000 })
+        for (const player of players) {
+          const row = overlay.getByRole('listitem').filter({ hasText: player.username })
+          await expect(row).toHaveCount(1)
+          const folded = foldedContributors.has(player.userId)
+          await expect(row.locator('img[alt*=" de "]')).toHaveCount(folded ? 0 : 4)
+          if (folded) await expect(row.getByText('Retirado')).toBeVisible()
+        }
+        const ids = await cards.evaluateAll(images => images.map(image => image.getAttribute('alt')))
+        expect(new Set(ids).size).toBe(12)
+      }))
 
-      // Carrera concurrente de cierre desde los 5 contextos exigiendo >=2 clientes emitiendo el clic.
+      // Los cinco clientes cierran tras comprobar las cartas de cada asiento.
       await dismissShowdownConcurrently(players)
       continue
     }

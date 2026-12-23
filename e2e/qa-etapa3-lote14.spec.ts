@@ -87,14 +87,12 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
       )
 
       const overlay = players[0].page.locator('section[aria-label="Resultado de la mano"]')
-      const revealedCount = await overlay.locator('img[alt*=" de "]').count()
       if (res.validDeclarants.length >= 1) {
         // Muestra obligatoria: en la fila de cada declarante válido deben mostrarse exactamente sus 4 cartas.
-        expect(revealedCount).toBeGreaterThanOrEqual(res.validDeclarants.length * 4)
-        expect(revealedCount % 4).toBe(0)
         for (const declUser of res.validDeclarants) {
           const declRow = overlay.locator('li', { hasText: declUser }).first()
           await expect(declRow).toBeVisible({ timeout: 10_000 })
+          await expect(declRow.locator('img[alt*=" de "]')).toHaveCount(4, { timeout: 15_000 })
           const shownAlts = await declRow
             .locator('img[alt*=" de "]')
             .evaluateAll((els) => els.map((el) => el.getAttribute('alt') ?? ''))
@@ -106,10 +104,12 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
             expect(shownAlts).toContain(`${val} de ${suitNames[suit] ?? suit}`)
           }
         }
+        const revealedCount = await overlay.locator('img[alt*=" de "]').count()
+        expect(revealedCount).toBeGreaterThanOrEqual(res.validDeclarants.length * 4)
+        expect(revealedCount % 4).toBe(0)
         res.sawMandatoryReveal = true
       }
 
-      // Cierre concurrente multicliente exigiendo >=2 clientes emitiendo el clic.
       await dismissShowdownConcurrently(players)
       continue
     }

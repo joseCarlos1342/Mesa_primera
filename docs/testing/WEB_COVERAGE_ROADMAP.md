@@ -12,8 +12,8 @@ La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas edicione
 
 | Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Estable `6d0b6fcd` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
-| Beta 1 `dc29461d` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+| Estable `5ca73bbf` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+| Beta 1 `7bd788dc` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
 
 1. Comprobar que `coverage/product/report.json` mantiene vacío el inventario de pendientes. Los límites por archivo ya protegen `auth-actions.ts`, `admin-issues.ts`, `support.ts`, `SupportChat.tsx`, la autorización de voz y la supervisión de salas al 100 % en las cuatro métricas.
 2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.

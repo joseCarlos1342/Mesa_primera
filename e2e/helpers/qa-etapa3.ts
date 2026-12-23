@@ -357,7 +357,36 @@ export async function dismissShowdownConcurrently(players: QaPlayer[]): Promise<
   const buttons = players.map(({ page }) => page.getByRole('button', { name: /^cerrar$/i }))
   await Promise.all(buttons.map(button => expect(button).toBeVisible({ timeout: 15_000 })))
   const before = players.map(({ page }) => cierres.get(page) ?? 0)
-  await Promise.all(buttons.map(button => button.evaluate((el: HTMLButtonElement) => el.click())))
+  // El motor puede retirar el botón en todas las pantallas al recibir la
+  // primera orden. Retener únicamente las tramas que genera cada clic de
+  // forma síncrona y soltarlas juntas, sin fabricar mensajes ni respuestas.
+  const pendientes = await Promise.all(buttons.map(button => button.evaluateHandle((el: HTMLButtonElement) => {
+    const send = WebSocket.prototype.send
+    const tramas: (() => void)[] = []
+    WebSocket.prototype.send = function (data) {
+      const bytes = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : data instanceof ArrayBuffer ? new Uint8Array(data) : null
+      if (!bytes || !new TextDecoder().decode(bytes).includes('dismiss-showdown')) return send.call(this, data)
+      const copia = bytes.slice()
+      tramas.push(() => send.call(this, copia))
+    }
+    try {
+      el.click()
+    } finally {
+      WebSocket.prototype.send = send
+    }
+    return () => {
+      tramas.forEach(enviar => enviar())
+      return tramas.length
+    }
+  })))
+  try {
+    const emitidas = await Promise.all(pendientes.map(handle => handle.evaluate(enviar => enviar())))
+    expect(emitidas, 'Una orden de cierre generada por cada botón').toEqual(players.map(() => 1))
+  } finally {
+    await Promise.all(pendientes.map(handle => handle.dispose()))
+  }
   await expect.poll(() => players.map(({ page }, i) => (cierres.get(page) ?? 0) - before[i]),
     { message: 'Cada asiento debe enviar exactamente un cierre por showdown' },
   ).toEqual(players.map(() => 1))
@@ -450,7 +479,7 @@ export async function playHandByUI(
           expect(new Set(identities).size).toBe(players.length * 4)
         }))
       }
-      // Carrera multicliente real: todos pulsan "Cerrar" simultáneamente y al menos 2 emiten la acción.
+      // Carrera multicliente real: todos pulsan "Cerrar" simultáneamente y cada conexión emite la orden.
       await dismissShowdownConcurrently(players)
       continue
     }
