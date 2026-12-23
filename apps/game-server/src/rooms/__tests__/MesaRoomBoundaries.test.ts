@@ -169,6 +169,7 @@ it('el parche anterior al alta no publica una mesa vacía ni altera la supervisi
   const opening = new MesaRoom()
   const observer = client('esperando')
   opening.spectators.set(observer.sessionId, observer)
+  expect(() => opening.broadcastPatch()).not.toThrow()
   expect(opening.broadcastPatch()).toBe(false)
   expect(observer.send).not.toHaveBeenCalled()
   expect(opening.state).toBeUndefined()
