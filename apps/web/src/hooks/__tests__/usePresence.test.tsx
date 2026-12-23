@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 
 import { usePresence } from '../usePresence'
 import { createClient } from '@/utils/supabase/client'
@@ -32,7 +32,7 @@ describe('usePresence', () => {
     })
     authGetUserMock.mockResolvedValue({ data: { user: { id: 'user-1' } } })
     presenceStateMock.mockReturnValue({
-      one: [{ user_id: 'friend-1', status: 'online' }],
+      one: [{ user_id: 'friend-1' }],
       two: [{ user_id: 'friend-2', status: 'in-game' }],
     })
     mockCreateClient.mockReturnValue({
@@ -51,7 +51,7 @@ describe('usePresence', () => {
 
     const { result } = renderHook(() => usePresence([]))
 
-    syncHandler?.()
+    act(() => syncHandler?.())
 
     await waitFor(() => {
       expect(result.current.getStatus('friend-1')).toBe('online')

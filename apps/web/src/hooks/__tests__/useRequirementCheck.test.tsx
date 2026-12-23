@@ -75,6 +75,36 @@ describe('useRequirementCheck (casos de borde)', () => {
 		jest.restoreAllMocks()
 	})
 
+	it('mantiene notificaciones ya concedidas sin abrir otro diálogo', async () => {
+		const requestPermission = jest.fn()
+		Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'granted', requestPermission } })
+		const { result } = renderHook(() => useRequirementCheck())
+		await act(async () => result.current.requestPermissions())
+		expect(result.current.items.find(i => i.id === 'notifications')?.state).toBe('pass')
+		expect(requestPermission).not.toHaveBeenCalled()
+	})
+
+	it('retira el observador exacto del micrófono al salir', async () => {
+		const permission = { state: 'prompt', addEventListener: jest.fn(), removeEventListener: jest.fn() }
+		const query = jest.fn().mockResolvedValue(permission)
+		Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query } })
+		const { unmount } = renderHook(() => useRequirementCheck())
+		await waitFor(() => expect(permission.addEventListener).toHaveBeenCalledTimes(1))
+		unmount()
+		expect(permission.removeEventListener).toHaveBeenCalledWith('change', permission.addEventListener.mock.calls[0][1])
+	})
+
+	it('no instala observadores si el permiso se resuelve después del desmontaje', async () => {
+		const permission = { state: 'granted', addEventListener: jest.fn() }
+		const query = jest.fn().mockResolvedValue(permission)
+		Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query } })
+		const { unmount } = renderHook(() => useRequirementCheck())
+		unmount()
+		await Promise.resolve()
+		expect(query).toHaveBeenCalledWith({ name: 'microphone' })
+		expect(permission.addEventListener).not.toHaveBeenCalled()
+	})
+
 	it('refleja el cambio de permiso que emite navigator.permissions', async () => {
 		let listener: (() => void) | undefined
 		const result = {

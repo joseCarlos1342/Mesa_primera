@@ -27,8 +27,9 @@ describe('useCardPreloader', () => {
     const { unmount } = render(<CardPreloaderProbe />)
 
     expect(loadedSources).toHaveLength(29)
-    expect(loadedSources).toContain('/cards/01-oros.webp?v=4')
-    expect(loadedSources).toContain('/cards/07-bastos.webp?v=4')
+    for (const suit of ['oros', 'copas', 'espadas', 'bastos']) {
+      for (let i = 1; i <= 7; i++) expect(loadedSources).toContain(`/cards/0${i}-${suit}.webp?v=4`)
+    }
     expect(loadedSources).toContain('/cards/dorso.svg')
 
     unmount()

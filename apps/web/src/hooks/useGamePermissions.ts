@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 
 export type PermissionStatus = 'pending' | 'granted' | 'denied' | 'unavailable'
 
@@ -15,19 +15,16 @@ export interface GamePermissions {
 function getIsMobile(): boolean {
   if (typeof window === 'undefined') return false
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    ('ontouchstart' in window && window.matchMedia('(max-width: 1024px)').matches)
+    ('ontouchstart' in window && window.matchMedia?.('(max-width: 1024px)')?.matches === true)
 }
 
 export function useGamePermissions(): GamePermissions {
-  const isMobile = typeof window !== 'undefined' ? getIsMobile() : false
+  const isMobile = getIsMobile()
   const [notifications, setNotifications] = useState<PermissionStatus>('pending')
   const [microphone, setMicrophone] = useState<PermissionStatus>('pending')
-  const hasChecked = useRef(false)
 
   // Check initial states
   useEffect(() => {
-    if (hasChecked.current) return
-    hasChecked.current = true
 
     // Notifications: check current state
     if ('Notification' in window) {
@@ -44,16 +41,22 @@ export function useGamePermissions(): GamePermissions {
     }
 
     // Microphone: query permission state
+    let disposed = false
+    let unsubscribe: (() => void) | undefined
     if (navigator.permissions) {
       navigator.permissions.query({ name: 'microphone' as PermissionName }).then(result => {
-        if (result.state === 'granted') setMicrophone('granted')
-        else if (result.state === 'denied') setMicrophone('denied')
-        result.addEventListener('change', () => {
-          setMicrophone(result.state === 'granted' ? 'granted' : result.state === 'denied' ? 'denied' : 'pending')
-        })
+        if (disposed) return
+        const sync = () => setMicrophone(result.state === 'prompt' ? 'pending' : result.state)
+        sync()
+        result.addEventListener('change', sync)
+        unsubscribe = () => result.removeEventListener?.('change', sync)
       }).catch(() => {
         // permissions.query not supported for microphone in some browsers
       })
+    }
+    return () => {
+      disposed = true
+      unsubscribe?.()
     }
   }, [])
 
