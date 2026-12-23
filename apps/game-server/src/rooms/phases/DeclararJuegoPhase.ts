@@ -20,12 +20,13 @@ export const declararJuegoPhase: IGamePhase = {
   id: "DECLARAR_JUEGO",
   enter(ctx: Ctx) {
     const r: Ctx = ctx;
-    const preserveLateralRoster = r.needsLateralDeclarationRoster();
     const activePlayers = (Array.from(r.state.players.values()) as Player[])
-      .filter((p: Player) => !p.isFolded && (p.connected || preserveLateralRoster) && !p.isWaiting);
+      .filter((p: Player) => !p.isFolded && !p.isWaiting);
 
-    // Si solo queda 1 jugador o menos, ir directo al showdown
-    if (activePlayers.length <= 1) {
+    // Un resto desconectado conserva su mano en la muestra. Si solo queda un
+    // rival que puede decidir y no hay lateral, no abrir una declaración nueva.
+    const deciding = activePlayers.filter(p => p.connected || !p.isAllIn);
+    if (deciding.length <= 1 && !r.needsLateralDeclarationRoster()) {
       r.clearTurnTimer();
       r.startPhase6Showdown();
       return;
@@ -45,7 +46,7 @@ export const declararJuegoPhase: IGamePhase = {
     // Send each player their valid option via private message
     for (const p of activePlayers) {
       const client = r.clientMap.get(p.id);
-      if (client) sendDeclarationOption(client, p);
+      if (client && p.connected) sendDeclarationOption(client, p);
     }
 
     // Iniciar desde La Mano

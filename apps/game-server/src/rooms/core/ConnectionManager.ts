@@ -4,6 +4,7 @@ import { recordRoomEvent } from '../../services/RoomObservability';
 import { formatChips } from "./format-chips";
 import { randomUUID } from "node:crypto";
 import { Client } from "colyseus";
+import { sendDeclarationOption } from "../phases/DeclararJuegoPhase";
 import { handleDismissReveal } from "../commands/ShowdownCommand";
 import type { MesaRoom } from "../MesaRoom";
 import { Player } from "../../schemas/GameState";
@@ -420,7 +421,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     }
     if (r.financialReviewLocked) return;
     r.checkStartCountdown();
-    resumeDecisionAfterReconnect(r, newPlayer);
+    resumeDecisionAfterReconnect(r, newPlayer, client);
     return;
   }
 
@@ -537,7 +538,8 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     lockInterruptedDeal(r);
     return;
   }
-  if (consented && (mainDepartureRequiresReview(r, player) || separatePiqueDepartureRequiresReview(r, player.id))) {
+  // No confundir la espera del cierre de voz de una baja voluntaria con una reserva.
+  if (consented && (r.isLateDecisionPhase || mainDepartureRequiresReview(r, player) || separatePiqueDepartureRequiresReview(r, player.id))) {
     r.removePlayer(client.sessionId); // Conserva aporte y Mano antes de un posible reset.
     await revokeVoiceParticipant(r, player);
     return;
@@ -621,7 +623,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     r.updateLobbyMetadata();
     if (!r.recoveryLocked && !r.financialReviewLocked && player.supabaseUserId) void syncPlayerWallet(r, player.supabaseUserId);
     if (!r.recoveryLocked && !r.financialReviewLocked) r.checkStartCountdown();
-    resumeDecisionAfterReconnect(r, player);
+    resumeDecisionAfterReconnect(r, player, reconnectedClient);
     recordRoomEvent(room, 'reconnect_success');
 
     if (r.state.phase !== "LOBBY" && player.cards) {
@@ -737,9 +739,11 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   }
 }
 
-function resumeDecisionAfterReconnect(room: MesaRoom, player: Player): void {
+function resumeDecisionAfterReconnect(room: MesaRoom, player: Player, client: Client): void {
   if (room.recoveryLocked || room.financialReviewLocked || player.isWaiting || player.isFolded) return;
   const phase = room.state.phase;
+  // Un resync anterior a la validación del transporte aún veía el asiento desconectado.
+  if (phase === 'DECLARAR_JUEGO' && !player.hasActed) sendDeclarationOption(client, player);
   if (!room.state.turnPlayerId && phase === 'DECLARAR_JUEGO' && room.needsLateralDeclarationRoster()) {
     room.advanceTurnDeclarar(room.state.activeManoId);
     return;
