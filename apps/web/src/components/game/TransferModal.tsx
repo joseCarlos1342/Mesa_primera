@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { X, Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
+import { Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
 import { formatAmount } from '@/utils/format'
 import type { Room } from '@colyseus/sdk'
 import { AuthAlert, AuthButton, AuthField } from '@/components/auth/AuthForm'

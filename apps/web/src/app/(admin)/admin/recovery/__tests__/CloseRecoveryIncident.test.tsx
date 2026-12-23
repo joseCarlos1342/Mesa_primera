@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AdminSession } from '@/components/admin/shell/admin-session'
 import { useRouter } from 'next/navigation'
 import { closeRecoveryIncident } from '@/app/actions/admin-recovery'
@@ -52,15 +52,25 @@ describe('CloseRecoveryIncident', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Comprobado manualmente' } })
     fireEvent.click(screen.getByRole('checkbox'))
     const button = screen.getByRole('button', { name: /cerrar incidente/i })
-    mockCloseRecoveryIncident.mockImplementationOnce(async () => {
+    const pending = Promise.withResolvers<{ error: string }>()
+    mockCloseRecoveryIncident.mockImplementationOnce(() => {
       fireEvent.click(button)
-      return { error: 'Operación pendiente de revisar' }
+      return pending.promise
     }).mockResolvedValue({ error: 'Duplicada' })
+
     fireEvent.click(button)
-    expect(await screen.findByText('Operación pendiente de revisar')).toBeVisible()
+    expect(button).toBeDisabled()
     expect(mockCloseRecoveryIncident).toHaveBeenCalledTimes(1)
     expect(refresh).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve({ error: 'Operación pendiente de revisar' })
+      await pending.promise
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Operación pendiente de revisar')
     expect(button).toBeEnabled()
+    expect(mockCloseRecoveryIncident).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
   })
 
   it('exige confirmar de nuevo al cambiar el registro en pantalla', () => {
@@ -87,7 +97,7 @@ describe('CloseRecoveryIncident', () => {
       reason: 'Motivo operativo confirmado.',
       confirmed: true,
     }))
-    expect(refresh).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
 
   it('muestra el error de dominio y conserva el formulario para reintentar', async () => {

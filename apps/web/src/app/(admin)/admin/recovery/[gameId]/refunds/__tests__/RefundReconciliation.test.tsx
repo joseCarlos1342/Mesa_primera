@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RefundReconciliation } from '../RefundReconciliation'
 import { reconcileRecoveryRefund } from '@/app/actions/admin-recovery'
 import { AdminSession } from '@/components/admin/shell/admin-session'
@@ -43,15 +43,25 @@ describe('RefundReconciliation', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Comprobado manualmente' } })
     fireEvent.click(screen.getByRole('checkbox'))
     const button = screen.getByRole('button', { name: /confirmar conciliación/i })
-    mockReconcileRecoveryRefund.mockImplementationOnce(async () => {
+    const pending = Promise.withResolvers<{ error: string }>()
+    mockReconcileRecoveryRefund.mockImplementationOnce(() => {
       fireEvent.click(button)
-      return { error: 'Operación pendiente de revisar' }
+      return pending.promise
     }).mockResolvedValue({ error: 'Duplicada' })
+
     fireEvent.click(button)
-    expect(await screen.findByText('Operación pendiente de revisar')).toBeVisible()
+    expect(button).toBeDisabled()
     expect(mockReconcileRecoveryRefund).toHaveBeenCalledTimes(1)
     expect(refresh).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve({ error: 'Operación pendiente de revisar' })
+      await pending.promise
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Operación pendiente de revisar')
     expect(button).toBeEnabled()
+    expect(mockReconcileRecoveryRefund).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
   })
 
   it('exige confirmar de nuevo al cambiar el registro en pantalla', () => {
