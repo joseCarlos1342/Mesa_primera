@@ -20,6 +20,17 @@ describe('PlayerBadge', () => {
     connected: true,
   }
 
+  it('solo ofrece el perfil del rival y oculta Mano y Resto durante la espera', () => {
+    const friendSeat = { userId: 'yo', roomId: 'mesa', seat: 'rival' }
+    const { rerender } = render(<PlayerBadge player={player} isActive={false} isMe={false} isDealer isAllIn isWaiting friendSeat={friendSeat} />)
+    expect(screen.getByRole('button', { name: 'Ver perfil de Chepe' })).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(screen.queryByTestId('mano-icon')).toBeNull()
+    expect(screen.queryByText('Resto')).toBeNull()
+    expect(screen.getByText('Espera')).toBeVisible()
+    rerender(<PlayerBadge player={player} isActive={false} isMe friendSeat={friendSeat} />)
+    expect(screen.queryByRole('button', { name: 'Ver perfil de Chepe' })).toBeNull()
+  })
+
   it('muestra el apodo, las fichas y la misma ilustración que en registro', () => {
     render(<PlayerBadge player={player} isActive={false} isMe={true} />)
 

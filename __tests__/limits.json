@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 56,
-    "branches": 389,
-    "functions": 12,
-    "lines": 56
+    "statements": 52,
+    "branches": 343,
+    "functions": 9,
+    "lines": 52
   },
   "game-server": {
     "statements": 0,
@@ -72,7 +72,23 @@
       "apps/web/src/hooks/useNotificationSocket.ts",
       "apps/web/src/hooks/usePresence.ts",
       "apps/web/src/hooks/useRequirementCheck.ts",
-      "apps/web/src/hooks/useWakeLock.ts"
+      "apps/web/src/hooks/useWakeLock.ts",
+      "apps/web/src/components/game/ActionControls.tsx",
+      "apps/web/src/components/game/AnimationLayer.tsx",
+      "apps/web/src/components/game/Board.tsx",
+      "apps/web/src/components/game/Card.tsx",
+      "apps/web/src/components/game/ChipSelector.tsx",
+      "apps/web/src/components/game/CustomMesaModal.tsx",
+      "apps/web/src/components/game/PiqueRevealOverlay.tsx",
+      "apps/web/src/components/game/PlayerBadge.tsx",
+      "apps/web/src/components/game/RulesModal.tsx",
+      "apps/web/src/components/game/ShowdownCinematic.tsx",
+      "apps/web/src/components/game/ShuffleAnimation.tsx",
+      "apps/web/src/components/game/TableHelpModal.tsx",
+      "apps/web/src/components/game/TableSurface.tsx",
+      "apps/web/src/components/game/WaitingRoom.tsx",
+      "apps/web/src/components/game/waiting-invites.tsx",
+      "apps/web/src/app/play/demo/table-preview.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

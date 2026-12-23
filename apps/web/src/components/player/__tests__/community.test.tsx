@@ -289,3 +289,18 @@ it('invita desde la espera, muestra la respuesta y permite cerrar', () => {
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByText('Enviada')).toBeVisible()
 })
+
+it('descarta una invitación local truncada y ofrece reconexión antes de invitar', () => {
+  sessionStorage.setItem('inviteAfterJoin_verde', '{')
+  render(<WaitingInvites userId="me" roomId="verde" />)
+  presence()
+  expect(sessionStorage.getItem('inviteAfterJoin_verde')).toBeNull()
+  expect(mockEmit).not.toHaveBeenCalledWith('invite', expect.anything())
+  act(() => mockEvents.get('disconnect')?.())
+  const retry = screen.getByRole('button', { name: 'Reconectar' })
+  expect(retry).not.toHaveAttribute('aria-haspopup')
+  fireEvent.click(retry)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  presence()
+  expect(screen.getByRole('button', { name: 'Invitar' })).toHaveAttribute('aria-haspopup', 'dialog')
+})

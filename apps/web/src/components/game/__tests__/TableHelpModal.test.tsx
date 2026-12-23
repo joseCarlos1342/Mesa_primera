@@ -71,6 +71,18 @@ describe('TableHelpModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('conserva el motivo y el estado del servidor si aún no tienen etiqueta', async () => {
+    setupSupabase({ pendingRequest: { id: 'req-3', reason: 'consulta', status: 'asignada' } })
+    const rpc = jest.fn().mockResolvedValue({ data: { 'req-3': 'CAS-123' }, error: null })
+    mockCreateClient.mockReturnValue({ from: fromMock, rpc } as never)
+    render(<TableHelpModal isOpen onClose={jest.fn()} roomId="room-1" userId="user-1" />)
+    expect(await screen.findByText('asignada')).toBeVisible()
+    expect(screen.getByText('Motivo: consulta')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Enviar solicitud' })).toBeNull()
+    expect(await screen.findByText('CAS-123')).toBeVisible()
+    expect(rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'help', p_ids: ['req-3'] })
+  })
+
   it('muestra estado de atención cuando un admin ya tomó la solicitud', async () => {
     setupSupabase({
       pendingRequest: { id: 'req-2', reason: 'other', status: 'attending', created_at: '2025-01-01T10:00:00.000Z' },

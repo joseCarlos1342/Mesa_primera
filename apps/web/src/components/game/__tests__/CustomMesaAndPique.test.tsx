@@ -103,6 +103,7 @@ describe('PiqueRevealOverlay', () => {
       <PiqueRevealOverlay room={{ send: jest.fn() } as any} players={[{ id: 'p1', nickname: 'Ana', revealedCards: '', isFolded: false }]} />
     )
 
+    mockUseGSAPCallback?.()
     expect(container).toBeEmptyDOMElement()
     expect(gsap.timeline).not.toHaveBeenCalled()
   })
@@ -133,10 +134,11 @@ describe('PiqueRevealOverlay', () => {
     render(
       <PiqueRevealOverlay
         room={{ send: jest.fn() } as any}
-        players={[{ id: 'p2', nickname: 'Luis', revealedCards: '12-E', isFolded: false, passedWithJuego: true }]}
+        players={[{ id: 'p2', nickname: 'Luis', revealedCards: '12-E,7-espadas', isFolded: false, passedWithJuego: true }]}
       />
     )
 
+    expect(screen.getByAltText('7 de espadas')).toHaveAttribute('src', '/cards/07-espadas.webp?v=4')
     expect(screen.getByAltText('12 de E')).toHaveAttribute('src', '/cards/12-espadas.webp?v=4')
     mockUseGSAPCallback?.()
     expect(gsap.set).toHaveBeenCalled()

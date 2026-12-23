@@ -82,6 +82,32 @@ describe('ActionControls', () => {
     });
   });
 
+  it('iguala el pique reabierto por la cantidad exacta con saldo justo', () => {
+    render(<ActionControls room={mockRoom} phase="PIQUE" isMyTurn currentMaxBet={500_000} myChips={500_000} piqueReopenActive />)
+    fireEvent.click(screen.getByRole('button', { name: /^IGUALAR/i }))
+    expect(mockRoom.send).toHaveBeenCalledTimes(1)
+    expect(mockRoom.send).toHaveBeenCalledWith('action', { action: 'voy', amount: 500_000 })
+  })
+
+  it('no permite abrir un pique una centésima por debajo del mínimo', () => {
+    const confirm = jest.fn()
+    const props = { room: mockRoom, phase: 'PIQUE', isMyTurn: true, minPique: 500_000, myChips: 1_000_000, onBetConfirm: confirm }
+    const { rerender } = render(<ActionControls {...props} totalBet={499_999} />)
+    const button = screen.getByRole('button', { name: /IR!/i })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(confirm).not.toHaveBeenCalled()
+    rerender(<ActionControls {...props} totalBet={500_000} />)
+    fireEvent.click(screen.getByRole('button', { name: /IR!/i }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+  })
+
+  it('durante el descarte no permite pasar ni enviar un descarte vacío', () => {
+    render(<ActionControls room={mockRoom} phase="DESCARTE" isMyTurn selectedCards={[]} />)
+    expect(screen.queryByRole('button', { name: /paso|botar/i })).not.toBeInTheDocument()
+    expect(mockRoom.send).not.toHaveBeenCalled()
+  })
+
   describe('PIQUE Phase', () => {
     it('Should not render action buttons if it is NOT my turn', () => {
       const { container } = render(

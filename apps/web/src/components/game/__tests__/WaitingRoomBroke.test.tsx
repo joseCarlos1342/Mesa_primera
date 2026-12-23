@@ -121,3 +121,11 @@ describe('WaitingRoom: estados restantes del flujo sin saldo', () => {
     expect(within(screen.getByTestId('waiting-player-p3')).getByText('Sin saldo')).toBeInTheDocument()
   })
 })
+
+it('presenta una solicitud sin apodo sin atribuirla a otro asiento', () => {
+  const { send } = renderAs('p1', { spectatorVoteTargetId: 'p3', spectatorVotersTotal: 2 },
+    players.map(p => p.id === 'p3' ? { ...p, nickname: '', lobbyStatus: 'spectator_vote' } : p))
+  const panel = screen.getByRole('region', { name: 'Jugador pide quedarse como espectador' })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Aceptar' }))
+  expect(send).toHaveBeenCalledWith('spectator-vote', { approve: true })
+})

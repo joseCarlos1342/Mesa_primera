@@ -66,3 +66,9 @@ describe('Card', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 })
+
+it('normaliza también los palos escritos en minúsculas por una repetición', () => {
+  const suit = 'oros' as React.ComponentProps<typeof Card>['suit']
+  render(<Card suit={suit} value={3} />)
+  expect(screen.getByAltText('3 de oros')).toHaveAttribute('src', '/cards/03-oros.webp?v=4')
+})

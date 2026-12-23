@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { HAND_LIMIT_EXAMPLE, OFFICIAL_RULEBOOK_VERSION } from '@/lib/official-rulebook'
 import { PlayerSheet } from '@/components/player/PlayerSheet'
 import { PlayingCard } from '@/components/landing/PlayingCard'
-import { CARD_POINTS, RANKS, TEACHING_HANDS, cardId, rankLabel } from '@/components/landing/primeraHands'
+import { CARD_POINTS, RANKS, TEACHING_HANDS, cardId, rankLabel, type HandKind } from '@/components/landing/primeraHands'
 import { AuthButton } from '@/components/auth/AuthForm'
 
 interface RulesModalProps {
@@ -20,7 +20,7 @@ const PHASES = [
   { title: 'Declarar y showdown', text: 'Se comparan manos, pozos y posibles pozos secundarios.' },
 ] as const
 
-const HAND_NOTES: Record<string, string> = {
+const HAND_NOTES: Record<HandKind, string> = {
   segunda: '4 cartas del mismo palo (ej. 4 Copas). Es imbatible.',
   chivo: 'Un As, un 6 y un 7 del mismo palo, más una cuarta carta. Gana contra Primera.',
   primera: '4 cartas, una de cada palo distinto (Oros, Copas, Espadas, Bastos).',
@@ -103,7 +103,7 @@ export function RulesModal({ isOpen, onClose }: RulesModalProps) {
                     <span className="mr-1.5 font-mono text-base text-brand-gold-light">{i + 1}.</span>
                     {hand.title}
                   </span>
-                  <span className="block text-base leading-snug text-[#bdb7a6]">{HAND_NOTES[hand.kind] ?? hand.rule}</span>
+                  <span className="block text-base leading-snug text-[#bdb7a6]">{HAND_NOTES[hand.kind]}</span>
                 </span>
               </li>
             ))}
