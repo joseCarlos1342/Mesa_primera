@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['services/LiveKitAuthorizationService', "{ ok: true, authorized: true, role: 'admin_spectator' }", "{ ok: true, ...result }", 'LiveKitAuthorizationService', 'el permiso de espectador nunca incluye cartas'],
+  ['services/LiveKitAuthorizationService', "typeof body.roomId !== 'string' || ", '', 'LiveKitAuthorizationService', 'rechaza identificadores sin texto'],
+  ['services/voice-removals', 'if (running) return;', '', 'LiveKitModerationService', 'un proveedor lento no solapa dos lotes'],
+  ['rooms/voice-authorization', 'identity && previous.supabaseUserId === next.supabaseUserId', 'identity', 'voice-authorization', 'transfiere la voz solo al mismo usuario'],
   ['rooms/RecoveredDiscardRoom', 'if (capture.checkpointVersion < seat.version) return false;', '', 'SupabaseRecovery', 'descarta lecturas anteriores sin reenviar cartas'],
   ['rooms/RecoveredDiscardRoom', "if (!mano) throw new Error('Descarte no disponible');", 'if (!mano) return;', 'SupabaseRecovery', 'no habilita descartes sin Mano'],
   ['rooms/RecoveredDiscardRoom', "if (this.live(client)) client.send('recovery-unavailable',{});", "client.send('recovery-unavailable',{});", 'SupabaseRecovery', 'solo entrega el error de la operación'],
