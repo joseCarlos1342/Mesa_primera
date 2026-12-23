@@ -117,12 +117,21 @@ function makeRoom(overrides: Partial<{ sessionId: string; roomId: string; state:
   }
 }
 
+type AuthListener = (event: string, session: { user: { id: string } } | null) => void
+const unsubscribe = jest.fn()
+const onAuthStateChange = jest.fn((_callback: AuthListener) => ({ data: { subscription: { unsubscribe } } }))
+
+function saveSeat(token: string) {
+  sessionStorage.setItem('seatOwner_room-123', 'user-1')
+  sessionStorage.setItem('reconnectionToken_room-123', token)
+}
+
 function makeSupabase(balance = 6_000_000) {
   return {
     auth: {
-      onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe: jest.fn() } } })),
+      onAuthStateChange,
       getUser: jest.fn(() => Promise.resolve({ data: { user: { id: 'user-1', user_metadata: { username: 'Ana' } } } })),
-      getSession: jest.fn(() => Promise.resolve({ data: { session: { access_token: 'access-token' } } })),
+      getSession: jest.fn(() => Promise.resolve({ data: { session: { access_token: 'access-token', user: { id: 'user-1' } } } })),
     },
     from: jest.fn((table: string) => ({
       select: jest.fn(() => ({
@@ -139,7 +148,7 @@ function makeSupabase(balance = 6_000_000) {
 function makeAnonymousSupabase() {
   return {
     auth: {
-      onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe: jest.fn() } } })),
+      onAuthStateChange,
       getUser: jest.fn(() => Promise.resolve({ data: { user: null } })),
       getSession: jest.fn(() => Promise.resolve({ data: { session: null } })),
     },
@@ -272,7 +281,7 @@ describe('GameRoomPage', () => {
     await flushJoinDelay()
     expect(mockJoinById).toHaveBeenCalledTimes(1)
     page.unmount()
-    sessionStorage.setItem('reconnectionToken_room-123', 'asiento-posterior')
+    saveSeat('asiento-posterior')
     await act(async () => {
       if (outcome === 'pendiente') pending.resolve(makeRoom())
       else pending.reject(Error('Sin acceso'))
@@ -291,7 +300,7 @@ describe('GameRoomPage', () => {
     page.unmount()
     const mute = jest.fn()
     window.addEventListener('admin-voice-muted', mute)
-    sessionStorage.setItem('reconnectionToken_room-123', 'otro-token')
+    saveSeat('otro-token')
     try {
       act(() => {
         _leaveHandler!(4403)
@@ -367,7 +376,7 @@ describe('GameRoomPage', () => {
 
   it('un mapeo recibido después de salir no abre una sala recuperada', async () => {
     const lookup = Promise.withResolvers<Awaited<ReturnType<typeof resolveRecoveredRoom>>>()
-    sessionStorage.setItem('reconnectionToken_room-123', 'caducado')
+    saveSeat('caducado')
     mockReconnect.mockRejectedValueOnce(Error('expired'))
     mockResolveRecoveredRoom.mockReturnValueOnce(lookup.promise)
     const page = render(<GameRoomPage />)
@@ -390,14 +399,14 @@ describe('GameRoomPage', () => {
   })
 
   it.each(['rechazo', 'éxito'])('una reconexión tardía no reemplaza el token posterior al salir (%s)', async result => {
-    sessionStorage.setItem('reconnectionToken_room-123', 'anterior')
+    saveSeat('anterior')
     const pending = Promise.withResolvers<ReturnType<typeof makeRoom>>()
     mockReconnect.mockReturnValueOnce(pending.promise as unknown as ReturnType<typeof client.reconnect>)
     const page = render(<GameRoomPage />)
     await flushJoinDelay()
     expect(mockReconnect).toHaveBeenCalledTimes(1)
     page.unmount()
-    sessionStorage.setItem('reconnectionToken_room-123', 'actual')
+    saveSeat('actual')
     await act(async () => {
       if (result === 'rechazo') pending.reject(Error('expired'))
       else pending.resolve(makeRoom())
@@ -421,7 +430,7 @@ describe('GameRoomPage', () => {
   it('un error sin mensaje tras agotar la búsqueda conserva un único intento de recuperación', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {})
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => {})
-    sessionStorage.setItem('reconnectionToken_room-123', 'anterior')
+    saveSeat('anterior')
     mockReconnect.mockRejectedValueOnce({ code: 4404 })
     mockJoinById.mockRejectedValueOnce({})
     render(<GameRoomPage />)
@@ -503,6 +512,78 @@ describe('GameRoomPage', () => {
     expect(leave).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['cuenta-anterior', null])('no reutiliza una reserva de titular %s', async owner => {
+    sessionStorage.setItem('reconnectionToken_room-123', 'privado-otra-cuenta')
+    if (owner) sessionStorage.setItem('seatOwner_room-123', owner)
+    sessionStorage.setItem('nickname_room-123', 'Anterior')
+    mockReconnect.mockResolvedValueOnce(makeRoom() as never)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockReconnect).not.toHaveBeenCalled()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(sessionStorage.getItem('nickname_room-123')).toBeNull()
+    expect(screen.getByText(/Vuelve a elegir la mesa/)).toBeVisible()
+    mockReconnect.mockReset()
+  })
+
+  it.each(['SIGNED_OUT', 'SIGNED_IN'])('retira las cartas y el acceso al cambiar de cuenta (%s)', async event => {
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ phase: 'APUESTA_4_CARTAS' })
+    act(() => messageHandlers.get('private-cards')!(['1O', '7C']))
+    expect(screen.getByTestId('board')).toHaveTextContent('cards=1O,7C')
+    expect(sessionStorage.getItem('seatOwner_room-123')).toBe('user-1')
+    const change = onAuthStateChange.mock.calls.at(-1)![0]
+    act(() => change('TOKEN_REFRESHED', { user: { id: 'user-1' } }))
+    expect(screen.getByTestId('board')).toBeVisible()
+    act(() => change(event, event === 'SIGNED_OUT' ? null : { user: { id: 'user-2' } }))
+    act(() => messageHandlers.get('private-cards')!(['3O', '5C']))
+    expect(screen.queryByTestId('board')).toBeNull()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(sessionStorage.getItem('seatOwner_room-123')).toBeNull()
+    expect(leave).toHaveBeenCalledWith(false)
+    page.unmount()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(leave).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['getUser', 'getSession'] as const)('no entrega la reserva si %s trae datos con error', async method => {
+    const supabase = makeSupabase()
+    const response = { ...await supabase.auth[method](), error: new Error('Temporal') }
+    ;(supabase.auth[method] as jest.Mock).mockResolvedValueOnce(response)
+    mockCreateClient.mockReturnValue(supabase as unknown as ReturnType<typeof createClient>)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(mockReconnect).not.toHaveBeenCalled()
+    expect(screen.getByText(/No se pudo verificar tu sesión/)).toBeVisible()
+  })
+
+  it('bloquea la reserva si cambia la sesión antes de enviar el acceso', async () => {
+    const supabase = makeSupabase()
+    supabase.auth.getSession.mockResolvedValueOnce({
+      data: { session: { user: { id: 'user-2' }, access_token: 'nueva' } },
+    })
+    mockCreateClient.mockReturnValue(supabase as unknown as ReturnType<typeof createClient>)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(screen.getByText(/Vuelve a elegir la mesa/)).toBeVisible()
+    expect(sessionStorage.getItem('chips_room-123')).toBeNull()
+  })
+
+  it('el cambio de cuenta tardío no borra el asiento posterior', async () => {
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    const change = onAuthStateChange.mock.calls.at(-1)![0]
+    page.unmount()
+    saveSeat('nuevo')
+    act(() => change('SIGNED_OUT', null))
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('nuevo')
+    expect(leave).toHaveBeenCalledTimes(1)
+  })
+
   it('entra a la sala, guarda token y muestra lobby sin ghosts', async () => {
     render(<GameRoomPage />)
     expect(screen.getByText('Sentándote a la mesa…')).toBeInTheDocument()
@@ -529,7 +610,7 @@ describe('GameRoomPage', () => {
   })
 
   it('reconecta con token guardado, hidrata cartas privadas y renderiza Board fuera de lobby', async () => {
-    sessionStorage.setItem('reconnectionToken_room-123', 'old-token')
+    saveSeat('old-token')
     mockReconnect.mockResolvedValue(makeRoom({ reconnectionToken: 'new-token' }) as never)
 
     render(<GameRoomPage />)
@@ -549,7 +630,7 @@ describe('GameRoomPage', () => {
   })
 
   it('entra a la sala recuperada si falla el token de reconexión', async () => {
-    sessionStorage.setItem('reconnectionToken_room-123', 'expired-token')
+    saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
     mockResolveRecoveredRoom.mockResolvedValue({
       status: 'resumed',
@@ -632,7 +713,7 @@ describe('GameRoomPage', () => {
   })
 
   it('recupera el asiento aunque el saldo actual no alcance el mínimo de una mesa nueva', async () => {
-    sessionStorage.setItem('reconnectionToken_room-123', 'expired-token')
+    saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
     mockCreateClient.mockReturnValue(makeSupabase(1_000) as unknown as ReturnType<typeof createClient>)
     mockResolveRecoveredRoom.mockResolvedValue({
@@ -649,7 +730,7 @@ describe('GameRoomPage', () => {
   })
 
   it('muestra cancelación y revisión manual si vence la recuperación pendiente', async () => {
-    sessionStorage.setItem('reconnectionToken_room-123', 'expired-token')
+    saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
     mockResolveRecoveredRoom.mockResolvedValue({
       status: 'recovery_pending',
@@ -798,7 +879,7 @@ describe('GameRoomPage', () => {
   it('fuerza logout limpiando token y redirigiendo al login de jugador', async () => {
     render(<GameRoomPage />)
     await flushJoinDelay()
-    sessionStorage.setItem('reconnectionToken_room-123', 'active-token')
+    saveSeat('active-token')
 
     act(() => {
       messageHandlers.get('ForceLogout')?.({ message: 'Sesion reemplazada' })
@@ -1128,7 +1209,7 @@ describe('GameRoomPage', () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     render(<GameRoomPage />)
     await flushJoinDelay()
-    sessionStorage.setItem('reconnectionToken_room-123', 'bad-token')
+    saveSeat('bad-token')
 
     act(() => {
       errorHandler?.(4000, 'Mesa no disponible')
@@ -1169,7 +1250,7 @@ describe('GameRoomPage', () => {
   })
 
   it('cae a join normal si falla reconexion expirada y muestra error si join falla', async () => {
-    sessionStorage.setItem('reconnectionToken_room-123', 'expired-token')
+    saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
     render(<GameRoomPage />)
     await flushJoinDelay()
@@ -1180,7 +1261,7 @@ describe('GameRoomPage', () => {
 
   it('avisa reconexion no expirada fallida y continua con join normal', async () => {
     const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {})
-    sessionStorage.setItem('reconnectionToken_room-123', 'stale-token')
+    saveSeat('stale-token')
     mockReconnect.mockRejectedValue(new Error('network down'))
 
     render(<GameRoomPage />)
@@ -1423,7 +1504,7 @@ describe('GameRoomPage', () => {
 
   it('no reserva ni recupera asiento en Colyseus cuando RequirementsGate bloquea (UX-03)', async () => {
     mockGateBlocked = true
-    sessionStorage.setItem('reconnectionToken_room-123', 'saved-token')
+    saveSeat('saved-token')
     try {
       render(<GameRoomPage />)
       await act(async () => {

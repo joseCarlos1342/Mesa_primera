@@ -3,6 +3,8 @@
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { client } from '@/lib/colyseus'
+import { clearSeatSession, ownsSeat, saveSeatToken } from '@/lib/seat-session'
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { createClient } from '@/utils/supabase/client'
 import { Room } from '@colyseus/sdk'
 import { Loader2, ArrowLeft, AlertCircle, RotateCcw } from 'lucide-react'
@@ -36,12 +38,6 @@ import { resolveRecoveredRoom, type RecoveredRoom } from '@/app/actions/recovery
 // Cierre WebSocket con el que el servidor libera un asiento que ya no reconoce
 // (ConnectionManager y AdminCommand). No implica por sí solo una expulsión.
 const SEAT_RELEASED_CLOSE_CODE = 4403
-
-function clearSeatSession(roomId: string) {
-  for (const key of ['reconnectionToken', 'nickname', 'avatarUrl', 'chips']) {
-    sessionStorage.removeItem(`${key}_${roomId}`)
-  }
-}
 
 export default function GameRoomPage() {
   const router = useRouter()
@@ -278,13 +274,35 @@ function GameRoomSession() {
     let hydration: ReturnType<typeof setTimeout> | undefined
     let activeRoom: Room | undefined;
 
+    const supabase = createClient()
+    let account: string | undefined
+    function accountChanged() {
+      abandonedRef.current = true
+      clearTimeout(reload)
+      void activeRoom?.leave(false)
+      setRoom(null)
+      setMyCards('')
+      setLoading(false)
+      setIsReconnecting(false)
+      setError('La sesión cambió. Vuelve a elegir la mesa.')
+      clearSeatSession(roomId)
+    }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
+      if (cancelled()) return
+      if (event === 'SIGNED_OUT' || (account && account !== session?.user.id)) accountChanged()
+    })
+
     async function joinRoom() {
       try {
 
         // Always fetch Supabase user for features that need it (e.g. table help requests)
-        const supabase = createClient()
-        const { data: { user: sbUser } } = await supabase.auth.getUser()
+        const { data: { user: sbUser }, error: userError } = await supabase.auth.getUser()
         if (cancelled()) return
+        if (userError) {
+          setError('No se pudo verificar tu sesión. Vuelve a intentarlo.')
+          return
+        }
+        account = sbUser?.id
         if (sbUser) setSupabaseUserId(sbUser.id);
 
         let joinedRoom: Room | undefined;
@@ -296,6 +314,7 @@ function GameRoomSession() {
         let nick = sessionStorage.getItem(nickKey);
 
         if (savedToken) {
+          if (!ownsSeat(roomId, account)) return accountChanged()
           try {
             joinedRoom = await client.reconnect(savedToken);
             if (cancelled()) {
@@ -303,7 +322,7 @@ function GameRoomSession() {
               return
             }
             // Save fresh token so subsequent reloads don't use a consumed one
-            sessionStorage.setItem(tokenKey, joinedRoom.reconnectionToken);
+            if (account) saveSeatToken(roomId, account, joinedRoom.reconnectionToken);
             // Signal that we're hydrating a reconnect — overlay shows until private-cards arrive
             setIsReconnecting(true);
             // Safety timeout: clear overlay if private-cards never arrives
@@ -393,8 +412,13 @@ function GameRoomSession() {
 
           const chips = parseInt(sessionStorage.getItem(`chips_${roomId}`) || "1000");
 
-          const { data: { session } } = await supabase.auth.getSession()
+          const { data: { session }, error: sessionError } = await supabase.auth.getSession()
           if (cancelled()) return
+          if (sessionError) {
+            setError('No se pudo verificar tu sesión. Vuelve a intentarlo.')
+            return
+          }
+          if (session?.user.id !== account) return accountChanged()
           const joinOptions = {
             nickname: nick,
             deviceId: deviceId,
@@ -428,7 +452,7 @@ function GameRoomSession() {
             return
           }
           // Guardar el token para permitir reconexiones si se recarga la página (F5)
-          sessionStorage.setItem(tokenKey, joinedRoom.reconnectionToken);
+          if (account) saveSeatToken(roomId, account, joinedRoom.reconnectionToken);
         }
 
         activeRoom = joinedRoom;
@@ -672,6 +696,7 @@ function GameRoomSession() {
     const start = window.setTimeout(joinRoom, 300)
     return () => {
       disposed = true
+      subscription.unsubscribe()
       window.clearTimeout(start)
       clearTimeout(reload)
       clearTimeout(hydration)
