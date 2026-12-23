@@ -12,11 +12,11 @@ import { cookies } from 'next/headers'
 import { getAdminNavCounts } from '@/app/actions/admin-nav'
 import { usePathname, useRouter } from 'next/navigation'
 
-jest.mock('next/navigation', () => ({ usePathname: jest.fn(), useRouter: jest.fn() }))
+jest.mock('next/navigation', () => ({ usePathname: jest.fn(), useRouter: jest.fn(), redirect: (url: string) => { throw new Error('redirect ' + url) } }))
 jest.mock('next/headers', () => ({ cookies: jest.fn().mockResolvedValue({ get: () => undefined }) }))
 jest.mock('@/utils/supabase/client', () => ({ createClient: jest.fn() }))
 jest.mock('@/utils/supabase/server', () => ({
-  createClient: jest.fn().mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: null } }) } }),
+  createClient: jest.fn().mockResolvedValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin' } } }) } }),
 }))
 jest.mock('@/app/actions/admin-nav', () => ({ getAdminNavCounts: jest.fn().mockResolvedValue({ support: 2 }) }))
 jest.mock('@/components/OneSignalPushOptIn', () => ({ OneSignalPushOptIn: () => null, logoutOneSignalUser: jest.fn() }))
@@ -26,10 +26,54 @@ async function renderLayout(pathname: string) {
   jest.mocked(usePathname).mockReturnValue(pathname)
   jest.mocked(useRouter).mockReturnValue({ push: jest.fn() } as never)
   const { default: AdminLayout } = await import('@/app/(admin)/admin/layout')
-  return render(await AdminLayout({ children: <p>contenido</p> }))
+  const layout = await AdminLayout({ children: <p>contenido</p> })
+  return act(async () => render(layout))
 }
 
 describe('Admin layout', () => {
+  const unsubscribe = jest.fn()
+  let notify: (event: string, session: { user: { id: string } } | null) => void
+
+  beforeEach(() => {
+    unsubscribe.mockClear()
+    const client = {
+      auth: {
+        onAuthStateChange: (fn: typeof notify) => {
+          notify = fn
+          return { data: { subscription: { unsubscribe } } }
+        },
+      },
+      from: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+      order: jest.fn().mockReturnThis(), limit: jest.fn().mockResolvedValue({ data: [] }),
+      channel: jest.fn().mockReturnThis(), on: jest.fn().mockReturnThis(),
+      subscribe: jest.fn().mockReturnThis(), removeChannel: jest.fn(),
+    }
+    jest.mocked(createClient).mockReturnValue(client as never)
+  })
+
+  it.each([
+    { data: { user: null }, error: null },
+    { data: { user: { id: 'antiguo' } }, error: new Error('sesión inválida') },
+  ])('redirige antes de montar el panel si falla la identidad (%#)', async result => {
+    jest.mocked(serverClient).mockResolvedValueOnce({ auth: { getUser: async () => result } } as never)
+    await expect(renderLayout('/admin')).rejects.toThrow('redirect /login/admin')
+    expect(screen.queryByText('contenido')).not.toBeInTheDocument()
+  })
+
+  it.each([null, { user: { id: 'otro' } }])('retira la vista si cambia la cuenta y no la restaura con un evento tardío (%#)', async session => {
+    const view = await renderLayout('/admin')
+    act(() => notify('TOKEN_REFRESHED', { user: { id: 'admin' } }))
+    expect(screen.getByText('contenido')).toBeVisible()
+    act(() => notify(session ? 'SIGNED_IN' : 'SIGNED_OUT', session))
+    expect(screen.getByRole('alert')).toHaveTextContent('Cambió la sesión')
+    expect(screen.queryByText('contenido')).not.toBeInTheDocument()
+    act(() => notify('SIGNED_IN', { user: { id: 'admin' } }))
+    expect(screen.queryByText('contenido')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Volver al panel' })).toHaveAttribute('href', '/admin')
+    view.unmount()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
   it('pinta el tema del sistema por defecto y enlaza la marca a /admin', async () => {
     const { container } = await renderLayout('/admin')
     expect(container.querySelector('.admin-layout')).toHaveAttribute('data-theme', 'system')
@@ -45,7 +89,7 @@ describe('Admin layout', () => {
     expect(screen.getByRole('main')).toHaveTextContent('contenido')
     const nav = screen.getByRole('navigation', { name: 'Navegación principal' })
     expect(within(nav).queryByText('2')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Avisos personales/ })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Avisos personales/ })).toBeVisible()
   })
 
   it('muestra Broadcast como acción de la barra superior fuera de broadcast', async () => {
@@ -84,6 +128,7 @@ describe('Avisos personales del administrador', () => {
     } as never)
     const select = jest.fn().mockReturnThis()
     const db = {
+      auth: { onAuthStateChange: jest.fn(() => ({ data: { subscription: { unsubscribe: jest.fn() } } })) },
       from: jest.fn().mockReturnThis(), select, eq: jest.fn().mockReturnThis(),
       order: jest.fn().mockReturnThis(), limit: jest.fn().mockResolvedValue({ data: [deposit, foreign] }),
       update: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(),

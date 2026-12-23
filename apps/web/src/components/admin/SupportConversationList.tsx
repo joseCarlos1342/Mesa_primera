@@ -46,7 +46,13 @@ function TicketAvatar({ ticket, size = 'md' }: { ticket: TicketWithUser; size?: 
   );
 }
 
-export function SupportConversationList({ initialTickets, adminId, initialTicketId }: { initialTickets: TicketWithUser[]; adminId: string; initialTicketId?: string }) {
+type SupportListProps = { initialTickets: TicketWithUser[]; adminId: string; initialTicketId?: string };
+
+export function SupportConversationList(props: SupportListProps) {
+  return <OperatorTickets key={props.adminId} {...props} />;
+}
+
+function OperatorTickets({ initialTickets, adminId, initialTicketId }: SupportListProps) {
   const [tickets, setTickets] = useState<TicketWithUser[]>(
     initialTickets.map(t => ({
       ...t,

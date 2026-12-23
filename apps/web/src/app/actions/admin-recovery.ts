@@ -274,6 +274,7 @@ export async function getAdminRecoveryIncidentExport(input: Omit<RecoveryInciden
 }
 
 export async function reconcileRecoveryRefund(input: {
+  adminId?: string
   refundId: string
   reason: string
 }): Promise<RecoveryActionResult<{
@@ -286,6 +287,7 @@ export async function reconcileRecoveryRefund(input: {
 
   const supabase = await createClient()
   const adminId = await ensureAdminWithAal2(supabase)
+  if (input.adminId !== undefined && input.adminId !== adminId) return { error: 'Cambió la sesión. Vuelve a revisar la operación.' }
   const rateLimit = await checkRateLimit(`rate_limit:admin_recovery_reconcile:${adminId}:${parsed.data.refundId}`, 3, 3600)
   if (!rateLimit.success) return { error: 'Demasiados intentos de conciliación. Inténtalo más tarde.' }
   const { data: raw, error } = await supabase.rpc('reconcile_game_recovery_refund', {
@@ -380,6 +382,7 @@ export async function acknowledgeRecoveryIncident(incidentId: string): Promise<R
 }
 
 export async function closeRecoveryIncident(input: {
+  adminId?: string
   incidentId: string
   reason: string
   confirmed: boolean
@@ -391,7 +394,9 @@ export async function closeRecoveryIncident(input: {
   const parsed = closeRecoveryIncidentSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
 
-  const supabase = await verifyAdmin()
+  const supabase = await createClient()
+  const adminId = await ensureAdminWithAal2(supabase)
+  if (input.adminId !== undefined && input.adminId !== adminId) return { error: 'Cambió la sesión. Vuelve a revisar la operación.' }
   const { data: raw, error } = await supabase.rpc('close_game_recovery_incident', {
     p_incident_id: parsed.data.incidentId,
     p_reason: parsed.data.reason,

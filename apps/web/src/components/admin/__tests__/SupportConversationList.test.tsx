@@ -102,6 +102,16 @@ describe('SupportConversationList', () => {
     global.Audio = originalAudio
   })
 
+  it('descarta la selección y los mensajes del operador anterior al cambiar de sesión', () => {
+    const row = ticket({ id: 'privado', last_message_preview: 'Texto del operador anterior' })
+    const view = render(<SupportConversationList adminId="admin-1" initialTickets={[row]} initialTicketId="privado" />)
+    expect(screen.getByTestId('support-chat')).toHaveTextContent('privado')
+    view.rerender(<SupportConversationList adminId="admin-2" initialTickets={[]} />)
+    expect(screen.queryByTestId('support-chat')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Texto del operador anterior/)).not.toBeInTheDocument()
+    expect(socket.disconnect).toHaveBeenCalled()
+  })
+
   it('abre únicamente un initialTicketId que pertenezca a la lista', () => {
     const initialTickets = [
       ticket({ id: 'ticket-initial-ok', user_id: 'user-initial' }),
