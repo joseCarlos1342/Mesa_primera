@@ -79,6 +79,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const [balanceAttempt, setBalanceAttempt] = useState(0)
   const router = useRouter()
   const lobbyRoomRef = useRef<Room | null>(null)
+  const connectionAttempt = useRef(0)
   const creatingRef = useRef(false)
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -86,6 +87,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const [showCustomMesa, setShowCustomMesa] = useState(false)
 
   const connectToLobby = useCallback(async () => {
+    const attempt = ++connectionAttempt.current
     if (retryRef.current) {
       clearTimeout(retryRef.current)
       retryRef.current = null
@@ -93,21 +95,29 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     setStatus('connecting')
     try {
       if (lobbyRoomRef.current) {
-        lobbyRoomRef.current.leave()
+        const previous = lobbyRoomRef.current
+        lobbyRoomRef.current = null
+        previous.leave()
       }
 
       setRoomsReceived(false)
       const lobby = await client.joinOrCreate("lobby")
+      if (attempt !== connectionAttempt.current) {
+        lobby.leave()
+        return
+      }
       lobbyRoomRef.current = lobby
       setStatus('online')
       setError(null)
 
       lobby.onMessage("rooms", (availableRooms) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms(availableRooms)
         setRoomsReceived(true)
       })
 
       lobby.onMessage("+", ([roomId, room]) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms((prev) => {
           const index = prev.findIndex((r) => r.roomId === roomId)
           if (index !== -1) {
@@ -120,6 +130,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       })
 
       lobby.onMessage("-", (roomId) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms((prev) => prev.filter((r) => r.roomId !== roomId))
       })
 
@@ -132,6 +143,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
       })
     } catch (e) {
+      if (attempt !== connectionAttempt.current) return
       console.error("Lobby Connection Error:", e)
       setStatus('offline')
       retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
@@ -185,6 +197,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     if (!reconnecting && !checkActiveSessions()) void connectToLobby()
 
     return () => {
+      connectionAttempt.current++
       if (retryRef.current) clearTimeout(retryRef.current)
       if (lobbyRoomRef.current) {
         const room = lobbyRoomRef.current
@@ -195,7 +208,10 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   }, [connectToLobby, router, reconnecting])
 
   const requireBalance = (minEntryCents: number, tableName: string): boolean => {
-    if (!userProfile) return false
+    if (!userProfile || !Number.isSafeInteger(minEntryCents) || minEntryCents < 0) {
+      setError('No se pudo verificar el importe de entrada.')
+      return false
+    }
     const balance = userProfile.balance_cents
     if (balance >= minEntryCents) return true
     setError(`Necesitas al menos $${formatAmount(minEntryCents)} de saldo para entrar a ${tableName}. Carga saldo y vuelve a intentarlo.`)
@@ -327,7 +343,8 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const [tableToClose, setTableToClose] = useState<{ roomId: string; name: string } | null>(null)
 
   const deleteTable = async (roomId: string) => {
-    if (!isAdmin) return;
+    // El listado puede cambiar mientras el operador confirma el cierre.
+    if (!isAdmin || !rooms.some(room => room.roomId === roomId)) return;
     try {
       const roomToDelete = await client.joinById(roomId);
       roomToDelete.send("delete-room", { adminToken: userProfile?.id });

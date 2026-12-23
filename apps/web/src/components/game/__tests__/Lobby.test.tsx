@@ -12,6 +12,12 @@ jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
 }))
 
+const mockCommunity = jest.fn()
+jest.mock('@/components/player/community', () => ({
+  CommunityPanel: () => null,
+  usePlayerCommunity: () => mockCommunity(),
+}))
+
 const joinOrCreateMock = jest.fn()
 const createMock = jest.fn()
 const joinByIdMock = jest.fn()
@@ -102,6 +108,7 @@ function makeLobbyRoom() {
 describe('Lobby', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockCommunity.mockReturnValue(null)
     localStorage.clear()
     sessionStorage.clear()
     Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
@@ -135,6 +142,155 @@ describe('Lobby', () => {
 
   // Helper para disparar el handler de un mensaje del lobby desde fuera del render.
   const getHandler = (type: string) => onMessageMock.mock.calls.find(([t]) => t === type)?.[1]
+
+  it.each(['éxito', 'fallo'])('tras salir descarta la conexión pendiente con %s y no reintenta', async mode => {
+    jest.useFakeTimers()
+    const connection = Promise.withResolvers<ReturnType<typeof makeLobbyRoom>>()
+    joinOrCreateMock.mockReturnValueOnce(connection.promise)
+    const page = render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    page.unmount()
+    await act(async () => {
+      if (mode === 'éxito') connection.resolve(makeLobbyRoom())
+      else connection.reject(Error('Sin red'))
+    })
+    await act(async () => { jest.advanceTimersByTime(60_000) })
+    expect(leaveMock).toHaveBeenCalledTimes(mode === 'éxito' ? 1 : 0)
+    expect(onMessageMock).not.toHaveBeenCalled()
+    expect(joinOrCreateMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('al salir cancela el reintento y rechaza actualizaciones de la conexión perdida', async () => {
+    jest.useFakeTimers()
+    const page = render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await screen.findByText('65.000')
+    const leave = onLeaveMock.mock.calls[0][0]
+    act(() => leave(4001))
+    act(() => {
+      getHandler('rooms')([{ roomId: 'tardia', metadata: { tableName: 'Obsoleta' } }])
+      getHandler('+')(['nueva', { roomId: 'nueva', metadata: { tableName: 'Antigua' } }])
+      getHandler('-')('tardia')
+      leave(4001)
+    })
+    expect(screen.queryByText('Antigua')).not.toBeInTheDocument()
+    page.unmount()
+    await act(async () => { jest.advanceTimersByTime(60_000) })
+    expect(joinOrCreateMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['perfil', 'billetera'])('no guarda datos de una lectura de %s completada tras salir', async step => {
+    const pending = Promise.withResolvers<{ data: Record<string, unknown> }>()
+    singleMock.mockReset()
+    if (step === 'billetera') singleMock.mockResolvedValueOnce({ data: { username: 'Anterior' } })
+    singleMock.mockReturnValueOnce(pending.promise)
+    const page = render(<Lobby lobbyTables={configuredTables} />)
+    const reads = step === 'perfil' ? 1 : 2
+    await waitFor(() => expect(singleMock).toHaveBeenCalledTimes(reads))
+    page.unmount()
+    await act(async () => { pending.resolve({ data: { username: 'Anterior', currency: 'DEMO', balance_cents: 2000 } }) })
+    expect(singleMock).toHaveBeenCalledTimes(reads)
+    expect(localStorage.getItem('nickname')).toBeNull()
+    expect(leaveMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('si el perfil no está disponible bloquea la entrada sin leer el saldo', async () => {
+    singleMock.mockReset().mockResolvedValueOnce({ data: null, error: { message: 'Sin permiso' } })
+    render(<Lobby lobbyTables={configuredTables} />)
+    expect(await screen.findByRole('button', { name: 'Reintentar consulta de saldo' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Abrir mesa' })).toBeDisabled()
+    expect(singleMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('requiere dos asientos libres para una invitación y guarda solo la mesa elegida', async () => {
+    const remember = jest.fn()
+    const setNotice = jest.fn()
+    mockCommunity.mockReturnValue({ presence: { blocked: false }, target: { key: 'p' }, remember, setNotice })
+    const custom = { ...configuredTables.common[0], name: 'Amigos', table_category: 'custom' as const }
+    render(<Lobby lobbyTables={{ common: [], custom: [custom] }} />)
+    await screen.findByText('65.000')
+    const room = { roomId: 'azul', clients: 5, maxClients: 7, metadata: { tableName: 'Amigos', activePlayers: 5 } }
+    act(() => getHandler('rooms')([{ ...room, metadata: { ...room.metadata, totalReservedSeats: 6 } }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    expect(setNotice).toHaveBeenCalledWith(expect.stringContaining('dos puestos libres'))
+    expect(remember).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    act(() => getHandler('rooms')([room]))
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    expect(remember).toHaveBeenCalledTimes(1)
+    expect(remember).toHaveBeenCalledWith('azul')
+    expect(push).toHaveBeenCalledWith('/play/azul')
+  })
+
+  it('recuerda la invitación al crear una mesa sin capacidad configurada', async () => {
+    const remember = jest.fn()
+    const reconnection = { enabled: true }
+    mockCommunity.mockReturnValue({ presence: { blocked: true }, target: { key: 'p' }, remember })
+    createMock.mockResolvedValueOnce({
+      roomId: 'nueva', reconnectionToken: 'test', reconnection, connection: { transport: { close: jest.fn() } },
+    })
+    render(<Lobby lobbyTables={{ common: [{ ...configuredTables.common[0], max_players: 0 }], custom: [] }} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    await waitFor(() => expect(remember).toHaveBeenCalledWith('nueva'))
+    expect(createMock).toHaveBeenCalledWith('mesa', expect.objectContaining({ maxPlayers: 7 }))
+    expect(sessionStorage.getItem('reconnectionToken_nueva')).toBe('test')
+    expect(push).toHaveBeenCalledWith('/play/nueva')
+  })
+
+  it('libera una suscripción incompleta al reintentar sin aceptar el cierre anterior', async () => {
+    jest.useFakeTimers()
+    const first = { ...makeLobbyRoom(), onMessage: jest.fn(() => { throw Error('Sala no disponible') }) }
+    joinOrCreateMock.mockResolvedValueOnce(first)
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    const retry = await screen.findByRole('button', { name: /reintentar/i })
+    await act(async () => { fireEvent.click(retry) })
+    expect(leaveMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('server-status')).toHaveAttribute('data-status', 'online')
+    act(() => getHandler('rooms')([{ roomId: 'sin-alias', clients: 1 }]))
+    expect(screen.getByText('1/7')).toBeVisible()
+    await act(async () => { jest.advanceTimersByTime(8000) })
+    expect(joinOrCreateMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['Fondos insuficientes', 'Fondos insuficientes'],
+    [{ internal: 'detalle privado' }, 'No se pudo abrir la mesa. Inténtalo de nuevo.'],
+  ] as const)('conserva el motivo de saldo y evita exponer un error desconocido %#', async (failure, expected) => {
+    createMock.mockRejectedValueOnce(failure)
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    expect(await screen.findByText(expected)).toBeVisible()
+    expect(push).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('reconnectionToken_created-room')).toBeNull()
+  })
+
+  it.each([-100, 1.5, Number.MAX_SAFE_INTEGER + 1])('no permite entrar con un importe inválido de %s centésimas', async amount => {
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await screen.findByText('65.000')
+    act(() => getHandler('rooms')([{
+      roomId: 'monto-invalido', clients: 1, maxClients: 7,
+      metadata: { tableName: 'Importe sin verificar', minEntry: amount },
+    }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    expect(push).not.toHaveBeenCalled()
+    expect(createMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo verificar el importe de entrada')
+  })
+
+  it('descarta el cierre confirmado si la mesa desaparece con el diálogo abierto', async () => {
+    singleMock.mockReset()
+      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin' } })
+      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await screen.findByText('65.000')
+    act(() => getHandler('rooms')([{ roomId: 'fin', clients: 1, metadata: { tableName: 'Última' } }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar Última' }))
+    act(() => getHandler('-')('fin'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    expect(joinByIdMock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 
   it('detecta sesión activa y redirige a /play/:roomId con pantalla "Volviendo a tu mesa"', async () => {
     sessionStorage.setItem('reconnectionToken_room-77', 'token-77')
