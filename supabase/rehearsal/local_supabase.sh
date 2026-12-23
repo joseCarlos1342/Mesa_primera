@@ -101,11 +101,31 @@ if [[ "${MESA_TEST_SIGNUP_CLOSED:-}" == 1 ]]; then
          -e '/^\[auth.hook.before_user_created\]$/,/^\[/s/^enabled = true$/enabled = false/' \
          "$WORK/supabase/config.toml"
 fi
-cp "$SCHEMA" "$WORK/supabase/migrations/00000000000000_esquema_remoto.sql"
+# Docker ya concede permisos al crear objetos en public. pg_dump restaura
+# las concesiones del origen, pero no revoca las que solo existen en el destino.
+# Partir de una base neutra en el clon. El dump repone los valores por defecto
+# al final, antes de aplicar las migraciones pendientes.
+cat > "$WORK/supabase/migrations/00000000000000_permisos_locales.sql" <<'SQL'
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated, service_role;
+SQL
+cp "$SCHEMA" "$WORK/supabase/migrations/00000000000001_esquema_remoto.sql"
 
 # El volcado de estructura excluye los objetos gestionados de Auth y las filas
 # de Storage. Reponer solo los requisitos del ensayo, nunca usuarios ni sesiones.
-cat > "$WORK/supabase/migrations/00000000000001_base_local.sql" <<'SQL'
+cat > "$WORK/supabase/migrations/00000000000002_base_local.sql" <<'SQL'
+DO $check$
+DECLARE
+  ledger_rpc regprocedure := 'public.process_ledger_entry(uuid,integer,text,text,uuid,uuid,text,text,uuid,uuid,jsonb)'::regprocedure;
+BEGIN
+  IF has_function_privilege('anon', ledger_rpc, 'EXECUTE')
+     OR has_function_privilege('authenticated', ledger_rpc, 'EXECUTE')
+     OR NOT has_function_privilege('service_role', ledger_rpc, 'EXECUTE') THEN
+    RAISE EXCEPTION 'El clon no reproduce los permisos de la RPC del ledger';
+  END IF;
+END $check$;
+
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='auth.users'::regclass
                  AND tgname='on_auth_user_created') THEN
@@ -130,7 +150,7 @@ enabled = true
 uri = "pg-functions://postgres/public/ensayo_sms_local"
 TOML
   # Este receptor nunca entrega un mensaje ni registra su contenido.
-  cat >> "$WORK/supabase/migrations/00000000000001_base_local.sql" <<'SQL'
+  cat >> "$WORK/supabase/migrations/00000000000002_base_local.sql" <<'SQL'
 CREATE FUNCTION public.ensayo_sms_local(event jsonb) RETURNS jsonb
 LANGUAGE sql SET search_path='' AS $$
   SELECT '{"error":{"http_code":403,"message":"ensayo-sms-local"}}'::jsonb
