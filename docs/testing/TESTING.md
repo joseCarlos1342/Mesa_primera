@@ -274,25 +274,27 @@ Objetivo para estable y Beta 1 en cada aplicación y en cada archivo ejecutable.
 
 ### Medición local del 22 de diciembre de 2026
 
-Las bases identifican el primer bloque de pruebas de cada rama. La medición incluye las correcciones locales de pique y las pruebas de consultas posteriores a esas bases. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
+Las bases identifican los commits de las pruebas de recuperación de cada edición. El informe local de cada edición indica el SHA y si había cambios pendientes. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
 
 | Edición y base | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Estable `8f19563e` | Web | 345 | 99,53 % | 93,96 % | 99,36 % | 99,53 % | 617 |
-| Estable `8f19563e` | Motor | 70 | 93,95 % | 91,43 % | 92,72 % | 96,50 % | 607 |
-| Beta 1 `38f81ad7` | Web | 359 | 99,42 % | 93,88 % | 98,87 % | 99,42 % | 677 |
-| Beta 1 `38f81ad7` | Motor | 84 | 94,14 % | 91,97 % | 92,96 % | 96,67 % | 648 |
+| Estable `8ceb74ad` | Web | 345 | 99,53 % | 93,96 % | 99,36 % | 99,53 % | 617 |
+| Estable `8ceb74ad` | Motor | 70 | 96,13 % | 94,09 % | 97,22 % | 97,96 % | 422 |
+| Beta 1 `bcd0f2e3` | Web | 359 | 99,42 % | 93,88 % | 98,87 % | 99,42 % | 677 |
+| Beta 1 `bcd0f2e3` | Motor | 84 | 96,31 % | 94,45 % | 97,05 % | 98,17 % | 450 |
 
-En `MesaRoom.ts` quedan 199 ramas en estable y 230 en Beta 1. Al incorporar las ejecuciones de recuperación quedan 178 y 208, respectivamente. `SupabaseService.ts`, `admin-issues.ts` y `auth-actions.ts` alcanzan el 100 % en las cuatro métricas en ambas ediciones. Siguen pendientes `CrashRecoveryService.ts` (61 ramas por edición), `ConnectionManager.ts` (37 y 39) y `WaitingRoom.ts` (36 en ambas). La recuperación financiera automática sigue bloqueada si falta evidencia durable.
+En `MesaRoom.ts` quedan 99 ramas en estable y 117 en Beta 1. Al incorporar las ejecuciones de recuperación quedan 85 y 102, respectivamente. `SupabaseService.ts`, `CrashRecoveryService.ts`, `RecoveryCoordination.ts`, `RecoverySnapshot.ts`, `admin-issues.ts` y `auth-actions.ts` alcanzan el 100 % en las cuatro métricas en ambas ediciones. Siguen pendientes `ConnectionManager.ts` (37 y 39) y `WaitingRoom.ts` (36 en ambas). La recuperación financiera automática sigue bloqueada si falta evidencia durable.
+
+Se repitieron diez veces sin reintentos los 208 casos seleccionados de concurrencia de estable y los 222 de Beta 1. En la recuperación se comprueba que la Mano y el turno siguen al titular original aunque cambie la sesión. El ensayo incluye el regreso de dos clientes Colyseus y la interrupción de la reserva antes de reanudar.
 
 Las pruebas de liquidación provocan fallos de transporte después del recibo. Verifican el cargo y el abono completos, la limpieza del bote y un único reinicio. Si cambia el titular, el saldo disponible deja de cubrir el cargo o cambia el bote, se conserva la referencia para conciliación y se bloquea la mesa sin aplicar fichas.
 
-Se aprobaron 3.013 y 3.270 pruebas de web y 2.171 y 2.536 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+Se aprobaron 3.013 y 3.270 pruebas de web y 2.523 y 2.902 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
 
 | Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---:|---:|---:|---:|---:|
-| Estable | 94,35 % | 92,14 % | 92,73 % | 96,74 % | 557 |
-| Beta 1 | 94,45 % | 92,56 % | 92,96 % | 96,86 % | 601 |
+| Estable | 96,48 % | 94,70 % | 97,23 % | 98,19 % | 379 |
+| Beta 1 | 96,58 % | 94,94 % | 97,05 % | 98,34 % | 410 |
 
 | Comando desde la raíz | Qué comprueba |
 |---|---|
@@ -320,11 +322,17 @@ PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter game-server exec vi
 PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter web exec jest replay-properties.test.ts -t "$NOMBRE" --runInBand
 ```
 
-Las mutaciones dirigidas probaron 22 cambios en estable y 24 en Beta. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
+Las mutaciones dirigidas probaron 38 cambios en estable y 40 en Beta. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Los nuevos casos detectan una sanción sin titular, una apuesta fraccionaria superior al saldo, la sustitución del autor de una respuesta y la entrega del principal durante la gracia de otro rival. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
 
-Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus mutaciones dirigidas (10 en estable y 11 en Beta) se ejecutan en la copia temporal con el control de aserciones.
+Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus mutaciones dirigidas (26 en estable y 27 en Beta) se ejecutan en la copia temporal con el control de aserciones.
 
 ### Qué se corrigió al reproducir los fallos
+
+- En estable, un retirado que había cubierto el lateral solo hasta la penúltima apuesta podía generar una comisión de 30.000 en vez de 25.000 centésimas, o de 20.000 en vez de 10.000 en empate. La prueba comprueba lo pagado al ganador y a la casa en cada nivel.
+- Ambas ediciones esperan la apertura de la mano antes de repartir. Un rechazo, una desconexión de la base o una respuesta a partir de 15 segundos impiden repartir. El alta tardía no vuelve a iniciar la mano.
+- Una respuesta de validación pertenece al jugador que la envió. La mesa comprueba su identidad al cerrar la ronda y antes y después del débito. La moderación también conserva al titular al esperar la cola. Una sanción sin identidad se rechaza antes de solicitar la cancelación.
+- El reembolso de un exceso exige el recibo positivo y la misma segunda apuesta. Los premios del pique y del lateral se verifican antes de publicarse. Si se interrumpe un reparto, la evidencia separa recibos confirmados, inciertos y operaciones sin enviar.
+- Una reconexión puede cambiar el identificador de sesión. El premio sigue al titular y el principal sigue en juego si un rival continúa en gracia. En un empate de 1.001 centésimas sin aporte propio, se comprueban premios de 451 y 450 y dos comisiones de 50.
 
 - El temporizador conserva la mano, fase, identidad del jugador y reloj que lo iniciaron. Al recuperar la sesión durante una revelación se conserva el tiempo restante incluso si el jugador ya se retiró. Una prueba hace avanzar el reloj real de Colyseus hasta el milisegundo anterior al vencimiento y luego hasta el vencimiento.
 - El motor rechaza confirmaciones sin credenciales de servicio y verifica que los asientos del premio y la comisión sean distintos y sus saldos consecutivos. Las pérdidas no descuentan ganancias históricas.

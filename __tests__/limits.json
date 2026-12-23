@@ -7,19 +7,19 @@
     "lines": 247
   },
   "game-server": {
-    "statements": 549,
-    "branches": 648,
-    "functions": 104,
-    "lines": 258
+    "statements": 347,
+    "branches": 450,
+    "functions": 44,
+    "lines": 143
   },
   "exclusions": {
     "apps/web/src/types/supabase.ts": "0caf78ce15e7fbb4b5fb8a2ff556ca1cdb6a05cb",
     "apps/web/src/types/admin-search.ts": "65df8e8210229f0350fefa46c4219a3c6f7aba21"
   },
   "postgres": {
-    "statements": 520,
-    "branches": 601,
-    "functions": 104,
-    "lines": 244
+    "statements": 322,
+    "branches": 410,
+    "functions": 44,
+    "lines": 130
   }
 }
