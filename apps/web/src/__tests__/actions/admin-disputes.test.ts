@@ -70,6 +70,67 @@ describe('Admin Disputes Server Actions', () => {
 
   // ── Auth guard ──────────────────────────────────────────────
 
+  it.each(['sesión', 'perfil', 'MFA'])('no crea investigaciones con un error de %s aunque lleguen datos válidos', async stage => {
+    const error = new Error('lectura interrumpida')
+    if (stage === 'sesión') mockSupabase.auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'admin-id' } }, error })
+    if (stage === 'perfil') mockSupabase.single.mockResolvedValueOnce({ data: { role: 'admin' }, error })
+    if (stage === 'MFA') mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockRejectedValueOnce(error)
+    const expected = stage === 'sesión' ? 'No autenticado' : stage === 'perfil' ? 'Acceso denegado' : 'Se requiere autenticación multifactor'
+    await expect(createDispute({ title: 'Caso', description: 'Descripción', priority: 'medium', source_query: 'evidencia' }))
+      .resolves.toEqual({ error: expected })
+    expect(globalSearch).not.toHaveBeenCalled()
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('no crea la investigación si la búsqueda no contiene datos ni motivo', async () => {
+    ;(globalSearch as jest.Mock).mockResolvedValueOnce({})
+    await expect(createDispute({ title: 'Caso', description: 'Descripción', priority: 'medium', source_query: 'evidencia' }))
+      .resolves.toEqual({ error: 'No fue posible resolver la evidencia' })
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('acota la evidencia y no inventa destinos para coincidencias sin enlace', async () => {
+    const matches = Array.from({ length: 51 }, (_, index) => ({
+      entity: 'ticket', id: 't-' + index, label: 'a'.repeat(241), detail: 'privado',
+    }))
+    ;(globalSearch as jest.Mock).mockResolvedValueOnce({ data: { matches } })
+    mockSupabase.rpc.mockResolvedValueOnce({ data: { success: true, id: 'd-1' }, error: null })
+    await expect(createDispute({ title: 'Caso', description: 'Descripción', priority: 'medium', source_query: 'evidencia' }))
+      .resolves.toEqual({ data: { id: 'd-1' } })
+    expect(mockSupabase.rpc.mock.calls[0][1].p_evidence).toEqual(matches.slice(0, 50).map(row => ({
+      entity: 'ticket', entity_id: row.id, label: 'a'.repeat(240),
+    })))
+  })
+
+  it.each(['   123456789 ', 'x'.repeat(501)])('bloquea una cancelación con motivo fuera de rango', async reason => {
+    await expect(cancelDisputeCompensation('d-1', reason)).resolves.toEqual({
+      error: 'El motivo de cancelación debe tener entre 10 y 500 caracteres',
+    })
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['iniciar', () => startDispute('d-1')],
+    ['resolver', () => resolveDispute('d-1', 'Resolución con motivo suficiente')],
+    ['descartar', () => dismissDispute('d-1', 'Motivo para descartar el caso')],
+    ['consultar', () => getDispute('d-1')],
+    ['listar', () => listDisputes()],
+    ['proponer', () => proposeDisputeCompensation('d-1', {
+      userId: '11111111-1111-4111-8111-111111111111', amountCents: 100000, reason: 'Motivo de compensación válido',
+    })],
+    ['aprobar', () => approveDisputeCompensation('d-1')],
+    ['cancelar', () => cancelDisputeCompensation('d-1', 'Motivo de cancelación válido')],
+  ] as const)('exige MFA antes de %s', async (_, action) => {
+    mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: { currentLevel: 'aal1' }, error: null })
+    await expect(action()).resolves.toEqual({ error: 'Se requiere autenticación multifactor' })
+    expect(mockSupabase.from.mock.calls).toEqual([['profiles']])
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
   describe('auth guards', () => {
     it('createDispute returns error when not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })

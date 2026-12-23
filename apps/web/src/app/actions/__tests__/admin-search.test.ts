@@ -70,6 +70,79 @@ describe('globalSearch', () => {
     ;(detectIdentifier as jest.Mock).mockImplementation(jest.requireActual('@/lib/detect-identifier').detectIdentifier)
   })
 
+  it.each([null, 0, {}, ['ana']])('rechaza una consulta sin texto antes de autenticar (%j)', async input => {
+    await expect(globalSearch(input as unknown as string)).resolves.toEqual({ error: 'Consulta inválida' })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it.each(['sesión', 'perfil', 'MFA'])('deniega datos con error de %s aunque el usuario figure como administrador', async stage => {
+    const role = profileRoleQuery('admin')
+    const db = buildSupabase({ profiles: [role] })
+    const error = new Error('lectura sin confirmar')
+    if (stage === 'sesión') db.auth.getUser.mockResolvedValueOnce({ data: { user: adminUser }, error })
+    if (stage === 'perfil') role.single.mockResolvedValueOnce({ data: { role: 'admin' }, error })
+    if (stage === 'MFA') db.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: { currentLevel: 'aal2' }, error })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(db)
+    const expected = stage === 'sesión' ? 'No autenticado' : stage === 'perfil' ? 'Acceso denegado' : 'Se requiere autenticación multifactor'
+    await expect(globalSearch('ana')).resolves.toEqual({ error: expected })
+    expect(db.from).toHaveBeenCalledTimes(stage === 'sesión' ? 0 : 1)
+    expect(db.rpc).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it.each(['profiles', 'support_tickets', 'server_alerts', 'admin_dispute_cases', 'ledger', 'replays'])(
+    'distingue la denegación de %s de una consulta vacía y descarta coincidencias parciales', async source => {
+      const failure = { data: null, error: { message: 'denegación interna' } }
+      const uuid = '123e4567-e89b-12d3-a456-426614174000'
+      const byId = source === 'ledger' || source === 'replays'
+      const queries = {
+        profiles: queryWithLimit([{ id: 'p1', username: 'ana', role: 'player' }]),
+        support_tickets: byId ? queryWithLimit([]) : queryWithInLimit([{ id: 't1', status: 'open' }]),
+        server_alerts: byId ? queryWithLimit([]) : queryWithInLimit([]),
+        admin_dispute_cases: queryWithInLimit([]),
+        ledger: queryWithLimit([]),
+      }
+      if (source !== 'replays') queries[source as keyof typeof queries].limit.mockResolvedValueOnce(failure)
+      const db = buildSupabase({
+        profiles: [profileRoleQuery('admin'), queries.profiles],
+        support_tickets: [queries.support_tickets],
+        server_alerts: [queries.server_alerts],
+        admin_dispute_cases: [queries.admin_dispute_cases],
+        ledger: [queries.ledger],
+        deposit_requests: [queryWithLimit([])],
+        withdrawal_requests: [queryWithLimit([])],
+      }, adminUser, source === 'replays' ? [failure] : [])
+      ;(createClient as jest.Mock).mockResolvedValueOnce(db)
+      const query = byId ? uuid : 'ana'
+      await expect(globalSearch(query)).resolves.toEqual({ error: 'No fue posible completar la consulta. Inténtalo de nuevo.' })
+      if (source === 'replays') expect(db.rpc).toHaveBeenCalledWith('search_admin_replays', { p_identifier: uuid })
+      else expect(queries[source as keyof typeof queries].limit).toHaveBeenCalledWith(10)
+      expect(logAdminAction).toHaveBeenCalledTimes(1)
+      expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'global_search_failed', 'search', query,
+        { detected_type: byId ? 'uuid' : 'username' })
+    })
+
+  it.each([true, false])('conserva las coincidencias si no hay filas relacionadas (con ticket %s)', async ticket => {
+    const db = buildSupabase({
+      profiles: [profileRoleQuery('admin'), queryWithLimit([{ id: 'p1', username: 'ana', role: 'player' }])],
+      support_tickets: [queryWithInLimit(ticket ? [{ id: 't1', status: 'open' }] : null)],
+      server_alerts: [queryWithInLimit(null)],
+      admin_dispute_cases: [queryWithInLimit(null)],
+    })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(db)
+    const result = await globalSearch('ana')
+    expect(result.data?.matches.map(row => row.id)).toEqual(ticket ? ['p1', 't1'] : ['p1'])
+    expect(db.from.mock.calls.some(([table]) => table === 'admin_dispute_cases')).toBe(ticket)
+  })
+
+  it('acepta un listado nulo sin error al consultar replays', async () => {
+    const db = buildSupabase({ profiles: [profileRoleQuery('admin')] }, adminUser, [{ data: null, error: null }])
+    ;(createClient as jest.Mock).mockResolvedValueOnce(db)
+    const result = await globalSearch('a'.repeat(32))
+    expect(result.data?.matches).toEqual([])
+    expect(db.rpc).toHaveBeenCalledWith('search_admin_replays', { p_identifier: 'a'.repeat(32) })
+  })
+
   it('rechaza consulta vacía sin abrir cliente Supabase', async () => {
     await expect(globalSearch('   ')).resolves.toEqual({ error: 'Consulta vacía' })
 

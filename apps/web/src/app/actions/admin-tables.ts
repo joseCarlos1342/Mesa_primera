@@ -182,15 +182,15 @@ export async function getActiveGames(options: { requireComplete?: boolean } = {}
 // La mutación ya fue confirmada. Un fallo posterior de auditoría no debe
 // invitar a repetir el cambio ni dejar el panel con el estado anterior.
 async function recordAppliedChange(...entry: Parameters<typeof logAdminAction>): Promise<{ success: true; warning?: string }> {
+  const result: { success: true; warning?: string } = { success: true };
   try {
     await logAdminAction(...entry);
-    return { success: true };
   } catch {
-    return { success: true, warning: "Cambio aplicado. No se confirmó el registro de auditoría. No repitas la operación." };
-  } finally {
-    revalidatePath('/admin/tables');
-    if (entry[2] === 'table') revalidatePath('/lobby');
+    result.warning = "Cambio aplicado. No se confirmó el registro de auditoría. No repitas la operación.";
   }
+  revalidatePath('/admin/tables');
+  revalidatePath('/lobby');
+  return result;
 }
 
 async function controlRoom(target: string, action: "pause" | "resume" | "close" | "kick", playerId?: string) {
@@ -386,8 +386,8 @@ export async function deleteTable(tableId: string) {
     .eq("table_id", tableId)
     .in("status", ["waiting", "in_progress"]);
 
-  if (lookupError) throw new Error("No se pudo verificar si la mesa está ocupada.");
-  if (activeGames && activeGames.length > 0) {
+  if (lookupError || !Array.isArray(activeGames)) throw new Error("No se pudo verificar si la mesa está ocupada.");
+  if (activeGames.length > 0) {
     throw new Error("No se puede eliminar una mesa con juegos activos.");
   }
 
