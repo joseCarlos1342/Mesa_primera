@@ -60,14 +60,16 @@ interface ChipSelectorProps {
   disabledChips?: number[];
 }
 
-function formatDenom(val: number) {
-  const v = val / 100;
-  return v >= 1000 ? `${v / 1000}k` : String(v);
+function formatDenom(val: typeof CHIP_DENOMS[number]) {
+  // Todas las denominaciones de la mesa son múltiplos de mil fichas.
+  return `${val / 100_000}k`;
 }
 
 export function ChipSelector({ chipCounts, totalBet, maxChips, onAdd, onRemove, disabledChips = [] }: ChipSelectorProps) {
   const availableDenoms = CHIP_DENOMS.filter(d => !disabledChips.includes(d));
-  const [activeChip, setActiveChip] = useState<number | null>(null);
+  const [selectedChip, setActiveChip] = useState<number | null>(null);
+  const activeChip = selectedChip !== null && !disabledChips.includes(selectedChip) ? selectedChip : null;
+  const activeCount = activeChip !== null ? (chipCounts[activeChip] || 0) : 0;
 
   const handleChipTap = (val: number) => {
     if (activeChip === val) {
@@ -85,13 +87,12 @@ export function ChipSelector({ chipCounts, totalBet, maxChips, onAdd, onRemove, 
   };
 
   const handleRemove = () => {
-    if (activeChip !== null && (chipCounts[activeChip] || 0) > 0) {
+    if (activeChip !== null && activeCount > 0) {
       onRemove(activeChip);
       if (navigator.vibrate) navigator.vibrate(20);
     }
   };
 
-  const activeCount = activeChip !== null ? (chipCounts[activeChip] || 0) : 0;
   const canAffordActive = activeChip !== null ? maxChips >= totalBet + activeChip : false;
 
   return (

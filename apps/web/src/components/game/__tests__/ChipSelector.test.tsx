@@ -16,6 +16,30 @@ describe('ChipSelector', () => {
     }
   })
 
+  it('impide usar una ficha si la mesa acaba de deshabilitarla', () => {
+    const props = { chipCounts: {}, totalBet: 0, maxChips: 500_000, onAdd: jest.fn(), onRemove: jest.fn() }
+    const { rerender } = render(<ChipSelector {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: '1k' }))
+    expect(screen.getByRole('button', { name: '+' })).toBeEnabled()
+    rerender(<ChipSelector {...props} disabledChips={[100_000]} />)
+    expect(screen.queryByRole('button', { name: '+' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '1k' })).toBeNull()
+    expect(props.onAdd).not.toHaveBeenCalled()
+  })
+
+  it('tocar de nuevo la ficha cierra los controles y no modifica la apuesta', () => {
+    const onRemove = jest.fn()
+    render(<ChipSelector chipCounts={{}} totalBet={0} maxChips={100_000} onAdd={jest.fn()} onRemove={onRemove} />)
+    const chip = screen.getByRole('button', { name: '1k' })
+    fireEvent.click(chip)
+    expect(screen.getByRole('button', { name: '−' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '−' }))
+    fireEvent.click(chip)
+    expect(chip).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: '−' })).toBeNull()
+    expect(onRemove).not.toHaveBeenCalled()
+  })
+
   it('renderiza chips disponibles y excluye disabledChips', () => {
     render(
       <ChipSelector

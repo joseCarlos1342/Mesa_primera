@@ -70,8 +70,7 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
     }
   }, [isOpen]);
 
-  async function handleSubmit() {
-    if (!reason) return;
+  async function handleSubmit(selectedReason: Reason) {
     setSending(true);
     setError('');
 
@@ -81,7 +80,7 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
       .insert({
         user_id: userId,
         room_id: roomId,
-        reason,
+        reason: selectedReason,
         message: message.trim() || null,
       });
 
@@ -106,7 +105,7 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
         Volver a la mesa
       </AuthButton>
     ) : (
-      <AuthButton onClick={handleSubmit} disabled={!reason} pending={sending} icon={!sending ? <Send className="h-5 w-5" aria-hidden="true" /> : undefined}>
+      <AuthButton onClick={reason && !sending ? () => handleSubmit(reason) : undefined} disabled={!reason} pending={sending} icon={!sending ? <Send className="h-5 w-5" aria-hidden="true" /> : undefined}>
         {sending ? 'Enviando…' : 'Enviar solicitud'}
       </AuthButton>
     );

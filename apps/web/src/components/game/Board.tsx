@@ -49,6 +49,10 @@ interface BoardProps {
   onJuegoValidationResolved?: () => void;
 }
 
+function sumChips(counts: Record<number, number>) {
+  return Object.entries(counts).reduce((sum, [denom, count]) => sum + Number(denom) * count, 0);
+}
+
 export function Board({ room, communityUserId, phase, pot, piquePot, players, myCards = "", minPique = 500_000, currentMaxBet = 0, disabledChips = [], validJuegoOption = null, piqueReopenActive = false, pasoJuegoChoice = null, onPasoJuegoResolved, juegoValidation = null, onJuegoValidationResolved }: BoardProps) {
   useCardPreloader();
   const [selectedCards, setSelectedCards] = useState<string[]>([]);
@@ -80,7 +84,8 @@ export function Board({ room, communityUserId, phase, pot, piquePot, players, my
     : room ? room.state.turnPlayerId === myId : false;
   const getPlayerIndex = (id: string) => players.findIndex(p => p.id === id);
 
-  const totalBet = Object.entries(chipCounts).reduce((sum, [denom, count]) => sum + Number(denom) * count, 0);
+  const available = me?.chips ?? 0;
+  const totalBet = sumChips(chipCounts);
   const saldos = isMyTurn && me?.connected && !me.isAllIn && !me.isFolded && !pasoJuegoChoice
     && !room?.state.adminPaused && currentPhase === phase ? room?.state.saldosDecision || '' : '';
   const lateralDecision: string | undefined = room?.state.lateralDecision;
@@ -92,9 +97,16 @@ export function Board({ room, communityUserId, phase, pot, piquePot, players, my
   // Hide dealer badge during preliminary phases before the sorteo is confirmed
   const hideMano = ['LOBBY', 'STARTING', 'BARAJANDO', 'SORTEO_MANO'].includes(phase);
 
+  // Cada selección pertenece al turno y al saldo que vio el jugador.
+  const decision = [room?.roomId, phase, myId, isMyTurn, currentMaxBet, available, lateralDecision, saldos, disabledChips].join('|');
+  const [selectedFor, setSelectedFor] = useState(decision);
+  if (selectedFor !== decision) {
+    setSelectedFor(decision);
+    setChipCounts({});
+  }
   const addChip = (val: number) => {
-    if ((me?.chips || 0) < totalBet + val) return;
-    setChipCounts(prev => ({ ...prev, [val]: (prev[val] || 0) + 1 }));
+    if (disabledChips.includes(val)) return;
+    setChipCounts(prev => sumChips(prev) + val > available ? prev : { ...prev, [val]: (prev[val] || 0) + 1 });
   };
   const removeChip = (val: number) => {
     setChipCounts(prev => {
@@ -699,6 +711,7 @@ export function Board({ room, communityUserId, phase, pot, piquePot, players, my
                   onClearSelection={() => setSelectedCards([])}
                   totalBet={totalBet}
                   onBetConfirm={() => {
+                    if (!isMyTurn || totalBet <= 0 || totalBet > available || me.isAllIn) return;
                     room.send('action', { action: 'voy', amount: totalBet,
                       ...(phase === 'GUERRA_LATERAL' && { lateralDecision }) });
                     setChipCounts({});
@@ -752,7 +765,7 @@ export function Board({ room, communityUserId, phase, pot, piquePot, players, my
           >
             <ShowdownCinematic
               players={players}
-              pot={phase === 'SHOWDOWN' ? pot : 0}
+              pot={pot}
               piquePot={piquePot}
               dealerId={manoId}
               results={showdownResults}
