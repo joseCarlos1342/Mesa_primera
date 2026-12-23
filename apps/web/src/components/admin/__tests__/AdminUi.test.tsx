@@ -303,6 +303,9 @@ describe('Gráficas', () => {
       />,
     )
     const svg = screen.getByRole('img', { name: /rake: 2 puntos/i })
+    svg.getBoundingClientRect = () => ({ left: 0, width: 0 }) as DOMRect
+    fireEvent(svg, new MouseEvent('pointermove', { bubbles: true, clientX: 50 }))
+    expect(screen.queryByText(/2 nov ·/)).toBeNull()
     svg.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect
     // jsdom no implementa PointerEvent: un MouseEvent con el mismo tipo aporta clientX.
     fireEvent(svg, new MouseEvent('pointermove', { bubbles: true, clientX: 99 }))
@@ -357,6 +360,20 @@ describe('KPIs', () => {
 })
 
 describe('SegmentedTabs', () => {
+  it('centra la pestaña activa en pantallas estrechas', () => {
+    const scroll = jest.fn()
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    try {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+      render(<SegmentedTabs label="Panel" tabs={[{ href: '/admin', label: 'Inicio', active: true }]} />)
+      expect(scroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' })
+      expect(scroll.mock.instances[0]).toBe(screen.getByRole('link', { name: 'Inicio' }))
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
+  })
+
   it('marca la pestaña activa y muestra contadores', () => {
     render(
       <SegmentedTabs

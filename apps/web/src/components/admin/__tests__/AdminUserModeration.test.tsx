@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/navigation'
+import { RequestCard } from '../RequestCard'
 import { UserBalanceControl } from '../UserBalanceControl'
 import { UserBanControl } from '../UserBanControl'
 import { UserMessageControl } from '../UserMessageControl'
@@ -74,6 +75,64 @@ describe('admin user moderation controls', () => {
     jest.useRealTimers()
     jest.restoreAllMocks()
     document.body.style.overflow = ''
+  })
+
+  it('distingue el retiro sin fondos del que agota exactamente el saldo', () => {
+    const request = (amountCents: number) => (
+      <RequestCard userName="Ana" createdAt="2026-01-02T00:00:00Z" requestId="retiro" balanceCents={250000}
+        amountCents={amountCents} amountLabel="Retiro" direction="debit" actions={<button>Revisar</button>} />
+    )
+    const view = render(request(250001))
+    expect(screen.getByText('Saldo insuficiente')).toBeVisible()
+    expect(screen.getByText('Quedaría').nextElementSibling).toHaveClass('text-adm-danger')
+    view.rerender(request(250000))
+    expect(screen.queryByText('Saldo insuficiente')).toBeNull()
+    expect(screen.getByText('Quedaría').nextElementSibling).toHaveClass('text-adm-fg')
+  })
+
+  it('rechaza ajustes con fracciones de centavo y no los redondea a favor del emisor', async () => {
+    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000.009' } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ajuste' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sumar' }))
+    expect(mockAdjustUserBalance).not.toHaveBeenCalled()
+    expect(screen.getByText(/monto válido/)).toBeVisible()
+  })
+
+  it('impide otra orden y el cierre mientras confirma un débito sin perder la referencia', async () => {
+    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000' } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Corrección' } })
+    const debit = screen.getByRole('button', { name: 'Restar' })
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof adjustUserBalance>>>()
+    mockAdjustUserBalance.mockImplementationOnce(() => {
+      fireEvent.click(debit)
+      return pending.promise
+    })
+    fireEvent.click(debit)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(debit).toBeDisabled()
+    expect(mockAdjustUserBalance).toHaveBeenCalledTimes(1)
+    await act(async () => pending.reject('red'))
+    expect(screen.getByText('Error desconocido')).toBeVisible()
+    fireEvent.click(debit)
+    expect(await screen.findByText(/Ajuste de -.*1.000 aplicado correctamente/)).toBeVisible()
+    expect(mockAdjustUserBalance.mock.calls[1]).toEqual(mockAdjustUserBalance.mock.calls[0])
+    expect(debit).toBeDisabled()
+  })
+
+  it('no aplica a otra persona un ajuste preparado antes de cambiar la ficha', async () => {
+    const view = render(<UserBalanceControl userId="a" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000' } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Solo Ana' } })
+    view.rerender(<UserBalanceControl userId="b" userName="Beto" currentBalance={50000} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByPlaceholderText('0')).toHaveValue(null)
   })
 
   it('abre ajuste de saldo, valida monto/motivo y acredita con ledger action', async () => {
