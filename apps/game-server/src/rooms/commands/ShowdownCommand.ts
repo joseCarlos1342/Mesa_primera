@@ -370,8 +370,9 @@ export function handleJuegoValidationResponse(room: MesaRoom, client: Client, me
     }
   }
 
-  // Guardar respuesta
-  r.juegoValidationResponses.set(playerId, { action: action!, amount });
+  const userId = r.state.players.get(playerId)?.supabaseUserId;
+  if (!userId?.trim()) return;
+  r.juegoValidationResponses.set(playerId, { action: action!, amount, userId });
   r.juegoValidationPendingIds.delete(playerId);
 
   // Si todos respondieron → resolver

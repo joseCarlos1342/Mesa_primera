@@ -5,6 +5,17 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/MesaRoom', 'row.userId.trim() && recipient(row)', 'recipient(row)', 'MesaRoomBoundaries', 'detiene todo el cierre antes del primer premio'],
+  ['rooms/MesaRoom', 'this.state.piquePot !== totalPique || ', '', 'MesaRoomBoundaries', 'no confirma la segunda parte si cambia el estado de pozo'],
+  ['rooms/MesaRoom', 'const remaining = this.getPlayers().filter(p => !p.isFolded && !p.isWaiting);', 'const remaining = this.getPlayers().filter(p => !p.isFolded && !p.isWaiting && p.connected);', 'MesaRoomBoundaries', 'no liquida el principal de un rival en gracia por desconexión durante el pago'],
+  ['rooms/MesaRoom', 'this.resolveBetParticipant(original) : observation', 'player : observation', 'MesaRoomBoundaries', 'al devolver el principal verifica el asiento tras retiro'],
+  ['rooms/MesaRoom', 'offenderSessionId !== null && !offenderUserId?.trim()', 'offenderSessionId !== null && !offender', 'MesaRoomBoundaries', 'no convierte una sanción sin titular en un cierre general'],
+  ['rooms/MesaRoom', '!Number.isSafeInteger(caller.amount) || ', '', 'MesaRoomBoundaries', 'rechaza el aporte sin enviarlo por fracción superior'],
+  ['rooms/MesaRoom', 'response.userId !== undefined && this.state.players.get(playerId)?.supabaseUserId !== response.userId', 'false', 'MesaRoomBoundaries', 'impide que una respuesta previa cobre al sustituto'],
+  ['rooms/MesaRoom', 'if (offenderUserId && !this.getPlayers().some(p => p.supabaseUserId === offenderUserId)) {', 'if (false) {', 'MesaRoomBoundaries', 'la cancelación no se redirige'],
+  ['rooms/MesaRoom', 'result?.success !== true || result.uncertain || result.requiresReview', '!result?.success || result.uncertain || result.requiresReview', 'MesaRoomBoundaries', 'retiene la ronda sin cobrar al siguiente ante resultado textual'],
+  ['rooms/MesaRoom', 'return player && betSnapshot(player);', 'return player;', 'MesaRoomBoundaries', 'al esperar al primer jugador protege el asiento del segundo por identidad cambiada'],
+  ['rooms/MesaRoom', 'setTimeout(() => resolve(false), 15_000)', 'setTimeout(() => resolve(false), 14_999)', 'MesaRoomBoundaries', 'a los 14999 ms solo una apertura puntual'],
   ['rooms/MesaRoom', "if (result?.success !== true) error = String(result?.error ?? 'acuse ausente');", "if (!result?.success) error = String(result?.error ?? 'acuse ausente');", 'MesaRoomBoundaries', 'bloquea la devolución ante éxito textual'],
   ['rooms/MesaRoom', 'original.roundBet - matched !== amount || ', '', 'MesaRoomBoundaries', 'un estado diferente tras cambiar segunda apuesta'],
   ['rooms/MesaRoom', 'const players = [principal, ...contenders].map(betSnapshot);', 'const players = [principal, ...contenders];', 'MesaRoomBoundaries', 'si se altera cartas del rival'],

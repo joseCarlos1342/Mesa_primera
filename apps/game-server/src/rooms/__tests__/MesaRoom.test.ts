@@ -3613,7 +3613,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       ShowdownCommand.handleJuegoValidationResponse(room, client, { action: 'call', amount: 600_000 });
       expect(room.juegoValidationPendingIds.has(ids[0])).toBe(true);
       ShowdownCommand.handleJuegoValidationResponse(room, client, { action: 'call', amount: 100_000 });
-      expect(room.juegoValidationResponses.get(ids[0])).toEqual({ action: 'call', amount: 100_000 });
+      expect(room.juegoValidationResponses.get(ids[0])).toEqual({ action: 'call', amount: 100_000, userId: player.supabaseUserId });
       const before = player.chips;
       await room['collectValidationCallerContributions']([{ playerId: ids[0], amount: 500_000 }]);
       expect(player).toMatchObject({ isAllIn: true, chips: before - 100_000, handBetCents: 10_000_000 });
