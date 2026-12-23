@@ -77,6 +77,20 @@ export function useCommunity(userId: string, waiting: boolean, navigate?: (value
     setOpen(false)
   }, [leaveVoice])
 
+  const resetSession = useCallback(() => {
+    close()
+    setPresence(null)
+    setMessages([])
+    setInvite(null)
+    setUnread(0)
+    setNotice('')
+    mutedRef.current = new Map()
+    setMuted(mutedRef.current)
+  }, [close])
+
+  // La suscripción inicial puede no traer aún una sesión para el nuevo titular.
+  useEffect(() => { resetSession() }, [userId, resetSession])
+
   useEffect(() => {
     const endpoint = playerSocketEndpoint('community')
     if (!endpoint || !userId) { setOffline(true); return }
@@ -102,7 +116,7 @@ export function useCommunity(userId: string, waiting: boolean, navigate?: (value
       token = next
       reset()
       disconnect()
-      if (!token) return
+      if (!token) { resetSession(); return }
       const client = io(endpoint, { auth: { accessToken: token, waiting },
         withCredentials: true, transports: ['websocket', 'polling'], reconnectionDelayMax: 10_000 })
       socket.current = client
@@ -147,7 +161,7 @@ export function useCommunity(userId: string, waiting: boolean, navigate?: (value
       subscription.unsubscribe()
       disconnect()
     }
-  }, [userId, waiting, attempt, close])
+  }, [userId, waiting, attempt, close, resetSession])
 
   useEffect(() => {
     if (!invite) return

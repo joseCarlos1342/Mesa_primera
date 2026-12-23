@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 129,
-    "branches": 586,
+    "statements": 115,
+    "branches": 556,
     "functions": 15,
-    "lines": 129
+    "lines": 115
   },
   "game-server": {
     "statements": 0,
@@ -37,7 +37,9 @@
       "apps/web/src/app/(admin)/admin/tables/page.tsx",
       "apps/web/src/app/api/livekit/route.ts",
       "apps/web/src/components/VoiceChat.tsx",
-      "apps/web/src/utils/supabase/env.ts"
+      "apps/web/src/utils/supabase/env.ts",
+      "apps/web/src/components/game/Lobby.tsx",
+      "apps/web/src/hooks/use-community.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

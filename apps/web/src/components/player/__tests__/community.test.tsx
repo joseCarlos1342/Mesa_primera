@@ -1,10 +1,15 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { CommunityProvider, CommunityPanel, CommunityHeader, usePlayerCommunity } from '../community'
 import { WaitingInvites } from '@/components/game/waiting-invites'
-import { recentChat } from '@/hooks/use-community'
+import { recentChat, useCommunity } from '@/hooks/use-community'
 
 const mockEvents = new Map<string, (payload?: unknown) => void>()
 const mockEmit = jest.fn()
+const mockAck = jest.fn()
+const mockTimeout = jest.fn(() => ({ emitWithAck: mockAck }))
+const mockUnsubscribe = jest.fn()
+const mockDisconnect = jest.fn()
+let mockSession: (event: string, value: unknown) => void
 const mockPush = jest.fn()
 const mockBlocked = jest.fn(() => [] as { hint: string }[])
 jest.mock('@/lib/browser-requirements', () => ({ getBlockingBrowserRequirements: () => mockBlocked() }))
@@ -15,20 +20,109 @@ beforeEach(() => {
 })
 jest.mock('socket.io-client', () => ({
   io: () => ({
-    connected: true, emit: mockEmit, disconnect: jest.fn(), removeAllListeners: jest.fn(),
+    connected: true, timeout: mockTimeout, emit: mockEmit, disconnect: mockDisconnect, removeAllListeners: jest.fn(),
     on: (name: string, callback: () => void) => mockEvents.set(name, callback),
   }),
 }))
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }), usePathname: () => '/lobby' }))
 jest.mock('@/utils/supabase/client', () => ({
   createClient: () => ({ auth: { onAuthStateChange: (fn: (event: string, value: unknown) => void) => {
+    mockSession = fn
     fn('SIGNED_IN', { user: { id: 'me' }, access_token: 'test' })
-    return { data: { subscription: { unsubscribe: jest.fn() } } }
+    return { data: { subscription: { unsubscribe: mockUnsubscribe } } }
   } } }),
 }))
 
 const snapshot = { online: 5, seated: 2, searching: false, blocked: false,
   available: [{ key: 'p', name: 'Tina', avatar: null }] }
+
+it('solo entrega el directorio de la conexión que recibió la respuesta', async () => {
+  const page = { players: [{ id: 'id', name: 'Ana', avatar: null, online: true }], more: false }
+  const filter = { query: 'Ana', page: 1 }
+  const { result } = renderHook(() => useCommunity('me', false))
+  mockAck.mockResolvedValueOnce(page)
+  await expect(result.current.directory(filter)).resolves.toEqual(page)
+  expect(mockTimeout).toHaveBeenCalledWith(8000)
+  expect(mockAck).toHaveBeenCalledWith('directory', filter)
+  mockAck.mockRejectedValueOnce(Error('Sin confirmación'))
+  await expect(result.current.directory(filter)).resolves.toBeNull()
+  const pending = Promise.withResolvers<typeof page>()
+  mockAck.mockReturnValueOnce(pending.promise)
+  const old = result.current.directory(filter)
+  act(() => mockSession('TOKEN_REFRESHED', { user: { id: 'me' }, access_token: 'renovado' }))
+  pending.resolve(page)
+  await expect(old).resolves.toBeNull()
+  act(() => mockSession('SIGNED_OUT', null))
+  await expect(result.current.directory(filter)).resolves.toBeNull()
+  expect(mockAck).toHaveBeenCalledTimes(3)
+})
+
+it('sin titular avisa que no hay conexión y no transmite al servidor', () => {
+  const { result } = renderHook(() => useCommunity('', false))
+  expect(result.current.offline).toBe(true)
+  result.current.send('say', 'Hola')
+  expect(mockEmit).not.toHaveBeenCalled()
+  expect(mockEvents.size).toBe(0)
+})
+
+it('no entrega mensajes, voz ni navegación sin presencia confirmada del jugador', () => {
+  const { result } = renderHook(() => useCommunity('me', false, mockPush))
+  const grant = { token: 'temporal', url: 'wss://local.test' }
+  act(() => {
+    mockEvents.get('message')!({ id: 'm', key: 'p', text: 'Pendiente', time: Date.now() })
+    mockEvents.get('join')!(invitation)
+  })
+  expect(result.current.unread).toBe(0)
+  expect(result.current.messages).toEqual([])
+  expect(mockPush).not.toHaveBeenCalled()
+  presence()
+  act(() => result.current.show())
+  act(() => mockEvents.get('voice:ready')!(grant))
+  expect(result.current.voice).toBeNull()
+  expect(mockEmit).toHaveBeenLastCalledWith('voice:leave')
+  act(() => result.current.joinVoice())
+  act(() => mockEvents.get('voice:ready')!(grant))
+  expect(result.current.voice).toEqual(grant)
+  presence({ blocked: true })
+  expect(result.current.voice).toBeNull()
+  expect(result.current.open).toBe(false)
+  expect(mockEmit).toHaveBeenLastCalledWith('voice:leave', undefined)
+})
+
+it('mantiene la conexión al repetir el token y descarta credenciales tardías al salir', () => {
+  const { result, unmount } = renderHook(() => useCommunity('me', false))
+  presence()
+  act(() => mockSession('TOKEN_REFRESHED', { user: { id: 'me' }, access_token: 'test' }))
+  expect(mockDisconnect).not.toHaveBeenCalled()
+  expect(result.current.presence?.online).toBe(5)
+  act(() => mockSession('SIGNED_OUT', null))
+  expect(result.current.presence).toBeNull()
+  expect(mockDisconnect).toHaveBeenCalledTimes(1)
+  mockEvents.clear()
+  unmount()
+  expect(mockUnsubscribe).toHaveBeenCalledTimes(1)
+  act(() => mockSession('SIGNED_IN', { user: { id: 'me' }, access_token: 'nuevo' }))
+  expect(mockEvents.size).toBe(0)
+})
+
+it('al cambiar de cuenta no conserva el audio ni los avisos de la anterior', () => {
+  const { result, rerender } = renderHook((id: string) => useCommunity(id, false), { initialProps: 'me' })
+  presence()
+  act(() => {
+    result.current.show()
+    result.current.joinVoice()
+    mockEvents.get('voice:ready')!({ token: 'temporal', url: 'wss://local.test' })
+    mockEvents.get('notice')!('Aviso de la cuenta anterior')
+    result.current.toggle('p', 'Tina')
+  })
+  expect(result.current.voice?.token).toBe('temporal')
+  rerender('otro')
+  expect(result.current.voice).toBeNull()
+  expect(result.current.presence).toBeNull()
+  expect(result.current.open).toBe(false)
+  expect(result.current.notice).toBe('')
+  expect(result.current.muted.size).toBe(0)
+})
 
 it('cuenta jugadores, permite declararse disponible y elegir a quién invitar', () => {
   render(<CommunityProvider userId="me"><CommunityHeader /><CommunityPanel /></CommunityProvider>)

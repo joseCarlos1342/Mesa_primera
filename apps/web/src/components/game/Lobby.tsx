@@ -71,12 +71,14 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const [balanceAttempt, setBalanceAttempt] = useState(0)
   const router = useRouter()
   const lobbyRoomRef = useRef<Room | null>(null)
+  const connectionAttempt = useRef(0)
   const creatingRef = useRef(false)
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [showOrientation, setShowOrientation] = useState(false)
 
   const connectToLobby = useCallback(async () => {
+    const attempt = ++connectionAttempt.current
     if (retryRef.current) {
       clearTimeout(retryRef.current)
       retryRef.current = null
@@ -84,21 +86,29 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     setStatus('connecting')
     try {
       if (lobbyRoomRef.current) {
-        lobbyRoomRef.current.leave()
+        const previous = lobbyRoomRef.current
+        lobbyRoomRef.current = null
+        previous.leave()
       }
 
       setRoomsReceived(false)
       const lobby = await client.joinOrCreate("lobby")
+      if (attempt !== connectionAttempt.current) {
+        lobby.leave()
+        return
+      }
       lobbyRoomRef.current = lobby
       setStatus('online')
       setError(null)
 
       lobby.onMessage("rooms", (availableRooms) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms(availableRooms)
         setRoomsReceived(true)
       })
 
       lobby.onMessage("+", ([roomId, room]) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms((prev) => {
           const index = prev.findIndex((r) => r.roomId === roomId)
           if (index !== -1) {
@@ -111,6 +121,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       })
 
       lobby.onMessage("-", (roomId) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms((prev) => prev.filter((r) => r.roomId !== roomId))
       })
 
@@ -123,6 +134,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
       })
     } catch {
+      if (attempt !== connectionAttempt.current) return
       setStatus('offline')
       retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
     }
@@ -175,6 +187,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     if (!reconnecting && !checkActiveSessions()) void connectToLobby()
 
     return () => {
+      connectionAttempt.current++
       if (retryRef.current) clearTimeout(retryRef.current)
       if (lobbyRoomRef.current) {
         const room = lobbyRoomRef.current
@@ -185,7 +198,10 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   }, [connectToLobby, router, reconnecting])
 
   const requireBalance = (minEntryCents: number, tableName: string): boolean => {
-    if (!userProfile) return false
+    if (!userProfile || !Number.isSafeInteger(minEntryCents) || minEntryCents < 0) {
+      setError('No se pudo verificar el importe de entrada.')
+      return false
+    }
     const balance = userProfile.balance_cents
     if (balance >= minEntryCents) return true
     setError(`Necesitas al menos ${formatChips(minEntryCents)} fichas para entrar a ${tableName}. Puedes usar tu recarga gratuita si aún la tienes disponible.`)
