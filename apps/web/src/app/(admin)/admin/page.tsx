@@ -185,7 +185,7 @@ export default async function AdminPage(props: PageProps) {
               tone={vaultTone}
               title={statusLabel(statsData.vaultStatus)}
               detail={statsData.vaultStatus === "DESCONOCIDO" ? "Sin lectura disponible" : `Cobertura ${statsData.vaultCoverage}%`}
-              tooltip={
+              tooltip={statsData.vaultStatus === "DESCONOCIDO" ? "No se pudieron verificar los importes de la bóveda." :
                 <StatusDetail
                   rows={[
                     ["Depósitos", formatCurrency(statsData.vaultTotalDeposits), "text-adm-success"],

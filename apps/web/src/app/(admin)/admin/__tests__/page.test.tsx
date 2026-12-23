@@ -86,6 +86,42 @@ describe('AdminPage', () => {
     mockMetrics.mockResolvedValue({ ok: true, metrics })
   })
 
+  it('toma el primer periodo y solo señala una bandeja al día sin pendientes', async () => {
+    const clear = {
+      ...baseStats, warnings: undefined, pendingAlerts: 0, pendingSupport: 0, fraudAccountsCount: 0,
+      pendingDeposits: 0, pendingWithdrawals: 0,
+    }
+    mockStats.mockResolvedValueOnce(clear as unknown as AdminDashboardStats)
+    mockMetrics.mockResolvedValueOnce({ ok: true, metrics: { ...metrics, openDisputes: 0, openIssues: 0, openRecoveryIncidents: 0 } })
+    render(await AdminPage({ searchParams: Promise.resolve({ period: ['30', '7'] }) }))
+    expect(mockMetrics).toHaveBeenCalledWith(30)
+    expect(screen.getByText('Todo al día')).toBeVisible()
+    expect(screen.queryByLabelText('Advertencias dashboard')).not.toBeInTheDocument()
+  })
+
+  it('ofrece reintentar cuando la consulta rechaza sin un error legible', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      mockStats.mockRejectedValueOnce(null)
+      render(await AdminPage({}))
+      expect(screen.getByText('Error desconocido')).toBeVisible()
+      expect(screen.getByRole('link', { name: 'Reintentar' })).toHaveAttribute('href', '/admin')
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it.each([['ALERTA', 'warning'], ['CRÍTICO', 'danger']] as const)(
+    'distingue bóveda en %s, descuadre crítico del libro y retiro vencido', async (vaultStatus, tone) => {
+      mockStats.mockResolvedValueOnce({ ...baseStats, vaultStatus, ledgerIntegrityStatus: 'CRÍTICO', ledgerIntegrityDiff: 500000 })
+      mockMetrics.mockResolvedValueOnce({ ok: true, metrics: { ...metrics, oldestPendingWithdrawalAt: new Date(Date.now() - 48 * 3_600_000).toISOString() } })
+      render(await AdminPage({}))
+      expect(screen.getByLabelText('Estado Bóveda')).toHaveAttribute('data-tone', tone)
+      expect(screen.getByLabelText('Estado Libro mayor')).toHaveAttribute('data-tone', 'danger')
+      expect(screen.getByRole('link', { name: /retiros por pagar/i })).toHaveTextContent('El más antiguo')
+    }
+  )
+
   it('fuerza render dinamico sin cache', () => {
     expect(dynamic).toBe('force-dynamic')
     expect(revalidate).toBe(0)

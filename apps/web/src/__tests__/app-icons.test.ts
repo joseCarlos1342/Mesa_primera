@@ -33,6 +33,18 @@ function pngInfo(file: string) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), colorType: buf.readUInt8(25) }
 }
 
+it('solo añade el host local configurado y recorta espacios', () => {
+  const env = jest.replaceProperty(process, 'env', { ...process.env, PUBLIC_DEV_HOST: '  pruebas.local  ' })
+  try {
+    jest.isolateModules(() => {
+      const local = jest.requireActual<typeof import('../../next.config')>('../../next.config').default
+      expect(local.allowedDevOrigins).toEqual(['localhost', '127.0.0.1', 'pruebas.local'])
+    })
+  } finally {
+    env.restore()
+  }
+})
+
 describe('Iconos de la app ("los 4 Ases")', () => {
   it('usa los colores de la marca player en el manifest', () => {
     const manifest = readManifest()

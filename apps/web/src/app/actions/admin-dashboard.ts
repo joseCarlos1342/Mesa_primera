@@ -196,28 +196,25 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   });
 
   // Vault Status (Bóveda: deposits vs withdrawals coverage)
-  let vaultCoverage = 100;
+  let vaultCoverage = 0;
   let vaultBalance = 0;
   let vaultTotalDeposits = 0;
   let vaultTotalWithdrawals = 0;
   let vaultStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" | "DESCONOCIDO" = "OPERATIVO";
 
   const { data: vaultData, error: vaultError } = await supabase.rpc("get_vault_status");
-  if (!vaultError && vaultData) {
-    vaultTotalDeposits = vaultData.total_deposits ?? 0;
-    vaultTotalWithdrawals = vaultData.total_withdrawals ?? 0;
-    vaultBalance = vaultData.vault_balance ?? 0;
-    vaultCoverage = vaultData.coverage ?? 100;
+  if (!vaultError && vaultData &&
+      [vaultData.total_deposits, vaultData.total_withdrawals, vaultData.vault_balance].every(Number.isSafeInteger) &&
+      Number.isFinite(vaultData.coverage) &&
+      vaultData.vault_balance === vaultData.total_deposits - vaultData.total_withdrawals) {
+    vaultTotalDeposits = vaultData.total_deposits;
+    vaultTotalWithdrawals = vaultData.total_withdrawals;
+    vaultBalance = vaultData.vault_balance;
+    vaultCoverage = vaultData.coverage;
+    vaultStatus = vaultCoverage >= 100 ? "ALERTA" : "CRÍTICO";
   } else {
-    warnings.push('get_vault_status RPC falló — estado desconocido');
-  }
-
-  if (vaultError) {
+    warnings.push('get_vault_status sin lectura válida — estado desconocido');
     vaultStatus = "DESCONOCIDO";
-  } else if (vaultCoverage >= 100) {
-    vaultStatus = "ALERTA";
-  } else {
-    vaultStatus = "CRÍTICO";
   }
 
   return {

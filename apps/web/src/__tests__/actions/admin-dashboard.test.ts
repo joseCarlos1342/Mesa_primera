@@ -35,6 +35,31 @@ describe('Admin Dashboard Server Actions', () => {
     (createClient as jest.Mock).mockResolvedValue(mockSupabase);
   });
 
+  it('redirige a MFA antes de consultar estadísticas sin segundo factor', async () => {
+    mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: { currentLevel: 'aal1' }, error: null });
+    await expect(getAdminDashboardStats()).rejects.toMatchObject({ digest: expect.stringContaining('/login/admin/mfa') });
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    expect(getActiveGames).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null, {}, { coverage: 100 },
+    { total_deposits: 200, total_withdrawals: 50, vault_balance: 150 },
+    { total_deposits: 200, total_withdrawals: 50, vault_balance: 150, coverage: Infinity },
+    { total_deposits: 200, total_withdrawals: 50, vault_balance: 149, coverage: 100 },
+  ])(
+    'no infiere cobertura de la bóveda de una lectura incompleta (%j)', async data => {
+      setupDashboardClient({
+        rpcResults: { get_vault_status: { data, error: null } },
+        tables: { rakeRows: [{ amount_cents: 15 }, { amount_cents: null }] },
+      });
+      const stats = await getAdminDashboardStats();
+      expect(stats.totalRake).toBe(15);
+      expect(stats.vaultStatus).toBe('DESCONOCIDO');
+      expect(stats.warnings).toContainEqual(expect.stringContaining('get_vault_status'));
+    }
+  );
+
   it('should deny access if user is not admin', async () => {
     mockSupabase.single.mockResolvedValue({ data: { role: 'player' }, error: null });
     

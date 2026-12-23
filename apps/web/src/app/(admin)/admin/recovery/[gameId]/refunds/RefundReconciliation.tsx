@@ -1,12 +1,17 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useRef, useState, useTransition } from 'react'
 import { buttonClasses } from '@/components/admin/ui/button'
 import { controlClasses } from '@/components/admin/ui/field'
 import { useRouter } from 'next/navigation'
 import { reconcileRecoveryRefund } from '@/app/actions/admin-recovery'
 
 export function RefundReconciliation({ refundId }: { refundId: string }) {
+  return <ConfirmationForm key={refundId} refundId={refundId} />
+}
+
+function ConfirmationForm({ refundId }: { refundId: string }) {
+  const sending = useRef(false)
   const router = useRouter()
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
@@ -15,7 +20,8 @@ export function RefundReconciliation({ refundId }: { refundId: string }) {
   const canSubmit = confirmed && reason.trim().length >= 10 && reason.trim().length <= 500
 
   const submit = () => {
-    if (!canSubmit) return
+    if (sending.current) return
+    sending.current = true
     setMessage(null)
     startTransition(async () => {
       try {
@@ -28,6 +34,8 @@ export function RefundReconciliation({ refundId }: { refundId: string }) {
         router.refresh()
       } catch {
         setMessage('No fue posible conciliar el refund. Inténtalo de nuevo.')
+      } finally {
+        sending.current = false
       }
     })
   }
@@ -40,7 +48,7 @@ export function RefundReconciliation({ refundId }: { refundId: string }) {
         <label className="block text-xs font-medium text-adm-fg-subtle" htmlFor={`refund-reason-${refundId}`}>Motivo operativo</label>
         <textarea id={`refund-reason-${refundId}`} value={reason} onChange={(event) => setReason(event.currentTarget.value)} maxLength={500} className={`${controlClasses} min-h-20 px-3 py-2`} />
         <label className="flex items-start gap-2 text-xs text-adm-fg-muted"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.currentTarget.checked)} className="mt-0.5" />Confirmo que debo conciliar este refund pendiente.</label>
-        <button type="button" disabled={!canSubmit || isPending} onClick={submit} className={buttonClasses({ variant: 'primary' })}>{isPending ? 'Conciliando...' : 'Confirmar conciliación'}</button>
+        <button type="button" disabled={!canSubmit || isPending} onClick={canSubmit ? submit : undefined} className={buttonClasses({ variant: 'primary' })}>{isPending ? 'Conciliando...' : 'Confirmar conciliación'}</button>
         {message && <p role="status" className="text-xs text-adm-fg-muted">{message}</p>}
       </div>
     </details>
