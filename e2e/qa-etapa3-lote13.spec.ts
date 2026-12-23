@@ -109,17 +109,16 @@ async function playLote13Hand(players: QaPlayer[]): Promise<L13HandResult> {
         await expect(overlay).toContainText(/pasó con juego/i)
         await expect(overlay).toContainText(/pique\s+[\d.,]+/i)
         await expect(overlay).toContainText(/cartas no disponibles/i)
-        expect(await overlay.locator('img[alt*=" de "]').count()).toBe(4)
+        await expect(overlay.locator('img[alt*=" de "]')).toHaveCount(4, { timeout: 15_000 })
       } else {
         res.sawFinalShowdown = true
         // En showdown final tras pique ya liquidado: el pique ya no aparece en el pie y se revelan las cartas del principal.
         if (res.sawIntermediatePiqueShowdown) {
           await expect(overlay).not.toContainText(/pique\s+[\d.,]+/i)
-          expect(await overlay.locator('img[alt*=" de "]').count()).toBe(8)
+          await expect(overlay.locator('img[alt*=" de "]')).toHaveCount(8, { timeout: 15_000 })
         }
       }
 
-      // Cierre concurrente multicliente exigiendo >=2 clientes emitiendo el clic.
       await dismissShowdownConcurrently(players)
 
       // Tras el showdown intermedio de pique, el reclamante ya no debe tener cartas en su mano (recogida visible).
