@@ -133,7 +133,6 @@ function GameRoomSession() {
   const abandonedRef = useRef(false)
   const prevPhaseRef = useRef<string>('LOBBY')
   const countdownTickAudioContextRef = useRef<AudioContext | null>(null)
-  const lastCountdownTickRef = useRef<number | null>(null)
 
   // Mantiene la pantalla encendida en móviles
   useWakeLock()
@@ -178,7 +177,6 @@ function GameRoomSession() {
   const portraitRef = useRef(false)
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
     const mql = window.matchMedia('(orientation: portrait)')
     const handler = ({ matches }: Pick<MediaQueryList, 'matches'>) => {
       portraitRef.current = matches
@@ -208,13 +206,8 @@ function GameRoomSession() {
   }, [isPortrait, room, phase, players])
 
   useEffect(() => {
-    if (countdown < 1 || countdown > 5) {
-      lastCountdownTickRef.current = null
-      return
-    }
-
-    if (lastCountdownTickRef.current === countdown) return
-    lastCountdownTickRef.current = countdown
+    // El efecto solo se repite al cambiar el segundo de la cuenta.
+    if (countdown < 1 || countdown > 5) return
 
     try {
       const audioWindow = window as Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext }
@@ -255,7 +248,6 @@ function GameRoomSession() {
     return () => {
       const audioContext = countdownTickAudioContextRef.current
       countdownTickAudioContextRef.current = null
-      lastCountdownTickRef.current = null
       if (audioContext) {
         void audioContext.close().catch(() => {})
       }
@@ -580,42 +572,48 @@ function GameRoomSession() {
           }
         })
 
+        // Los mensajes encolados de una conexión sustituida no pertenecen al
+        // asiento actual, aunque la sala tenga el mismo identificador.
+        const listen = <T,>(name: string, handler: (data: T) => void) =>
+          joinedRoom.onMessage(name, (data: T) => {
+            if (!cancelled() && activeRoom === joinedRoom) handler(data)
+          })
+
         // Cartas privadas: solo el dueño recibe sus cartas reales
-        joinedRoom.onMessage("private-cards", (cards: string[]) => {
-          if (cancelled() || activeRoom !== joinedRoom) return
+        listen("private-cards", (cards: string[]) => {
           receivedCards = cards.length
           setMyCards(cards.join(','))
           completeSync()
         })
 
         // Moderación de voz: apagar la publicación local de LiveKit.
-        joinedRoom.onMessage("admin:muted", (data: { muted?: boolean; reason?: string }) => {
+        listen("admin:muted", (data: { muted?: boolean; reason?: string }) => {
           if (data?.muted !== true) return;
           window.dispatchEvent(new CustomEvent('admin-voice-muted', {
             detail: { reason: data.reason || 'Silenciado por admin' },
           }));
         })
-        joinedRoom.onMessage("admin:unmuted", () => {
+        listen("admin:unmuted", () => {
           window.dispatchEvent(new CustomEvent('admin-voice-unmuted'));
         })
 
         // Opción válida de juego derivada por el servidor
-        joinedRoom.onMessage("declarar-juego-option", (data: { hasJuego: boolean; handType: string }) => {
+        listen("declarar-juego-option", (data: { hasJuego: boolean; handType: string }) => {
           setValidJuegoOption(data);
         })
 
         // Prompt de resolución inmediata: Llevo Juego / No Llevo (paso definitivo con juego)
-        joinedRoom.onMessage("paso-juego-choice", (data: { hasJuego: boolean; handType: string }) => {
+        listen("paso-juego-choice", (data: { hasJuego: boolean; handType: string }) => {
           setPasoJuegoChoice(data);
         })
 
         // Decisión privada: el servidor no revela a los demás quién tiene juego.
-        joinedRoom.onMessage("juego-validation-start", (data: { hasJuego: boolean; handType: string; minPique: number }) => {
+        listen("juego-validation-start", (data: { hasJuego: boolean; handType: string; minPique: number }) => {
           setJuegoValidation(data);
         })
 
         // Animación: devolver cartas al mazo cuando un jugador no lleva juego
-        joinedRoom.onMessage("fold-return-cards", (data: { playerId: string; cardCount: number }) => {
+        listen("fold-return-cards", (data: { playerId: string; cardCount: number }) => {
           const fakeCards = Array.from({ length: data.cardCount }, (_, i) => `fold-back-${Date.now()}-${i}`);
           window.dispatchEvent(new CustomEvent('animate-discard', {
             detail: { fromPlayerId: data.playerId, cards: fakeCards, isFaceUp: false }
@@ -623,44 +621,44 @@ function GameRoomSession() {
         })
 
         // Configuración de la sala (chips deshabilitados, etc.)
-        joinedRoom.onMessage("hand-reference", (codes: { table: string; game?: string }) => setReferences(codes))
-        joinedRoom.onMessage("room-config", (config: { disabledChips?: number[]; minEntry?: number; table?: string; game?: string }) => {
+        listen("hand-reference", (codes: { table: string; game?: string }) => setReferences(codes))
+        listen("room-config", (config: { disabledChips?: number[]; minEntry?: number; table?: string; game?: string }) => {
           setReferences({ table: config.table, game: config.game })
           setMinEntry(config.minEntry ?? 5_000_000)
           setDisabledChips(config.disabledChips || []);
         })
 
         // Reset voto local cuando cambia la propuesta de pique
-        joinedRoom.onMessage("pique_approved", () => {
+        listen("pique_approved", () => {
           setHasVotedPique(false);
           setShowPiqueOptions(false);
         })
-        joinedRoom.onMessage("pique_rejected", () => {
+        listen("pique_rejected", () => {
           setHasVotedPique(false);
           setShowPiqueOptions(false);
         })
 
         // Evento de banda para animaciones
-        joinedRoom.onMessage("banda", (data: any) => {
+        listen("banda", (data: any) => {
           setBandaEvent(data);
           setPiqueReopenActive(false);
           setTimeout(() => setBandaEvent(null), 4000);
         })
 
         // Reapertura de Pique: jugadores que pasaron antes de la apuesta pueden igualar
-        joinedRoom.onMessage("pique-reopen", () => {
+        listen("pique-reopen", () => {
           setPiqueReopenActive(true);
         })
 
         // Errores inline del servidor (ej: pique mínimo no alcanzado)
-        joinedRoom.onMessage("error", (data: any) => {
+        listen("error", (data: any) => {
           if (data?.message) {
             setBandaEvent({ winnerNickname: '⚠', totalBanda: 0, bandaPerPlayer: 0, details: [], _errorMsg: data.message });
             setTimeout(() => setBandaEvent(null), 3000);
           }
         })
 
-        joinedRoom.onMessage('insufficient-balance', (data: { required?: number }) => {
+        listen('insufficient-balance', (data: { required?: number }) => {
           const required = data?.required
           setInsufficientBalance({
             message: typeof required === 'number' && Number.isSafeInteger(required) && required > 0
@@ -668,9 +666,8 @@ function GameRoomSession() {
               : 'No tienes suficientes fichas para el pique mínimo.',
           })
         })
-        joinedRoom.onMessage('recharge-credited', () => setInsufficientBalance(null))
-        joinedRoom.onMessage('broke-timeout', () => {
-          if (abandonedRef.current) return
+        listen('recharge-credited', () => setInsufficientBalance(null))
+        listen('broke-timeout', () => {
           abandonedRef.current = true
           clearSeatSession(roomId)
           joinedRoom.leave(true)
@@ -678,7 +675,7 @@ function GameRoomSession() {
         })
 
         // ── Single-session policy: force logout ──
-        joinedRoom.onMessage("ForceLogout", (data: any) => {
+        listen("ForceLogout", (data: any) => {
           abandonedRef.current = true; // prevent auto-reconnection
           // Clear reconnection token so the kicked session can't re-enter
           clearSeatSession(roomId)
@@ -712,7 +709,7 @@ function GameRoomSession() {
 
   async function checkRecovery() {
     const connection = connectionRef.current
-    if (!connection || checking) return
+    if (!connection || connection.signal.aborted || checking) return
     setCheckingAttempt(attempt)
     setFeedback('')
     try {
@@ -738,7 +735,7 @@ function GameRoomSession() {
     } catch {
       if (!connection.signal.aborted) setFeedback('No pudimos confirmar el estado. Revisa tu conexión.')
     } finally {
-      if (!connection.signal.aborted) setCheckingAttempt(current => current === attempt ? null : current)
+      if (!connection.signal.aborted) setCheckingAttempt(null)
     }
   }
 

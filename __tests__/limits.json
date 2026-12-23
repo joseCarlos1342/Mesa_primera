@@ -2,7 +2,7 @@
   "edition": "beta1-demo",
   "web": {
     "statements": 115,
-    "branches": 556,
+    "branches": 527,
     "functions": 15,
     "lines": 115
   },
@@ -39,7 +39,8 @@
       "apps/web/src/components/VoiceChat.tsx",
       "apps/web/src/utils/supabase/env.ts",
       "apps/web/src/components/game/Lobby.tsx",
-      "apps/web/src/hooks/use-community.ts"
+      "apps/web/src/hooks/use-community.ts",
+      "apps/web/src/app/play/[id]/page.tsx"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

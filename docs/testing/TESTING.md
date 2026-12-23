@@ -274,14 +274,16 @@ Objetivo para estable y Beta 1 en cada aplicación y en cada archivo ejecutable.
 
 ### Medición local del 22 de diciembre de 2026
 
-Las bases identifican los commits de los cambios de sala de espera de cada edición. El informe local de cada edición indica el SHA y si había cambios pendientes. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
+Cada SHA identifica el árbol verificado en local, sin cambios pendientes. El informe local de cada edición indica el SHA y si había cambios pendientes. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
 
-| Edición y base | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
+| Edición y commit | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Estable `e0a75a77` | Web | 345 | 99,53 % | 93,96 % | 99,36 % | 99,53 % | 617 |
-| Estable `e0a75a77` | Motor | 70 | 97,48 % | 96,54 % | 98,25 % | 98,64 % | 248 |
-| Beta 1 `ca9865c2` | Web | 359 | 99,42 % | 93,88 % | 98,87 % | 99,42 % | 677 |
-| Beta 1 `ca9865c2` | Motor | 84 | 97,63 % | 96,85 % | 98,13 % | 98,73 % | 256 |
+| Estable `900a7478` | Web | 345 | 99,76 % | 94,94 % | 99,36 % | 99,76 % | 522 |
+| Estable `900a7478` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `9d348b86` | Web | 359 | 99,69 % | 94,76 % | 99,06 % | 99,69 % | 586 |
+| Beta 1 `9d348b86` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
+
+El motor cubre las 7.232 ramas en estable y las 8.178 de Beta 1 antes y después de combinar los resultados de recuperación. Los límites globales del motor y de la combinación con PostgreSQL admiten cero pendientes en las cuatro métricas. El cierre del producto todavía requiere completar la web, las integraciones y las campañas de mutaciones.
 
 En ambas ediciones, `MesaRoom.ts`, `ConnectionManager.ts`, `WaitingRoom.ts`, `SupabaseService.ts`, `CrashRecoveryService.ts`, `RecoveryCoordination.ts`, `RecoverySnapshot.ts`, `admin-issues.ts` y `auth-actions.ts` llegan al **100 % de las cuatro métricas**. La lista `complete` de `__tests__/limits.json` protege cada ruta por separado. El control falla si desaparece un archivo, queda sin sentencias medidas o pierde cobertura, aunque el total global mejore. La recuperación financiera automática sigue bloqueada si falta evidencia durable.
 
@@ -291,7 +293,7 @@ La recuperación comprueba que la Mano y el turno siguen al titular aunque cambi
 
 Las pruebas de liquidación provocan fallos de transporte después del recibo. Verifican el cargo y el abono completos, la limpieza del bote y un único reinicio. Si cambia el titular, el saldo disponible deja de cubrir el cargo o cambia el bote, se conserva la referencia para conciliación y se bloquea la mesa sin aplicar fichas.
 
-Se aprobaron 3.013 y 3.270 pruebas de web y 2.733 y 3.151 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+Se aprobaron 3.091 y 3.349 pruebas de web y 3.054 y 3.487 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
 
 | Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---:|---:|---:|---:|---:|
@@ -324,9 +326,9 @@ PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter game-server exec vi
 PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter web exec jest replay-properties.test.ts -t "$NOMBRE" --runInBand
 ```
 
-Las mutaciones dirigidas detectaron 73 cambios en estable y 77 en Beta 1, incluidos el cobro parcial, la sustitución del titular y la lectura de saldo durante el cobro. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Los nuevos casos detectan una sanción sin titular, una apuesta fraccionaria superior al saldo, la sustitución del autor de una respuesta y la entrega del principal durante la gracia de otro rival. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
+Las mutaciones dirigidas detectaron 127 cambios en estable y 131 en Beta 1, incluidos el cobro parcial, la sustitución del titular y la lectura de saldo durante el cobro. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Los nuevos casos detectan una sanción sin titular, una apuesta fraccionaria superior al saldo, la sustitución del autor de una respuesta y la entrega del principal durante la gracia de otro rival. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
 
-Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus mutaciones dirigidas (26 en estable y 27 en Beta) se ejecutan en la copia temporal con el control de aserciones.
+Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts`, por lo que sus mutaciones dirigidas (46 en estable y 47 en Beta) se ejecutan en la copia temporal con el control de aserciones.
 
 ### Qué se corrigió al reproducir los fallos
 
