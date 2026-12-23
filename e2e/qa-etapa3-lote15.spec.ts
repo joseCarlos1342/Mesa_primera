@@ -82,7 +82,7 @@ interface L15HandResult {
   allInHeroUsername: string
   allInHeroUserId: string
   foldedContributorUserIds: string[]
-  sawAllInButton: boolean
+  confirmedSaldos: boolean
   sawShowdown: boolean
 }
 
@@ -100,7 +100,7 @@ async function playLote15Hand(
   let openedCanticos5k = false
   let allInHero: QaPlayer | null = null
   const foldedContributors = new Set<string>()
-  let sawAllInButton = false
+  let confirmedSaldos = false
   let sawShowdown = false
 
   const deadline = Date.now() + 240_000
@@ -115,7 +115,7 @@ async function playLote15Hand(
         allInHeroUsername: allInHero?.username ?? '',
         allInHeroUserId: allInHero?.userId ?? '',
         foldedContributorUserIds: Array.from(foldedContributors),
-        sawAllInButton,
+        confirmedSaldos,
         sawShowdown,
       }
     }
@@ -255,9 +255,7 @@ async function playLote15Hand(
       const pasoBtn = page.getByRole('button', { name: /^paso$/i })
       if (await pasoBtn.isVisible().catch(() => false)) {
         const irCallBtn = page.getByRole('button', { name: /^ir\s+[\d.,]+$/i }).first()
-        const irRestoBtn = page.getByRole('button', { name: /^ir resto\s*\$/i }).first()
         const hasCallBtn = await irCallBtn.isVisible().catch(() => false)
-        const hasRestoBtn = await irRestoBtn.isVisible().catch(() => false)
         const ownCount = (await readOwnPrivateCards(page)).length
 
         if (ownCount === 2) {
@@ -279,7 +277,7 @@ async function playLote15Hand(
           }
         } else if (!openedGuerra50k) {
           // GUERRA antes de abrir $50.000: los short stacks hacen check; el primer deep stack abre $50.000.
-          if (deepStackIds.has(p.userId) && !hasCallBtn && !hasRestoBtn) {
+          if (deepStackIds.has(p.userId) && !hasCallBtn) {
             openedGuerra50k = true
             await betDenom(p, '50k', /^IR!\s*\$50[.,]000/i)
             await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
@@ -287,11 +285,25 @@ async function playLote15Hand(
             await pasoBtn.click()
             await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
           }
-        } else if (hasRestoBtn) {
+        } else if (shortStackIds.has(p.userId)) {
           // Frente a la apuesta de $50.000: el allInHero hace Resto ($45.000); los otros 2 short stacks se retiran como contribuyentes.
           if (allInHero && p.userId === allInHero.userId) {
-            sawAllInButton = true
-            await irRestoBtn.click()
+            // E-018 de estable. Cancelar conserva tanto el turno como el saldo.
+            const saldos = page.getByRole('button', { name: 'Saldos', exact: true })
+            const dialog = page.getByRole('dialog', { name: '¿Quieres ir con todo?' })
+            const amount = /^Apostarás \$\s*45\.000 de tu saldo disponible\.$/
+            await saldos.click()
+            await expect(dialog).toHaveAccessibleDescription(amount)
+            await dialog.getByRole('button', { name: 'Cancelar' }).filter({ hasText: 'Cancelar' }).click()
+            await expect(dialog).toBeHidden()
+            await expect(saldos).toBeEnabled()
+            expect(getWallets([p.userId])[p.userId]).toBe(4_500_000)
+
+            await saldos.click()
+            await expect(dialog).toHaveAccessibleDescription(amount)
+            await dialog.getByRole('button', { name: 'Sí, ir con todo' }).click()
+            await expect(dialog).toBeHidden()
+            confirmedSaldos = true
             await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
           } else {
             foldedContributors.add(p.userId)
@@ -368,7 +380,7 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
         const handTrace = await playLote15Hand(players, shortStackIds, deepStackIds)
 
         expect(handTrace.checkedPrivacyMidHand, 'No se completó la verificación de privacidad entre navegadores').toBe(true)
-        expect(handTrace.sawAllInButton).toBe(true)
+        expect(handTrace.confirmedSaldos).toBe(true)
         expect(handTrace.sawShowdown).toBe(true)
         expect(handTrace.foldedContributorUserIds.length).toBe(2)
 
@@ -384,7 +396,10 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
         const heroDebits = mci.ledgerRows.filter(
           (r) => r.user_id === handTrace.allInHeroUserId && r.direction === 'debit' && r.type === 'bet',
         )
-        expect(heroDebits.some((r) => Number(r.amount_cents) === 4_500_000 && Number(r.balance_after_cents) === 0)).toBe(true)
+        const allIn = heroDebits.filter((r) => Number(r.amount_cents) === 4_500_000)
+        expect(allIn).toHaveLength(1)
+        expect(Number(allIn[0].balance_before_cents)).toBe(4_500_000)
+        expect(Number(allIn[0].balance_after_cents)).toBe(0)
 
         // Verificar que los 2 retirados contribuyentes aportaron en PIQUE y APUESTA_4_CARTAS (1.000.000 c/u) y no recibieron premio.
         for (const foldedId of handTrace.foldedContributorUserIds) {

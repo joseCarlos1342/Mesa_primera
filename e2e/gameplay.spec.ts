@@ -62,10 +62,15 @@ for (const step of ['entrada', 'corte de transporte', 'recarga', 'relevo en otra
       const original = await seat.getAttribute('data-testid')
       if (!original) throw Error('El otro jugador no recibió la identidad del asiento')
       const methods: string[] = []
+      const restrictedJoins: boolean[] = []
       page.on('request', request => {
         if (request.method() !== 'POST') return
         const parts = new URL(request.url()).pathname.split('/')
-        if (parts.at(-3) === 'matchmake' && parts.at(-1) === room) methods.push(parts.at(-2)!)
+        if (parts.at(-3) !== 'matchmake' || parts.at(-1) !== room) return
+        const method = parts.at(-2)!
+        methods.push(method)
+        // Solo se guarda el indicador de recuperación. El cuerpo contiene credenciales.
+        if (method === 'joinById') restrictedJoins.push(request.postDataJSON()?.returnOnly === true)
       })
       const notice = page.getByText(/Sincronizando tu mesa|Reconectando a tu mesa|Volviendo a tu mesa/i).first()
       await page.route('**/matchmake/reconnect/' + room + '*', async route => {
@@ -89,11 +94,14 @@ for (const step of ['entrada', 'corte de transporte', 'recarga', 'relevo en otra
         const current = await seat.getAttribute('data-testid')
         if (!current) throw Error('Falta el asiento tras el relevo')
         resume()
-        await expect(page.getByText(/la sesión de mesa venció|ya no ocupas un asiento/i).first())
+        // Estable puede recuperar una reserva por identidad tras caducar el token.
+        // La pestaña vieja debe recibir una denegación porque el relevo ya está conectado.
+        await expect(page.getByRole('alert').filter({ hasText: /no hay una reserva vigente para tu cuenta/i }))
           .toBeVisible({ timeout: 25_000 })
         await page.reload({ waitUntil: 'domcontentloaded' })
-        await expect(page.getByText(/ya no ocupas un asiento/i)).toBeVisible()
-        expect(methods).not.toContain('joinById')
+        await expect(page.getByRole('alert').filter({ hasText: /ya no ocupas un asiento/i })).toBeVisible()
+        expect(methods).toEqual(['reconnect', 'joinById'])
+        expect(restrictedJoins).toEqual([true])
         expect(await tokenExists()).toBe(false)
         await expect(seat).toHaveAttribute('data-testid', current)
         await expect(peer.page.locator('[data-testid^="waiting-player-"]')).toHaveCount(2)
