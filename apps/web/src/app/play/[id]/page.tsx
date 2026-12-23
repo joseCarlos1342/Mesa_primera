@@ -279,6 +279,7 @@ function GameRoomSession() {
     function seatReleased() {
       abandonedRef.current = true
       clearSeatSession(roomId)
+      sessionStorage.setItem(`returnOnly_${roomId}`, 'released')
       setLoading(false)
       setIsReconnecting(false)
       setError('Ya no ocupas un asiento en esta mesa. Vuelve a las mesas para elegir otra.')
@@ -319,6 +320,8 @@ function GameRoomSession() {
         const nickKey = `nickname_${roomId}`;
 
         const savedToken = sessionStorage.getItem(tokenKey);
+        // Recargar una URL antigua no equivale a elegir de nuevo la mesa en el lobby.
+        if (!savedToken && sessionStorage.getItem(`returnOnly_${roomId}`) === 'released') return seatReleased()
         let nick = sessionStorage.getItem(nickKey);
 
         if (savedToken) {
@@ -342,6 +345,7 @@ function GameRoomSession() {
             if (typeof detail !== 'string' || !/expired|invalid/.test(detail)) {
               console.warn('Fallo al reconectar:', detail)
             }
+            sessionStorage.setItem(`returnOnly_${roomId}`, 'released')
             sessionStorage.removeItem(tokenKey);
             nativeReconnectFailed = true;
           }

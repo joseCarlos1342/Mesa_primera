@@ -187,7 +187,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   const existingPlayerEntry = playerEntries.find(
     ([_, p]) => options.userId && p.supabaseUserId === options.userId
   );
-  if (options.returnOnly === true && !existingPlayerEntry) {
+  if (options.returnOnly === true && (!existingPlayerEntry || existingPlayerEntry[1].connected)) {
     throw new Error("No hay una reserva vigente para tu cuenta.");
   }
   if (r.recoveryLocked && (!existingPlayerEntry || !r.recoveryRosterUserIds.includes(options.userId))) {
@@ -542,7 +542,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
   roomPending.set(client.sessionId, pending);
   // Una segunda caída puede reservar el mismo jugador y la misma sesión
   // mientras aún se está autorizando el transporte anterior.
-  const ownsReservation = () => roomPending.get(client.sessionId) === pending
+  const ownsReservation = () => !r.isDisposedForJoin && roomPending.get(client.sessionId) === pending
     && !pending.cancelled && r.state.players.get(client.sessionId) === player;
   try {
     console.log(`[MesaRoom] Otorgando 60s de reconexión para ${player.nickname}...`);

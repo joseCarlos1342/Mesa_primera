@@ -4099,4 +4099,49 @@ describe('Reingreso con token agotado', () => {
     expect(room.clientMap.get('regreso')).toBe(incoming)
     expect(room.state.players.has('b')).toBe(false)
   })
+
+  it('el reintento automático tardío no desconecta al titular que ya recuperó el turno', async () => {
+    db.checkTableAccess.mockResolvedValue({ blocked: false })
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'b'
+    room.setPlayerCards('b', '3-O,5-C')
+    const active = room.clientMap.get('b')!
+    room.clients.push(active)
+    const incoming = client('antiguo')
+    await expect(room.onJoin(incoming, {
+      userId: 'usuario-b', chips: 1000, returnOnly: true,
+    })).rejects.toThrow('No hay una reserva vigente')
+    expect(active.leave).not.toHaveBeenCalled()
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(room.state.players.get('b')).toBe(actors[1])
+    expect(room.state.players.get('b')?.cards).toBe('3-O,5-C')
+    expect(room.clientMap.get('b')).toBe(active)
+    expect(room.seatOrder).toEqual(['a', 'b', 'c'])
+    expect(db.upsertTableSeats).not.toHaveBeenCalled()
+    expect(incoming.send).not.toHaveBeenCalled()
+  })
+
+  it('el retorno nativo pendiente de voz no reactiva la sala cerrada ni difunde la mano', async () => {
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1')
+    room.state.phase = 'PIQUE'
+    room.setPlayerCards('b', '3-O,5-C')
+    room.mutedPlayerIds.add('usuario-b')
+    const voice = deferred<null>()
+    redis.get.mockReturnValueOnce(voice.promise)
+    const reservation = new Deferred<Client>()
+    vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    const leaving = room.onLeave(room.clientMap.get('b')!, 1006)
+    const incoming = client('b')
+    reservation.resolve(incoming)
+    await vi.waitFor(() => expect(redis.get).toHaveBeenCalledWith('voice-muted:mesa:usuario-b'))
+    await room.onDispose()
+    const metadata = vi.spyOn(room, 'updateLobbyMetadata')
+    voice.resolve(null)
+    await leaving
+    expect(incoming.send).not.toHaveBeenCalled()
+    expect(incoming.leave).toHaveBeenCalledWith(4403, 'Player no longer in room')
+    expect(actors[1].connected).toBe(false)
+    expect(room.clientMap.get('b')).not.toBe(incoming)
+    expect(metadata).not.toHaveBeenCalled()
+  })
 })

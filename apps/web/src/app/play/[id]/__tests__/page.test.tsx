@@ -1393,6 +1393,28 @@ describe('GameRoomPage', () => {
     page.unmount()
   })
 
+
+  it.each(['vencida', 'sustituida'])('recargar una pestaña %s no crea una plaza sin pasar por el lobby', async causa => {
+    if (causa === 'vencida') {
+      saveSeat('expired-token')
+      mockReconnect.mockRejectedValue(new Error('expired'))
+      mockJoinById.mockRejectedValueOnce(new Error('No hay una reserva vigente'))
+    }
+
+    const first = render(<GameRoomPage />)
+    await flushJoinDelay()
+    if (causa === 'sustituida') act(() => { _leaveHandler?.(4000) })
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    first.unmount()
+    mockJoinById.mockClear()
+    mockReconnect.mockClear()
+
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(mockReconnect).not.toHaveBeenCalled()
+    expect(screen.getByText(/Ya no ocupas un asiento en esta mesa/)).toBeInTheDocument()
+  })
   it.each([4403, 4000])('ante cierre %i libera el asiento sin recargar ni atribuir la salida a un admin', async code => {
     render(<GameRoomPage />)
     await flushJoinDelay()
