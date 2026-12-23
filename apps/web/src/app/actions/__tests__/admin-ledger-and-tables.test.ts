@@ -188,6 +188,29 @@ describe('admin table actions', () => {
       }
     })
 
+    it.each(['GAME_SERVER_URL', 'INTERNAL_API_SECRET'])('sin %s no pide ticket ni consulta el motor', async key => {
+      delete process.env[key]
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      await expect(getActiveGames()).rejects.toThrow('Motor de mesas no configurado')
+      expect(authorize).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('no presenta una lista ausente como una sala vacía', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, complete: true }) })
+      await expect(getActiveGames()).rejects.toThrow('No se recibió la lista de salas')
+    })
+
+    it('no atribuye un fallo de auditoría a una cancelación registrada', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ ok: false, handCancelled: true, auditPending: false }) })
+      const result = await kickPlayer('r1:g1', 'p1')
+      expect(result).toMatchObject({ success: false, warning: expect.stringContaining('no se confirmó la expulsión') })
+      expect(result.warning).not.toContain('auditoría está pendiente')
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
     it('exige HTTPS para el motor fuera del entorno local', async () => {
       process.env.GAME_SERVER_URL = 'http://motor.example.com'
       ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))
@@ -348,6 +371,29 @@ describe('admin table actions', () => {
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], tables: [{ select }] }))
 
     await expect(updateTable('missing', { name: 'No existe' })).rejects.toThrow('Mesa no encontrada.')
+  })
+
+  it.each([
+    ['error', { data: [], error: new Error('sin permiso') }],
+    ['sin datos', { data: null, error: null }],
+  ])('bloquea el borrado sin confirmación de ocupación (%s)', async (_, lookup) => {
+    const games = { select: () => ({ eq: () => ({ in: async () => lookup }) }) }
+    const deletion = jest.fn(() => ({ eq: async () => ({ count: 1, error: null }) }))
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
+      profiles: [roleQuery()], games: [games], tables: [{ delete: deletion }],
+    }))
+    await expect(deleteTable('t1')).rejects.toThrow('No se pudo verificar si la mesa está ocupada')
+    expect(deletion).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('no registra la eliminación de una mesa ausente', async () => {
+    const games = { select: () => ({ eq: () => ({ in: async () => ({ data: [], error: null }) }) }) }
+    const table = { delete: () => ({ eq: async () => ({ count: 0, error: null }) }) }
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [games], tables: [table] }))
+    await expect(deleteTable('t1')).rejects.toThrow('Mesa no encontrada')
+    expect(logAdminAction).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
   it('blocks deleting tables with active games and cleans stale games', async () => {

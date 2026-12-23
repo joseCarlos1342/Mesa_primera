@@ -1,6 +1,6 @@
 'use server'
 
-import { hasAal2 } from './admin-guard'
+import { verifyAdmin } from './admin-guard'
 
 import { formatAdminChips } from '@/lib/admin-format'
 
@@ -15,28 +15,10 @@ import type {
   ActionResult,
 } from '@/types/admin-search'
 
-// ─── Auth ───────────────────────────────────────────────────
-
-async function verifyAdmin() {
-  const supabase = await createClient()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData?.user) return { supabase: null, adminId: null, error: 'No autenticado' } as const
-
-  const { data: userRecord } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userData.user.id)
-    .single()
-
-  if (userRecord?.role !== 'admin') return { supabase: null, adminId: null, error: 'Acceso denegado' } as const
-  if (!await hasAal2(supabase)) return { supabase: null, adminId: null, error: 'Se requiere autenticación multifactor' } as const
-  return { supabase, adminId: userData.user.id, error: null } as const
-}
-
 // ─── Search Strategies ──────────────────────────────────────
 
 const SEARCH_LIMIT = 10
-const globalSearchSchema = z.string().trim().min(2, 'Ingresa al menos 2 caracteres').max(64, 'La consulta no puede superar 64 caracteres')
+const globalSearchSchema = z.string({ error: 'Consulta inválida' }).trim().min(1, 'Consulta vacía').min(2, 'Ingresa al menos 2 caracteres').max(64, 'La consulta no puede superar 64 caracteres')
 
 async function searchAdminReplays(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -214,12 +196,12 @@ async function attachReferences(client: Awaited<ReturnType<typeof createClient>>
 // ─── Global Search ──────────────────────────────────────────
 
 export async function globalSearch(query: string): Promise<ActionResult<AdminSearchReport>> {
-  if (!query.trim()) return { error: 'Consulta vacía' }
   const parsedQuery = globalSearchSchema.safeParse(query)
-  if (!parsedQuery.success) return { error: parsedQuery.error.issues[0]?.message || 'Consulta inválida' }
+  if (!parsedQuery.success) return { error: parsedQuery.error.issues[0]!.message }
 
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
 
   const normalizedQuery = parsedQuery.data
   const detected = detectIdentifier(normalizedQuery)
