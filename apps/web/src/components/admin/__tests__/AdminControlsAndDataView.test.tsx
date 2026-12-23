@@ -69,6 +69,7 @@ describe('admin controls and data view', () => {
         columns={columns}
         data={[{ id: '1', name: 'Ana', amount: 5000, status: 'aprobado' }]}
         keyExtractor={(row) => row.id}
+        caption="Saldos por jugador"
         header={<div>Filtros activos</div>}
         footer={<div>Total: 1</div>}
         rowClassName={(row) => (row.status === 'aprobado' ? 'row-ok' : '')}
@@ -76,6 +77,7 @@ describe('admin controls and data view', () => {
       />,
     )
 
+    expect(screen.getByRole('table', { name: 'Saldos por jugador' })).toBeInTheDocument()
     expect(screen.getByText('Filtros activos')).toBeInTheDocument()
     expect(screen.getByText('Total: 1')).toBeInTheDocument()
     expect(screen.getAllByText('Ana')).toHaveLength(2)
@@ -103,11 +105,33 @@ describe('admin controls and data view', () => {
         columns={columns}
         data={[{ id: '2', name: 'Luis', amount: 3000, status: 'pendiente' }]}
         keyExtractor={(row) => row.id}
+        cardClassName={row => 'personalizada-' + row.id}
         renderCard={(row) => <article>Card custom {row.name}</article>}
       />,
     )
 
-    expect(screen.getByText('Card custom Luis')).toBeInTheDocument()
+    expect(screen.getByText('Card custom Luis').closest('li')).toHaveClass('personalizada-2')
+  })
+
+  it('avisa que la expulsión se aplicó sin repetirla si falta el registro de auditoría', async () => {
+    const warning = 'Expulsión aplicada. No repitas la orden.'
+    mockKickPlayer.mockResolvedValueOnce({ success: true, warning })
+    render(<PlayerControls gameId="juego" playerId="jugador" />)
+    fireEvent.click(screen.getByTitle('Expulsar jugador'))
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(warning))
+    expect(mockKickPlayer).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('conserva el borrador de las reglas si falla el guardado sin detalle', async () => {
+    mockUpdateRulebook.mockRejectedValueOnce(null)
+    render(<RulesEditor initialContent="Regla inicial" />)
+    const field = screen.getByPlaceholderText('Escribe el reglamento en formato Markdown...')
+    fireEvent.change(field, { target: { value: 'Cambio pendiente' } })
+    fireEvent.click(screen.getByRole('button', { name: /guardar cambios/i }))
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Error guardando el reglamento: Error desconocido'))
+    expect(field).toHaveValue('Cambio pendiente')
+    expect(screen.getByRole('button', { name: /guardar cambios/i })).toBeEnabled()
   })
 
   it('expulsa jugador confirmado y reporta errores', async () => {

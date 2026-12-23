@@ -57,6 +57,8 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
   const [filter, setFilter] = useState<TicketFilter>('pending');
   const [isClosing, setIsClosing] = useState(false);
   const [closeError, setCloseError] = useState<string | null>(null);
+  // La lista conserva las filas de páginas anteriores al reconectar.
+  const [knownTickets] = useState(() => new Set(initialTickets.map(ticket => ticket.id)));
   const listen = useCallback((s: Socket) => {
 
     // El socket solo anuncia la referencia. La sesión AAL2 autoriza la consulta.
@@ -84,6 +86,7 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
           if (atStart !== version) continue;
           if (!result?.data) return;
           const { data } = result;
+          for (const row of data) knownTickets.add(row.id);
           setTickets(previous => {
             const closed = new Set(previous.filter(row => row.status === 'finalized').map(row => row.id));
             const fresh = new Map(data.map(row => [row.id, {
@@ -114,7 +117,9 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
         if (!active) return;
         if (!ticket) return await refresh();
         const row = { ...ticket, awaitingResponse: ticket.status !== 'finalized' && ticket.last_message_from === 'player' };
-        setTickets(prev => prev.some(t => t.id === ticketId) ? prev : [row, ...prev]);
+        if (knownTickets.has(ticketId)) return;
+        knownTickets.add(ticketId);
+        setTickets(prev => [row, ...prev]);
         if (row.awaitingResponse) playNotification();
       } catch {
         await refresh();
@@ -166,7 +171,7 @@ export function SupportConversationList({ initialTickets, adminId, initialTicket
     });
 
     return () => { active = false; };
-  }, []);
+  }, [knownTickets]);
   const emitSocketEvent = useSupportSocket(adminId, listen);
 
   const handleClose = useCallback(async (ticketId: string) => {

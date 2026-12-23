@@ -368,6 +368,54 @@ describe('SupportConversationList', () => {
     expect(screen.getByText(/Finalizado real/)).toBeInTheDocument()
   })
 
+  it('vuelve a consultar un alta si recibió un mensaje mientras esperaba autorización', async () => {
+    const pending = deferred<{ data: ReturnType<typeof ticket>[] }>()
+    jest.mocked(listAllTickets).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ data: [ticket({ id: 'alta', last_message_preview: 'Segundo confirmado' })] })
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    socket.trigger('support:ticket-created', { ticketId: 'alta' })
+    act(() => socket.trigger('support:message-created', {
+      ticketId: 'alta', message: 'Sin comprobar', from: 'player', timestamp: '2026-05-25T11:00:00Z',
+    }))
+    await act(async () => pending.resolve({ data: [ticket({ id: 'alta', last_message_preview: 'Primero' })] }))
+    expect(listAllTickets).toHaveBeenNthCalledWith(2, undefined, 'alta')
+    expect(screen.getByText(/Segundo confirmado/)).toBeInTheDocument()
+    expect(screen.queryByText(/Primero|Sin comprobar/)).not.toBeInTheDocument()
+  })
+
+  it('descarta la recarga iniciada antes del cierre de sesión', async () => {
+    const pending = deferred<{ data: ReturnType<typeof ticket>[] }>()
+    jest.mocked(listAllTickets).mockReturnValueOnce(pending.promise)
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    socket.trigger('connect', undefined)
+    mockAuth('SIGNED_OUT', null)
+    await act(async () => pending.resolve({ data: [ticket({ last_message_preview: 'Sesión anterior' })] }))
+    expect(listAllTickets).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/Sesión anterior/)).not.toBeInTheDocument()
+  })
+
+  it('no incorpora una fila ajena al alta y reintenta tras una recarga denegada', async () => {
+    jest.mocked(listAllTickets).mockResolvedValueOnce({ data: [ticket({ id: 'otro', last_message_preview: 'Ajeno' })] })
+      .mockResolvedValueOnce({ error: 'denegado' })
+      .mockResolvedValueOnce({ data: [ticket({ id: 'alta', last_message_preview: 'Autorizado' })] })
+    render(<SupportConversationList adminId="admin-1" initialTickets={[]} />)
+    await act(async () => socket.trigger('support:ticket-created', { ticketId: 'alta' }))
+    expect(listAllTickets).toHaveBeenNthCalledWith(2)
+    expect(screen.queryByText(/Ajeno|Autorizado/)).not.toBeInTheDocument()
+    await act(async () => socket.trigger('connect', undefined))
+    expect(screen.getByText(/Autorizado/)).toBeInTheDocument()
+  })
+
+  it('un alta repetida no reemplaza la vista ni reproduce una segunda alerta', async () => {
+    const row = ticket({ id: 'alta', last_message_preview: 'Vigente' })
+    jest.mocked(listAllTickets).mockResolvedValueOnce({ data: [{ ...row, last_message_preview: 'Desfasado' }] })
+    render(<SupportConversationList adminId="admin-1" initialTickets={[row]} />)
+    await act(async () => socket.trigger('support:ticket-created', { ticketId: 'alta' }))
+    expect(screen.getByText(/Vigente/)).toBeInTheDocument()
+    expect(screen.queryByText(/Desfasado/)).not.toBeInTheDocument()
+    expect(global.Audio).not.toHaveBeenCalled()
+  })
+
   it('ignora la respuesta de otra sesión si se cierra sesión durante la consulta', async () => {
     const pending = deferred<{ data: ReturnType<typeof ticket>[] }>()
     jest.mocked(listAllTickets).mockReturnValueOnce(pending.promise)

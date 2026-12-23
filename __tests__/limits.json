@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 12,
-    "branches": 128,
-    "functions": 1,
-    "lines": 12
+    "statements": 11,
+    "branches": 91,
+    "functions": 0,
+    "lines": 11
   },
   "game-server": {
     "statements": 0,
@@ -162,7 +162,26 @@
       "apps/web/src/components/landing/sections/FaqLocation.tsx",
       "apps/web/src/components/landing/sections/TutorialsSection.tsx",
       "apps/web/src/components/landing/tutorials/TutorialVideoPlayer.tsx",
-      "apps/web/src/components/landing/sections/ClubVideo.tsx"
+      "apps/web/src/components/landing/sections/ClubVideo.tsx",
+      "apps/web/src/components/admin/AuditFilters.tsx",
+      "apps/web/src/components/admin/CleanupStaleGamesButton.tsx",
+      "apps/web/src/components/admin/DeleteTableButton.tsx",
+      "apps/web/src/components/admin/PlayerControls.tsx",
+      "apps/web/src/components/admin/ResponsiveDataView.tsx",
+      "apps/web/src/components/admin/RulesEditor.tsx",
+      "apps/web/src/components/admin/TableActiveToggle.tsx",
+      "apps/web/src/components/admin/UserSearch.tsx",
+      "apps/web/src/components/admin/admin-inbox.tsx",
+      "apps/web/src/components/admin/shell/admin-shell.tsx",
+      "apps/web/src/components/admin/shell/more-sheet.tsx",
+      "apps/web/src/components/admin/shell/tab-bar.tsx",
+      "apps/web/src/components/admin/shell/user-menu.tsx",
+      "apps/web/src/components/admin/ui/charts.tsx",
+      "apps/web/src/components/admin/ui/segmented-tabs.tsx",
+      "apps/web/src/components/admin/LedgerFilters.tsx",
+      "apps/web/src/components/admin/SupportConversationList.tsx",
+      "apps/web/src/components/admin/UserLedgerTable.tsx",
+      "apps/web/src/components/admin/admin-nav.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",

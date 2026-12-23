@@ -43,6 +43,19 @@ describe('admin-nav', () => {
     expect(getBreadcrumbs('/admin/nada')).toEqual({ crumbs: [], title: 'Inicio' })
   })
 
+  it('un grupo retirado del menú no suma pendientes de otro grupo', () => {
+    const tab = ADMIN_TABS.find(item => item.groupId)!
+    const original = tab.groupId
+    try {
+      tab.groupId = 'retirado'
+      render(<AdminShell counts={{ support: 3 }} email={null} theme="dark"><p>Panel</p></AdminShell>)
+      expect(screen.getByRole('link', { name: 'Finanzas' })).not.toHaveTextContent('pendientes')
+      expect(sumCounts({}, ['support'])).toBe(0)
+    } finally {
+      tab.groupId = original
+    }
+  })
+
   it('marca pestañas por grupo o por ruta y suma contadores', () => {
     const finance = ADMIN_TABS.find((tab) => tab.label === 'Finanzas')!
     expect(isTabActive(finance, '/admin/ganancias')).toBe(true)
@@ -59,6 +72,7 @@ describe('AdminNavList', () => {
     const link = screen.getByRole('link', { name: 'Auditoría' })
     expect(link).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByRole('link', { name: 'Inicio' })).not.toBeInTheDocument()
+    link.addEventListener('click', event => event.preventDefault(), { once: true })
     fireEvent.click(link)
     expect(onNavigate).toHaveBeenCalled()
 
@@ -150,7 +164,9 @@ describe('AdminShell', () => {
 
     fireEvent.click(more)
     const handle = screen.getByTestId('admin-more-handle')
+    handle.setPointerCapture = jest.fn()
     fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, clientY: 100 }))
+    expect(handle.setPointerCapture).toHaveBeenCalledTimes(1)
     fireEvent(handle, new MouseEvent('pointermove', { bubbles: true, clientY: 130 }))
     fireEvent(handle, new MouseEvent('pointerup', { bubbles: true }))
     expect(screen.getByRole('dialog', { name: 'Todas las secciones' })).toBeInTheDocument()
@@ -159,6 +175,29 @@ describe('AdminShell', () => {
     fireEvent(handle, new MouseEvent('pointermove', { bubbles: true, clientY: 300 }))
     fireEvent(handle, new MouseEvent('pointerup', { bubbles: true }))
     expect(screen.queryByRole('dialog', { name: 'Todas las secciones' })).not.toBeInTheDocument()
+  })
+
+  it('tolera una ruta pendiente y resume más de 99 avisos sin exponer un correo inexistente', () => {
+    mockPathname.mockReturnValueOnce(null as never)
+    render(<AdminShell counts={{ support: 100 }} email={null} theme="dark"><p>Inicio</p></AdminShell>)
+    expect(screen.getAllByText('99+').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Administrador' }))
+    expect(within(screen.getByRole('dialog', { name: 'Cuenta' })).getByText('Sesión admin')).toBeVisible()
+  })
+
+  it('deja escribir en el buscador y conserva el panel cuando no quedan destinos de foco', () => {
+    render(<AdminShell counts={{}} email={null} theme="dark"><p>Inicio</p></AdminShell>)
+    fireEvent.click(screen.getByRole('button', { name: 'Más' }))
+    const dialog = screen.getByRole('dialog', { name: 'Todas las secciones' })
+    const input = within(dialog).getByRole('searchbox')
+    expect(fireEvent.keyDown(input, { key: 'l' })).toBe(true)
+    const empty = jest.spyOn(dialog, 'querySelectorAll').mockReturnValue(document.createDocumentFragment().querySelectorAll('*'))
+    try {
+      fireEvent.keyDown(document, { key: 'Tab' })
+      expect(dialog).toBeVisible()
+    } finally {
+      empty.mockRestore()
+    }
   })
 
   it('abre el menú de usuario, lo cierra fuera o con Escape y cierra sesión tras confirmar', async () => {
