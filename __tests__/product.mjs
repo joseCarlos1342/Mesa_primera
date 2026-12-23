@@ -20,15 +20,23 @@ export function product(path) {
   return !/^(?:apps\/(?:web|game-server)|packages\/ui)\/(?:eslint\.config\.mjs|postcss\.config\.mjs|jest\.config\.mjs|vitest\.config\.ts|jest\.setup\.ts)$/.test(path)
 }
 
-export function check(files, summary, limits) {
+export function check(files, summary, limits, complete = []) {
   const errors = []
   if (!files.length) throw new Error('Inventario vacío')
   for (const path of files) if (!Object.hasOwn(summary,path)) errors.push('Sin medir ' + path)
+  const protectedFiles = new Set(complete)
+  for (const path of protectedFiles) {
+    if (!files.includes(path)) errors.push('Fuera del inventario protegido ' + path)
+    else if (summary[path]?.statements.total === 0) errors.push('Sin sentencias medidas en ' + path)
+  }
   for (const key of metrics) {
     let missing = 0
-    for (const row of Object.values(summary)) {
+    for (const [path,row] of Object.entries(summary)) {
       const { total, covered } = row[key]
       if (![total,covered].every(Number.isSafeInteger) || covered < 0 || covered > total) throw new Error('Medición inválida ' + key)
+      if (protectedFiles.has(path) && covered !== total) {
+        errors.push(path + ' requiere el 100 % de ' + key + ' (' + covered + '/' + total + ')')
+      }
       missing += total - covered
     }
     if (!Number.isSafeInteger(limits[key]) || missing > limits[key]) errors.push(key + ' pendiente ' + missing + ' (máximo ' + limits[key] + ')')
@@ -46,7 +54,7 @@ export function uncovered(data) {
     lineHits.set(line, lineHits.get(line) || hits > 0)
   }
   for (const [line,hit] of lineHits) if (!hit) (result.lines ??= []).push(line)
-  for (const [id,hits] of Object.entries(data.f)) if (!hits) (result.functions ??= []).push(data.fnMap[id].decl.start.line)
+  for (const [id,hits] of Object.entries(data.f)) if (!(hits > 0)) (result.functions ??= []).push(data.fnMap[id].decl.start.line)
   for (const [id,hits] of Object.entries(data.b)) hits.forEach((n,i) => {
     if (!(n > 0)) (result.branches ??= []).push(data.branchMap[id].locations[i].start.line ?? data.branchMap[id].loc.start.line)
   })
@@ -92,7 +100,7 @@ export function verifyCoverage({app, files, policy, folder, report, untracked, b
   for (const path of new Set(skipped)) if (path !== 'apps/game-server/src/rooms/__tests__/recovery-e2e.pg.test.ts') report.errors.push('Prueba omitida en '+path)
   if (!tests.numPassedTests) report.errors.push('Sin pruebas ejecutadas en '+app)
   const limits = strict ? Object.fromEntries(metrics.map(k=>[k,0])) : policy[app]
-  report.errors.push(...check(files,summary,limits).map(e=>app+' '+e))
+  report.errors.push(...check(files,summary,limits,policy.complete[app]).map(e=>app+' '+e))
   report.suites[app] = { files:files.length, total, pending, passed:tests.numPassedTests,
     skipped:skipped.length, excludedBySuite:[...new Set(skipped)] }
 }
