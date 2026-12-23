@@ -560,4 +560,34 @@ describe('Acciones en cola y confirmación de apuestas', () => {
     unchanged()
   })
 
+
+  it.each([['a','b','c'],['b','c','a']])('la repetición ordena los asientos sin turno al final (%s %s %s)', (...ids) => {
+    const order: Record<string, number> = {a:0, b:2, c:1}
+    room.state.players.clear()
+    for (const id of ids) {
+      const seat = Object.assign(new Player(), {id, turnOrder:order[id], cards:id === 'a' ? '' : '1-O'})
+      if (id === 'a') Object.defineProperty(seat, 'cards', {value:undefined})
+      room.state.players.set(id, seat)
+    }
+    room.recordEvent({event:'fin'})
+    const frame = room.snapshotBuilder.build()[0]
+    expect(frame.players.map(p => p.id)).toEqual(['c','b','a'])
+    expect(frame.players[2].cardCount).toBe(0)
+    expect(frame.players[2].privateCards).toBeUndefined()
+    expect(frame.players[0].privateCards).toEqual(['1-O'])
+  })
+
+  it('comprueba el turno al recibir el mensaje y al procesarlo en la cola', async () => {
+    room.state.turnPlayerId = 'b'
+    const before = act('voy', {amount:100})
+    room.state.turnPlayerId = 'a'
+    await before
+    const after = act('voy', {amount:100})
+    room.state.turnPlayerId = 'b'
+    await after
+    expect(bet).not.toHaveBeenCalled()
+    expect(room.currentTimeline).toEqual([])
+    unchanged()
+  })
+
 })

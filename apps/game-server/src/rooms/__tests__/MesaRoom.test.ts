@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, onTestFinished, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { ColyseusTestServer, boot } from '@colyseus/testing';
 import { CloseCode } from '@colyseus/sdk';
 import { MesaRoom, type RecoverySnapshotV1 } from '../MesaRoom';
@@ -66,6 +66,8 @@ vi.mock('../../services/SupabaseService', () => {
   return {
     SupabaseService: {
       updatePlayerStats: vi.fn().mockResolvedValue(undefined),
+      upsertTableSeats: vi.fn().mockResolvedValue(true),
+      releaseTableSeats: vi.fn().mockResolvedValue(true),
       getSiteSettings: vi.fn().mockResolvedValue({
         min_bet: 10,
         max_bet: 100,
@@ -116,7 +118,8 @@ describe('MesaRoom via Colyseus Testing', () => {
     }, testPort);
   }, 30_000);
 
-  afterAll(async () => {
+  // Una mesa anterior puede vencer su turno y consumir el recibo de la siguiente.
+  afterEach(async () => {
     await colyseus.cleanup();
   }, 30_000);
 
@@ -8023,8 +8026,7 @@ describe('MesaRoom via Colyseus Testing', () => {
         expect(room.state.pot).toBe(800);
       });
 
-      it.each([true, false])('no reintegra el exceso ni avanza antes del acuse (confirmado=%s)', async confirmed => {
-        const { room, players, act, inventory } = await betting([900, 500]);
+      async function pendingRefund({ room, players, act }: Awaited<ReturnType<typeof betting>>) {
         const rpc = vi.mocked(SupabaseService.refundPlayer);
         const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
         const requested = Promise.withResolvers<void>();
@@ -8035,6 +8037,15 @@ describe('MesaRoom via Colyseus Testing', () => {
         await act(0, 'resto');
         const work = act(1, 'resto');
         await requested.promise;
+        expect(rpc).toHaveBeenCalledExactlyOnceWith(players[0].supabaseUserId, 400, room.currentGameId,
+          expect.objectContaining({ operationId: expect.stringMatching(/^uncalled-/) }));
+        return { work, receipt, rpc };
+      }
+
+      it.each([true, false])('no reintegra el exceso ni avanza antes del acuse (confirmado=%s)', async confirmed => {
+        const context = await betting([900, 500]);
+        const { room, players, inventory } = context;
+        const { work, receipt } = await pendingRefund(context);
         const before = { pot: room.state.pot, chips: players[0].chips, phase: room.state.phase };
         receipt.resolve(confirmed ? { success: true } : { success: false, error: 'rechazo' });
         await work;
@@ -8044,19 +8055,13 @@ describe('MesaRoom via Colyseus Testing', () => {
         expect(players[0].isAllIn).toBe(!confirmed);
         expect(room.financialReviewLocked).toBe(!confirmed);
         expect(room.state.phase).toBe(confirmed ? 'DESCARTE' : 'APUESTA_4_CARTAS');
-        expect(rpc).toHaveBeenCalledExactlyOnceWith(players[0].supabaseUserId, 400, room.currentGameId,
-          expect.objectContaining({ operationId: expect.stringMatching(/^uncalled-/) }));
         inventory();
       });
 
       it('no liquida el mismo exceso desde segundo avance o reset concurrentes', async () => {
-        const { room, players, act } = await betting([900, 500]);
-        const rpc = vi.mocked(SupabaseService.refundPlayer);
-        const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
-        await act(0, 'resto');
-        const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        const context = await betting([900, 500]);
+        const { room, players } = context;
+        const { work, receipt, rpc } = await pendingRefund(context);
         const turnDuringRefund = room.state.turnPlayerId;
         const competing = room.advanceTurnBetting();
         room.resetRoomState();
@@ -8071,13 +8076,9 @@ describe('MesaRoom via Colyseus Testing', () => {
       });
 
       it.each(['reset', 'dispose'] as const)('QA Lote 4: %s justo tras el acuse nunca devuelve el aporte bruto anterior', async close => {
-        const { room, players, act } = await betting([900, 500]);
-        const rpc = vi.mocked(SupabaseService.refundPlayer);
-        const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
-        await act(0, 'resto');
-        const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        const context = await betting([900, 500]);
+        const { room, players } = context;
+        const { work, receipt, rpc } = await pendingRefund(context);
         receipt.resolve({ success: true });
         queueMicrotask(() => close === 'reset' ? room.resetRoomState() : room.onDispose());
         await work;
@@ -8086,16 +8087,12 @@ describe('MesaRoom via Colyseus Testing', () => {
       });
 
       it('QA Lote 4: un ajuste externo entre commit y acuse no inventa fichas ni consume el cursor', async () => {
-        const { room, players, act } = await betting([900, 500]);
+        const context = await betting([900, 500]);
+        const { room, players } = context;
         const [bettor] = players;
         const userId = bettor.supabaseUserId;
         setWalletCursor(room, userId, 10);
-        const rpc = vi.mocked(SupabaseService.refundPlayer);
-        const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
-        await act(0, 'resto');
-        const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        const { work, receipt } = await pendingRefund(context);
         const movements = vi.mocked(SupabaseService.getExternalWalletMovements);
         movements.mockResolvedValueOnce([{ sequence: 12, type: 'adjustment', direction: 'debit', amount_cents: 200 }]);
         await syncPlayerWallet(room, userId);
@@ -14739,33 +14736,18 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
   });
 
-  describe('admin:kick — message handler', () => {
-    it('kicks target player when admin spectator sends kick', async () => {
-      const { internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-kick-b4', playerCount: 3
-      });
-
-      // Add a spectator admin
-      const adminClient = await colyseus.connectTo(internalRoom as any, {
-        userId: 'admin-x',
-        username: 'Admin',
-        avatarUrl: '',
-        chips: 10_000_000,
-        spectate: true,
-        adminToken: 'valid-token',
-      });
-      await new Promise(r => setTimeout(r, 200));
-
-      internalRoom.spectators.set(adminClient.sessionId, adminClient);
-
-      const targetId = ids[1];
-      const targetNickname = players[1].nickname;
-
-      adminClient.send('admin:kick', { playerId: targetId });
-      await new Promise(r => setTimeout(r, 500));
-
-      expect(internalRoom.state.lastAction).toContain('retirado por el admin');
+  it('una supervisión autenticada puede retirar a un jugador sin ocupar un asiento', async () => {
+    const { room, ids, players } = await createMesaTestContext(colyseus, {
+      tableId: 'admin-kick-b4', playerCount: 3,
     });
+    const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+    expect(SupabaseService.validateSupervisionToken).toHaveBeenCalledWith('valid-token', room.roomId);
+    expect(room.state.players.has(admin.sessionId)).toBe(false);
+    const received = room.waitForMessage('admin:kick');
+    admin.send('admin:kick', { playerId: ids[1] });
+    await received;
+    expect(room.state.lastAction).toBe(`${players[1].nickname} fue retirado por el admin`);
+    expect([...room.state.players.keys()]).toEqual([ids[0], ids[2]]);
   });
 
   describe('transfer — regla de mano activa', () => {
@@ -17886,42 +17868,33 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
   });
 
-  describe('Batch 7: admin messages', () => {
-    it('admin:kick removes target player', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-kick-7', playerCount: 3
+  describe('Moderación mediante WebSocket', () => {
+    it.each([['admin:kick', 4403], ['admin:ban', 4002]] as const)(
+      '%s cierra únicamente el transporte del jugador indicado con el código %i', async (message, code) => {
+        const { room, clients, ids } = await createMesaTestContext(colyseus, {
+          tableId: 'moderacion-' + code, playerCount: 2,
+        });
+        const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+        const closed = new Promise<number>(resolve => clients[0].onLeave(value => resolve(value)));
+        admin.send(message, { playerId: ids[0] });
+        await expect(closed).resolves.toBe(code);
+        expect([...room.state.players.keys()]).toEqual([ids[1]]);
       });
-      // Make client[2] a spectator (admin)
-      internalRoom.spectators.set(clients[2].sessionId, clients[2] as any);
 
-      { const _p = room.waitForMessage('admin:kick'); clients[2].send('admin:kick', { playerId: ids[0] }); await _p; }
-
-      expect(internalRoom.state.players.has(ids[0])).toBe(false);
-    });
-
-    it('admin:mute sends muted message to target', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-mute-7', playerCount: 3
-      });
-      internalRoom.spectators.set(clients[2].sessionId, clients[2] as any);
-      // Ensure clientMap has the target
-      internalRoom.clientMap.set(ids[0], clients[0] as any);
-
-      { const _p = room.waitForMessage('admin:mute'); clients[2].send('admin:mute', { playerId: ids[0], reason: 'Too loud' }); await _p; }
-
-      // Should not throw; message sent to target
-      expect(internalRoom.state.players.has(ids[0])).toBe(true);
-    });
-
-    it('admin:ban removes target player', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-ban-7', playerCount: 3
-      });
-      internalRoom.spectators.set(clients[2].sessionId, clients[2] as any);
-
-      { const _p = room.waitForMessage('admin:ban'); clients[2].send('admin:ban', { playerId: ids[0] }); await _p; }
-
-      expect(internalRoom.state.players.has(ids[0])).toBe(false);
+    it('admin:mute entrega el motivo al destinatario sin retirarlo', async () => {
+      vi.stubEnv('REDIS_URL', 'redis://test');
+      try {
+        const { room, clients, ids } = await createMesaTestContext(colyseus, {
+          tableId: 'admin-mute-7', playerCount: 2,
+        });
+        const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+        const muted = new Promise<unknown>(resolve => clients[0].onMessage('admin:muted', resolve));
+        admin.send('admin:mute', { playerId: ids[0], reason: 'Ruido' });
+        await expect(muted).resolves.toEqual({ muted: true, reason: 'Ruido' });
+        expect([...room.state.players.keys()]).toEqual(ids);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 
@@ -18493,19 +18466,13 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
   });
 
-  describe('Batch 8: admin:kick with non-existent target (L819)', () => {
-    it('returns early when target player does not exist', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'kick-notarget-8', playerCount: 2
-      });
-      internalRoom.spectators.set(clients[0].sessionId, clients[0] as any);
-
-      clients[0].send('admin:kick', { playerId: 'nonexistent-player' });
-      await new Promise(r => setTimeout(r, 200));
-
-      // All original players still present
-      expect(internalRoom.state.players.size).toBe(2);
-    });
+  it('la expulsión de un destinatario inexistente conserva los asientos', async () => {
+    const { room, ids } = await createMesaTestContext(colyseus, { tableId: 'kick-notarget-8', playerCount: 2 });
+    const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+    const received = room.waitForMessage('admin:kick');
+    admin.send('admin:kick', { playerId: 'nonexistent-player' });
+    await received;
+    expect([...room.state.players.keys()]).toEqual(ids);
   });
 
   describe('Batch 8: request-resync guard — no cards (L859)', () => {

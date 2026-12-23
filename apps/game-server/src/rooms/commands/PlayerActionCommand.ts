@@ -202,8 +202,7 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
 
 async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, message: any): Promise<void> {
   const r: RoomCtx = room;
-  if (r.state.turnPlayerId !== client.sessionId) return;
-
+  // El único llamador comprueba el turno dentro de la cola antes de entrar.
   const actor = r.state.players.get(client.sessionId);
   if (!actor) return;
   if (['voy', 'igualar', 'resto'].includes(message.action) && !actor.supabaseUserId?.trim()) {
