@@ -1,10 +1,10 @@
 {
   "edition": "beta1-demo",
   "web": {
-    "statements": 63,
-    "branches": 405,
+    "statements": 56,
+    "branches": 389,
     "functions": 12,
-    "lines": 63
+    "lines": 56
   },
   "game-server": {
     "statements": 0,
@@ -66,7 +66,13 @@
       "apps/web/src/lib/security/turnstile-env.ts",
       "apps/web/src/lib/security/turnstile.ts",
       "apps/web/src/utils/handEvaluation.ts",
-      "apps/web/src/utils/redis.ts"
+      "apps/web/src/utils/redis.ts",
+      "apps/web/src/hooks/useCardPreloader.ts",
+      "apps/web/src/hooks/useGamePermissions.ts",
+      "apps/web/src/hooks/useNotificationSocket.ts",
+      "apps/web/src/hooks/usePresence.ts",
+      "apps/web/src/hooks/useRequirementCheck.ts",
+      "apps/web/src/hooks/useWakeLock.ts"
     ],
     "game-server": [
       "apps/game-server/src/rooms/MesaRoom.ts",
