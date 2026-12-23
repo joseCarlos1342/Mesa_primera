@@ -129,6 +129,36 @@ describe('admisión por la sala registrada en el motor', () => {
     expect(await matchMaker.query({ name: 'mesa' })).toHaveLength(0);
   });
 
+  it.each(['catálogo', 'referencias'])('el parche anterior al alta espera la consulta de %s', async stage => {
+    expect.assertions(5);
+    const create = vi.spyOn(BetaMesaRoom.prototype, 'onCreate');
+    const patchDuringLookup = () => {
+      const opening = create.mock.contexts[0] as BetaMesaRoom;
+      expect(opening.broadcastPatch()).toBe(false);
+      expect(opening.state).toBeUndefined();
+    };
+    if (stage === 'catálogo') {
+      vi.mocked(SupabaseService.getBetaTable).mockImplementationOnce(async name => {
+        patchDuringLookup();
+        return catalogRow(name);
+      });
+    } else {
+      vi.mocked(SupabaseService.trackingRoom).mockImplementationOnce(async () => {
+        patchDuringLookup();
+        return { table: 'M-1', room: 'SAL-1', game: undefined };
+      });
+    }
+    try {
+      const created = await matchMaker.createRoom('mesa', options);
+      const room = matchMaker.getLocalRoomById(created.roomId) as BetaMesaRoom;
+      expect(room).toBe(create.mock.contexts[0]);
+      expect(room.state.phase).toBe('LOBBY');
+      expect(room.state.maxPlayers).toBe(4);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
   it('una mesa común admite la entrada, el pique y las fichas del catálogo', async () => {
     vi.mocked(SupabaseService.getBetaTable).mockResolvedValueOnce({
       ...catalogRow('Mesa 1'), table_category:'common',min_entry_cents:5_000_000,min_pique_cents:500_000,disabled_chips:[],

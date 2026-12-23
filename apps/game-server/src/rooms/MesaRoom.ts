@@ -1121,6 +1121,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   public onBeforePatch() {
+    // Colyseus puede pedir un parche mientras onCreate aún espera el catálogo.
+    if (!this.state) return;
     // Una operación asíncrona puede terminar la mano mientras la mesa está en pausa.
     if (this.state.adminPaused && this.state.phase === "LOBBY") this.setAdminPause(false);
     this.sendOverview();
