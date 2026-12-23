@@ -5,6 +5,15 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['rooms/MesaRoom', 'patches(clients.filter(client => !this.observers.has(client)), state, timing)', 'patches(clients, state, timing)', 'MesaRoomBoundaries', 'entrega el estado y sus parches únicamente al jugador'],
+  ['rooms/MesaRoom', '? blank.getFullState(client, timing) : full(client, timing)', '? full(client, timing) : full(client, timing)', 'MesaRoomBoundaries', 'entrega el estado y sus parches únicamente al jugador'],
+  ['rooms/MesaRoom', '!this.hasUniqueSeats(this.getPlayers().filter(p => !p.isWaiting))', '!this.hasUniqueSeats(remaining)', 'MesaRoomBoundaries', 'comprueba el asiento en gracia antes de volver a repartir'],
+  ['rooms/MesaRoom', ' || !this.hasUniqueSeats(active)', '', 'MesaRoomBoundaries', 'exige la decisión del otro rival del lateral'],
+  ['rooms/MesaRoom', '!this.hasUniqueSeats(contenders)', 'false', 'MesaRoomBoundaries', 'no omite el descarte de un jugador'],
+  ['rooms/MesaRoom', 'if (!canContinue()) return noteInterrupted(rows.length);', '', 'MesaRoomBoundaries', 'conserva el último acuse si se pierde la mesa antes de publicar el pago final'],
+  ['rooms/MesaRoom', 'return canContinue() || stop(plan.length);', 'return true;', 'MesaRoomBoundaries', 'conserva el último acuse si se pierde la mesa antes de publicar el pago intermedio'],
+  ['rooms/MesaRoom', "(p.connected || this.state.phase === 'APUESTA_4_CARTAS')", 'p.connected', 'MesaRoomBoundaries', 'al terminar cuatro cartas mantiene el descarte'],
+  ['rooms/MesaRoom', 'if (!canContinue()) return;\n    const saved = await this.persistRecoveryCheckpoint();', 'const saved = await this.persistRecoveryCheckpoint();', 'MesaRoomBoundaries', 'no inicia el cobro al perder la mesa'],
   ['rooms/MesaRoom', 'this.showdownAutoTimer !== timer || ', '', 'MesaRoomBoundaries', 'ignora la expiración de una muestra anterior tras rearmado'],
   ['rooms/MesaRoom', 'activePlayers.some(p => !seats.has(p.id))', 'activePlayers.some(p => !p.hasActed && !seats.has(p.id))', 'MesaRoomBoundaries', 'con un asiento inválido de voy'],
   ['rooms/MesaRoom', 'player && !player.isWaiting && !this.seatOrder.includes(id)', 'false', 'MesaRoomBoundaries', 'con un asiento inválido de pasador con derecho'],
@@ -38,9 +47,9 @@ const mutations = [
   ['rooms/core/ConnectionManager', 'room.turnTimer?.active === false && !room.state.adminPaused', 'room.turnTimer?.active === true && !room.state.adminPaused', 'MesaRoomBoundaries', 'retoma una revelación vencida'],
   ['rooms/MesaRoom', 'Math.max(0, this.seatOrder.indexOf(this.state.activeManoId))', '0', 'MesaRoomBoundaries', 'no salta el pique si falta el asiento'],
   ['rooms/MesaRoom', 'if (!p || p.isWaiting || p.isFolded || p.hasActed) continue;', 'if (!p || p.isFolded || p.hasActed) continue;', 'MesaRoomBoundaries', 'nunca entrega el turno a quien está en espera'],
-  ['rooms/MesaRoom', 'player.supabaseUserId.trim() !== payer.userId || ', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (pagador)'],
+  ['rooms/MesaRoom', 'player.supabaseUserId?.trim() !== payer.userId || ', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (pagador)'],
   ['rooms/MesaRoom', ' || player.chips < payer.chargedCents', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (saldo)'],
-  ['rooms/MesaRoom', 'winner.supabaseUserId.trim() !== pending.winnerUserId || ', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (ganador)'],
+  ['rooms/MesaRoom', 'winner.supabaseUserId?.trim() !== pending.winnerUserId || ', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (ganador)'],
   ['rooms/MesaRoom', '|| remainingHandBudget(player) < payer.owedCents', '', 'MesaRoomBoundaries', 'incidencia de asiento o de saldo (cupo)'],
   ['rooms/MesaRoom', '(actor?.supabaseUserId || actor) !== owner', 'actor !== currentPlayer', 'MesaRoomBoundaries', 'restaura la sesión con retirada previa'],
   ['services/SupabaseService', '|| data.win_result.ledger_id === data.rake_result.ledger_id', '', 'SupabaseBoundary', 'no confirma un pago con identificador de asiento duplicado'],
