@@ -225,11 +225,11 @@ export async function requestAdminPasswordReset(
   _prevState: unknown,
   formData: FormData,
 ): Promise<AdminSecurityActionState> {
-  const email = (formData.get('email') as string ?? '').trim()
+  const email = formData.get('email')
   const parsed = adminEmailSchema.safeParse(email)
 
   if (!parsed.success) {
-    return { fieldErrors: { email: parsed.error.issues?.[0]?.message ?? 'Correo inválido' } }
+    return { fieldErrors: { email: parsed.error.issues[0].message } }
   }
 
   const supabase = await createClient()
@@ -294,8 +294,8 @@ export async function requestAdminEmailChange(
   _prevState: unknown,
   formData: FormData,
 ): Promise<AdminSecurityActionState> {
-  const email = (formData.get('email') as string ?? '').trim()
-  const code = (formData.get('code') as string ?? '').trim()
+  const email = formData.get('email')
+  const code = formData.get('code')
   const parsed = adminEmailChangeSchema.safeParse({ email, code })
 
   if (!parsed.success) {
@@ -349,7 +349,7 @@ export async function resetAdminTotpFactor(
   _prevState: unknown,
   formData: FormData,
 ): Promise<AdminSecurityActionState> {
-  const code = (formData.get('code') as string ?? '').trim()
+  const code = formData.get('code')
   const parsed = adminTotpVerificationSchema.safeParse({ code })
 
   if (!parsed.success) {
@@ -401,7 +401,7 @@ export async function rotateAdminRecoveryCodes(
   _prevState: unknown,
   formData: FormData,
 ): Promise<AdminSecurityActionState> {
-  const code = (formData.get('code') as string ?? '').trim()
+  const code = formData.get('code')
   const parsed = adminTotpVerificationSchema.safeParse({ code })
 
   if (!parsed.success) {

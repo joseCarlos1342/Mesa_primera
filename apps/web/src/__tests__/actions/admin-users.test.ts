@@ -51,6 +51,42 @@ describe('Admin Users Server Actions', () => {
   });
 
   describe('getUsersList', () => {
+    it.each([
+      { role: 'admin', error: { message: 'lectura denegada' } },
+      { role: 'player', error: null },
+    ])('rechaza un rol sin confirmar y protege el listado (%j)', async ({ role, error }) => {
+      mockSupabase.single.mockResolvedValueOnce({ data: { role }, error });
+      await expect(getUsersList()).rejects.toThrow('Acceso denegado');
+      expect(mockSupabase.order).not.toHaveBeenCalled();
+      expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    });
+
+    it('no consulta datos personales si falla MFA', async () => {
+      mockSupabase.auth.mfa.getAuthenticatorAssuranceLevel.mockRejectedValueOnce(new Error('sin conexión'));
+      await expect(getUsersList()).rejects.toThrow('Se requiere autenticación multifactor');
+      expect(mockSupabase.order).not.toHaveBeenCalled();
+    });
+
+    it('distingue una lista nula de un error de consulta', async () => {
+      mockSupabase.order.mockResolvedValueOnce({ data: null, error: null });
+      await expect(getUsersList()).resolves.toEqual([]);
+    });
+
+    it('mantiene las estadísticas parciales separadas por jugador', async () => {
+      mockSupabase.order.mockResolvedValueOnce({ data: [
+        { id: 'uno', stats: [], wallets: null },
+        { id: 'dos', stats: {}, wallets: {} },
+        { id: 'tres', stats: { games_won: 3, games_played: 7 }, wallets: [] },
+      ], error: null });
+      const rows = await getUsersList();
+      expect(rows.map(row => row.stats)).toEqual([
+        { games_played: 0, games_won: 0 },
+        { games_played: 0, games_won: 0 },
+        { games_played: 7, games_won: 3 },
+      ]);
+      expect(rows.map(row => row.balance_cents)).toEqual([null, null, null]);
+    });
+
     it('should return mapped array of users', async () => {
       mockSupabase.order.mockResolvedValue({
         data: [{

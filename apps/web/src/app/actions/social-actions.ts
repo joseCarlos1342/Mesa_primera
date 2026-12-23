@@ -219,7 +219,7 @@ export async function deleteNotification(id: string) {
  * DIRECT MESSAGING
  */
 export async function sendDirectMessage(receiverId: string, content: string) {
-  const trimmed = content?.trim() ?? '';
+  const trimmed = typeof content === 'string' ? content.trim() : '';
   if (!trimmed) return { error: "El mensaje no puede estar vacío" };
   if (trimmed.length > 1000) return { error: "El mensaje es demasiado largo" };
 
@@ -268,7 +268,7 @@ export async function getDirectMessages(otherUserId: string) {
  * Update friend nickname
  */
 export async function updateFriendNickname(friendshipId: string, nickname: string) {
-  const trimmed = nickname?.trim() ?? '';
+  const trimmed = typeof nickname === 'string' ? nickname.trim() : '';
   if (!trimmed || trimmed.length > 30) return { error: "Apodo inválido" };
 
   const supabase = await createClient();
@@ -276,13 +276,15 @@ export async function updateFriendNickname(friendshipId: string, nickname: strin
   if (!user) return { error: "No autenticado" };
 
   // Check if current user is user_id or friend_id in this row
-  const { data: friendship } = await supabase
+  const { data: friendship, error: lookupError } = await supabase
     .from("friendships")
     .select("user_id, friend_id")
     .eq("id", friendshipId)
     .single();
 
-  if (!friendship) return { error: "Amistad no encontrada" };
+  if (lookupError || !friendship || (friendship.user_id !== user.id && friendship.friend_id !== user.id)) {
+    return { error: "Amistad no encontrada" };
+  }
 
   const isInitiator = friendship.user_id === user.id;
   const updateData = isInitiator 

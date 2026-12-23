@@ -136,6 +136,13 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
     ;({ updateSession } = await import('../middleware'))
   })
 
+  it.each([{ nextLevel: 'aal2' }, { currentLevel: 'aal2' }])('bloquea MFA sin ambos niveles (%j)', async levels => {
+    const client = mockSupabase({ user: { id: 'a' }, profile: { role: 'admin', last_device_id: null } })
+    client.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: levels })
+    const res = await updateSession(makeRequest('/admin'))
+    expect(res.headers.get('location')).toContain('/login/admin/mfa?error=mfa_unavailable')
+  })
+
   it('kicks a player on dashboard when device cookie mismatches', async () => {
     mockSupabase({
       user: { id: 'u1' },
@@ -214,7 +221,7 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
   })
 
   it('applies Supabase cookie writes to request and response with inactivity maxAge', async () => {
-    let cookieBridge: { setAll: (cookies: Array<{ name: string; value: string; options?: Record<string, unknown> }>) => void } | null = null
+    let cookieBridge: { getAll: () => { name: string; value: string }[]; setAll: (cookies: Array<{ name: string; value: string; options?: Record<string, unknown> }>) => void } | null = null
     ;(createServerClient as jest.Mock).mockImplementation((_url, _key, options) => {
       cookieBridge = options.cookies
       return {
@@ -222,8 +229,9 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
       }
     })
 
-    const req = makeRequest('/login/player')
+    const req = makeRequest('/login/player', { 'sb-token': 'anterior' })
     await updateSession(req)
+    expect(cookieBridge!.getAll()).toEqual([{ name: 'sb-token', value: 'anterior' }])
     cookieBridge!.setAll([{ name: 'sb-token', value: 'abc', options: { path: '/' } }])
 
     expect(req.cookies.set).toHaveBeenCalledWith('sb-token', 'abc')
@@ -544,6 +552,16 @@ describe('middleware – salto temporal de MFA en desarrollo local', () => {
 
     expect(res.headers.get('location')).toBeFalsy()
     expect(supabase.auth.mfa.getAuthenticatorAssuranceLevel).not.toHaveBeenCalled()
+  })
+
+  it('exige MFA sin cabecera Host aunque esté activo el modo local', async () => {
+    env.NODE_ENV = 'development'
+    env.ADMIN_MFA_DEV_BYPASS = '1'
+    mockSupabase({ user: { id: 'admin1' }, profile: adminProfile, aalData: { currentLevel: 'aal1', nextLevel: 'aal2' } })
+    const req = makeRequest('/admin')
+    req.headers.delete('host')
+    const res = await updateSession(req)
+    expect(res.headers.get('location')).toContain('/login/admin/mfa')
   })
 
   it('exige MFA en producción aunque la variable esté activa', async () => {
