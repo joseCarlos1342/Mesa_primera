@@ -42,6 +42,8 @@ jest.mock('@/hooks/useGamePermissions', () => ({
   useGamePermissions: () => ({ microphone: microphonePermission }),
 }))
 
+beforeEach(() => sessionStorage.clear())
+
 describe('VoiceChat', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -314,6 +316,42 @@ describe('VoiceChat (solicitud de token)', () => {
     fireEvent.click(retry)
     expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'false')
     expect(setMicrophoneEnabled).not.toHaveBeenCalledWith(true)
+  })
+
+  it('conserva el silencio de la pestaña tras desmontar y requiere una decisión para volver a emitir', async () => {
+    microphoneEnabled = true
+    setMicrophoneEnabled.mockResolvedValue(undefined)
+    global.fetch = jest.fn().mockResolvedValue(okResponse())
+    const first = render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    const toggle = await screen.findByTitle('Activar o desactivar micrófono')
+    await act(async () => { fireEvent.click(toggle) })
+    expect(setMicrophoneEnabled).toHaveBeenCalledWith(false)
+    first.unmount()
+    microphoneEnabled = false
+    const second = render(<VoiceChat roomName="mesa-recuperada" username="Jose" />)
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'false')
+    expect(setMicrophoneEnabled).not.toHaveBeenCalledWith(true)
+    await act(async () => { fireEvent.click(screen.getByTitle('Activar o desactivar micrófono')) })
+    expect(setMicrophoneEnabled).toHaveBeenCalledWith(true)
+    second.unmount()
+    render(<VoiceChat roomName="mesa-recuperada" username="Jose" />)
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'true')
+  })
+
+  it('si se bloquea el almacenamiento empieza sin publicar audio y el control sigue disponible', async () => {
+    const read = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denegado') })
+    const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denegado') })
+    try {
+      global.fetch = jest.fn().mockResolvedValue(okResponse())
+      render(<VoiceChat roomName="mesa-1" username="Jose" />)
+      expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'false')
+      await act(async () => { fireEvent.click(screen.getByTitle('Activar o desactivar micrófono')) })
+      expect(setMicrophoneEnabled).toHaveBeenCalledWith(true)
+      expect(screen.getByTestId('livekit-room')).toHaveAttribute('data-audio', 'true')
+    } finally {
+      read.mockRestore()
+      write.mockRestore()
+    }
   })
 
   it('conserva el micrófono silenciado por el jugador al reconectar y lo reactiva solo si el jugador lo vuelve a activar', async () => {

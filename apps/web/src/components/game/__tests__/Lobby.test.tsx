@@ -318,6 +318,7 @@ describe('Lobby', () => {
     await waitFor(() => expect(remember).toHaveBeenCalledWith('nueva'))
     expect(createMock).toHaveBeenCalledWith('mesa', expect.objectContaining({ maxPlayers: 7 }))
     expect(sessionStorage.getItem('reconnectionToken_nueva')).toBe('test')
+    expect(reconnection.enabled).toBe(false)
     expect(push).toHaveBeenCalledWith('/play/nueva')
   })
 

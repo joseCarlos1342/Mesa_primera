@@ -276,6 +276,14 @@ function GameRoomSession() {
 
     const supabase = createClient()
     let account: string | undefined
+    function seatReleased() {
+      abandonedRef.current = true
+      clearSeatSession(roomId)
+      setLoading(false)
+      setIsReconnecting(false)
+      setError('Ya no ocupas un asiento en esta mesa. Vuelve a las mesas para elegir otra.')
+    }
+
     function accountChanged() {
       abandonedRef.current = true
       clearTimeout(reload)
@@ -327,13 +335,12 @@ function GameRoomSession() {
             setIsReconnecting(true);
             // Safety timeout: clear overlay if private-cards never arrives
             hydration = setTimeout(() => setIsReconnecting(false), 5000);
-          } catch (e: any) {
+          } catch (e: unknown) {
             if (cancelled()) return
-            // No mostrar como error crítico si es solo que el token expiró (común tras reinicio de server o mucho tiempo offline)
-            if (e.message?.includes("expired") || e.message?.includes("invalid")) {
-              // Token expiró — normal tras reinicio de server
-            } else {
-              console.warn("Fallo al reconectar:", e.message || e);
+            if (typeof e === 'object' && e && 'code' in e && e.code === SEAT_RELEASED_CLOSE_CODE) return seatReleased()
+            const detail = e instanceof Error ? e.message : e
+            if (typeof detail !== 'string' || !/expired|invalid/.test(detail)) {
+              console.warn('Fallo al reconectar:', detail)
             }
             sessionStorage.removeItem(tokenKey);
             nativeReconnectFailed = true;
@@ -374,7 +381,8 @@ function GameRoomSession() {
               return
             }
             const balance = wallet.balance_cents
-            if (balance < 5_000_000) {
+            // El motor reconoce la plaza por userId antes de aplicar el mínimo a altas nuevas.
+            if (balance < 5_000_000 && !nativeReconnectFailed) {
               setError("Fondos insuficientes. Se requiere un saldo mínimo de $50,000 para entrar a una mesa. Por favor, recargue su cuenta.")
               return
             }
@@ -455,28 +463,24 @@ function GameRoomSession() {
           if (account) saveSeatToken(roomId, account, joinedRoom.reconnectionToken);
         }
 
+        // Un único mecanismo de recuperación impide reenviar apuestas encoladas por el SDK.
+        joinedRoom.reconnection.enabled = false
         activeRoom = joinedRoom;
         setRoom(joinedRoom)
 
         joinedRoom.onLeave((code) => {
           if (cancelled() || activeRoom !== joinedRoom) return
           activeRoom = undefined
-          // 4403: el servidor ya no reconoce este asiento (expulsión o salida
-          // registrada). Reconectar con el token solo repetiría el rechazo.
-          if (code === SEAT_RELEASED_CLOSE_CODE && !abandonedRef.current) {
-            abandonedRef.current = true;
-            clearSeatSession(roomId);
-            setIsReconnecting(false);
-            setError('Ya no ocupas un asiento en esta mesa. Vuelve a las mesas para elegir otra.');
-            return;
-          }
-          // No intentar reconectar si el jugador abandonó intencionalmente
-          if (code !== 1000 && !abandonedRef.current) {
-            setIsReconnecting(true);
-            reload = setTimeout(() => {
-              window.location.reload();
-            }, 3000);
-          }
+          clearTimeout(hydration)
+          setRecovery(null)
+          setRoom(null)
+          setMyCards('')
+          if (code === SEAT_RELEASED_CLOSE_CODE || code === 1000) return seatReleased()
+          setError('')
+          setIsReconnecting(true)
+          reload = setTimeout(() => {
+            window.location.reload()
+          }, 3000)
         })
 
         joinedRoom.onError((code, message) => {
@@ -746,6 +750,10 @@ function GameRoomSession() {
         </div>
       </div>
     )
+  }
+
+  if (isReconnecting && !room && !recovery) {
+    return <ReconnectOverlay isVisible message="Sincronizando tu mesa..." />
   }
 
   function leaveTable() {

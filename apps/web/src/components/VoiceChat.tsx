@@ -41,7 +41,14 @@ export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceCha
   const [isAudioModalOpen, setIsAudioModalOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isAdminMuted, setIsAdminMuted] = useState(false);
-  const [isSelfMuted, setIsSelfMuted] = useState(false);
+  // La preferencia sigue al jugador al recuperar la mesa con otro roomId.
+  const [isSelfMuted, setIsSelfMuted] = useState(() => {
+    try {
+      return sessionStorage.getItem('mesa:mic-muted') === '1';
+    } catch {
+      return true;
+    }
+  });
 
   useEffect(() => {
     setMounted(true);
@@ -222,6 +229,11 @@ export function VoiceChat({ roomName, username, showSpeakers = false }: VoiceCha
       {micFailure === voice && <p role="alert">No pudimos activar el micrófono. Puedes seguir escuchando.</p>}
       <CustomMicToggle forcedMuted={isAdminMuted} onUserMuteChange={muted => {
         setIsSelfMuted(muted);
+        try {
+          sessionStorage.setItem('mesa:mic-muted', muted ? '1' : '0');
+        } catch {
+          // Se conserva la decisión durante la conexión actual.
+        }
         if (!muted) setMicFailure(previous => previous === voice ? null : previous);
       }} />
 

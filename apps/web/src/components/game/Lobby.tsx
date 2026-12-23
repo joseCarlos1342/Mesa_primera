@@ -297,6 +297,8 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         return
       }
 
+      // /play reanuda el asiento. El socket del lobby no debe competir por el token.
+      if (room.reconnection) room.reconnection.enabled = false
       saveSeatToken(room.roomId, identity.userId, room.reconnectionToken)
       sessionStorage.setItem(`nickname_${room.roomId}`, nick);
 

@@ -110,6 +110,7 @@ function makeRoom(overrides: Partial<{ sessionId: string; roomId: string; state:
     state: { isFirstGame: true, minPlayers: 3, ...(overrides.state ?? {}) },
     send,
     leave,
+    reconnection: { enabled: true },
     onLeave: jest.fn((handler) => { _leaveHandler = handler }),
     onError: jest.fn((handler) => { errorHandler = handler }),
     onStateChange: jest.fn((handler) => { stateHandler = handler }),
@@ -1325,6 +1326,67 @@ describe('GameRoomPage', () => {
       }))
     }
     expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token')
+  })
+
+  it('un cierre normal del servidor retira tablero, cartas y reserva sin abrir otro asiento', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ phase: 'APUESTA_4_CARTAS' })
+    act(() => messageHandlers.get('private-cards')!(['1O', '7C']))
+    expect(screen.getByTestId('board')).toHaveTextContent('cards=1O,7C')
+    act(() => _leaveHandler!(1000))
+    expect(screen.queryByTestId('board')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Volver a las mesas' })).toBeEnabled()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(sessionStorage.getItem('seatOwner_room-123')).toBeNull()
+    await act(async () => jest.advanceTimersByTimeAsync(60_001))
+    expect(mockReconnect).not.toHaveBeenCalled()
+    expect(mockJoinById).toHaveBeenCalledTimes(1)
+  })
+
+  it('un cierre 4403 durante la reserva no intenta otra entrada', async () => {
+    saveSeat('revocado')
+    mockReconnect.mockRejectedValueOnce({ code: 4403 })
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(screen.getByText(/Ya no ocupas un asiento/)).toBeVisible()
+    expect(mockJoinById).not.toHaveBeenCalled()
+    expect(mockResolveRecoveredRoom).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
+    expect(sessionStorage.getItem('seatOwner_room-123')).toBeNull()
+  })
+
+  it('una apuesta que dejó menos del mínimo permite al motor reconocer una reserva por titular', async () => {
+    saveSeat('consumido')
+    mockReconnect.mockRejectedValueOnce(new Error('expired'))
+    mockCreateClient.mockReturnValue(makeSupabase(4_900_000) as unknown as ReturnType<typeof createClient>)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockJoinById).toHaveBeenCalledWith('room-123', expect.objectContaining({
+      userId: 'user-1', accessToken: 'access-token', chips: 4_900_000,
+    }))
+    expect(send).toHaveBeenCalledWith('request-resync')
+  })
+
+  it.each([true, false])('impide el reenvío automático de apuestas tras una caída (con token %s)', async withToken => {
+    const source = makeRoom()
+    if (withToken) {
+      saveSeat('anterior')
+      mockReconnect.mockResolvedValueOnce(source as never)
+    } else {
+      mockJoinById.mockResolvedValueOnce(source as never)
+    }
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ phase: 'APUESTA_4_CARTAS' })
+    act(() => messageHandlers.get('private-cards')!(['1O', '7C']))
+    expect(screen.getByTestId('board')).toHaveTextContent('cards=1O,7C')
+    expect(source.reconnection.enabled).toBe(false)
+    act(() => _leaveHandler!(1006))
+    expect(screen.queryByTestId('board')).toBeNull()
+    expect(screen.getByText('Sincronizando tu mesa...')).toBeVisible()
+    expect(sessionStorage.getItem('reconnectionToken_room-123')).toBe('fresh-token')
+    page.unmount()
   })
 
   it('ante cierre 4403 libera el asiento sin recargar ni atribuir la salida a un admin', async () => {
