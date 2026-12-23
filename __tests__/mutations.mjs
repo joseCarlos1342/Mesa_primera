@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ["rooms/MesaRoom", "if (!this.state) return;", "", "MesaRoomBoundaries", "el parche anterior al alta"],
+  ["rooms/MesaRoom", "if (this.roomDisposed) throw new Error(\"Sala cerrada durante la recuperación\");", "", "MesaRoomBoundaries", "descarta el relevo si el ledger responde después del cierre"],
+  ["rooms/core/ConnectionManager", "if (r.isDisposedForJoin) throw new Error(\"Sala cerrada durante la supervisión\");", "", "MesaRoomBoundaries", "una autorización de supervisión tardía"],
+  ["rooms/core/ConnectionManager", "\n  if (r.isDisposedForJoin || r.state.players.get(client.sessionId) !== newPlayer) {", "\n  if (r.state.players.get(client.sessionId) !== newPlayer) {", "MesaRoomBoundaries", "no difunde cartas ni registra el asiento tras cerrar durante la consulta de voz (nuevo)"],
+  ["rooms/core/ConnectionManager", "\n    if (r.isDisposedForJoin || r.state.players.get(client.sessionId) !== newPlayer) {", "\n    if (r.state.players.get(client.sessionId) !== newPlayer) {", "MesaRoomBoundaries", "no difunde cartas ni registra el asiento tras cerrar durante la consulta de voz (usuario-a)"],
   ['index', 'exitCode = Math.max(exitCode, requestedCode);', 'if (!shuttingDown) exitCode = requestedCode;', 'CrashProcessHandlers', 'una caída durante el drenaje'],
   ['services/community', 'await answer(search.key, invitation.id);', '', 'community-socket', 'no entrega condiciones obsoletas cuando cambia la entrada'],
   ['rooms/RecoveredDiscardRoom', 'if (connected.length !== this.roster.size) return;', '', 'SupabaseRecovery', 'el reparto espera al último transporte'],
@@ -162,7 +167,10 @@ function test(files, expected) {
     return
   }
   const killed = cases.find(c => c.status === 'failed' && c.fullName.includes(expected)
-    && c.failureMessages.some(message => /AssertionError/.test(message)))
+    && c.failureMessages.some(message =>
+      // Vitest marca un .rejects resuelto como Error. Exigir también su marco de aserción.
+      /^AssertionError:/.test(message) ||
+      /^Error: promise resolved .* instead of rejecting\n\s+at _Assertion\.__VITEST_REJECTS__ \(/.test(message)))
   if (child.status !== 1 || !killed) throw Error('Mutación sin fallo de aserción confirmado en '+expected)
   process.stdout.write('Detectado por '+killed.fullName+'\n')
 }
