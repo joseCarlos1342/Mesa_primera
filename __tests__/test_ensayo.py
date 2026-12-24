@@ -41,6 +41,19 @@ class Evidencia(unittest.TestCase):
             self.assertFalse(data["ok"])
             self.assertEqual(data["run"], self.target.name)
 
+    def test_chromium_puede_escribir_sin_modificar_el_directorio_del_usuario(self):
+        def navegador(*args, env, **kwargs):
+            config = Path(env["XDG_CONFIG_HOME"])
+            self.assertTrue(config.is_relative_to(self.work))
+            self.assertFalse(config.is_relative_to(self.target))
+            (config / "Crash Reports").mkdir()
+            return ensayo.sp.CompletedProcess([], 0)
+
+        with patch.object(ensayo.sp, "run", side_effect=navegador) as launch:
+            with self.assertRaisesRegex(SystemExit, "no produjo un informe"):
+                ensayo.run_suite("mesa", [], {"HOME": "/solo-lectura"}, self.work, "abc", self.target, 1)
+        self.assertFalse(Path(launch.call_args.kwargs["env"]["XDG_CONFIG_HOME"]).exists())
+
     def test_un_fallo_solo_indica_el_origen(self):
         with self.assertRaises(SystemExit):
             self.suite("failed")

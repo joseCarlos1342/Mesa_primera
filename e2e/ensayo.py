@@ -135,8 +135,10 @@ def verify_candidate():
 def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None):
     print(f"Iniciando {name} en {EDITION} · {sha[:12]}", flush=True)
     output = work / (name + ".json")
-    env = dict(env, PLAYWRIGHT_JSON_OUTPUT_NAME=str(output))
-    with (work / (name + ".log")).open("wb") as log:
+    # Chromium necesita crear la base de Crashpad incluso en modo headless.
+    # HOME es de solo lectura y la configuración de cada vuelta es desechable.
+    with tempfile.TemporaryDirectory(dir=work) as config, (work / (name + ".log")).open("wb") as log:
+        env = dict(env, PLAYWRIGHT_JSON_OUTPUT_NAME=str(output), XDG_CONFIG_HOME=config)
         result = sp.run(["pnpm", "test:e2e", "--workers=1", "--retries=0", "--max-failures=1",
                          "--reporter=json", "--output=/tmp/test-results", *selectors],
                         stdout=log, stderr=sp.STDOUT, env=env)
