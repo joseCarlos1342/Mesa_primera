@@ -582,12 +582,12 @@ describe('passkey-actions', () => {
     }))
   })
 
-  it('usa sign_count cero cuando el dispositivo no tiene counter definido', async () => {
+  it.each([null, undefined])('usa sign_count cero cuando el dispositivo no tiene contador (%s)', async counter => {
     const verifyOtp = jest.fn(async () => ({ error: null }))
     createClient.mockResolvedValue(clientWithUser({ id: 'user-1' }, verifyOtp))
     const from = jest.fn((table: string) => {
       if (table === 'user_devices') {
-        return query({ data: { user_id: 'user-1', credential_id: 'credential-1', public_key: Buffer.from([1, 2, 3]).toString('base64'), sign_count: null }, error: null })
+        return query({ data: { user_id: 'user-1', credential_id: 'credential-1', public_key: Buffer.from([1, 2, 3]).toString('base64'), sign_count: counter }, error: null })
       }
       return query({ data: { id: 'user-1', phone: '+573001234567' }, error: null })
     })
@@ -625,5 +625,39 @@ describe('passkey-actions', () => {
     await verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)
 
     expect(deviceQuery?.is).toHaveBeenCalledWith('sign_count', null)
+  })
+
+  it.each(['registro', 'acceso'])('aborta el %s antes de verificar si falla el consumo del desafío', async operation => {
+    createClient.mockResolvedValue(clientWithUser({ id: 'user-1' }))
+    redisConsume.mockRejectedValueOnce(new Error('almacenamiento no disponible'))
+    const { verifyPasskeyLogin, verifyPasskeyRegistration } = await import('../passkey-actions')
+    const result = operation === 'registro'
+      ? await verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')
+      : await verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)
+    expect(result).toEqual({ error: 'No se pudo verificar el challenge biométrico.' })
+    expect(cookieDelete).toHaveBeenCalledWith('webauthn_challenge')
+    expect(verifyRegistrationResponse).not.toHaveBeenCalled()
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+  })
+
+  it('rechaza un desafío truncado y elimina su referencia', async () => {
+    redisConsume.mockResolvedValueOnce('{"purpose":')
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never))
+      .resolves.toEqual({ error: 'Challenge expirado. Intenta de nuevo.' })
+    expect(cookieDelete).toHaveBeenCalledWith('webauthn_challenge')
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
+  })
+
+  it('no entrega opciones de acceso si el desafío no pudo guardarse', async () => {
+    const from = jest.fn((table: string) => table === 'profiles'
+      ? query({ data: { id: 'user-1' }, error: null })
+      : query({ data: [{ credential_id: 'credential-1' }], error: null }))
+    createAdminClient.mockResolvedValue(adminClientWithFrom(from))
+    redisSetex.mockRejectedValueOnce(new Error('fallo de persistencia'))
+    const { getPasskeyLoginOptions } = await import('../passkey-actions')
+    await expect(getPasskeyLoginOptions('3001234567')).resolves.toEqual({ error: 'No se pudo preparar el acceso biométrico.' })
+    expect(cookieSet).not.toHaveBeenCalled()
   })
 })

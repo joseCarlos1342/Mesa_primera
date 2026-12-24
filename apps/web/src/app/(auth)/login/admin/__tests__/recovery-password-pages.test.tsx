@@ -428,4 +428,24 @@ describe('Admin recovery and password reset pages', () => {
       expect(button).toBeDisabled()
     })
   })
+
+  it.each([true, false])('descarta la sesión que llega al salir de recuperación (enlace: %s)', async link => {
+    const hash = '#type=recovery&access_token=prueba&refresh_token=renovar'
+    if (link) window.history.replaceState({}, '', '/login/admin/password' + hash)
+    const pending = Promise.withResolvers<{ data: { session: { user: { id: string } } }; error: null }>()
+    const load = link ? setSession : getSession
+    load.mockReturnValueOnce(pending.promise)
+    const { unmount } = render(<AdminPasswordResetPage />)
+    expect(load).toHaveBeenCalledTimes(1)
+    const notify = onAuthStateChange.mock.calls[0][0]
+    unmount()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      notify('SIGNED_IN', { user: { id: 'anterior' } })
+      pending.resolve({ data: { session: { user: { id: 'anterior' } } }, error: null })
+      await pending.promise
+    })
+    expect(window.location.hash).toBe(link ? hash : '')
+    expect(push).not.toHaveBeenCalled()
+  })
 })

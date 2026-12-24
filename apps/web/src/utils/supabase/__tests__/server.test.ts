@@ -77,6 +77,16 @@ describe('supabase server clients', () => {
     })
   })
 
+  it('conserva la lectura admin cuando el render no puede renovar las cookies', async () => {
+    const { createAdminClient } = await import('../server')
+    await createAdminClient()
+    const [, , options] = (createServerClient as jest.Mock).mock.calls[0]
+    cookieStore.set.mockImplementationOnce(() => { throw new Error('solo lectura') })
+    options.cookies.setAll([{ name: 'sb', value: 'nueva', options: { secure: true } }])
+    expect(cookieStore.set).toHaveBeenCalledWith('sb', 'nueva', { secure: true })
+    expect(options.cookies.getAll()).toEqual([{ name: 'sb', value: 'token' }])
+  })
+
   it('ignora errores de escritura de cookies durante render server component', async () => {
     cookieStore.set.mockImplementationOnce(() => {
       throw new Error('readonly cookies')

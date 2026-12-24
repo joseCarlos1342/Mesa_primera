@@ -107,4 +107,32 @@ describe('BiometricSetupPage', () => {
 
     expect(await screen.findByText(/verificación cancelada/i)).toBeInTheDocument()
   })
+
+  it.each(['sin API', 'error de plataforma'])('continúa sin registrar una credencial ante %s', async cause => {
+    if (cause === 'sin API') Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: undefined })
+    else setBiometricSupport(Promise.reject(new Error('sin acceso al sensor')))
+    render(<BiometricSetupPage />)
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/'))
+    expect(mockStartRegistration).not.toHaveBeenCalled()
+    expect(mockVerifyPasskeyRegistration).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['opciones', 'No se pudieron obtener las opciones de registro.'],
+    ['confirmación', 'Dispositivo no confirmado'],
+    ['sensor', 'Error al configurar la biometría. Puedes intentar de nuevo.'],
+  ])('no activa el acceso biométrico tras un fallo de %s', async (stage, message) => {
+    Object.defineProperty(document, 'cookie', { configurable: true, value: '' })
+    if (stage === 'opciones') mockGetPasskeyRegistrationOptions.mockResolvedValueOnce({} as never)
+    if (stage === 'confirmación') mockVerifyPasskeyRegistration.mockResolvedValueOnce({ error: message })
+    if (stage === 'sensor') mockStartRegistration.mockRejectedValueOnce({})
+    render(<BiometricSetupPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /sí, activar huella/i }))
+    expect(await screen.findByText(message)).toBeVisible()
+    if (stage === 'confirmación') {
+      expect(mockVerifyPasskeyRegistration).toHaveBeenCalledWith({ id: 'registration-1' }, expect.stringMatching(/^[0-9a-f-]{36}$/))
+    } else expect(mockVerifyPasskeyRegistration).not.toHaveBeenCalled()
+    expect(mockSetAuthBypass).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
 })

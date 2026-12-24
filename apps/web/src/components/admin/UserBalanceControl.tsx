@@ -6,7 +6,16 @@ import { Button } from './ui/button'
 import { Input, Textarea } from './ui/field'
 import { AdminSheet } from './ui/sheet'
 import { adjustUserBalance } from '@/app/actions/admin-users'
-import { formatCurrency } from '@/utils/format'
+// Las vistas de escritorio y móvil se montan por separado. Conservar solo
+// en esta pestaña las referencias todavía sin acuse entre montajes.
+const pendingOperations = new Map<string, string>()
+
+const pesos = new Intl.NumberFormat('es-CO', {
+  style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 2,
+})
+function formatCurrency(cents: number) {
+  return pesos.format(cents / 100)
+}
 
 type AdjustResult = { type: 'success' | 'error'; message: string }
 
@@ -17,14 +26,20 @@ type UserBalanceControlProps = {
   layout?: 'default' | 'mobile-split'
 }
 
-export function UserBalanceControl({ userId, userName, currentBalance, layout = 'default' }: UserBalanceControlProps) {
+export function UserBalanceControl(props: UserBalanceControlProps) {
+  return <BalanceForm key={props.userId} {...props} />
+}
+
+function BalanceForm({
+  userId, userName, currentBalance, layout = 'default',
+}: UserBalanceControlProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [result, setResult] = useState<AdjustResult | null>(null)
   const [isMounted, setIsMounted] = useState(false)
-  const pendingOperations = useRef(new Map<string, string>())
+  const adjusting = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -37,13 +52,15 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
     }
   }, [isOpen])
 
-  const parsedAmount = Math.round(Number(amount) * 100)
+  const [whole, fraction = ''] = amount.split('.')
+  const parsedAmount = /^\d+(?:\.\d{1,2})?$/.test(amount) ? Number(whole + fraction.padEnd(2, '0')) : Number.NaN
 
   const handleAdjust = async (isAdd: boolean) => {
-    if (isLoading || result?.type === 'success') return
-    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) return setResult({ type: 'error', message: 'Ingresa un monto válido mayor a $0' })
+    if (adjusting.current) return
+    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0 || parsedAmount > 2_147_483_647) return setResult({ type: 'error', message: 'Ingresa un monto válido mayor a $0' })
     if (!reason.trim()) return setResult({ type: 'error', message: 'El motivo del ajuste es obligatorio' })
 
+    adjusting.current = true
     setIsLoading(true)
     setResult(null)
     try {
@@ -51,10 +68,10 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
       const key = JSON.stringify([userId, delta, reason.trim()])
       // Un error de red puede llegar después de que la base confirme el asiento.
       // Conservar cada referencia aunque se intente otro ajuste mientras tanto.
-      const operationId = pendingOperations.current.get(key) ?? crypto.randomUUID()
-      pendingOperations.current.set(key, operationId)
+      const operationId = pendingOperations.get(key) ?? crypto.randomUUID()
+      pendingOperations.set(key, operationId)
       await adjustUserBalance(userId, delta, reason.trim(), operationId)
-      pendingOperations.current.delete(key)
+      pendingOperations.delete(key)
       setResult({ type: 'success', message: `Ajuste de ${isAdd ? '+' : '-'}${formatCurrency(parsedAmount)} aplicado correctamente` })
       setTimeout(() => {
         setIsOpen(false)
@@ -66,6 +83,7 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
       const message = err instanceof Error ? err.message : 'Error desconocido'
       setResult({ type: 'error', message })
     } finally {
+      adjusting.current = false
       setIsLoading(false)
     }
   }
@@ -117,9 +135,9 @@ export function UserBalanceControl({ userId, userName, currentBalance, layout = 
               id={`balance-amount-${userId}`}
               leading={<span className="font-mono text-[13px]">$</span>}
               type="number"
-              inputMode="numeric"
+              inputMode="decimal"
               min="0"
-              step="1000"
+              step="0.01"
               value={amount}
               disabled={isLoading || result?.type === 'success'}
               onChange={(e) => { setAmount(e.target.value); setResult(null) }}

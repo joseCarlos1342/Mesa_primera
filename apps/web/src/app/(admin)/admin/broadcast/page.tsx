@@ -11,12 +11,12 @@ import { Input, Textarea } from "@/components/admin/ui/field";
 import { PageHeader } from "@/components/admin/ui/page-header";
 import { cn } from "@/lib/utils";
 
-const NOTIFICATION_TYPES: Array<{ id: BroadcastType; label: string; short: string; icon: typeof Sparkles; tone: Tone }> = [
-  { id: "system_announcement", label: "Anuncio del Sistema", short: "Anuncio", icon: Sparkles, tone: "accent" },
-  { id: "maintenance", label: "Mantenimiento", short: "Mantenimiento", icon: Settings, tone: "warning" },
-  { id: "promo", label: "Promoción / Bono", short: "Promoción", icon: Zap, tone: "success" },
-  { id: "security", label: "Alerta de Seguridad", short: "Seguridad", icon: ShieldAlert, tone: "danger" },
-];
+const NOTIFICATION_TYPES: { [K in BroadcastType]: { id: K; label: string; short: string; icon: typeof Sparkles; tone: Tone } } = {
+  system_announcement: { id: "system_announcement", label: "Anuncio del Sistema", short: "Anuncio", icon: Sparkles, tone: "accent" },
+  maintenance: { id: "maintenance", label: "Mantenimiento", short: "Mantenimiento", icon: Settings, tone: "warning" },
+  promo: { id: "promo", label: "Promoción / Bono", short: "Promoción", icon: Zap, tone: "success" },
+  security: { id: "security", label: "Alerta de Seguridad", short: "Seguridad", icon: ShieldAlert, tone: "danger" },
+};
 
 const TITLE_MAX = 80;
 const BODY_MAX = 500;
@@ -54,7 +54,7 @@ export default function AdminBroadcastPage() {
     }
   };
 
-  const selectedType = NOTIFICATION_TYPES.find((t) => t.id === formData.type) || NOTIFICATION_TYPES[0];
+  const selectedType = NOTIFICATION_TYPES[formData.type];
   const SelectedIcon = selectedType.icon;
 
   return (
@@ -73,7 +73,7 @@ export default function AdminBroadcastPage() {
               <fieldset>
                 <legend className="mb-1.5 text-[13px] font-medium text-adm-fg">Tipo</legend>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {NOTIFICATION_TYPES.map((type) => {
+                  {Object.values(NOTIFICATION_TYPES).map((type) => {
                     const Icon = type.icon;
                     const isActive = formData.type === type.id;
                     return (

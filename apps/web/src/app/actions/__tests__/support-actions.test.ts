@@ -55,6 +55,13 @@ function queuedSupabase(options: {
 }
 
 describe('support actions', () => {
+  it('rechaza descripciones en blanco antes de acceder a la sesión', async () => {
+    await expect(createSupportIssue({ category: 'other', message: '  ' })).resolves.toEqual({
+      error: 'La descripción es obligatoria',
+    })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
   beforeEach(() => {
     jest.clearAllMocks()
   })
@@ -614,7 +621,10 @@ describe('support actions', () => {
     await expect(uploadSupportAttachment(ticketId, formData)).resolves.toEqual({ error: 'No fue posible subir el adjunto' })
   })
 
-  it.each([false, true])('registra el adjunto por RPC con extensión derivada del MIME (admin: %s)', async admin => {
+  it.each([
+    [false, 'proof.html', 'proof.html'],
+    [true, '    ', 'adjunto.png'],
+  ] as const)('registra el adjunto por RPC con extensión derivada del MIME (admin: %s)', async (admin, name, expected) => {
     const ticket = { id: ticketId, status: 'pending', user_id: admin ? 'other' : user.id }
     const upload = jest.fn().mockResolvedValue({ error: null })
     const rpc = jest.fn().mockImplementation(async (name, args) => ({
@@ -625,18 +635,18 @@ describe('support actions', () => {
     } })
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
     const form = new FormData()
-    form.append('file', new File(['image'], 'proof.html', { type: 'image/png' }))
+    form.append('file', new File(['image'], name, { type: 'image/png' }))
     const result = await uploadSupportAttachment(ticketId, form)
     const uploaded = upload.mock.calls[0][0]
     expect(uploaded.split('/')).toEqual([user.id, ticketId, expect.stringMatching(/^[a-f0-9-]+\.png$/)])
     expect(result.data?.storage_path).toBe(uploaded)
     expect(rpc).toHaveBeenCalledWith('register_support_attachment', {
-      p_ticket_id: ticketId, p_storage_path: uploaded, p_file_name: 'proof.html',
+      p_ticket_id: ticketId, p_storage_path: uploaded, p_file_name: expected,
     })
     expect(supabase.from).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['confirmado', 'ajeno', 'pendiente', 'excepción'])('reconcilia un registro sin respuesta (%s)', async caso => {
+  it.each(['confirmado', 'ajeno', 'pendiente', 'excepción', 'verificación fallida'])('reconcilia un registro sin respuesta (%s)', async caso => {
     const ticket = { id: ticketId, status: 'pending', user_id: user.id }
     const rpc = jest.fn().mockResolvedValueOnce({ data: false })
     if (caso === 'excepción') rpc.mockRejectedValueOnce(new Error('red'))
@@ -650,6 +660,7 @@ describe('support actions', () => {
     }
     const eq = jest.fn((_field, path) => {
       row.storage_path = path
+      if (caso === 'verificación fallida') throw new Error('verificación interrumpida')
       return { maybeSingle: async () => ({ data: caso === 'pendiente' ? null : row, error: null }) }
     })
     ;(createServiceClient as jest.Mock).mockReturnValue({
@@ -663,7 +674,9 @@ describe('support actions', () => {
     form.append('file', new File(['image'], 'proof.png', { type: 'image/png' }))
     const result = await uploadSupportAttachment(ticketId, form)
     expect(eq).toHaveBeenCalledWith('storage_path', upload.mock.calls[0][0])
-    if (caso === 'ajeno' || caso === 'pendiente') expect(result.error).toBeTruthy()
+    if (caso === 'ajeno' || caso === 'pendiente' || caso === 'verificación fallida') {
+      expect(result).toEqual({ error: 'No fue posible registrar el adjunto' })
+    }
     else expect(result).toEqual({ data: row })
     expect(remove).not.toHaveBeenCalled()
     expect(upload).toHaveBeenCalledTimes(1)
@@ -887,4 +900,115 @@ describe('support actions', () => {
     expect(supabase.from).not.toHaveBeenCalled()
     expect(rpc.mock.calls.every(([name]) => name === 'is_admin')).toBe(true)
   })
+
+  it.each([
+    ['añadir mensajes', () => appendSupportMessage('inválido', 'Consulta')],
+    ['cerrar tickets', () => closeSupportTicket('inválido')],
+    ['abrir detalles', () => getSupportTicket('inválido')],
+    ['leer historial', () => getSupportTicketHistory('inválido')],
+    ['subir adjuntos', () => uploadSupportAttachment('inválido', new FormData())],
+  ] as const)('rechaza identificadores inválidos antes de %s', async (_, action) => {
+    const client = queuedSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(action()).resolves.toEqual({ error: 'El ticket es inválido' })
+    expect(client.rpc).not.toHaveBeenCalled()
+    expect(client.from).not.toHaveBeenCalled()
+  })
+
+  it('rechaza una mesa en blanco sin abrir un reclamo', async () => {
+    await expect(createSupportIssue({
+      category: 'table_error', message: 'Desconexión', tableReference: '   ',
+    })).resolves.toEqual({ error: 'El ID de mesa es obligatorio para este reclamo' })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it('un reclamo sin sesión no llega a la base', async () => {
+    const client = queuedSupabase({ authUser: null })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(createSupportIssue({ category: 'other', message: 'Consulta' }))
+      .resolves.toEqual({ error: 'No autenticado' })
+    expect(client.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { error: { message: 'detalle privado' } },
+    { data: null },
+    { data: { success: true, message_id: 'mensaje' } },
+    { data: { success: true, ticket_id: ticketId } },
+  ])('no confirma un reclamo con recibo incompleto o fallido %j', async receipt => {
+    const rpc = jest.fn().mockResolvedValue(receipt)
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
+    await expect(createSupportIssue({ category: 'table_error', message: 'Desconexión', tableReference: ' mesa 7 ' }))
+      .resolves.toEqual({ error: 'No fue posible registrar el reclamo' })
+    expect(rpc).toHaveBeenCalledWith('create_support_issue', {
+      p_category: 'table_error', p_message: 'Desconexión', p_table_reference: 'mesa 7',
+      p_transaction_reference: null, p_occurred_at: null,
+    })
+    expect(rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('distingue lista vacía autorizada de acceso denegado', async () => {
+    const order = jest.fn().mockResolvedValue({ data: null, error: null })
+    const client = queuedSupabase({
+      tables: { support_tickets: [{ select: () => ({ order }) }] },
+      rpc: jest.fn().mockResolvedValue({ data: true, error: null }),
+    })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(listAllTickets()).resolves.toEqual({ data: [] })
+    expect(order).toHaveBeenCalledTimes(1)
+    client.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501' } })
+    await expect(listAllTickets()).resolves.toEqual({ error: 'Acceso denegado' })
+    expect(client.from).toHaveBeenCalledTimes(1)
+  })
+
+  const adjustment = { ticketId, deltaCents: -100000, reason: 'Corrección del reclamo' }
+
+  it.each([0, -1, 99_999, -100_001])('rechaza ajustes de %i centavos antes de contactar al servidor', async deltaCents => {
+    await expect(resolveSupportIssueAdjustment({ ...adjustment, deltaCents })).resolves.toEqual({
+      error: 'El ajuste debe ser múltiplo de $1.000 COP',
+    })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it('no permite ajustar con sesión vencida', async () => {
+    const client = queuedSupabase({ authUser: null })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(resolveSupportIssueAdjustment(adjustment)).resolves.toEqual({ error: 'No autenticado' })
+    expect(client.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { error: { message: 'detalle privado' } },
+    { data: null },
+    { data: { success: true, balance_after: 0 } },
+    { data: { success: true, ledger_id: 'asiento' } },
+    ...[null, -1, '100000', 0.5, Number.MAX_SAFE_INTEGER + 1].map(balance_after => ({
+      data: { success: true, ledger_id: 'asiento', balance_after },
+    })),
+    { data: { success: 'true', ledger_id: 'asiento', balance_after: 0 } },
+    { data: { success: true, ledger_id: 71, balance_after: 0 } },
+    { data: { success: true, ledger_id: '    ', balance_after: 0 } },
+  ])('no confirma ni reintenta un ajuste sin recibo completo %j', async receipt => {
+    const rpc = jest.fn().mockResolvedValueOnce({ data: true }).mockResolvedValueOnce(receipt)
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
+    await expect(resolveSupportIssueAdjustment(adjustment)).resolves.toEqual({ error: 'No fue posible aplicar el ajuste' })
+    expect(rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('acepta saldo cero con recibo confirmado', async () => {
+    const rpc = jest.fn().mockResolvedValueOnce({ data: true }).mockResolvedValueOnce({
+      data: { success: true, ledger_id: 'asiento', balance_after: 0 },
+    })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
+    await expect(resolveSupportIssueAdjustment(adjustment)).resolves.toEqual({ data: { ledger_id: 'asiento', balance_after: 0 } })
+  })
+})
+
+it('no escribe en soporte si Auth devuelve un error junto a un usuario residual',async ()=>{
+  const supabase = queuedSupabase()
+  supabase.auth.getUser.mockResolvedValueOnce({ data:{user}, error:{message:'sesión revocada'} })
+  ;(createClient as jest.Mock).mockResolvedValueOnce(supabase)
+  await expect(createSupportTicket(ticketId,'Consulta')).resolves.toEqual({error:'No autenticado'})
+  expect(supabase.rpc).not.toHaveBeenCalled()
+  expect(supabase.from).not.toHaveBeenCalled()
 })

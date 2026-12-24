@@ -26,8 +26,8 @@ const transferSchema = z.object({
 export async function lookupUserByPhone(phone: string) {
   const supabase = await createClient()
 
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No autenticado' }
+  const { data: { user }, error: authError } = await supabase.auth.getUser()
+  if (authError || !user) return { error: 'No autenticado' }
 
   const parsed = phoneSchema.safeParse(phone)
   if (!parsed.success) return { error: 'Número de teléfono inválido' }
@@ -63,15 +63,19 @@ export async function lookupUserByPhone(phone: string) {
  * cada reintento: la base devuelve el mismo recibo y nunca cobra dos veces.
  * `retryable` indica un fallo transitorio que se puede reintentar.
  */
-export async function transferToPlayer(operationId: string, recipientId: string, amountCents: number) {
+export async function transferToPlayer(operationId: string, recipientId: string, amountCents: number, expectedSender?: string) {
   const supabase = await createClient()
 
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No autenticado' }
+  const { data: { user }, error: authError } = await supabase.auth.getUser()
+  if (authError || !user) return { error: 'No autenticado' }
+
+  if (expectedSender !== undefined && expectedSender !== user.id) {
+    return { error: 'La sesión cambió. Vuelve a abrir la billetera.' }
+  }
 
   const parsed = transferSchema.safeParse({ operationId, recipientId, amountCents })
   if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message || 'Datos inválidos' }
+    return { error: parsed.error.issues[0].message }
   }
 
   const rl = await enforceRateLimiting('transfer_player', 10, 60)
@@ -92,13 +96,17 @@ export async function transferToPlayer(operationId: string, recipientId: string,
     return { error: data.error as string }
   }
 
-  if (data?.success !== true) {
+  if (data?.success !== true ||
+      data.operation_id !== parsed.data.operationId.toLowerCase() ||
+      data.recipient_id !== parsed.data.recipientId.toLowerCase() ||
+      data.amount_cents !== parsed.data.amountCents ||
+      !Number.isSafeInteger(data.sender_balance_after) || data.sender_balance_after < 0) {
     return { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
   }
 
   // Si el receptor está sentado, su mesa relee el ledger (solo se envía el userId).
   try {
-    await redis.publish(WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: parsed.data.recipientId }))
+    await redis.publish(WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: data.recipient_id }))
   } catch (publishError) {
     console.warn('[transfer] No se pudo avisar a la mesa del receptor:', (publishError as Error)?.message)
   }

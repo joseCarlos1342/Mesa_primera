@@ -79,11 +79,9 @@ function FriendsContent() {
     }
   }, [loading, data.friends, searchParams]);
 
-  const handleRemoveFriend = async () => {
-    if (!friendToRemove) return;
-
+  const handleRemoveFriend = async (friendshipId: string) => {
     setIsRemoving(true);
-    const res = await removeFriendship(friendToRemove.friendshipId);
+    const res = await removeFriendship(friendshipId);
     if (res.success) {
       showToast("Amigo eliminado correctamente", "success");
       fetchData();
@@ -171,7 +169,7 @@ function FriendsContent() {
             </AuthButton>
             <button
               type="button"
-              onClick={handleRemoveFriend}
+              onClick={friendToRemove ? () => handleRemoveFriend(friendToRemove.friendshipId) : undefined}
               disabled={isRemoving}
               aria-busy={isRemoving || undefined}
               className={`${playerButton.dangerSolid} disabled:opacity-60`}

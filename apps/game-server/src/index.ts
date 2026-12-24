@@ -22,6 +22,7 @@ if (typeof WebSocket === "undefined") {
 let socketHttpServer: HTTPServer | null = null;
 let socketIo: SocketIOServer | null = null;
 let shuttingDown = false;
+let exitCode = 0;
 let stopVoiceRemovals: (() => void) | undefined;
 let stopNotificationDispatcher: (() => void) | null = null;
 const crashRecoveryService = new CrashRecoveryService();
@@ -55,44 +56,55 @@ listen(app, 2567).then(async () => {
  * jugadores cuando se entra aquí; igual cerramos todo de forma ordenada con
  * un timeout de 30s como red de seguridad.
  */
-async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
+async function gracefulShutdown(signal: string, requestedCode = 0): Promise<void> {
+    // Una caída durante el drenaje también debe llegar al supervisor.
+    exitCode = Math.max(exitCode, requestedCode);
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[shutdown] Recibido ${signal}, iniciando apagado limpio...`);
     setDraining(true);
-    crashRecoveryService.stop();
-    stopVoiceRemovals?.();
-
     const forceExitTimer = setTimeout(() => {
         console.error("[shutdown] Timeout de 30s alcanzado, forzando exit(1)");
         process.exit(1);
     }, 30_000);
     forceExitTimer.unref();
 
-    try {
-        if (socketIo) {
-            await new Promise<void>((resolve) => {
-                socketIo!.close(() => resolve());
-            });
-            console.log("[shutdown] Socket.IO cerrado");
+    // Un recurso averiado no puede cancelar el cierre de los demás ni
+    // comunicar al supervisor que el proceso terminó correctamente.
+    function failed(resource: string) {
+        exitCode = 1;
+        console.error(`[shutdown] Falló el cierre de ${resource}`);
+    }
+    async function close(resource: string, stop: () => unknown) {
+        try {
+            await stop();
+        } catch {
+            failed(resource);
         }
-        stopNotificationDispatcher?.();
-        ReplayFileService.stopCleanupJob();
-        if (socketHttpServer && socketHttpServer.listening) {
-            await new Promise<void>((resolve) => {
-                socketHttpServer!.close(() => resolve());
-            });
-            console.log("[shutdown] HTTP server (Socket.IO) cerrado");
-        }
+    }
 
-        await Promise.allSettled([
-            ledgerWorker.close(),
-            ledgerQueue.close(),
-            ledgerQueueEvents.close(),
+    try {
+        await close("recuperación", () => crashRecoveryService.stop());
+        await close("voz", () => stopVoiceRemovals?.());
+        const io = socketIo;
+        if (io) {
+            await close("Socket.IO", () => io.close(error => {
+                if (error) failed("Socket.IO");
+            }));
+        }
+        await close("notificaciones", () => stopNotificationDispatcher?.());
+        await close("repeticiones", () => ReplayFileService.stopCleanupJob());
+        const http = socketHttpServer;
+        if (http?.listening) {
+            await close("HTTP", () => new Promise<void>((resolve, reject) => {
+                http.close(error => error ? reject(error) : resolve());
+            }));
+        }
+        await Promise.all([
+            close("worker del ledger", () => ledgerWorker.close()),
+            close("cola del ledger", () => ledgerQueue.close()),
+            close("eventos del ledger", () => ledgerQueueEvents.close()),
         ]);
-        console.log("[shutdown] BullMQ workers/queues cerrados");
-    } catch (err) {
-        console.error("[shutdown] Error durante apagado:", err);
     } finally {
         clearTimeout(forceExitTimer);
         console.log(`[shutdown] Saliendo con código ${exitCode}`);

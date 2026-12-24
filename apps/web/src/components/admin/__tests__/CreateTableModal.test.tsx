@@ -22,6 +22,69 @@ const getChipButton = (label: string) => screen.getAllByRole('button', { name: l
 describe('CreateTableModal', () => {
   const refresh = jest.fn()
 
+  const custom = {
+    id: 'p', name: 'Privada', table_category: 'custom' as const, max_players: 5,
+    min_entry_cents: 7_300_000, min_pique_cents: 700_000, disabled_chips: [],
+  }
+
+  it.each([
+    ['0', /debe ser mayor/i], ['1.2', /debe ser un monto entero/i],
+    ['9007199254740992', /debe ser mayor/i],
+  ] as const)('señala el pique inválido %s antes de guardar', (value, feedback) => {
+    render(<CreateTableModal table={custom} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Privada' }))
+    const input = screen.getByRole('spinbutton', { name: /otro pique mínimo/i })
+    expect(input).toHaveValue(7000)
+    fireEvent.change(input, { target: { value } })
+    fireEvent.submit(input.closest('form')!)
+    expect(input).toHaveFocus()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAccessibleDescription(feedback)
+    expect(updateTable).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('no reescribe una mesa con importes personalizados si no se editó', async () => {
+    render(<CreateTableModal table={custom} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Privada' }))
+    expect(screen.getByRole('spinbutton', { name: /otro saldo mínimo/i })).toHaveValue(73000)
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(updateTable).not.toHaveBeenCalled()
+  })
+
+  it('envía capacidad, entrada y fichas una sola vez y conserva la advertencia del servidor', async () => {
+    const pending = Promise.withResolvers<{ warning: string }>()
+    ;(updateTable as jest.Mock).mockReturnValueOnce(pending.promise)
+    render(<CreateTableModal table={custom} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Privada' }))
+    const input = screen.getByRole('spinbutton', { name: /otro saldo mínimo/i })
+    fireEvent.change(input, { target: { value: '84000' } })
+    fireEvent.click(screen.getByRole('button', { name: '4' }))
+    fireEvent.click(getChipButton('$1K'))
+    fireEvent.submit(input.closest('form')!)
+    fireEvent.submit(input.closest('form')!)
+    expect(updateTable).toHaveBeenCalledTimes(1)
+    expect(updateTable).toHaveBeenCalledWith('p', {
+      max_players: 4, min_entry_cents: 8_400_000, disabled_chips: [100_000],
+    })
+    pending.resolve({ warning: 'La mesa actual conserva sus límites' })
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(window.alert).toHaveBeenCalledWith('La mesa actual conserva sus límites')
+  })
+
+  it('mantiene los cambios editables si se rechaza la actualización', async () => {
+    ;(updateTable as jest.Mock).mockRejectedValueOnce(Error('Motivo interno'))
+    render(<CreateTableModal table={custom} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Privada' }))
+    fireEvent.change(screen.getByDisplayValue('Privada'), { target: { value: 'Revisar' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron guardar los cambios')
+    expect(screen.getByDisplayValue('Revisar')).toBeEnabled()
+    expect(screen.queryByText('Motivo interno')).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
   it('mantiene el foco mientras se edita el pique personalizado', () => {
     render(<CreateTableModal />)
     fireEvent.click(screen.getByRole('button', { name: /nueva mesa/i }))

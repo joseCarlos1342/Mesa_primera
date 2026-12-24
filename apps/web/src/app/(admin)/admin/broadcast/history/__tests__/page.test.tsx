@@ -18,6 +18,20 @@ describe('BroadcastHistoryPage', () => {
     jest.restoreAllMocks()
   })
 
+  it.each([
+    ['2026-05-25T11:59:01Z', 'hace un momento'],
+    ['2026-05-25T11:59:00Z', 'hace 1m'],
+    ['2026-05-24T12:00:01Z', 'hace 23h'],
+    ['2026-05-24T12:00:00Z', 'hace 1d'],
+  ])('muestra la antigüedad correcta del envío de %s', async (created_at, expected) => {
+    mockGetBroadcastHistory.mockResolvedValue([{
+      id: 'envio-1', type: 'promo', created_at, title: 'Bono', body: 'Ver reglas',
+      audience_count: 1, read_count: 1, push_sent_count: 1, push_failed_count: 0,
+    }])
+    render(<BroadcastHistoryPage />)
+    expect(await screen.findByText(expected)).toBeVisible()
+  })
+
   it('muestra loading y luego historial con estadisticas de envio', async () => {
     mockGetBroadcastHistory.mockResolvedValue([
       {

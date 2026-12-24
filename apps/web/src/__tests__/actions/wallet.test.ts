@@ -66,6 +66,47 @@ describe('Wallet Server Actions', () => {
 
   // ── getWalletData ─────────────────────────────────────────
 
+  it('bloquea saldo, actividad y depósito si la sesión viene con error', async () => {
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'yo' } }, error: new Error('sesión') })
+    await expect(getWalletData()).resolves.toHaveProperty('error')
+    await expect(getWalletHistory()).resolves.toHaveProperty('error')
+    await expect(createDepositRequest(10000, 'user-1/prueba.jpg')).resolves.toHaveProperty('error')
+    expect(mockSupabase.from).not.toHaveBeenCalled()
+  })
+
+  it('no registra un depósito si la consulta devuelve billetera y error', async () => {
+    mockSupabase.from.mockReturnValueOnce(createQueryBuilder({
+      single: async () => ({ data: { id: 'w' }, error: new Error('denegado') }),
+    }))
+    await expect(createDepositRequest(10000, 'user-1/prueba.jpg')).resolves.toHaveProperty('error')
+    expect(mockSupabase.from).not.toHaveBeenCalledWith('deposit_requests')
+  })
+
+  it('distingue una billetera que no se pudo crear de una billetera sin movimientos', async () => {
+    mockSupabase.from.mockReturnValue(createQueryBuilder({
+      single: async () => ({ data: null, error: new Error('denegado') }),
+    }))
+    await expect(getWalletData()).resolves.toHaveProperty('error')
+  })
+
+  it.each(['ledger', 'deposit_requests', 'withdrawal_requests'])('no presenta un historial incompleto si falla %s', async broken => {
+    mockSupabase.from.mockImplementation((table: string) => createQueryBuilder({
+      maybeSingle: async () => ({ data: { id: 'w' } }),
+      limit: async () => ({ data: [], error: table === broken ? new Error('denegado') : null }),
+    }))
+    await expect(getWalletHistory()).resolves.toHaveProperty('error')
+    await expect(getWalletData()).resolves.toHaveProperty('error')
+  })
+
+  it('normaliza listas ausentes sin errores en el resumen y el historial', async () => {
+    mockSupabase.from.mockReturnValue(createQueryBuilder({
+      maybeSingle: async () => ({ data: { id: 'w' } }),
+      limit: async () => ({ data: null, error: null }),
+    }))
+    await expect(getWalletHistory()).resolves.toEqual({ transactions: [] })
+    await expect(getWalletData()).resolves.toMatchObject({ wallet: { id: 'w' }, transactions: [] })
+  })
+
   describe('getWalletData', () => {
     it('returns error when user is not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
@@ -120,7 +161,7 @@ describe('Wallet Server Actions', () => {
           limit: jest.fn().mockResolvedValue({
             data: [{
               id: 'dr-1', status: 'pending', amount_cents: 50000,
-              created_at: older.toISOString(), proof_url: '/proof.jpg', observations: null,
+              created_at: older.toISOString(), proof_url: 'user-1/proof.jpg', observations: null,
             }],
             error: null,
           }),
@@ -188,6 +229,7 @@ describe('Wallet Server Actions', () => {
           limit: jest.fn().mockResolvedValue({
             data: [
               { id: 'dr-completed', status: 'completed', amount_cents: 50000, created_at: new Date().toISOString() },
+              { id: 'dr-approved', status: 'approved', amount_cents: 50000, created_at: new Date().toISOString() },
               { id: 'dr-pending', status: 'pending', amount_cents: 30000, created_at: new Date().toISOString() },
             ],
             error: null,
@@ -296,6 +338,7 @@ describe('Wallet Server Actions', () => {
           limit: jest.fn().mockResolvedValue({
             data: [
               { id: 'wr-completed', status: 'completed', amount_cents: 50000, created_at: '2026-06-22T08:00:00.000Z' },
+              { id: 'wr-approved', status: 'approved', amount_cents: 50000, created_at: '2026-06-22T08:00:00.000Z' },
               { id: 'wr-rejected', status: 'rejected', amount_cents: 75000, created_at: '2026-06-22T10:00:00.000Z', observations: 'Cuenta inválida' },
             ],
             error: null,
@@ -322,14 +365,26 @@ describe('Wallet Server Actions', () => {
   describe('createDepositRequest', () => {
     it('returns error when user is not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
-      const result = await createDepositRequest(10000, '/proof.jpg');
+      const result = await createDepositRequest(10000, 'user-1/proof.jpg');
       expect(result).toEqual({ error: 'No authenticated' });
     });
 
     it('returns validation error for invalid amount', async () => {
-      const result = await createDepositRequest(0, '/proof.jpg');
+      const result = await createDepositRequest(0, 'user-1/proof.jpg');
       expect(result.error).toBeDefined();
     });
+
+    it.each([9999.99, 10000.01, 50000000.01])('no redondea %s para pasar los límites', async amount => {
+      await expect(createDepositRequest(amount, 'user-1/proof.jpg')).resolves.toHaveProperty('error')
+      expect(mockSupabase.from).not.toHaveBeenCalled()
+    })
+
+    it.each(['user-2/proof.jpg', 'user-1/../user-2/a.png', 'user-1/', 'user-1/..', 'user-1/%2e%2e%2fa.png', null])(
+      'no acepta un comprobante fuera del directorio del emisor (%s)', async path => {
+        await expect(createDepositRequest(10000, path as string)).resolves.toHaveProperty('error')
+        expect(mockSupabase.from).not.toHaveBeenCalled()
+      },
+    )
 
     it('returns error when wallet is not found', async () => {
       const builder = createQueryBuilder({
@@ -337,7 +392,7 @@ describe('Wallet Server Actions', () => {
       });
       mockSupabase.from.mockReturnValue(builder);
 
-      const result = await createDepositRequest(10000, '/proof.jpg');
+      const result = await createDepositRequest(10000, 'user-1/proof.jpg');
       expect(result).toEqual({ error: 'Wallet not found' });
     });
 
@@ -352,7 +407,7 @@ describe('Wallet Server Actions', () => {
       };
       mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
 
-      const result = await createDepositRequest(10000, '/proof.jpg');
+      const result = await createDepositRequest(10000, 'user-1/proof.jpg');
       expect(result).toEqual({ error: 'duplicate key' });
     });
 
@@ -367,8 +422,8 @@ describe('Wallet Server Actions', () => {
       };
       mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
 
-      const result = await createDepositRequest(10000, '/proof.jpg', 'Test observation');
-      expect(result).toEqual({ success: true, proofUrl: '/proof.jpg' });
+      const result = await createDepositRequest(10000, 'user-1/proof.jpg', 'Test observation');
+      expect(result).toEqual({ success: true, proofUrl: 'user-1/proof.jpg' });
     });
 
     it('stores null observations when text validation fails', async () => {
@@ -381,9 +436,9 @@ describe('Wallet Server Actions', () => {
       };
       mockSupabase.from.mockImplementation((table: string) => fromCalls[table] ?? createQueryBuilder());
 
-      const result = await createDepositRequest(10000, '/proof.jpg', 'x'.repeat(501));
+      const result = await createDepositRequest(10000, 'user-1/proof.jpg', 'x'.repeat(501));
 
-      expect(result).toEqual({ success: true, proofUrl: '/proof.jpg' });
+      expect(result).toEqual({ success: true, proofUrl: 'user-1/proof.jpg' });
       expect(insert).toHaveBeenCalledWith(expect.objectContaining({ observations: null }));
     });
   });
@@ -408,6 +463,7 @@ describe('Wallet Server Actions', () => {
         limit: jest.fn().mockResolvedValue({
           data: [
             { id: 'wr-completed', status: 'completed', amount_cents: 50000, created_at: '2026-06-22T08:00:00.000Z' },
+            { id: 'wr-approved', status: 'approved', amount_cents: 50000, created_at: '2026-06-22T08:00:00.000Z' },
             { id: 'wr-pending', status: 'pending', amount_cents: 30000, created_at: '2026-06-22T10:00:00.000Z' },
           ],
           error: null,
@@ -434,6 +490,7 @@ describe('Wallet Server Actions', () => {
         limit: jest.fn().mockResolvedValue({
           data: [
             { id: 'dr-completed', status: 'completed', amount_cents: 50000, created_at: '2026-06-22T09:00:00.000Z' },
+            { id: 'dr-approved', status: 'approved', amount_cents: 50000, created_at: '2026-06-22T09:00:00.000Z' },
             { id: 'dr-rejected', status: 'rejected', amount_cents: 75000, created_at: '2026-06-22T11:00:00.000Z' },
           ],
           error: null,
@@ -464,7 +521,7 @@ describe('Wallet Server Actions', () => {
       error: {}, // sin issues
     })
 
-    const result = await createDepositRequest(10000, '/proof.jpg')
+    const result = await createDepositRequest(10000, 'user-1/proof.jpg')
 
     expect(result).toEqual({ error: 'Monto inválido' })
   });

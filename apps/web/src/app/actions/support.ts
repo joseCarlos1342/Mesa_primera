@@ -90,8 +90,8 @@ type ActionResult<T = void> = { data: T; error?: never } | { data?: never; error
 
 async function getAuthenticatedUser() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { supabase: null, user: null, error: 'No autenticado' } as const
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (error || !user) return { supabase: null, user: null, error: 'No autenticado' } as const
   return { supabase, user, error: null } as const
 }
 
@@ -104,10 +104,10 @@ async function supportAccess(supabase: Awaited<ReturnType<typeof createClient>>)
 
 export async function createSupportIssue(input: z.input<typeof supportIssueSchema>): Promise<ActionResult<{ ticket_id: string; message_id: string }>> {
   const parsed = supportIssueSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El reclamo es inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
   const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   const issue = parsed.data
   const { data, error } = await supabase.rpc('create_support_issue', {
@@ -125,10 +125,10 @@ export async function createSupportIssue(input: z.input<typeof supportIssueSchem
 
 export async function resolveSupportIssueAdjustment(input: z.input<typeof supportIssueAdjustmentSchema>): Promise<ActionResult<{ ledger_id: string; balance_after: number }>> {
   const parsed = supportIssueAdjustmentSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El ajuste es inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
   const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
   const { admin, error: denied } = await supportAccess(supabase)
   if (!admin) return { error: denied || 'Acceso denegado' }
 
@@ -140,15 +140,16 @@ export async function resolveSupportIssueAdjustment(input: z.input<typeof suppor
   }) as { data: { success: boolean; error?: string; ledger_id?: string; balance_after?: number } | null; error: { message: string } | null }
 
   if (error) return { error: 'No fue posible aplicar el ajuste' }
-  if (!data?.success || !data.ledger_id || data.balance_after === undefined) return { error: 'No fue posible aplicar el ajuste' }
+  if (data?.success !== true || typeof data.ledger_id !== 'string' || !data.ledger_id.trim()
+      || typeof data.balance_after !== 'number' || !Number.isSafeInteger(data.balance_after) || data.balance_after < 0) return { error: 'No fue posible aplicar el ajuste' }
   return { data: { ledger_id: data.ledger_id, balance_after: data.balance_after } }
 }
 
 // ─── Create Ticket ──────────────────────────────────────────
 
 export async function createSupportTicket(ticketId: string, message: string): Promise<ActionResult<{ ticket_id: string; message_id: string }>> {
-  const { supabase, user, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
+  const { supabase, error: authError } = await getAuthenticatedUser()
+  if (authError !== null) return { error: authError }
 
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const parsed = messageSchema.safeParse(message)
@@ -168,8 +169,8 @@ export async function appendSupportMessage(
   ticketId: string,
   message: string
 ): Promise<ActionResult<{ message_id: string; from: 'player' | 'admin' }>> {
-  const { supabase, user, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
+  const { supabase, error: authError } = await getAuthenticatedUser()
+  if (authError !== null) return { error: authError }
 
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const parsed = messageSchema.safeParse(message)
@@ -200,8 +201,8 @@ export async function appendSupportMessage(
 export async function closeSupportTicket(
   ticketId: string
 ): Promise<ActionResult<{ closed_by_role: 'player' | 'admin' }>> {
-  const { supabase, user, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
+  const { supabase, error: authError } = await getAuthenticatedUser()
+  if (authError !== null) return { error: authError }
 
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const { admin, error: denied } = await supportAccess(supabase)
@@ -222,7 +223,7 @@ export async function closeSupportTicket(
 
 export async function getSupportTicket(ticketId: string): Promise<ActionResult<SupportTicket>> {
   const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const { error: denied } = await supportAccess(supabase)
@@ -244,7 +245,7 @@ export async function getSupportTicketHistory(ticketId: string): Promise<ActionR
   attachments: SupportAttachment[]
 }>> {
   const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const { error: denied } = await supportAccess(supabase)
@@ -277,7 +278,7 @@ export async function getSupportTicketHistory(ticketId: string): Promise<ActionR
 
 export async function listUserTickets(): Promise<ActionResult<SupportTicket[]>> {
   const { supabase, user, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   const { data, error } = await supabase
     .from('support_tickets')
@@ -295,7 +296,7 @@ type AdminSupportTicket = SupportTicket & { user: { username: string; full_name:
 
 export async function listAllTickets(filter?: SupportTicketStatus): Promise<ActionResult<AdminSupportTicket[]>> {
   const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
   const { admin, error: denied } = await supportAccess(supabase)
   if (!admin) return { error: denied || 'Acceso denegado' }
   if (filter !== undefined && !supportTicketStatusSchema.safeParse(filter).success) {
@@ -324,7 +325,7 @@ export async function uploadSupportAttachment(
   formData: FormData
 ): Promise<ActionResult<SupportAttachment>> {
   const { supabase, user, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   if (!ticketIdSchema.safeParse(ticketId).success) return { error: 'El ticket es inválido' }
   const file = formData instanceof FormData && formData.get('file')
@@ -408,7 +409,7 @@ export async function uploadSupportAttachment(
 
 export async function getSupportAttachmentUrl(storagePath: string): Promise<ActionResult<string>> {
   const { supabase, error: authError } = await getAuthenticatedUser()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  if (authError !== null) return { error: authError }
 
   if (!attachmentPath.safeParse(storagePath).success) {
     return { error: 'Ruta de adjunto inválida' }

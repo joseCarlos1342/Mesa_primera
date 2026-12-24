@@ -5,6 +5,13 @@ import { getFriendships, removeFriendship } from '@/app/actions/social-actions'
 import { createClient } from '@/utils/supabase/client'
 import { usePresence } from '@/hooks/usePresence'
 
+const mockCommunity = jest.fn()
+jest.mock('@/components/player/community', () => ({ usePlayerCommunity: () => mockCommunity() }))
+jest.mock('@/components/player/player-directory', () => ({
+  PlayerDirectory: ({ relations }: { relations: { friends: unknown[] } }) =>
+    <section aria-label="Directorio de jugadores">{relations.friends.length} relaciones</section>,
+}))
+
 const searchParamsGet = jest.fn()
 
 jest.mock('next/navigation', () => ({
@@ -123,6 +130,21 @@ describe('FriendsPage', () => {
   afterEach(() => {
     act(() => { jest.runOnlyPendingTimers() })
     jest.useRealTimers()
+  })
+
+  it('abre el directorio con las relaciones cargadas si hay conexión a comunidad', async () => {
+    mockCommunity.mockReturnValue({ presence: { blocked: false } })
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime })
+      render(<FriendsPage />)
+      await user.click(await screen.findByText('Agregar desde vacío'))
+      expect(await screen.findByRole('region', { name: 'Directorio de jugadores' })).toHaveTextContent(
+        String(friendships.friends.length) + ' relaciones',
+      )
+      expect(screen.queryByText('Cerrar agregar amigo')).toBeNull()
+    } finally {
+      mockCommunity.mockReset()
+    }
   })
 
   it('muestra el esqueleto de carga y luego la lista con presencia realtime', async () => {

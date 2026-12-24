@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, onTestFinished, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { ColyseusTestServer, boot } from '@colyseus/testing';
 import { CloseCode } from '@colyseus/sdk';
 import { MesaRoom, type RecoverySnapshotV1 } from '../MesaRoom';
@@ -66,6 +66,8 @@ vi.mock('../../services/SupabaseService', () => {
   return {
     SupabaseService: {
       updatePlayerStats: vi.fn().mockResolvedValue(undefined),
+      upsertTableSeats: vi.fn().mockResolvedValue(true),
+      releaseTableSeats: vi.fn().mockResolvedValue(true),
       getSiteSettings: vi.fn().mockResolvedValue({
         min_bet: 10,
         max_bet: 100,
@@ -87,7 +89,7 @@ vi.mock('../../services/SupabaseService', () => {
       lookupUserByPhone: vi.fn().mockResolvedValue({ success: true, userId: 'u-found', name: 'Found User' }),
       saveReplay: vi.fn().mockResolvedValue(undefined),
       finishGameSession: vi.fn().mockResolvedValue(true),
-      createGameSession: vi.fn().mockResolvedValue(undefined),
+      createGameSession: vi.fn().mockResolvedValue(true),
       validateSupervisionToken: vi.fn().mockResolvedValue({ valid: true, adminId: 'admin-1' }),
        validateRecoveryIdentity: vi.fn().mockResolvedValue(true),
        checkTableAccess: vi.fn().mockResolvedValue({ blocked: false }),
@@ -116,7 +118,8 @@ describe('MesaRoom via Colyseus Testing', () => {
     }, testPort);
   }, 30_000);
 
-  afterAll(async () => {
+  // Una mesa anterior puede vencer su turno y consumir el recibo de la siguiente.
+  afterEach(async () => {
     await colyseus.cleanup();
   }, 30_000);
 
@@ -3972,13 +3975,14 @@ describe('MesaRoom via Colyseus Testing', () => {
     it('distingue el silencio en declaración de la respuesta explícita y conserva la evaluación vigente', async () => {
       const { room, players, declare, inventory, setHands } = await prepare(3);
       setHands([hands[0], hands[2], hands[3]]);
-      const timer = vi.spyOn(room.clock, 'setTimeout');
       room.startPhaseDeclararJuego();
       for (let i = 0; i < 2; i++) {
-        const [expire, ms] = timer.mock.lastCall!;
-        expect(ms).toBe(120_000);
-        room.clearTurnTimer();
-        expire();
+        // El mismo reloj de Colyseus debe vencer. clearTurnTimer cancela la decisión.
+        const timer = room.turnTimer;
+        expect(timer.time).toBe(120_000);
+        timer.tick(119_999 - timer.elapsedTime);
+        expect(players[i].declaredJuego).toBeNull();
+        timer.tick(1);
         expect(players[i].declaredJuego).toBe(i === 0);
       }
       declare(2, false);
@@ -8022,14 +8026,26 @@ describe('MesaRoom via Colyseus Testing', () => {
         expect(room.state.pot).toBe(800);
       });
 
-      it.each([true, false])('no reintegra el exceso ni avanza antes del acuse (confirmado=%s)', async confirmed => {
-        const { room, players, act, inventory } = await betting([900, 500]);
+      async function pendingRefund({ room, players, act }: Awaited<ReturnType<typeof betting>>) {
         const rpc = vi.mocked(SupabaseService.refundPlayer);
         const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
+        const requested = Promise.withResolvers<void>();
+        rpc.mockImplementationOnce(() => {
+          requested.resolve();
+          return receipt.promise;
+        });
         await act(0, 'resto');
         const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        await requested.promise;
+        expect(rpc).toHaveBeenCalledExactlyOnceWith(players[0].supabaseUserId, 400, room.currentGameId,
+          expect.objectContaining({ operationId: expect.stringMatching(/^uncalled-/) }));
+        return { work, receipt, rpc };
+      }
+
+      it.each([true, false])('no reintegra el exceso ni avanza antes del acuse (confirmado=%s)', async confirmed => {
+        const context = await betting([900, 500]);
+        const { room, players, inventory } = context;
+        const { work, receipt } = await pendingRefund(context);
         const before = { pot: room.state.pot, chips: players[0].chips, phase: room.state.phase };
         receipt.resolve(confirmed ? { success: true } : { success: false, error: 'rechazo' });
         await work;
@@ -8039,19 +8055,13 @@ describe('MesaRoom via Colyseus Testing', () => {
         expect(players[0].isAllIn).toBe(!confirmed);
         expect(room.financialReviewLocked).toBe(!confirmed);
         expect(room.state.phase).toBe(confirmed ? 'DESCARTE' : 'APUESTA_4_CARTAS');
-        expect(rpc).toHaveBeenCalledExactlyOnceWith(players[0].supabaseUserId, 400, room.currentGameId,
-          expect.objectContaining({ operationId: expect.stringMatching(/^uncalled-/) }));
         inventory();
       });
 
       it('no liquida el mismo exceso desde segundo avance o reset concurrentes', async () => {
-        const { room, players, act } = await betting([900, 500]);
-        const rpc = vi.mocked(SupabaseService.refundPlayer);
-        const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
-        await act(0, 'resto');
-        const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        const context = await betting([900, 500]);
+        const { room, players } = context;
+        const { work, receipt, rpc } = await pendingRefund(context);
         const turnDuringRefund = room.state.turnPlayerId;
         const competing = room.advanceTurnBetting();
         room.resetRoomState();
@@ -8066,13 +8076,9 @@ describe('MesaRoom via Colyseus Testing', () => {
       });
 
       it.each(['reset', 'dispose'] as const)('QA Lote 4: %s justo tras el acuse nunca devuelve el aporte bruto anterior', async close => {
-        const { room, players, act } = await betting([900, 500]);
-        const rpc = vi.mocked(SupabaseService.refundPlayer);
-        const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
-        await act(0, 'resto');
-        const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        const context = await betting([900, 500]);
+        const { room, players } = context;
+        const { work, receipt, rpc } = await pendingRefund(context);
         receipt.resolve({ success: true });
         queueMicrotask(() => close === 'reset' ? room.resetRoomState() : room.onDispose());
         await work;
@@ -8081,16 +8087,12 @@ describe('MesaRoom via Colyseus Testing', () => {
       });
 
       it('QA Lote 4: un ajuste externo entre commit y acuse no inventa fichas ni consume el cursor', async () => {
-        const { room, players, act } = await betting([900, 500]);
+        const context = await betting([900, 500]);
+        const { room, players } = context;
         const [bettor] = players;
         const userId = bettor.supabaseUserId;
         setWalletCursor(room, userId, 10);
-        const rpc = vi.mocked(SupabaseService.refundPlayer);
-        const receipt = Promise.withResolvers<Awaited<ReturnType<typeof SupabaseService.refundPlayer>>>();
-        rpc.mockReturnValueOnce(receipt.promise);
-        await act(0, 'resto');
-        const work = act(1, 'resto');
-        await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+        const { work, receipt } = await pendingRefund(context);
         const movements = vi.mocked(SupabaseService.getExternalWalletMovements);
         movements.mockResolvedValueOnce([{ sequence: 12, type: 'adjustment', direction: 'debit', amount_cents: 200 }]);
         await syncPlayerWallet(room, userId);
@@ -9019,97 +9021,54 @@ describe('MesaRoom via Colyseus Testing', () => {
   // ───────────────────────────────────────────────────────────
 
   describe('lookup-player', () => {
-    it('returns lookup result for valid phone', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-1' });
-
+    it.each([
+      { phone: '3001234567', expected: { success: true, userId: 'u-found' } },
+      { phone: undefined, expected: { success: false, error: 'Número inválido' } },
+      { phone: 12345, expected: { success: false, error: 'Número inválido' } },
+      { phone: '3007654321', expected: { success: false, error: 'Error al buscar usuario' } },
+    ])('correlaciona el resultado de teléfono $phone con su consulta', async ({ phone, expected }) => {
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', { tableId: 'test-lookup' });
       const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l1', userId: 'supa-l1', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', { phone: '3001234567' });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(true);
-      expect(lookupResult.userId).toBe('u-found');
+      if (phone === '3007654321') vi.mocked(SupabaseService.lookupUserByPhone).mockRejectedValueOnce(new Error('DB down'));
+      const message = { phone, requestId: 'consulta-1' };
+      const received = p1.waitForMessage('lookup-result');
+      p1.send('lookup-player', message);
+      await expect(received).resolves.toMatchObject({ ...expected, requestId: message.requestId });
     });
 
-    it('returns error for missing phone', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-2' });
-
+    it('correlaciona búsquedas simultáneas aunque se resuelvan en orden inverso', async () => {
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', { tableId: 'lookup-overlap' });
       const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l2', userId: 'supa-l2', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', {});
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(false);
-      expect(lookupResult.error).toBe('Número inválido');
+      const first = Promise.withResolvers<{ success: boolean; userId: string }>();
+      const lookup = vi.mocked(SupabaseService.lookupUserByPhone);
+      lookup.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ success: true, userId: 'otro' });
+      const latest = p1.waitForMessage('lookup-result');
+      p1.send('lookup-player', { phone: '3001234567', requestId: 'a' });
+      p1.send('lookup-player', { phone: '3007654321', requestId: 'b' });
+      const result: unknown = await latest;
+      const delayed = p1.waitForMessage('lookup-result');
+      first.resolve({ success: true, userId: 'original' });
+      await expect(delayed).resolves.toEqual({ requestId: 'a', success: true, userId: 'original' });
+      expect(result).toEqual({ requestId: 'b', success: true, userId: 'otro' });
     });
 
-    it('returns error for non-string phone', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-3' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l3', userId: 'supa-l3', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', { phone: 12345 });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(false);
-    });
-
-    it('handles service error gracefully', async () => {
-      vi.mocked(SupabaseService.lookupUserByPhone).mockRejectedValueOnce(new Error('DB down'));
-
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-4' });
-
-      const p1 = await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l4', userId: 'supa-l4', chips: 10_000_000 });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      let lookupResult: any = null;
-      p1.onMessage('lookup-result', (msg: any) => { lookupResult = msg; });
-
-      p1.send('lookup-player', { phone: '3001234567' });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupResult).not.toBeNull();
-      expect(lookupResult.success).toBe(false);
-      expect(lookupResult.error).toBe('Error al buscar usuario');
-    });
-
-    it('spectator cannot lookup (silently ignored)', async () => {
-      const room = await colyseus.createRoom<any>('mesa_primera', { tableId: 'test-lookup-5' });
-
+    it('procesa el mensaje del espectador sin consultar teléfonos ni enviar datos', async () => {
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', { tableId: 'test-lookup-5' });
       await colyseus.connectTo(room, { nickname: 'P1', deviceId: 'dev-l5', userId: 'supa-l5', chips: 10_000_000 });
       const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
-
-      await new Promise(r => setTimeout(r, 100));
-
-      const lookupSpy = vi.mocked(SupabaseService.lookupUserByPhone);
-      const callsBefore = lookupSpy.mock.calls.length;
-
-      admin.send('lookup-player', { phone: '3001234567' });
-      await new Promise(r => setTimeout(r, 200));
-
-      expect(lookupSpy.mock.calls.length).toBe(callsBefore);
+      const serverClient = room.spectators.get(admin.sessionId)!;
+      const send = vi.spyOn(serverClient, 'send');
+      const lookup = vi.mocked(SupabaseService.lookupUserByPhone).mockClear();
+      const received = room.waitForMessage('lookup-player');
+      admin.send('lookup-player', { phone: '3001234567', requestId: 'supervision' });
+      const [sender] = await received;
+      expect(sender).toBe(serverClient);
+      expect(lookup).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalledWith('lookup-result', expect.anything());
     });
   });
 
+  // ───────────────────────────────────────────────────────────
   // ───────────────────────────────────────────────────────────
   // transfer handler
   // ───────────────────────────────────────────────────────────
@@ -11852,30 +11811,28 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(internalRoom.piqueReopenActive).toBe(true);
     });
 
-    it('fallback to startPhase3 when startSeatIdx is -1', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
+    it.each([false, true])('respeta los turnos pendientes al perder el ancla del pique (todos actuaron=%s)', async acted => {
+      const { room, internalRoom, ids, players } = await createMesaTestContext(colyseus, {
         tableId: 'test-atp2-fallback',
         playerCount: 3,
       });
-
       internalRoom.seatOrder = ids;
       room.state.phase = 'PIQUE';
       room.state.activeManoId = 'nonexistent-id';
       room.state.turnPlayerId = 'another-nonexistent';
-      players[0].isFolded = false;
-      players[0].hasActed = false;
-      players[0].connected = true;
-      players[1].isFolded = false;
-      players[1].hasActed = false;
-      players[1].connected = true;
-      players[2].isFolded = false;
-      players[2].hasActed = false;
-      players[2].connected = true;
+      for (const player of players) {
+        player.isFolded = false;
+        player.hasActed = acted;
+        player.connected = true;
+        player.isWaiting = false;
+      }
 
       internalRoom.advanceTurnPhase2('nonexistent');
-      await new Promise(r => setTimeout(r, 300));
-
-      expect(room.state.phase).toBe('COMPLETAR');
+      expect(room.state.phase).toBe(acted ? 'COMPLETAR' : 'PIQUE');
+      if (!acted) {
+        expect(room.state.turnPlayerId).toBe(ids[0]);
+        expect(internalRoom.turnTimer.active).toBe(true);
+      }
     });
   });
 
@@ -14736,33 +14693,18 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
   });
 
-  describe('admin:kick — message handler', () => {
-    it('kicks target player when admin spectator sends kick', async () => {
-      const { internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-kick-b4', playerCount: 3
-      });
-
-      // Add a spectator admin
-      const adminClient = await colyseus.connectTo(internalRoom as any, {
-        userId: 'admin-x',
-        username: 'Admin',
-        avatarUrl: '',
-        chips: 10_000_000,
-        spectate: true,
-        adminToken: 'valid-token',
-      });
-      await new Promise(r => setTimeout(r, 200));
-
-      internalRoom.spectators.set(adminClient.sessionId, adminClient);
-
-      const targetId = ids[1];
-      const targetNickname = players[1].nickname;
-
-      adminClient.send('admin:kick', { playerId: targetId });
-      await new Promise(r => setTimeout(r, 500));
-
-      expect(internalRoom.state.lastAction).toContain('retirado por el admin');
+  it('una supervisión autenticada puede retirar a un jugador sin ocupar un asiento', async () => {
+    const { room, ids, players } = await createMesaTestContext(colyseus, {
+      tableId: 'admin-kick-b4', playerCount: 3,
     });
+    const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+    expect(SupabaseService.validateSupervisionToken).toHaveBeenCalledWith('valid-token', room.roomId);
+    expect(room.state.players.has(admin.sessionId)).toBe(false);
+    const received = room.waitForMessage('admin:kick');
+    admin.send('admin:kick', { playerId: ids[1] });
+    await received;
+    expect(room.state.lastAction).toBe(`${players[1].nickname} fue retirado por el admin`);
+    expect([...room.state.players.keys()]).toEqual([ids[0], ids[2]]);
   });
 
   describe('transfer — regla de mano activa', () => {
@@ -17883,42 +17825,33 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
   });
 
-  describe('Batch 7: admin messages', () => {
-    it('admin:kick removes target player', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-kick-7', playerCount: 3
+  describe('Moderación mediante WebSocket', () => {
+    it.each([['admin:kick', 4403], ['admin:ban', 4002]] as const)(
+      '%s cierra únicamente el transporte del jugador indicado con el código %i', async (message, code) => {
+        const { room, clients, ids } = await createMesaTestContext(colyseus, {
+          tableId: 'moderacion-' + code, playerCount: 2,
+        });
+        const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+        const closed = new Promise<number>(resolve => clients[0].onLeave(value => resolve(value)));
+        admin.send(message, { playerId: ids[0] });
+        await expect(closed).resolves.toBe(code);
+        expect([...room.state.players.keys()]).toEqual([ids[1]]);
       });
-      // Make client[2] a spectator (admin)
-      internalRoom.spectators.set(clients[2].sessionId, clients[2] as any);
 
-      { const _p = room.waitForMessage('admin:kick'); clients[2].send('admin:kick', { playerId: ids[0] }); await _p; }
-
-      expect(internalRoom.state.players.has(ids[0])).toBe(false);
-    });
-
-    it('admin:mute sends muted message to target', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-mute-7', playerCount: 3
-      });
-      internalRoom.spectators.set(clients[2].sessionId, clients[2] as any);
-      // Ensure clientMap has the target
-      internalRoom.clientMap.set(ids[0], clients[0] as any);
-
-      { const _p = room.waitForMessage('admin:mute'); clients[2].send('admin:mute', { playerId: ids[0], reason: 'Too loud' }); await _p; }
-
-      // Should not throw; message sent to target
-      expect(internalRoom.state.players.has(ids[0])).toBe(true);
-    });
-
-    it('admin:ban removes target player', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'admin-ban-7', playerCount: 3
-      });
-      internalRoom.spectators.set(clients[2].sessionId, clients[2] as any);
-
-      { const _p = room.waitForMessage('admin:ban'); clients[2].send('admin:ban', { playerId: ids[0] }); await _p; }
-
-      expect(internalRoom.state.players.has(ids[0])).toBe(false);
+    it('admin:mute entrega el motivo al destinatario sin retirarlo', async () => {
+      vi.stubEnv('REDIS_URL', 'redis://test');
+      try {
+        const { room, clients, ids } = await createMesaTestContext(colyseus, {
+          tableId: 'admin-mute-7', playerCount: 2,
+        });
+        const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+        const muted = new Promise<unknown>(resolve => clients[0].onMessage('admin:muted', resolve));
+        admin.send('admin:mute', { playerId: ids[0], reason: 'Ruido' });
+        await expect(muted).resolves.toEqual({ muted: true, reason: 'Ruido' });
+        expect([...room.state.players.keys()]).toEqual(ids);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 
@@ -18490,19 +18423,13 @@ describe('MesaRoom via Colyseus Testing', () => {
     });
   });
 
-  describe('Batch 8: admin:kick with non-existent target (L819)', () => {
-    it('returns early when target player does not exist', async () => {
-      const { room, internalRoom, clients, ids, players } = await createMesaTestContext(colyseus, {
-        tableId: 'kick-notarget-8', playerCount: 2
-      });
-      internalRoom.spectators.set(clients[0].sessionId, clients[0] as any);
-
-      clients[0].send('admin:kick', { playerId: 'nonexistent-player' });
-      await new Promise(r => setTimeout(r, 200));
-
-      // All original players still present
-      expect(internalRoom.state.players.size).toBe(2);
-    });
+  it('la expulsión de un destinatario inexistente conserva los asientos', async () => {
+    const { room, ids } = await createMesaTestContext(colyseus, { tableId: 'kick-notarget-8', playerCount: 2 });
+    const admin = await colyseus.connectTo(room, { spectator: true, supervisionToken: 'valid-token' });
+    const received = room.waitForMessage('admin:kick');
+    admin.send('admin:kick', { playerId: 'nonexistent-player' });
+    await received;
+    expect([...room.state.players.keys()]).toEqual(ids);
   });
 
   describe('Batch 8: request-resync guard — no cards (L859)', () => {
@@ -19086,28 +19013,33 @@ describe('MesaRoom via Colyseus Testing', () => {
       expect(internalRoom.turnTimer).toBeUndefined();
       expect(internalRoom.showdownAutoTimer).toBeUndefined();
 
-      const ana = await colyseus.connectTo(room, {
-        userId: 'user-a', nickname: 'Otra Ana', avatarUrl: 'other', chips: 10_000_000,
+      // Vuelve primero quien tiene el turno. La mesa aún espera al resto.
+      const beto = await colyseus.connectTo(room, {
+        userId: 'user-b', nickname: 'Otro Beto', avatarUrl: 'other', chips: 10_000_000,
       });
-      expect(internalRoom.seatOrder).toEqual([ana.sessionId, 'old-session-b']);
-      expect(room.state.players.get(ana.sessionId)?.totalMainBet).toBe(1_000_000);
-      expect(room.state.players.get(ana.sessionId)?.connected).toBe(true);
+      expect(internalRoom.seatOrder).toEqual(['old-session-a', beto.sessionId]);
+      expect(room.state.turnPlayerId).toBe(beto.sessionId);
+      expect(room.state.players.get(beto.sessionId)?.hasActed).toBe(false);
       expect(internalRoom.turnTimer).toBeUndefined();
-
-      room.state.turnPlayerId = ana.sessionId;
-      room.state.players.get(ana.sessionId)!.hasActed = false;
-      ana.send('action', { action: 'paso' });
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(room.state.players.get(ana.sessionId)?.hasActed).toBe(false);
+      const synced = new Promise<void>(resolve => beto.onMessage('room-config', () => resolve()));
+      beto.send('action', { action: 'paso' });
+      beto.send('request-resync');
+      await synced;
+      expect(room.state.players.get(beto.sessionId)?.hasActed).toBe(false);
+      expect(room.state.turnPlayerId).toBe(beto.sessionId);
 
       await expect(colyseus.connectTo(room, {
         userId: 'outsider', nickname: 'Outsider', avatarUrl: 'outsider', chips: 10_000_000,
       })).rejects.toThrow('recuperación');
       expect(room.state.players.size).toBe(2);
 
-      const beto = await colyseus.connectTo(room, {
-        userId: 'user-b', nickname: 'Otro Beto', avatarUrl: 'other', chips: 10_000_000,
+      const ana = await colyseus.connectTo(room, {
+        userId: 'user-a', nickname: 'Otra Ana', avatarUrl: 'other', chips: 10_000_000,
       });
+      expect(room.state.players.get(ana.sessionId)?.totalMainBet).toBe(1_000_000);
+      expect(room.state.players.get(ana.sessionId)?.connected).toBe(true);
+      expect(room.state.activeManoId).toBe(ana.sessionId);
+      expect(room.state.turnPlayerId).toBe(beto.sessionId);
        expect(internalRoom.seatOrder).toEqual([ana.sessionId, beto.sessionId]);
        expect(room.state.players.get(beto.sessionId)?.declinedGuerraJuegoBet).toBe(true);
        expect(internalRoom.recoveryLocked).toBe(false);
@@ -19258,6 +19190,67 @@ describe('MesaRoom via Colyseus Testing', () => {
       };
     }
 
+    function pendingRecovery() {
+      const snapshot = createStableRecoverySnapshot('PIQUE');
+      snapshot.runtime.piqueRoundNo = 2;
+      snapshot.runtime.piqueContributions = [['old-a', 200_000]];
+      snapshot.runtime.piqueStaked = [['old-a', 200_000], ['old-b', 0]];
+      snapshot.runtime.pendingPiqueSettlement = {
+        gameId: snapshot.currentGameId, operationId: 'pique-2', roundNo: 2,
+        winnerSessionId: 'old-a', winnerUserId: 'user-0', refundCents: 200_000,
+        payers: [{sessionId:'old-b', userId:'user-1', owedCents:500_000, chargedCents:125_000}],
+        aborting: false, attempts: 1,
+      };
+      return snapshot;
+    }
+
+    it.each(['CLEANUP','REOPEN_BETTING'] as const)('restaura el pique pendiente sin cobrarlo de nuevo al continuar por %s', async continuation => {
+      const snapshot = pendingRecovery();
+      snapshot.runtime.pendingPiqueContinuation = continuation;
+      const refunds = vi.mocked(SupabaseService.refundPlayer).mockClear();
+      const settle = vi.mocked(SupabaseService.settlePiqueRestart).mockClear();
+      const room = await colyseus.createRoom<MesaRoom>('mesa_primera', {
+        recovery:snapshot, recoveryContext:{ownerId:'owner',fence:3,checkpointVersion:7},
+      });
+      snapshot.runtime.pendingPiqueSettlement!.payers[0].chargedCents = 500_000;
+      expect(room.pendingPiqueSettlement).toMatchObject({operationId:'pique-2',payers:[{userId:'user-1',chargedCents:125_000}]});
+      expect(room.pendingPiqueContinuation).toBe(continuation);
+      expect(room.piqueStaked).toEqual(new Map([['old-a',200_000],['old-b',0]]));
+      expect(room.recoveryLocked).toBe(true);
+      expect(room.turnTimer).toBeUndefined();
+      expect(settle).not.toHaveBeenCalled();
+      expect(refunds).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {runtime:[]}, {runtime:null}, {runtime:'ninguno'},
+      {pendingPiqueSettlement:[]}, {pendingPiqueSettlement:42}, {pendingPiqueSettlement:{}},
+      {piqueStaked:[['old-a',-1]]}, {piqueStaked:[['old-a',0.5]]},
+      {pendingPiqueContinuation:'NINGUNA'}, {pendingPiqueReopenCallers:[null]},
+      {pendingPiqueReopenCallers:[{playerId:'old-b',amount:0.1}]},
+    ])('rechaza el runtime corrupto antes de consultar el ledger (%j)', async invalid=>{
+      const snapshot=pendingRecovery();
+      if ('runtime' in invalid) Object.assign(snapshot,invalid);
+      else Object.assign(snapshot.runtime,invalid);
+      const verify=vi.mocked(SupabaseService.verifyRecoveryFinancials).mockClear();
+      await expect(colyseus.createRoom<MesaRoom>('mesa_primera',{ recovery:snapshot })).rejects.toThrow('Snapshot de recuperación inválido');
+      expect(verify).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {operationId:''},{gameId:''},{roundNo:0},{winnerSessionId:0},{winnerUserId:''},
+      {refundCents:0},{aborting:1},{attempts:1.5},{payers:null},{payers:[null]},
+      ...[{userId:''},{owedCents:0},{chargedCents:12.5},{chargedCents:-1},{chargedCents:501}].map(change=>({
+        payers:[{sessionId:'old-b',userId:'user-1',owedCents:500,chargedCents:100,...change}],
+      })),
+    ])('impide una liquidación pendiente inválida antes de consultar el ledger (%j)',async invalid=>{
+      const snapshot=pendingRecovery();
+      Object.assign(snapshot.runtime.pendingPiqueSettlement!,invalid);
+      const verify=vi.mocked(SupabaseService.verifyRecoveryFinancials).mockClear();
+      await expect(colyseus.createRoom<MesaRoom>('mesa_primera',{recovery:snapshot})).rejects.toThrow('Snapshot de recuperación inválido');
+      expect(verify).not.toHaveBeenCalled();
+    });
+
     async function heartbeatRoom() {
       const room = await colyseus.createRoom<MesaRoom>('mesa_primera', {
         recovery: createStableRecoverySnapshot('PIQUE'),
@@ -19276,6 +19269,107 @@ describe('MesaRoom via Colyseus Testing', () => {
       } finally { pauseUnlock.mockRestore(); }
       return room;
     }
+
+    it.each(['estado inválido','turno ausente','orden incompleto','escritura interrumpida','confirmación perdida','permiso rechazado','cambio de roster'])(
+      'conserva el bloqueo y los aportes durante la reanudación ante %s', async cause => {
+        const room = await heartbeatRoom();
+        const save = vi.mocked(SupabaseService.recordRecoveryRosterCheckpoint).mockClear();
+        const resolve = vi.mocked(SupabaseService.resolveRecoveryIncident).mockClear();
+        const renew = vi.mocked(SupabaseService.renewResumedGameLease).mockClear();
+        const alert = vi.mocked(AlertService.recoveryManualReview).mockClear();
+        vi.mocked(SupabaseService.refundPlayer).mockClear();
+        vi.mocked(SupabaseService.awardPot).mockClear();
+        const originalPot = room.state.pot;
+        const chips = Array.from(room.state.players.values(), player => player.chips);
+        const discard = vi.spyOn(room, 'disconnect').mockResolvedValue(undefined);
+        const invalid = ['estado inválido','turno ausente','orden incompleto'].includes(cause);
+        if (cause === 'estado inválido') room.state.activeManoId = 'jugador-ausente';
+        if (cause === 'turno ausente') room.state.turnPlayerId = 'jugador-ausente';
+        if (cause === 'orden incompleto') room.seatOrder.pop();
+        if (cause === 'escritura interrumpida') save.mockRejectedValueOnce(Error('falló la copia'));
+        if (cause === 'confirmación perdida') {
+          resolve.mockResolvedValueOnce({success:false, updated:false, uncertain:true});
+          vi.mocked(SupabaseService.confirmRecoveryResumed).mockResolvedValueOnce(false);
+          alert.mockRejectedValueOnce(Error('canal no disponible'));
+        }
+        if (cause === 'permiso rechazado') {
+          renew.mockResolvedValueOnce(false);
+          alert.mockRejectedValueOnce(Error('canal no disponible'));
+        }
+        if (cause === 'cambio de roster') renew.mockImplementationOnce(async () => {
+          room.noteRecoveryRosterChange();
+          return true;
+        });
+        try {
+          await room.unlockRecoveryWhenRosterReturns();
+          expect(room.recoveryLocked).toBe(true);
+          expect(room.turnTimer).toBeUndefined();
+          expect(save).toHaveBeenCalledTimes(invalid ? 0 : 1);
+          expect(resolve).toHaveBeenCalledTimes(invalid || cause === 'escritura interrumpida' ? 0 : 1);
+          expect(renew).toHaveBeenCalledTimes(['permiso rechazado','cambio de roster'].includes(cause) ? 1 : 0);
+          expect(discard).toHaveBeenCalledTimes(cause === 'permiso rechazado' ? 0 : 1);
+          expect(room.financialReviewLocked).toBe(cause === 'permiso rechazado');
+          expect(alert).toHaveBeenCalledTimes(['confirmación perdida','permiso rechazado'].includes(cause) ? 1 : 0);
+          expect(room.state.pot).toBe(originalPot);
+          expect(Array.from(room.state.players.values(), player => player.chips)).toEqual(chips);
+          expect(SupabaseService.refundPlayer).not.toHaveBeenCalled();
+          expect(SupabaseService.awardPot).not.toHaveBeenCalled();
+        } finally {
+          discard.mockRestore();
+        }
+      },
+    );
+
+    it.each(['activeManoId','turnPlayerId','phase','partida','orden','asiento'] as const)(
+      'prueba la identidad en la reanudación si cambia %s mientras se guarda la partida', async key => {
+        const room = await heartbeatRoom();
+        const discard = vi.spyOn(room, 'disconnect').mockResolvedValue(undefined);
+        const resolve = vi.mocked(SupabaseService.resolveRecoveryIncident).mockClear();
+        const save = vi.mocked(SupabaseService.recordRecoveryRosterCheckpoint).mockClear();
+        save.mockImplementationOnce(async () => {
+          if (key === 'orden') room.seatOrder.reverse();
+          else if (key === 'asiento') room.seatOrder.pop();
+          else if (key === 'partida') room.currentGameId = 'otra';
+          else if (key === 'phase') room.state.phase = 'DESCARTE';
+          else room.state[key] = room.seatOrder.find(id => id !== room.state[key])!;
+          return true;
+        });
+        try {
+          await room.unlockRecoveryWhenRosterReturns();
+          expect(save).toHaveBeenCalledOnce();
+          expect(resolve).not.toHaveBeenCalled();
+          expect(room.recoveryLocked).toBe(true);
+          expect(room.turnTimer).toBeUndefined();
+          expect(discard).toHaveBeenCalledOnce();
+        } finally {
+          discard.mockRestore();
+        }
+      },
+    );
+
+    it.each(['activeManoId','turnPlayerId','titulares','orden'] as const)(
+      'prueba la identidad en la reanudación antes del guardado cuando cambian %s', async key => {
+        const room = await heartbeatRoom();
+        const discard = vi.spyOn(room, 'disconnect').mockResolvedValue(undefined);
+        const save = vi.mocked(SupabaseService.recordRecoveryRosterCheckpoint).mockClear();
+        const resolve = vi.mocked(SupabaseService.resolveRecoveryIncident).mockClear();
+        if (key === 'orden') room.seatOrder.reverse();
+        else if (key === 'titulares') {
+          const [a,b] = Array.from(room.state.players.values());
+          [a.supabaseUserId,b.supabaseUserId] = [b.supabaseUserId,a.supabaseUserId];
+        } else room.state[key] = room.seatOrder.find(id => id !== room.state[key])!;
+        try {
+          await room.unlockRecoveryWhenRosterReturns();
+          expect(save).not.toHaveBeenCalled();
+          expect(resolve).not.toHaveBeenCalled();
+          expect(discard).toHaveBeenCalledOnce();
+          expect(room.recoveryLocked).toBe(true);
+          expect(room.turnTimer).toBeUndefined();
+        } finally {
+          discard.mockRestore();
+        }
+      },
+    );
 
     it('heartbeat: espera el roster confirmado y serializa renovaciones de la misma mano', async () => {
       const room = await heartbeatRoom();
@@ -19803,17 +19897,22 @@ describe('MesaRoom via Colyseus Testing', () => {
       room.state.pot = 0;
       players.forEach(player => { player.totalMainBet = 0; });
       internalRoom.recoveryGameSessionReady = true;
+      // Se pierde primero el acuse automático y después el primer intento del panel.
+      const finished = vi.mocked(SupabaseService.finishGameSession).mockClear()
+        .mockResolvedValueOnce(false).mockResolvedValueOnce(false);
       const timer = vi.spyOn(internalRoom.clock, 'setTimeout');
       await internalRoom.finishApuesta4WithoutOpponents([players[0]], 'pique');
       const cleanup = timer.mock.calls.find(([, delay]) => delay === 3000)?.[0];
       timer.mockRestore();
       if (typeof cleanup !== 'function') throw new Error('Falta la limpieza del pique');
-      const finished = vi.mocked(SupabaseService.finishGameSession).mockClear().mockResolvedValueOnce(false);
+      await vi.waitFor(() => expect(internalRoom.financialReviewLocked).toBe(true));
+      expect(finished).toHaveBeenCalledExactlyOnceWith(gameId);
       const stop = vi.spyOn(internalRoom, 'disconnect').mockResolvedValue(undefined);
       await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe('unconfirmed');
-      cleanup();
+      await cleanup();
+      expect(internalRoom.financialReviewLocked).toBe(true);
       await expect(internalRoom.adminControl(gameId, 'close')).resolves.toBe(true);
-      expect(finished).toHaveBeenCalledTimes(2);
+      expect(finished.mock.calls).toEqual([[gameId], [gameId], [gameId]]);
       expect(SupabaseService.cancelActiveHand).not.toHaveBeenCalled();
       expect(stop).toHaveBeenCalledTimes(1);
       expect(internalRoom.financialReviewLocked).toBe(false);

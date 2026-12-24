@@ -5,11 +5,12 @@ import { hasAal2 } from './admin-guard'
 import { getActiveGames } from "./admin-tables";
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 
 export type AdminDashboardStats = {
   activeUsers: number | null;
-  totalLedgerBalance: number;
-  totalUsersBalance: number;
+  totalLedgerBalance: number | null;
+  totalUsersBalance: number | null;
   totalRake: number;
   fraudAccountsCount: number;
   pendingDeposits: number;
@@ -17,8 +18,8 @@ export type AdminDashboardStats = {
   activeGames: number | null;
   occupiedSeats: number | null;
   activeGamesSource: "motor" | "estimacion" | "sin_datos";
-  ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO";
-  ledgerIntegrityDiff: number;
+  ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" | "DESCONOCIDO";
+  ledgerIntegrityDiff: number | null;
   volume24h: number;
   pendingSupport: number;
   pendingAlerts: number;
@@ -30,6 +31,20 @@ export type AdminDashboardStats = {
   warnings: string[];
   fetchedAt: string;
 };
+
+const cents = z.union([z.number(), z.string().regex(/^-?\d+$/).transform(Number)]).pipe(z.int())
+const walletRows = z.array(z.object({ balance_cents: cents }))
+const ledgerRows = z.array(z.object({ amount_cents: cents, direction: z.enum(["credit", "debit"]) }))
+
+// PostgREST puede devolver una página truncada sin error. El recuento debe
+// corresponder a la misma consulta que las filas que estamos sumando.
+function checkedTotal<T>(result: { data: unknown; count: number | null; error: unknown },
+  schema: z.ZodType<T[]>, amount: (row: T) => number) {
+  const rows = schema.safeParse(result.data);
+  if (result.error || !rows.success || result.count !== rows.data.length) return null;
+  const total = rows.data.reduce((sum, row) => sum + BigInt(amount(row)), BigInt(0));
+  return Number.isSafeInteger(Number(total)) ? Number(total) : null;
+}
 
 export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   const supabase = await createClient();
@@ -100,51 +115,32 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       : "El recuento de mesas es una estimación basada en las partidas abiertas de las últimas 24 horas.");
   }
 
-  // Financial Integrity Check
-  // 1. Sum of all user balances
-  const { data: usersData, error: usersSumError } = await supabase
-    .rpc("get_total_users_balance"); 
-
-  let totalUsersBalance = 0;
-  if (!usersSumError && usersData != null) {
-      totalUsersBalance = usersData;
+  const users = await supabase.rpc("get_total_users_balance");
+  let totalUsersBalance: number | null;
+  if (!users.error && Number.isSafeInteger(users.data)) {
+    totalUsersBalance = users.data;
   } else {
-     warnings.push('get_total_users_balance RPC falló — usando fallback');
-     // fallback if RPC doesn't exist yet
-     const { data: allWallets } = await supabase.from("wallets").select("balance_cents");
-     totalUsersBalance = allWallets?.reduce((acc, w) => acc + (Number(w.balance_cents) || 0), 0) || 0;
+    warnings.push("get_total_users_balance sin lectura válida. Se consultaron las billeteras.");
+    const wallets = await supabase.from("wallets").select("balance_cents", { count: "exact" });
+    totalUsersBalance = checkedTotal(wallets, walletRows, row => row.balance_cents);
   }
 
-  // 2. Sum of all ledger credits minus debits (or just relying on users total for now until we build the full ledger sync)
-  // To verify integrity exactly, we need: SUM(amount) where direction = credit - SUM(amount) where direction = debit
-  // Let's create an RPC for this or just do a simple aggregation if supported.
-  
-  const { data: ledgerSumData, error: ledgerSumError } = await supabase
-    .rpc("get_ledger_net_balance");
-
-  let totalLedgerBalance = 0;
-  if (!ledgerSumError && ledgerSumData != null) {
-    totalLedgerBalance = ledgerSumData;
+  const ledger = await supabase.rpc("get_ledger_net_balance");
+  let totalLedgerBalance: number | null;
+  if (!ledger.error && Number.isSafeInteger(ledger.data)) {
+    totalLedgerBalance = ledger.data;
   } else {
-    warnings.push('get_ledger_net_balance RPC falló — usando fallback');
-    // If RPC is missing, we will simulate it or fetch raw (not recommended for large tables, but okay for MVP)
-    const { data: allLedger } = await supabase.from("ledger").select("amount_cents, direction").eq("status", "completed");
-    if (allLedger) {
-       totalLedgerBalance = allLedger.reduce((acc, entry) => {
-         if (entry.direction === "credit") return acc + entry.amount_cents;
-         if (entry.direction === "debit") return acc - entry.amount_cents;
-         return acc;
-       }, 0);
-    }
+    warnings.push("get_ledger_net_balance sin lectura válida. Se consultaron los asientos.");
+    const entries = await supabase.from("ledger").select("amount_cents, direction", { count: "exact" }).eq("status", "completed");
+    totalLedgerBalance = checkedTotal(entries, ledgerRows, entry =>
+      entry.direction === "credit" ? entry.amount_cents : -entry.amount_cents);
   }
 
-  const ledgerIntegrityDiff = totalLedgerBalance - totalUsersBalance;
-  let ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" = "OPERATIVO";
-  if (Math.abs(ledgerIntegrityDiff) > 0 && Math.abs(ledgerIntegrityDiff) <= 100) {
-      ledgerIntegrityStatus = "ALERTA";
-  } else if (Math.abs(ledgerIntegrityDiff) > 100) {
-      ledgerIntegrityStatus = "CRÍTICO";
-  }
+  const ledgerIntegrityDiff = totalUsersBalance === null || totalLedgerBalance === null
+    ? null : totalLedgerBalance - totalUsersBalance;
+  const ledgerIntegrityStatus = ledgerIntegrityDiff === null ? "DESCONOCIDO"
+    : ledgerIntegrityDiff === 0 ? "OPERATIVO"
+    : Math.abs(ledgerIntegrityDiff) <= 100 ? "ALERTA" : "CRÍTICO";
 
   // Volume 24h (total amount moved in deposits + bets)
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -196,29 +192,33 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   });
 
   // Vault Status (Bóveda: deposits vs withdrawals coverage)
-  let vaultCoverage = 100;
+  let vaultCoverage = 0;
   let vaultBalance = 0;
   let vaultTotalDeposits = 0;
   let vaultTotalWithdrawals = 0;
-  let vaultStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" | "DESCONOCIDO" = "OPERATIVO";
+  let vaultStatus: AdminDashboardStats["vaultStatus"] = "DESCONOCIDO";
 
   const { data: vaultData, error: vaultError } = await supabase.rpc("get_vault_status");
-  if (!vaultError && vaultData) {
-    vaultTotalDeposits = vaultData.total_deposits ?? 0;
-    vaultTotalWithdrawals = vaultData.total_withdrawals ?? 0;
-    vaultBalance = vaultData.vault_balance ?? 0;
-    vaultCoverage = vaultData.coverage ?? 100;
-  } else {
-    warnings.push('get_vault_status RPC falló — estado desconocido');
+  const receipt = z.object({
+    total_deposits: z.int().nonnegative(), total_withdrawals: z.int().nonnegative(),
+    vault_balance: z.int(), user_balances: z.int().nonnegative(), coverage: z.number(),
+  }).safeParse(vaultData);
+  if (!vaultError && receipt.success) {
+    const { total_deposits, total_withdrawals, vault_balance, user_balances, coverage } = receipt.data;
+    // La RPC redondea a una décima. La solvencia se decide con los centavos
+    // del mismo recibo, incluso cuando un déficit pequeño se ve como 100 %.
+    const denominator = BigInt(user_balances);
+    const expected = user_balances === 0 ? 100 : Math.sign(vault_balance) *
+      Number((BigInt(Math.abs(vault_balance)) * BigInt(1000) + denominator / BigInt(2)) / denominator) / 10;
+    if (vault_balance === total_deposits - total_withdrawals && coverage === expected) {
+      vaultTotalDeposits = total_deposits;
+      vaultTotalWithdrawals = total_withdrawals;
+      vaultBalance = vault_balance;
+      vaultCoverage = coverage;
+      vaultStatus = vaultBalance >= user_balances ? "ALERTA" : "CRÍTICO";
+    }
   }
-
-  if (vaultError) {
-    vaultStatus = "DESCONOCIDO";
-  } else if (vaultCoverage >= 100) {
-    vaultStatus = "ALERTA";
-  } else {
-    vaultStatus = "CRÍTICO";
-  }
+  if (vaultStatus === "DESCONOCIDO") warnings.push("get_vault_status sin lectura válida — estado desconocido");
 
   return {
     activeUsers,

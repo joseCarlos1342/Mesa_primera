@@ -168,7 +168,7 @@ describe('adaptador de replacement con argumentos y métricas', () => {
       }),
       alert: vi.fn(async (_input: { event: 'replacement_retry'; gameId: string; roomId: string; reason: string }) => {}),
       lease: vi.fn(),
-      quarantine: vi.fn(async (_input: { roomId: string; fence: number; kind: 'mapping_uncertain' | 'cleanup_uncertain' }) => {}),
+      quarantine: vi.fn(async (_input: coordination.ReplacementQuarantine) => {}),
     };
     return { state, p, events, metrics, timers, ports: coordination.bindReplacementLifecycle(state, p) };
   }
@@ -614,7 +614,7 @@ describe('ciclo inyectado de replacement', () => {
       gate: vi.fn(async () => true),
       expire: vi.fn(async () => {}),
       retryAlert: vi.fn(async (_kind: string, _error: string) => {}),
-      quarantine: vi.fn(async (_input: { roomId: string; fence: number; kind: 'mapping_uncertain' | 'cleanup_uncertain' }) => {}),
+      quarantine: vi.fn(async (_input: coordination.ReplacementQuarantine) => {}),
       published: vi.fn(async (_room: string, _fence: number) => {}),
       replacement: {
         claim: vi.fn(async () => ({ claimed: true, fence: 1 })),
@@ -1064,5 +1064,81 @@ describe('coordinación pura de recovery', () => {
     expect(coordination.decideExpiration('manual_review')).toBe('dispose');
     expect(coordination.decideExpiration('cancelled_crash')).toBe('dispose');
     expect(coordination.decideExpiration('resumed')).toBe('none');
+  });
+});
+
+describe('Recuperación ante fallos de transporte',()=>{
+  it('no olvida una sala pendiente si otra revisión reemplaza su registro durante el descarte',async()=>{
+    const wait=Promise.withResolvers<void>();
+    const dispose=vi.fn().mockReturnValueOnce(wait.promise).mockResolvedValue(undefined);
+    const work=coordination.createDeferredReviewCleanup(dispose);
+    const confirm=(status:string)=>work.confirm('partida',{success:true,status});
+    work.add('partida','anterior');
+    await confirm('recovery_pending');
+    expect(dispose).not.toHaveBeenCalled();
+    const pending=confirm('manual_review');
+    expect(dispose).toHaveBeenCalledExactlyOnceWith('partida','anterior');
+    await confirm('closed');
+    work.add('partida','siguiente');
+    wait.resolve();
+    await pending;
+    await confirm('manual_review');
+    expect(dispose.mock.calls).toEqual([['partida','anterior'],['partida','siguiente']]);
+    work.add('partida','cancelada');
+    await confirm('cancelled_crash');
+    await confirm('manual_review');
+    expect(dispose).toHaveBeenCalledTimes(2);
+  });
+
+  it('una sala ausente no requiere una segunda orden de descarte',async()=>{
+    const dispose=vi.fn(), forget=vi.fn();
+    await coordination.discardTrackedReplacement({current:()=>undefined,dispose,forget});
+    expect(dispose).not.toHaveBeenCalled();
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it.each(['sin tiempo','aviso fallido'])('cierra el intento de reemplazo sin publicar por %s',async cause=>{
+    const expire=vi.fn(), schedule=vi.fn(), alertFailed=vi.fn(), published=vi.fn(), quarantine=vi.fn();
+    const claim=vi.fn().mockResolvedValue({claimed:true,fence:9});
+    if(cause==='aviso fallido') claim.mockRejectedValueOnce('remoto');
+    const create=vi.fn().mockRejectedValueOnce('permiso perdido');
+    const retryAlert=vi.fn().mockRejectedValueOnce(Error('sin canal'));
+    const result=await coordination.runReplacementLifecycle(1500,{
+      now:vi.fn().mockReturnValueOnce(0).mockReturnValue(1500),getAttempt:()=>0,resetAttempt:vi.fn(),setAttempt:vi.fn(),
+      expire,schedule,alertFailed,published,quarantine,retryAlert,gate:vi.fn(),
+      replacement:{claim,create,created:vi.fn(),mapping:vi.fn(),dispose:vi.fn()},
+    });
+    expect(result).toBeUndefined();
+    await vi.waitFor(()=>expect(alertFailed).toHaveBeenCalledOnce());
+    expect(expire).toHaveBeenCalledTimes(cause==='sin tiempo'?1:0);
+    expect(quarantine).toHaveBeenCalledTimes(cause==='aviso fallido'?1:0);
+    if(cause==='sin tiempo') expect(retryAlert).toHaveBeenCalledWith('creation_retry','permiso perdido');
+    expect(published).not.toHaveBeenCalled();
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it('al agotarse el último intento de renovación conserva el motivo si el transporte rechaza con texto',async()=>{
+    const review=vi.fn().mockResolvedValue({success:false}),dispose=vi.fn(),schedule=vi.fn();
+    await coordination.coordinateLeaseAttempt(3,{renew:vi.fn().mockRejectedValue('interrumpido'),review,dispose,schedule});
+    expect(review).toHaveBeenCalledWith(expect.stringContaining('interrumpido'));
+    expect(dispose).not.toHaveBeenCalled();
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['derive','interrumpido','interrumpido'],['derive',null,'No se pudieron derivar refunds desde el ledger'],
+    ['expire','sin respuesta','sin respuesta'],['expire',null,'La expiración del incidente falló'],
+  ] as const)('una incidencia de %s conserva el motivo %s sin autorizar el cierre', async (step,error,reason)=>{
+    const derive=vi.fn().mockResolvedValue({success:true,refunds:[{userId:'jugador',amountCents:100}]});
+    const expire=vi.fn();
+    const target=step==='derive'?derive:expire;
+    if(error) target.mockRejectedValueOnce(error);
+    else target.mockResolvedValueOnce({success:false});
+    const review=vi.fn().mockResolvedValue({success:false}),dispose=vi.fn(),retry=vi.fn();
+    await coordination.coordinateExpiration({derive,expire,review,dispose,retry});
+    expect(review).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(expire).toHaveBeenCalledTimes(step==='derive'?0:1);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
   });
 });

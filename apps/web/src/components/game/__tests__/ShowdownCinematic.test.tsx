@@ -204,3 +204,21 @@ describe('ShowdownCinematic', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 })
+
+it('muestra el reparto de pique aunque el ganador haya salido de la sala', () => {
+  render(<ShowdownCinematic {...base} results={{ kind: 'pique', winnerIds: ['ausente'], awards: [
+    { winnerId: 'ausente', potIndex: 0, potAmount: 50000, payout: 50000, rake: 0 },
+  ] }} />)
+  const reparto = within(screen.getByLabelText('Reparto de pozos'))
+  expect(reparto.getByText('Pozo pique')).toBeVisible()
+  expect(reparto.getByText('ausente')).toBeVisible()
+  expect(reparto.queryByText('Pozo principal')).toBeNull()
+  expect(reparto.getByText('ausente').parentElement).toHaveTextContent('500')
+})
+
+it('una mano pública incompleta no gana aunque incluya palos en minúsculas', () => {
+  render(<ShowdownCinematic {...base} players={[{ ...players[0], revealedCards: '7-oros,6' }]} />)
+  expect(screen.getByAltText('7 de Oros')).toHaveAttribute('src', '/cards/07-oros.webp?v=4')
+  expect(screen.queryByText(/Ganador ·/)).toBeNull()
+  expect(screen.queryByLabelText('Reparto de pozos')).toBeNull()
+})

@@ -12,6 +12,12 @@ jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
 }))
 
+const mockCommunity = jest.fn()
+jest.mock('@/components/player/community', () => ({
+  CommunityPanel: () => null,
+  usePlayerCommunity: () => mockCommunity(),
+}))
+
 const joinOrCreateMock = jest.fn()
 const createMock = jest.fn()
 const joinByIdMock = jest.fn()
@@ -27,6 +33,10 @@ jest.mock('@/lib/colyseus', () => ({
 const singleMock = jest.fn()
 const eqMock = jest.fn()
 const selectMock = jest.fn()
+const unsubscribe = jest.fn()
+const onAuthStateChange = jest.fn((_callback: (event: string, session: { user: { id: string } } | null) => void) => ({
+  data: { subscription: { unsubscribe } },
+}))
 const authGetUserMock = jest.fn()
 const authGetSessionMock = jest.fn()
 
@@ -41,9 +51,14 @@ function setAuthSession(userId = 'user-1', accessToken = 'access-token') {
   })
 }
 
+function setAdminIdentity() {
+  authGetUserMock.mockResolvedValue({ data: { user: { id: 'admin-1' } } })
+  setAuthSession('admin-1', 'admin-access-token')
+}
+
 jest.mock('@/utils/supabase/client', () => ({
   createClient: jest.fn(() => ({
-    auth: { getUser: authGetUserMock, getSession: authGetSessionMock },
+    auth: { onAuthStateChange, getUser: authGetUserMock, getSession: authGetSessionMock },
     from: jest.fn(() => ({
       select: selectMock,
     })),
@@ -102,6 +117,7 @@ function makeLobbyRoom() {
 describe('Lobby', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockCommunity.mockReturnValue(null)
     localStorage.clear()
     sessionStorage.clear()
     Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
@@ -136,7 +152,234 @@ describe('Lobby', () => {
   // Helper para disparar el handler de un mensaje del lobby desde fuera del render.
   const getHandler = (type: string) => onMessageMock.mock.calls.find(([t]) => t === type)?.[1]
 
+  it.each(['éxito', 'fallo'])('tras salir descarta la conexión pendiente con %s y no reintenta', async mode => {
+    jest.useFakeTimers()
+    const connection = Promise.withResolvers<ReturnType<typeof makeLobbyRoom>>()
+    joinOrCreateMock.mockReturnValueOnce(connection.promise)
+    const page = render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    page.unmount()
+    await act(async () => {
+      if (mode === 'éxito') connection.resolve(makeLobbyRoom())
+      else connection.reject(Error('Sin red'))
+    })
+    await act(async () => { jest.advanceTimersByTime(60_000) })
+    expect(leaveMock).toHaveBeenCalledTimes(mode === 'éxito' ? 1 : 0)
+    expect(onMessageMock).not.toHaveBeenCalled()
+    expect(joinOrCreateMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('al salir cancela el reintento y rechaza actualizaciones de la conexión perdida', async () => {
+    jest.useFakeTimers()
+    const page = render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await screen.findByText('65.000')
+    const leave = onLeaveMock.mock.calls[0][0]
+    act(() => leave(4001))
+    act(() => {
+      getHandler('rooms')([{ roomId: 'tardia', metadata: { tableName: 'Obsoleta' } }])
+      getHandler('+')(['nueva', { roomId: 'nueva', metadata: { tableName: 'Antigua' } }])
+      getHandler('-')('tardia')
+      leave(4001)
+    })
+    expect(screen.queryByText('Antigua')).not.toBeInTheDocument()
+    page.unmount()
+    await act(async () => { jest.advanceTimersByTime(60_000) })
+    expect(joinOrCreateMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['perfil', 'billetera'])('no guarda datos de una lectura de %s completada tras salir', async step => {
+    const pending = Promise.withResolvers<{ data: Record<string, unknown> }>()
+    singleMock.mockReset()
+    if (step === 'billetera') singleMock.mockResolvedValueOnce({ data: { id: 'user-1', username: 'Anterior' } })
+    singleMock.mockReturnValueOnce(pending.promise)
+    const page = render(<Lobby lobbyTables={configuredTables} />)
+    const reads = step === 'perfil' ? 1 : 2
+    await waitFor(() => expect(singleMock).toHaveBeenCalledTimes(reads))
+    page.unmount()
+    await act(async () => { pending.resolve({ data: { username: 'Anterior', currency: 'DEMO', balance_cents: 2000 } }) })
+    expect(singleMock).toHaveBeenCalledTimes(reads)
+    expect(localStorage.getItem('nickname')).toBeNull()
+    expect(leaveMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('si el perfil no está disponible bloquea la entrada sin leer el saldo', async () => {
+    singleMock.mockReset().mockResolvedValueOnce({ data: null, error: { message: 'Sin permiso' } })
+    render(<Lobby lobbyTables={configuredTables} />)
+    expect(await screen.findByRole('button', { name: 'Reintentar consulta de saldo' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Abrir mesa' })).toBeDisabled()
+    expect(singleMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('requiere dos asientos libres para una invitación y guarda solo la mesa elegida', async () => {
+    const remember = jest.fn()
+    const setNotice = jest.fn()
+    mockCommunity.mockReturnValue({ presence: { blocked: false }, target: { key: 'p' }, remember, setNotice })
+    const custom = { ...configuredTables.common[0], name: 'Amigos', table_category: 'custom' as const }
+    render(<Lobby lobbyTables={{ common: [], custom: [custom] }} />)
+    await screen.findByText('65.000')
+    const room = { roomId: 'azul', clients: 5, maxClients: 7, metadata: { tableName: 'Amigos', activePlayers: 5 } }
+    act(() => getHandler('rooms')([{ ...room, metadata: { ...room.metadata, totalReservedSeats: 6 } }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    expect(setNotice).toHaveBeenCalledWith(expect.stringContaining('dos puestos libres'))
+    expect(remember).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    act(() => getHandler('rooms')([room]))
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    expect(remember).toHaveBeenCalledTimes(1)
+    expect(remember).toHaveBeenCalledWith('azul')
+    expect(push).toHaveBeenCalledWith('/play/azul')
+  })
+
+  it('descarta la mesa de la cuenta anterior en lugar de redirigir', async () => {
+    sessionStorage.setItem('reconnectionToken_ajena', 'token-ajeno')
+    sessionStorage.setItem('seatOwner_ajena', 'user-2')
+    sessionStorage.setItem('chips_ajena', '9000000')
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    expect(push).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('reconnectionToken_ajena')).toBeNull()
+    expect(sessionStorage.getItem('chips_ajena')).toBeNull()
+  })
+
+  it('no presenta el saldo si el perfil recibido pertenece a otra cuenta', async () => {
+    singleMock.mockReset().mockResolvedValueOnce({ data: { id: 'user-2', username: 'Otra' } })
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByRole('button', { name: /reintentar/i })
+    expect(singleMock).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('nickname')).toBeNull()
+    expect(createMock).not.toHaveBeenCalled()
+  })
+
+  it('no mezcla la identidad nueva con el saldo anterior', async () => {
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    setAuthSession('user-2')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' })) })
+    expect(screen.getByRole('alert')).toHaveTextContent('Tu sesión expiró')
+    expect(createMock).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it.each(['desmontaje', 'cambio de cuenta'])('libera la reserva recibida después de %s', async event => {
+    const pending = Promise.withResolvers<unknown>()
+    createMock.mockReturnValueOnce(pending.promise)
+    const page = render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1))
+    if (event === 'desmontaje') page.unmount()
+    else act(() => onAuthStateChange.mock.calls.at(-1)![0]('SIGNED_IN', { user: { id: 'user-2' } }))
+    const leave = jest.fn()
+    await act(async () => pending.resolve({ roomId: 'tarde', reconnectionToken: 'obsoleto', leave }))
+    expect(leave).toHaveBeenCalledWith(true)
+    expect(sessionStorage.getItem('reconnectionToken_tarde')).toBeNull()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('ignora la validación de sesión que llega después de salir', async () => {
+    const pending = Promise.withResolvers<unknown>()
+    authGetUserMock.mockReturnValueOnce(pending.promise)
+    const page = render(<Lobby lobbyTables={configuredTables} />)
+    page.unmount()
+    await act(async () => pending.resolve({ data: { user: { id: 'user-1' } } }))
+    expect(singleMock).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['identidad', 'reserva'])('salir durante la consulta de %s no modifica el lobby siguiente', async stage => {
+    const pending = Promise.withResolvers<unknown>()
+    const page = render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    const request = stage === 'identidad' ? authGetSessionMock : createMock
+    request.mockReturnValueOnce(pending.promise)
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    page.unmount()
+    await act(async () => {
+      if (stage === 'identidad') pending.resolve({ data: { session: { user: { id: 'user-1' }, access_token: 'válido' } } })
+      else pending.reject(new Error('tarde'))
+    })
+    expect(createMock).toHaveBeenCalledTimes(stage === 'identidad' ? 0 : 1)
+    expect(push).not.toHaveBeenCalled()
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it('recuerda la invitación al crear una mesa sin capacidad configurada', async () => {
+    const remember = jest.fn()
+    const reconnection = { enabled: true }
+    mockCommunity.mockReturnValue({ presence: { blocked: true }, target: { key: 'p' }, remember })
+    createMock.mockResolvedValueOnce({
+      roomId: 'nueva', reconnectionToken: 'test', reconnection, connection: { transport: { close: jest.fn() } },
+    })
+    render(<Lobby lobbyTables={{ common: [{ ...configuredTables.common[0], max_players: 0 }], custom: [] }} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    await waitFor(() => expect(remember).toHaveBeenCalledWith('nueva'))
+    expect(createMock).toHaveBeenCalledWith('mesa', expect.objectContaining({ maxPlayers: 7 }))
+    expect(sessionStorage.getItem('reconnectionToken_nueva')).toBe('test')
+    expect(reconnection.enabled).toBe(false)
+    expect(push).toHaveBeenCalledWith('/play/nueva')
+  })
+
+  it('libera una suscripción incompleta al reintentar sin aceptar el cierre anterior', async () => {
+    jest.useFakeTimers()
+    const first = { ...makeLobbyRoom(), onMessage: jest.fn(() => { throw Error('Sala no disponible') }) }
+    joinOrCreateMock.mockResolvedValueOnce(first)
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    const retry = await screen.findByRole('button', { name: /reintentar/i })
+    await act(async () => { fireEvent.click(retry) })
+    expect(leaveMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('server-status')).toHaveAttribute('data-status', 'online')
+    act(() => getHandler('rooms')([{ roomId: 'sin-alias', clients: 1 }]))
+    expect(screen.getByText('1/7')).toBeVisible()
+    await act(async () => { jest.advanceTimersByTime(8000) })
+    expect(joinOrCreateMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['Fondos insuficientes', 'Fondos insuficientes'],
+    [{ internal: 'detalle privado' }, 'No se pudo abrir la mesa. Inténtalo de nuevo.'],
+  ] as const)('conserva el motivo de saldo y evita exponer un error desconocido %#', async (failure, expected) => {
+    createMock.mockRejectedValueOnce(failure)
+    render(<Lobby lobbyTables={configuredTables} />)
+    await screen.findByText('65.000')
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir mesa' }))
+    expect(await screen.findByText(expected)).toBeVisible()
+    expect(push).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('reconnectionToken_created-room')).toBeNull()
+  })
+
+  it.each([-100, 1.5, Number.MAX_SAFE_INTEGER + 1])('no permite entrar con un importe inválido de %s centésimas', async amount => {
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await screen.findByText('65.000')
+    act(() => getHandler('rooms')([{
+      roomId: 'monto-invalido', clients: 1, maxClients: 7,
+      metadata: { tableName: 'Importe sin verificar', minEntry: amount },
+    }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    expect(push).not.toHaveBeenCalled()
+    expect(createMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo verificar el importe de entrada')
+  })
+
+  it('descarta el cierre confirmado si la mesa desaparece con el diálogo abierto', async () => {
+    singleMock.mockReset()
+      .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin' } })
+      .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+    setAdminIdentity()
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await screen.findByText('65.000')
+    act(() => getHandler('rooms')([{ roomId: 'fin', clients: 1, metadata: { tableName: 'Última' } }]))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar Última' }))
+    act(() => getHandler('-')('fin'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    expect(joinByIdMock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('detecta sesión activa y redirige a /play/:roomId con pantalla "Volviendo a tu mesa"', async () => {
+    sessionStorage.setItem('seatOwner_room-77', 'user-1')
     sessionStorage.setItem('reconnectionToken_room-77', 'token-77')
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
 
@@ -383,6 +626,8 @@ describe('Lobby', () => {
   })
 
   it('actualiza rooms desde mensajes del lobby y permite entrar a una mesa activa', async () => {
+    sessionStorage.setItem('returnOnly_live-room-1', 'released')
+    sessionStorage.setItem('returnOnly_otra', 'released')
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
 
     await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
@@ -400,9 +645,12 @@ describe('Lobby', () => {
     })
 
     expect(screen.getByText('Mesa #1')).toBeInTheDocument()
+    expect(sessionStorage.getItem('returnOnly_live-room-1')).toBe('released')
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
 
     expect(push).toHaveBeenCalledWith('/play/live-room-1')
+    expect(sessionStorage.getItem('returnOnly_live-room-1')).toBeNull()
+    expect(sessionStorage.getItem('returnOnly_otra')).toBe('released')
   })
 
   it('usa clients y maxClients por defecto para una sala activa incompleta', async () => {
@@ -548,7 +796,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: null, avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
-    setAuthSession('admin-1', 'admin-access-token')
+    setAdminIdentity()
     jest.spyOn(Math, 'random').mockReturnValue(0.123456)
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
@@ -580,7 +828,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
-    setAuthSession('admin-1', 'admin-access-token')
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await screen.findByText('80.000')
@@ -607,6 +855,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await screen.findByText('80.000')
@@ -625,6 +874,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 8000000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await screen.findByText('80.000')
@@ -642,6 +892,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 1000000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await screen.findByText('10.000')
@@ -663,7 +914,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: 'avatar-admin' } })
       .mockResolvedValueOnce({ data: { balance_cents: 9000000 } })
-    setAuthSession('admin-1', 'admin-access-token')
+    setAdminIdentity()
     localStorage.setItem('deviceId', 'device-admin')
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
@@ -705,6 +956,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: 'avatar-admin' } })
       .mockResolvedValueOnce({ data: { balance_cents: 9000000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await screen.findByText('90.000')
@@ -787,6 +1039,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 9000000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await screen.findByText('90.000')
@@ -832,6 +1085,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
 
@@ -866,6 +1120,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
@@ -891,6 +1146,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
     await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
@@ -922,6 +1178,7 @@ describe('Lobby', () => {
 
   it('bloquea antes de entrar a sala activa si falta contexto seguro HTTPS (UX-03)', async () => {
     Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false })
+    sessionStorage.setItem('returnOnly_active-room-1', 'released')
     render(<Lobby lobbyTables={configuredTables} />)
     await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
     const roomsHandler = getHandler('rooms')
@@ -935,6 +1192,7 @@ describe('Lobby', () => {
 
     expect(createMock).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('returnOnly_active-room-1')).toBe('released')
     expect(screen.getByRole('alert')).toHaveTextContent(/https:\/\//i)
   })
 
@@ -944,6 +1202,7 @@ describe('Lobby', () => {
     singleMock
       .mockResolvedValueOnce({ data: { id: 'admin-1', role: 'admin', username: 'Admin', avatar_url: null } })
       .mockResolvedValueOnce({ data: { balance_cents: 6500000 } })
+    setAdminIdentity()
 
     render(<Lobby lobbyTables={configuredTables} />)
     await waitFor(() => expect(screen.getByRole('button', { name: /nueva mesa/i })).toBeInTheDocument())

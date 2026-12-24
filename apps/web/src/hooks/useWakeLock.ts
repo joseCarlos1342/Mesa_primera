@@ -1,53 +1,45 @@
 "use client"
 
-import { useEffect, useRef } from 'react'
-
-type WakeLockSentinelLike = {
-  release: () => Promise<void>
-}
-
-type NavigatorWithWakeLock = Navigator & {
-  wakeLock?: {
-    request: (type: 'screen') => Promise<WakeLockSentinelLike>
-  }
-}
+import { useEffect } from 'react'
 
 export function useWakeLock() {
-  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null)
-
   useEffect(() => {
-    const navigatorWithWakeLock = navigator as NavigatorWithWakeLock
+    let active: WakeLockSentinel | undefined
+    let revision = 0
+
+    async function release(lock: WakeLockSentinel) {
+      try {
+        await lock.release()
+      } catch (error) {
+        console.warn('Wake Lock release error:', error)
+      }
+    }
 
     const requestWakeLock = async () => {
+      if (!navigator.wakeLock) return
+      const current = ++revision
       try {
-        if (!navigatorWithWakeLock.wakeLock) {
+        const lock = await navigator.wakeLock.request('screen')
+        if (current !== revision) {
+          void release(lock)
           return
         }
-
-        wakeLockRef.current = await navigatorWithWakeLock.wakeLock.request('screen')
+        if (active) void release(active)
+        active = lock
       } catch (error) {
         console.warn('Wake Lock error:', error)
       }
     }
 
     void requestWakeLock()
-
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void requestWakeLock()
-      }
+      if (document.visibilityState === 'visible') void requestWakeLock()
     }
-
     document.addEventListener('visibilitychange', handleVisibilityChange)
-
     return () => {
+      revision++
       document.removeEventListener('visibilitychange', handleVisibilityChange)
-
-      if (wakeLockRef.current) {
-        void wakeLockRef.current.release().finally(() => {
-          wakeLockRef.current = null
-        })
-      }
+      if (active) void release(active)
     }
   }, [])
 }

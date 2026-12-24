@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/navigation'
+import { RequestCard } from '../RequestCard'
 import { UserBalanceControl } from '../UserBalanceControl'
 import { UserBanControl } from '../UserBanControl'
 import { UserMessageControl } from '../UserMessageControl'
@@ -74,6 +75,95 @@ describe('admin user moderation controls', () => {
     jest.useRealTimers()
     jest.restoreAllMocks()
     document.body.style.overflow = ''
+  })
+
+  it('distingue el retiro sin fondos del que agota exactamente el saldo', () => {
+    const request = (amountCents: number) => (
+      <RequestCard userName="Ana" createdAt="2026-01-02T00:00:00Z" requestId="retiro" balanceCents={250000}
+        amountCents={amountCents} amountLabel="Retiro" direction="debit" actions={<button>Revisar</button>} />
+    )
+    const view = render(request(250001))
+    expect(screen.getByText('Saldo insuficiente')).toBeVisible()
+    expect(screen.getByText('Quedaría').nextElementSibling).toHaveClass('text-adm-danger')
+    view.rerender(request(250000))
+    expect(screen.queryByText('Saldo insuficiente')).toBeNull()
+    expect(screen.getByText('Quedaría').nextElementSibling).toHaveClass('text-adm-fg')
+  })
+
+  it('conserva la referencia tras perder la respuesta y pasar a la vista móvil', async () => {
+    const props = { userId: 'u-vista', userName: 'Ana', currentBalance: 50000 }
+    mockAdjustUserBalance.mockRejectedValueOnce(new Error('Red interrumpida'))
+    const first = render(<UserBalanceControl {...props} />)
+    const send = async () => {
+      fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+      fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '30' } })
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ajuste de prueba' } })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sumar' })) })
+    }
+    await send()
+    expect(await screen.findByText('Red interrumpida')).toBeVisible()
+    first.unmount()
+    render(<UserBalanceControl {...props} layout="mobile-split" />)
+    await send()
+    expect(await screen.findByText(/aplicado correctamente/)).toBeVisible()
+    expect(mockAdjustUserBalance.mock.calls[1]).toEqual(mockAdjustUserBalance.mock.calls[0])
+  })
+
+  it('muestra un centavo en el saldo, la vista previa y el recibo sin perderlo al redondear', async () => {
+    render(<UserBalanceControl userId="u-centavo" userName="Ana" currentBalance={1} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '0.01' } })
+    expect(screen.getByText(/saldo actual/)).toHaveTextContent('0,01')
+    expect(screen.getByText(/^=/)).toHaveTextContent('0,01 COP')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Corregir centavo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sumar' }))
+    expect(await screen.findByText(/Ajuste de .*0,01 aplicado correctamente/)).toBeVisible()
+    expect(mockAdjustUserBalance).toHaveBeenCalledWith('u-centavo', 1, 'Corregir centavo', expect.any(String))
+  })
+
+  it.each(['1000.009', '21474836.48'])('rechaza un ajuste que no cabe exactamente en centavos de la RPC (%s)', async amount => {
+    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: amount } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ajuste' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sumar' }))
+    expect(mockAdjustUserBalance).not.toHaveBeenCalled()
+    expect(screen.getByText(/monto válido/)).toBeVisible()
+  })
+
+  it('impide otra orden y el cierre mientras confirma un débito sin perder la referencia', async () => {
+    render(<UserBalanceControl userId="user-1" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000' } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Corrección' } })
+    const debit = screen.getByRole('button', { name: 'Restar' })
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof adjustUserBalance>>>()
+    mockAdjustUserBalance.mockImplementationOnce(() => {
+      fireEvent.click(debit)
+      return pending.promise
+    })
+    fireEvent.click(debit)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(debit).toBeDisabled()
+    expect(mockAdjustUserBalance).toHaveBeenCalledTimes(1)
+    await act(async () => pending.reject('red'))
+    expect(screen.getByText('Error desconocido')).toBeVisible()
+    fireEvent.click(debit)
+    expect(await screen.findByText(/Ajuste de -.*1.000 aplicado correctamente/)).toBeVisible()
+    expect(mockAdjustUserBalance.mock.calls[1]).toEqual(mockAdjustUserBalance.mock.calls[0])
+    expect(debit).toBeDisabled()
+  })
+
+  it('no aplica a otra persona un ajuste preparado antes de cambiar la ficha', async () => {
+    const view = render(<UserBalanceControl userId="a" userName="Ana" currentBalance={150000} />)
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    fireEvent.change(await screen.findByPlaceholderText('0'), { target: { value: '1000' } })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Solo Ana' } })
+    view.rerender(<UserBalanceControl userId="b" userName="Beto" currentBalance={50000} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByTitle('Ajustar Saldo'))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByPlaceholderText('0')).toHaveValue(null)
   })
 
   it('abre ajuste de saldo, valida monto/motivo y acredita con ledger action', async () => {
@@ -178,6 +268,85 @@ describe('admin user moderation controls', () => {
     fireEvent.click(screen.getByTitle('Ajustar Saldo'))
     expect(await screen.findByText('Ajustar Saldo')).toBeInTheDocument()
     expect(screen.queryByText('Ingresa un monto válido mayor a $0')).not.toBeInTheDocument()
+  })
+
+  it('un segundo envío antes de actualizar la interfaz no entrega dos avisos', async () => {
+    render(<UserMessageControl userId="user-1" userName="Ana" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mensaje para Ana' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Una sola vez' } })
+    const send = screen.getByRole('button', { name: 'Enviar' })
+    ;(sendPlayerNotice as jest.Mock).mockImplementationOnce(async () => {
+      fireEvent.click(send)
+      return { success: true }
+    })
+    fireEvent.click(send)
+    expect(await screen.findByRole('status')).toHaveTextContent('Ana')
+    expect(sendPlayerNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('aísla el borrador y la confirmación al cambiar el destinatario', async () => {
+    const pending = Promise.withResolvers<{ success: boolean }>()
+    ;(sendPlayerNotice as jest.Mock).mockReturnValueOnce(pending.promise)
+    const page = render(<UserMessageControl userId="user-1" userName="Ana" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mensaje para Ana' }))
+    const field = screen.getByRole('textbox', { name: 'Mensaje' })
+    fireEvent.change(field, { target: { value: '  ' } })
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
+    fireEvent.change(field, { target: { value: 'Solo para Ana' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(field).toBeDisabled()
+    page.rerender(<UserMessageControl userId="user-2" userName="Beto" />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Mensaje para Beto' }))
+    await act(async () => pending.resolve({ success: true }))
+    expect(screen.getByRole('textbox', { name: 'Mensaje' })).toHaveValue('')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(sendPlayerNotice).toHaveBeenCalledTimes(1)
+    expect(sendPlayerNotice).toHaveBeenCalledWith('user-1', 'Solo para Ana')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it.each(['', '0', '-1', '1.5', '366'])('rechaza la duración %j sin cambiarla por otra sanción', async duration => {
+    render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sancionar/i }))
+    const apply = screen.getByRole('button', { name: 'Aplicar' })
+    expect(apply).toBeDisabled()
+    fireEvent.change(await screen.findByLabelText('Motivo'), { target: { value: 'Conducta reiterada' } })
+    fireEvent.change(screen.getByLabelText('Duración'), { target: { value: duration } })
+    fireEvent.click(apply)
+    expect(await screen.findByText(/duración debe ser un entero entre 1 y 365/i)).toBeVisible()
+    expect(mockCreateSanction).not.toHaveBeenCalled()
+  })
+
+  it('preserva la sanción confirmada sin duplicados si la segunda consulta falla', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof createSanction>>>()
+    mockCreateSanction.mockReturnValueOnce(pending.promise)
+    mockGetActiveSanctions.mockResolvedValueOnce([sanction]).mockRejectedValueOnce(new Error('red'))
+    render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sancionar/i }))
+    fireEvent.change(await screen.findByLabelText('Motivo'), { target: { value: sanction.reason } })
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await act(async () => pending.resolve({ success: true, sanction }))
+    expect(await screen.findByText('Sanción aplicada exitosamente')).toBeVisible()
+    expect(screen.getAllByText(sanction.reason)).toHaveLength(1)
+    expect(mockCreateSanction).toHaveBeenCalledTimes(1)
+  })
+
+  it('conserva una sanción sin vencimiento si se cancela la revocación', async () => {
+    const legacy = { ...sanction, sanction_type: 'anterior' as SanctionRecord['sanction_type'], expires_at: null }
+    mockGetActiveSanctions.mockResolvedValueOnce([legacy])
+    window.confirm = jest.fn(() => false)
+    render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
+    fireEvent.click(screen.getByRole('button', { name: /sanciones/i }))
+    expect(await screen.findByText('anterior')).toBeVisible()
+    expect(screen.queryByText(/Expira:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /revocar/i }))
+    expect(mockRevokeSanction).not.toHaveBeenCalled()
+    expect(screen.getByText(/Abuso de chat/)).toBeVisible()
   })
 
   it('descarta las sanciones anteriores al pasar a otro usuario', async () => {

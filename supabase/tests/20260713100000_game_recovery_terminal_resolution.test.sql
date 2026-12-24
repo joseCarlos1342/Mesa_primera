@@ -25,7 +25,7 @@ INSERT INTO public.game_recovery_incidents (
 ) VALUES
   ('00000000-0000-0000-0000-000000001003', 'manual-review-room', now(), now() + interval '2 minutes', 'invalid_checkpoint', 'recovery_pending'),
   ('00000000-0000-0000-0000-000000001004', 'terminal-room', now(), now() + interval '2 minutes', 'process_restart', 'manual_review'),
-  ('00000000-0000-0000-0000-000000001005', 'expired-room', now(), now() - interval '1 second', 'process_restart', 'recovery_pending')
+  ('00000000-0000-0000-0000-000000001005', 'expired-room', now() - interval '2 minutes', now() - interval '1 second', 'process_restart', 'recovery_pending')
 ON CONFLICT (game_id) DO UPDATE SET status = EXCLUDED.status;
 
 SELECT is(

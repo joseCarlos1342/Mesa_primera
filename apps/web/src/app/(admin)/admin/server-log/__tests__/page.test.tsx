@@ -1,5 +1,5 @@
 import { act } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ServerLogPage from '../page'
 import { getServerAlerts, resolveAlert, type ServerAlert } from '@/app/actions/admin-server-alerts'
 import { createClient } from '@/utils/supabase/client'
@@ -8,6 +8,9 @@ jest.mock('@/app/actions/admin-server-alerts', () => ({
   getServerAlerts: jest.fn(),
   resolveAlert: jest.fn(),
 }))
+
+let mockParams: URLSearchParams | null
+jest.mock('next/navigation', () => ({ useSearchParams: () => mockParams }))
 
 jest.mock('@/utils/supabase/client', () => ({
   createClient: jest.fn(),
@@ -83,10 +86,48 @@ function setupRealtimeClient() {
 describe('ServerLogPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockParams = null
     realtimeHandler = undefined
     setupRealtimeClient()
     mockGetServerAlerts.mockResolvedValue(alerts)
     mockResolveAlert.mockResolvedValue('2026-12-15T02:15:18Z')
+  })
+
+  it('muestra la sala sin inventar un juego y diferencia el historial vacío', async () => {
+    mockGetServerAlerts.mockResolvedValueOnce([{
+      ...alerts[0]!, room_id: 'sala-sin-partida', game_id: null,
+    }])
+    render(<ServerLogPage />)
+    expect(await screen.findByText(/Sala: sala-sin-partida/)).toBeVisible()
+    expect(screen.queryByText(/Juego:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /mostrar resueltas/i }))
+    fireEvent.change(screen.getByPlaceholderText('Buscar en alertas...'), { target: { value: 'inexistente' } })
+    expect(screen.getByText('Sin alertas')).toBeVisible()
+  })
+
+  it('conserva un aviso recibido antes de la consulta inicial sin duplicar su entrega', async () => {
+    const request = Promise.withResolvers<ServerAlert[]>()
+    mockGetServerAlerts.mockReturnValueOnce(request.promise)
+    const live = { ...alerts[1]!, title: 'Nuevo aviso' }
+    const page = render(<ServerLogPage />)
+    await act(async () => {
+      realtimeHandler!({ new: live })
+      realtimeHandler!({ new: live })
+    })
+    await act(async () => request.resolve([alerts[0]!]))
+    expect(screen.getAllByText('Nuevo aviso')).toHaveLength(1)
+    expect(screen.getByText('Patron sospechoso')).toBeVisible()
+    page.unmount()
+    const calls = mockGetServerAlerts.mock.calls.length
+    act(() => realtimeHandler!({ new: alerts[2]! }))
+    expect(mockGetServerAlerts).toHaveBeenCalledTimes(calls)
+  })
+
+  it('filtra con el término de la dirección al abrir el registro', async () => {
+    mockParams = new URLSearchParams('q=Documento')
+    render(<ServerLogPage />)
+    expect(await screen.findByText('Documento pendiente')).toBeVisible()
+    expect(screen.queryByText('Patron sospechoso')).toBeNull()
   })
 
   it('carga alertas no resueltas con categorias, contador y sala/juego', async () => {
@@ -174,14 +215,22 @@ describe('ServerLogPage', () => {
   it('conserva la alerta y permite reintentar si falla su resolución', async () => {
     mockResolveAlert.mockRejectedValueOnce(new Error('Sin confirmar'))
     render(<ServerLogPage />)
-    await screen.findByText('Patron sospechoso')
-    fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
+    const row = (await screen.findByText('Patron sospechoso')).closest('article')
+    if (!row) throw new Error('Falta la fila de la alerta pendiente')
+    const resolve = () => within(row).getByRole('button', { name: /resolver/i })
+    fireEvent.click(resolve())
     expect(await screen.findByRole('alert')).toHaveTextContent(/confirmar/)
-    expect(screen.getByText('Patron sospechoso')).toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('button', { name: /resolver/i })[0])
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    await waitFor(() => expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument())
-    expect(mockResolveAlert).toHaveBeenCalledTimes(2)
+    expect(mockResolveAlert).toHaveBeenCalledTimes(1)
+    expect(row).toBeInTheDocument()
+    // El error puede renderizarse antes de que React termine la transición.
+    await waitFor(() => expect(resolve()).toBeEnabled())
+    fireEvent.click(resolve())
+    await waitFor(() => {
+      expect(row).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.queryByText('Patron sospechoso')).not.toBeInTheDocument()
+    })
+    expect(mockResolveAlert.mock.calls).toEqual([['alert-critical'], ['alert-critical']])
   })
 
   it('incorpora alertas realtime y limpia el canal al desmontar', async () => {
@@ -234,13 +283,21 @@ describe('ServerLogPage', () => {
     expect(screen.getByText('Alerta ya resuelta')).toBeInTheDocument()
   })
 
-  it('muestra empty state si la carga falla', async () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    mockGetServerAlerts.mockRejectedValue(new Error('server offline'))
-
+  it('distingue una consulta sin resultados de la denegación de acceso', async () => {
+    mockGetServerAlerts.mockRejectedValueOnce(new Error('denegación interna'))
     render(<ServerLogPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo consultar el registro')
+    expect(screen.queryByText('Sin alertas pendientes')).toBeNull()
+    expect(screen.queryByText(/denegación interna/)).toBeNull()
+    await act(async () => realtimeHandler!({ new: alerts[1]! }))
+    expect(screen.getByText('Documento pendiente')).toBeVisible()
+    expect(screen.getByRole('alert')).toBeVisible()
+  })
 
-    expect(await screen.findByText('Sin alertas pendientes')).toBeInTheDocument()
-    expect(consoleError).toHaveBeenCalledWith('Error loading alerts:', expect.any(Error))
+  it('presenta el estado vacío cuando el servidor confirma que no hay alertas', async () => {
+    mockGetServerAlerts.mockResolvedValueOnce([])
+    render(<ServerLogPage />)
+    expect(await screen.findByText('Sin alertas pendientes')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

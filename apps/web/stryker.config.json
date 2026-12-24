@@ -1,0 +1,41 @@
+{
+  "plugins": ["@stryker-mutator/jest-runner"],
+  "testRunner": "jest",
+  "jest": {
+    "configFile": "jest.config.mjs",
+    "enableFindRelatedTests": false
+  },
+  "mutate": [
+    "src/types/replay.ts",
+    "src/lib/replay-sanitizer.ts:8-11"
+  ],
+  "testFiles": [
+    "src/__tests__/replay-properties.test.ts"
+  ],
+  "ignorePatterns": [
+    ".env*",
+    "**/.env*",
+    "coverage",
+    "reports",
+    "dist",
+    ".next",
+    "public",
+    "tutorial-videos",
+    "*.log"
+  ],
+  "coverageAnalysis": "perTest",
+  "concurrency": 2,
+  "timeoutMS": 10000,
+  "reporters": [
+    "clear-text",
+    "json"
+  ],
+  "jsonReporter": {
+    "fileName": "reports/stryker/mutation.json"
+  },
+  "thresholds": {
+    "high": 100,
+    "low": 90,
+    "break": 100
+  }
+}

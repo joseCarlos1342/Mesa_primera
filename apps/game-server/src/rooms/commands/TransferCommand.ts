@@ -3,7 +3,7 @@ import type { MesaRoom } from "../MesaRoom";
 import type { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
 import { redis } from "../../services/redis";
-import { WALLET_CREDIT_CHANNEL, syncPlayerWallet } from "../core/WalletSync";
+import { WALLET_CREDIT_CHANNEL, syncPlayerWallet, syncPlayerWalletChecked, walletClient } from "../core/WalletSync";
 
 /**
  * TransferCommand — transferencia desde la mesa (docs/finance/transferencias-protocolo.md).
@@ -43,7 +43,14 @@ function findSessionByUserId(room: MesaRoom, userId: string): string | null {
 
 export async function handleTransfer(room: MesaRoom, client: Client, message: TransferPayload): Promise<void> {
   if (room.spectators.has(client.sessionId)) return;
-  const reply = (payload: TransferReply | Record<string, unknown>) => client.send("transfer-result", payload);
+  const reply = (payload: TransferReply | Record<string, unknown>) => {
+    try {
+      client.send("transfer-result", payload);
+    } catch {
+      // Un transporte cerrado no modifica el recibo ni dispara un segundo acuse.
+      console.warn("[TransferCommand] No se pudo entregar el resultado de la transferencia.");
+    }
+  };
 
   const sender = room.state.players.get(client.sessionId) as Player | undefined;
   if (!sender || !sender.supabaseUserId) {
@@ -74,10 +81,6 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
     reply({ success: false, error: "Podrás transferir cuando termine la mano", operationId });
     return;
   }
-  if (amountCents > sender.chips) {
-    reply({ success: false, error: "Saldo insuficiente en la mesa", operationId });
-    return;
-  }
   if (room.transferringUserIds.has(sender.supabaseUserId)) {
     reply({ success: false, error: "Ya hay una transferencia en curso", operationId, retryable: true });
     return;
@@ -87,13 +90,21 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
   room.transferringUserIds.add(senderUserId);
   room.transfersInFlight++;
   try {
-    const result = await SupabaseService.transferFromTable({
-      operationId,
-      senderId: senderUserId,
-      roomId: room.roomId,
-      recipientId: recipientUserId,
-      amountCents,
-    });
+    const order = { operationId, senderId: senderUserId, roomId: room.roomId, recipientId: recipientUserId, amountCents };
+    // Un primer débito confirmado puede haber agotado las fichas. Solo un
+    // recibo inmutable de esta misma orden permite recuperar el resultado.
+    if (amountCents > sender.chips) {
+      const recorded = await SupabaseService.hasTableTransferReceipt(order);
+      if (recorded === null) {
+        reply({ success: false, error: "No se pudo consultar el recibo", operationId, retryable: true });
+        return;
+      }
+      if (!recorded) {
+        reply({ success: false, error: "Saldo insuficiente en la mesa", operationId });
+        return;
+      }
+    }
+    const result = await SupabaseService.transferFromTable(order);
 
     if (!result.success) {
       reply({
@@ -105,10 +116,14 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
       return;
     }
 
-    // Las fichas se toman del ledger. Un segundo intento cubre una lectura fallida;
-    // si aun así falla, el respaldo al volver a LOBBY y al reconectar lo corrige.
-    if (await syncPlayerWallet(room, senderUserId) === 0 && !result.idempotent) {
-      await syncPlayerWallet(room, senderUserId);
+    // La transferencia ya está confirmada. El saldo de la mesa requiere
+    // además una lectura del ledger, que puede fallar por separado.
+    let delta = await syncPlayerWalletChecked(room, senderUserId);
+    if (delta === null || (delta === 0 && !result.idempotent)) {
+      delta = await syncPlayerWalletChecked(room, senderUserId);
+    }
+    if (delta === null && findSessionByUserId(room, senderUserId)) {
+      room.lockForFinancialReview("Mesa bloqueada: no se confirmó el saldo tras la transferencia.");
     }
 
     const recipientSessionId = findSessionByUserId(room, recipientUserId);
@@ -123,15 +138,23 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
       operationId,
       recipientName: result.recipientName,
       amountCents,
-      newBalance: sender.chips,
+      ...(delta !== null && { newBalance: sender.chips }),
     });
 
     if (recipientSessionId && !result.idempotent) {
-      room.clientMap.get(recipientSessionId)?.send("transfer-received", {
-        senderName: sender.nickname,
-        amountCents,
-        newBalance: room.state.players.get(recipientSessionId)?.chips ?? 0,
-      });
+      const recipient = room.state.players.get(recipientSessionId);
+      if (recipient?.supabaseUserId === recipientUserId) {
+        try {
+          walletClient(room, recipientSessionId)?.send("transfer-received", {
+            senderName: sender.nickname,
+            amountCents,
+            newBalance: recipient.chips,
+          });
+        } catch {
+          // El emisor ya recibió el resultado confirmado por la base.
+          console.warn("[TransferCommand] No se pudo notificar al destinatario.");
+        }
+      }
     }
 
     console.log(JSON.stringify({

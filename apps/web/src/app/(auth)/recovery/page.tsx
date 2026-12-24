@@ -18,7 +18,7 @@ export default function RecoveryPage() {
 
   function validatePhone(value: string) {
     const result = phoneSchema.safeParse(value.trim())
-    setPhoneError(result.success ? null : result.error.issues?.[0]?.message ?? 'Número inválido')
+    setPhoneError(result.success ? null : result.error.issues[0].message)
   }
 
   const typedState = state as RecoveryState

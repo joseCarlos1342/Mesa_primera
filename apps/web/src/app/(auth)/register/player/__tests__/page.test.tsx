@@ -101,6 +101,10 @@ describe('PlayerRegisterPage', () => {
 
     expect(screen.getByText('12/20')).toBeInTheDocument()
     expect(screen.queryByText(/solo letras, números y guión bajo/i)).not.toBeInTheDocument()
+    fireEvent.change(nicknameInput, { target: { value: 'a'.repeat(18) } })
+    expect(screen.getByText('18/20')).not.toHaveClass('text-brand-gold-light')
+    fireEvent.change(nicknameInput, { target: { value: 'a'.repeat(19) } })
+    expect(screen.getByText('19/20')).toHaveClass('text-brand-gold-light')
   })
 
   it('sanea teléfono a solo dígitos y valida error local', () => {

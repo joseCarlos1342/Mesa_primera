@@ -52,6 +52,17 @@ describe('AdminLedgerPage', () => {
     ])
   })
 
+  it('pide el movimiento filtrado sin atribuirlo a un jugador ajeno', async () => {
+    mockGetLedgerEntries.mockResolvedValueOnce([{
+      id: 'entry-2', game_id: null, user_id: null, amount_cents: 5000, direction: 'credit',
+      balance_after_cents: 5000, type: 'rake', status: 'completed', reference_id: null,
+      description: 'Comisión', metadata: {}, created_at: '2026-05-25T10:00:00.000Z', user: null,
+    }])
+    render(await AdminLedgerPage({ searchParams: Promise.resolve({ q: '  entry-2  ' }) }))
+    expect(mockGetLedgerEntries).toHaveBeenCalledWith(50, 'entry-2')
+    expect(screen.getByTestId('ledger-transactions')).toHaveTextContent('Movimientos: 1')
+  })
+
   it('fuerza render dinamico sin cache', () => {
     expect(dynamic).toBe('force-dynamic')
     expect(revalidate).toBe(0)

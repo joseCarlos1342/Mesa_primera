@@ -3,6 +3,7 @@ import { nextJsConfig } from "@repo/eslint-config/next";
 /** @type {import("eslint").Linter.Config[]} */
 export default [
   ...nextJsConfig,
+  { ignores: ["**/.stryker-tmp/**"] },
   {
     rules: {
       "@typescript-eslint/no-explicit-any": "off",

@@ -1,3 +1,5 @@
+import { otpTokenSchema } from '@/lib/validations'
+import { ZodError } from 'zod'
 import crypto from 'crypto'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
@@ -240,6 +242,19 @@ describe('OTP y PIN auth actions', () => {
       maxAge: 60,
     }))
     expect(redirect).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('verifyOtp no envía el código si el validador lo rechaza sin una descripción',async ()=>{
+    const parse = jest.spyOn(otpTokenSchema,'safeParse').mockReturnValueOnce({
+      success:false,error:new ZodError([]) as ZodError<string>,
+    })
+    try {
+      await expect(verifyOtp(null,formData({phone:TEST_PHONE_E164,token:'123456'})))
+        .resolves.toEqual({fieldErrors:{token:'Código inválido'}})
+      expect(createClient).not.toHaveBeenCalled()
+    } finally {
+      parse.mockRestore()
+    }
   })
 
   it('verifyOtp rechaza tokens inválidos antes de llamar Supabase', async () => {
@@ -1232,5 +1247,26 @@ describe('OTP y PIN auth actions', () => {
       if (prevMode === undefined) delete process.env.PLAYER_REGISTRATION_MODE
       else process.env.PLAYER_REGISTRATION_MODE = prevMode
     }
+  })
+
+  it.each([null, '2031-08-01T12:00:00.000Z'])('no confía en un dispositivo con sanción sin motivo (%s)', async expires_at => {
+    const client = buildSupabase()
+    client.rpc.mockResolvedValueOnce({ data: { blocked: true, expires_at }, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    const result = await verifyOtp(null, formData({ phone: TEST_PHONE_E164, token: '123456', flow: 'device-verify' }))
+    expect(result).toEqual({ error: expect.stringContaining('Motivo: sanción administrativa') })
+    expect(client.auth.signOut).toHaveBeenCalledTimes(1)
+    expect(cookieSet).not.toHaveBeenCalled()
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
+  it('no envía SMS sin número o si el límite de IP no proporciona motivo', async () => {
+    await expect(resendOtp(undefined as unknown as string)).resolves.toEqual({ error: 'Número de teléfono inválido.' })
+    ;(enforceRateLimiting as jest.Mock).mockResolvedValueOnce({ success: false })
+    await expect(resendOtp(TEST_PHONE_LOCAL)).resolves.toEqual({ error: 'Demasiados intentos. Espera antes de volver a intentar.' })
+    ;(enforceRateLimiting as jest.Mock).mockResolvedValueOnce({ success: false, error: 'Espera' })
+    await expect(loginWithPhone(null, formData({ phone: TEST_PHONE_LOCAL }))).resolves.toEqual({ error: 'Espera' })
+    expect(createClient).not.toHaveBeenCalled()
   })
 })

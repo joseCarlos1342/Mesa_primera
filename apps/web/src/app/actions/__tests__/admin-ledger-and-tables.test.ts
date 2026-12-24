@@ -20,10 +20,11 @@ import {
 } from '../admin-tables'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
+import { checkDistributedRateLimit } from '@/utils/redis'
 import { logAdminAction } from '../admin-audit'
 
 jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
-jest.mock('@/utils/redis', () => ({ checkDistributedRateLimit: async () => ({ success: true }) }))
+jest.mock('@/utils/redis', () => ({ checkDistributedRateLimit: jest.fn().mockResolvedValue({ success: true }) }))
 jest.mock('next/cache', () => ({ revalidatePath: jest.fn() }))
 jest.mock('../admin-audit', () => ({ logAdminAction: jest.fn() }))
 
@@ -151,6 +152,53 @@ describe('admin table actions', () => {
       else process.env.INTERNAL_API_SECRET = secret
       if (origin === undefined) delete process.env.GAME_SERVER_URL
       else process.env.GAME_SERVER_URL = origin
+    })
+
+    it.each(['GAME_SERVER_URL', 'INTERNAL_API_SECRET'])('sin %s no pide ticket ni consulta el motor', async key => {
+      delete process.env[key]
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      await expect(getActiveGames()).rejects.toThrow('Motor de mesas no configurado')
+      expect(authorize).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('no presenta una lista ausente como una sala vacía', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, complete: true }) })
+      await expect(getActiveGames()).rejects.toThrow('No se recibió la lista de salas')
+    })
+
+    it('no atribuye un fallo de auditoría a una cancelación registrada', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ ok: false, handCancelled: true, auditPending: false }) })
+      const result = await kickPlayer('r1:g1', 'p1')
+      expect(result).toMatchObject({ success: false, warning: expect.stringContaining('no se confirmó la expulsión') })
+      expect(result.warning).not.toContain('auditoría está pendiente')
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    it('no autoriza órdenes al superar el límite del administrador', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      jest.mocked(checkDistributedRateLimit).mockResolvedValueOnce({ success: false, limit: 60, remaining: 0, reset: 60 })
+      await expect(kickPlayer('r1:g1', 'p1')).rejects.toThrow(/No se puede procesar/)
+      expect(checkDistributedRateLimit).toHaveBeenCalledWith('admin-rooms:admin-123', 60, 60)
+      expect(authorize).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('solo admite el motor HTTP en producción con Supabase local', async () => {
+      const env = jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: 'production',
+        NEXT_PUBLIC_SUPABASE_URL: 'https://ejemplo.invalid' })
+      try {
+        ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), roleQuery()] }, authorize))
+        await expect(getActiveGames()).rejects.toThrow(/HTTPS/)
+        expect(authorize).not.toHaveBeenCalled()
+        process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321'
+        send.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, rooms: [] }) })
+        await expect(getActiveGames()).resolves.toEqual([])
+      } finally {
+        env.restore()
+      }
     })
 
     it('exige HTTPS para el motor fuera del entorno local', async () => {
@@ -315,6 +363,29 @@ describe('admin table actions', () => {
     await expect(updateTable('missing', { name: 'No existe' })).rejects.toThrow('Mesa no encontrada.')
   })
 
+  it.each([
+    ['error', { data: [], error: new Error('sin permiso') }],
+    ['sin datos', { data: null, error: null }],
+  ])('bloquea el borrado sin confirmación de ocupación (%s)', async (_, lookup) => {
+    const games = { select: () => ({ eq: () => ({ in: async () => lookup }) }) }
+    const deletion = jest.fn(() => ({ eq: async () => ({ count: 1, error: null }) }))
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
+      profiles: [roleQuery()], games: [games], tables: [{ delete: deletion }],
+    }))
+    await expect(deleteTable('t1')).rejects.toThrow('No se pudo verificar si la mesa está ocupada')
+    expect(deletion).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('no registra la eliminación de una mesa ausente', async () => {
+    const games = { select: () => ({ eq: () => ({ in: async () => ({ data: [], error: null }) }) }) }
+    const table = { delete: () => ({ eq: async () => ({ count: 0, error: null }) }) }
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [games], tables: [table] }))
+    await expect(deleteTable('t1')).rejects.toThrow('Mesa no encontrada')
+    expect(logAdminAction).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
   it('blocks deleting tables with active games and cleans stale games', async () => {
     const gamesIn = jest.fn().mockResolvedValue({ data: [{ id: 'g1' }], error: null })
     const gamesEq = jest.fn().mockReturnValue({ in: gamesIn })
@@ -394,4 +465,15 @@ describe('admin table actions', () => {
 
     await expect(getLobbyTables()).rejects.toThrow('tables failed')
   })
+})
+
+it('limita la consulta al asiento o su referencia', async () => {
+  const limit = jest.fn().mockResolvedValue({ data: [{ id: 'l1', user: null }], error: null })
+  const or = jest.fn(() => ({ limit }))
+  const ledger = { select: jest.fn(() => ({ or })) }
+  ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], ledger: [ledger] }))
+  const id = '00000000-0000-4000-8000-000000000010'
+  await expect(getLedgerEntries(1, id)).resolves.toMatchObject([{ id: 'l1' }])
+  expect(or).toHaveBeenCalledWith('id.eq.' + id + ',reference_id.eq.' + id)
+  expect(limit).toHaveBeenCalledWith(1)
 })

@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(18);
+SELECT plan(27);
 
 -- ─────────────────────────────────────────────────────────────
 -- Test 1: Tabla bonus_tiers existe con columnas requeridas
@@ -30,12 +30,13 @@ SELECT has_function('public', 'process_ledger_entry',
   'Function process_ledger_entry exists');
 
 -- ─────────────────────────────────────────────────────────────
--- Test 5: Tiers seed data fue insertada
+-- Test 5. Reproducir las tres tarifas de la migración en una copia sin datos.
 -- ─────────────────────────────────────────────────────────────
-SELECT is(
-  (SELECT COUNT(*)::INT FROM public.bonus_tiers WHERE active = true),
-  3,
-  'Three active bonus tiers exist'
+SELECT results_eq(
+  $$SELECT name::text,min_rake_cents::bigint,bonus_amount_cents::bigint FROM public.bonus_tiers
+    WHERE active ORDER BY sort_order$$,
+  $$VALUES ('Bronce'::text,5000000::bigint,500000::bigint), ('Plata',10000000,1000000), ('Oro',20000000,2000000)$$,
+  'La migración conserva los tres umbrales y sus importes'
 );
 
 -- ─────────────────────────────────────────────────────────────
@@ -57,11 +58,16 @@ INSERT INTO public.profiles (id, username, role)
 VALUES ('00000000-0000-0000-0000-00000000b003', 'bonus_player', 'player')
 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role;
 
+INSERT INTO public.tables (id, name, game_type)
+VALUES ('00000000-0000-0000-0000-00000000b005','Mesa de bonos','primera_28');
+INSERT INTO public.games (id,table_id,status)
+VALUES ('00000000-0000-0000-0000-00000000b006','00000000-0000-0000-0000-00000000b005','in_progress');
 INSERT INTO public.ledger (
-  id, user_id, type, direction, amount_cents,
+  game_id, id, user_id, type, direction, amount_cents,
   balance_before_cents, balance_after_cents, status, description, created_at
 )
 VALUES (
+  '00000000-0000-0000-0000-00000000b006',
   '00000000-0000-0000-0000-00000000a301',
   '00000000-0000-0000-0000-00000000b003',
   'rake',
@@ -179,5 +185,24 @@ SELECT is(
   'El segundo reclamo no duplica la entrada del ledger'
 );
 
+RESET ROLE;
+SELECT is(public.process_ledger_entry('00000000-0000-0000-0000-00000000b003', 100, 'bonus', 'credit')->>'error',
+  'Tipo de transacción inválido', 'El servicio no otorga bonos sin referencia');
+SELECT is(public.process_ledger_entry('00000000-0000-0000-0000-00000000b003', 100, 'bonus', 'credit')->>'error',
+  'Tipo de transacción inválido', 'Reintentar sin referencia tampoco acredita');
+SELECT is(public.process_ledger_entry('00000000-0000-0000-0000-00000000b003', 100, 'bonus', 'credit',
+  p_reference_id := '  ')->>'error','Tipo de transacción inválido', 'Se rechaza una referencia en blanco');
+SELECT is(public.process_ledger_entry('00000000-0000-0000-0000-00000000b003', 100, 'bonus', 'credit',
+  p_reference_id := E'\t\n')->>'error','Tipo de transacción inválido', 'La referencia requiere información visible');
+SELECT is((SELECT count(*) FROM public.ledger WHERE type='bonus'),1::bigint,'Solo se registra el reclamo válido');
+SELECT is((SELECT balance_cents::bigint FROM public.wallets WHERE user_id='00000000-0000-0000-0000-00000000b003'),
+  500000::bigint, 'La billetera coincide con el único crédito');
+SELECT is(public.process_ledger_entry('00000000-0000-0000-0000-00000000b003', 100, 'bonus', 'debit')->>'error',
+  'Tipo de transacción inválido', 'Un bono jamás habilita un débito');
+SELECT is(public.process_ledger_entry('00000000-0000-0000-0000-00000000b003', 100, 'otro', 'credit')->>'error',
+  'Tipo de transacción inválido', 'Se conserva el rechazo de tipos ajenos al contrato');
+SELECT ok(NOT has_function_privilege('authenticated',
+  'public.process_ledger_entry(uuid,integer,text,text,uuid,uuid,text,text,uuid,uuid,jsonb)','EXECUTE'),
+  'El jugador solo puede reclamar por la RPC protegida');
 SELECT * FROM finish();
 ROLLBACK;

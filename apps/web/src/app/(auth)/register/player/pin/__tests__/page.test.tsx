@@ -70,6 +70,9 @@ describe('SetPinPage', () => {
 
     fireEvent.keyDown(groupBoxes(/repite tu clave/i)[5], { key: 'Backspace' })
     expect(hidden(container, 'pinConfirm')).toHaveValue('65432')
+    fireEvent.paste(confirmFirst, { clipboardData: { getData: () => '123456' } })
+    expect(screen.queryByText(/las claves no coinciden/i)).not.toBeInTheDocument()
+    fireEvent.paste(pinFirst, { clipboardData: { getData: () => '321654' } })
     expect(screen.getByText(/las claves no coinciden/i)).toBeInTheDocument()
   })
 

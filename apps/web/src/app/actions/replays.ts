@@ -1,6 +1,6 @@
 "use server";
 
-import { hasAal2 } from './admin-guard'
+import { verifyAdmin as verifyIdentity } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { sanitizeReplayFrames } from "@/lib/replay-sanitizer";
@@ -108,8 +108,8 @@ export async function getPlayerReplays(filtersInput: ReplayFilters = { period: "
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
   if (!parsedFilters.success) return [];
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return [];
 
   const dates = replayDates(parsedFilters.data);
   const { data, error } = await supabase.rpc("get_player_replays", {
@@ -131,8 +131,8 @@ export async function getPlayerMesaReplays(filtersInput: ReplayFilters = { perio
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
   if (!parsedFilters.success) return { ok: false, code: "invalid_filters" };
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { ok: false, code: "unauthenticated" };
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { ok: false, code: "unauthenticated" };
 
   const dates = replayDates(parsedFilters.data);
   const { data, error } = await supabase.rpc("get_player_replays_by_mesa", {
@@ -154,8 +154,8 @@ export async function getPlayerReplaysForRoom(roomId: string, filtersInput: Repl
   const parsedFilters = replayFiltersSchema.safeParse(filtersInput);
   if (!parsedFilters.success) return { ok: false, code: "invalid_filters" };
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { ok: false, code: "unauthenticated" };
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { ok: false, code: "unauthenticated" };
 
   const dates = replayDates(parsedFilters.data);
   const { data, error } = await supabase.rpc("get_player_replays_for_room", {
@@ -176,8 +176,8 @@ export async function getPlayerReplaysForRoom(roomId: string, filtersInput: Repl
 
 export async function getPlayerReplayDetail(gameId: string): Promise<PlayerReplayDetail | null> {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return null;
 
   const { data, error } = await supabase.rpc("get_player_replay_detail", { p_game_id: gameId });
   const detail = Array.isArray(data) ? data[0] : null;
@@ -262,17 +262,8 @@ async function fetchReplayFromGameServer(gameId: string, userId?: string): Promi
 
 async function verifyAdmin() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error("No autenticado");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-
-  if (profile?.role !== "admin") throw new Error("No autorizado");
-  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
+  const { error } = await verifyIdentity(supabase);
+  if (error) throw new Error(error === 'Acceso denegado' ? 'No autorizado' : error);
   return supabase;
 }
 

@@ -111,8 +111,9 @@ export default async function AdminPage(props: PageProps) {
 
   const vaultTone: AdminStatusTone =
     statsData.vaultStatus === "OPERATIVO" ? "success" : statsData.vaultStatus === "ALERTA" ? "warning" : statsData.vaultStatus === "DESCONOCIDO" ? "neutral" : "danger";
+  const ledgerUnknown = statsData.ledgerIntegrityStatus === "DESCONOCIDO";
   const ledgerTone: AdminStatusTone =
-    statsData.ledgerIntegrityStatus === "OPERATIVO" ? "success" : statsData.ledgerIntegrityStatus === "ALERTA" ? "warning" : "danger";
+    statsData.ledgerIntegrityStatus === "OPERATIVO" ? "success" : statsData.ledgerIntegrityStatus === "ALERTA" ? "warning" : ledgerUnknown ? "neutral" : "danger";
   const statusLabel = (status: string) => status.charAt(0) + status.slice(1).toLowerCase();
 
   const series = metrics?.series ?? [];
@@ -168,7 +169,7 @@ export default async function AdminPage(props: PageProps) {
           <SectionHeading
             id="attention-title"
             title="Requiere atención"
-            description={pendingTotal > 0 ? `${formatNumber(pendingTotal)} elementos pendientes` : "Todo al día"}
+            description={pendingTotal > 0 ? `${formatNumber(pendingTotal)} elementos pendientes` : ledgerUnknown ? "Revisa la conciliación del libro mayor" : "Todo al día"}
           />
           <Card className="divide-y divide-adm-line">
             {attention.map((row) => (
@@ -184,8 +185,9 @@ export default async function AdminPage(props: PageProps) {
               label="Bóveda"
               tone={vaultTone}
               title={statusLabel(statsData.vaultStatus)}
-              detail={statsData.vaultStatus === "DESCONOCIDO" ? "Sin lectura disponible" : `Cobertura ${statsData.vaultCoverage}%`}
-              tooltip={
+              detail={statsData.vaultStatus === "DESCONOCIDO" ? "Sin lectura disponible" :
+                statsData.vaultStatus === "CRÍTICO" && statsData.vaultCoverage === 100 ? "Cobertura inferior al 100 %" : `Cobertura ${statsData.vaultCoverage}%`}
+              tooltip={statsData.vaultStatus === "DESCONOCIDO" ? "No se pudieron verificar los importes de la bóveda." :
                 <StatusDetail
                   rows={[
                     ["Depósitos", formatCurrency(statsData.vaultTotalDeposits), "text-adm-success"],
@@ -200,8 +202,8 @@ export default async function AdminPage(props: PageProps) {
               label="Libro mayor"
               tone={ledgerTone}
               title={statusLabel(statsData.ledgerIntegrityStatus)}
-              detail={statsData.ledgerIntegrityDiff === 0 ? "Sin diferencias" : `Diferencia ${formatCurrency(statsData.ledgerIntegrityDiff)}`}
-              tooltip={
+              detail={ledgerUnknown ? "Conciliación no disponible" : statsData.ledgerIntegrityDiff === 0 ? "Sin diferencias" : `Diferencia ${formatCurrency(statsData.ledgerIntegrityDiff)}`}
+              tooltip={ledgerUnknown ? "No se pudieron confirmar los totales." :
                 <StatusDetail
                   rows={[
                     ["Ledger neto", formatCurrency(statsData.totalLedgerBalance)],
@@ -245,7 +247,7 @@ export default async function AdminPage(props: PageProps) {
             hint={statsData.activeUsers === null ? "No disponible" : "con sesión iniciada"}
             href="/admin/users"
           />
-          <KpiTile label="Fichas en plataforma" value={formatCompactCurrency(statsData.totalUsersBalance)} hint="saldo de jugadores" href="/admin/ledger" />
+          <KpiTile label="Fichas en plataforma" value={statsData.totalUsersBalance === null ? "—" : formatCompactCurrency(statsData.totalUsersBalance)} hint="saldo de jugadores" href="/admin/ledger" />
         </div>
       </section>
 

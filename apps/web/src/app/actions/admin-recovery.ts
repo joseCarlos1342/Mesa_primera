@@ -1,6 +1,6 @@
 'use server'
 
-import { hasAal2 } from './admin-guard'
+import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
@@ -67,6 +67,9 @@ export type AdminRecoveryIncidentExport = {
 
 type RecoveryActionResult<T> = { data: T } | { error: string }
 
+const confirmedReceipt = z.object({ success: z.literal(true), error: z.null().optional() })
+const receiptTime = z.iso.datetime({ offset: true })
+
 const reconcileRecoveryRefundSchema = z.object({
   refundId: z.uuid('El refund no es válido'),
   reason: z.string().trim().min(10, 'El motivo debe tener entre 10 y 500 caracteres').max(500, 'El motivo debe tener entre 10 y 500 caracteres'),
@@ -118,17 +121,7 @@ export type AdminRecoveryRefund = {
 
 async function verifyAdmin() {
   const supabase = await createClient()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData.user) throw new Error('No autenticado')
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userData.user.id)
-    .single()
-
-  if (profile?.role !== 'admin') throw new Error('Acceso denegado')
-  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
+  await ensureAdminWithAal2(supabase)
   return supabase
 }
 
@@ -248,6 +241,7 @@ export async function getAdminRecoveryIncidentExport(input: Omit<RecoveryInciden
 }
 
 export async function reconcileRecoveryRefund(input: {
+  adminId?: string
   refundId: string
   reason: string
 }): Promise<RecoveryActionResult<{
@@ -256,26 +250,28 @@ export async function reconcileRecoveryRefund(input: {
   alreadyReconciled: boolean
 }>> {
   const parsed = reconcileRecoveryRefundSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Refund inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
-  const supabase = await verifyAdmin()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData.user) return { error: 'No autenticado' }
-  const rateLimit = await checkRateLimit(`rate_limit:admin_recovery_reconcile:${userData.user.id}:${parsed.data.refundId}`, 3, 3600)
+  const supabase = await createClient()
+  const adminId = await ensureAdminWithAal2(supabase)
+  if (input.adminId !== undefined && input.adminId !== adminId) return { error: 'Cambió la sesión. Vuelve a revisar la operación.' }
+  const rateLimit = await checkRateLimit(`rate_limit:admin_recovery_reconcile:${adminId}:${parsed.data.refundId}`, 3, 3600)
   if (!rateLimit.success) return { error: 'Demasiados intentos de conciliación. Inténtalo más tarde.' }
-  const { data, error } = await supabase.rpc('reconcile_game_recovery_refund', {
+  const { data: raw, error } = await supabase.rpc('reconcile_game_recovery_refund', {
     p_refund_id: parsed.data.refundId,
     p_reason: parsed.data.reason,
-  }) as {
-    data: { success?: boolean; error?: string; refund_id?: string; ledger_id?: string; already_reconciled?: boolean } | null
-    error: { message: string } | null
-  }
+  })
 
-  if (error) return { error: 'No fue posible reconciliar el refund' }
-  if (!data?.success || !data.refund_id || !data.ledger_id || typeof data.already_reconciled !== 'boolean') {
+  const receipt = confirmedReceipt.extend({
+    refund_id: z.literal(parsed.data.refundId.toLowerCase()),
+    ledger_id: z.uuid(),
+    already_reconciled: z.boolean(),
+  }).safeParse(raw)
+  if (error || !receipt.success) {
     return { error: 'No fue posible reconciliar el refund' }
   }
 
+  const { data } = receipt
   revalidatePath('/admin/recovery')
   revalidatePath('/admin/ledger')
   return {
@@ -323,21 +319,23 @@ export async function acknowledgeRecoveryIncident(incidentId: string): Promise<R
   alreadyAcknowledged: boolean
 }>> {
   const parsedIncidentId = recoveryIncidentIdSchema.safeParse(incidentId)
-  if (!parsedIncidentId.success) return { error: parsedIncidentId.error.issues[0]?.message ?? 'Incidente inválido' }
+  if (!parsedIncidentId.success) return { error: parsedIncidentId.error.issues[0].message }
 
   const supabase = await verifyAdmin()
-  const { data, error } = await supabase.rpc('acknowledge_game_recovery_incident', {
+  const { data: raw, error } = await supabase.rpc('acknowledge_game_recovery_incident', {
     p_incident_id: parsedIncidentId.data,
-  }) as {
-    data: { success?: boolean; error?: string; incident_id?: string; acknowledged_at?: string; already_acknowledged?: boolean } | null
-    error: { message: string } | null
-  }
+  })
 
-  if (error) return { error: 'No fue posible reconocer el incidente' }
-  if (!data?.success || !data.incident_id || !data.acknowledged_at || typeof data.already_acknowledged !== 'boolean') {
+  const receipt = confirmedReceipt.extend({
+    incident_id: z.literal(parsedIncidentId.data.toLowerCase()),
+    acknowledged_at: receiptTime,
+    already_acknowledged: z.boolean(),
+  }).safeParse(raw)
+  if (error || !receipt.success) {
     return { error: 'No fue posible reconocer el incidente' }
   }
 
+  const { data } = receipt
   revalidatePath('/admin/recovery')
   return {
     data: {
@@ -349,6 +347,7 @@ export async function acknowledgeRecoveryIncident(incidentId: string): Promise<R
 }
 
 export async function closeRecoveryIncident(input: {
+  adminId?: string
   incidentId: string
   reason: string
   confirmed: boolean
@@ -358,22 +357,26 @@ export async function closeRecoveryIncident(input: {
   alreadyClosed: boolean
 }>> {
   const parsed = closeRecoveryIncidentSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Cierre inválido' }
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
 
-  const supabase = await verifyAdmin()
-  const { data, error } = await supabase.rpc('close_game_recovery_incident', {
+  const supabase = await createClient()
+  const adminId = await ensureAdminWithAal2(supabase)
+  if (input.adminId !== undefined && input.adminId !== adminId) return { error: 'Cambió la sesión. Vuelve a revisar la operación.' }
+  const { data: raw, error } = await supabase.rpc('close_game_recovery_incident', {
     p_incident_id: parsed.data.incidentId,
     p_reason: parsed.data.reason,
-  }) as {
-    data: { success?: boolean; error?: string; incident_id?: string; closed_at?: string; already_closed?: boolean } | null
-    error: { message: string } | null
-  }
+  })
 
-  if (error) return { error: 'No fue posible cerrar el incidente' }
-  if (!data?.success || !data.incident_id || !data.closed_at || typeof data.already_closed !== 'boolean') {
+  const receipt = confirmedReceipt.extend({
+    incident_id: z.literal(parsed.data.incidentId.toLowerCase()),
+    closed_at: receiptTime,
+    already_closed: z.boolean(),
+  }).safeParse(raw)
+  if (error || !receipt.success) {
     return { error: 'No fue posible cerrar el incidente' }
   }
 
+  const { data } = receipt
   revalidatePath('/admin/recovery')
   return {
     data: {

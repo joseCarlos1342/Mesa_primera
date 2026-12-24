@@ -20,10 +20,10 @@ export type BonusStatus = {
 export async function getBonusStatus(): Promise<BonusStatus | null> {
   const supabase = await createClient();
   const {
-    data: { user },
+    data: { user }, error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) return null;
+  if (authError || !user) return null;
 
   const { data, error } = await supabase.rpc("get_bonus_status", {
     p_user_id: user.id,
@@ -53,10 +53,10 @@ export async function claimBonus(
 }> {
   const supabase = await createClient();
   const {
-    data: { user },
+    data: { user }, error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) return { error: "No autenticado" };
+  if (authError || !user) return { error: "No autenticado" };
 
   const { data, error } = await supabase.rpc("claim_bonus", {
     p_tier_id: tierId,

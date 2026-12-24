@@ -2,8 +2,7 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
-
-type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
+import { ensureAdminWithAal2 } from "./admin-guard";
 
 export type AdminUserView = {
   id: string;
@@ -28,33 +27,9 @@ export type AdminUserView = {
   };
 };
 
-async function ensureAdmin(supabase: SupabaseServerClient) {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) throw new Error("No autenticado");
-
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-
-  try {
-    const { data: aalData, error: aalError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aalError || aalData?.currentLevel !== "aal2") {
-      throw new Error("Se requiere autenticación multifactor");
-    }
-  } catch {
-    throw new Error("Se requiere autenticación multifactor");
-  }
-
-  return userData.user.id;
-}
-
 export async function getUsersList(): Promise<AdminUserView[]> {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   const { data: profiles, error } = await supabase
     .from("profiles")
@@ -84,13 +59,13 @@ export async function getUsersList(): Promise<AdminUserView[]> {
 
 export async function adjustUserBalance(userId: string, deltaCents: number, reason: string, operationId: string) {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   if (!Number.isSafeInteger(deltaCents)) throw new Error('Monto no válido');
   if (deltaCents === 0) throw new Error("El monto debe ser diferente de cero");
   if (!reason.trim()) throw new Error("El motivo del ajuste es obligatorio");
 
-  if (!operationId) throw new Error("Falta la referencia de la operación.");
+  if (typeof operationId !== 'string' || !operationId.trim()) throw new Error("Falta la referencia de la operación.");
 
   const { data, error } = await supabase.rpc('admin_adjust_user_balance', {
     p_user_id: userId,
@@ -112,7 +87,7 @@ export async function adjustUserBalance(userId: string, deltaCents: number, reas
 
 export async function toggleBanStatus(userId: string, is_banned: boolean, ban_reason?: string) {
   const supabase = await createClient();
-  await ensureAdmin(supabase);
+  await ensureAdminWithAal2(supabase);
 
   const { error } = await supabase.rpc("set_player_ban", {
     p_user_id: userId,

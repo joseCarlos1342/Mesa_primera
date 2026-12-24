@@ -156,6 +156,8 @@ describe('PlayerLoginPage', () => {
 
     expect(screen.getByPlaceholderText('3001234567')).toHaveValue('30')
     expect(screen.getByText(/número inválido|10 dígitos|debe empezar por 3/i)).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
+    expect(screen.queryByText(/número inválido|10 dígitos|debe empezar por 3/i)).not.toBeInTheDocument()
   })
 
   it('valida PIN inválido localmente y sanea caracteres no numéricos', () => {
@@ -286,6 +288,21 @@ describe('PlayerLoginPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/verificación biométrica cancelada o fallida/i)).toBeInTheDocument()
     })
+  })
+
+  it.each([
+    [{ ok: false, error: 'Credencial rechazada' }, 'Credencial rechazada'],
+    [{ ok: false }, 'Error en la verificación.'],
+  ] as const)('no inicia sesión con una verificación rechazada %j', async (result, expected) => {
+    mockGetPasskeyLoginOptions.mockResolvedValueOnce({ available: true })
+      .mockResolvedValueOnce({ available: true, options: { challenge: 'abc' } as never })
+    mockVerifyPasskeyLogin.mockResolvedValueOnce(result as never)
+    renderPage()
+    await fillPhoneAndBlur('3001234567')
+    fireEvent.click(await screen.findByRole('button', { name: /entrar con huella/i }))
+    expect(await screen.findByText(expected)).toBeVisible()
+    expect(mockSetAuthBypass).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
   })
 
   it('hace bypass y navega al inicio cuando la passkey verifica correctamente', async () => {

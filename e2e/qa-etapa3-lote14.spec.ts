@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
@@ -10,6 +11,7 @@ import {
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -85,14 +87,12 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
       )
 
       const overlay = players[0].page.locator('section[aria-label="Resultado de la mano"]')
-      const revealedCount = await overlay.locator('img[alt*=" de "]').count()
       if (res.validDeclarants.length >= 1) {
         // Muestra obligatoria: en la fila de cada declarante válido deben mostrarse exactamente sus 4 cartas.
-        expect(revealedCount).toBeGreaterThanOrEqual(res.validDeclarants.length * 4)
-        expect(revealedCount % 4).toBe(0)
         for (const declUser of res.validDeclarants) {
           const declRow = overlay.locator('li', { hasText: declUser }).first()
           await expect(declRow).toBeVisible({ timeout: 10_000 })
+          await expect(declRow.locator('img[alt*=" de "]')).toHaveCount(4, { timeout: 15_000 })
           const shownAlts = await declRow
             .locator('img[alt*=" de "]')
             .evaluateAll((els) => els.map((el) => el.getAttribute('alt') ?? ''))
@@ -104,10 +104,12 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
             expect(shownAlts).toContain(`${val} de ${suitNames[suit] ?? suit}`)
           }
         }
+        const revealedCount = await overlay.locator('img[alt*=" de "]').count()
+        expect(revealedCount).toBeGreaterThanOrEqual(res.validDeclarants.length * 4)
+        expect(revealedCount % 4).toBe(0)
         res.sawMandatoryReveal = true
       }
 
-      // Cierre concurrente multicliente exigiendo >=2 clientes emitiendo el clic.
       await dismissShowdownConcurrently(players)
       continue
     }
@@ -277,7 +279,7 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 
@@ -310,7 +312,7 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
 
       for (
         let round = 1;
-        round <= 6 && (!verifiedValidation || !verifiedMixedDiscard || !verifiedGuerraToCanticosAndDeclare);
+        round <= limiteDeManos(6) && (!verifiedValidation || !verifiedMixedDiscard || !verifiedGuerraToCanticosAndDeclare);
         round++
       ) {
         const gamesBefore = getKnownGameIds(allIds)
@@ -323,6 +325,7 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
         expect(handTrace.checkedPrivacyMidHand, 'No se completó la verificación de privacidad entre navegadores').toBe(true)
 
         await verifyHandMCI({
+          expectedDeal: 14,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { hasAal2 } from '@/app/actions/admin-guard'
+import { verifyAdmin } from '@/app/actions/admin-guard'
 import { z } from 'zod'
 import { getAdminRecoveryIncidentExport, type RecoveryIncidentFilters } from '@/app/actions/admin-recovery'
 import { checkRateLimit, getClientIp } from '@/utils/redis'
@@ -25,23 +25,17 @@ function escapeCsv(value: string | number | null): string {
 
 export async function GET(request: Request) {
   const supabase = await createClient()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData.user) {
-    return NextResponse.json({ error: 'No autenticado' }, { status: 401 })
+  const { adminId, error } = await verifyAdmin(supabase)
+  if (error === 'No autenticado') {
+    return NextResponse.json({ error }, { status: 401 })
   }
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userData.user.id)
-    .single()
-  if (profile?.role !== 'admin' || !await hasAal2(supabase)) {
+  if (error) {
     return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 })
   }
 
   const ip = await getClientIp()
   const rateLimit = await checkRateLimit(
-    `rate_limit:admin_recovery_export:${userData.user.id}:${ip}`,
+    `rate_limit:admin_recovery_export:${adminId}:${ip}`,
     EXPORT_RATE_LIMIT,
     EXPORT_RATE_WINDOW_SECONDS
   )

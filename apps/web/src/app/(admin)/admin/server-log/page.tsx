@@ -36,6 +36,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 export default function ServerLogPage() {
   const searchParams = useSearchParams();
   const [alerts, setAlerts] = useState<ServerAlert[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [resolutionError, setResolutionError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [severityFilter, setSeverityFilter] = useState<string>("all");
@@ -47,9 +48,13 @@ export default function ServerLogPage() {
   const loadAlerts = useCallback(async () => {
     try {
       const data = await getServerAlerts(200);
-      setAlerts(data);
-    } catch (err) {
-      console.error("Error loading alerts:", err);
+      // Los avisos recibidos por el canal durante la consulta tienen prioridad.
+      setAlerts(live => {
+        const seen = new Set(live.map(row => row.id));
+        return [...live, ...data.filter(row => !seen.has(row.id))].slice(0, 200);
+      });
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -61,6 +66,7 @@ export default function ServerLogPage() {
 
   // Realtime subscription
   useEffect(() => {
+    let current = true;
     const supabase = createClient();
     const channel = supabase
       .channel("server-alerts-realtime")
@@ -68,12 +74,14 @@ export default function ServerLogPage() {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "server_alerts" },
         (payload: { new: ServerAlert }) => {
-          setAlerts((prev) => [payload.new as ServerAlert, ...prev]);
+          if (!current) return;
+          const row = payload.new;
+          setAlerts(prev => prev.some(a => a.id === row.id) ? prev : [row, ...prev].slice(0, 200));
         }
       )
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
+    return () => { current = false; supabase.removeChannel(channel); };
   }, []);
 
   const handleResolve = (alertId: string) => {
@@ -127,6 +135,9 @@ export default function ServerLogPage() {
   return (
     <div className="space-y-4">
       {header}
+      {loadFailed && (
+        <p role="alert" className="text-sm text-adm-danger">No se pudo consultar el registro. La lista puede estar incompleta.</p>
+      )}
       {resolutionError && (
         <p role="alert" className="text-sm text-adm-danger">No se pudo confirmar la resolución. Vuelve a intentarlo.</p>
       )}
@@ -153,7 +164,7 @@ export default function ServerLogPage() {
                 severityFilter === s ? "bg-adm-hover text-adm-fg" : "text-adm-fg-muted hover:text-adm-fg",
               )}
             >
-              {s === "all" ? "Todos" : SEVERITY_CONFIG[s]?.label || s}
+              {s === "all" ? "Todos" : SEVERITY_CONFIG[s].label}
             </button>
           ))}
         </div>
@@ -173,7 +184,7 @@ export default function ServerLogPage() {
         </span>
       </div>
 
-      {filtered.length === 0 ? (
+      {filtered.length === 0 ? !loadFailed && (
         <Card><EmptyState icon={<CheckCircle2 />} title={`Sin alertas${!showResolved ? " pendientes" : ""}`} /></Card>
       ) : (
         <Card className="divide-y divide-adm-line">

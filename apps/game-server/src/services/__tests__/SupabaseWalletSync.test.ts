@@ -57,7 +57,7 @@ describe('SupabaseService — saldo en tiempo real y asientos', () => {
     await expect(SupabaseService.getWalletSnapshot('u1')).resolves.toBeNull();
   });
 
-  it('lee solo recargas y ajustes posteriores al cursor y descarta filas malformadas', async () => {
+  it('lee los movimientos externos posteriores al cursor y descarta filas malformadas', async () => {
     const rows = [
       { sequence: 5, type: 'deposit', direction: 'credit', amount_cents: 100 },
       { sequence: 6, type: 'adjustment', direction: 'sideways', amount_cents: 100 },
@@ -68,7 +68,7 @@ describe('SupabaseService — saldo en tiempo real y asientos', () => {
 
     await expect(SupabaseService.getExternalWalletMovements('u1', 4)).resolves.toEqual([rows[0]]);
     expect(ledger.calls).toContainEqual(['gt', ['sequence', 4]]);
-    expect(ledger.calls).toContainEqual(['in', ['type', ['deposit', 'adjustment', 'transfer']]]);
+    expect(ledger.calls).toContainEqual(['in', ['type', ['deposit', 'adjustment', 'transfer', 'bonus']]]);
     expect(ledger.calls).toContainEqual(['eq', ['status', 'completed']]);
 
     mockFrom.mockReturnValueOnce(builder({ data: null, error: { message: 'x' } }).proxy);

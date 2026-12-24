@@ -11,9 +11,9 @@ export async function hasAal2(supabase: ServerClient): Promise<boolean> {
   }
 }
 
-export async function ensureAdminWithAal2(supabase: ServerClient): Promise<string> {
+export async function verifyAdmin(supabase: ServerClient) {
   const { data, error } = await supabase.auth.getUser()
-  if (error || !data?.user) throw new Error('No autenticado')
+  if (error || !data?.user?.id) return { adminId: null, error: 'No autenticado' } as const
 
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
@@ -21,7 +21,13 @@ export async function ensureAdminWithAal2(supabase: ServerClient): Promise<strin
     .eq('id', data.user.id)
     .single()
 
-  if (profileError || profile?.role !== 'admin') throw new Error('Acceso denegado')
-  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
-  return data.user.id
+  if (profileError || profile?.role !== 'admin') return { adminId: null, error: 'Acceso denegado' } as const
+  if (!await hasAal2(supabase)) return { adminId: null, error: 'Se requiere autenticación multifactor' } as const
+  return { adminId: data.user.id, error: null } as const
+}
+
+export async function ensureAdminWithAal2(supabase: ServerClient): Promise<string> {
+  const { adminId, error } = await verifyAdmin(supabase)
+  if (error) throw new Error(error)
+  return adminId
 }

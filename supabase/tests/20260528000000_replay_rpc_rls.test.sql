@@ -26,9 +26,9 @@ INSERT INTO public.games (id, table_id, status, started_at, finished_at)
 VALUES (
   '00000000-0000-0000-0000-00000000c001',
   '00000000-0000-0000-0000-00000000d001',
-  'finished',
+  'in_progress',
   now() - interval '10 minutes',
-  now() - interval '1 minute'
+  NULL
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -89,26 +89,29 @@ VALUES (
 )
 ON CONFLICT (id) DO NOTHING;
 
+UPDATE public.games SET status='finished',finished_at=now()
+WHERE id='00000000-0000-0000-0000-00000000c001';
+
 SET LOCAL ROLE authenticated;
 
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000b002', true);
 
 SELECT throws_ok(
-  $$ SELECT count(*) FROM public.get_player_replays('00000000-0000-0000-0000-00000000b001', 50) $$,
+  $$ SELECT count(*) FROM public.get_player_replays('00000000-0000-0000-0000-00000000b001', 50, NULL, NULL) $$,
   '42501',
   'Acceso denegado',
   'Un jugador no puede listar replays de otro jugador'
 );
 
 SELECT throws_ok(
-  $$ SELECT count(*) FROM public.get_player_replays_by_mesa('00000000-0000-0000-0000-00000000b001', 50) $$,
+  $$ SELECT count(*) FROM public.get_player_replays_by_mesa('00000000-0000-0000-0000-00000000b001', 50, NULL, NULL) $$,
   '42501',
   'Acceso denegado',
   'Un jugador no puede listar mesas de replay de otro jugador'
 );
 
 SELECT throws_ok(
-  $$ SELECT count(*) FROM public.get_player_replays_for_room('00000000-0000-0000-0000-00000000b001', 'room-rls', 100) $$,
+  $$ SELECT count(*) FROM public.get_player_replays_for_room('00000000-0000-0000-0000-00000000b001', 'room-rls', 100, NULL, NULL) $$,
   '42501',
   'Acceso denegado',
   'Un jugador no puede listar replays por sala de otro jugador'
@@ -131,18 +134,19 @@ SELECT throws_ok(
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000b001', true);
 
 SELECT is(
-  (SELECT count(*)::int FROM public.get_player_replays('00000000-0000-0000-0000-00000000b001', 50)),
+  (SELECT count(*)::int FROM public.get_player_replays('00000000-0000-0000-0000-00000000b001', 50, NULL, NULL)),
   1,
   'El jugador puede listar sus propios replays'
 );
 
 SELECT is(
-  (SELECT count(*)::int FROM public.get_player_replays_by_mesa('00000000-0000-0000-0000-00000000b001', 50)),
+  (SELECT count(*)::int FROM public.get_player_replays_by_mesa('00000000-0000-0000-0000-00000000b001', 50, NULL, NULL)),
   1,
   'El jugador puede agrupar sus propios replays por mesa'
 );
 
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000a001', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   (SELECT count(*)::int FROM public.get_admin_replays(50, 0)),

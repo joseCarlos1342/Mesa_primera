@@ -39,6 +39,9 @@ let realtimeHandler: ((payload: { eventType: string; new: Record<string, unknown
 let holdHelpLoads = false
 let pendingHelpLoads: Array<(data: HelpRequest[]) => void> = []
 let profileSingleError = false
+let rejectProfile = false
+let profileBatch: (() => Promise<{ data: typeof profiles | null }>) | undefined
+let helpError: Error | null = null
 let holdProfileLookups = false
 let pendingProfileLookups: Array<(profile: { id: string; username: string } | null) => void> = []
 
@@ -54,7 +57,7 @@ function makeHelpQuery() {
           pendingHelpLoads.push((data) => finish({ data }))
         }).then(resolve)
       }
-      return Promise.resolve({ data: helpRequests }).then(resolve)
+      return Promise.resolve({ data: helpRequests, error: helpError }).then(resolve)
     },
   }
   return query
@@ -63,9 +66,10 @@ function makeHelpQuery() {
 function makeProfilesQuery() {
   const query: Record<string, unknown> = {
     select: jest.fn(() => query),
-    in: jest.fn(() => Promise.resolve({ data: profiles })),
+    in: jest.fn(() => profileBatch ? profileBatch() : Promise.resolve({ data: profiles })),
     eq: jest.fn(() => query),
      single: jest.fn(() => {
+       if (rejectProfile) return Promise.reject(new Error('perfil inaccesible'))
        if (holdProfileLookups) {
          return new Promise<{ data: { id: string; username: string } | null }>((resolve) => {
            pendingProfileLookups.push((profile) => resolve({ data: profile }))
@@ -130,6 +134,9 @@ describe('AdminAlertsPage', () => {
     holdHelpLoads = false
     pendingHelpLoads = []
     profileSingleError = false
+    rejectProfile = false
+    profileBatch = undefined
+    helpError = null
     holdProfileLookups = false
     pendingProfileLookups = []
     jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-25T12:00:00.000Z').getTime())
@@ -145,6 +152,78 @@ describe('AdminAlertsPage', () => {
 
   afterEach(() => {
     jest.restoreAllMocks()
+  })
+
+  it('una denegación de lectura no se presenta como ausencia de alertas', async () => {
+    helpError = new Error('detalle interno del permiso')
+    render(<AdminAlertsPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron consultar las solicitudes')
+    expect(screen.queryByText('Sin alertas activas')).toBeNull()
+    expect(screen.queryByText('ana')).toBeNull()
+    helpError = null
+    fireEvent.click(screen.getByRole('button', { name: /historial/i }))
+    expect(await screen.findByText('ana')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each(['éxito', 'fallo'])('mantiene el historial si el perfil del filtro anterior llega tarde (%s)', async outcome => {
+    const pending = Promise.withResolvers<{ data: typeof profiles }>()
+    const batch = jest.fn(() => pending.promise)
+    profileBatch = batch
+    render(<AdminAlertsPage />)
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(1))
+    helpRequests = [{ ...baseRequests[0]!, id: 'hist', status: 'resolved', message: 'Solicitud del historial' }]
+    profileBatch = async () => ({ data: null })
+    fireEvent.click(screen.getByRole('button', { name: /historial/i }))
+    await screen.findByText(/Solicitud del historial/)
+    await act(async () => {
+      if (outcome === 'éxito') pending.resolve({ data: profiles })
+      else pending.reject(new Error('consulta anterior'))
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(/Solicitud del historial/)).toBeVisible()
+    expect(screen.getByText('Desconocido')).toBeVisible()
+    expect(screen.queryByText('ana')).toBeNull()
+  })
+
+  it('reconcilia actualizaciones pendientes, en atención y resueltas con el listado inicial', async () => {
+    holdHelpLoads = true
+    render(<AdminAlertsPage />)
+    await waitFor(() => expect(pendingHelpLoads).toHaveLength(1))
+    const rows = ['pending', 'attending', 'resolved'].map((status, i) => ({
+      ...baseRequests[0]!, id: 'evento-' + i, message: 'Aviso ' + i, status,
+    }))
+    await act(async () => {
+      for (const { id, status } of rows) await realtimeHandler!({ eventType: 'UPDATE', new: { id, status } })
+      pendingHelpLoads[0]!(rows.map(row => ({ ...row, status: 'pending' })))
+    })
+    expect(screen.getByText(/Aviso 0/)).toBeVisible()
+    expect(screen.getByText(/Aviso 1/)).toBeVisible()
+    expect(screen.queryByText(/Aviso 2/)).toBeNull()
+    holdHelpLoads = false
+    helpRequests = rows
+    fireEvent.click(screen.getByRole('button', { name: /historial/i }))
+    expect(await screen.findByText(/Aviso 2/)).toBeVisible()
+    expect(screen.getAllByText(/Aviso [012]/)).toHaveLength(3)
+  })
+
+  it('conserva la identidad del último evento si falla la consulta de perfil', async () => {
+    rejectProfile = true
+    jest.spyOn(window, 'Audio').mockImplementation(() => ({ play: async () => {} }) as unknown as HTMLAudioElement)
+    mockRoomList.mockResolvedValueOnce([{
+      id: 'room-alpha-1', name: 'PIQUE', players: [{}], status: 'paused',
+    }] as Awaited<ReturnType<typeof getActiveGames>>)
+    render(<AdminAlertsPage />)
+    await screen.findByText('ana')
+    expect(screen.getByText('Pausada')).toBeVisible()
+    await act(async () => {
+      await realtimeHandler!({ eventType: 'UPDATE', new: { id: 'nuevo', username: 'Carlos' } })
+      await realtimeHandler!({ eventType: 'INSERT', new: {
+        ...baseRequests[0]!, id: 'nuevo', user_id: 'user-3', created_at: new Date(Date.now()).toISOString(),
+      } })
+    })
+    expect(screen.getByText('Carlos')).toBeVisible()
+    expect(screen.getByText('ahora')).toBeVisible()
   })
 
   it('carga salas activas, alertas activas, usuarios y enlaces de supervision', async () => {

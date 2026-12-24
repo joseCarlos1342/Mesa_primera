@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { X, Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
+import { Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
 import { formatAmount } from '@/utils/format'
 import type { Room } from '@colyseus/sdk'
 import { AuthAlert, AuthButton, AuthField } from '@/components/auth/AuthForm'
@@ -32,9 +32,11 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   const [amountInput, setAmountInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ success: boolean; recipientName?: string; amountCents?: number; newBalance?: number; error?: string } | null>(null)
+  const [result, setResult] = useState<{ recipientName?: string; amountCents: number; newBalance?: number } | null>(null)
   // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
   const operationIdRef = useRef<string | null>(null)
+  const lookupId = useRef<string | null>(null)
+  const sentAmount = useRef<number | null>(null)
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [retryable, setRetryable] = useState(false)
 
@@ -49,6 +51,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     setError('')
     setResult(null)
     setRetryable(false)
+    sentAmount.current = null
     operationIdRef.current = null
     clearReplyTimer()
   }
@@ -66,6 +69,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   }
 
   function backToAmount() {
+    sentAmount.current = null
     operationIdRef.current = null
     setRetryable(false)
     setError('')
@@ -73,9 +77,13 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   }
 
   function handleClose() {
-    reset()
+    if (loading) return
+    if (!retryable) reset()
     onClose()
   }
+
+  // Un cambio de transporte no cancela el plazo de una orden pendiente.
+  useEffect(() => () => clearReplyTimer(), [])
 
   // Escuchar respuestas del servidor Colyseus
   useEffect(() => {
@@ -83,19 +91,27 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
 
     const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; newBalance?: number; error?: string; retryable?: boolean }) => {
       // Una respuesta de otra operación (p. ej. de un intento ya abandonado) no aplica aquí.
-      if (data.operationId && data.operationId !== operationIdRef.current) return
-      clearReplyTimer()
-      setLoading(false)
+      const amount = sentAmount.current
+      if (!amount || data.operationId !== operationIdRef.current) return
       if (data.success) {
-        setResult(data)
+        if (data.amountCents !== amount) return
+        sentAmount.current = null
+        setRetryable(false)
+        setError('')
+        setResult({ amountCents: amount, recipientName: data.recipientName, newBalance: data.newBalance })
         setStep('result')
       } else {
         setError(data.error || 'Error en la transferencia')
         setRetryable(data.retryable === true)
       }
+      clearReplyTimer()
+      setLoading(false)
     }
 
-    const handleLookup = (data: { success: boolean; userId?: string; name?: string; avatar_url?: string | null; error?: string }) => {
+    const handleLookup = (data: { requestId?: string; success: boolean; userId?: string; name?: string; avatar_url?: string | null; error?: string }) => {
+      if (!lookupId.current || data.requestId !== lookupId.current) return
+      lookupId.current = null
+      clearReplyTimer()
       setLoading(false)
       if (data.success && data.userId && data.name) {
         setRecipient({
@@ -110,34 +126,42 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
       }
     }
 
-    room.onMessage('transfer-result', handleResult)
-    room.onMessage('lookup-result', handleLookup)
+    const offTransfer = room.onMessage('transfer-result', handleResult)
+    const offLookup = room.onMessage('lookup-result', handleLookup)
 
     return () => {
-      clearReplyTimer()
-      // Only remove our specific listeners by replacing with no-ops
-      room.onMessage('transfer-result', () => {})
-      room.onMessage('lookup-result', () => {})
+      offTransfer()
+      offLookup()
     }
   }, [room, isOpen])
 
   async function handleSearch() {
-    if (!phone.trim() || !room) return
+    if (loading || !phone.trim() || !room) return
     setLoading(true)
     setError('')
 
-    // Use Colyseus message instead of HTTP server action to avoid cookie/auth issues
-    room.send('lookup-player', { phone: phone.trim() })
+    lookupId.current = crypto.randomUUID()
+    replyTimerRef.current = setTimeout(() => {
+      lookupId.current = null
+      setLoading(false)
+      setError('No recibimos respuesta de la mesa.')
+    }, REPLY_TIMEOUT_MS)
+    room.send('lookup-player', { phone: phone.trim(), requestId: lookupId.current })
     // Result arrives via room.onMessage('lookup-result')
   }
 
   function handleTransfer() {
     const operationId = operationIdRef.current
-    if (loading || !room || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS) return
+    if (loading || !room || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS ||
+        (!retryable && amountTooHigh)) {
+      setError('Saldo insuficiente')
+      return
+    }
     setLoading(true)
     setError('')
 
     // Mismo operationId en cada reintento: la base nunca cobra dos veces.
+    sentAmount.current = amountCents
     room.send('transfer', { operationId, recipientUserId: recipient.id, amountCents })
     clearReplyTimer()
     replyTimerRef.current = setTimeout(() => {
@@ -149,7 +173,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   }
 
   function maskPhone(p: string) {
-    if (p.length <= 4) return p
+    if (p.length <= 6) return p
     return p.slice(0, 3) + '•'.repeat(p.length - 6) + p.slice(-3)
   }
 
@@ -187,7 +211,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
       </AuthButton>
     ) : step === 'confirm-transfer' ? (
       <div className="grid grid-cols-2 gap-3">
-        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading}>
+        <AuthButton variant="secondary" onClick={backToAmount} disabled={loading || retryable}>
           Cancelar
         </AuthButton>
         <AuthButton onClick={handleTransfer} pending={loading} disabled={loading} icon={!loading ? <ArrowRightLeft className="h-5 w-5" aria-hidden="true" /> : undefined}>
@@ -212,6 +236,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
         canGoBack ? (
           <button
             type="button"
+            disabled={loading || retryable}
             onClick={goBack}
             aria-label="Volver al paso anterior"
             className="-ml-2 inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-[#d9d3bf] transition-colors hover:bg-[#35180f] hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
@@ -232,6 +257,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
             prefix="+57"
             mono
             maxLength={10}
+            disabled={loading}
             value={phone}
             data-autofocus
             onChange={(e) => { setPhone(e.target.value.replace(/\D/g, '').slice(0, 10)); setError(''); }}
@@ -293,30 +319,18 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
 
         {step === 'result' && result && (
           <div className="py-2 text-center" role="status">
-            {result.success ? (
-              <>
-                <span aria-hidden="true" className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-[#2ecc71]/50 bg-[#0a2c20] text-[#5fd38d]">
-                  <Check className="h-8 w-8" />
-                </span>
-                <p className="font-display text-[1.625rem] font-bold text-text-premium">Transferencia exitosa</p>
-                <p className="mt-2 font-mono text-[2.25rem] font-medium tabular-nums text-text-premium">${formatAmount(result.amountCents || 0)}</p>
-                <p className="mt-1 text-lg text-[#d9d3bf]">
-                  enviados a <strong className="font-semibold text-text-premium">{result.recipientName}</strong>
-                </p>
-                {result.newBalance !== undefined && (
-                  <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
-                    Fichas restantes: <Money cents={result.newBalance} className="font-semibold" />
-                  </p>
-                )}
-              </>
-            ) : (
-              <>
-                <span aria-hidden="true" className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-[#e74c3c]/60 bg-[#2a0f0c] text-[#f08a7e]">
-                  <X className="h-8 w-8" />
-                </span>
-                <p className="font-display text-[1.625rem] font-bold text-text-premium">No se pudo transferir</p>
-                <p className="mt-2 text-lg text-[#d9d3bf]">{result.error}</p>
-              </>
+            <span aria-hidden="true" className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-[#2ecc71]/50 bg-[#0a2c20] text-[#5fd38d]">
+              <Check className="h-8 w-8" />
+            </span>
+            <p className="font-display text-[1.625rem] font-bold text-text-premium">Transferencia exitosa</p>
+            <p className="mt-2 font-mono text-[2.25rem] font-medium tabular-nums text-text-premium">${formatAmount(result.amountCents)}</p>
+            <p className="mt-1 text-lg text-[#d9d3bf]">
+              enviados a <strong className="font-semibold text-text-premium">{result.recipientName}</strong>
+            </p>
+            {result.newBalance !== undefined && (
+              <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
+                Fichas restantes: <Money cents={result.newBalance} className="font-semibold" />
+              </p>
             )}
           </div>
         )}

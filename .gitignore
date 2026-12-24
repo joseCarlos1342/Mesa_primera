@@ -60,6 +60,8 @@ dump.rdb
 
 # ── Testing / coverage ──
 coverage
+.stryker-tmp/
+/apps/*/reports/stryker/
 test-results/
 .playwright/
 .playwright-cli/

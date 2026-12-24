@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { isOneSignalConfigured, sendOneSignalPush } from '../onesignal';
 
 describe('OneSignal provider', () => {
@@ -16,6 +16,40 @@ describe('OneSignal provider', () => {
     expect(isOneSignalConfigured()).toBe(true);
     vi.stubEnv('ONESIGNAL_REST_API_KEY', '  ');
     expect(isOneSignalConfigured()).toBe(false);
+  });
+
+  beforeEach(() => {
+    vi.stubEnv('ONESIGNAL_APP_ID', 'app-1');
+    vi.stubEnv('NEXT_PUBLIC_ONESIGNAL_APP_ID', undefined);
+    vi.stubEnv('ONESIGNAL_REST_API_KEY', 'test');
+  });
+
+  it.each([[new Error('sin red'), 'sin red'], ['sin respuesta', 'Network error']] as const)(
+    'clasifica una excepción de transporte para reintento %#', async (cause, detail) => {
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(cause);
+      await expect(sendOneSignalPush('persona', { title: 'Turno', body: 'Aviso' }))
+        .rejects.toMatchObject({ retryable: true, message: 'OneSignal request failed: ' + detail });
+    });
+
+  it('un rechazo de destinatario no se reintenta', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ errors: 'destino inválido' }, { status: 422 }));
+    await expect(sendOneSignalPush('persona', { title: 'Turno', body: 'Aviso' }))
+      .rejects.toMatchObject({ retryable: false, message: 'OneSignal rejected notification: destino inválido' });
+  });
+
+  it.each([null, {}, { id: 42 }, { id: '   ' }, { id: false }])('no confirma una respuesta sin identificador válido %#', async body => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(body)));
+    const [outcome] = await Promise.allSettled([sendOneSignalPush('persona', { title: 'Turno', body: 'Aviso' })]);
+    expect(outcome).toMatchObject({
+      status: 'rejected',
+      reason: { retryable: true, message: 'OneSignal accepted notification without a message id' },
+    });
+  });
+
+  it.each([400, 429, 500, 503])('clasifica el error HTTP %i aunque la respuesta no sea JSON', async status => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no disponible', { status }));
+    await expect(sendOneSignalPush('persona', { title: 'Turno', body: 'Aviso' }))
+      .rejects.toMatchObject({ retryable: status !== 400, message: 'OneSignal rejected notification: HTTP ' + status });
   });
 
   it('requires server-only credentials', async () => {

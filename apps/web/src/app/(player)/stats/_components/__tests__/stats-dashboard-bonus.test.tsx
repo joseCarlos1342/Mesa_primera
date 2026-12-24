@@ -62,3 +62,13 @@ describe('StatsDashboard bonus claim', () => {
     expect(await screen.findByText('Aún no alcanzas el umbral para este bono')).toBeVisible()
   })
 })
+
+it('un nivel con requisito cero muestra el progreso completo sin dividir por cero', () => {
+  render(<StatsDashboard stats={stats} bonusStatus={{
+    period: '2026-05', monthly_rake_cents: 0, tiers: [{
+      id: 1, name: 'Inicio', min_rake_cents: 0, bonus_amount_cents: 1000, unlocked: false, claimed: false,
+    }],
+  }} />)
+  expect(screen.getByRole('progressbar', { name: /Inicio/ })).toHaveAttribute('aria-valuenow', '100')
+  expect(screen.queryByRole('button', { name: /reclamar/i })).toBeNull()
+})

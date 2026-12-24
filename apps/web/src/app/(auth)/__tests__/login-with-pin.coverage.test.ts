@@ -158,4 +158,19 @@ describe('loginWithPin coverage', () => {
     })
     expect(redirect).toHaveBeenCalledWith(`/login/player/device-verify?phone=${TEST_PHONE_QUERY}`)
   })
+
+  it.each([
+    { data: null, error: { code: '42501' } },
+    { data: { blocked: 'false' }, error: null },
+  ])('cierra la sesión del dispositivo confiable si no confirma elegibilidad %j', async decision => {
+    const client = buildSupabase()
+    client.rpc.mockResolvedValueOnce({ data: true }).mockResolvedValueOnce(decision)
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(loginWithPin(null, buildFormData({ phone: TEST_PHONE_LOCAL, pin: '123456' })))
+      .resolves.toEqual({ error: expect.stringContaining('No pudimos contactar') })
+    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+    expect(mockCookieSet).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
+  })
 })

@@ -47,6 +47,8 @@ describe('RecoveryPinPage', () => {
 
     fireEvent.paste(confirmFirst, { clipboardData: { getData: () => '123456' } })
     expect(screen.queryByText('Las claves no coinciden')).not.toBeInTheDocument()
+    fireEvent.paste(pinFirst, { clipboardData: { getData: () => '321654' } })
+    expect(screen.getByText('Las claves no coinciden')).toBeVisible()
   })
 
   it('muestra errores server-side y estado pendiente', () => {

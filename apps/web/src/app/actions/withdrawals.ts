@@ -6,23 +6,23 @@ import { revalidatePath } from 'next/cache'
 
 export async function requestWithdrawal(amount: number, bankDetails: string) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No authenticated' }
+  const { data: { user }, error: authError } = await supabase.auth.getUser()
+  if (authError || !user) return { error: 'No authenticated' }
 
-  const amount_cents = Math.round(amount * 100)
-  if (amount_cents <= 0 || amount_cents % 100000 !== 0) return { error: 'El monto debe ser múltiplo de $1.000 COP' }
+  const amount_cents = amount * 100
+  if (!Number.isSafeInteger(amount_cents) || amount_cents <= 0 || amount_cents % 100000 !== 0) return { error: 'El monto debe ser múltiplo de $1.000 COP' }
 
-  const trimmedBankDetails = (bankDetails ?? '').trim()
+  const trimmedBankDetails = typeof bankDetails === 'string' ? bankDetails.trim() : ''
   if (!trimmedBankDetails) return { error: 'Los detalles bancarios son obligatorios' }
   if (trimmedBankDetails.length > 1000) return { error: 'Los detalles bancarios son demasiado largos' }
 
-  const { data: wallet } = await supabase
+  const { data: wallet, error: walletError } = await supabase
     .from('wallets')
     .select('id, balance_cents')
     .eq('user_id', user.id)
     .single()
 
-  if (!wallet) return { error: 'Wallet not found' }
+  if (walletError || !wallet || !Number.isSafeInteger(wallet.balance_cents)) return { error: 'Wallet not found' }
   if (Number(wallet.balance_cents) < amount_cents) return { error: 'Saldo insuficiente' }
 
   // 1. Create PENDING withdrawal request
@@ -56,6 +56,7 @@ export async function getPendingWithdrawals(requestId?: string) {
       .from('withdrawal_requests')
       .select('*')
       .eq('id', requestId)
+      .eq('status', 'pending')
     : await supabase
     .from('withdrawal_requests')
     .select('*')

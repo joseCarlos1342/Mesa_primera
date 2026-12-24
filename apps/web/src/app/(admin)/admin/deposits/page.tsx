@@ -71,7 +71,7 @@ export default async function AdminDepositsPage(props: { searchParams?: Promise<
                 <div className="min-w-0">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <p className="text-[13px] font-medium text-adm-fg">Comprobante</p>
-                    {dep.proof_url && (
+                    {dep.displayUrl && (
                       <a
                         href={dep.displayUrl}
                         target="_blank"
@@ -84,12 +84,12 @@ export default async function AdminDepositsPage(props: { searchParams?: Promise<
                     )}
                   </div>
                   <div className="aspect-[4/3] overflow-hidden rounded-[6px] border border-adm-line bg-adm-surface-2">
-                    {dep.proof_url ? (
+                    {dep.displayUrl ? (
                       <img src={dep.displayUrl} alt="Comprobante" className="size-full object-cover" />
                     ) : (
                       <div className="flex size-full flex-col items-center justify-center gap-2 text-adm-fg-subtle">
                         <ImageIcon className="size-6" aria-hidden />
-                        <p className="text-[12px]">Sin comprobante</p>
+                        <p className="text-[12px]">{dep.proof_url ? 'Comprobante no disponible' : 'Sin comprobante'}</p>
                       </div>
                     )}
                   </div>

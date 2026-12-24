@@ -1,6 +1,6 @@
 import type { IGamePhase, PhaseContext } from "./IGamePhase";
 import type { Player } from "../../schemas/GameState";
-import { registerDeal, resolveDealParticipant, finishDeal, startDealGeneration, isDealGeneration, updateDealPhase, type DealParticipant } from '../core/DealParticipants';
+import { registerDeal, resolveDealParticipant, lockInterruptedDeal, scheduleDealTransition, startDealGeneration, isDealGeneration, updateDealPhase, type DealParticipant } from '../core/DealParticipants';
 
 import type { MesaRoom } from "../MesaRoom";
 type Ctx = MesaRoom;
@@ -19,7 +19,8 @@ export const sorteoPhase: IGamePhase = {
 
     r.clearTurnTimer();
     r.state.phase = "STARTING";
-    const playerIds = Array.from(r.state.players.keys()) as string[];
+    // En una reconexión cambia el orden de inserción en players, no el asiento.
+    const playerIds = r.seatOrder;
     const hostIdx = playerIds.indexOf(r.state.dealerId) >= 0 ? playerIds.indexOf(r.state.dealerId) : 0;
     const orderedPlayers: Player[] = [];
     for (let i = 0; i < playerIds.length; i++) {
@@ -39,8 +40,10 @@ export const sorteoPhase: IGamePhase = {
       r.createDeck();
       r.shuffleDeck();
 
-      r.clock.setTimeout(() => {
-        if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
+      r.clock.setTimeout(async () => {
+        const opening = r.pendingGameCreation;
+        if (opening) await opening;
+        if (!isDealGeneration(r, generation) || !r.canDealOpening || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
         r.state.phase = "SORTEO_MANO";
         updateDealPhase(r, participants, 'SORTEO_MANO');
         console.log(`[MesaRoom] Fase 1: Sorteo de La Mano buscando un Oro...`);
@@ -62,11 +65,7 @@ export const sorteoPhase: IGamePhase = {
             if (manoParticipant && !winner) {
               finished = true;
               dealInterval.clear();
-              r.financialReviewLocked = true;
-              r.autoDispose = false;
-              r.state.turnPlayerId = '';
-              r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
-              return;
+              return lockInterruptedDeal(r);
             }
             if (winner && !winner.connected) return;
             finished = true;
@@ -77,24 +76,7 @@ export const sorteoPhase: IGamePhase = {
               r.assignTurnOrders();
             }
 
-            const continueWhenConnected = () => {
-              if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'SORTEO_MANO') return;
-              const roster = participants.map(participant => resolveDealParticipant(r, participant));
-              if (roster.some(player => !player)) {
-                r.financialReviewLocked = true;
-                r.autoDispose = false;
-                r.state.turnPlayerId = '';
-                r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
-                return;
-              }
-              if (roster.some(player => !player!.connected)) {
-                r.clock.setTimeout(continueWhenConnected, 1000);
-                return;
-              }
-              finishDeal(r, participants);
-              piquePhase.enter(r);
-            };
-            r.clock.setTimeout(continueWhenConnected, 3000);
+            scheduleDealTransition(r, participants, 3000, () => piquePhase.enter(r));
             return;
           }
 
@@ -102,25 +84,20 @@ export const sorteoPhase: IGamePhase = {
           if (!player) {
             finished = true;
             dealInterval.clear();
-            r.financialReviewLocked = true;
-            r.autoDispose = false;
-            r.state.turnPlayerId = '';
-            r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
-            return;
+            return lockInterruptedDeal(r);
           }
           if (!player.connected) return;
           const sessionId = player.id;
           const card = r.deck.pop();
 
-          if (card) {
-            const newCards = player.cards ? player.cards + "," + card : card;
-            r.setPlayerCards(sessionId, newCards, true);
-
-            const suit = card.split('-')[1];
-            if (suit === 'O') {
-              manoParticipant = participants[currentPlayerIndex];
-            }
+          if (!card) {
+            finished = true;
+            dealInterval.clear();
+            return lockInterruptedDeal(r);
           }
+          const newCards = player.cards ? player.cards + "," + card : card;
+          r.setPlayerCards(sessionId, newCards, true);
+          if (card.split('-')[1] === 'O') manoParticipant = participants[currentPlayerIndex];
 
           currentPlayerIndex = (currentPlayerIndex + 1) % participants.length;
         }, 3000);
@@ -190,8 +167,10 @@ export const piquePhase: IGamePhase = {
     }
     const participants = registerDeal(r, 'BARAJANDO', orderedPlayers);
 
-    r.clock.setTimeout(() => {
-      if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
+    r.clock.setTimeout(async () => {
+      const opening = r.pendingGameCreation;
+      if (opening) await opening;
+      if (!isDealGeneration(r, generation) || !r.canDealOpening || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'BARAJANDO') return;
       r.state.phase = "PIQUE_DEAL";
       updateDealPhase(r, participants, 'PIQUE_DEAL');
       console.log(`[MesaRoom] Repartiendo 2 cartas de pique por jugador...`);
@@ -209,26 +188,11 @@ export const piquePhase: IGamePhase = {
         if (currentPlayerIndex >= participants.length) {
           finished = true;
           dealInterval.clear();
-          const continueWhenConnected = () => {
-            if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'PIQUE_DEAL') return;
-            const roster = participants.map(participant => resolveDealParticipant(r, participant));
-            if (roster.some(player => !player)) {
-              r.financialReviewLocked = true;
-              r.autoDispose = false;
-              r.state.turnPlayerId = '';
-              r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
-              return;
-            }
-            if (roster.some(player => !player!.connected)) {
-              r.clock.setTimeout(continueWhenConnected, 1000);
-              return;
-            }
-            finishDeal(r, participants);
+          scheduleDealTransition(r, participants, 1000, () => {
             r.state.phase = "PIQUE";
             r.state.players.forEach((p: Player) => { p.hasActed = false; });
             r.advanceTurnPhase2(r.state.activeManoId);
-          };
-          r.clock.setTimeout(continueWhenConnected, 1000);
+          });
           return;
         }
 
@@ -236,11 +200,7 @@ export const piquePhase: IGamePhase = {
         if (!player) {
           finished = true;
           dealInterval.clear();
-          r.financialReviewLocked = true;
-          r.autoDispose = false;
-          r.state.turnPlayerId = '';
-          r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
-          return;
+          return lockInterruptedDeal(r);
         }
         if (!player.connected) return;
         const sessionId = player.id;

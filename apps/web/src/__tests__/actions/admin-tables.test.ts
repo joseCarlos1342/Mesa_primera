@@ -83,6 +83,39 @@ describe('Admin Tables Server Actions', () => {
   });
 
   // ── getTablesList (extended) ──────────────────────────────
+  it('distingue listados nulos de errores y no asigna actividad sin recuento', async () => {
+    chain.order.mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: [{ id: 't1', games: null }], error: null });
+    await expect(getTablesList()).resolves.toEqual([]);
+    await expect(getTablesList()).resolves.toEqual([{ id: 't1', games: null, active_games: 0 }]);
+    mockSupabase.rpc.mockResolvedValue({ data: null, error: null });
+    await expect(getTableFinancials()).resolves.toEqual([]);
+    await expect(getLobbyTables()).resolves.toEqual({ common: [], custom: [] });
+    expect(chain.eq).toHaveBeenCalledWith('is_active', true);
+  });
+
+  it.each([null, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('exige un recuento de limpieza confirmado (%s)', async data => {
+    mockSupabase.rpc.mockResolvedValueOnce({ data, error: null });
+    await expect(cleanupStaleGames()).rejects.toThrow('La base no confirmó la limpieza');
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('no permite modificar una mesa sin cambios ni subir el pique sobre la entrada almacenada', async () => {
+    await expect(updateTable('t1', {})).rejects.toThrow('No hay cambios');
+    chain.single.mockResolvedValueOnce({ data: { role: 'admin' } })
+      .mockResolvedValueOnce({ data: { id: 't1', table_category: 'custom', min_entry_cents: 5000000, min_pique_cents: 500000 } });
+    await expect(updateTable('t1', { min_pique_cents: 6000000 })).rejects.toThrow(/mayor o igual al pique/);
+    expect(chain.update).not.toHaveBeenCalled();
+    expect(logAdminAction).not.toHaveBeenCalled();
+  });
+
+  it.each([1.5, Number.MAX_SAFE_INTEGER + 1])('rechaza importes imprecisos antes de crear una mesa (%s)', async value => {
+    await expect(createCustomTable({
+      name: 'Prueba', max_players: 4, min_entry_cents: value, min_pique_cents: 500000, disabled_chips: [],
+    })).rejects.toThrow(/enteros seguros/);
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
+  });
+
   describe('getTablesList', () => {
     it('returns tables with new category fields', async () => {
       const tables = [

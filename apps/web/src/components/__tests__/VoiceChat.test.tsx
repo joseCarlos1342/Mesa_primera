@@ -42,6 +42,8 @@ jest.mock('@/hooks/useGamePermissions', () => ({
   useGamePermissions: () => ({ microphone: microphonePermission }),
 }))
 
+beforeEach(() => sessionStorage.clear())
+
 describe('VoiceChat', () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -113,6 +115,28 @@ describe('VoiceChat', () => {
     })
 
     expect(setMicrophoneEnabled).toHaveBeenCalledWith(true)
+  })
+
+  it.each([
+    ['denied', /denegaste el permiso/i],
+    ['unavailable', /HTTPS/i],
+  ] as const)('explica por qué el control está deshabilitado con permiso %s', async (permission, reason) => {
+    microphonePermission = permission
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    const mic = await screen.findByTitle('Activar o desactivar micrófono')
+    expect(mic).toBeDisabled()
+    expect(mic).toHaveAccessibleDescription(reason)
+    expect(screen.getByTestId('room-audio-renderer')).toBeInTheDocument()
+    expect(setMicrophoneEnabled).not.toHaveBeenCalled()
+  })
+
+  it('tolera la ausencia temporal del participante local y muestra quién habla sin apodo', async () => {
+    participants = [{ identity: 'seat-1', name: '', isSpeaking: true }]
+    localParticipant = undefined
+    render(<VoiceChat roomName="mesa-1" username="Jose" showSpeakers />)
+    fireEvent.click(await screen.findByTitle('Activar o desactivar micrófono'))
+    expect(screen.getByText('seat-1')).toBeVisible()
+    expect(setMicrophoneEnabled).not.toHaveBeenCalled()
   })
 
   it('bloquea el microfono si el navegador no tiene permisos', async () => {
@@ -294,6 +318,42 @@ describe('VoiceChat (solicitud de token)', () => {
     expect(setMicrophoneEnabled).not.toHaveBeenCalledWith(true)
   })
 
+  it('conserva el silencio de la pestaña tras desmontar y requiere una decisión para volver a emitir', async () => {
+    microphoneEnabled = true
+    setMicrophoneEnabled.mockResolvedValue(undefined)
+    global.fetch = jest.fn().mockResolvedValue(okResponse())
+    const first = render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    const toggle = await screen.findByTitle('Activar o desactivar micrófono')
+    await act(async () => { fireEvent.click(toggle) })
+    expect(setMicrophoneEnabled).toHaveBeenCalledWith(false)
+    first.unmount()
+    microphoneEnabled = false
+    const second = render(<VoiceChat roomName="mesa-recuperada" username="Jose" />)
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'false')
+    expect(setMicrophoneEnabled).not.toHaveBeenCalledWith(true)
+    await act(async () => { fireEvent.click(screen.getByTitle('Activar o desactivar micrófono')) })
+    expect(setMicrophoneEnabled).toHaveBeenCalledWith(true)
+    second.unmount()
+    render(<VoiceChat roomName="mesa-recuperada" username="Jose" />)
+    expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'true')
+  })
+
+  it('si se bloquea el almacenamiento empieza sin publicar audio y el control sigue disponible', async () => {
+    const read = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denegado') })
+    const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denegado') })
+    try {
+      global.fetch = jest.fn().mockResolvedValue(okResponse())
+      render(<VoiceChat roomName="mesa-1" username="Jose" />)
+      expect(await screen.findByTestId('livekit-room')).toHaveAttribute('data-audio', 'false')
+      await act(async () => { fireEvent.click(screen.getByTitle('Activar o desactivar micrófono')) })
+      expect(setMicrophoneEnabled).toHaveBeenCalledWith(true)
+      expect(screen.getByTestId('livekit-room')).toHaveAttribute('data-audio', 'true')
+    } finally {
+      read.mockRestore()
+      write.mockRestore()
+    }
+  })
+
   it('conserva el micrófono silenciado por el jugador al reconectar y lo reactiva solo si el jugador lo vuelve a activar', async () => {
     microphoneEnabled = true
     setMicrophoneEnabled.mockResolvedValue(undefined)
@@ -350,6 +410,24 @@ describe('VoiceChat (solicitud de token)', () => {
     rerender(<VoiceChat roomName="mesa-2" username="Jose" />)
     expect(mockRenderedToken).not.toHaveBeenCalled()
     expect(screen.getByRole('status')).toHaveTextContent('Conectando la voz')
+  })
+
+  it('descarta una denegación tardía de la mesa anterior sin desconectar la nueva', async () => {
+    const pending = Promise.withResolvers<{ ok: false; status: 403 }>()
+    global.fetch = jest.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(okResponse())
+    const { rerender } = render(<VoiceChat roomName="anterior" username="Jose" />)
+    rerender(<VoiceChat roomName="actual" username="Jose" />)
+    const connected = await screen.findByTestId('livekit-room')
+    await act(async () => { pending.resolve({ ok: false, status: 403 }) })
+    expect(screen.getByTestId('livekit-room')).toBe(connected)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each([null, 'token inesperado'])('rechaza respuestas sin objeto antes de montar la sala %#', async body => {
+    global.fetch = jest.fn().mockResolvedValueOnce(okResponse(body))
+    render(<VoiceChat roomName="mesa-1" username="Jose" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar la voz')
+    expect(mockRenderedToken).not.toHaveBeenCalled()
   })
 
   it('descarta la respuesta de la sala anterior al cambiar de sala', async () => {
@@ -444,6 +522,21 @@ describe('PlayerAudioModal', () => {
     render(<PlayerAudioModal isOpen onClose={jest.fn()} />)
 
     expect(screen.getByRole('button', { name: 'Silenciar a Ana' })).toBeDisabled()
+  })
+
+  it('conserva el estado si la pista remota desaparece entre render y clic', () => {
+    const audio = { muted: false }
+    const publication: { track: { attachedElements: typeof audio[] } | null } = {
+      track: { attachedElements: [audio] },
+    }
+    participants = [{ identity: 'remote-1', name: 'Ana', getTrackPublication: () => publication }]
+    render(<PlayerAudioModal isOpen onClose={jest.fn()} />)
+    const button = screen.getByRole('button', { name: 'Silenciar a Ana' })
+    expect(button).toBeEnabled()
+    publication.track = null
+    fireEvent.click(button)
+    expect(audio.muted).toBe(false)
+    expect(button).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('no hace nada al silenciar si el track existe pero es null', () => {

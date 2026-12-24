@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { createClient } from '@supabase/supabase-js';
 
 // ── Hoisted: mock supabase and capture insert calls ──
@@ -25,7 +25,10 @@ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-key');
 vi.stubEnv('SUPABASE_URL', 'http://localhost:54321');
 
 // Need to import AFTER mocks are set up
-const { AlertService } = await import('../AlertService');
+let AlertService: typeof import('../AlertService.js').AlertService;
+beforeAll(async () => {
+  AlertService = (await import('../AlertService.js')).AlertService;
+});
 
 describe('AlertService', () => {
   let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
@@ -69,10 +72,39 @@ describe('AlertService', () => {
     }
   });
 
+  it('el webhook fallido descarta el cuerpo, tolera el error al cerrarlo y protege el contenido', async () => {
+    vi.resetModules();
+    const endpoint = 'https://example.invalid/hook';
+    vi.stubEnv('SUPABASE_URL', undefined);
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', undefined);
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','test');
+    vi.stubEnv('OPS_ALERT_WEBHOOK_URL',endpoint);
+    const reply = new Response('privado',{status:503});
+    const cancel=vi.spyOn(reply.body!,'cancel').mockRejectedValue(new Error('privado'));
+    const fetchMock=vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(reply)
+      .mockImplementationOnce(()=>{throw new Error('privado');});
+    try {
+      const {AlertService: local}=await import('../AlertService.js');
+      expect(createClient).toHaveBeenCalledWith('http://127.0.0.1:54321','test',expect.any(Object));
+      local.emit({severity:'critical',category:'notifications',title:'privado'});
+      await vi.waitFor(()=>expect(cancel).toHaveBeenCalledTimes(1));
+      expect(consoleErrorSpy).toHaveBeenCalledWith('[AlertService] El canal externo rechazó la señal.');
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({service:'mesa',event:'notifications'});
+      local.signalCritical('critical');
+      expect(consoleErrorSpy).toHaveBeenCalledWith('[AlertService] Configuración del canal externo inválida.');
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('privado');
+    } finally {
+      fetchMock.mockRestore();
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it('no aborta al importar si falla la inicialización del cliente de alertas', async () => {
     vi.resetModules();
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test');
     vi.mocked(createClient).mockImplementationOnce(() => { throw new Error('secreto-url-invalida'); });
-    const imported = await import('../AlertService');
+    const imported = await import('../AlertService.js');
     expect(() => imported.AlertService.emit({ severity: 'critical', category: 'recovery', title: 'Sin conexión' })).not.toThrow();
     await expect(imported.AlertService.emitAsync({ severity: 'critical', category: 'recovery', title: 'Sin conexión' })).resolves.toBeUndefined();
     expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('secreto-url-invalida');
@@ -407,7 +439,7 @@ describe('AlertService', () => {
       mockInsertAsync.mockClear();
 
       try {
-        const { AlertService: AlertServiceWithoutKey } = await import('../AlertService');
+        const { AlertService: AlertServiceWithoutKey } = await import('../AlertService.js');
 
         AlertServiceWithoutKey.emit({
           severity: 'warning',

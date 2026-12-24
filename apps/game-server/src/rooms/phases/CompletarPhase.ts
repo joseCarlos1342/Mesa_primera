@@ -7,7 +7,7 @@ import type { IGamePhase, PhaseContext } from "./IGamePhase";
 import { Player } from "../../schemas/GameState";
 
 import type { MesaRoom } from "../MesaRoom";
-import { registerDeal, resolveDealParticipant, finishDeal, startDealGeneration, isDealGeneration } from '../core/DealParticipants';
+import { registerDeal, resolveDealParticipant, lockInterruptedDeal, scheduleDealTransition, startDealGeneration, isDealGeneration } from '../core/DealParticipants';
 type Ctx = MesaRoom;
 
 export const completarPhase: IGamePhase = {
@@ -64,11 +64,7 @@ export const completarPhase: IGamePhase = {
       if (roundsDealt >= 2) {
         finished = true;
         dealInterval.clear();
-        r.clock.setTimeout(() => {
-          if (!isDealGeneration(r, generation) || r.financialReviewLocked || r.recoveryLocked || r.state.phase !== 'COMPLETAR') return;
-          finishDeal(r, participants);
-          r.afterPiqueResolution();
-        }, 1000);
+        scheduleDealTransition(r, participants, 1000, () => r.afterPiqueResolution());
         return;
       }
 
@@ -76,11 +72,7 @@ export const completarPhase: IGamePhase = {
       if (!player) {
         finished = true;
         dealInterval.clear();
-        r.financialReviewLocked = true;
-        r.autoDispose = false;
-        r.state.turnPlayerId = '';
-        r.state.lastAction = 'Mesa bloqueada: reparto requiere revisión manual.';
-        return;
+        return lockInterruptedDeal(r);
       }
       if (!player.connected) return;
       const sessionId = player.id;
@@ -90,10 +82,13 @@ export const completarPhase: IGamePhase = {
         // Repartir desde el fondo del mazo para evitar dar las cartas
         // recién devueltas por jugadores que pasaron (están en el tope)
         const card = r.deck.shift();
-        if (card) {
-          const newCards = player.cards ? player.cards + "," + card : card;
-          r.setPlayerCards(sessionId, newCards);
+        if (!card) {
+          finished = true;
+          dealInterval.clear();
+          return lockInterruptedDeal(r);
         }
+        const newCards = player.cards ? player.cards + "," + card : card;
+        r.setPlayerCards(sessionId, newCards);
       }
 
       currentPlayerIndex++;

@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { client } from '@/lib/colyseus'
+import { clearSeatSession, findSeat, saveSeatToken } from '@/lib/seat-session'
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { createClient } from '@/utils/supabase/client'
 import { RoomAvailable, Room } from '@colyseus/sdk'
 import { useRouter } from 'next/navigation'
@@ -43,9 +45,9 @@ const RETRY_DELAY_MS = 8000
 async function getMatchmakingIdentity(): Promise<MatchmakingIdentity | null> {
   try {
     const supabase = createClient();
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { session }, error } = await supabase.auth.getSession();
 
-    if (!session?.user?.id || !session.access_token) return null;
+    if (error || !session?.user?.id || !session.access_token) return null;
 
     return {
       userId: session.user.id,
@@ -64,12 +66,17 @@ function matchmakingMessage(e: unknown, fallback: string): string {
   return fallback
 }
 
+function hasSeatToken() {
+  return Object.keys(sessionStorage).some(key => key.startsWith('reconnectionToken_'))
+}
+
 export function Lobby({ lobbyTables }: LobbyProps) {
   const community = usePlayerCommunity()
   const [rooms, setRooms] = useState<RoomAvailable[]>([])
   const [status, setStatus] = useState<ServerStatus>('connecting')
   const [roomsReceived, setRoomsReceived] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [staleSeatCleared, setStaleSeatCleared] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
   const [creating, setCreating] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
@@ -79,13 +86,18 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const [balanceAttempt, setBalanceAttempt] = useState(0)
   const router = useRouter()
   const lobbyRoomRef = useRef<Room | null>(null)
+  const connectionAttempt = useRef(0)
   const creatingRef = useRef(false)
+  const entryAttempt = useRef(0)
+  const cancelEntry = useCallback(() => { entryAttempt.current++ }, [])
+  const cancelLobby = useCallback(() => { connectionAttempt.current++ }, [])
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [showDeposit, setShowDeposit] = useState(false)
   const [showCustomMesa, setShowCustomMesa] = useState(false)
 
   const connectToLobby = useCallback(async () => {
+    const attempt = ++connectionAttempt.current
     if (retryRef.current) {
       clearTimeout(retryRef.current)
       retryRef.current = null
@@ -93,21 +105,29 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     setStatus('connecting')
     try {
       if (lobbyRoomRef.current) {
-        lobbyRoomRef.current.leave()
+        const previous = lobbyRoomRef.current
+        lobbyRoomRef.current = null
+        previous.leave()
       }
 
       setRoomsReceived(false)
       const lobby = await client.joinOrCreate("lobby")
+      if (attempt !== connectionAttempt.current) {
+        lobby.leave()
+        return
+      }
       lobbyRoomRef.current = lobby
       setStatus('online')
       setError(null)
 
       lobby.onMessage("rooms", (availableRooms) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms(availableRooms)
         setRoomsReceived(true)
       })
 
       lobby.onMessage("+", ([roomId, room]) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms((prev) => {
           const index = prev.findIndex((r) => r.roomId === roomId)
           if (index !== -1) {
@@ -120,6 +140,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       })
 
       lobby.onMessage("-", (roomId) => {
+        if (lobbyRoomRef.current !== lobby) return
         setRooms((prev) => prev.filter((r) => r.roomId !== roomId))
       })
 
@@ -132,6 +153,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
       })
     } catch (e) {
+      if (attempt !== connectionAttempt.current) return
       console.error("Lobby Connection Error:", e)
       setStatus('offline')
       retryRef.current = setTimeout(() => { void connectToLobby() }, RETRY_DELAY_MS)
@@ -141,15 +163,36 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   useEffect(() => {
     if (reconnecting) return
     let cancelled = false
+    const supabase = createClient()
+    let account: string | undefined
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
+      if (event === 'SIGNED_OUT' || (account && account !== session?.user.id)) {
+        cancelled = true
+        cancelEntry()
+        creatingRef.current = false
+        setCreating(false)
+        setBusyKey(null)
+        setUserProfile(null)
+        setBalanceFailed(true)
+      }
+    })
     const syncUser = async () => {
-      const supabase = createClient()
       const { data: { user }, error: authError } = await supabase.auth.getUser()
       if (cancelled) return
       if (authError || !user) throw new Error('Sesión no disponible')
+      account = user.id
+      const hadSeat = hasSeatToken()
+      const roomId = findSeat(user.id)
+      if (roomId) {
+        setReconnecting(true)
+        router.push(`/play/${roomId}`)
+        return
+      }
+      if (hadSeat) setStaleSeatCleared(true)
       const { data: profile, error: profileError } = await supabase
         .from('profiles').select('*').eq('id', user.id).single()
       if (cancelled) return
-      if (profileError || !profile) throw new Error('Perfil no disponible')
+      if (profileError || profile?.id !== user.id) throw new Error('Perfil no disponible')
       const { data: wallet, error: walletError } = await supabase
         .from('wallets').select('balance_cents').eq('user_id', user.id).single()
       if (cancelled) return
@@ -164,27 +207,18 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     void syncUser().catch(() => {
       if (!cancelled) setBalanceFailed(true)
     })
-    return () => { cancelled = true }
-  }, [balanceAttempt, reconnecting])
+    return () => {
+      cancelled = true
+      cancelEntry()
+      subscription.unsubscribe()
+    }
+  }, [balanceAttempt, reconnecting, router, cancelEntry])
 
   useEffect(() => {
-    // Reconexión automática: si hay un token activo en sessionStorage, vuelve a esa mesa.
-    const checkActiveSessions = () => {
-      const keys = Object.keys(sessionStorage);
-      const reconnectionTokenKey = keys.find(k => k.startsWith('reconnectionToken_'));
-
-      if (reconnectionTokenKey) {
-        const roomId = reconnectionTokenKey.replace('reconnectionToken_', '');
-        setReconnecting(true);
-        router.push(`/play/${roomId}`);
-        return true;
-      }
-      return false;
-    }
-
-    if (!reconnecting && !checkActiveSessions()) void connectToLobby()
+    if (!reconnecting && !hasSeatToken()) void connectToLobby()
 
     return () => {
+      cancelLobby()
       if (retryRef.current) clearTimeout(retryRef.current)
       if (lobbyRoomRef.current) {
         const room = lobbyRoomRef.current
@@ -192,10 +226,13 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         room.leave()
       }
     }
-  }, [connectToLobby, router, reconnecting])
+  }, [connectToLobby, staleSeatCleared, reconnecting, cancelLobby])
 
   const requireBalance = (minEntryCents: number, tableName: string): boolean => {
-    if (!userProfile) return false
+    if (!userProfile || !Number.isSafeInteger(minEntryCents) || minEntryCents < 0) {
+      setError('No se pudo verificar el importe de entrada.')
+      return false
+    }
     const balance = userProfile.balance_cents
     if (balance >= minEntryCents) return true
     setError(`Necesitas al menos $${formatAmount(minEntryCents)} de saldo para entrar a ${tableName}. Carga saldo y vuelve a intentarlo.`)
@@ -218,8 +255,10 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     setBusyKey(key)
     setError(null)
 
+    const attempt = ++entryAttempt.current
     const identity = await getMatchmakingIdentity();
-    if (!identity) {
+    if (attempt !== entryAttempt.current) return
+    if (!identity || identity.userId !== userProfile.id) {
       setError(MATCHMAKING_SESSION_ERROR);
       creatingRef.current = false;
       setCreating(false);
@@ -253,7 +292,14 @@ export function Lobby({ lobbyTables }: LobbyProps) {
         accessToken: identity.accessToken,
       })
 
-      sessionStorage.setItem(`reconnectionToken_${room.roomId}`, room.reconnectionToken);
+      if (attempt !== entryAttempt.current) {
+        void room.leave(true)
+        return
+      }
+
+      // /play reanuda el asiento. El socket del lobby no debe competir por el token.
+      if (room.reconnection) room.reconnection.enabled = false
+      saveSeatToken(room.roomId, identity.userId, room.reconnectionToken)
       sessionStorage.setItem(`nickname_${room.roomId}`, nick);
 
       if (room.connection?.transport?.close) {
@@ -266,6 +312,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
       community?.remember(room.roomId)
       router.push(`/play/${room.roomId}`)
     } catch (e) {
+      if (attempt !== entryAttempt.current) return
       console.error("Room Creation Error:", e)
       setError(matchmakingMessage(e, failMessage))
       creatingRef.current = false
@@ -305,6 +352,8 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     }
 
     if (!view.isPlaceholder) {
+      // Elegir la mesa de nuevo permite una entrada normal. Recargar su URL no.
+      sessionStorage.removeItem('returnOnly_' + room.roomId)
       community?.remember(room.roomId)
       router.push(`/play/${room.roomId}`)
       return
@@ -327,7 +376,8 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const [tableToClose, setTableToClose] = useState<{ roomId: string; name: string } | null>(null)
 
   const deleteTable = async (roomId: string) => {
-    if (!isAdmin) return;
+    // El listado puede cambiar mientras el operador confirma el cierre.
+    if (!isAdmin || !rooms.some(room => room.roomId === roomId)) return;
     try {
       const roomToDelete = await client.joinById(roomId);
       roomToDelete.send("delete-room", { adminToken: userProfile?.id });
@@ -410,7 +460,7 @@ export function Lobby({ lobbyTables }: LobbyProps) {
           type="button"
           onClick={() => {
             Object.keys(sessionStorage).forEach(k => {
-              if (k.startsWith('reconnectionToken_')) sessionStorage.removeItem(k);
+              if (k.startsWith('reconnectionToken_')) clearSeatSession(k.slice('reconnectionToken_'.length))
             });
             setReconnecting(false);
           }}

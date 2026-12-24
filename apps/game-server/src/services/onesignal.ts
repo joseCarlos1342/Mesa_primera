@@ -84,7 +84,7 @@ export async function sendOneSignalPush(userId: string, payload: PushPayload, id
     throw new OneSignalDeliveryError(`OneSignal request failed: ${message}`, true);
   }
 
-  const responseBody = (await response.json().catch(() => ({}))) as OneSignalNotification;
+  const responseBody = (await response.json().catch(() => null) ?? {}) as OneSignalNotification;
   if (!response.ok) {
     const detail = typeof responseBody.errors === 'string'
       ? responseBody.errors
@@ -95,7 +95,7 @@ export async function sendOneSignalPush(userId: string, payload: PushPayload, id
     );
   }
 
-  if (!responseBody.id) {
+  if (typeof responseBody.id !== 'string' || responseBody.id.trim() === '') {
     throw new OneSignalDeliveryError('OneSignal accepted notification without a message id', true);
   }
 

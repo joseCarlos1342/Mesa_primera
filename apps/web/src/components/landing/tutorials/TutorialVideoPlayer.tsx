@@ -68,7 +68,6 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
   const pendingSeekRef = useRef<number | null>(null)
   const [segmentIndex, setSegmentIndex] = useState(0)
   const [cues, setCues] = useState<readonly CaptionCue[][]>(() => segments.map(() => []))
-  const [cueIndex, setCueIndex] = useState(0)
   const [currentTime, setCurrentTime] = useState(0)
   const segment = segments[segmentIndex]
   const frame = FRAME[segment.orientation]
@@ -92,20 +91,14 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
 
   useEffect(() => {
     const element = videoRef.current
-    if (!element) return
-    if (pendingSeekRef.current === null) setCueIndex(0)
     if (!autoplayRef.current || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-    const playing = element.play?.()
+    const playing = element?.play?.()
     if (playing && typeof playing.catch === 'function') playing.catch(() => undefined)
   }, [segmentIndex])
 
   const syncCaption = useCallback(() => {
-    const element = videoRef.current
-    if (element) {
-      setCurrentTime(element.currentTime)
-      setCueIndex(cueAt(cues[segmentIndex] ?? [], element.currentTime))
-    }
-  }, [cues, segmentIndex])
+    if (videoRef.current) setCurrentTime(videoRef.current.currentTime)
+  }, [])
 
   const applyPendingSeek = useCallback(() => {
     const element = videoRef.current
@@ -117,6 +110,7 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
   const handleEnded = useCallback(() => {
     if (segmentIndex < segments.length - 1) {
       autoplayRef.current = true
+      setCurrentTime(0)
       setSegmentIndex(segmentIndex + 1)
     }
   }, [segmentIndex, segments.length])
@@ -124,12 +118,13 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
   const showSegment = (index: number) => {
     autoplayRef.current = true
     pendingSeekRef.current = null
+    setCurrentTime(0)
     setSegmentIndex(index)
   }
 
-  const jumpTo = (index: number, cue: CaptionCue, cueNo: number) => {
+  const jumpTo = (index: number, cue: CaptionCue) => {
     autoplayRef.current = true
-    setCueIndex(cueNo)
+    setCurrentTime(cue.start)
     if (index === segmentIndex) {
       if (videoRef.current) videoRef.current.currentTime = cue.start
       return
@@ -139,7 +134,9 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
   }
 
   const previousSteps = cues.slice(0, segmentIndex).reduce((sum, list) => sum + list.length, 0)
-  const caption = (cues[segmentIndex] ?? [])[cueIndex]
+  // Los subtítulos pueden llegar con el video ya en pausa y sin otro timeupdate.
+  const cueIndex = cueAt(cues[segmentIndex], currentTime)
+  const caption = cues[segmentIndex][cueIndex]
   const stepNumber = caption ? previousSteps + cueIndex + 1 : null
   const platform = stepNumber && tutorial.platforms?.find(({ throughStep }) => stepNumber <= throughStep)?.label
   const steps = cues.flatMap((list, index) => list.map((cue, cueNo) => ({ index, cue, cueNo })))
@@ -229,7 +226,7 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
               <li key={`${index}-${cueNo}`} className="min-w-0 flex-1">
                 <button
                   type="button"
-                  onClick={() => jumpTo(index, cue, cueNo)}
+                  onClick={() => jumpTo(index, cue)}
                   aria-current={active ? 'step' : undefined}
                   aria-label={`Paso ${n + 1}: ${cue.text}`}
                   title={cue.text}

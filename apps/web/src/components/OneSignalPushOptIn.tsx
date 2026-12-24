@@ -174,6 +174,7 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
 
   useEffect(() => {
     setOneSignal(null);
+    setBusy(false);
     setError(null);
     if (!userId) return;
     const appId = getAppId();
@@ -223,25 +224,28 @@ export function OneSignalPushOptIn({ userId, compact = false, appearance = 'play
   }, [userId]);
 
   const enablePush = async () => {
-    if (!oneSignal) return;
+    if (!oneSignal || activeUserId !== userId) return;
+    const epoch = identityEpoch;
     setBusy(true);
     setError(null);
     try {
       if (oneSignal.Notifications.permissionNative === 'default') {
         await oneSignal.Notifications.requestPermission();
+        if (epoch !== identityEpoch) return;
       }
       if (oneSignal.Notifications.permissionNative !== 'granted') {
         setError('El navegador no concedió permiso para enviar avisos.');
         return;
       }
       if (!subscribed(oneSignal)) await oneSignal.User.PushSubscription.optIn();
+      if (epoch !== identityEpoch) return;
       setPermission(oneSignal.Notifications.permissionNative);
       setActive(subscribed(oneSignal));
       if (!subscribed(oneSignal)) setError('La suscripción aún no se ha confirmado. Inténtalo de nuevo.');
     } catch {
-      setError('No fue posible activar las notificaciones. Inténtalo de nuevo.');
+      if (epoch === identityEpoch) setError('No fue posible activar las notificaciones. Inténtalo de nuevo.');
     } finally {
-      setBusy(false);
+      if (epoch === identityEpoch) setBusy(false);
     }
   };
 

@@ -1,6 +1,6 @@
 'use server'
 
-import { hasAal2 } from './admin-guard'
+import { verifyAdmin } from './admin-guard'
 
 import { createClient } from '@/utils/supabase/server'
 import { logAdminAction } from './admin-audit'
@@ -61,24 +61,6 @@ type RpcMutationResult = {
   ledger_id?: string
 }
 
-// ─── Auth ───────────────────────────────────────────────────
-
-async function verifyAdmin() {
-  const supabase = await createClient()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData?.user) return { supabase: null, adminId: null, error: 'No autenticado' } as const
-
-  const { data: userRecord } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userData.user.id)
-    .single()
-
-  if (userRecord?.role !== 'admin') return { supabase: null, adminId: null, error: 'Acceso denegado' } as const
-  if (!await hasAal2(supabase)) return { supabase: null, adminId: null, error: 'Se requiere autenticación multifactor' } as const
-  return { supabase, adminId: userData.user.id, error: null } as const
-}
-
 // ─── Create Dispute ─────────────────────────────────────────
 
 export async function createDispute(input: {
@@ -101,10 +83,11 @@ export async function createDispute(input: {
     source: input.source ?? 'manual',
     subject_user_ids: input.subject_user_ids ?? [],
   })
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'Investigación inválida' }
+  if (!parsed.success) return { error: parsed.error.issues[0]!.message }
 
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
 
   let evidence: EvidenceLink[] = input.evidence_snapshot ?? []
   if (parsed.data.source_query) {
@@ -158,8 +141,9 @@ export async function assignDispute(
 export async function startDispute(
   disputeId: string
 ): Promise<ActionResult<{ id: string; status: string; assigned_to: string }>> {
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
 
   const { data, error } = await supabase.rpc('start_admin_investigation', {
     p_case_id: disputeId,
@@ -186,10 +170,11 @@ export async function resolveDispute(
   const parsed = resolutionSchema.safeParse(typeof resolution === 'string'
     ? { outcome: 'no_action', notes: resolution }
     : resolution)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'Resolución inválida' }
+  if (!parsed.success) return { error: parsed.error.issues[0]!.message }
 
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
   const { data, error } = await supabase.rpc('resolve_admin_investigation', {
     p_case_id: disputeId,
     p_outcome: parsed.data.outcome,
@@ -212,10 +197,11 @@ export async function proposeDisputeCompensation(
   input: { userId: string; amountCents: number; reason: string }
 ): Promise<ActionResult<{ id: string; compensation_status: string }>> {
   const parsed = compensationSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'Compensación inválida' }
+  if (!parsed.success) return { error: parsed.error.issues[0]!.message }
 
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
   const { data, error } = await supabase.rpc('propose_admin_investigation_compensation', {
     p_case_id: disputeId,
     p_user_id: parsed.data.userId,
@@ -237,8 +223,9 @@ export async function proposeDisputeCompensation(
 export async function approveDisputeCompensation(
   disputeId: string
 ): Promise<ActionResult<{ id: string; status: string; ledger_id: string }>> {
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
   const { data, error } = await supabase.rpc('approve_admin_investigation_compensation', {
     p_case_id: disputeId,
   }) as { data: RpcMutationResult | null; error: { message: string } | null }
@@ -265,8 +252,9 @@ export async function cancelDisputeCompensation(
   if (trimmedReason.length < 10 || trimmedReason.length > 500) {
     return { error: 'El motivo de cancelación debe tener entre 10 y 500 caracteres' }
   }
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
   const { data, error } = await supabase.rpc('cancel_admin_investigation_compensation', {
     p_case_id: disputeId,
     p_reason: trimmedReason,
@@ -287,8 +275,9 @@ export async function dismissDispute(
   if (typeof reason !== 'string') return { error: 'La razón de descarte es obligatoria' }
   if (!reason.trim()) return { error: 'La razón de descarte es obligatoria' }
 
-  const { supabase, adminId, error: authError } = await verifyAdmin()
-  if (authError || !supabase || !adminId) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { adminId, error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
 
   const { data, error } = await supabase.rpc('dismiss_admin_investigation', {
     p_case_id: disputeId,
@@ -312,8 +301,9 @@ export async function dismissDispute(
 export async function getDispute(
   disputeId: string
 ): Promise<ActionResult<AdminDisputeCase>> {
-  const { supabase, error: authError } = await verifyAdmin()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
 
   const { data, error } = await supabase
     .from('admin_dispute_cases')
@@ -341,8 +331,9 @@ export async function listDisputes(
     filters = parsedFilters.data
   }
 
-  const { supabase, error: authError } = await verifyAdmin()
-  if (authError || !supabase) return { error: authError || 'No autenticado' }
+  const supabase = await createClient()
+  const { error: authError } = await verifyAdmin(supabase)
+  if (authError) return { error: authError }
 
   let query = supabase
     .from('admin_dispute_cases')

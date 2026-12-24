@@ -1,7 +1,7 @@
 "use client"
 
 import { formatCurrency } from '@/utils/format'
-import { evaluateHand } from '@/utils/handEvaluation'
+import { evaluateHand, type HandType } from '@/utils/handEvaluation'
 
 export interface ShowdownPlayer {
   id: string
@@ -48,7 +48,7 @@ function parseCard(cardStr: string) {
   return { value: String(Number(value)), suit: mappedSuit ? mappedSuit[0].toUpperCase() + mappedSuit.slice(1) : suit, src: `/cards/${value.padStart(2, '0')}-${mappedSuit}.webp?v=4` }
 }
 
-const HAND_RANK: Record<string, number> = { SEGUNDA: 4, CHIVO: 3, PRIMERA: 2, NINGUNA: 1 }
+const HAND_RANK: Record<HandType, number> = { SEGUNDA: 4, CHIVO: 3, PRIMERA: 2, NINGUNA: 1 }
 const CARD_PATTERN = /^(0?[1-7])-(O|C|E|B|Oros|Copas|Espadas|Bastos)$/
 
 function hasCompletePublicHand(cards: string[]): boolean {
@@ -77,7 +77,7 @@ function resolveFallbackWinners(players: ShowdownPlayer[], dealerId: string): st
     const hand = evaluateHand(cards.join(','))
     return [{
       id: player.id,
-      rank: HAND_RANK[hand.type] ?? 0,
+      rank: HAND_RANK[hand.type],
       points: hand.points + (player.id === dealerId ? 1 : 0),
     }]
   })

@@ -71,6 +71,14 @@ describe('TableHelpModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('conserva el motivo y el estado del servidor si aún no tienen etiqueta', async () => {
+    setupSupabase({ pendingRequest: { id: 'req-3', reason: 'consulta', status: 'asignada' } })
+    render(<TableHelpModal isOpen onClose={jest.fn()} roomId="room-1" userId="user-1" />)
+    expect(await screen.findByText('asignada')).toBeVisible()
+    expect(screen.getByText('Motivo: consulta')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Enviar solicitud' })).toBeNull()
+  })
+
   it('muestra estado de atención cuando un admin ya tomó la solicitud', async () => {
     setupSupabase({
       pendingRequest: { id: 'req-2', reason: 'other', status: 'attending', created_at: '2025-01-01T10:00:00.000Z' },

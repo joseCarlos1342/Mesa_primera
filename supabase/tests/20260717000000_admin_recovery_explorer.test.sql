@@ -68,6 +68,7 @@ ON CONFLICT (game_id) DO UPDATE SET
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000971', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   (SELECT count(*)::int FROM public.list_admin_recovery_incidents_v2(NULL, NULL, 'pgtap-recovery-973', NULL, NULL, NULL, NULL, 26)),
@@ -94,17 +95,19 @@ ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role;
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000975', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT throws_ok(
   $$SELECT * FROM public.list_admin_recovery_incidents_v2(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 26)$$,
   '42501',
-  'Acceso denegado',
+  'Se requiere administrador con MFA',
   'Un usuario autenticado no admin no puede invocar el resumen SECURITY DEFINER'
 );
 
 SET LOCAL ROLE postgres;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000971', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   (SELECT total_count FROM public.list_admin_recovery_incidents_v2(

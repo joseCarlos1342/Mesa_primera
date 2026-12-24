@@ -1,8 +1,39 @@
 import { describe, it, expect } from 'vitest';
-import { calculateSidePots, planPotAwards, type SidePotPlayer } from '../PotManager';
+import { mainDepartureRequiresReview, calculateSidePots, planPotAwards, type SidePotPlayer } from '../PotManager';
 
 const p = (id: string, totalMainBet: number): SidePotPlayer => ({ id, totalMainBet });
 const folded = (id: string, totalMainBet: number): SidePotPlayer => ({ id, totalMainBet, eligible: false });
+
+describe('custodia de los aportes antes de la liquidación', () => {
+  const table = {
+    state: {phase:'SHOWDOWN',pot:1000,piquePot:0},
+    handAwardsPublished:false, closingAwardsInFlight:false, apuesta4DismissBlocked:false,
+    pendingShowdownData:{persisted:true},
+  };
+  const seat = {id:'p1',supabaseUserId:'u1',totalMainBet:0,isWaiting:false};
+
+  it('durante la apertura solo retiene la identidad que está escribiendo', () => {
+    const opening = {...table,state:{...table.state,phase:'LOBBY',pot:0},openingBetInFlightUserId:'u1'};
+    expect(mainDepartureRequiresReview(opening,seat)).toBe(true);
+    expect(mainDepartureRequiresReview(opening,{...seat,supabaseUserId:'u2'})).toBe(false);
+  });
+
+  it('conserva al jugador del pique integrado hasta publicar los premios', () => {
+    expect(mainDepartureRequiresReview(table,seat)).toBe(true);
+    expect(mainDepartureRequiresReview(table,{...seat,isWaiting:true})).toBe(false);
+    expect(mainDepartureRequiresReview({...table,handAwardsPublished:true},seat)).toBe(false);
+    expect(mainDepartureRequiresReview({...table,pendingShowdownData:null},seat)).toBe(false);
+  });
+
+  it('agrupa niveles repetidos y conserva el importe de los retirados sin premiarlos', () => {
+    const pots = calculateSidePots([p('a',0), p('b',301), folded('c',301), p('d',100)]);
+    expect(pots).toEqual([
+      {amount:300, eligiblePlayerIds:['d','b']},
+      {amount:402, eligiblePlayerIds:['b']},
+    ]);
+    expect(planPotAwards(402,[])).toBeNull();
+  });
+});
 
 describe('ID-24 plan de premios por pozo', () => {
   it.each([

@@ -94,7 +94,7 @@ describe('Admin dashboard support counter', () => {
         if (name === 'get_ledger_net_balance') return Promise.resolve({ data: 10000, error: null })
         if (name === 'get_vault_status') {
           return Promise.resolve({
-            data: { total_deposits: 10000, total_withdrawals: 0, vault_balance: 10000, coverage: 100 },
+            data: { total_deposits: 10000, total_withdrawals: 0, vault_balance: 10000, user_balances: 10000, coverage: 100 },
             error: null,
           })
         }

@@ -11,7 +11,7 @@ import { EmptyState, PageHeader, RowList, Section, playerButton, playerTextLink 
 import { TransactionRow, type PlayerTransaction } from '@/components/player/transactions'
 
 interface WalletContentProps {
-  wallet: { balance_cents?: number | null } | null;
+  wallet: { user_id?: string; balance_cents?: number | null } | null;
   transactions: readonly PlayerTransaction[];
 }
 
@@ -54,6 +54,7 @@ export function WalletContent({ wallet, transactions }: WalletContentProps) {
               </Link>
               <button
                 type="button"
+                disabled={!wallet?.user_id}
                 onClick={() => setShowTransfer(true)}
                 className={`${playerButton.secondary} whitespace-nowrap bg-[#0a0a0a]/35 px-2 text-base sm:text-lg`}
               >
@@ -113,7 +114,9 @@ export function WalletContent({ wallet, transactions }: WalletContentProps) {
       </div>
 
       <TransactionModal transaction={selectedTx} isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
-      <TransferModal isOpen={showTransfer} onClose={closeTransfer} currentBalance={balance} />
+      {wallet?.user_id && (
+        <TransferModal key={wallet.user_id} senderId={wallet.user_id} isOpen={showTransfer} onClose={closeTransfer} currentBalance={balance} />
+      )}
     </>
   )
 }

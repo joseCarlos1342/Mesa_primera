@@ -44,6 +44,26 @@ describe('Withdrawals Server Actions', () => {
 
   // ── requestWithdrawal ──────────────────────────────────
 
+  it.each([999.999, 1000.001, Number.MAX_SAFE_INTEGER])('rechaza importes imprecisos antes de pedir un retiro (%s)', async amount => {
+    await expect(requestWithdrawal(amount, 'banco')).resolves.toMatchObject({ error: expect.stringContaining('múltiplo') })
+    expect(mockSupabase.from).not.toHaveBeenCalled()
+  })
+
+  it('no crea solicitudes sin confirmar la sesión, la cuenta o el saldo', async () => {
+    mockSupabase.auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'yo' } }, error: new Error('sesión') })
+    await expect(requestWithdrawal(1000, 'banco')).resolves.toHaveProperty('error')
+    expect(mockSupabase.from).not.toHaveBeenCalled()
+    await expect(requestWithdrawal(1000, null as unknown as string)).resolves.toHaveProperty('error')
+    for (const value of [
+      { data: { balance_cents: 200000 }, error: new Error('sin confirmar') },
+      { data: { balance_cents: 'inválido' }, error: null },
+    ]) {
+      mockSupabase.from.mockReturnValueOnce(createQueryBuilder({ single: async () => value }))
+      await expect(requestWithdrawal(1000, 'banco')).resolves.toHaveProperty('error')
+    }
+    expect(mockSupabase.from).not.toHaveBeenCalledWith('withdrawal_requests')
+  })
+
   describe('requestWithdrawal', () => {
     it('returns error when not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
@@ -139,6 +159,29 @@ describe('Withdrawals Server Actions', () => {
   });
 
   // ── getPendingWithdrawals ──────────────────────────────
+
+  it('busca la solicitud indicada por ID sin listar otras solicitudes', async () => {
+    const eq = jest.fn().mockImplementationOnce(function (this: unknown) { return this }).mockResolvedValue({ data: [], error: null })
+    const client = {
+      auth: {
+        getUser: async () => ({ data: { user: { id: 'admin' } } }),
+        mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: 'aal2' } }) },
+      },
+      from: jest.fn().mockReturnValueOnce(createQueryBuilder({ single: async () => ({ data: { role: 'admin' } }) }))
+        .mockReturnValueOnce(createQueryBuilder({ eq })),
+    }
+    ;(createClient as jest.Mock).mockResolvedValueOnce(client)
+    await expect(getPendingWithdrawals('solicitud')).resolves.toEqual({ withdrawals: [] })
+    expect(client.from).toHaveBeenLastCalledWith('withdrawal_requests')
+    expect(eq).toHaveBeenCalledWith('id', 'solicitud')
+    expect(eq).toHaveBeenCalledWith('status', 'pending')
+  })
+
+  it('deniega el acceso si Auth falla sin una excepción tipada', async () => {
+    mockSupabase.auth.getUser.mockRejectedValue('sin confirmar')
+    await expect(getPendingWithdrawals()).resolves.toEqual({ error: 'Acceso denegado' })
+    expect(mockSupabase.from).not.toHaveBeenCalled()
+  })
 
   describe('getPendingWithdrawals', () => {
     beforeEach(() => {

@@ -50,6 +50,7 @@ export async function getPendingDeposits(requestId?: string) {
       .from('deposit_requests')
       .select('*')
       .eq('id', requestId)
+      .eq('status', 'pending')
     : await supabase
     .from('deposit_requests')
     .select('*')

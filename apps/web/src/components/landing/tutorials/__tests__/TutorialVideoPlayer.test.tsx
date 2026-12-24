@@ -110,6 +110,39 @@ describe('TutorialVideoPlayer', () => {
     expect(screen.getByRole('button', { name: /parte 1/i })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('mantiene el texto vacío antes de la descarga y conserva el último paso al terminar', async () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('first-game')} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    setTime(video, 0)
+    expect(screen.getByTestId('tutorial-caption-text')).toBeEmptyDOMElement()
+    await screen.findByRole('button', { name: /En Inicio toca/ })
+    expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent(/En Inicio toca/)
+    setTime(video, 13)
+    expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent(/Un texto largo/)
+    expect(screen.getByRole('status')).toHaveTextContent('Paso 2')
+  })
+
+  it('respeta el tiempo del video antes del primer subtítulo', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => '00:02.000 --> 00:04.000\nInicio tardío' })
+    const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('login')} onClose={jest.fn()} />)
+    await screen.findByRole('button', { name: /Inicio tardío/ })
+    setTime(container.querySelector('video')!, 1)
+    expect(screen.getByRole('status')).toHaveTextContent('Paso 1')
+    expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Inicio tardío')
+  })
+
+  it('no marca pasos del segundo tramo si solo se pudo descargar su pista', async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce({ ok: true, text: async () => VTT['/tutorials/first-game-2.vtt'] })
+    render(<TutorialVideoPlayer tutorial={getTutorialDefinition('first-game')} onClose={jest.fn()} />)
+    const step = await screen.findByRole('button', { name: /Sala de espera/ })
+    expect(step).not.toHaveAttribute('aria-current')
+    expect(screen.getByTestId('tutorial-caption-text')).toBeEmptyDOMElement()
+    fireEvent.click(step)
+    expect(step).toHaveAttribute('aria-current', 'step')
+    expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Sala de espera')
+  })
+
   it('tolera subtítulos que no cargan y no reproduce solo con movimiento reducido', async () => {
     mockReducedMotion(true)
     global.fetch = jest.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch
@@ -127,9 +160,10 @@ describe('TutorialVideoPlayer', () => {
     expect(screen.getByText('7 pasos')).toBeInTheDocument()
   })
 
-  it('vuelve a la lista de tutoriales', () => {
+  it('vuelve a la lista de tutoriales', async () => {
     const onClose = jest.fn()
     render(<TutorialVideoPlayer tutorial={getTutorialDefinition('install')} onClose={onClose} />)
+    await screen.findByText('Instrucción 1')
     fireEvent.click(screen.getByRole('button', { name: /volver a tutoriales/i }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
@@ -157,9 +191,10 @@ describe('TutorialVideoPlayer', () => {
     fireEvent.loadedMetadata(next)
   })
 
-  it('el video llena la pantalla del teléfono', () => {
+  it('el video llena la pantalla del teléfono', async () => {
     const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('login')} onClose={jest.fn()} />)
     const video = container.querySelector('video') as HTMLVideoElement
+    await screen.findByText('Escribe tu número de celular')
     for (const cls of ['absolute', 'inset-0', 'h-full', 'w-full', 'object-cover']) expect(video.className).toContain(cls)
   })
 })

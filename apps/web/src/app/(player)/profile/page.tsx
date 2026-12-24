@@ -77,9 +77,24 @@ export default function ProfilePage() {
     loadData();
   }, [supabase, router]);
 
+  if (loading || !user) {
+    return (
+      <div className="space-y-8" aria-busy="true" aria-label="Cargando tu perfil">
+        <div className="flex items-center gap-5">
+          <Skeleton className="h-24 w-24 rounded-full!" />
+          <div className="flex-1 space-y-3">
+            <Skeleton className="h-8 w-1/2" />
+            <Skeleton className="h-4 w-1/3" />
+          </div>
+        </div>
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-56 w-full" />
+      </div>
+    );
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
 
     const phoneChanged = formData.phone.trim() !== originalPhone.current.trim();
 
@@ -103,7 +118,6 @@ export default function ProfilePage() {
   };
 
   const saveProfile = async (phoneOverride?: string) => {
-    if (!user) return;
     setSaving(true);
 
     const { updateMyProfile } = await import('@/app/actions/profile');
@@ -146,7 +160,6 @@ export default function ProfilePage() {
   };
 
   const handleVerifyOtp = async () => {
-    if (otpCode.length !== 6) return;
     setOtpLoading(true);
     const { error } = await supabase.auth.verifyOtp({
       phone: pendingPhone,
@@ -165,7 +178,7 @@ export default function ProfilePage() {
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file) return;
 
     const ALLOWED_MIME: Record<string, string> = {
       'image/jpeg': 'jpg',
@@ -224,22 +237,6 @@ export default function ProfilePage() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="space-y-8" aria-busy="true" aria-label="Cargando tu perfil">
-        <div className="flex items-center gap-5">
-          <Skeleton className="h-24 w-24 rounded-full!" />
-          <div className="flex-1 space-y-3">
-            <Skeleton className="h-8 w-1/2" />
-            <Skeleton className="h-4 w-1/3" />
-          </div>
-        </div>
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-56 w-full" />
-      </div>
-    );
-  }
-
   return (
     <>
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-14">
@@ -261,7 +258,7 @@ export default function ProfilePage() {
             disabled={saving}
           />
           <ProfileStats stats={stats} />
-          {user && <PushPreferences key={user.id} userId={user.id} />}
+          <PushPreferences key={user.id} userId={user.id} />
         </div>
 
         <div className="min-w-0 space-y-12">
@@ -297,9 +294,9 @@ export default function ProfilePage() {
               <AuthField
                 label="Correo"
                 type="email"
-                value={user?.email || ''}
+                value={user.email || ''}
                 disabled
-                hint={user?.email ? 'El correo no se puede cambiar desde aquí.' : 'Tu cuenta no tiene correo asociado.'}
+                hint={user.email ? 'El correo no se puede cambiar desde aquí.' : 'Tu cuenta no tiene correo asociado.'}
               />
               <AuthButton type="submit" pending={saving}>
                 {saving ? 'Guardando…' : 'Guardar cambios'}
@@ -336,7 +333,7 @@ export default function ProfilePage() {
         }
         closeLabel="Cerrar verificación"
         footer={
-          <AuthButton onClick={handleVerifyOtp} disabled={otpCode.length !== 6} pending={otpLoading}>
+          <AuthButton onClick={otpCode.length === 6 ? handleVerifyOtp : undefined} disabled={otpCode.length !== 6} pending={otpLoading}>
             {otpLoading ? 'Verificando…' : 'Verificar código'}
           </AuthButton>
         }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
-  "globalEnv": ["APP_URL"],
+  "globalEnv": ["PROPERTY_RUNS", "PROPERTY_SEED", "PROPERTY_PATH", "MESA_MUTATION", "MESA_PRODUCT_COVERAGE", "APP_URL"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

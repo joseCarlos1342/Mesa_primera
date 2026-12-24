@@ -33,6 +33,27 @@ describe('AdminDepositsPage', () => {
     mockStorageClient()
   })
 
+  it('filtra por la referencia exacta y tolera una respuesta sin filas', async () => {
+    mockGetPendingDeposits.mockResolvedValueOnce({} as Awaited<ReturnType<typeof getPendingDeposits>>)
+    render(await AdminDepositsPage({ searchParams: Promise.resolve({ q: ' solicitud-1 ' }) }))
+    expect(mockGetPendingDeposits).toHaveBeenCalledWith('solicitud-1')
+    expect(screen.getByRole('heading', { name: 'Depósitos encontrados' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Aprobar' })).not.toBeInTheDocument()
+  })
+
+  it('distingue el fallo de firma de un comprobante ausente y no enlaza la propia página', async () => {
+    mockStorageClient('')
+    mockGetPendingDeposits.mockResolvedValueOnce({ deposits: [{
+      id: 'dep-a', userName: 'ana', userBalance: 500000, amount: 150000,
+      proof_url: 'proofs/dep.jpg', observations: '', created_at: '2026-05-25T10:00:00.000Z',
+    }] })
+    render(await AdminDepositsPage({}))
+    expect(screen.queryByRole('link', { name: /ver original/i })).not.toBeInTheDocument()
+    expect(screen.queryByAltText('Comprobante')).not.toBeInTheDocument()
+    expect(screen.getByText('Comprobante no disponible')).toBeVisible()
+    expect(screen.queryByText('Sin comprobante')).not.toBeInTheDocument()
+  })
+
   it('lista depositos pendientes con comprobante, observaciones y URLs firmadas', async () => {
     mockGetPendingDeposits.mockResolvedValue({
       deposits: [
@@ -77,6 +98,23 @@ describe('DepositActions', () => {
     window.alert = jest.fn()
   })
 
+  it('no envía una orden opuesta mientras se registra la primera y permite reintentar tras un fallo', async () => {
+    render(<DepositActions depositId="solicitud-1" />)
+    const accept = screen.getByRole('button', { name: 'Aprobar' })
+    const reject = screen.getByRole('button', { name: 'Rechazar' })
+    mockProcessTransaction.mockImplementationOnce(async () => {
+      fireEvent.click(reject)
+      return { error: 'Orden sin confirmar' }
+    }).mockResolvedValue({ success: true })
+    fireEvent.click(accept)
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Error: Orden sin confirmar'))
+    expect(mockProcessTransaction).toHaveBeenCalledTimes(1)
+    expect(mockProcessTransaction).toHaveBeenCalledWith('solicitud-1', 'completed')
+    fireEvent.click(reject)
+    await waitFor(() => expect(reject).toBeEnabled())
+    expect(mockProcessTransaction).toHaveBeenNthCalledWith(2, 'solicitud-1', 'failed')
+  })
+
   it('aprueba y rechaza una solicitud de deposito', async () => {
     mockProcessTransaction.mockResolvedValue({ success: true })
 
@@ -86,6 +124,15 @@ describe('DepositActions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /rechazar/i }))
     await waitFor(() => expect(mockProcessTransaction).toHaveBeenCalledWith('dep-1', 'failed'))
+  })
+
+  it('informa de una operación sin confirmar si la red rechaza sin detalle', async () => {
+    mockProcessTransaction.mockRejectedValueOnce(null)
+    render(<DepositActions depositId="solicitud-1" />)
+    const accept = screen.getByRole('button', { name: 'Aprobar' })
+    fireEvent.click(accept)
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Error inesperado: Operación sin confirmar'))
+    expect(accept).toBeEnabled()
   })
 
   it('muestra error de accion y error inesperado', async () => {

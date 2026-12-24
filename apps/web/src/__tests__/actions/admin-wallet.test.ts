@@ -127,6 +127,31 @@ describe('Admin Wallet Server Actions', () => {
 
   // ── getPendingDeposits ────────────────────────────────────
 
+  it('busca la solicitud indicada por ID sin listar otras solicitudes', async () => {
+    const eq = jest.fn().mockImplementationOnce(function (this: unknown) { return this }).mockResolvedValue({ data: [], error: null })
+    const client = {
+      auth: {
+        getUser: async () => ({ data: { user: { id: 'admin' } } }),
+        mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: 'aal2' } }) },
+      },
+      from: jest.fn().mockReturnValueOnce(createQueryBuilder({ single: async () => ({ data: { role: 'admin' } }) }))
+        .mockReturnValueOnce(createQueryBuilder({ eq })),
+    }
+    ;(createClient as jest.Mock).mockResolvedValueOnce(client)
+    await expect(getPendingDeposits('solicitud')).resolves.toEqual({ deposits: [] })
+    expect(client.from).toHaveBeenLastCalledWith('deposit_requests')
+    expect(eq).toHaveBeenCalledWith('id', 'solicitud')
+    expect(eq).toHaveBeenCalledWith('status', 'pending')
+  })
+
+  it('deniega el acceso si Auth falla sin una excepción tipada', async () => {
+    mockSupabase.auth.getUser.mockRejectedValue('sin confirmar')
+    await expect(getPendingDeposits()).resolves.toEqual({ error: 'Acceso denegado' })
+    await expect(processTransaction('solicitud', 'completed')).resolves.toEqual({ error: 'Acceso denegado' })
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(mockSupabase.from).not.toHaveBeenCalled()
+  })
+
   describe('getPendingDeposits', () => {
     beforeEach(() => {
       mockSupabase.from.mockReturnValueOnce(createQueryBuilder({

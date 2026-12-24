@@ -14,7 +14,7 @@ function validateRulebookContent(content: string) {
   if (RAW_HTML_PATTERN.test(content)) throw new Error("El reglamento no permite HTML crudo");
 
   for (const match of content.matchAll(MARKDOWN_LINK_PATTERN)) {
-    const href = match[1]?.trim().toLowerCase() ?? "";
+    const href = match[1].trim().toLowerCase();
     const isAllowed = href.startsWith("https://") || href.startsWith("http://") || href.startsWith("mailto:") || href.startsWith("/");
     if (!isAllowed) throw new Error("El reglamento contiene enlaces no permitidos");
   }

@@ -178,6 +178,19 @@ describe('páginas secundarias de billetera', () => {
     expect(screen.getByRole('link', { name: /billetera/i })).toHaveAttribute('href', '/wallet')
   })
 
+  it('no envía el formulario vacío ni muestra éxito ante un rechazo de transporte', async () => {
+    mockRequestWithdrawal.mockRejectedValueOnce('sin conexión')
+    render(<WithdrawPage />)
+    const form = screen.getByRole('button', { name: /confirmar retiro/i }).closest('form')!
+    fireEvent.submit(form)
+    expect(mockRequestWithdrawal).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '10000' } })
+    fireEvent.change(screen.getByPlaceholderText(/ana pérez/i), { target: { value: 'Banco' } })
+    fireEvent.submit(form)
+    expect(await screen.findByText('No pudimos enviar la solicitud. Inténtalo de nuevo.')).toBeVisible()
+    expect(routerPush).not.toHaveBeenCalled()
+  })
+
   it('withdraw solicita retiro y vuelve a la billetera en éxito', async () => {
     const user = userEvent.setup()
     mockRequestWithdrawal.mockResolvedValue({ error: null } as never)

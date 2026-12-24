@@ -75,6 +75,99 @@ describe('OneSignalPushOptIn', () => {
     document.querySelectorAll('script[data-onesignal-sdk]').forEach((script) => script.remove())
   })
 
+  it('usa el ID configurado en ejecución y anuncia el error en el control administrativo', async () => {
+    const client = createClient()
+    const original = window.__MESA_PRIMERA_RUNTIME_ENV__
+    try {
+      window.__MESA_PRIMERA_RUNTIME_ENV__ = { ...original, NEXT_PUBLIC_ONESIGNAL_APP_ID: ' id-local ' }
+      render(<OneSignalPushOptIn userId="moderador" appearance="admin" />)
+      await initialize(client)
+      expect(client.init).toHaveBeenCalledWith(expect.objectContaining({ appId: 'id-local' }))
+      const button = screen.getByRole('button', { name: 'Activar notificaciones push' })
+      expect(button).toHaveClass('text-adm-fg-muted')
+      fireEvent.click(button)
+      expect(await screen.findByRole('alert')).toHaveClass('sr-only')
+      expect(client.User.PushSubscription.optIn).not.toHaveBeenCalled()
+    } finally {
+      window.__MESA_PRIMERA_RUNTIME_ENV__ = original
+    }
+  })
+
+  it('ignora tanto un SDK pendiente como un evento de suscripción tras desmontar', async () => {
+    const client = createClient()
+    const first = renderWithAppId()
+    first.unmount()
+    await initialize(client)
+    expect(client.init).not.toHaveBeenCalled()
+    const next = renderWithAppId()
+    await initialize(client)
+    const sub = client.User.PushSubscription
+    const callback = sub.addEventListener.mock.calls[0][1]
+    next.unmount()
+    expect(sub.removeEventListener).toHaveBeenCalledWith('change', callback)
+    const read = jest.spyOn(client.Notifications, 'isPushSupported')
+    read.mockClear()
+    Object.defineProperty(sub, 'optedIn', { get: () => { throw new Error('suscripción retirada') } })
+    expect(callback).not.toThrow()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('no registra un oyente si el login confirma después del desmontaje', async () => {
+    const client = createClient()
+    const pending = Promise.withResolvers<void>()
+    client.login.mockReturnValueOnce(pending.promise)
+    const view = renderWithAppId()
+    const mounting = window.OneSignalDeferred!.at(-1)!(client)
+    await waitFor(() => expect(client.login).toHaveBeenCalledWith('player-1'))
+    view.unmount()
+    pending.resolve()
+    await mounting
+    expect(client.User.PushSubscription.addEventListener).not.toHaveBeenCalled()
+  })
+
+  it.each(['resuelve', 'falla'])('descarta una activación de la cuenta anterior que %s tarde', async outcome => {
+    const client = createClient({ permission: 'granted' })
+    const pending = Promise.withResolvers<void>()
+    client.User.PushSubscription.optIn.mockReturnValueOnce(pending.promise)
+    const view = renderWithAppId()
+    await initialize(client)
+    fireEvent.click(screen.getByRole('button', { name: 'Activar notificaciones push' }))
+    expect(client.User.PushSubscription.optIn).toHaveBeenCalledTimes(1)
+    view.rerender(<OneSignalPushOptIn userId="otra" />)
+    await initialize(client)
+    await act(async () => {
+      if (outcome === 'resuelve') pending.resolve()
+      else pending.reject(new Error('red'))
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Activar notificaciones push' })).toBeEnabled()
+  })
+
+  it('no vuelve a pedir permisos desde un botón que queda montado al cerrar sesión', async () => {
+    const client = createClient()
+    renderWithAppId()
+    await initialize(client)
+    const button = screen.getByRole('button', { name: 'Activar notificaciones push' })
+    await logoutOneSignalUser()
+    fireEvent.click(button)
+    expect(client.Notifications.requestPermission).not.toHaveBeenCalled()
+  })
+
+  it('no activa el permiso solicitado por una cuenta sustituida', async () => {
+    const client = createClient()
+    const permission = Promise.withResolvers<void>()
+    client.Notifications.requestPermission.mockReturnValueOnce(permission.promise)
+    const view = renderWithAppId()
+    await initialize(client)
+    fireEvent.click(screen.getByRole('button', { name: 'Activar notificaciones push' }))
+    view.rerender(<OneSignalPushOptIn userId="otra" />)
+    await initialize(client)
+    client.Notifications.permissionNative = 'granted'
+    await act(async () => permission.resolve())
+    expect(client.login).toHaveBeenLastCalledWith('otra')
+    expect(client.User.PushSubscription.optIn).not.toHaveBeenCalled()
+  })
+
   it('no inicializa OneSignal sin usuario o app id', () => {
     const { rerender } = render(<OneSignalPushOptIn userId="" />)
     expect(window.OneSignalDeferred).toBeUndefined()

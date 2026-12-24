@@ -58,6 +58,7 @@ function isCompleteHelpRequest(request: Partial<HelpRequest>): request is HelpRe
 export default function AdminAlertsPage() {
   const [requests, setRequests] = useState<HelpRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<'active' | 'all'>('active');
   const [updating, setUpdating] = useState<string | null>(null);
   const [notesInput, setNotesInput] = useState<Record<string, string>>({});
@@ -95,8 +96,9 @@ export default function AdminAlertsPage() {
 
   // Initial fetch
   useEffect(() => {
+    const loadRequestId = ++loadRequestIdRef.current;
     async function load() {
-      const loadRequestId = ++loadRequestIdRef.current;
+      setLoadFailed(false);
       setLoading(true);
       const query = supabase
         .from('table_help_requests')
@@ -108,37 +110,41 @@ export default function AdminAlertsPage() {
         query.in('status', ['pending', 'attending']);
       }
 
-      const { data } = await query;
+      const { data: rows, error } = await query;
+      if (error || !Array.isArray(rows)) throw new Error('No se pudieron consultar las solicitudes');
+      const data = rows;
       if (loadRequestId !== loadRequestIdRef.current) return;
-      if (data) {
-        // Fetch usernames
-        const userIds = [...new Set(data.map((r: HelpRequest) => r.user_id))];
-        const { data: profiles } = await supabase
-          .from('profiles')
-          .select('id, username')
-          .in('id', userIds);
+      // Fetch usernames
+      const userIds = [...new Set(data.map((r: HelpRequest) => r.user_id))];
+      const { data: profiles } = await supabase
+        .from('profiles')
+        .select('id, username')
+        .in('id', userIds);
 
-        const profileMap = new Map((profiles || []).map((p: { id: string; username: string }) => [p.id, p.username] as const));
-        const loaded = data.map((r: HelpRequest) => ({ ...r, username: profileMap.get(r.user_id) || 'Desconocido' }));
-        const reconciled = new Map<string, HelpRequest>(loaded.map((request: HelpRequest) => [request.id, request] as const));
-        realtimeRequestsRef.current.forEach((eventRequest, id) => {
-          const current = reconciled.get(id);
-          if (current) {
-            reconciled.set(id, { ...current, ...eventRequest });
-          } else if (isCompleteHelpRequest(eventRequest)) {
-            reconciled.set(id, eventRequest);
-          }
-        });
-        const reconciledRequests: HelpRequest[] = [...reconciled.values()];
-        setRequests(reconciledRequests.filter((request) => {
-          const hasRealtimeUpdate = realtimeRequestsRef.current.has(request.id);
-          return !hasRealtimeUpdate || filterRef.current === 'all' || request.status === 'pending' || request.status === 'attending';
-        }));
-      }
       if (loadRequestId !== loadRequestIdRef.current) return;
+      const profileMap = new Map<string, string>((profiles || []).map((p: { id: string; username: string }) => [p.id, p.username] as const));
+      const loaded = data.map((r: HelpRequest) => ({ ...r, username: profileMap.get(r.user_id) || 'Desconocido' }));
+      const reconciled = new Map<string, HelpRequest>(loaded.map((request: HelpRequest) => [request.id, request] as const));
+      realtimeRequestsRef.current.forEach((eventRequest, id) => {
+        const current = reconciled.get(id);
+        if (current) {
+          reconciled.set(id, { ...current, ...eventRequest });
+        } else if (isCompleteHelpRequest(eventRequest)) {
+          reconciled.set(id, eventRequest);
+        }
+      });
+      const reconciledRequests: HelpRequest[] = [...reconciled.values()];
+      setRequests(reconciledRequests.filter((request) => {
+        const hasRealtimeUpdate = realtimeRequestsRef.current.has(request.id);
+        return !hasRealtimeUpdate || filterRef.current === 'all' || request.status === 'pending' || request.status === 'attending';
+      }));
       setLoading(false);
     }
-    load();
+    void load().catch(() => {
+      if (loadRequestId !== loadRequestIdRef.current) return;
+      setLoadFailed(true);
+      setLoading(false);
+    });
   }, [filter, supabase]);
 
   // Realtime subscription
@@ -315,11 +321,14 @@ export default function AdminAlertsPage() {
           }
         />
 
+        {loadFailed && (
+          <p role="alert" className="text-sm text-adm-danger">No se pudieron consultar las solicitudes. Vuelve a cargar la lista.</p>
+        )}
         {loading ? (
           <div className="space-y-3" aria-busy="true">
             {[0, 1].map((key) => <Skeleton key={key} className="h-28 rounded-xl" />)}
           </div>
-        ) : requests.length === 0 ? (
+        ) : requests.length === 0 ? !loadFailed && (
           <Card>
             <EmptyState
               icon={<CheckCircle2 />}

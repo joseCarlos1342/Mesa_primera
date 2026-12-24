@@ -19,16 +19,17 @@ jest.mock('../TransactionModal', () => ({
 }))
 
 jest.mock('../TransferModal', () => ({
-  TransferModal: ({ isOpen, currentBalance, onClose }: { isOpen: boolean; currentBalance: number; onClose: () => void }) => (
+  TransferModal: ({ isOpen, currentBalance, onClose, senderId }: { senderId: string; isOpen: boolean; currentBalance: number; onClose: () => void }) => (
     <div data-testid="transfer-modal">
       <span>open:{String(isOpen)}</span>
       <span>balance:{currentBalance}</span>
+      <span>sender:{senderId}</span>
       <button type="button" onClick={onClose}>cerrar transfer modal</button>
     </div>
   ),
 }))
 
-const wallet = { balance_cents: 275000 }
+const wallet = { user_id: 'user-1', balance_cents: 275000 }
 const transactions = [
   { id: 'w1', type: 'deposit', direction: 'credit', status: 'completed', amount_cents: 50000, created_at: '2025-01-01T10:00:00.000Z' },
   { id: 'w2', type: 'withdrawal', direction: 'debit', status: 'pending', amount_cents: 20000, created_at: '2025-01-02T10:00:00.000Z' },
@@ -56,8 +57,9 @@ describe('WalletContent', () => {
   })
 
   it('renderiza estado vacío cuando no hay movimientos', () => {
-    render(<WalletContent wallet={{ balance_cents: 0 }} transactions={[]} />)
+    render(<WalletContent wallet={null} transactions={[]} />)
 
+    expect(screen.getByRole('button', { name: /transferir/i })).toBeDisabled()
     expect(screen.getByText(/aún no tienes movimientos/i)).toBeInTheDocument()
   })
 
@@ -80,6 +82,7 @@ describe('WalletContent', () => {
 
     expect(screen.getByTestId('transfer-modal')).toHaveTextContent('open:true')
     expect(screen.getByTestId('transfer-modal')).toHaveTextContent('balance:275000')
+    expect(screen.getByTestId('transfer-modal')).toHaveTextContent('sender:user-1')
 
     fireEvent.click(screen.getByRole('button', { name: /cerrar transfer modal/i }))
     expect(screen.getByTestId('transfer-modal')).toHaveTextContent('open:false')

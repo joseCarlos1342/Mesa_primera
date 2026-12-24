@@ -5,7 +5,7 @@ SET LOCAL ROLE postgres;
 GRANT USAGE ON SCHEMA extensions TO PUBLIC;
 SET LOCAL search_path = public, extensions;
 
-SELECT plan(18);
+SELECT plan(19);
 
 SELECT has_function('public', 'list_admin_recovery_refunds', ARRAY['uuid'], 'El detalle terminal de refunds existe');
 SELECT has_function('public', 'list_admin_recovery_incidents_export', ARRAY['text', 'text', 'text', 'date', 'date'], 'El contrato de exportación existe');
@@ -13,11 +13,6 @@ SELECT has_function('public', 'close_game_recovery_incident', ARRAY['uuid', 'tex
 SELECT ok(has_function_privilege('authenticated', 'public.list_admin_recovery_refunds(uuid)', 'EXECUTE'), 'Solo usuarios autenticados pueden pedir refunds terminales');
 SELECT ok(NOT has_function_privilege('anon', 'public.list_admin_recovery_refunds(uuid)', 'EXECUTE'), 'anon no puede pedir refunds');
 SELECT ok(NOT has_function_privilege('anon', 'public.close_game_recovery_incident(uuid,text)', 'EXECUTE'), 'anon no puede cerrar incidentes');
-SELECT ok(
-  pg_get_functiondef('public.list_admin_recovery_incidents_export(text,text,text,date,date)'::regprocedure) ILIKE '%LIMIT 5001%',
-  'La exportación limita el volumen y permite detectar exceso sin truncarlo'
-);
-
 INSERT INTO auth.users (id, aud, role, email, email_confirmed_at, created_at, updated_at)
 VALUES
   ('00000000-0000-4000-8000-000000000991', 'authenticated', 'authenticated', 'operations-admin@example.test', now(), now(), now()),
@@ -60,8 +55,20 @@ JOIN (VALUES
 ) AS operation(game_id, id) ON operation.game_id = incident.game_id
 ON CONFLICT (operation_id) DO UPDATE SET status = EXCLUDED.status;
 
+-- El límite se aplica al resultado observable del wrapper con MFA.
+WITH many AS (
+  INSERT INTO public.games (id,table_id,status)
+  SELECT gen_random_uuid(),'00000000-0000-4000-8000-000000000993','finished'
+  FROM generate_series(1,5002) RETURNING id
+)
+INSERT INTO public.game_recovery_incidents
+  (game_id, room_id, detected_at, recovery_deadline_at, cause_code, status, resolution_reason, resolved_at)
+SELECT id,'limit-'||id,now()-interval '6 minutes',now()-interval '4 minutes','process_restart',
+  'manual_review','requires_review',now()-interval '3 minutes' FROM many;
+
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000992', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2"}', true);
 
 SELECT is(
   (SELECT count(*)::int FROM public.list_admin_recovery_refunds('00000000-0000-4000-8000-000000000994')),
@@ -72,7 +79,7 @@ SELECT is(
 SELECT throws_ok(
   $$SELECT * FROM public.list_admin_recovery_incidents_export(NULL, NULL, NULL, NULL, NULL)$$,
   '42501',
-  'Acceso denegado',
+  'Se requiere administrador con MFA',
   'Un jugador no puede exportar incidentes terminales'
 );
 
@@ -80,6 +87,10 @@ SET LOCAL ROLE postgres;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000991', true);
 SELECT set_config('request.jwt.claims', '{"aal":"aal1"}', true);
+SELECT throws_ok(
+  $$SELECT * FROM public.list_admin_recovery_incidents_export(NULL,NULL,NULL,NULL,NULL)$$,
+  '42501','Se requiere administrador con MFA','Admin sin segundo factor no exporta incidentes'
+);
 
 SELECT is(
   (SELECT count(*)::int FROM public.list_admin_recovery_refunds('00000000-0000-4000-8000-000000000994')),
@@ -88,6 +99,11 @@ SELECT is(
 );
 
 SELECT set_config('request.jwt.claims', '{"aal":"aal2"}', true);
+SELECT is(
+  (SELECT count(*) FROM public.list_admin_recovery_incidents_export(NULL,NULL,NULL,NULL,NULL)),
+  5001::bigint, 'La exportación conserva la fila que permite detectar exceso sobre 5000'
+);
+
 SELECT is(
   (SELECT count(*)::int FROM public.list_admin_recovery_refunds('00000000-0000-4000-8000-000000000994')),
   1,

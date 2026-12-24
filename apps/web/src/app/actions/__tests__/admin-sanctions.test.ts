@@ -152,6 +152,25 @@ describe('admin sanctions actions', () => {
     jest.useRealTimers()
   })
 
+  it.each([
+    [{ message: 'denegada' }, 'denegada'],
+    [null, 'No se pudo confirmar la revocación.'],
+  ] as const)('no confirma ni audita una revocación sin recibo (%j)', async (error, message) => {
+    const query = {
+      update: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+      is: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValueOnce({ data: null, error })
+        .mockResolvedValueOnce({ data: { id: 'sanction-1', revoked_at: null }, error: null }),
+    }
+    ;(createClient as jest.Mock).mockResolvedValue(buildSupabase({
+      tableQueues: { profiles: [roleQuery('admin')], user_sanctions: [query, query] },
+    }))
+    await expect(revokeSanction('sanction-1')).rejects.toThrow(message)
+    expect(query.update).toHaveBeenCalledTimes(1)
+    expect(query.maybeSingle).toHaveBeenCalledTimes(error ? 1 : 2)
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
   it('devuelve la primera revocación sin sustituir al administrador', async () => {
     const sanction = { id: 'sanction-1', revoked_at: '2026-06-07T12:00:00.000Z', revoked_by: 'admin-2' }
     const query = {

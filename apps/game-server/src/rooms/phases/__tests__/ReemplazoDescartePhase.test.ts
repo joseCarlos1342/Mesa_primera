@@ -76,6 +76,16 @@ function enter(r: TestRoom) {
 }
 
 describe('ReemplazoDescartePhase', () => {
+  it.each(['financialReviewLocked','recoveryLocked'])('con %s no mueve cartas ni programa reemplazos', lock => {
+    const actor = makePlayer('p1',['01-C'],'02-O,03-O,04-O');
+    const table = Object.assign(room(new Map([['p1',actor]])),{[lock]:true});
+    reemplazoDescartePhase.enter(table as unknown as PhaseRoom);
+    expect(table.state.phase).toBe('DESCARTE');
+    expect(table.deck).toEqual(['7-O']);
+    expect(actor.pendingDiscardCards).toEqual(['01-C']);
+    expect(table.clock.setInterval).not.toHaveBeenCalled();
+    expect(table.startPhaseRevealBottomCard).not.toHaveBeenCalled();
+  });
   it('un naipe globalmente corto bloquea antes de entregar la primera carta', () => {
     const mano = makePlayer('p1', ['4-O'], '1-O,2-O,3-O');
     const next = makePlayer('p2', ['4-C'], '1-C,2-C,3-C');

@@ -1,6 +1,6 @@
 "use server";
 
-import { hasAal2 } from './admin-guard'
+import { verifyAdmin } from './admin-guard'
 
 import { redirect } from "next/navigation";
 import { createClient } from "@/utils/supabase/server";
@@ -15,12 +15,10 @@ export async function getAdminDashboardMetrics(period: unknown = 7): Promise<Adm
   const days = parseMetricsPeriod(period);
   const supabase = await createClient();
 
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData?.user) redirect("/login");
-
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", userData.user.id).single();
-  if (profile?.role !== "admin") redirect("/dashboard");
-  if (!await hasAal2(supabase)) redirect("/login/admin/mfa");
+  const { error: authError } = await verifyAdmin(supabase);
+  if (authError === 'No autenticado') redirect("/login");
+  if (authError === 'Acceso denegado') redirect("/dashboard");
+  if (authError) redirect("/login/admin/mfa");
 
   // La RPC es nueva: se tipa localmente hasta regenerar src/types/supabase.ts tras el push.
   const rpc = supabase.rpc.bind(supabase) as unknown as (

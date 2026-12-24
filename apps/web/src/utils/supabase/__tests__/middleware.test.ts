@@ -15,7 +15,7 @@ jest.mock('@supabase/ssr', () => ({
 // Build a minimal NextResponse mock
 const mockRedirectHeaders = new Map<string, string>()
 const mockDeletedCookies: string[] = []
-const mockNextResponseCookies = { getAll: () => [], set: jest.fn(), delete: jest.fn((n: string) => mockDeletedCookies.push(n)) }
+const mockNextResponseCookies = { getAll: (): { name: string; value: string; maxAge: number }[] => [], set: jest.fn(), delete: jest.fn((n: string) => mockDeletedCookies.push(n)) }
 
 jest.mock('next/server', () => {
   function MockNextResponse(body?: BodyInit | null, init?: ResponseInit) {
@@ -124,6 +124,47 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
     ;({ updateSession } = await import('../middleware'))
   })
 
+  it('propaga la eliminación de cookies al expulsar el dispositivo anterior', async () => {
+    mockSupabase({ user: { id: 'p' }, profile: { role: 'player', last_device_id: 'actual' } })
+    const deletion = { name: 'sb', value: '', maxAge: 0 }
+    jest.spyOn(mockNextResponseCookies, 'getAll').mockReturnValueOnce([deletion])
+    const res = await updateSession(makeRequest('/dashboard', { session_device_id: 'viejo' }))
+    expect(res.cookies.set).toHaveBeenCalledWith(deletion)
+    expect(res.cookies.delete).toHaveBeenCalledWith('session_device_id')
+    jest.restoreAllMocks()
+  })
+
+  it('no concede acceso por el rol de una lectura de respaldo con error', async () => {
+    const client = mockSupabase({ user: { id: 'p' }, profileError: true, aalData: { currentLevel: 'aal2', nextLevel: 'aal2' } })
+    client.from().select().eq().single
+      .mockResolvedValueOnce({ data: null, error: { message: 'lectura fallida' } })
+      .mockResolvedValueOnce({ data: { role: 'admin' }, error: { message: 'acceso denegado' } })
+    const res = await updateSession(makeRequest('/admin'))
+    expect(res.headers.get('location')).toBe('http://localhost:3000/')
+    expect(client.auth.mfa.getAuthenticatorAssuranceLevel).not.toHaveBeenCalled()
+  })
+
+  it('mantiene el registro de jugador si solo se dispone del perfil anterior', async () => {
+    const client = mockSupabase({ user: { id: 'p' } })
+    client.from().select().eq().single
+      .mockResolvedValueOnce({ data: null, error: { message: 'falta la columna' } })
+      .mockResolvedValueOnce({ data: { role: 'player', username: 'ana' }, error: null })
+    const res = await updateSession(makeRequest('/dashboard'))
+    expect(res.headers.get('location')).toContain('/register/player/complete')
+  })
+
+  it('trata un perfil de respaldo sin rol como jugador', async () => {
+    mockSupabase({ user: { id: 'p' }, profile: null })
+    const res = await updateSession(makeRequest('/admin'))
+    expect(res.headers.get('location')).toBe('http://localhost:3000/')
+  })
+
+  it('no admite un perfil sin rol en la administración', async () => {
+    mockSupabase({ user: { id: 'p' }, profile: { role: '', last_device_id: null } })
+    const res = await updateSession(makeRequest('/admin'))
+    expect(res.headers.get('location')).toBe('http://localhost:3000/')
+  })
+
   it('solo cierra la sesión desplazada y conserva el nuevo acceso administrativo', async () => {
     const supabase = mockSupabase({
       user: { id: 'a1' }, profile: { role: 'admin', last_device_id: 'nuevo' },
@@ -131,6 +172,13 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
     const res = await updateSession(makeRequest('/admin', { session_device_id: 'anterior' }))
     expect(res.headers.get('location')).toContain('kicked=true')
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+  })
+
+  it.each([{ nextLevel: 'aal2' }, { currentLevel: 'aal2' }])('bloquea MFA sin ambos niveles (%j)', async levels => {
+    const client = mockSupabase({ user: { id: 'a' }, profile: { role: 'admin', last_device_id: null } })
+    client.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: levels })
+    const res = await updateSession(makeRequest('/admin'))
+    expect(res.headers.get('location')).toContain('/login/admin/mfa?error=mfa_unavailable')
   })
 
   it('kicks a player on dashboard when device cookie mismatches', async () => {
@@ -211,7 +259,7 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
   })
 
   it('applies Supabase cookie writes to request and response with inactivity maxAge', async () => {
-    let cookieBridge: { setAll: (cookies: Array<{ name: string; value: string; options?: Record<string, unknown> }>) => void } | null = null
+    let cookieBridge: { getAll: () => { name: string; value: string }[]; setAll: (cookies: Array<{ name: string; value: string; options?: Record<string, unknown> }>) => void } | null = null
     ;(createServerClient as jest.Mock).mockImplementation((_url, _key, options) => {
       cookieBridge = options.cookies
       return {
@@ -219,8 +267,9 @@ describe('middleware – device-kick exemption for admin MFA pages', () => {
       }
     })
 
-    const req = makeRequest('/login/player')
+    const req = makeRequest('/login/player', { 'sb-token': 'anterior' })
     await updateSession(req)
+    expect(cookieBridge!.getAll()).toEqual([{ name: 'sb-token', value: 'anterior' }])
     cookieBridge!.setAll([{ name: 'sb-token', value: 'abc', options: { path: '/' } }])
 
     expect(req.cookies.set).toHaveBeenCalledWith('sb-token', 'abc')
@@ -597,6 +646,16 @@ describe('middleware – salto temporal de MFA en desarrollo local', () => {
 
     expect(res.headers.get('location')).toBeFalsy()
     expect(supabase.auth.mfa.getAuthenticatorAssuranceLevel).not.toHaveBeenCalled()
+  })
+
+  it('exige MFA sin cabecera Host aunque esté activo el modo local', async () => {
+    env.NODE_ENV = 'development'
+    env.ADMIN_MFA_DEV_BYPASS = '1'
+    mockSupabase({ user: { id: 'admin1' }, profile: adminProfile, aalData: { currentLevel: 'aal1', nextLevel: 'aal2' } })
+    const req = makeRequest('/admin')
+    req.headers.delete('host')
+    const res = await updateSession(req)
+    expect(res.headers.get('location')).toContain('/login/admin/mfa')
   })
 
   it('exige MFA en producción aunque la variable esté activa', async () => {

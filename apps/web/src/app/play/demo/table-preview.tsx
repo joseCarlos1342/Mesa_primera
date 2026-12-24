@@ -159,8 +159,7 @@ function createDemoRoom(scenario: DemoScenario): Room {
 }
 
 export function DemoTablePreview() {
-  const [scenarioId, setScenarioId] = useState<ScenarioId>('PIQUE')
-  const scenario = SCENARIOS.find(({ id }) => id === scenarioId) ?? SCENARIOS[0]
+  const [scenario, setScenario] = useState<DemoScenario>(SCENARIOS[0])
   const players = useMemo(() => createDemoPlayers(scenario.phase), [scenario.phase])
   const room = useMemo(() => createDemoRoom(scenario), [scenario])
 
@@ -172,19 +171,19 @@ export function DemoTablePreview() {
             Vista previa · sin conexión
           </span>
           <div className="flex max-w-full flex-wrap items-center justify-end gap-1" role="group" aria-label="Escenario de la vista previa">
-            {SCENARIOS.map(({ id, label }) => (
+            {SCENARIOS.map(option => (
               <button
-                key={id}
+                key={option.id}
                 type="button"
-                onClick={() => setScenarioId(id)}
-                aria-pressed={scenarioId === id}
+                onClick={() => setScenario(option)}
+                aria-pressed={scenario.id === option.id}
                 className={`rounded-full px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.08em] transition-colors ${
-                  scenarioId === id
+                  scenario.id === option.id
                     ? 'bg-[#d4af37] text-[#1a0a00]'
                     : 'text-[#f3edd7]/70 hover:bg-[#d4af37]/10 hover:text-[#fdf0a6]'
                 }`}
               >
-                {label}
+                {option.label}
               </button>
             ))}
           </div>
@@ -207,7 +206,6 @@ export function DemoTablePreview() {
           myCards={scenario.myCards}
           minPique={500_000}
           currentMaxBet={scenario.currentMaxBet}
-          onPasoJuegoResolved={() => undefined}
         />
       </main>
     </div>

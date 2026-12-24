@@ -1,0 +1,39 @@
+{
+  "plugins": [
+    "@stryker-mutator/vitest-runner"
+  ],
+  "testRunner": "vitest",
+  "vitest": {
+    "related": false
+  },
+  "mutate": [
+    "src/rooms/combinations.ts:154-170"
+  ],
+  "testFiles": [
+    "src/rooms/__tests__/combinations.test.ts"
+  ],
+  "ignorePatterns": [
+    ".env*",
+    "**/.env*",
+    "coverage",
+    "reports",
+    "dist",
+    ".next",
+    "public",
+    "tutorial-videos",
+    "*.log"
+  ],
+  "coverageAnalysis": "perTest",
+  "concurrency": 2,
+  "reporters": [
+    "clear-text",
+    "json"
+  ],
+  "jsonReporter": {
+    "fileName": "reports/stryker/mutation.json"
+  },
+  "thresholds": {
+    "high": 100,
+    "low": 90
+  }
+}

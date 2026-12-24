@@ -330,3 +330,12 @@ describe('WaitingRoom', () => {
     expect(screen.queryByRole('button', { name: 'Proponer otro pique' })).not.toBeInTheDocument()
   })
 })
+
+it('usa el aforo de la sala mientras carga el estado del servidor', () => {
+  const room = Object.assign(makeRoom(), { roomId: 'verde' })
+  const props = { ...baseProps, room, communityUserId: 'yo', players: makePlayers() }
+  const { rerender } = render(<WaitingRoom {...props} />)
+  expect(screen.getByRole('button', { name: 'Invitar' })).toBeVisible()
+  rerender(<WaitingRoom {...props} room={Object.assign(room, { state: { maxPlayers: 2 } })} />)
+  expect(screen.queryByRole('button', { name: 'Invitar' })).toBeNull()
+})

@@ -1,6 +1,6 @@
 "use server";
 
-import { hasAal2 } from './admin-guard'
+import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 
@@ -34,19 +34,9 @@ export type UserWithBalance = {
 };
 
 async function verifyAdmin() {
-  const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData?.user) throw new Error("No autenticado");
-  
-  const { data: userRecord } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userData.user.id)
-    .single();
-
-  if (userRecord?.role !== "admin") throw new Error("Acceso denegado");
-  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
-  return supabase;
+  const supabase = await createClient()
+  await ensureAdminWithAal2(supabase)
+  return supabase
 }
 
 export async function getLedgerEntries(limit = 100, entryId?: string): Promise<AdminLedgerEntry[]> {

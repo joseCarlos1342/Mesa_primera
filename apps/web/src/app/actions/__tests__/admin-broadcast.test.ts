@@ -79,6 +79,50 @@ describe('sendBroadcast', () => {
     jest.restoreAllMocks()
   })
 
+  it('notifica al motor configurado solo después de confirmar la audiencia', async () => {
+    const receipt = { broadcastId: 'aviso', audienceCount: 1, createdAt: '2026-07-01T00:00:00Z' }
+    const confirmation = Promise.withResolvers<{ data: typeof receipt; error: null }>()
+    const entered = Promise.withResolvers<void>()
+    const rpc = jest.fn(() => {
+      entered.resolve()
+      return confirmation.promise
+    })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...createAdminSupabaseMock(), rpc })
+    jest.replaceProperty(process, 'env', {
+      ...process.env, GAME_SERVER_URL: 'https://motor.test', INTERNAL_API_SECRET: 'valor-de-prueba',
+    })
+    const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const result = sendBroadcast({ type: 'security', title: 'Cambio', body: 'Texto' })
+    await entered.promise
+    expect(fetch).not.toHaveBeenCalled()
+    confirmation.resolve({ data: receipt, error: null })
+    await expect(result).resolves.toMatchObject({ success: true, broadcastId: receipt.broadcastId })
+    expect(rpc).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledWith('https://motor.test/api/internal/broadcast', expect.objectContaining({
+      headers: { 'Content-Type': 'application/json', 'x-internal-secret': 'valor-de-prueba' },
+    }))
+    expect(fetch.mock.invocationCallOrder[0]).toBeGreaterThan(rpc.mock.invocationCallOrder[0])
+  })
+
+  it('respeta el recibo durable al fallar la difusión en tiempo real', async () => {
+    const receipt = { broadcastId: 'aviso', audienceCount: 2, createdAt: '2026-07-01T00:00:00Z' }
+    const rpc = jest.fn().mockResolvedValue({ data: receipt, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...createAdminSupabaseMock(), rpc })
+    const env = { ...process.env, INTERNAL_API_SECRET: 'valor-de-prueba' }
+    jest.replaceProperty(process, 'env', env)
+    delete process.env.GAME_SERVER_URL
+    const fetch = jest.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'))
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    const input = { type: 'security', title: 'Cambio', body: 'Texto' } as const
+    await expect(sendBroadcast(input)).resolves.toEqual({ success: true, broadcastId: 'aviso', audienceCount: 2 })
+    expect(rpc).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledWith('http://localhost:2567/api/internal/broadcast', expect.objectContaining({
+      method: 'POST', redirect: 'error',
+      body: JSON.stringify({ broadcastId: 'aviso', ...input, createdAt: receipt.createdAt }),
+    }))
+  })
+
   it('rechaza título vacío antes de insertar', async () => {
     const supabase = createAdminSupabaseMock()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)

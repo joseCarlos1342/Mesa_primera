@@ -9,15 +9,15 @@ export async function updateMyProfile(input: {
   full_name: string
 }): Promise<{ success?: true; error?: string }> {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No autenticado' }
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (error || !user) return { error: 'No autenticado' }
 
-  const usernameParsed = nicknameSchema.safeParse(input.username?.trim() ?? '')
+  const usernameParsed = nicknameSchema.safeParse(input.username)
   if (!usernameParsed.success) {
     return { error: 'Alias inválido. Solo letras, números y guión bajo. 3-20 caracteres.' }
   }
 
-  const fullNameParsed = fullNameSchema.safeParse(input.full_name?.trim() ?? '')
+  const fullNameParsed = fullNameSchema.safeParse(input.full_name)
   if (!fullNameParsed.success) {
     return { error: 'Nombre inválido. Solo letras, espacios y guiones. 2-80 caracteres.' }
   }

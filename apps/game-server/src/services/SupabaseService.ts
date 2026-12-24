@@ -18,7 +18,6 @@ if (!supabaseKey) {
     supabase = createClient(supabaseUrl, supabaseKey, {
       auth: { autoRefreshToken: false, persistSession: false }
     });
-    console.log(`[SupabaseService] Initialized with ${process.env.SUPABASE_SERVICE_ROLE_KEY ? 'service_role' : 'anon'} key → ${supabaseUrl}`);
   } catch (err) {
     console.error('[SupabaseService] Failed to init Supabase client', err);
   }
@@ -279,7 +278,7 @@ export class SupabaseService {
     return balance === null ? null : { balanceCents: balance, cursor: 0 };
   }
 
-  /** Recargas y ajustes del admin posteriores al cursor, en orden del ledger. */
+  /** Movimientos externos posteriores al cursor, en orden del ledger. */
   static async getExternalWalletMovements(userId: string, afterSequence: number): Promise<WalletMovement[] | null> {
     if (!supabaseKey) return null;
     const { data, error } = await supabase
@@ -630,7 +629,7 @@ export class SupabaseService {
   static async saveRecoveredRoomMapping(
     input: RecoveredRoomMappingInput,
   ): Promise<{ success: boolean; error?: string }> {
-    if (!supabaseKey) return { success: true };
+    if (!supabaseKey) return { success: false, error: 'Supabase service_role no configurado' };
 
     try {
       const { data, error } = await supabase.rpc("save_game_recovery_room_mapping", {
@@ -655,7 +654,7 @@ export class SupabaseService {
   static async claimRecoveryIncident(
     input: RecoveryClaimInput,
   ): Promise<{ claimed: boolean; fence?: number; error?: string }> {
-    if (!supabaseKey) return { claimed: true };
+    if (!supabaseKey) return { claimed: false, error: 'Supabase service_role no configurado' };
 
     try {
       const { data, error } = await supabase.rpc("claim_game_recovery_incident", {
@@ -693,7 +692,7 @@ export class SupabaseService {
   static async renewRecoveredRoomMappingLease(
     input: RecoveredRoomMappingInput,
   ): Promise<{ renewed: boolean; error?: string }> {
-    if (!supabaseKey) return { renewed: true };
+    if (!supabaseKey) return { renewed: false, error: 'Supabase service_role no configurado' };
 
     try {
       const { data, error } = await supabase.rpc("renew_game_recovery_room_mapping_lease", {
@@ -712,7 +711,7 @@ export class SupabaseService {
   }
 
   static async createRecoveryIncident(input: RecoveryIncidentInput): Promise<{ success: boolean; recoveryDeadlineAt?: Date; error?: string }> {
-    if (!supabaseKey) return { success: true };
+    if (!supabaseKey) return { success: false, error: 'Supabase service_role no configurado' };
 
     try {
       const { data, error } = await supabase.rpc("open_game_recovery_incident", {
@@ -737,7 +736,7 @@ export class SupabaseService {
   static async expireRecoveryIncidentAndRefund(
     input: ExpireRecoveryIncidentInput,
   ): Promise<{ success: boolean; status?: string; error?: string }> {
-    if (!supabaseKey) return { success: true };
+    if (!supabaseKey) return { success: false, error: 'Supabase service_role no configurado' };
 
     try {
       const { data, error } = await supabase.rpc("expire_game_recovery_incident", {
@@ -902,8 +901,7 @@ export class SupabaseService {
     tableId?: string,
     meta?: { roomId?: string; tableName?: string; operationId?: string; requireReceipt?: boolean; playersPresent?: { odisplayName: string; odisplayAvatar?: string }[] }
   ): Promise<{ success: boolean; balance_after?: number; error?: string }> {
-    if (!supabaseKey && meta?.requireReceipt) return { success: false, error: 'Ledger no disponible' };
-    if (!supabaseKey) return { success: true };
+    if (!supabaseKey) return { success: false, error: 'Ledger no disponible' };
     try {
       const potDetails = {
         operation_id: meta?.operationId || `${gameId || 'unknown'}-${userId}-${payout}-${rake}`,
@@ -931,7 +929,12 @@ export class SupabaseService {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
       if (meta?.requireReceipt && (data?.success !== true || !matchesLedgerMovement(data.win_result, payout + rake)
-          || (rake > 0 && !matchesLedgerMovement(data.rake_result, -rake)))) {
+          || (rake > 0
+            ? !matchesLedgerMovement(data.rake_result, -rake)
+              || data.win_result.ledger_id === data.rake_result.ledger_id
+              || data.win_result.balance_after !== data.rake_result.balance_before
+              || data.balance_after !== data.rake_result.balance_after
+            : data.balance_after !== data.win_result.balance_after))) {
         return { success: false, error: 'Acuse incompleto del premio' };
       }
 
@@ -956,10 +959,9 @@ export class SupabaseService {
     const mainBet = meta?.phase !== undefined
       && ['APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'].includes(meta.phase);
     const durable = meta?.phase === 'PIQUE' || mainBet;
-    if (!supabaseKey && durable) {
+    if (!supabaseKey) {
       return { success: false, error: 'Ledger no disponible', requiresReview: true };
     }
-    if (!supabaseKey) return { success: true, balance_after: null };
     try {
       const request = supabase.rpc('process_ledger_entry', {
         p_user_id: userId,
@@ -1011,7 +1013,7 @@ export class SupabaseService {
     gameId: string,
     meta?: { roomId?: string; tableName?: string }
   ): Promise<{ success: boolean; totalBanda?: number; payout?: number; rake?: number; error?: string }> {
-    if (!supabaseKey) return { success: true };
+    if (!supabaseKey) return { success: false, error: 'Supabase service_role no configurado' };
     if (losers.length === 0) return { success: true, totalBanda: 0, payout: 0, rake: 0 };
     try {
       const { data, error } = await supabase.rpc('transfer_pique_banda', {
@@ -1094,20 +1096,32 @@ export class SupabaseService {
    * transacción, con el mismo operationId en cada reintento.
    */
   static async collectPiqueBandaDebts(userId: string, operationId: string): Promise<BandaDebtCollectionResult> {
-    if (!supabaseKey) return { status: "confirmed", idempotent: false, remainingCents: 0, collected: [] };
+    if (!supabaseKey) return { status: "rejected", errorCode: "service_role_unconfigured", error: "Ledger no disponible" };
     try {
       const { data, error } = await supabase.rpc("collect_pique_banda_debts", { p_payer_id: userId, p_operation_id: operationId });
       if (error) return { status: "uncertain", error: error.message };
       const result = (data ?? null) as Record<string, unknown> | null;
       if (result?.success === true && Array.isArray(result.collected)) {
-        return {
-          status: "confirmed",
-          idempotent: result.idempotent === true,
-          remainingCents: Number(result.remaining_cents),
-          collected: (result.collected as Array<Record<string, unknown>>).map((c) => ({
-            debtId: String(c.debt_id), creditorUserId: String(c.creditor_id), amountCents: Number(c.amount_cents),
-          })),
-        };
+        const { idempotent, remaining_cents: remainingCents } = result;
+        if (result.error != null || result.error_code != null
+          || result.operation_id !== operationId || typeof idempotent !== "boolean"
+          || typeof remainingCents !== "number" || !Number.isSafeInteger(remainingCents) || remainingCents < 0) {
+          return { status: "uncertain", error: "Acuse de cobro incompleto o de otra operación" };
+        }
+        // La sala aplica el lote entero al recibirlo. No entregar un prefijo sin validar el resto.
+        const seen = new Set<string>();
+        const collected = [];
+        for (const row of result.collected as unknown[]) {
+          const { debt_id: debtId, creditor_id: creditorUserId, amount_cents: amountCents } = (row ?? {}) as Record<string, unknown>;
+          if (typeof debtId !== "string" || !debtId.trim() || seen.has(debtId)
+            || typeof creditorUserId !== "string" || !creditorUserId.trim() || creditorUserId === userId
+            || typeof amountCents !== "number" || !Number.isSafeInteger(amountCents) || amountCents <= 0) {
+            return { status: "uncertain", error: "Cobro de banda inválido o duplicado" };
+          }
+          seen.add(debtId);
+          collected.push({ debtId, creditorUserId, amountCents });
+        }
+        return { status: "confirmed", idempotent, remainingCents, collected };
       }
       if (result?.success === false && typeof result.error_code === "string") {
         return { status: "rejected", errorCode: result.error_code, error: String(result.error ?? "") };
@@ -1169,7 +1183,7 @@ export class SupabaseService {
           .update({
             games_played: (stat.games_played || 0) + 1,
             games_won: isWin ? (stat.games_won || 0) + 1 : (stat.games_won || 0),
-            total_won_cents: (stat.total_won_cents || 0) + payout,
+            total_won_cents: (stat.total_won_cents || 0) + Math.max(0, payout),
             total_lost_cents: isWin ? stat.total_lost_cents : (stat.total_lost_cents || 0) + Math.abs(payout),
             total_rake_paid_cents: (stat.total_rake_paid_cents || 0) + rakePaid,
             current_streak: newCurrentStreak,
@@ -1309,7 +1323,7 @@ export class SupabaseService {
    * Initializes a game session with 'in_progress' status in the database.
    */
   static async createGameSession(gameId: string, tableName: string): Promise<boolean> {
-    if (!supabaseKey) return true;
+    if (!supabaseKey) return false;
     try {
       const tableId = await getOrCreateTableId(tableName);
       const { error: gameErr } = await supabase.from('games').upsert({ id: gameId, table_id: tableId, status: 'in_progress' });
@@ -1377,8 +1391,7 @@ export class SupabaseService {
     gameId?: string,
     meta?: { roomId?: string; tableName?: string; reason?: string; operationId?: string; requireReceipt?: boolean }
   ) {
-    if (!supabaseKey && meta?.requireReceipt) return { success: false, error: 'Ledger no disponible' };
-    if (!supabaseKey) return { success: true };
+    if (!supabaseKey) return { success: false, error: 'Ledger no disponible' };
     if (amount <= 0) return { success: true };
     try {
       const request = supabase.rpc('process_ledger_entry', {
@@ -1416,6 +1429,28 @@ export class SupabaseService {
     }
   }
 
+  /** Consulta de solo lectura. null distingue un fallo de un recibo ausente. */
+  static async hasTableTransferReceipt(input: {
+    operationId: string; senderId: string; roomId: string; recipientId: string; amountCents: number;
+  }): Promise<boolean | null> {
+    if (!supabaseKey) return null;
+    try {
+      const { data, error } = await supabase.from('player_transfers')
+        .select('operation_id')
+        .eq('operation_id', input.operationId)
+        .eq('origin', 'table')
+        .eq('room_id', input.roomId)
+        .eq('sender_id', input.senderId)
+        .eq('recipient_id', input.recipientId)
+        .eq('amount_cents', input.amountCents)
+        .maybeSingle();
+      if (error) return null;
+      return data?.operation_id === input.operationId.toLowerCase();
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Transferencia desde la mesa vía `transfer_from_table` (idempotente por
    * operationId). Distingue error de negocio (no reintentar) de fallo de red o
@@ -1442,14 +1477,19 @@ export class SupabaseService {
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
       if (typeof data?.error === 'string') return { success: false, error: data.error, retryable: false };
-      if (data?.success !== true) {
+      if (data?.success !== true ||
+          data.operation_id !== input.operationId.toLowerCase() ||
+          data.recipient_id !== input.recipientId.toLowerCase() ||
+          data.amount_cents !== input.amountCents ||
+          !Number.isSafeInteger(data.sender_balance_after) || data.sender_balance_after < 0 ||
+          typeof data.idempotent !== 'boolean') {
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
       return {
         success: true,
-        idempotent: data.idempotent === true,
+        idempotent: data.idempotent,
         recipientName: typeof data.recipient_name === 'string' ? data.recipient_name : undefined,
-        senderBalanceAfter: typeof data.sender_balance_after === 'number' ? data.sender_balance_after : undefined,
+        senderBalanceAfter: data.sender_balance_after,
       };
     } catch (e) {
       console.error('[SupabaseService] transfer_from_table falló:', (e as Error)?.message);

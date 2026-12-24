@@ -8,6 +8,7 @@ jest.mock('@/utils/avatars', () => ({
 
 type MessageData = {
   success: boolean
+  requestId?: string
   operationId?: string
   retryable?: boolean
   userId?: string
@@ -24,12 +25,17 @@ type MockRoom = Pick<Room, 'send' | 'onMessage'> & {
   emitMessage: (type: string, data: MessageData) => void
 }
 
+function currentLookup(room: MockRoom): string {
+  return (room.send as jest.Mock).mock.calls.at(-1)[1].requestId
+}
+
 function makeRoom(): MockRoom {
   const handlers = new Map<string, Handler>()
   return {
     send: jest.fn(),
     onMessage: jest.fn((type: string, handler: Handler) => {
       handlers.set(type, handler)
+      return jest.fn(() => handlers.delete(type))
     }),
     emitMessage(type: string, data: MessageData) {
       act(() => {
@@ -45,7 +51,7 @@ const asRoom = (room: MockRoom): Room => room as unknown as Room
 async function goToAmountStep(room: MockRoom) {
   fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
   fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
-  room.emitMessage('lookup-result', { success: true, userId: 'user-2', name: 'Ana' })
+  room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'user-2', name: 'Ana' })
   fireEvent.click(await screen.findByRole('button', { name: 'Confirmar' }))
 }
 
@@ -74,9 +80,9 @@ describe('GameTransferModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
 
     expect(phoneInput).toHaveValue('3001234567')
-    expect(room.send).toHaveBeenCalledWith('lookup-player', { phone: '3001234567' })
+    expect(room.send).toHaveBeenCalledWith('lookup-player', { phone: '3001234567', requestId: expect.any(String) })
 
-    room.emitMessage('lookup-result', { success: false, error: 'No existe' })
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: false, error: 'No existe' })
     expect(await screen.findByText('No existe')).toBeInTheDocument()
   })
 
@@ -87,9 +93,9 @@ describe('GameTransferModal', () => {
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.keyDown(screen.getByPlaceholderText('3001234567'), { key: 'Enter' })
 
-    expect(room.send).toHaveBeenCalledWith('lookup-player', { phone: '3001234567' })
+    expect(room.send).toHaveBeenCalledWith('lookup-player', { phone: '3001234567', requestId: expect.any(String) })
 
-    room.emitMessage('lookup-result', { success: true, userId: 'user-2', name: 'Ana' })
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'user-2', name: 'Ana' })
 
     expect(await screen.findByText('Ana')).toBeInTheDocument()
     expect(screen.getByText('300••••567')).toBeInTheDocument()
@@ -178,6 +184,7 @@ describe('GameTransferModal', () => {
 
     room.emitMessage('transfer-result', {
       success: true,
+      operationId: (room.send as jest.Mock).mock.calls.find(([type]) => type === 'transfer')![1].operationId,
       recipientName: 'Ana',
       amountCents: 100000,
       newBalance: 150000,
@@ -200,7 +207,7 @@ describe('GameTransferModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
 
-    room.emitMessage('transfer-result', { success: false, error: 'Saldo insuficiente' })
+    room.emitMessage('transfer-result', { operationId: (room.send as jest.Mock).mock.calls.at(-1)[1].operationId, success: false, error: 'Saldo insuficiente' })
 
     expect(await screen.findByText('Saldo insuficiente')).toBeInTheDocument()
 
@@ -214,13 +221,14 @@ describe('GameTransferModal', () => {
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
-    room.emitMessage('lookup-result', { success: true, userId: 'user-2', name: 'Ana' })
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'user-2', name: 'Ana' })
 
     expect(await screen.findByText(/Confirmar destinatario/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Volver al paso anterior' }))
     expect(screen.getByText(/Paso 1 de 4/)).toBeInTheDocument()
 
-    room.emitMessage('lookup-result', { success: true, userId: 'user-2', name: 'Ana' })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'user-2', name: 'Ana' })
     fireEvent.click(await screen.findByRole('button', { name: 'Confirmar' }))
     expect(screen.getByText(/Ingresar monto/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Volver al paso anterior' }))
@@ -240,7 +248,7 @@ describe('GameTransferModal', () => {
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
-    room.emitMessage('lookup-result', { success: true, userId: 'user-2', name: 'Ana' })
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'user-2', name: 'Ana' })
 
     expect(await screen.findByText('Ana')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Buscar otro' }))
@@ -255,7 +263,7 @@ describe('GameTransferModal', () => {
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
-    room.emitMessage('lookup-result', { success: true, userId: 'user-2', name: 'Ana', avatar_url: 'avatar-ok' })
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'user-2', name: 'Ana', avatar_url: 'avatar-ok' })
 
     expect(await screen.findByTestId('game-transfer-avatar')).toBeInTheDocument()
   })
@@ -266,16 +274,17 @@ describe('GameTransferModal', () => {
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
-    room.emitMessage('lookup-result', { success: false })
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: false })
 
     expect(await screen.findByText('Usuario no encontrado')).toBeInTheDocument()
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
-    room.emitMessage('lookup-result', { success: true, userId: 'user-2', name: 'Ana' })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'user-2', name: 'Ana' })
     fireEvent.click(await screen.findByRole('button', { name: 'Confirmar' }))
     fireEvent.change(screen.getByLabelText('Monto a enviar'), { target: { value: '1000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
-    room.emitMessage('transfer-result', { success: false })
+    room.emitMessage('transfer-result', { operationId: (room.send as jest.Mock).mock.calls.at(-1)[1].operationId, success: false })
 
     // Un fallo de transferencia no abre la pantalla de resultado: mantiene el
     // paso de confirmación y muestra el mensaje por defecto en AuthAlert.
@@ -301,8 +310,9 @@ describe('GameTransferModal', () => {
 
     unmount()
 
-    expect(room.onMessage).toHaveBeenLastCalledWith('lookup-result', expect.any(Function))
-    expect(room.onMessage).toHaveBeenCalledTimes(4)
+    const listeners = (room.onMessage as jest.Mock).mock.results
+    expect(listeners).toHaveLength(2)
+    for (const { value: unsubscribe } of listeners) expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
 
   it('no busca ni transfiere si falta room', () => {
@@ -322,6 +332,120 @@ describe('GameTransferModal', () => {
     const call = (room.send as jest.Mock).mock.calls.find(([type]) => type === 'transfer')
     return call[1].operationId as string
   }
+
+  it.each(['sin operación', 'importe incorrecto'])('ignora un acuse de éxito incompleto o ajeno (%s) y espera el correcto', async reason => {
+    const room = makeRoom()
+    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    const op = await reachReviewAndSend(room)
+    const ack = { success: true, amountCents: 100000, recipientName: 'Ana' }
+    room.emitMessage('transfer-result', reason === 'sin operación' ? ack : { ...ack, operationId: op, amountCents: 200000 })
+    expect(screen.queryByText('Transferencia exitosa')).not.toBeInTheDocument()
+    room.emitMessage('transfer-result', { ...ack, operationId: op })
+    expect(await screen.findByText('Transferencia exitosa')).toBeVisible()
+  })
+
+  it('detiene la confirmación si ya no hay fichas suficientes en la mesa', async () => {
+    const room = makeRoom()
+    const view = (myChips: number) => <GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={myChips} />
+    const { rerender } = render(view(250000))
+    await goToAmountStep(room)
+    fireEvent.change(screen.getByLabelText('Monto a enviar'), { target: { value: '1000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+    rerender(view(99999))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    expect(room.send).not.toHaveBeenCalledWith('transfer', expect.anything())
+    expect(screen.getByText('Saldo insuficiente')).toBeVisible()
+  })
+
+  it('puede presentar una respuesta del motor con un número corto', async () => {
+    const room = makeRoom()
+    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '12345' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
+    room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'id', name: 'Ana' })
+    expect(await screen.findByText('12345')).toBeVisible()
+  })
+
+  it('conserva la orden durante un cambio de conexión y al reabrir tras el plazo', async () => {
+    jest.useFakeTimers()
+    try {
+      const room = makeRoom()
+      const next = makeRoom()
+      const onClose = jest.fn()
+      const view = (current: MockRoom, isOpen = true) =>
+        <GameTransferModal isOpen={isOpen} onClose={onClose} room={asRoom(current)} myChips={250000} />
+      const { rerender } = render(view(room))
+      const op = await reachReviewAndSend(room)
+      room.emitMessage('lookup-result', { success: true, userId: 'otra', name: 'Otro' })
+      expect(screen.queryByText('Otro')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Volver al paso anterior' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+      expect(onClose).not.toHaveBeenCalled()
+      rerender(view(next))
+      act(() => { jest.advanceTimersByTime(15_000) })
+      expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+      expect(onClose).toHaveBeenCalledTimes(1)
+      rerender(view(next, false))
+      rerender(view(next))
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+      expect(next.send).toHaveBeenCalledWith('transfer', { operationId: op, recipientUserId: 'user-2', amountCents: 100000 })
+      next.emitMessage('transfer-result', { success: true, operationId: op, amountCents: 100000 })
+      fireEvent.click(screen.getByRole('button', { name: 'Volver a la mesa' }))
+      expect(screen.getByPlaceholderText('3001234567')).toHaveValue('')
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('no mezcla el número nuevo con una respuesta tardía de la búsqueda anterior', () => {
+    jest.useFakeTimers()
+    try {
+      const room = makeRoom()
+      render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+      const input = screen.getByPlaceholderText('3001234567')
+      const search = (value: string) => {
+        fireEvent.change(input, { target: { value } })
+        fireEvent.keyDown(input, { key: 'Enter' })
+        return currentLookup(room)
+      }
+      const old = search('3001234567')
+      room.emitMessage('transfer-result', { success: false, error: 'Otra orden' })
+      expect(input).toBeDisabled()
+      act(() => { jest.advanceTimersByTime(15_000) })
+      const current = search('3007654321')
+      expect(current).not.toBe(old)
+      room.emitMessage('lookup-result', { requestId: old, success: true, userId: 'viejo', name: 'Ana' })
+      expect(input).toBeDisabled()
+      expect(screen.queryByText('Ana')).toBeNull()
+      room.emitMessage('lookup-result', { requestId: current, success: true, userId: 'nuevo', name: 'Beto' })
+      expect(screen.getByText('Beto')).toBeVisible()
+      expect(screen.getByText('300••••321')).toBeVisible()
+      room.emitMessage('lookup-result', { requestId: old, success: false, error: 'Error tardío' })
+      expect(screen.queryByText('Error tardío')).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('impide otra búsqueda simultánea y libera el teléfono cuando vence el plazo', () => {
+    jest.useFakeTimers()
+    try {
+      const room = makeRoom()
+      render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+      const input = screen.getByPlaceholderText('3001234567')
+      fireEvent.change(input, { target: { value: '3001234567' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(room.send).toHaveBeenCalledTimes(1)
+      expect(input).toBeDisabled()
+      act(() => { jest.advanceTimersByTime(15_000) })
+      expect(input).toBeEnabled()
+      expect(screen.getByText('No recibimos respuesta de la mesa.')).toBeVisible()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 
   it('reintenta con el mismo operationId e ignora respuestas de otra operación', async () => {
     const room = makeRoom()

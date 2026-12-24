@@ -26,12 +26,12 @@ export default function AdminLoginPage() {
 
   function validateEmail(value: string) {
     const r = adminEmailSchema.safeParse(value.trim())
-    setEmailError(r.success ? null : r.error.issues?.[0]?.message ?? 'Correo inválido')
+    setEmailError(r.success ? null : r.error.issues[0].message)
   }
 
   function validatePassword(value: string) {
     const r = adminPasswordSchema.safeParse(value)
-    setPasswordError(r.success ? null : r.error.issues?.[0]?.message ?? 'Contraseña inválida')
+    setPasswordError(r.success ? null : r.error.issues[0].message)
   }
 
   const typedState = state as AdminLoginState

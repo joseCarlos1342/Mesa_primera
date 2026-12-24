@@ -1,10 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RefundReconciliation } from '../RefundReconciliation'
 import { reconcileRecoveryRefund } from '@/app/actions/admin-recovery'
+import { AdminSession } from '@/components/admin/shell/admin-session'
 import { useRouter } from 'next/navigation'
 
 jest.mock('@/app/actions/admin-recovery', () => ({
   reconcileRecoveryRefund: jest.fn(),
+}))
+
+jest.mock('@/utils/supabase/client', () => ({
+  createClient: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } }) } }),
 }))
 
 jest.mock('next/navigation', () => ({
@@ -32,15 +37,54 @@ describe('RefundReconciliation', () => {
     expect(submit).toBeEnabled()
   })
 
+  it('una segunda activación antes del repintado no duplica la operación', async () => {
+    render(<RefundReconciliation refundId="registro-1" />)
+    fireEvent.click(screen.getByText('Conciliar refund', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Comprobado manualmente' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    const button = screen.getByRole('button', { name: /confirmar conciliación/i })
+    const pending = Promise.withResolvers<{ error: string }>()
+    mockReconcileRecoveryRefund.mockImplementationOnce(() => {
+      fireEvent.click(button)
+      return pending.promise
+    }).mockResolvedValue({ error: 'Duplicada' })
+
+    fireEvent.click(button)
+    expect(button).toBeDisabled()
+    expect(mockReconcileRecoveryRefund).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve({ error: 'Operación pendiente de revisar' })
+      await pending.promise
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Operación pendiente de revisar')
+    expect(button).toBeEnabled()
+    expect(mockReconcileRecoveryRefund).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('exige confirmar de nuevo al cambiar el registro en pantalla', () => {
+    const view = render(<RefundReconciliation refundId="registro-1" />)
+    fireEvent.click(screen.getByText('Conciliar refund', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Solo para el primero' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    view.rerender(<RefundReconciliation refundId="registro-2" />)
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: /confirmar conciliación/i })).toBeDisabled()
+  })
+
   it('reutiliza la action de reconciliación sin enviar monto ni jugador', async () => {
     mockReconcileRecoveryRefund.mockResolvedValue({ data: { refundId: '00000000-0000-4000-8000-000000000141', ledgerId: '00000000-0000-4000-8000-000000000143', alreadyReconciled: false } })
-    render(<RefundReconciliation refundId="00000000-0000-4000-8000-000000000141" />)
+    render(<AdminSession adminId="operador-1"><RefundReconciliation refundId="00000000-0000-4000-8000-000000000141" /></AdminSession>)
 
     fireEvent.change(screen.getByLabelText(/motivo operativo/i), { target: { value: 'Validación operativa de refund pendiente tras caída.' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /confirmo que debo conciliar/i }))
     fireEvent.click(screen.getByRole('button', { name: /confirmar conciliación/i }))
 
     await waitFor(() => expect(mockReconcileRecoveryRefund).toHaveBeenCalledWith({
+      adminId: 'operador-1',
       refundId: '00000000-0000-4000-8000-000000000141',
       reason: 'Validación operativa de refund pendiente tras caída.',
     }))

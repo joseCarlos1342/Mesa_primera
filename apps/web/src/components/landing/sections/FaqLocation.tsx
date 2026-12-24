@@ -38,8 +38,10 @@ function LazyLocationMap() {
   const [visible, setVisible] = useState(false)
 
   useEffect(() => {
-    const el = ref.current
-    if (!el) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
@@ -49,7 +51,8 @@ function LazyLocationMap() {
       },
       { rootMargin: '200px' },
     )
-    observer.observe(el)
+    // El contenedor se renderiza tanto en carga como con el mapa visible.
+    observer.observe(ref.current!)
     return () => observer.disconnect()
   }, [])
 

@@ -20,6 +20,14 @@ describe('AdminWithdrawalsPage', () => {
     jest.clearAllMocks()
   })
 
+  it('filtra por la referencia exacta y tolera una respuesta sin filas', async () => {
+    mockGetPendingWithdrawals.mockResolvedValueOnce({} as Awaited<ReturnType<typeof getPendingWithdrawals>>)
+    render(await AdminWithdrawalsPage({ searchParams: Promise.resolve({ q: ' solicitud-1 ' }) }))
+    expect(mockGetPendingWithdrawals).toHaveBeenCalledWith('solicitud-1')
+    expect(screen.getByRole('heading', { name: 'Retiros encontrados' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Procesar' })).not.toBeInTheDocument()
+  })
+
   it('lista retiros pendientes con datos bancarios y acciones', async () => {
     mockGetPendingWithdrawals.mockResolvedValue({
       withdrawals: [
@@ -62,6 +70,23 @@ describe('WithdrawalActions', () => {
     window.alert = jest.fn()
   })
 
+  it('no envía una orden opuesta mientras se registra la primera y permite reintentar tras un fallo', async () => {
+    render(<WithdrawalActions withdrawalId="solicitud-1" />)
+    const accept = screen.getByRole('button', { name: 'Procesar' })
+    const reject = screen.getByRole('button', { name: 'Anular' })
+    mockProcessTransaction.mockImplementationOnce(async () => {
+      fireEvent.click(reject)
+      return { error: 'Orden sin confirmar' }
+    }).mockResolvedValue({ success: true })
+    fireEvent.click(accept)
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Error: Orden sin confirmar'))
+    expect(mockProcessTransaction).toHaveBeenCalledTimes(1)
+    expect(mockProcessTransaction).toHaveBeenCalledWith('solicitud-1', 'completed')
+    fireEvent.click(reject)
+    await waitFor(() => expect(reject).toBeEnabled())
+    expect(mockProcessTransaction).toHaveBeenNthCalledWith(2, 'solicitud-1', 'failed')
+  })
+
   it('procesa y anula una solicitud de retiro', async () => {
     mockProcessTransaction.mockResolvedValue({ success: true })
 
@@ -71,6 +96,15 @@ describe('WithdrawalActions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /anular/i }))
     await waitFor(() => expect(mockProcessTransaction).toHaveBeenCalledWith('wit-1', 'failed'))
+  })
+
+  it('informa de una operación sin confirmar si la red rechaza sin detalle', async () => {
+    mockProcessTransaction.mockRejectedValueOnce(null)
+    render(<WithdrawalActions withdrawalId="solicitud-1" />)
+    const accept = screen.getByRole('button', { name: 'Procesar' })
+    fireEvent.click(accept)
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Error inesperado: Operación sin confirmar'))
+    expect(accept).toBeEnabled()
   })
 
   it('muestra error de accion y error inesperado', async () => {

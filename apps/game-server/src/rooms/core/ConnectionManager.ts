@@ -1,6 +1,8 @@
 import { retireVoiceSeat } from '../../services/voice-removals';
 import { detachVoiceSeat, transferVoiceSeat, voiceIdentity } from '../voice-authorization';
 import { Client } from "colyseus";
+import { sendDeclarationOption } from "../phases/DeclararJuegoPhase";
+import { handleDismissReveal } from "../commands/ShowdownCommand";
 import type { MesaRoom } from "../MesaRoom";
 import { Player } from "../../schemas/GameState";
 import { SupabaseService } from "../../services/SupabaseService";
@@ -41,23 +43,26 @@ async function reapplyVoiceMute(room: MesaRoom, player: Player, client: Client):
     room.mutedPlayerIds.delete(identity);
     return;
   }
+  // Colyseus puede redirigir client.ref a otro transporte durante la consulta.
+  const transport = client.ref;
+  const current = () => !room.isDisposedForJoin && client.ref === transport && room.state.players.get(client.sessionId) === player;
   let persisted = false;
   try {
     persisted = Boolean(await redis.get(`voice-muted:${room.roomId}:${identity}`));
   } catch {
     return;
   }
-  if (room.state.players.get(client.sessionId) !== player || !room.mutedPlayerIds.has(identity)) return;
+  if (!current() || !room.mutedPlayerIds.has(identity)) return;
   if (!persisted) {
     room.mutedPlayerIds.delete(identity);
     await LiveKitModerationService.unmuteParticipant(room.roomId, voiceIdentity(player));
-    if (room.state.players.get(client.sessionId) === player && !room.mutedPlayerIds.has(identity)) {
+    if (current() && !room.mutedPlayerIds.has(identity)) {
       client.send("admin:unmuted", { playerId: client.sessionId });
     }
     return;
   }
   await LiveKitModerationService.muteParticipant(room.roomId, voiceIdentity(player));
-  if (room.state.players.get(client.sessionId) === player && room.mutedPlayerIds.has(identity)) {
+  if (current() && room.mutedPlayerIds.has(identity)) {
     client.send("admin:muted", { reason: "Silenciado por admin", muted: true });
   }
 }
@@ -114,6 +119,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
       options.supervisionToken,
       r.roomId
     );
+    if (r.isDisposedForJoin) throw new Error("Sala cerrada durante la supervisión");
     if (!valid || !adminId) {
       throw new Error("Token de supervisión inválido o expirado (code: 4003)");
     }
@@ -136,6 +142,13 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     throw new Error("Sala en recuperación: solo puede volver el roster original");
   }
 
+  // La lectura puede ser anterior o posterior al cobro. Solo el acuse
+  // aplica la banda a los asientos existentes. Una plaza nueva necesita
+  // una lectura que no se solape con ese cambio.
+  const waiting = r.waitingRoom;
+  const appliedBefore = waiting.appliedDebtOperations.size;
+  const balanceCurrent = () => waiting.debtInFlight.size === 0
+    && appliedBefore === waiting.appliedDebtOperations.size;
   const requestedNickname = normalizeNickname(options.nickname, `Jugador_${client.sessionId}`);
   const avatarUrl = normalizeAvatarUrl(options.avatarUrl);
   const requestedChips = normalizeJoinChips(options.chips ?? 0);
@@ -163,6 +176,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
 
   if (r.financialReviewLocked) throw new Error("Sala bloqueada para revisión financiera manual");
 
+  if (r.isDisposedForJoin) throw new Error("Sala cerrada durante el ingreso");
   const playerEntries = Array.from(r.state.players.entries()) as Array<[string, Player]>;
   if (!options.userId && deviceId && playerEntries.some(([, player]) => !player.supabaseUserId && player.deviceId === deviceId)) {
     throw new Error('No se puede recuperar una sesión sin identidad verificada');
@@ -173,6 +187,9 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   const existingPlayerEntry = playerEntries.find(
     ([_, p]) => options.userId && p.supabaseUserId === options.userId
   );
+  if (options.returnOnly === true && (!existingPlayerEntry || existingPlayerEntry[1].connected)) {
+    throw new Error("No hay una reserva vigente para tu cuenta.");
+  }
   if (r.recoveryLocked && (!existingPlayerEntry || !r.recoveryRosterUserIds.includes(options.userId))) {
     throw new Error('Sala en recuperación: no hay un asiento recuperable para esta identidad');
   }
@@ -213,16 +230,12 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     newPlayer.isFolded = r.state.phase === "LOBBY" ? false : oldPlayer.isFolded;
     newPlayer.connected = true;
     newPlayer.deviceId = oldPlayer.deviceId;
-    // Prefer fresh userId from options (fixes ghost players created without auth)
-    newPlayer.supabaseUserId = options.userId || oldPlayer.supabaseUserId;
+    // existingPlayerEntry exige una identidad no vacía coincidente con el titular.
+    newPlayer.supabaseUserId = oldPlayer.supabaseUserId;
     transferVoiceSeat(oldPlayer, newPlayer);
 
-    if (!newPlayer.supabaseUserId) {
-      AlertService.identity(requestedNickname, client.sessionId, r.roomId);
-    }
-
     // Si reconecta en LOBBY, actualizar chips con el saldo actual de opciones
-    if (!r.recoveryLocked && r.state.phase === "LOBBY" && !newPlayer.lobbyStatus) {
+    if (!r.recoveryLocked && r.state.phase === "LOBBY" && !newPlayer.lobbyStatus && balanceCurrent()) {
       newPlayer.chips = chips;
       if (walletCursor !== null) setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
     } else if (walletCursor !== null && !hasWalletCursor(r, newPlayer.supabaseUserId)) {
@@ -320,7 +333,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     // Actualizar clientMap primero: el client del ghost restore tiene transport nuevo
     r.clientMap.set(client.sessionId, client);
     await reapplyVoiceMute(r, newPlayer, client);
-    if (r.state.players.get(client.sessionId) !== newPlayer) {
+    if (r.isDisposedForJoin || r.state.players.get(client.sessionId) !== newPlayer) {
       if (r.clientMap.get(client.sessionId) === client) r.clientMap.delete(client.sessionId);
       client.leave(4403, "Player no longer in room");
       return;
@@ -353,10 +366,11 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     }
     if (r.financialReviewLocked) return;
     r.checkStartCountdown();
-    resumeDecisionAfterReconnect(r, newPlayer);
+    resumeDecisionAfterReconnect(r, newPlayer, client);
     return;
   }
 
+  if (!balanceCurrent()) throw new Error("Saldo en revisión por cobro de banda. Intenta volver a entrar.");
   // ── Validación de saldo mínimo (usa minEntry personalizado si existe) ──
   const roomMinEntry = (r.metadata as MesaMetadataLike)?.minEntry || MIN_BALANCE_CENTS;
   if (chips < roomMinEntry) {
@@ -391,7 +405,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     setWalletCursor(r, newPlayer.supabaseUserId, walletCursor);
   }
   await reapplyVoiceMute(r, newPlayer, client);
-  if (r.state.players.get(client.sessionId) !== newPlayer) {
+  if (r.isDisposedForJoin || r.state.players.get(client.sessionId) !== newPlayer) {
     if (r.clientMap.get(client.sessionId) === client) r.clientMap.delete(client.sessionId);
     client.leave(4403, "Player no longer in room");
     return;
@@ -472,7 +486,8 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     lockInterruptedDeal(r);
     return;
   }
-  if (consented && (mainDepartureRequiresReview(r, player) || separatePiqueDepartureRequiresReview(r, player.id))) {
+  // No confundir la espera del cierre de voz de una baja voluntaria con una reserva.
+  if (consented && (r.isLateDecisionPhase || mainDepartureRequiresReview(r, player) || separatePiqueDepartureRequiresReview(r, player.id))) {
     r.removePlayer(client.sessionId); // Conserva aporte y Mano antes de un posible reset.
     await revokeVoiceParticipant(r, player);
     return;
@@ -525,29 +540,34 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     pendingReconnections.set(r, roomPending);
   }
   roomPending.set(client.sessionId, pending);
+  // Una segunda caída puede reservar el mismo jugador y la misma sesión
+  // mientras aún se está autorizando el transporte anterior.
+  const ownsReservation = () => !r.isDisposedForJoin && roomPending.get(client.sessionId) === pending
+    && !pending.cancelled && r.state.players.get(client.sessionId) === player;
   try {
     console.log(`[MesaRoom] Otorgando 60s de reconexión para ${player.nickname}...`);
     const reconnection = r.allowReconnection(client, 60);
     if (typeof reconnection.reject === 'function') pending.reject = () => reconnection.reject();
     const reconnectedClient = await reconnection;
 
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
-      reconnectedClient.leave(4403, "Player no longer in room");
-      return;
-    }
+    const canResume = () => {
+      if (ownsReservation()) return true;
+      // Al sustituir una reserva, ambas pueden compartir el mismo socket.
+      // Solo la vigente puede cerrarlo por expulsión o retirada del jugador.
+      if (roomPending.get(client.sessionId) === pending) reconnectedClient.leave(4403, "Player no longer in room");
+      return false;
+    };
+    if (!canResume()) return;
 
     await reapplyVoiceMute(r, player, reconnectedClient);
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) {
-      reconnectedClient.leave(4403, "Player no longer in room");
-      return;
-    }
+    if (!canResume()) return;
     player.connected = true;
     r.clientMap.set(client.sessionId, reconnectedClient);
     if (r.recoveryLocked) r.noteRecoveryRosterChange();
     r.updateLobbyMetadata();
     if (!r.recoveryLocked && !r.financialReviewLocked && player.supabaseUserId) void syncPlayerWallet(r, player.supabaseUserId);
     if (!r.recoveryLocked && !r.financialReviewLocked) r.checkStartCountdown();
-    resumeDecisionAfterReconnect(r, player);
+    resumeDecisionAfterReconnect(r, player, reconnectedClient);
     console.log(`[RECONNECT:NATIVE] ${player.nickname} (${client.sessionId}), phase=${r.state.phase}, hasCards=${!!player.cards}, dealerId=${r.state.dealerId}, activeManoId=${r.state.activeManoId}`);
 
     if (r.state.phase !== "LOBBY" && player.cards) {
@@ -565,7 +585,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     if (r.recoveryLocked) await r.unlockRecoveryWhenRosterReturns();
 
   } catch (e) {
-    if (pending.cancelled || r.state.players.get(client.sessionId) !== player) return;
+    if (!ownsReservation()) return;
     if (r.financialReviewLocked) return;
     console.log(`[RECONNECT:GRACE_EXPIRED] ${player.nickname} (${client.sessionId}) — grace period agotado, phase=${r.state.phase}`);
 
@@ -623,13 +643,15 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
     await revokeVoiceParticipant(r, player);
   } finally {
     if (roomPending.get(client.sessionId) === pending) roomPending.delete(client.sessionId);
-    if (roomPending.size === 0) pendingReconnections.delete(r);
+    if (roomPending.size === 0 && pendingReconnections.get(r) === roomPending) pendingReconnections.delete(r);
   }
 }
 
-function resumeDecisionAfterReconnect(room: MesaRoom, player: Player): void {
+function resumeDecisionAfterReconnect(room: MesaRoom, player: Player, client: Client): void {
   if (room.recoveryLocked || room.financialReviewLocked || player.isWaiting || player.isFolded) return;
   const phase = room.state.phase;
+  // Un resync anterior a la validación del transporte aún veía el asiento desconectado.
+  if (phase === 'DECLARAR_JUEGO' && !player.hasActed) sendDeclarationOption(client, player);
   if (!room.state.turnPlayerId && phase === 'DECLARAR_JUEGO' && room.needsLateralDeclarationRoster()) {
     room.advanceTurnDeclarar(room.state.activeManoId);
     return;
@@ -639,6 +661,13 @@ function resumeDecisionAfterReconnect(room: MesaRoom, player: Player): void {
     return;
   }
   if (room.state.turnPlayerId !== player.id) return;
+  // El reloj de revelación sigue corriendo durante la gracia. Si venció
+  // sin el declarante, completar la acción pendiente al recuperar su asiento.
+  if (phase === 'PIQUE_REVEAL' && room.pendingLlevoJuegoPlayerId === player.id
+      && room.turnTimer?.active === false && !room.state.adminPaused) {
+    handleDismissReveal(room);
+    return;
+  }
   if (phase === 'SHOWDOWN_WAIT' && room.state.pot > 0 && !room.showdownAutoTimer) {
     room.startShowdownAutoTimer();
   } else if (phase === 'APUESTA_4_CARTAS' && (!player.hasActed || player.roundBet < room.state.currentMaxBet

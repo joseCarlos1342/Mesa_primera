@@ -124,6 +124,20 @@ async function postgrest(req: Request): Promise<Response> {
           : undefined;
     return respond ? respond(args, execute) : execute();
   }
+  if (route === 'GET /rest/v1/player_transfers') {
+    assert.equal(u.searchParams.get('select'), 'operation_id');
+    const vars: Record<string, string> = {};
+    for (const key of ['operation_id','origin','room_id','sender_id','recipient_id','amount_cents']) {
+      const filter = u.searchParams.get(key) ?? '';
+      assert.ok(filter.startsWith('eq.'));
+      vars[key] = filter.slice(3);
+    }
+    const rows = json(`select coalesce(jsonb_agg(jsonb_build_object('operation_id', operation_id)), '[]')
+      from public.player_transfers where operation_id=:'operation_id' and origin=:'origin'
+        and room_id=:'room_id' and sender_id=:'sender_id' and recipient_id=:'recipient_id'
+        and amount_cents=:'amount_cents'`, vars, true);
+    return Response.json(rows);
+  }
   if (route === 'GET /rest/v1/ledger') {
     const uid = u.searchParams.get('user_id') ?? ''; assert.match(uid, /^eq\.[0-9a-f-]{36}$/);
     const userId = uid.slice(3);
@@ -3622,6 +3636,20 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       await handleTransfer(room, stubs[0].client, { operationId: op, recipientUserId: users[1], amountCents: 300_000 });
       expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: false, error: 'La operación ya existe con otros datos', retryable: false });
       expect([balance(users[0]), balance(users[1])]).toEqual([400_000, 1_200_000]);
+
+      // Al gastar el resto, el mismo recibo debe poder recuperarse con saldo cero.
+      const last = { operationId: randomUUID(), recipientUserId: users[1], amountCents: 400_000 };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await handleTransfer(room, stubs[0].client, last);
+        expect(stubs[0].sent.at(-1)?.data).toMatchObject({ success: true, operationId: last.operationId, newBalance: 0 });
+        expect(transferRows(last.operationId)).toBe(1);
+        expect(transferLedgerRows(last.operationId)).toBe(2);
+        expect(users.map(balance)).toEqual([0, 1_600_000, 1_000_000]);
+      }
+      expect(stubs[1].sent.filter(m => m.type === 'transfer-received')).toHaveLength(beforeReceivedCount + 1);
+      await handleTransfer(room, stubs[0].client, {...last,recipientUserId:users[2]});
+      expect(stubs[0].sent.at(-1)?.data).toMatchObject({success:false,error:'Saldo insuficiente en la mesa'});
+      expect(users.map(balance)).toEqual([0, 1_600_000, 1_000_000]);
     });
 
     it('ID-34 operación en vuelo que conserva minPique detiene el último tick y al terminar arranca con saldo conciliado', async () => {

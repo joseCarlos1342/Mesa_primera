@@ -17,7 +17,7 @@ type AdminSheetProps = {
   className?: string
 }
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not(:disabled):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 /**
  * Panel modal del admin: hoja inferior en móvil, diálogo centrado desde 640px.
@@ -34,11 +34,11 @@ export function AdminSheet({ open, onClose, title, description, children, footer
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !host) return
     const returnFocus = document.activeElement as HTMLElement | null
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    const first = panelRef.current?.querySelector<HTMLElement>('input, select, textarea') ?? panelRef.current?.querySelector<HTMLElement>(FOCUSABLE)
+    const first = panelRef.current?.querySelector<HTMLElement>('input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled)') ?? panelRef.current?.querySelector<HTMLElement>(FOCUSABLE)
     first?.focus()
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -66,7 +66,7 @@ export function AdminSheet({ open, onClose, title, description, children, footer
       document.body.style.overflow = previousOverflow
       returnFocus?.focus?.()
     }
-  }, [open, onClose])
+  }, [open, host, onClose])
 
   if (!open || !host) return null
 

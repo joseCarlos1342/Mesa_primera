@@ -103,6 +103,37 @@ describe('admin small controls', () => {
     expect(replace).toHaveBeenLastCalledWith('/admin/users?page=2&q=carlos')
   })
 
+  it('no añade un signo de interrogación al retirar el último filtro de usuarios', () => {
+    jest.useFakeTimers()
+    const params = new URLSearchParams()
+    mockUseSearchParams.mockReturnValue(params as ReturnType<typeof useSearchParams>)
+    render(<UserSearch />)
+    const field = screen.getByPlaceholderText('Buscar nombre o teléfono...')
+    expect(field).toHaveValue('')
+    act(() => { jest.advanceTimersByTime(300) })
+    expect(replace).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: 'Ana' } })
+    act(() => { jest.advanceTimersByTime(300) })
+    expect(replace).toHaveBeenCalledWith('/admin/users?q=Ana')
+    params.set('q', 'Ana')
+    fireEvent.change(field, { target: { value: '' } })
+    act(() => { jest.advanceTimersByTime(300) })
+    expect(replace).toHaveBeenLastCalledWith('/admin/users')
+  })
+
+  it('presenta los avisos de auditoría tras activar y eliminar sin duplicar las órdenes', async () => {
+    mockToggleTableActive.mockResolvedValueOnce({ success: true, warning: 'Activada sin registro' })
+    mockDeleteTable.mockResolvedValueOnce({ success: true, warning: 'Eliminada sin registro' })
+    const { rerender } = render(<TableActiveToggle tableId="mesa" isActive={false} />)
+    await act(async () => { fireEvent.click(screen.getByTitle('Activar mesa')) })
+    expect(window.alert).toHaveBeenCalledWith('Activada sin registro')
+    rerender(<DeleteTableButton tableId="mesa" />)
+    await act(async () => { fireEvent.click(screen.getByRole('button')) })
+    expect(window.alert).toHaveBeenCalledWith('Eliminada sin registro')
+    expect(mockToggleTableActive).toHaveBeenCalledTimes(1)
+    expect(mockDeleteTable).toHaveBeenCalledTimes(1)
+  })
+
   it('elimina el parametro q cuando se limpia la busqueda de usuarios', () => {
     jest.useFakeTimers()
     render(<UserSearch />)

@@ -34,6 +34,13 @@ describe('DeviceVerifyPage', () => {
     mockUseActionState.mockReturnValue([null, formAction, false])
   })
 
+  it('sin teléfono no habilita el reenvío ni suplanta un destinatario', () => {
+    setSearchParams({})
+    const { container } = render(<DeviceVerifyPage />)
+    expect(container.querySelector('input[name="phone"]')).toHaveValue('')
+    expect(screen.getByRole('button', { name: /reintentar envío/i })).toBeDisabled()
+  })
+
   it('renderiza verificacion de dispositivo y fija el flujo device-verify', () => {
     const { container } = render(<DeviceVerifyPage />)
 
