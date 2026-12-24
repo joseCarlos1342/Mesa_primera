@@ -626,6 +626,8 @@ describe('Lobby', () => {
   })
 
   it('actualiza rooms desde mensajes del lobby y permite entrar a una mesa activa', async () => {
+    sessionStorage.setItem('returnOnly_live-room-1', 'released')
+    sessionStorage.setItem('returnOnly_otra', 'released')
     render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
 
     await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
@@ -643,9 +645,12 @@ describe('Lobby', () => {
     })
 
     expect(screen.getByText('Mesa #1')).toBeInTheDocument()
+    expect(sessionStorage.getItem('returnOnly_live-room-1')).toBe('released')
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
 
     expect(push).toHaveBeenCalledWith('/play/live-room-1')
+    expect(sessionStorage.getItem('returnOnly_live-room-1')).toBeNull()
+    expect(sessionStorage.getItem('returnOnly_otra')).toBe('released')
   })
 
   it('usa clients y maxClients por defecto para una sala activa incompleta', async () => {
@@ -1173,6 +1178,7 @@ describe('Lobby', () => {
 
   it('bloquea antes de entrar a sala activa si falta contexto seguro HTTPS (UX-03)', async () => {
     Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false })
+    sessionStorage.setItem('returnOnly_active-room-1', 'released')
     render(<Lobby lobbyTables={configuredTables} />)
     await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
     const roomsHandler = getHandler('rooms')
@@ -1186,6 +1192,7 @@ describe('Lobby', () => {
 
     expect(createMock).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('returnOnly_active-room-1')).toBe('released')
     expect(screen.getByRole('alert')).toHaveTextContent(/https:\/\//i)
   })
 

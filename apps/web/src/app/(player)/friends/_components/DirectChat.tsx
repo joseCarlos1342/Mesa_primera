@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { MessageCircle, Send } from "lucide-react";
 import { sendDirectMessage, getDirectMessages } from "@/app/actions/social-actions";
 import { createClient } from "@/utils/supabase/client";
@@ -36,13 +37,31 @@ function Conversation({ friend, onClose }: DirectChatProps) {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [supabase] = useState(() => createClient());
 
   useEffect(() => {
+    if (expired) return;
     let active = true;
     const peer = friend.profile.id;
     let owner: string | undefined;
+    // La sesión puede cambiar en otra pestaña mientras llega el historial.
+    // Solo getUser acredita al titular para leer y enviar mensajes.
+    let sessionId: string | undefined;
+    function sameAccount(id: string | undefined) {
+      if (!id || (sessionId && sessionId !== id)) {
+        active = false;
+        setExpired(true);
+        return false;
+      }
+      sessionId = id;
+      return true;
+    }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
+      if (active) sameAccount(session?.user.id);
+    });
+
     let pending: DirectMessage[] | null = [];
     const belongs = (msg: DirectMessage) =>
       (msg.sender_id === peer && msg.receiver_id === owner) ||
@@ -52,6 +71,7 @@ function Conversation({ friend, onClose }: DirectChatProps) {
       try {
         const [session, history] = await Promise.all([supabase.auth.getUser(), getDirectMessages(peer)]);
         if (!active || session.error || !session.data.user?.id) return;
+        if (!sameAccount(session.data.user.id)) return;
         owner = session.data.user.id;
         setCurrentUserId(session.data.user.id);
         const rows = new Map<string, DirectMessage>();
@@ -87,9 +107,14 @@ function Conversation({ friend, onClose }: DirectChatProps) {
     void load();
     return () => {
       active = false;
+      subscription.unsubscribe();
       supabase.removeChannel(channel);
     };
-  }, [friend.profile.id, supabase]);
+  }, [expired, friend.profile.id, supabase]);
+
+  useEffect(() => {
+    if (expired) onClose();
+  }, [expired, onClose]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -106,7 +131,11 @@ function Conversation({ friend, onClose }: DirectChatProps) {
     const content = newMessage;
     setNewMessage("");
 
-    const res = await sendDirectMessage(friend.profile.id, content);
+    const res = await sendDirectMessage(friend.profile.id, content, currentUserId);
+    if (res.accountChanged) {
+      setExpired(true);
+      return;
+    }
     if (res.error) {
       setNewMessage(content);
       setSendError("No se pudo enviar el mensaje. Inténtalo de nuevo.");
@@ -114,6 +143,7 @@ function Conversation({ friend, onClose }: DirectChatProps) {
     setSending(false);
   };
 
+  if (expired) return null;
   const name = friend.nickname || friend.profile.username;
   const presence = presenceOf(friend.status);
 
@@ -136,6 +166,7 @@ function Conversation({ friend, onClose }: DirectChatProps) {
             type="text"
             placeholder="Escribe un mensaje…"
             value={newMessage}
+            readOnly={!currentUserId}
             data-autofocus
             onChange={(e) => setNewMessage(e.target.value)}
             className="h-14 min-w-0 flex-1 rounded-lg border border-[#8b6b2e]/70 bg-[#0a0a0a] px-4 text-lg text-text-premium caret-brand-gold outline-none transition-colors placeholder:text-[#8a8478] focus:border-brand-gold focus:ring-2 focus:ring-brand-gold/35"

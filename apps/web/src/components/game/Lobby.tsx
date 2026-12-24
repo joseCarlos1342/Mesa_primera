@@ -352,6 +352,8 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     }
 
     if (!view.isPlaceholder) {
+      // Elegir la mesa de nuevo permite una entrada normal. Recargar su URL no.
+      sessionStorage.removeItem('returnOnly_' + room.roomId)
       community?.remember(room.roomId)
       router.push(`/play/${room.roomId}`)
       return

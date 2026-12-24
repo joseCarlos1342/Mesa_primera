@@ -218,7 +218,7 @@ export async function deleteNotification(id: string) {
 /**
  * DIRECT MESSAGING
  */
-export async function sendDirectMessage(receiverId: string, content: string) {
+export async function sendDirectMessage(receiverId: string, content: string, expectedSenderId?: string) {
   const trimmed = typeof content === 'string' ? content.trim() : '';
   if (!trimmed) return { error: "El mensaje no puede estar vacío" };
   if (trimmed.length > 1000) return { error: "El mensaje es demasiado largo" };
@@ -226,6 +226,10 @@ export async function sendDirectMessage(receiverId: string, content: string) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "No autenticado" };
+
+  if (expectedSenderId !== undefined && expectedSenderId !== user.id) {
+    return { error: "La cuenta cambió. Vuelve a abrir el chat.", accountChanged: true };
+  }
 
   const { data, error } = await supabase
     .from("direct_messages")

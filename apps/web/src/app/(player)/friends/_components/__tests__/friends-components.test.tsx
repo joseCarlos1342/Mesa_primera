@@ -35,10 +35,13 @@ type RealtimeHandler = (payload: { new: Record<string, unknown> }) => void
 const on = jest.fn((_event: string, _config: unknown, _handler: RealtimeHandler) => ({ subscribe }))
 const channel = jest.fn(() => ({ on }))
 const getUser = jest.fn()
+const unsubscribe = jest.fn()
+type AuthListener = (event: string, session: { user: { id: string } } | null) => void
+const onAuthStateChange = jest.fn((_listener: AuthListener) => ({ data: { subscription: { unsubscribe } } }))
 
 jest.mock('@/utils/supabase/client', () => ({
   createClient: jest.fn(() => ({
-    auth: { getUser },
+    auth: { getUser, onAuthStateChange },
     channel,
     removeChannel,
   })),
@@ -316,11 +319,58 @@ describe('friends player components', () => {
     fireEvent.change(input, { target: { value: 'Voy entrando' } })
     fireEvent.submit(input.closest('form')!)
 
-    await waitFor(() => expect(sendDirectMessage).toHaveBeenCalledWith('friend-1', 'Voy entrando'))
+    await waitFor(() => expect(sendDirectMessage).toHaveBeenCalledWith('friend-1', 'Voy entrando', 'me-1'))
     expect(input).toHaveValue('')
 
     unmount()
     expect(removeChannel).toHaveBeenCalledWith('channel-1')
+  })
+
+  it.each(['SIGNED_OUT', 'SIGNED_IN'])('retira historial y borrador al cambiar la sesión (%s)', async event => {
+    ;(getDirectMessages as jest.Mock).mockResolvedValueOnce([
+      { id: 'm', sender_id: 'me-1', receiver_id: 'friend-1', content: 'Solo para mí', created_at: '2026-06-01T10:00:00Z' },
+    ])
+    const close = jest.fn()
+    render(<DirectChat friend={friend} onClose={close} />)
+    expect(await screen.findByText('Solo para mí')).toBeVisible()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mi borrador' } })
+    const notify = onAuthStateChange.mock.calls[0][0]
+    act(() => notify('TOKEN_REFRESHED', { user: { id: 'me-1' } }))
+    expect(screen.getByDisplayValue('Mi borrador')).toBeVisible()
+    act(() => notify(event, event === 'SIGNED_OUT' ? null : { user: { id: 'otra' } }))
+    expect(screen.queryByText('Solo para mí')).toBeNull()
+    expect(screen.queryByDisplayValue('Mi borrador')).toBeNull()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(removeChannel).toHaveBeenCalledWith('channel-1')
+    act(() => notify('SIGNED_OUT', null))
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(sendDirectMessage).not.toHaveBeenCalled()
+  })
+
+  it('descarta una lectura iniciada por otra cuenta antes de recibir el historial', async () => {
+    const pending = Promise.withResolvers<unknown[]>()
+    ;(getDirectMessages as jest.Mock).mockReturnValueOnce(pending.promise)
+    const close = jest.fn()
+    render(<DirectChat friend={friend} onClose={close} />)
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+    act(() => onAuthStateChange.mock.calls[0][0]('SIGNED_IN', { user: { id: 'otra' } }))
+    await act(async () => pending.resolve([
+      { id: 'm', sender_id: 'me-1', receiver_id: 'friend-1', content: 'Privado', created_at: '2026-06-01T10:00:00Z' },
+    ]))
+    expect(screen.queryByText('Privado')).toBeNull()
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('cierra la conversación si el servidor detecta antes el cambio de cuenta', async () => {
+    ;(sendDirectMessage as jest.Mock).mockResolvedValueOnce({ error: 'Otra sesión', accountChanged: true })
+    const close = jest.fn()
+    render(<DirectChat friend={friend} onClose={close} />)
+    await screen.findByText('Inicia la conversación')
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Privado' } })
+    fireEvent.submit(input.closest('form')!)
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it('muestra estado vacio de chat y evita enviar mensajes en blanco', async () => {
