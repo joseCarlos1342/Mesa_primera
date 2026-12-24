@@ -338,6 +338,13 @@ describe('social actions', () => {
     expect(revalidatePath).toHaveBeenCalledWith('/friends')
   })
 
+  it('rechaza el borrador de otra cuenta antes de escribir mensajes o notificaciones', async () => {
+    const supabase = queuedSupabase({})
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    await expect(sendDirectMessage('friend-1', 'Privado', 'otra')).resolves.toMatchObject({ accountChanged: true })
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
   it('envía mensaje directo y crea notificación truncada para el receptor', async () => {
     const message = 'x'.repeat(60)
     const single = jest.fn().mockResolvedValue({ data: { id: 'message-1', content: message }, error: null })
@@ -349,7 +356,7 @@ describe('social actions', () => {
       notifications: [{ insert: notificationInsert }],
     }))
 
-    const result = await sendDirectMessage('friend-1', message)
+    const result = await sendDirectMessage('friend-1', message, 'user-123')
 
     expect(result).toEqual({ success: true, message: { id: 'message-1', content: message } })
     expect(messageInsert).toHaveBeenCalledWith({ sender_id: 'user-123', receiver_id: 'friend-1', content: message })
