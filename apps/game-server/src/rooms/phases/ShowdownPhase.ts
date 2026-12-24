@@ -23,9 +23,9 @@ export const showdownPhase: IGamePhase = {
         || !r.ensureMainPotReconciled() || !r.ensurePiqueResolvedForClose()) return;
     const onlyDeclarants = r.state.phase === 'GUERRA_JUEGO';
 
-    // Include isAllIn players (they stay to compete) + non-folded connected
+    // Si la apuesta ya quedó igualada, perder la conexión antes de la muestra no invalida la mano.
     const activePlayers = (Array.from(r.state.players.values()) as Player[])
-      .filter((p: Player) => !p.isFolded && !p.isWaiting && (p.connected || p.isAllIn)
+      .filter((p: Player) => !p.isFolded && !p.isWaiting && ((r.isLateDecisionPhase && p.hasActed) || p.connected || p.isAllIn)
         && (!onlyDeclarants || p.declaredJuego === true));
     const sidePots = r.calculateSidePots(activePlayers);
     if (!r.ensureShowdownPotsHaveEligiblePlayers(sidePots)) return;
@@ -113,7 +113,8 @@ export const showdownPhase: IGamePhase = {
         potWinners.push(award);
       }
 
-      overallWinnerId = winnerIds[0] ?? overallWinnerId;
+      // planPotAwards rechaza un pozo sin ganadores antes de iniciar la muestra.
+      overallWinnerId = winnerIds[0];
     }
 
     // Determine overall winner for display (last/largest pot winner)

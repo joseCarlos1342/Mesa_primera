@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+import { gsap } from 'gsap'
 import { BroadcastBanner } from '../BroadcastBanner'
 import { createClient } from '@/utils/supabase/client'
 
@@ -67,6 +68,7 @@ describe('BroadcastBanner', () => {
     act(() => {
       jest.runOnlyPendingTimers()
     })
+    jest.restoreAllMocks()
     jest.useRealTimers()
     Object.defineProperty(window, 'matchMedia', { writable: true, configurable: true, value: originalMatchMedia })
   })
@@ -92,7 +94,7 @@ describe('BroadcastBanner', () => {
     expect(readEq).toHaveBeenCalledWith('broadcast_id', 'b1')
 
     await waitFor(() => {
-      expect(sessionStorage.getItem('dismissed-broadcasts')).toContain('b1')
+      expect(sessionStorage.getItem('dismissed-broadcasts:user-1')).toContain('b1')
     })
   })
 
@@ -139,7 +141,7 @@ describe('BroadcastBanner', () => {
   })
 
   it('respeta broadcasts ya descartados en sessionStorage aunque venga JSON inválido', async () => {
-    sessionStorage.setItem('dismissed-broadcasts', 'not-json')
+    sessionStorage.setItem('dismissed-broadcasts:user-1', 'not-json')
     setupSupabase([
       {
         broadcast_id: 'stored-1',
@@ -154,7 +156,7 @@ describe('BroadcastBanner', () => {
     expect(await screen.findByText(/alerta de seguridad/i)).toBeInTheDocument()
     expect(screen.getByText('Seguridad')).toBeInTheDocument()
 
-    sessionStorage.setItem('dismissed-broadcasts', JSON.stringify(['stored-2']))
+    sessionStorage.setItem('dismissed-broadcasts:user-2', JSON.stringify(['stored-2']))
     setupSupabase([
       {
         broadcast_id: 'stored-2',
@@ -192,14 +194,74 @@ describe('BroadcastBanner', () => {
     })
 
     await waitFor(() => {
-      expect(sessionStorage.getItem('dismissed-broadcasts')).toContain('unknown-type')
+      expect(sessionStorage.getItem('dismissed-broadcasts:user-1')).toContain('unknown-type')
     })
     expect(updateMock).not.toHaveBeenCalled()
+  })
+
+  const announcement = {
+    broadcast_id: 'aviso', type: 'security', title: 'Cambio de cuenta',
+    body: 'Verifica tu correo', created_at: '2026-01-01T00:00:00Z',
+  }
+
+  function receiveAnnouncement() {
+    fireEvent(window, new CustomEvent('socket-notification', {
+      detail: { ...announcement, broadcastId: 'aviso', title: 'Aviso en directo' },
+    }))
+  }
+
+  it('un historial tardío de otra cuenta no aparece ni puede marcarse como leído', async () => {
+    setupSupabase([])
+    let resolveHistory!: (response: { data: typeof announcement[] }) => void
+    limitMock.mockReturnValueOnce(new Promise(resolve => { resolveHistory = resolve }))
+    const { rerender } = render(<BroadcastBanner userId="a" />)
+    rerender(<BroadcastBanner userId="b" />)
+    await act(async () => { resolveHistory({ data: [announcement] }) })
+    expect(eqMock).toHaveBeenLastCalledWith('user_id', 'b')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('separa los descartes de dos cuentas que usan la misma pestaña', async () => {
+    setupSupabase([announcement])
+    const { rerender } = render(<BroadcastBanner userId="a" />)
+    fireEvent.click(await screen.findByRole('button', { name: /cerrar anuncio/i }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    rerender(<BroadcastBanner userId="b" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cambio de cuenta')
+    expect(updateMock).toHaveBeenCalledTimes(1)
+    expect(readEq).toHaveBeenCalledWith('user_id', 'a')
+  })
+
+  it('el historial no sustituye el aviso sobrevenido ni reinicia sus 15 segundos', async () => {
+    setupSupabase([announcement])
+    render(<BroadcastBanner userId="a" />)
+    receiveAnnouncement()
+    act(() => { jest.advanceTimersByTime(14_999) })
+    await act(async () => { await limitMock.mock.results[0].value })
+    expect(screen.getByRole('alert')).toHaveTextContent('Aviso en directo')
+    act(() => { jest.advanceTimersByTime(1) })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(updateMock).not.toHaveBeenCalled()
+  })
+
+  it('con movimiento reducido cierra sin animar aunque fallen la sesión y la red', async () => {
+    setupSupabase([announcement])
+    jest.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList)
+    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw Error('Sin cuota') })
+    updateMock.mockReturnValueOnce({ eq: readEq, is: jest.fn().mockRejectedValue(Error('Sin red')) })
+    render(<BroadcastBanner userId="a" />)
+    fireEvent.click(await screen.findByRole('button', { name: /cerrar anuncio/i }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(updateMock).toHaveBeenCalledTimes(1)
+    expect(gsap.to).not.toHaveBeenCalled()
   })
 
   it('no consulta Supabase sin userId', () => {
     render(<BroadcastBanner userId="" />)
 
+    receiveAnnouncement()
+    fireEvent.click(screen.getByRole('button', { name: /cerrar anuncio/i }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(mockCreateClient).not.toHaveBeenCalled()
   })
 })

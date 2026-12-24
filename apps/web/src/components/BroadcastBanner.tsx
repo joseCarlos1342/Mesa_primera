@@ -29,6 +29,12 @@ const TYPE_CONFIG: Record<BroadcastType, {
 const AUTO_DISMISS_MS = 15_000;
 
 export function BroadcastBanner({ userId }: { userId: string }) {
+  // Una respuesta tardía queda vinculada al componente de la cuenta anterior.
+  return <AccountBanners key={userId} userId={userId} />;
+}
+
+function AccountBanners({ userId }: { userId: string }) {
+  const storageKey = `dismissed-broadcasts:${userId}`;
   const [banners, setBanners] = useState<BannerData[]>([]);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const bannerRef = useRef<HTMLDivElement>(null);
@@ -47,16 +53,16 @@ export function BroadcastBanner({ userId }: { userId: string }) {
   // Load session-dismissed IDs from sessionStorage
   useEffect(() => {
     try {
-      const stored = sessionStorage.getItem('dismissed-broadcasts');
+      const stored = sessionStorage.getItem(storageKey);
       if (stored) setDismissed(new Set(JSON.parse(stored)));
     } catch { /* no-op */ }
-  }, []);
+  }, [storageKey]);
 
   const persistDismissed = useCallback((ids: Set<string>) => {
     try {
-      sessionStorage.setItem('dismissed-broadcasts', JSON.stringify([...ids]));
+      sessionStorage.setItem(storageKey, JSON.stringify([...ids]));
     } catch { /* no-op */ }
-  }, []);
+  }, [storageKey]);
 
   // Fetch active broadcasts on mount (persistence: survive page refresh)
   useEffect(() => {
@@ -145,12 +151,15 @@ export function BroadcastBanner({ userId }: { userId: string }) {
   }, [visible?.broadcastId]);
 
   const handleDismiss = useCallback((id: string) => {
-    if (!bannerRef.current) {
+    const finish = () => {
       setDismissed(prev => {
         const next = new Set(prev).add(id);
         persistDismissed(next);
         return next;
       });
+    };
+    if (!bannerRef.current || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      finish();
       return;
     }
 
@@ -159,13 +168,7 @@ export function BroadcastBanner({ userId }: { userId: string }) {
       opacity: 0,
       duration: 0.4,
       ease: 'power2.in',
-      onComplete: () => {
-        setDismissed(prev => {
-          const next = new Set(prev).add(id);
-          persistDismissed(next);
-          return next;
-        });
-      },
+      onComplete: finish,
     });
   }, [persistDismissed]);
 

@@ -19,7 +19,7 @@ function getIsMobile(): boolean {
 }
 
 export function useGamePermissions(): GamePermissions {
-  const isMobile = typeof window !== 'undefined' ? getIsMobile() : false
+  const isMobile = getIsMobile()
   const [notifications, setNotifications] = useState<PermissionStatus>('pending')
   const [microphone, setMicrophone] = useState<PermissionStatus>('pending')
 

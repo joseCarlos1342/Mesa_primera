@@ -102,6 +102,28 @@ describe('admin filters, realtime and cleanup', () => {
     expect(window.alert).not.toHaveBeenCalled()
   })
 
+  it('no anuncia una limpieza exitosa sin confirmación del servidor', async () => {
+    mockCleanupStaleGames.mockRejectedValueOnce('red')
+    render(<CleanupStaleGamesButton />)
+    fireEvent.click(screen.getByRole('button', { name: /limpiar huérfanas/i }))
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Error: No se confirmó la limpieza.'))
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('mantiene el límite superior de auditoría al reintentar una descarga', async () => {
+    mockUseSearchParams.mockReturnValue(new URLSearchParams('dateTo=2026-05-20') as ReturnType<typeof useSearchParams>)
+    mockExportAuditLog.mockRejectedValueOnce(new Error('denegado'))
+    const download = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<AuditFilters />)
+    fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo exportar el registro.')
+    expect(download).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(1))
+    expect(mockExportAuditLog).toHaveBeenLastCalledWith({ limit: 5000, dateTo: '2026-05-20' }, 'csv')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('aplica filtros de auditoria, limpia y exporta CSV/JSON', async () => {
     const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     render(<AuditFilters />)
@@ -109,6 +131,8 @@ describe('admin filters, realtime and cleanup', () => {
     expect(screen.getByRole('button', { name: /limpiar/i })).toBeInTheDocument()
 
     fireEvent.change(screen.getByPlaceholderText('ej: broadcast_sent'), { target: { value: 'wallet_adjusted' } })
+    fireEvent.blur(screen.getByPlaceholderText('ej: broadcast_sent'))
+    expect(screen.getByPlaceholderText('ej: broadcast_sent')).toHaveValue('login')
     expect(push).toHaveBeenCalledWith('?action=wallet_adjusted&context=wallet&dateFrom=2026-05-01T00%3A00%3A00Z')
 
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'support' } })

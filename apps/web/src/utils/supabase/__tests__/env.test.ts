@@ -33,6 +33,24 @@ describe('supabase env resolver', () => {
     clearEnv()
   })
 
+  it('detecta una hidratación sin script y solo considera completa la configuración presente', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} })
+    try {
+      expect(getSupabaseEnvErrorMessage()).toContain('NEXT_PUBLIC_SUPABASE_URL')
+      expect(getSupabaseEnvErrorMessage()).toContain('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321'
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'cliente-local'
+      expect(getSupabaseEnvErrorMessage()).toBeNull()
+      expect(getSupabaseEnvErrorMessage(true)).toContain('SUPABASE_SECRET_KEY')
+      process.env.SUPABASE_SECRET_KEY = 'servidor-local'
+      expect(getSupabaseEnvErrorMessage(true)).toBeNull()
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'window', original)
+      else Reflect.deleteProperty(globalThis, 'window')
+    }
+  })
+
   it('solo acepta configuración pública del navegador y conserva la recibida del servidor', () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
     const runtime = {

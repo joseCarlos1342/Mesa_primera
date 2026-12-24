@@ -27,6 +27,23 @@ describe('IssueTicketPage', () => {
     getAdminIssueMessages.mockResolvedValue({ data: [] })
   })
 
+  it.each(['open', 'investigating'])('identifica remitentes y referencias ausentes en un caso %s', async status => {
+    getAdminIssueTicket.mockResolvedValue({ data: {
+      id: 'inc-2', user_id: 'u-3', status, category: 'table_error',
+      description: 'Se cerró la mesa', occurred_at: '2026-07-12T17:24:00Z',
+    } })
+    getAdminIssueMessages.mockResolvedValue({ data: [
+      { id: 'm1', from_admin: false, message: 'Consulta del jugador' },
+      { id: 'm2', from_admin: true, message: 'Respuesta de soporte' },
+    ] })
+    render(await IssueTicketPage({ params: Promise.resolve({ issueId: 'inc-2' }) }))
+    expect(screen.getByRole('heading', { name: 'Consulta ' + status })).toBeVisible()
+    expect(screen.getAllByText('—')).toHaveLength(2)
+    expect(screen.getByText('Consulta del jugador')).toHaveTextContent('Jugador')
+    expect(screen.getByText('Respuesta de soporte')).toHaveTextContent('Administración')
+    expect(screen.queryByText('Aún no hay mensajes en el caso.')).not.toBeInTheDocument()
+  })
+
   it('no muestra el enlace "Volver a consultas"', async () => {
     getAdminIssueTicket.mockResolvedValue({
       data: {

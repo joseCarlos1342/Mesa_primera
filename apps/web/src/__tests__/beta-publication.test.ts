@@ -41,6 +41,23 @@ describe('publicación web exclusiva de Beta 1', () => {
   })
   afterEach(() => { process.env = original })
 
+  it('rehúsa una compilación con destino diferente al de ejecución', () => {
+    let reads = 0
+    Object.defineProperty(process.env, 'NEXT_PUBLIC_SUPABASE_URL', {
+      configurable: true,
+      get: () => ++reads === 1 ? BETA_SUPABASE_ORIGIN : 'http://localhost:54321',
+    })
+    expect(register).toThrow('El destino Supabase cambió desde la compilación de Beta 1')
+  })
+
+  it('no mezcla la configuración local con un origen Redis externo', () => {
+    process.env = {
+      NODE_ENV: 'production', MESA_BETA_TARGET: 'local', NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321',
+      MESA_BETA_REDIS_ORIGIN: 'https://redis.test',
+    }
+    expect(register).toThrow('Destino Redis incompatible con Beta 1')
+  })
+
   it('desactiva la publicación Git automática y separa la caché de compilación por destino', () => {
     const vercel = JSON.parse(fs.readFileSync(path.join(web, 'vercel.json'), 'utf8'))
     expect(vercel.git.deploymentEnabled).toBe(false)

@@ -7,6 +7,7 @@ describe('Presupuesto de la mano en Beta 1', () => {
     const player = Object.assign(new Player(), { chips: 3_200_000_000 });
     expect(player.handBetCents).toBe(0);
     commitBet(player, 500_000);
+    expect(player.isAllIn).toBe(false);
     player.chips += 500_000;
     expect(availableBet(player)).toBe(9_500_000);
     commitBet(player, 9_500_000);
@@ -28,7 +29,14 @@ describe('Presupuesto de la mano en Beta 1', () => {
 
   it.each([-1, 0, 0.25, Infinity, NaN, 100_001])('no contabiliza un importe inválido %s', amount => {
     const player = Object.assign(new Player(), { chips: 5_000_000, handBetCents: 9_900_000 });
-    expect(() => commitBet(player, amount)).toThrow();
+    expect(() => commitBet(player, amount)).toThrow('Apuesta fuera del presupuesto de la mano');
     expect([player.chips, player.handBetCents]).toEqual([5_000_000, 9_900_000]);
   });
 });
+
+it.each([-1, 0.25, NaN, Infinity])('impide comprometer fichas si el gasto previo es %s', spent => {
+  const player = Object.assign(new Player(), {chips:100,handBetCents:spent})
+  expect(remainingHandBudget(player)).toBe(0)
+  expect(() => commitBet(player,1)).toThrow(RangeError)
+  expect(player.chips).toBe(100)
+})

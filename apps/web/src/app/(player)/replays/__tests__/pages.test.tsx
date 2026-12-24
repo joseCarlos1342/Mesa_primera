@@ -258,6 +258,13 @@ describe('player replay pages', () => {
     expect(screen.getByText(/Luis · Marta/)).toBeInTheDocument()
   })
 
+  it('vincula la referencia pública de una partida con el replay correcto', async () => {
+    const row = { ...roomGameReplay, display_reference: 'M-024' }
+    mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: true, rows: [row] } as never)
+    render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-alpha-123456' }) }))
+    expect(screen.getByRole('link', { name: /M-024 · Ganaste/ })).toHaveAttribute('href', '/replays/game-alpha')
+  })
+
   it('lista partidas de una mesa con victoria, bote y enlace al replay', async () => {
     mockGetPlayerReplaysForRoom.mockResolvedValue({ ok: true, rows: [roomGameReplay] } as never)
 

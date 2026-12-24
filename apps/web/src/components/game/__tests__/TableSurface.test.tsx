@@ -114,3 +114,13 @@ describe('TablePots', () => {
     expect(screen.getByTestId('center-cluster')).not.toHaveClass('mb-12')
   })
 })
+
+it('ajusta el tamaño del pozo intermedio sin perder cifras en la repetición', () => {
+  render(<TablePots pot={100_000_000} piquePot={0} compact />)
+  expect(screen.getByText(/1\.000\.000/)).toHaveClass('text-[12px]')
+})
+
+it('reserva espacio al primer importe de once caracteres en una repetición', () => {
+  render(<TablePots pot={10_000_000_000} piquePot={0} compact />)
+  expect(screen.getByText(/100\.000\.000/)).toHaveClass('text-[10px]')
+})

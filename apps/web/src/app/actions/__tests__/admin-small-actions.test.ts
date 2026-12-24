@@ -52,6 +52,32 @@ describe('admin server alert actions', () => {
     jest.clearAllMocks()
   })
 
+  it.each(['perfil', 'sesión'])('detiene la lectura si coinciden datos y error de %s', async stage => {
+    const role = roleQuery()
+    const auth = buildAuth()
+    const error = new Error('sin confirmar')
+    if (stage === 'perfil') role.single.mockResolvedValueOnce({ data: { role: 'admin' }, error })
+    else auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'admin-1' } }, error })
+    const db = queuedSupabase({ profiles: [role] }, auth)
+    ;(createClient as jest.Mock).mockResolvedValue(db)
+    await expect(getServerAlerts()).rejects.toThrow(stage === 'perfil' ? 'Acceso denegado' : 'No autenticado')
+    expect(db.from).not.toHaveBeenCalledWith('server_alerts')
+  })
+
+  it('proyecta referencias de una alerta por id sin inventar sala', async () => {
+    const id = '71000000-0000-4000-8100-000000000010'
+    const eq = jest.fn().mockResolvedValue({ data: [{ id, room_id: null, game_id: 'g1' }], error: null })
+    const query = { select: () => ({ order: () => ({ limit: () => ({ eq }) }) }) }
+    const rpc = jest.fn().mockResolvedValueOnce({ data: { [id]: 'ALE-1' } }).mockResolvedValueOnce({ data: { g1: 'MAN-1' } })
+    const db = { ...queuedSupabase({ profiles: [roleQuery()], server_alerts: [query] }), rpc }
+    ;(createClient as jest.Mock).mockResolvedValue(db)
+    await expect(getServerAlerts(1, id)).resolves.toEqual([{
+      id, room_id: null, game_id: 'g1', display_reference: 'ALE-1', game_reference: 'MAN-1', room_reference: undefined,
+    }])
+    expect(eq).toHaveBeenCalledWith('id', id)
+    expect(rpc).toHaveBeenCalledTimes(2)
+  })
+
   it('lista alertas del servidor para admins con límite explícito', async () => {
     const alerts = [
       {
@@ -268,6 +294,16 @@ describe('admin supervision actions', () => {
     await expect(generateSupervisionToken('room-1')).rejects.toThrow('Se requiere autenticación multifactor')
     expect(redis.setex).not.toHaveBeenCalled()
     expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('identifica la sala por su código sin cambiar la identidad guardada en Redis', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: { 'room-1': 'SAL-42' }, error: null })
+    const supabase = { ...queuedSupabase({ profiles: [roleQuery()] }), rpc }
+    jest.mocked(createClient).mockResolvedValueOnce(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    ;(redis.setex as jest.Mock).mockResolvedValueOnce('OK')
+    await expect(generateSupervisionToken('room-1')).resolves.toEqual({ token: 'token-123', display_reference: 'SAL-42' })
+    expect(rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'room', p_ids: ['room-1'] })
+    expect(redis.setex).toHaveBeenCalledWith('supervision:room-1:token-123', 60, JSON.stringify({ adminId: 'admin-123', roomId: 'room-1' }))
   })
 
   it('genera un token de supervisión en Redis con TTL de 60 segundos', async () => {

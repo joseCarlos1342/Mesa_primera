@@ -97,13 +97,14 @@ export function Board({ room, communityUserId, phase, pot, piquePot, players, my
   const hideMano = ['LOBBY', 'STARTING', 'BARAJANDO', 'SORTEO_MANO'].includes(phase);
 
   // Una selección pendiente pertenece al turno y al cupo que vio el jugador.
-  const decision = [phase, myId, isMyTurn, currentMaxBet, remaining, lateralDecision].join('|');
+  const decision = [room?.roomId, phase, myId, isMyTurn, currentMaxBet, remaining, available, lateralDecision, disabledChips].join('|');
   const [selectedFor, setSelectedFor] = useState(decision);
   if (selectedFor !== decision) {
     setSelectedFor(decision);
     setChipCounts({});
   }
   const addChip = (val: number) => {
+    if (disabledChips.includes(val)) return;
     setChipCounts(prev => sumChips(prev) + val > available ? prev : { ...prev, [val]: (prev[val] || 0) + 1 });
   };
   const removeChip = (val: number) => {
@@ -771,7 +772,7 @@ export function Board({ room, communityUserId, phase, pot, piquePot, players, my
           >
             <ShowdownCinematic
               players={players}
-              pot={phase === 'SHOWDOWN' ? pot : 0}
+              pot={pot}
               piquePot={piquePot}
               dealerId={manoId}
               results={showdownResults}

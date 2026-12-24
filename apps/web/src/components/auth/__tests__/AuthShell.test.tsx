@@ -146,6 +146,13 @@ describe('AuthStepper', () => {
 })
 
 describe('AuthForm primitives', () => {
+  it('reserva espacio para un prefijo corto sin incluirlo en el dato enviado', () => {
+    const { container } = render(<form><AuthField label="Alias" prefix="@" name="alias" defaultValue="Ana" /></form>)
+    expect(screen.getByText('@')).toBeVisible()
+    expect(screen.getByRole('textbox')).toHaveClass('pl-10')
+    expect(new FormData(container.querySelector('form')!).get('alias')).toBe('Ana')
+  })
+
   it('AuthField asocia label, prefijo, ayuda y error', () => {
     const { rerender } = render(<AuthField label="Celular" name="phone" prefix="+57" mono hint="10 dígitos" />)
 

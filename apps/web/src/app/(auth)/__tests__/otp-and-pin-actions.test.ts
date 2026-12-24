@@ -4,7 +4,7 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { createClient, createAdminClient } from '@/utils/supabase/server'
 import { enforceSessionPolicy } from '../auth-actions-helpers'
-import { limitAttempts } from '../player-challenges'
+import { allowPin, limitAttempts } from '../player-challenges'
 import { verifyTurnstile } from '@/lib/security/turnstile'
 import {
   enrollAdminTotp,
@@ -33,6 +33,7 @@ jest.mock('../player-challenges', () => ({
   limitAttempts: jest.fn().mockResolvedValue(null),
   beginSms: jest.fn().mockResolvedValue({ confirm: jest.fn() }),
   currentSms: jest.fn().mockResolvedValue({ phone: '+573000000000', consume: async () => true }),
+  expired: 'Verificación vencida',
   allowPin: jest.fn().mockResolvedValue(true),
   consumePin: jest.fn().mockResolvedValue(true),
 }))
@@ -1028,5 +1029,29 @@ describe('OTP y PIN auth actions', () => {
     await expect(resendOtp('device-verify', formData({}))).resolves.toEqual({
       error: 'No pudimos enviar el código de verificación. Inténtalo de nuevo.',
     })
+  })
+
+  it.each(['Auth', 'perfil'])('cierra la sesión si no puede reactivar el permiso de PIN tras fallar %s', async cause => {
+    const client = buildSupabase()
+    if (cause === 'Auth') client.auth.updateUser.mockResolvedValueOnce({ error: { code: 'weak_password' } })
+    else client.rpc.mockResolvedValueOnce({ data: null, error: null }).mockResolvedValueOnce({ error: { code: '42501' } })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    jest.mocked(allowPin).mockResolvedValueOnce(false)
+    const input = formData({ pin: '654321', pinConfirm: '654321', flow: 'recovery' })
+    await expect(setPlayerPin(null, input)).resolves.toEqual({ error: 'Verificación vencida' })
+    expect(allowPin).toHaveBeenCalledWith('recovery', 'user-123')
+    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
+  it.each([registerPlayer, startPinRecovery])('no envía SMS con una respuesta de teléfono no booleana en %p', async action => {
+    const client = buildSupabase()
+    client.rpc.mockResolvedValueOnce({ data: 'false', error: null })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    const input = formData({ phone: TEST_PHONE_LOCAL, fullName: 'Ana Prueba', nickname: 'Anita', terms: 'on', adult: 'on' })
+    await expect(action(null, input)).resolves.toEqual({ error: expect.stringContaining('servidor de autenticación') })
+    expect(client.auth.signInWithOtp).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
   })
 })

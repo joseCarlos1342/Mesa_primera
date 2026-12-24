@@ -44,6 +44,49 @@ describe('ConsultasPage', () => {
     mockCountArchived.mockResolvedValue({ data: 0 })
   })
 
+  it('distingue una denegación de lectura de una bandeja realmente vacía', async () => {
+    mockListAdminIssueTickets.mockResolvedValueOnce({ error: 'Lectura denegada' })
+    render(await ConsultasPage({ searchParams: Promise.resolve({ q: '' }) }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Lectura denegada')
+    expect(screen.queryByText('No hay reclamos formales pendientes.')).not.toBeInTheDocument()
+  })
+
+  it('enlaza los resultados codificando la referencia completa del recurso', async () => {
+    const rows = [
+      ['dispute', 'disputes/abc%2F1'],
+      ['replay', 'replays/abc%2F1'],
+      ['game', 'ledger?q=abc%2F1'],
+      ['incident', 'recovery?q=abc%2F1'],
+      ['issue', 'consultas/abc%2F1'],
+      ['help', 'alerts?request=abc%2F1'],
+      ['table', 'tables#table-abc%2F1'],
+      ['room', 'tables#table-ref%232', 'ref#2'],
+      ['audit', 'audit?id=abc%2F1'],
+      ['broadcast', 'broadcast/history?id=abc%2F1'],
+      ['sanction', 'users?q=abc%2F1'],
+      ['sanction', 'users?q=ref%232', 'ref#2'],
+      ['incident', 'recovery?q=ref%232', 'ref#2'],
+    ] as const
+    mockGlobalSearch.mockResolvedValueOnce({ data: {
+      query: 'abc', detected: { raw: 'abc', type: 'uuid', normalized: 'abc' },
+      searched_at: '2026-05-25T10:00:00.000Z',
+      matches: rows.map(([entity, , target_id], i) => ({
+        entity, id: 'abc/1', target_id, label: 'Resultado ' + i, detail: '2026-99-99T00:00:00Z',
+      })),
+    } })
+    render(await ConsultasPage({ searchParams: Promise.resolve({ q: 'abc' }) }))
+    rows.forEach(([, path], i) => {
+      expect(screen.getByText('Resultado ' + i).closest('a')).toHaveAttribute('href', '/admin/' + path)
+    })
+    expect(screen.getAllByText('2026-99-99T00:00:00Z')).toHaveLength(rows.length)
+  })
+
+  it('identifica el reporte de Beta 1 y conserva el enlace a su caso', async () => {
+    mockListAdminIssueTickets.mockResolvedValueOnce({ data: [{ ...makeTicket(), category: 'beta_bug', id: 'caso-1' }] })
+    render(await ConsultasPage({ searchParams: Promise.resolve({ q: '', beta: '1' }) }))
+    expect(screen.getByText('Reporte de Beta 1').closest('a')).toHaveAttribute('href', '/admin/consultas/caso-1')
+  })
+
   it('muestra guia de consulta cuando no hay query', async () => {
     render(await ConsultasPage({ searchParams: Promise.resolve({ q: '   ' }) }))
 

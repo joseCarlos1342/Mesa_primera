@@ -7,7 +7,7 @@ import { DeckBoard } from '../sections/DeckBoard'
 
 jest.mock('next/image', () => ({
   __esModule: true,
-  default: ({ priority: _priority, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { priority?: boolean }) => (
+  default: ({ priority: _priority, unoptimized: _unoptimized, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { priority?: boolean; unoptimized?: boolean }) => (
     <img {...props} alt={props.alt ?? ''} />
   ),
 }))
@@ -77,6 +77,7 @@ function tutorialsSection(): HTMLElement {
 describe('LandingContent', () => {
   beforeEach(() => {
     global.fetch = jest.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve('WEBVTT\n') }) as unknown as typeof fetch
+    jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     observers = []
     Object.defineProperty(window, 'IntersectionObserver', {
       writable: true,
@@ -96,6 +97,7 @@ describe('LandingContent', () => {
   })
 
   afterEach(() => {
+    jest.restoreAllMocks()
     jest.clearAllMocks()
     Object.defineProperty(window, 'IntersectionObserver', { writable: true, configurable: true, value: originalIntersectionObserver })
     Element.prototype.scrollIntoView = originalScrollIntoView
@@ -256,6 +258,10 @@ describe('LandingContent', () => {
     })
 
     expect(screen.getAllByRole('button', { name: 'El club' })[0]).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(screen.getByRole('button', { name: /abrir menú/i }))
+    const menu = within(document.getElementById('menu-movil')!)
+    expect(menu.getByRole('button', { name: 'El club' })).toHaveClass('text-brand-gold-light')
+    expect(menu.getByRole('button', { name: 'Tutoriales' })).not.toHaveClass('text-brand-gold-light')
   })
 
   it('presenta los tres pasos y los enlaces de confianza', () => {
@@ -401,6 +407,31 @@ describe('LandingContent', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('cambia de guía únicamente al elegir la siguiente tras terminar', () => {
+    render(<LandingContent />)
+    fireEvent.click(document.getElementById('instalar-app')!)
+    const first = screen.getByRole('dialog')
+    fireEvent.ended(first.querySelector('video')!)
+    fireEvent.click(within(first).getByRole('button', { name: /Otra guía/ }))
+    const next = screen.getByRole('dialog')
+    expect(first).not.toBeInTheDocument()
+    expect(next.querySelector('video')).toHaveProperty('currentTime', 0)
+    expect(within(next).getByRole('button', { name: 'Reproducir con voz' })).toBeEnabled()
+  })
+
+  it('vuelve a ofrecer la presentación si falla la descarga del video', () => {
+    render(<LandingContent />)
+    fireEvent.click(screen.getByRole('button', { name: /Conozca el club/i }))
+    const play = () => fireEvent.click(screen.getByRole('button', { name: 'Reproducir presentación de la Beta 1' }))
+    play()
+    fireEvent.error(screen.getByLabelText('Presentación de la Beta 1'))
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo reproducir el video.')
+    expect(screen.getByText('Reintentar')).toBeVisible()
+    play()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByLabelText('Presentación de la Beta 1')).toHaveAttribute('controls')
+  })
+
   it('cierra el tutorial al tocar el fondo', () => {
     render(<LandingContent />)
 
@@ -428,6 +459,8 @@ describe('LandingContent', () => {
     dialog.focus()
     fireEvent.keyDown(dialog, { key: 'Tab' })
     expect(dialog).toHaveFocus()
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+    expect(back).toHaveFocus()
   })
 
   it.each([
@@ -450,8 +483,10 @@ describe('LandingContent', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const dialog = screen.getByRole('dialog')
-    dialog.querySelectorAll('button, video, summary').forEach((el) => el.remove())
-    expect(() => fireEvent.keyDown(dialog, { key: 'Tab' })).not.toThrow()
+    dialog.querySelectorAll('button, video, summary, [tabindex], a, input').forEach((el) => el.remove())
+    dialog.focus()
+    expect(fireEvent.keyDown(dialog, { key: 'Tab' })).toBe(false)
+    expect(dialog).toHaveFocus()
   })
 
   it('renderiza las preguntas frecuentes como acordeón con el texto en el DOM', () => {
@@ -461,6 +496,27 @@ describe('LandingContent', () => {
     expect(screen.getByRole('heading', { name: /¿dónde queda primera riverada los 4 ases/i, level: 3 })).toBeInTheDocument()
     expect(screen.getByText(/valida tu número de celular/i)).toBeInTheDocument()
     expect(document.querySelectorAll('#faq details')).toHaveLength(5)
+  })
+
+  it('ofrece el mapa sin depender de IntersectionObserver', () => {
+    Object.defineProperty(window, 'IntersectionObserver', { writable: true, configurable: true, value: undefined })
+    render(<LandingContent />)
+    expect(screen.getByTestId('location-map-dynamic')).toBeVisible()
+    expect(screen.queryByText('Cargando mapa…')).toBeNull()
+  })
+
+  it('abre y cierra el tutorial incluso si el documento perdió el foco', () => {
+    render(<LandingContent />)
+    const card = document.getElementById('instalar-app')!
+    const active = jest.spyOn(document, 'activeElement', 'get').mockReturnValueOnce(null)
+    try {
+      fireEvent.click(card)
+      const dialog = screen.getByRole('dialog')
+      fireEvent.click(dialog)
+      expect(dialog).not.toBeInTheDocument()
+    } finally {
+      active.mockRestore()
+    }
   })
 
   it('carga el mapa solo cuando su espacio entra en pantalla', () => {

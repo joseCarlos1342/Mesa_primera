@@ -24,19 +24,13 @@ export default function SetPinPage() {
     const result = pinSchema.safeParse(value)
     setErrors(prev => ({
       ...prev,
-      pin: result.success ? '' : (result.error.issues?.[0]?.message ?? 'Clave inválida'),
-    }))
-  }
-
-  function validateConfirm(value: string) {
-    setErrors(prev => ({
-      ...prev,
-      pinConfirm: value === pin ? '' : 'Las claves no coinciden',
+      pin: result.success ? '' : (result.error.issues[0].message),
     }))
   }
 
   function displayError(field: string) {
-    return serverErrors[field] || errors[field] || undefined
+    const mismatch = field === 'pinConfirm' && touched.pinConfirm && pinConfirm !== pin
+    return serverErrors[field] || (mismatch ? 'Las claves no coinciden' : errors[field]) || undefined
   }
 
   function isValid(field: string) {
@@ -85,13 +79,9 @@ export default function SetPinPage() {
           label="Repite tu clave"
           masked
           value={pinConfirm}
-          onChange={digits => {
-            setPinConfirm(digits)
-            if (touched.pinConfirm) validateConfirm(digits)
-          }}
+          onChange={setPinConfirm}
           onBlur={() => {
             setTouched(prev => ({ ...prev, pinConfirm: true }))
-            validateConfirm(pinConfirm)
           }}
           error={displayError('pinConfirm')}
           valid={isValid('pinConfirm')}

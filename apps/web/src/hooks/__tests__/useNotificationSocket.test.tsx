@@ -26,6 +26,7 @@ const mockIo = io as jest.MockedFunction<typeof io>
 describe('useNotificationSocket', () => {
   const originalUrl = process.env.NEXT_PUBLIC_SOCKET_URL
   afterEach(() => {
+    Reflect.deleteProperty(window, '__MESA_PRIMERA_RUNTIME_ENV__')
     if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_SOCKET_URL
     else process.env.NEXT_PUBLIC_SOCKET_URL = originalUrl
   })
@@ -39,6 +40,37 @@ describe('useNotificationSocket', () => {
       disconnect: disconnectMock,
       removeAllListeners: jest.fn(),
     } as never)
+  })
+
+  it.each(['url inválida', 'https://usuario@socket.test', 'https://socket.test/?q=1', 'https://socket.test/#sala'])(
+    'descarta el destino %s antes de suscribirse a la sesión',
+    url => {
+      Object.defineProperty(window, '__MESA_PRIMERA_RUNTIME_ENV__', {
+        configurable: true, value: { NEXT_PUBLIC_SOCKET_URL: url },
+      })
+      renderHook(() => useNotificationSocket('usuario'))
+      expect(onAuthStateChange).not.toHaveBeenCalled()
+      expect(mockIo).not.toHaveBeenCalled()
+    },
+  )
+
+  it('ignora una sesión tardía después de salir', () => {
+    Object.defineProperty(window, '__MESA_PRIMERA_RUNTIME_ENV__', {
+      configurable: true, value: { NEXT_PUBLIC_SOCKET_URL: 'https://socket.test' },
+    })
+    const { unmount } = renderHook(() => useNotificationSocket('usuario'))
+    unmount()
+    authChange('INITIAL_SESSION', session('usuario'))
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(mockIo).not.toHaveBeenCalled()
+  })
+
+  it('recorta el destino configurado al compilar y conserva la ruta', () => {
+    process.env.NEXT_PUBLIC_SOCKET_URL = '  https://sala.test/eventos/  '
+    renderHook(() => useNotificationSocket('usuario'))
+    authChange('SIGNED_IN', session('usuario'))
+    expect(mockIo).toHaveBeenCalledWith('https://sala.test/eventos/notifications',
+      expect.objectContaining({ auth: { accessToken: 'token-a' } }))
   })
 
   it('no conecta si userId es undefined', () => {

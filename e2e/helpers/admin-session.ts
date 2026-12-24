@@ -8,7 +8,7 @@ export const REPO_ROOT = path.resolve(__dirname, '..', '..')
 export const ADMIN_STATE_PATH = path.join(REPO_ROOT, 'qa-artifacts', '.auth', `admin-${process.pid}.json`)
 
 // Solo para la cuenta sintética de pruebas que ya tiene TOTP verificado.
-function adminTotp() {
+export function adminTotp() {
   const key = process.env.E2E_ADMIN_TOTP_SECRET?.trim().toUpperCase().replace(/=+$/, '')
   if (!key || !/^[A-Z2-7]{16,}$/.test(key)) throw new Error('Falta el secreto TOTP de la cuenta de prueba')
   const bits = Array.from(key, char => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char).toString(2).padStart(5, '0')).join('')

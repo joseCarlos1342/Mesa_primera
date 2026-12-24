@@ -6,7 +6,13 @@ import { Button } from './ui/button'
 import { Textarea } from './ui/field'
 import { AdminSheet } from './ui/sheet'
 
-export function UserMessageControl({ userId, userName }: { userId: string; userName: string }) {
+type Recipient = { userId: string; userName: string }
+
+export function UserMessageControl(props: Recipient) {
+  return <MessageForm key={props.userId} {...props} />
+}
+
+function MessageForm({ userId, userName }: Recipient) {
   const [state, setState] = useState<'closed' | 'editing' | 'sending' | 'failed' | 'sent'>('closed')
   const [body, setBody] = useState('')
   const sending = state === 'sending'

@@ -32,6 +32,24 @@ describe('Limpieza privada de voces de Beta 1', () => {
     vi.useRealTimers();
   });
 
+  it('una excepción directa al listar las voces no detiene el ciclo de limpieza', async () => {
+    const list = vi.fn().mockRejectedValueOnce(Error(note.path)).mockResolvedValueOnce({data:[],error:null});
+    vi.doMock('@supabase/supabase-js',()=>({createClient:()=>({rpc:list})}));
+    vi.resetModules();
+    try {
+      stop = (await import('../beta-voice-cleanup.js')).startBetaVoiceCleanup();
+      await vi.advanceTimersByTimeAsync(hour);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({
+        event:'beta_voice_cleanup_failed',errCode:'unavailable',
+      }));
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('@supabase/supabase-js');
+      vi.resetModules();
+    }
+  });
+
   it('recupera los pendientes al arrancar, borra solo las rutas de la RPC y repite cada hora', async () => {
     request.mockResolvedValueOnce(Response.json([note, voice(2)]))
       .mockResolvedValueOnce(Response.json([{ name: note.path }, { name: voice(2).path }]));

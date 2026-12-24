@@ -144,7 +144,7 @@ export function AppLockProvider({
   const [isLocked, setIsLocked] = useState(false)
   const [ready, setReady] = useState(false)
   const inactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  /** Suppresses visibilitychange-based locking while the OS biometric prompt is open */
+  // El dispositivo solo puede tramitar una verificación biométrica a la vez.
   const isBiometricPromptActive = useRef(false)
 
   // ── Init: check support, lock only on cold open (no session marker) ──
@@ -241,6 +241,8 @@ export function AppLockProvider({
   // Any async server call before it will consume the transient activation on mobile,
   // causing NotAllowedError.
   const enroll = useCallback(async (): Promise<EnrollResult> => {
+    if (isBiometricPromptActive.current) return { ok: false, error: 'Ya hay una verificación en curso.' }
+    let result: EnrollResult
     isBiometricPromptActive.current = true
     try {
       // Local biometric enrollment (preserves user gesture / transient activation)
@@ -256,13 +258,14 @@ export function AppLockProvider({
       markSessionValidated(userId)
       setIsEnabled(true)
 
-      return { ok: true }
+      result = { ok: true }
     } catch (e) {
       console.error('[AppLock] Unexpected enroll error:', e)
-      return { ok: false, error: 'No se pudo guardar la preferencia de acceso.' }
+      result = { ok: false, error: 'No se pudo guardar la preferencia de acceso.' }
     } finally {
       isBiometricPromptActive.current = false
     }
+    return result
   }, [credentialKey, enabledKey, userId])
 
   // ── Disable ──

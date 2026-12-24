@@ -23,10 +23,15 @@ SELECT ok(
   NOT has_function_privilege('anon', 'public.get_user_balance(uuid)', 'EXECUTE'),
   'anon no puede consultar saldos'
 );
-SELECT ok(
-  position('IS DISTINCT FROM auth.uid()' IN pg_get_functiondef('public.get_user_balance(uuid)'::regprocedure)) > 0,
-  'get_user_balance vincula el UUID solicitado con auth.uid()'
-);
+INSERT INTO auth.users(id) VALUES ('60000000-0000-4000-8000-000000000001'),('60000000-0000-4000-8000-000000000002');
+INSERT INTO public.profiles(id,username,role) VALUES
+  ('60000000-0000-4000-8000-000000000001','test_privacy_a','player'),
+  ('60000000-0000-4000-8000-000000000002','test_privacy_b','player');
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"sub":"60000000-0000-4000-8000-000000000001","aal":"aal1"}';
+SELECT throws_ok($$SELECT public.get_user_balance('60000000-0000-4000-8000-000000000002')$$,
+  '42501', 'Acceso denegado', 'Consultar un saldo ajeno produce una denegación explícita');
+RESET ROLE;
 SELECT ok(
   position('p_user_id IS NOT NULL' IN pg_get_functiondef('public.get_bonus_status(uuid)'::regprocedure)) > 0,
   'get_bonus_status valida el UUID solicitado antes de leer datos'
@@ -62,14 +67,13 @@ SELECT ok(
     AND NOT has_function_privilege('service_role', 'public.close_support_ticket(uuid,text)', 'EXECUTE'),
   'service_role no recibe una superficie RPC de soporte innecesaria'
 );
-SELECT ok(
-  position('v_role := CASE WHEN v_is_admin' IN pg_get_functiondef('public.close_support_ticket(uuid,text)'::regprocedure)) > 0,
-  'close_support_ticket deriva el rol desde is_admin()'
-);
-SELECT ok(
-  position('v_from := CASE WHEN v_is_admin' IN pg_get_functiondef('public.append_support_message(uuid,text,boolean)'::regprocedure)) > 0,
-  'append_support_message deriva la autoría desde is_admin()'
-);
+SET LOCAL ROLE authenticated;
+SELECT public.create_support_ticket(auth.uid(),'Ayuda');
+SELECT is(public.append_support_message(auth.uid(),'Seguimiento',true)->>'from',
+  'player', 'El jugador no puede atribuir su mensaje al administrador');
+SELECT is(public.close_support_ticket(auth.uid(),'admin')->>'closed_by_role',
+  'player', 'El jugador no puede cerrar como administrador');
+RESET ROLE;
 
 SELECT ok(
   EXISTS (

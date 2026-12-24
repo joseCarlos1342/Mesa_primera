@@ -55,6 +55,7 @@ export default function ServerLogPage() {
 
 function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch: string }) {
   const [alerts, setAlerts] = useState<ServerAlert[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [resolutionError, setResolutionError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [severityFilter, setSeverityFilter] = useState<string>("all");
@@ -77,8 +78,8 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
         });
         return [...merged, ...initial.values()].slice(0, 200);
       });
-    }).catch(err => {
-      if (current) console.error("Error loading alerts:", err);
+    }).catch(() => {
+      if (current) setLoadFailed(true);
     }).finally(() => {
       if (current) setLoading(false);
     });
@@ -164,6 +165,9 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
   return (
     <div className="space-y-4">
       {header}
+      {loadFailed && (
+        <p role="alert" className="text-sm text-adm-danger">No se pudo consultar el registro. La lista puede estar incompleta.</p>
+      )}
       {resolutionError && (
         <p role="alert" className="text-sm text-adm-danger">No se pudo confirmar la resolución. Vuelve a intentarlo.</p>
       )}
@@ -190,7 +194,7 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
                 severityFilter === s ? "bg-adm-hover text-adm-fg" : "text-adm-fg-muted hover:text-adm-fg",
               )}
             >
-              {s === "all" ? "Todos" : SEVERITY_CONFIG[s]?.label || s}
+              {s === "all" ? "Todos" : SEVERITY_CONFIG[s].label}
             </button>
           ))}
         </div>
@@ -210,7 +214,7 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
         </span>
       </div>
 
-      {filtered.length === 0 ? (
+      {filtered.length === 0 ? !loadFailed && (
         <Card><EmptyState icon={<CheckCircle2 />} title={`Sin alertas${!showResolved ? " pendientes" : ""}`} /></Card>
       ) : (
         <Card className="divide-y divide-adm-line">

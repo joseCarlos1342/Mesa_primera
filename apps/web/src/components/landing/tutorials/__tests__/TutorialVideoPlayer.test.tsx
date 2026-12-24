@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { getTutorialDefinition as recording } from '../../tutorialCatalog'
 import { parseVtt, TutorialVideoPlayer } from '../TutorialVideoPlayer'
 
@@ -125,6 +125,17 @@ describe('TutorialVideoPlayer', () => {
     await screen.findByText(/Paso 5 de 12/)
   })
 
+  it('ignora un salto si el catálogo no contiene el paso solicitado', () => {
+    const definition = recording('install')
+    const steps = definition.steps.filter(item => !item.text.startsWith('iPhone'))
+    const { container } = render(<TutorialVideoPlayer tutorial={{ ...definition, steps }} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    setTime(video, 10)
+    fireEvent.click(screen.getByRole('button', { name: 'iPhone' }))
+    expect(video.currentTime).toBe(10)
+    expect(video.play).not.toHaveBeenCalled()
+  })
+
   it('permite pausar y elegir otro paso desde la lista escrita', () => {
     const { container } = render(<TutorialVideoPlayer tutorial={recording('login')} onClose={jest.fn()} />)
     const video = container.querySelector('video')!
@@ -140,6 +151,77 @@ describe('TutorialVideoPlayer', () => {
     expect(video.currentTime).toBe(4.625)
     expect(container.querySelector('details')).not.toHaveAttribute('open')
     expect(screen.getByRole('button', { name: 'Reproducir con voz' })).toHaveFocus()
+  })
+
+  it.each([true, false])('restaura controles y pistas al terminar o fallar la pantalla completa (%s)', async accepted => {
+    const enabled = Object.getOwnPropertyDescriptor(document, 'fullscreenEnabled')
+    const element = Object.getOwnPropertyDescriptor(document, 'fullscreenElement')
+    try {
+      Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+      const { container } = render(<TutorialVideoPlayer tutorial={recording('login')} onClose={jest.fn()} />)
+      const video = container.querySelector('video')!
+      const track = { mode: 'disabled' }
+      Object.defineProperty(video, 'textTracks', { value: [track] })
+      video.requestFullscreen = jest.fn(async () => { if (!accepted) throw new Error('Sin permiso') })
+      fireEvent.loadedMetadata(video)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pantalla completa' })) })
+      expect(video.requestFullscreen).toHaveBeenCalledTimes(1)
+      if (accepted) {
+        Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: video })
+        fireEvent(video, new Event('fullscreenchange'))
+        expect(video.controls).toBe(true)
+        expect(track.mode).toBe('showing')
+        Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null })
+        fireEvent(video, new Event('fullscreenchange'))
+      } else {
+        expect(screen.queryByRole('button', { name: 'Pantalla completa' })).toBeNull()
+      }
+      expect(video.controls).toBe(false)
+      expect(track.mode).toBe('disabled')
+    } finally {
+      for (const [name, descriptor] of [['fullscreenEnabled', enabled], ['fullscreenElement', element]] as const) {
+        if (descriptor) Object.defineProperty(document, name, descriptor)
+        else Reflect.deleteProperty(document, name)
+      }
+    }
+  })
+
+  it('abre el texto sin dejar la voz sonando y bloquea el paso del video fallido', () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={recording('login')} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    const details = container.querySelector('details')!
+    video.pause = jest.fn()
+    fireEvent.playing(video)
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    expect(video.pause).toHaveBeenCalledTimes(1)
+    fireEvent.error(video)
+    expect(screen.getByRole('button', { name: /10 dígitos/ })).toBeDisabled()
+  })
+
+  it('respeta el último paso elegido y la reproducción solicitada durante el cambio de tramo', async () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={recording('first-game')} onClose={jest.fn()} />)
+    await screen.findByText('En Inicio')
+    fireEvent.click(screen.getByRole('button', { name: /Parte 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    const video = container.querySelector('video')!
+    const time = video.currentTime
+    expect(time).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Reproducir con voz' }))
+    video.currentTime = 0
+    await act(async () => { fireEvent.loadedMetadata(video) })
+    expect(video.currentTime).toBe(time)
+    expect(video.play).toHaveBeenCalled()
+  })
+
+  it('reinicia desde el primer paso al reproducir de nuevo', () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={recording('login')} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    setTime(video, 18)
+    fireEvent.ended(video)
+    fireEvent.click(screen.getByRole('button', { name: 'Ver de nuevo' }))
+    expect(video.currentTime).toBe(0)
+    expect(video.play).toHaveBeenCalledTimes(1)
   })
 
   it('devuelve el control al reproductor al salir de la pantalla completa del celular', () => {

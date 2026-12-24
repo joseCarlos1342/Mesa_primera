@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(24);
+SELECT plan(19);
 
 SELECT has_function('public', 'create_admin_investigation', ARRAY['text','text','text','text','text','uuid[]','uuid','text','jsonb'], 'Existe la RPC de creación');
 SELECT has_function('public', 'start_admin_investigation', ARRAY['uuid'], 'Existe la RPC de inicio');
@@ -10,7 +10,7 @@ SELECT has_function('public', 'cancel_admin_investigation_compensation', ARRAY['
 SELECT has_function('public', 'approve_admin_investigation_compensation', ARRAY['uuid'], 'Existe la RPC de acreditación');
 
 SELECT ok(NOT has_function_privilege('anon', 'public.approve_admin_investigation_compensation(uuid)', 'EXECUTE'), 'anon no acredita compensaciones');
-SELECT ok(has_function_privilege('authenticated', 'public.approve_admin_investigation_compensation(uuid)', 'EXECUTE'), 'authenticated puede invocar el wrapper protegido');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.approve_admin_investigation_compensation(uuid)', 'EXECUTE'), 'Beta impide acreditar compensaciones');
 
 INSERT INTO auth.users (id, aud, role, email, email_confirmed_at, created_at, updated_at)
 VALUES
@@ -42,6 +42,7 @@ ON CONFLICT (id) DO UPDATE SET game_id = NULL, room_id = EXCLUDED.room_id;
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000001401', true);
+SELECT set_config('request.jwt.claims', '{"aal":"aal2","role":"authenticated"}', true);
 
 SELECT is(
   public.create_admin_investigation(
@@ -97,98 +98,17 @@ SELECT public.start_admin_investigation(((SELECT data->>'id' FROM created_invest
 
 SELECT is((SELECT data->>'status' FROM started_investigation), 'investigating', 'El admin inicia su propia investigación');
 
-CREATE TEMP TABLE proposed_compensation AS
-SELECT public.propose_admin_investigation_compensation(
-  ((SELECT data->>'id' FROM created_investigation))::uuid,
-  '00000000-0000-0000-0000-000000001402',
-  100000,
-  'Compensación por una mano anulada tras confirmar colusión'
-) AS data;
-
-SELECT is((SELECT data->>'compensation_status' FROM proposed_compensation), 'proposed', 'La propuesta no acredita todavía');
-SELECT is((SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_kind' = 'admin_investigation_compensation'), 0, 'Proponer no modifica el ledger');
-
-SELECT is(
-  public.cancel_admin_investigation_compensation(
-    ((SELECT data->>'id' FROM created_investigation))::uuid,
-    'Se seleccionó un beneficiario incorrecto durante la revisión'
-  )->>'compensation_status',
-  NULL,
-  'Una propuesta equivocada puede cancelarse sin bloquear el expediente'
-);
-
-SELECT is(
-  public.propose_admin_investigation_compensation(
-    ((SELECT data->>'id' FROM created_investigation))::uuid,
-    '00000000-0000-0000-0000-000000001402',
-    100000,
-    'Compensación corregida por una mano anulada tras confirmar colusión'
-  )->>'compensation_status',
-  'proposed',
-  'Después de cancelar puede registrarse una propuesta corregida'
-);
-
-CREATE TEMP TABLE approved_compensation AS
-SELECT public.approve_admin_investigation_compensation(((SELECT data->>'id' FROM created_investigation))::uuid) AS data;
-
-SELECT is((SELECT data->>'status' FROM approved_compensation), 'resolved', 'Aprobar acredita y resuelve atómicamente');
-SELECT is((SELECT count(*)::int FROM public.ledger WHERE metadata->>'operation_kind' = 'admin_investigation_compensation'), 1, 'La acreditación crea un solo movimiento');
-
-SELECT is(
-  public.approve_admin_investigation_compensation(((SELECT data->>'id' FROM created_investigation))::uuid)->>'ledger_id',
-  (SELECT data->>'ledger_id' FROM approved_compensation),
-  'Reintentar devuelve el mismo ledger sin duplicarlo'
-);
-
-SELECT is((SELECT count(*)::int FROM public.admin_dispute_case_events WHERE case_id = ((SELECT data->>'id' FROM created_investigation))::uuid), 6, 'El expediente conserva apertura, inicio, propuestas, cancelación y resolución');
-
-CREATE TEMP TABLE conflicting_investigation AS
-SELECT public.create_admin_investigation(
-  'fraud', 'Operación conflictiva', 'Valida que una operation_id no pueda enlazarse a otro monto', 'high', 'manual',
-  ARRAY['00000000-0000-0000-0000-000000001402']::uuid[], NULL, NULL, '[]'::jsonb
-) AS data;
-
-DO $$
-BEGIN
-  PERFORM public.start_admin_investigation(((SELECT data->>'id' FROM conflicting_investigation))::uuid);
-  PERFORM public.propose_admin_investigation_compensation(
-    ((SELECT data->>'id' FROM conflicting_investigation))::uuid,
-    '00000000-0000-0000-0000-000000001402', 100000,
-    'Compensación que debe detectar una entrada incompatible'
-  );
-END;
-$$;
-
+-- AAL2 permite investigar, pero no autoriza compensaciones en la demo.
+SELECT throws_ok($$SELECT public.propose_admin_investigation_compensation(
+  (data->>'id')::uuid,'00000000-0000-0000-0000-000000001402',100000,'Prueba de compensación bloqueada')
+  FROM created_investigation$$,'42501',NULL,'No permite proponer pagos');
+SELECT throws_ok($$SELECT public.approve_admin_investigation_compensation((data->>'id')::uuid)
+  FROM created_investigation$$,'42501',NULL,'No permite aprobar pagos');
+SELECT throws_ok($$SELECT public.cancel_admin_investigation_compensation((data->>'id')::uuid,'Motivo para la cancelación')
+  FROM created_investigation$$,'42501',NULL,'No permite cancelar pagos');
 RESET ROLE;
-INSERT INTO public.ledger (
-  user_id, type, direction, amount_cents, balance_before_cents, balance_after_cents,
-  description, reference_id, status, metadata
-)
-SELECT
-  '00000000-0000-0000-0000-000000001402', 'adjustment', 'credit', 200000, 100000, 300000,
-  'Entrada incompatible', 'referencia-incorrecta', 'completed',
-  jsonb_build_object(
-    'operation_kind', 'admin_investigation_compensation',
-    'operation_id', compensation_operation_id,
-    'investigation_id', id
-  )
-FROM public.admin_dispute_cases
-WHERE id = ((SELECT data->>'id' FROM conflicting_investigation))::uuid;
-SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000001401', true);
-
-SELECT throws_ok(
-  format('SELECT public.approve_admin_investigation_compensation(%L::uuid)', (SELECT data->>'id' FROM conflicting_investigation)),
-  '23505',
-  'La operación idempotente no coincide con la compensación',
-  'Una entrada reutilizada debe coincidir en todos sus atributos financieros'
-);
-
-SELECT is(
-  (SELECT status FROM public.admin_dispute_cases WHERE id = ((SELECT data->>'id' FROM conflicting_investigation))::uuid),
-  'investigating',
-  'Un conflicto idempotente no cierra la investigación'
-);
-
+SELECT is((SELECT status FROM public.admin_dispute_cases WHERE id=((SELECT data->>'id' FROM created_investigation))::uuid),
+  'investigating','La investigación permanece abierta');
+SELECT is((SELECT count(*) FROM public.ledger),0::bigint,'No se acreditaron fichas');
 SELECT * FROM finish();
 ROLLBACK;

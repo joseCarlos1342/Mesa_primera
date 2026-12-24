@@ -156,6 +156,8 @@ describe('PlayerLoginPage', () => {
 
     expect(screen.getByPlaceholderText('3001234567')).toHaveValue('30')
     expect(screen.getByText(/número inválido|10 dígitos|debe empezar por 3/i)).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
+    expect(screen.queryByText(/número inválido|10 dígitos|debe empezar por 3/i)).not.toBeInTheDocument()
   })
 
   it('valida PIN inválido localmente y sanea caracteres no numéricos', () => {

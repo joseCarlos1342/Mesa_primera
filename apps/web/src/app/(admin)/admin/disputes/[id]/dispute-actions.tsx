@@ -27,6 +27,8 @@ export function DisputeActions({
   const [notes, setNotes] = useState('')
   const [outcome, setOutcome] = useState<'no_action' | 'warning' | 'sanction'>('no_action')
 
+  const confirmDecision = isPending || !notes.trim() ? undefined : showResolve ? handleResolve : handleDismiss
+
   function handleStart() {
     setError(null)
     startTransition(async () => {
@@ -37,7 +39,6 @@ export function DisputeActions({
   }
 
   function handleResolve() {
-    if (!notes.trim()) return
     setError(null)
     startTransition(async () => {
       const result = await resolveDispute(disputeId, { outcome, notes })
@@ -47,7 +48,6 @@ export function DisputeActions({
   }
 
   function handleDismiss() {
-    if (!notes.trim()) return
     setError(null)
     startTransition(async () => {
       const result = await dismissDispute(disputeId, notes)
@@ -128,8 +128,8 @@ export function DisputeActions({
             />
             <div className="flex gap-2">
               <button
-                onClick={showResolve ? handleResolve : handleDismiss}
-                disabled={isPending || !notes.trim()}
+                onClick={confirmDecision}
+                disabled={!confirmDecision}
                 className={buttonClasses({ variant: showResolve ? 'primary' : 'secondary', size: 'sm' })}
               >
                 {isPending ? 'Procesando…' : showResolve ? 'Confirmar resolución' : 'Confirmar descarte'}

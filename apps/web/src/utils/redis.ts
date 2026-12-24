@@ -178,13 +178,16 @@ export async function checkDistributedRateLimit(key: string, limit: number, wind
 
   try {
     await waitForRedis(redisClient)
-    const current = Number(await redisClient.eval(
+    const current = await redisClient.eval(
       'local current = redis.call("INCR", KEYS[1]); if current == 1 then redis.call("EXPIRE", KEYS[1], ARGV[1]); end; return current',
       1,
       key,
       windowSecs,
-    ));
-    if (!Number.isFinite(current)) throw new Error('Invalid Redis rate limit result');
+    );
+    // El script devuelve el entero de INCR. Una respuesta ausente no acredita un intento.
+    if (typeof current !== 'number' || !Number.isSafeInteger(current) || current < 1) {
+      throw new Error('Invalid Redis rate limit result');
+    }
     return {
       success: current <= limit,
       limit,

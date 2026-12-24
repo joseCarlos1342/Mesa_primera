@@ -45,53 +45,43 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
   const game = room.currentGameId;
   const turn = room.state.turnPlayerId;
   const lateralDecision = phase === 'GUERRA_LATERAL' ? room.state.lateralDecision : null;
-  const lateBetting = ['GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'].includes(phase);
   // La reapertura puede devolverle el turno al mismo asiento inmediatamente.
   // Un mensaje en cola de la vuelta anterior no es una decisión de la nueva.
   const pique = room.state.phase === "PIQUE" ? {
-    gameId: room.currentGameId, roundNo: room.piqueRoundNo,
-    reopened: room.piqueReopenActive, turn: room.state.turnPlayerId,
+    roundNo: room.piqueRoundNo, reopened: room.piqueReopenActive,
   } : null;
   const operation = room.actionQueue.then(async () => {
     if (room.state.adminPaused || room.recoveryLocked || room.financialReviewLocked) return;
-    if (room.state.phase === 'GUERRA_LATERAL' && phase !== room.state.phase) return;
+    // Una decisión solo vale para la partida, fase y turno en que llegó.
+    if (room.isDisposedForJoin || game !== room.currentGameId || phase !== room.state.phase
+        || turn !== client.sessionId || room.state.turnPlayerId !== turn) return;
     if (lateralDecision !== null && (!lateralDecision || message?.lateralDecision !== lateralDecision
         || room.state.lateralDecision !== lateralDecision)) return;
-    if (lateBetting && (game !== room.currentGameId || phase !== room.state.phase
-        || turn !== client.sessionId || room.state.turnPlayerId !== turn)) return;
-    if ((phase === 'APUESTA_4_CARTAS' || room.state.phase === 'APUESTA_4_CARTAS')
-        && (game !== room.currentGameId || phase !== room.state.phase
-          || turn !== client.sessionId || room.state.turnPlayerId !== turn)) return;
-    if (pique || room.state.phase === "PIQUE") {
-      if (!pique || room.state.phase !== "PIQUE" || pique.gameId !== room.currentGameId
-        || pique.roundNo !== room.piqueRoundNo || pique.reopened !== room.piqueReopenActive
-        || pique.turn !== client.sessionId) return;
-    }
+    if (pique && (pique.roundNo !== room.piqueRoundNo || pique.reopened !== room.piqueReopenActive)) return;
     const oldTurn = room.state.turnPlayerId;
     const gameId = room.currentGameId;
     const eventCount = room.currentTimeline.length;
-    // La acción encolada conserva al aportante hasta publicar el débito, no
-    // solo hasta que se resuelve la promesa de la RPC.
-    const openingDebit = (phase === 'PIQUE' && message?.action === 'voy')
-      || (phase === 'APUESTA_4_CARTAS' && ['voy', 'igualar', 'resto'].includes(message?.action));
-    const userId = openingDebit && oldTurn === client.sessionId && room.state.phase === phase
-      ? room.state.players.get(oldTurn)?.supabaseUserId : '';
-    if (userId) {
-      room.openingBetInFlightUserId = userId;
-      room.ledgerWritesInFlight += 1;
-    }
     try {
       await handlePlayerActionUnlocked(room, client, message);
     } finally {
-      if (userId) {
+      // La cola retiene al titular hasta publicar el resultado, incluido el
+      // reintento de una misma operación si se perdió el primer recibo.
+      if (room.openingBetInFlightUserId) {
         room.ledgerWritesInFlight -= 1;
         room.openingBetInFlightUserId = '';
       }
     }
-    await room.recordCompletedRecoveryTurn(gameId, oldTurn, eventCount);
+    if (!room.isDisposedForJoin) await room.recordCompletedRecoveryTurn(gameId, oldTurn, eventCount);
   });
   room.actionQueue = operation.then(() => undefined, () => undefined);
   await operation;
+}
+
+// Marcar solo al iniciar el cobro. Una salida entre el rechazo de la
+// entrada y la liberación de la cola no deja dinero por conciliar.
+function beginOpeningDebit(room: MesaRoom, userId: string) {
+  room.openingBetInFlightUserId = userId;
+  room.ledgerWritesInFlight += 1;
 }
 
 /** Confirma un único aporte de este asiento y reparto antes de cambiar la mesa. */
@@ -121,7 +111,11 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
     const gameId = room.currentGameId;
     const roundNo = room.piqueRoundNo;
     const meta = { roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
+    // Esperar directamente la promesa de la RPC. Otra microtarea entre el acuse
+    // y la publicación permitiría procesar una baja antes de registrar el aporte.
+    beginOpeningDebit(room, userId);
     const submit = () => SupabaseService.recordBet(userId, actualBet, gameId, undefined, meta);
+    const lostReceipt = (cause: unknown) => ({ success: false, uncertain: true, error: String(cause) });
     const actingSeat = () => {
       if (room.currentGameId !== gameId || room.state.phase !== "PIQUE" || room.piqueRoundNo !== roundNo) return;
       const turn = room.state.players.get(room.state.turnPlayerId);
@@ -130,12 +124,23 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
           && room.seatOrder.includes(turn.id)) return turn;
     };
 
-    let result = await submit();
+    let result: Awaited<ReturnType<typeof SupabaseService.recordBet>>;
+    try {
+      result = await submit();
+    } catch (cause) {
+      result = lostReceipt(cause);
+    }
     // Moderación espera esta cola; su RPC concilia el ledger aunque el acuse se haya perdido.
-    if (room.hasPendingHandCancellation()) return false;
+    if (room.isDisposedForJoin || room.hasPendingHandCancellation()) return false;
     const uncertain = result.uncertain === true;
-    if (uncertain && actingSeat() && !room.financialReviewLocked && !room.recoveryLocked) result = await submit();
-    if (room.hasPendingHandCancellation()) return false;
+    if (uncertain && actingSeat() && !room.financialReviewLocked && !room.recoveryLocked) {
+      try {
+        result = await submit();
+      } catch (cause) {
+        result = lostReceipt(cause);
+      }
+    }
+    if (room.isDisposedForJoin || room.hasPendingHandCancellation()) return false;
     const current = actingSeat();
     if (result.requiresReview || (uncertain && !result.success) || (result.success && (!current || actualBet > availableBet(current)))) {
       if (room.currentGameId === gameId && !room.financialReviewLocked) room.lockForFinancialReview('Mesa bloqueada: no se pudo conciliar la apuesta de pique.');
@@ -171,8 +176,7 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
 
 async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, message: any): Promise<void> {
   const r: RoomCtx = room;
-  if (r.state.turnPlayerId !== client.sessionId) return;
-
+  // El único llamador comprueba el turno dentro de la cola antes de entrar.
   const actor = r.state.players.get(client.sessionId);
   if (!actor) return;
   if (['voy', 'igualar', 'resto'].includes(message.action) && !actor.supabaseUserId?.trim()) {
@@ -284,8 +288,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
     if (action === "discard") {
       if (droppedCards && Array.isArray(droppedCards) && droppedCards.length > 0) {
-        let currentHand = player.cards ? player.cards.split(',').filter(Boolean) : [];
-        currentHand = currentHand.filter((c: string) => !droppedCards.includes(c));
+        const currentHand = player.cards.split(',').filter(c => c && !droppedCards.includes(c));
         r.setPlayerCards(client.sessionId, currentHand.join(','));
         for (const c of droppedCards) { r.deck.push(c); }
         player.pendingDiscardCards = droppedCards;
@@ -295,7 +298,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
         player.pendingDiscardCards = [];
         r.state.lastAction = `${player.nickname} mantiene su mano`;
       }
-    } else if (action === "paso") {
+    } else { // paso, única alternativa admitida al descarte
       player.isFolded = true;
       r.state.lastAction = `${player.nickname} se bota`;
       r.attemptManoRotation(client.sessionId, "Mano se bota en descarte");
@@ -341,28 +344,36 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       const lateralDecision = r.state.lateralDecision;
       const operationId = `bet-${gameId}-${player.id}-${phase}-${kind}${r.currentTimeline.length}`;
       let result: Awaited<ReturnType<typeof SupabaseService.recordBet>> | undefined;
-      r.ledgerWritesInFlight += 1;
+      if (phase === 'APUESTA_4_CARTAS') beginOpeningDebit(r, player.supabaseUserId);
+      else r.ledgerWritesInFlight += 1;
       try {
         result = await SupabaseService.recordBet(player.supabaseUserId, cents, gameId, undefined,
           { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId });
       } catch (cause) {
         result = { success: false, uncertain: true, error: String(cause) };
       } finally {
-        r.ledgerWritesInFlight -= 1;
+        if (phase !== 'APUESTA_4_CARTAS') r.ledgerWritesInFlight -= 1;
       }
-      if (r.hasPendingHandCancellation() || r.financialReviewLocked || r.recoveryLocked || r.currentGameId !== gameId) return 'stop';
+      if (r.isDisposedForJoin || r.hasPendingHandCancellation() || r.financialReviewLocked || r.recoveryLocked || r.currentGameId !== gameId) return 'stop';
       const current = phase === 'GUERRA_LATERAL' ? r.resolveDeclarationLateralPlayer(player) : r.state.players.get(player.id) === player ? player : undefined;
+      const sameTurn = current && r.state.phase === phase && r.state.turnPlayerId === current.id
+        && (phase !== 'GUERRA_LATERAL' || r.state.lateralDecision === lateralDecision);
       if (!result || result.uncertain || result.requiresReview || (result.success
-          && (r.state.phase !== phase || !current || r.state.turnPlayerId !== current.id || availableBet(current) < cents
-            || (phase === 'GUERRA_LATERAL' && r.state.lateralDecision !== lateralDecision)))) {
+          && (!sameTurn || availableBet(current) < cents))) {
         r.lockForFinancialReview('Mesa bloqueada: no se pudo conciliar la apuesta.');
         void AlertService.recoveryManualReview(gameId, r.roomId).catch(() => undefined);
         return 'stop';
       }
-      if (current) player = current;
-      if (result && !result.success) {
+      // No borrar por posición final. Otro evento puede llegar durante la RPC.
+      if (!result.success && (!sameTurn || !result.isBalanceError) && r.currentTimeline[eventIdx] === event) {
+        r.currentTimeline.splice(eventIdx, 1);
+        r.snapshotBuilder.discardEvent(eventIdx);
+        void r.persistRecoveryCheckpoint();
+      }
+      if (!sameTurn) return 'stop';
+      player = current;
+      if (!result.success) {
         if (result.isBalanceError) return 'insufficient';
-        r.currentTimeline.pop();
         r.startTurnTimer();
         client.send('error', { message: 'No se pudo registrar tu apuesta. Intenta de nuevo.' });
         return 'stop';
@@ -372,7 +383,9 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
 
     r.clearTurnTimer();
 
-    r.recordEvent({ event: 'action', phase, player: client.sessionId, action, amount, time: Date.now(), rng_state: r.getRngState() });
+    const event = { event: 'action', phase, player: client.sessionId, action, amount, time: Date.now(), rng_state: r.getRngState() };
+    const eventIdx = r.currentTimeline.length;
+    r.recordEvent(event);
 
     if (action === "paso") {
       if (r.state.currentMaxBet === 0 || player.roundBet >= r.state.currentMaxBet) {
@@ -491,7 +504,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       r.persistRecoveryCheckpoint();
       await advanceNext();
 
-    } else if (action === "resto") {
+    } else { // resto, última acción admitida
       r.pasoPendienteIds.delete(client.sessionId);
       const allInAmount = available;
       if (allInAmount <= 0) {

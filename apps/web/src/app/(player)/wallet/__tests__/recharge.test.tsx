@@ -66,3 +66,23 @@ it('no muestra confirmación si falta autorización o no se conoce el saldo', as
   expect(screen.getByRole('alert')).toHaveTextContent('Beta en pausa')
   expect(screen.queryByRole('button')).toBeNull()
 })
+
+it('bloquea la recarga sin datos de movimientos aunque falte el mensaje de error', async () => {
+  jest.mocked(getWalletData).mockResolvedValueOnce({ error: '' })
+  render(await RechargePage())
+  expect(screen.getByRole('alert')).toHaveTextContent('No pudimos confirmar tus movimientos.')
+  expect(screen.queryByRole('button', { name: /confirmar recarga/i })).toBeNull()
+  expect(claim).not.toHaveBeenCalled()
+})
+
+it('ignora una segunda confirmación antes de actualizar la pantalla', async () => {
+  render(await RechargePage())
+  const button = confirmButton()
+  claim.mockImplementationOnce(async () => {
+    fireEvent.click(button)
+    return { receipt }
+  })
+  fireEvent.click(button)
+  expect(await screen.findByText(receipt.id)).toBeVisible()
+  expect(claim).toHaveBeenCalledTimes(1)
+})

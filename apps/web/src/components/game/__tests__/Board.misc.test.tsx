@@ -9,7 +9,11 @@ jest.mock('framer-motion', () => ({
   },
 }))
 
-jest.mock('../PlayerBadge', () => ({ PlayerBadge: ({ player, isAllIn }: { player: { nickname?: string }; isAllIn?: boolean }) => <div data-testid="player-badge" data-all-in={String(Boolean(isAllIn))}>{player?.nickname ?? 'VACÍO'}</div> }))
+jest.mock('../PlayerBadge', () => ({ PlayerBadge: ({ player, isAllIn, friendSeat }: {
+  player: { nickname?: string }
+  isAllIn?: boolean
+  friendSeat?: { userId: string; roomId: string; seat: string }
+}) => <div data-testid="player-badge" data-profile={friendSeat && JSON.stringify(friendSeat)} data-all-in={String(Boolean(isAllIn))}>{player?.nickname ?? 'VACÍO'}</div> }))
 jest.mock('../ActionControls', () => ({
   ActionControls: ({ onBetConfirm, onBetClear, onClearSelection, selectedCards, totalBet, pasoJuegoChoice, onPasoJuegoResolved, juegoValidation }: any) => (
     <div data-testid="action-controls">
@@ -68,6 +72,81 @@ const players = [
   { id: 'player-1', nickname: 'Chepe', chips: 10000, connected: true, revealedCards: '', cardCount: 0, turnOrder: 1, isWaiting: false },
   { id: 'player-2', nickname: 'Ana', chips: 9000, connected: true, revealedCards: '', cardCount: 0, turnOrder: 2, isWaiting: false },
 ]
+
+it('vincula el perfil al asiento rival y separa el pozo reservado del lateral', () => {
+  const room = createRoom()
+  room.roomId = 'verde'
+  room.state.dealerId = 'player-2'
+  room.state.reservedMainPot = 500_000
+  room.state.phase = 'GUERRA_LATERAL'
+  const seated = [{ ...players[0], turnOrder: undefined }, players[1]]
+  render(<Board room={room} communityUserId="yo" phase="GUERRA_LATERAL" pot={800_000} piquePot={70_000} players={seated} />)
+  expect(screen.getByTestId('pot-main')).toHaveTextContent('5.000')
+  expect(screen.getByTestId('pot-lateral')).toHaveTextContent('3.000')
+  expect(screen.queryByTestId('pot-pique')).toBeNull()
+  const profiles = screen.getAllByTestId('player-badge').filter(b => b.hasAttribute('data-profile'))
+  expect(profiles).toHaveLength(1)
+  expect(profiles[0]).toHaveTextContent('Ana')
+  expect(JSON.parse(profiles[0].getAttribute('data-profile')!)).toEqual({ userId: 'yo', roomId: 'verde', seat: 'player-2' })
+  expect(screen.queryByText('undefinedª')).toBeNull()
+})
+
+it.each(['saldo', 'denominación', 'turno'])('descarta la selección anterior al cambiar %s', change => {
+  const room = createRoom()
+  const seated = [{ ...players[0], chips: 600_000 }, players[1]]
+  const props = { room, phase: 'PIQUE', pot: 0, piquePot: 0, players: seated }
+  const { rerender } = render(<Board {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Agregar chip' }))
+  expect(screen.getByTestId('chip-total')).toHaveTextContent(/^500000$/)
+  if (change === 'saldo') seated[0].chips = 499_999
+  if (change === 'turno') room.state.turnPlayerId = 'player-2'
+  rerender(<Board {...props} disabledChips={change === 'denominación' ? [500_000] : []} />)
+  expect(screen.getByTestId('total-bet')).toHaveTextContent(/^0$/)
+  if (change === 'denominación') fireEvent.click(screen.getByRole('button', { name: 'Agregar chip' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar apuesta' }))
+  expect(room.send).not.toHaveBeenCalled()
+})
+
+it('dos pulsaciones agrupadas no superan el saldo y un render idéntico mantiene la selección', () => {
+  const room = createRoom()
+  const seated = [{ ...players[0], chips: 500_000 }, players[1]]
+  const props = { room, players: seated, phase: 'PIQUE', pot: 0, piquePot: 0 }
+  const { rerender } = render(<Board {...props} disabledChips={[100_000]} />)
+  const add = screen.getByRole('button', { name: 'Agregar chip' })
+  act(() => { add.click(); add.click() })
+  rerender(<Board {...props} disabledChips={[100_000]} />)
+  expect(screen.getByTestId('chip-total')).toHaveTextContent(/^500000$/)
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar apuesta' }))
+  expect(room.send).toHaveBeenCalledTimes(1)
+  expect(room.send).toHaveBeenCalledWith('action', { action: 'voy', amount: 500_000 })
+})
+
+it('no ofrece perfiles sin sala ni registra apuestas con saldo vacío', () => {
+  const room = createRoom()
+  const seated = [{ ...players[0], chips: 0 }, players[1]]
+  render(<Board room={room} communityUserId="yo" phase="PIQUE" pot={0} piquePot={0} players={seated} />)
+  for (const badge of screen.getAllByTestId('player-badge')) expect(badge).not.toHaveAttribute('data-profile')
+  fireEvent.click(screen.getByRole('button', { name: 'Agregar chip' }))
+  expect(screen.getByTestId('chip-total')).toHaveTextContent(/^0$/)
+  expect(room.send).not.toHaveBeenCalled()
+})
+
+it('anima el primer reparto tras el lobby aunque aún falte el contador de cartas', () => {
+  const room = createRoom()
+  room.state.phase = 'LOBBY'
+  const seated = [{ ...players[0], cardCount: undefined }, { ...players[1], id: '' }]
+  const deal = jest.fn()
+  window.addEventListener('animate-deal', deal)
+  try {
+    const { rerender } = render(<Board room={room} phase="LOBBY" pot={0} piquePot={0} players={seated} />)
+    room.state.phase = 'PIQUE'
+    rerender(<Board room={room} phase="PIQUE" pot={0} piquePot={0} players={seated} myCards="7-O,1-C" />)
+    expect(deal).toHaveBeenCalledTimes(1)
+    expect(deal.mock.calls[0][0].detail).toEqual({ toPlayerId: 'player-1', cards: ['7-O', '1-C'], isFaceUp: true })
+  } finally {
+    window.removeEventListener('animate-deal', deal)
+  }
+})
 
 describe('Board misc guards and banners', () => {
   it('una apuesta del render anterior no se etiqueta con la decisión nueva del room', () => {

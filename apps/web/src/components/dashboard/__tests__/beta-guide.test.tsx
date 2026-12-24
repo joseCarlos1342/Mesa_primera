@@ -36,6 +36,22 @@ describe('Conoce Mesa Primera', () => {
     localStorage.clear()
   })
 
+  it('desplaza el paso y el resultado del ejercicio a la vista', () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    const scroll = jest.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+    try {
+      render(dashboard())
+      open()
+      expect(scroll).toHaveBeenCalledWith({ block: 'start' })
+      tap('Estoy listo')
+      expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
+  })
+
   it('es opcional y permite ensayar las seis tareas incluso sin saldo y con ambos cupos usados', () => {
     render(dashboard())
     expect(screen.queryByRole('dialog')).toBeNull()

@@ -77,26 +77,9 @@ export function parseCard(card: string): { value: number; suit: 'Oros' | 'Copas'
     B: 'Bastos', Bastos: 'Bastos',
   };
 
-  let valueStr = '';
-  let suitKey = '';
-
-  if (card.includes('-')) {
-    const parts = card.split('-');
-    if (parts.length !== 2) return null;
-    valueStr = parts[0];
-    suitKey = parts[1];
-  } else {
-    // Formato compacto: "3O", "12C". Suit es la última 1 letra (O/C/E/B).
-    const match = card.match(/^(\d{1,2})([OCEB])$/);
-    if (!match) return null;
-    valueStr = match[1];
-    suitKey = match[2];
-  }
-
-  if (!valueStr) return null;
-  const value = parseInt(valueStr, 10);
-  if (!Number.isFinite(value)) return null;
-  const suit = suitMap[suitKey];
-  if (!suit) return null;
-  return { value, suit };
+  const match = /^(\d{1,2})(?:-([A-Za-z]+)|([OCEB]))$/.exec(card);
+  if (!match) return null;
+  const suitKey = match[2] ?? match[3];
+  if (!Object.hasOwn(suitMap, suitKey)) return null;
+  return { value: Number(match[1]), suit: suitMap[suitKey] };
 }

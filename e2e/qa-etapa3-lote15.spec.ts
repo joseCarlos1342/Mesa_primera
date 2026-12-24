@@ -1,17 +1,22 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
   dismissShowdownConcurrently,
   getKnownGameIds,
   getWallets,
+  psqlQuery,
   LOCAL_GAME_SERVER_URL,
   LOCAL_INTERNAL_SECRET,
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -129,12 +134,25 @@ async function playLote15Hand(
           expect(p.page.getByRole('button', { name: /^cerrar$/i })).toBeVisible({ timeout: 15_000 }),
         ),
       )
-      // En el showdown de 3 finalistas (allInHero + 2 deep stacks) deben mostrarse 12 cartas (3 × 4).
-      const overlay = players[0].page.locator('section[aria-label="Resultado de la mano"]')
-      const revealedCount = await overlay.locator('img[alt*=" de "]').count()
-      expect(revealedCount).toBe(12)
+      // SHOWDOWN empieza antes de que la base confirme los premios. La
+      // revelación se publica después, en otro parche de Colyseus.
+      expect(foldedContributors.size).toBe(2)
+      await Promise.all(players.map(async ({ page }) => {
+        const overlay = page.getByRole('region', { name: 'Resultado de la mano' })
+        const cards = overlay.locator('img[alt*=" de "]')
+        await expect(cards).toHaveCount(12, { timeout: 15_000 })
+        for (const player of players) {
+          const row = overlay.getByRole('listitem').filter({ hasText: player.username })
+          await expect(row).toHaveCount(1)
+          const folded = foldedContributors.has(player.userId)
+          await expect(row.locator('img[alt*=" de "]')).toHaveCount(folded ? 0 : 4)
+          if (folded) await expect(row.getByText('Retirado')).toBeVisible()
+        }
+        const ids = await cards.evaluateAll(images => images.map(image => image.getAttribute('alt')))
+        expect(new Set(ids).size).toBe(12)
+      }))
 
-      // Carrera concurrente de cierre desde los 5 contextos exigiendo >=2 clientes emitiendo el clic.
+      // Los cinco clientes cierran tras comprobar las cartas de cada asiento.
       await dismissShowdownConcurrently(players)
       continue
     }
@@ -228,7 +246,7 @@ async function playLote15Hand(
       }
 
       // PIQUE fijo ("VOY $...").
-      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s*\$/i }).first()
+      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s+[\d.,]+$/i }).first()
       if (await voyFixedBtn.isVisible().catch(() => false)) {
         await voyFixedBtn.click()
         await expect(voyFixedBtn).toBeHidden({ timeout: 10_000 })
@@ -240,20 +258,20 @@ async function playLote15Hand(
       const pasoBtn = page.getByRole('button', { name: /^paso$/i })
       if (await pasoBtn.isVisible().catch(() => false)) {
         const irCallBtn = page.getByRole('button', { name: /^ir\s+[\d.,]+$/i }).first()
-        const irRestoBtn = page.getByRole('button', { name: /^ir resto\s*\$/i }).first()
+        const irRestoBtn = page.getByRole('button', { name: /^ir resto\s+[\d.,]+$/i }).first()
         const hasCallBtn = await irCallBtn.isVisible().catch(() => false)
         const hasRestoBtn = await irRestoBtn.isVisible().catch(() => false)
         const ownCount = (await readOwnPrivateCards(page)).length
 
         if (ownCount === 2) {
           // PIQUE: Mano abre $5.000.
-          await betDenom(p, '5k', /^IR!\s*\$5[.,]000/i)
+          await betDenom(p, '5k', /^IR!\s+5\.000$/i)
           await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
         } else if (discarded.size === 0) {
           // APUESTA_4_CARTAS: todos aportan $5.000 al pozo principal (incluidos futuros retirados).
           if (!opened4CardBet && !hasCallBtn) {
             opened4CardBet = true
-            await betDenom(p, '5k', /^IR!\s*\$5[.,]000/i)
+            await betDenom(p, '5k', /^IR!\s+5\.000$/i)
             await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
           } else if (hasCallBtn) {
             await irCallBtn.click()
@@ -266,7 +284,7 @@ async function playLote15Hand(
           // GUERRA antes de abrir $50.000: los short stacks hacen check; el primer deep stack abre $50.000.
           if (deepStackIds.has(p.userId) && !hasCallBtn && !hasRestoBtn) {
             openedGuerra50k = true
-            await betDenom(p, '50k', /^IR!\s*\$50[.,]000/i)
+            await betDenom(p, '50k', /^IR!\s+50\.000$/i)
             await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
           } else {
             await pasoBtn.click()
@@ -290,7 +308,7 @@ async function playLote15Hand(
         } else if (!openedCanticos5k && deepStackIds.has(p.userId)) {
           // CANTICOS: un deep stack abre $5.000 para ampliar el pozo lateral e ir directo a SHOWDOWN.
           openedCanticos5k = true
-          await betDenom(p, '5k', /^IR!\s*\$5[.,]000/i)
+          await betDenom(p, '5k', /^IR!\s+5\.000$/i)
           await expect(pasoBtn).toBeHidden({ timeout: 10_000 })
         } else {
           await pasoBtn.click()
@@ -302,7 +320,7 @@ async function playLote15Hand(
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 
@@ -320,21 +338,21 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
 
     let verifiedDistinctPotWinners = false
 
-    // 3 short stacks ($55.000) + 2 deep stacks ($300.000).
+    // Tres saldos de 55.000 fichas y dos jugadores con el cupo completo.
     // El short stack con mejor mano tras DESCARTE va all-in ($45.000 < $50.000) → 60% de prob. de ganar
     // el principal mientras uno de los 2 deep stacks gana el lateral (en <=6 intentos: >99.6%).
-    for (let attempt = 1; attempt <= 6 && !verifiedDistinctPotWinners; attempt++) {
+    for (let attempt = 1; attempt <= limiteDeManos(6) && !verifiedDistinctPotWinners; attempt++) {
       const tag = `l15_${Date.now().toString(36)}_${attempt}`
-      const { name: tableName } = await seedLocalTable(`QA Lote 15 ${tag}`)
-      const players = await createLocalPlayers(browser, 5, tag, [
-        5_500_000,
-        5_500_000,
-        5_500_000,
-        30_000_000,
-        30_000_000,
-      ])
-
+      const { tableId, name: tableName } = await seedLocalTable(`QA Lote 15 ${tag}`)
+      const players = await createLocalPlayers(browser, 5, tag)
       try {
+        psqlQuery(readFileSync(join(__dirname, 'helpers/short-stacks-beta.sql'), 'utf8'), {
+          players: '{' + players.map(p => p.userId).join(',') + '}',
+          table_id: tableId,
+        })
+        const initial = getWallets(players.map(p => p.userId))
+        for (const player of players.slice(0, 3)) expect(initial[player.userId]).toBe(5_500_000)
+        for (const player of players.slice(3)) expect(initial[player.userId]).toBeGreaterThan(10_000_000)
         const shortStackIds = new Set(players.slice(0, 3).map((p) => p.userId))
         const deepStackIds = new Set(players.slice(3, 5).map((p) => p.userId))
         const allIds = players.map((p) => p.userId)
@@ -358,6 +376,7 @@ test.describe('Etapa 3 · Lote 15 · ID-39 (Mesa de 5 en Playwright local) @mult
         expect(handTrace.foldedContributorUserIds.length).toBe(2)
 
         const mci = await verifyHandMCI({
+          expectedDeal: 15,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,

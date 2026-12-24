@@ -144,8 +144,8 @@ DO $$
 DECLARE a jsonb; b jsonb; q text; winner uuid := gen_random_uuid();
   loser uuid := gen_random_uuid(); op uuid := gen_random_uuid();
 BEGIN
-  PERFORM public.dblink_connect('banda_a', 'host=/tmp/opencode/mesa-pg-banda port=55439 dbname=postgres');
-  PERFORM public.dblink_connect('banda_b', 'host=/tmp/opencode/mesa-pg-banda port=55439 dbname=postgres');
+  PERFORM public.dblink_connect('banda_a', current_setting('mesa_test.connection_string'));
+  PERFORM public.dblink_connect('banda_b', current_setting('mesa_test.connection_string'));
   PERFORM * FROM public.dblink('banda_a', format('SELECT public.process_ledger_entry(%L,100000,''deposit'',''credit'')', loser)) AS t(r jsonb);
   PERFORM public.dblink_exec('banda_a', 'BEGIN');
   q := format('SELECT public.transfer_pique_banda(%L,%L,%L::jsonb,%L,''{}''::jsonb)', op, winner,

@@ -100,6 +100,36 @@ describe('AdminUsersPage', () => {
     mockGetUsersList.mockResolvedValue(users)
   })
 
+  it('no asocia dispositivos sin huella y distingue una sanción sin motivo', async () => {
+    const rows = [
+      { ...users[0]!, username: '', devices: undefined },
+      { ...users[1]!, username: '', devices: [{ id: 'dev', fingerprint: '', is_trusted: false }], ban_reason: null },
+    ]
+    mockGetUsersList.mockResolvedValue(rows as unknown as Awaited<ReturnType<typeof getUsersList>>)
+    const view = render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
+    expect(screen.getAllByRole('button', { name: 'Mensaje para Ana Mesa' })).toHaveLength(2)
+    expect(screen.getAllByText('Sancionado')).toHaveLength(2)
+    expect(screen.queryByText('"Fraude"')).not.toBeInTheDocument()
+    view.rerender(await AdminUsersPage({ searchParams: Promise.resolve({ q: 'fraud' }) }))
+    expect(screen.getByText('Ningún usuario coincide')).toBeVisible()
+  })
+
+  it('indica un fallo del directorio si la acción rechaza sin mensaje', async () => {
+    mockGetUsersList.mockRejectedValueOnce(null)
+    render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
+    expect(screen.getByText('No se pudo cargar el directorio')).toBeVisible()
+    expect(screen.getByText('Error desconocido')).toBeVisible()
+    expect(screen.queryByText('Ningún usuario coincide')).not.toBeInTheDocument()
+  })
+
+  it('busca el código exacto y muestra el teléfono correspondiente', async () => {
+    const rows = [{ ...users[0]!, display_reference: 'J-57' }, { ...users[1]!, display_reference: 'J-570' }]
+    mockGetUsersList.mockResolvedValueOnce(rows)
+    render(await AdminUsersPage({ searchParams: Promise.resolve({ q: 'j57' }) }))
+    expect(screen.getAllByText('J-57 · 300123')).toHaveLength(2)
+    expect(screen.queryByText('Beto Bloqueado')).not.toBeInTheDocument()
+  })
+
   it('fuerza render dinamico sin cache', () => {
     expect(dynamic).toBe('force-dynamic')
     expect(revalidate).toBe(0)

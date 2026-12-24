@@ -21,6 +21,11 @@ for (const viewport of viewports) {
     })
     page.on('pageerror', error => pageErrors.push(error.message))
 
+    // Los dos scripts de telemetría de Next en desarrollo requieren Internet.
+    // El resto de recursos y errores del navegador siguen bajo observación.
+    await page.route(/^https:\/\/va\.vercel-scripts\.com\/v1\/(?:speed-insights\/)?script\.debug\.js$/, route =>
+      route.fulfill({ contentType: 'application/javascript', body: '' }),
+    )
     await page.setViewportSize({ width: viewport.width, height: viewport.height })
     await page.goto('/play/demo', { waitUntil: 'networkidle' })
 

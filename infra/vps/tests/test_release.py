@@ -133,6 +133,10 @@ esac
         self.stub('stat', '[[ "$2" == "%a" ]] && echo 600 || echo root:root')
         self.stub('docker', '''
 case "$*" in
+  "login ghcr.io -u prueba --password-stdin")
+    # Consumir la tubería como Docker. Si se cierra antes del printf, pipefail devuelve 141.
+    IFS= read -r input || exit 1
+    [[ "$input" == solo-simulacro ]] || exit 1 ;;
   "ps --format {{.Names}}")
     [[ "$STABLE" != error ]] || exit 1
     if [[ "$STABLE" == yes || ( "$STABLE" == late && -f "$STATE.pull" ) ]]; then echo mesa-backend; fi

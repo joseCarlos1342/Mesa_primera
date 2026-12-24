@@ -50,15 +50,14 @@ function getEnvValue(name: EnvName): string | null {
   if (typeof window === 'undefined') return null
   if (!RUNTIME_PUBLIC_ENV_NAMES.has(name)) return null
 
-  const runtime = window.__MESA_PRIMERA_RUNTIME_ENV__
-  if (runtime) return runtime[name as RuntimePublicEnvName]?.trim() || null
-
   // Una respuesta 404 puede hidratar el panel sin ejecutar el script del layout.
   // Next solo sustituye accesos literales a las claves públicas al compilar.
-  if (name === 'NEXT_PUBLIC_SUPABASE_URL') return process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || null
-  if (name === 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') return process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() || null
-  if (name === 'NEXT_PUBLIC_SUPABASE_ANON_KEY') return process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || null
-  return null
+  const runtime = window.__MESA_PRIMERA_RUNTIME_ENV__ ?? {
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  }
+  return runtime[name as RuntimePublicEnvName]?.trim() || null
 }
 
 function resolveFirst(names: readonly EnvName[]): string | null {

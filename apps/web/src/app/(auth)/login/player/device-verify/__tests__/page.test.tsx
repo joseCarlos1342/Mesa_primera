@@ -34,6 +34,13 @@ describe('DeviceVerifyPage', () => {
     mockUseActionState.mockReturnValue([null, formAction, false])
   })
 
+  it('asocia el rechazo al código sin mostrar el número del destinatario', () => {
+    mockUseActionState.mockReturnValue([{ fieldErrors: { token: 'Código vencido' } }, jest.fn(), false])
+    const { container } = render(<DeviceVerifyPage />)
+    expect(screen.getByText('Código vencido')).toBeVisible()
+    expect(container.querySelector('input[name="phone"]')).toBeNull()
+  })
+
   it('renderiza verificacion de dispositivo y fija el flujo device-verify', () => {
     const { container } = render(<DeviceVerifyPage />)
 

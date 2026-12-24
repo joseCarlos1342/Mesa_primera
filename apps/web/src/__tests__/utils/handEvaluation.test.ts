@@ -165,3 +165,14 @@ describe('evaluateHand', () => {
     });
   });
 });
+
+it('calcula el mismo puntaje con nombres de palo o códigos abreviados', () => {
+  const expected = { type: 'PRIMERA', points: 68 }
+  expect(evaluateHand('7-Oros,1-Copas,6-Espadas,3-Bastos')).toEqual(expected)
+  expect(evaluateHand('3-B,6-E,1-C,7-O')).toEqual(expected)
+})
+
+it('un valor sin puntaje no aumenta ni invalida la suma de cartas conocidas', () => {
+  expect(evaluateHand('99-O,7-O')).toEqual({ type: 'NINGUNA', points: 21 })
+  expect(evaluateHand('99-O,1-C,6-E,3-B').points).toBe(47)
+})

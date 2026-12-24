@@ -1,6 +1,9 @@
+import { useSearchParams } from 'next/navigation'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useActionState } from 'react'
 import AdminLoginPage from '../page'
+
+jest.mock('next/navigation', () => ({ useSearchParams: jest.fn() }))
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
@@ -66,5 +69,11 @@ describe('AdminLoginPage', () => {
     expect(email.className).toContain('border-adm-success/70')
     expect(password.className).toContain('border-adm-success/70')
     expect(screen.getAllByTestId('field-valid')).toHaveLength(2)
+  })
+
+  it('avisa que el alta asistida necesita aprobación y segundo factor', () => {
+    ;(useSearchParams as jest.Mock).mockReturnValueOnce(new URLSearchParams('alta=pendiente'))
+    render(<AdminLoginPage />)
+    expect(screen.getByRole('status')).toHaveTextContent(/espera la aprobación.*segundo factor/i)
   })
 })

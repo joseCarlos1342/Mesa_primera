@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
@@ -10,6 +11,7 @@ import {
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -63,7 +65,7 @@ async function bet5000(player: QaPlayer): Promise<void> {
   const plusBtn = page.getByRole('button', { name: /^\+$/ }).first()
   await expect(plusBtn).toBeVisible({ timeout: 5_000 })
   await plusBtn.click()
-  const confirmBtn = page.getByRole('button', { name: /^IR!\s*\$5[.,]000/i }).first()
+  const confirmBtn = page.getByRole('button', { name: /^IR!\s+5\.000$/i }).first()
   await expect(confirmBtn).toBeVisible({ timeout: 5_000 })
   await confirmBtn.click()
 }
@@ -249,7 +251,7 @@ async function playLote16Hand(
 
       // PIQUE fijo ("VOY $..."). En el último VOY del pique (que dispara COMPLETAR = reparto de 4 cartas),
       // recargar concurrentemente el navegador de otro jugador para probar reconexión durante reparto + acción concurrente.
-      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s*\$/i }).first()
+      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s+[\d.,]+$/i }).first()
       if (await voyFixedBtn.isVisible().catch(() => false)) {
         piqueVoyClicks += 1
         if (triggerReconnectDuringDeal && !res.didReconnectDuringDeal && piqueVoyClicks === players.length - 1) {
@@ -373,7 +375,7 @@ async function playLote16Hand(
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 
@@ -403,7 +405,7 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
       let verifiedReconnect = false
       let verifiedTieAndConcurrentClose = false
 
-      for (let round = 1; round <= 10 && (!verifiedReconnect || !verifiedTieAndConcurrentClose); round++) {
+      for (let round = 1; round <= limiteDeManos(10) && (!verifiedReconnect || !verifiedTieAndConcurrentClose); round++) {
         const gamesBefore = getKnownGameIds(allIds)
         const walletsBefore = getWallets(allIds)
 
@@ -435,6 +437,7 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
         }
 
         const mci = await verifyHandMCI({
+          expectedDeal: 16,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,

@@ -124,7 +124,7 @@ export function WaitingRoom({
                 Sala de espera
               </h2>
             </div>
-            {room && me && !me.isWaiting && me.connected !== false && !myLobbyStatus && countdown === -1 && recipients.length > 0 && (
+            {room && me && !me.isWaiting && me.connected !== false && !myLobbyStatus && countdown === -1 && (
               <TransferModal balance={me.chips} table={{ room, recipients, minEntry }}
                 className={`${smallButton} gap-2 [@media(max-height:480px)]:px-2 [@media(max-width:760px)]:[&_svg]:hidden [@media(max-width:760px)]:text-sm [@media(max-height:350px)]:min-h-[44px] border-brand-gold-dark text-text-premium hover:border-brand-gold`} />
             )}

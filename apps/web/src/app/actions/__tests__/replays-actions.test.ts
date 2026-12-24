@@ -110,6 +110,55 @@ describe('replay actions', () => {
     global.fetch = originalFetch
   })
 
+  it.each([
+    [{ from: '2026-07-01' }, '2026-07-01T00:00:00.000Z', null],
+    [{ to: '2026-07-02' }, null, '2026-07-02T23:59:59.999Z'],
+  ] as const)('deja abierto el lado no indicado de la fecha %j', async (filter, from, to) => {
+    const client = queuedSupabase({ rpc: jest.fn().mockResolvedValue({ data: null, error: null }) })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(getPlayerReplays({ period: 'all', ...filter })).resolves.toEqual([])
+    expect(client.rpc).toHaveBeenCalledWith('get_player_replays',
+      { p_user_id: user.id, p_limit: 100, p_from: from, p_to: to })
+  })
+
+  it('no convierte una repetición de primera versión a segunda al recuperar sus cuadros', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: [replayRow()], error: null })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ rpc }))
+    const service = adminFramesClient({ version: 1, frames: [{ phase: 'PIQUE', hint: { cards: ['1-O'], kind: 'aviso' } }] })
+    ;(createAdminClient as jest.Mock).mockResolvedValue(service)
+    await expect(getPlayerReplayDetail('game-1')).resolves.toMatchObject({
+      version: 1, frames: [{ phase: 'PIQUE', hint: { kind: 'aviso' } }],
+    })
+    expect(service.eq).toHaveBeenCalledWith('game_id', 'game-1')
+  })
+
+  it('no consulta repeticiones del jugador si Auth entrega un titular con error', async () => {
+    const client = queuedSupabase()
+    client.auth.getUser.mockResolvedValue({ data: { user }, error: new Error('sesión vencida') })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(getPlayerReplays()).resolves.toEqual([])
+    await expect(getPlayerMesaReplays()).resolves.toEqual({ ok: false, code: 'unauthenticated' })
+    await expect(getPlayerReplaysForRoom('room-1')).resolves.toEqual({ ok: false, code: 'unauthenticated' })
+    await expect(getPlayerReplayDetail('game-1')).resolves.toBeNull()
+    expect(client.rpc).not.toHaveBeenCalled()
+    expect(createAdminClient).not.toHaveBeenCalled()
+  })
+
+  it.each(['sesión', 'perfil', 'MFA'])('exige confirmación de %s antes de leer repeticiones administrativas', async step => {
+    const profile = profileRoleQuery()
+    const client = queuedSupabase({ authUser: admin, tables: { profiles: [profile] } })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    const error = { message: 'lectura fallida' }
+    if (step === 'sesión') client.auth.getUser.mockResolvedValueOnce({ data: { user: admin }, error })
+    if (step === 'perfil') profile.single.mockResolvedValueOnce({ data: { role: 'admin' }, error })
+    if (step === 'MFA') client.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: { currentLevel: 'aal2' }, error })
+    await expect(getAllReplays()).rejects.toThrow(
+      step === 'sesión' ? 'No autenticado' : step === 'perfil' ? 'No autorizado' : 'Se requiere autenticación multifactor',
+    )
+    expect(client.rpc).not.toHaveBeenCalled()
+    expect(createAdminClient).not.toHaveBeenCalled()
+  })
+
   it('devuelve replays de jugador desde RPC con user id y límite', async () => {
     const data = [{ game_id: 'game-1', net_result: 5000 }]
     const rpc = jest.fn().mockResolvedValue({ data, error: null })

@@ -24,7 +24,8 @@ const EXTERNAL_TYPES = new Set(EXTERNAL_WALLET_MOVEMENT_TYPES);
 
 interface RoomWalletState {
   cursors: Map<string, number>;
-  inFlight: Map<string, Promise<number>>;
+  inFlight: Map<string, Promise<number | null>>;
+  deposits: Map<string, number>;
 }
 
 const roomStates = new WeakMap<MesaRoom, RoomWalletState>();
@@ -32,7 +33,7 @@ const roomStates = new WeakMap<MesaRoom, RoomWalletState>();
 function stateOf(room: MesaRoom): RoomWalletState {
   let state = roomStates.get(room);
   if (!state) {
-    state = { cursors: new Map(), inFlight: new Map() };
+    state = { cursors: new Map(), inFlight: new Map(), deposits: new Map() };
     roomStates.set(room, state);
   }
   return state;
@@ -61,6 +62,18 @@ export function hasWalletCursor(room: MesaRoom, userId: string): boolean {
 export function clearWalletCursor(room: MesaRoom, userId: string): void {
   if (!userId) return;
   stateOf(room).cursors.delete(userId);
+  stateOf(room).deposits.delete(userId);
+}
+
+/** El transporte puede cambiar durante la lectura del ledger. */
+export function walletClient(room: MesaRoom, sessionId: string) {
+  const client = room.clientMap.get(sessionId);
+  return client?.sessionId === sessionId && !room.spectators.has(sessionId) ? client : undefined;
+}
+
+/** Último depósito aplicado, aunque la notificación de Redis se adelante al sondeo. */
+export function lastCreditedDeposit(room: MesaRoom, userId: string) {
+  return stateOf(room).deposits.get(userId);
 }
 
 /** Indica si hay alguna lectura externa de ledger aún en vuelo en esta sala. */
@@ -69,31 +82,33 @@ export function hasPendingWalletSync(room: MesaRoom): boolean {
   return Boolean(state && state.inFlight.size > 0);
 }
 
-async function applyExternalMovements(room: MesaRoom, userId: string): Promise<number> {
+async function applyExternalMovements(room: MesaRoom, userId: string): Promise<number | null> {
   const state = stateOf(room);
   const startCursor = state.cursors.get(userId);
-  if (startCursor === undefined) return 0;
+  if (startCursor === undefined) return null;
 
   let rows;
   try {
     rows = await SupabaseService.getExternalWalletMovements(userId, startCursor);
   } catch (err) {
     console.warn('[WalletSync] Falló la lectura del ledger.');
-    return 0;
+    return null;
   }
-  if (!rows || rows.length === 0) return 0;
+  if (!rows) return null;
 
   // El cursor pudo reiniciarse durante la espera (reingreso en LOBBY con saldo nuevo).
   let cursor = state.cursors.get(userId);
-  if (cursor === undefined) return 0;
+  if (cursor === undefined) return null;
   const entry = findPlayerByUserId(room, userId);
-  if (!entry) return 0;
+  if (!entry) return null;
   const [sessionId, player] = entry;
 
   let delta = 0;
+  let deposit: number | undefined;
   for (const row of rows) {
     if (row.sequence <= cursor || !EXTERNAL_TYPES.has(row.type) || row.amount_cents <= 0) continue;
     delta += row.direction === "credit" ? row.amount_cents : -row.amount_cents;
+    if (row.type === "deposit" && row.direction === "credit") deposit = row.sequence;
     cursor = row.sequence;
   }
   if (delta !== 0 && ((room.pendingPiqueSettlement && room.hasPendingPiqueSettlementForUser(userId))
@@ -104,9 +119,10 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
       room.lockForFinancialReview('Mesa bloqueada: cambio de saldo durante una liquidación.');
       void AlertService.recoveryManualReview(room.currentGameId, room.roomId).catch(() => undefined);
     }
-    return 0;
+    return null;
   }
   state.cursors.set(userId, cursor);
+  if (deposit !== undefined) state.deposits.set(userId, deposit);
   if (delta === 0) return 0;
 
   const before = player.chips;
@@ -115,22 +131,34 @@ async function applyExternalMovements(room: MesaRoom, userId: string): Promise<n
     console.warn('[WalletSync] El ajuste supera las fichas libres de la mesa.');
   }
 
-  room.clientMap.get(sessionId)?.send("wallet-updated", { deltaCents: delta, chips: player.chips });
+  // El cursor ya avanzó. Un fallo del transporte no revierte un movimiento confirmado.
+  try {
+    walletClient(room, sessionId)?.send("wallet-updated", { deltaCents: delta, chips: player.chips });
+  } catch {
+    console.warn('[WalletSync] No se pudo notificar el cambio de saldo.');
+  }
   // Una recarga acreditada puede sacar al jugador del flujo sin saldo.
-  room.onPlayerChipsChanged?.(sessionId);
+  void room.onPlayerChipsChanged?.(sessionId)?.catch(() => {
+    console.warn('[WalletSync] No se pudo reevaluar el asiento.');
+  });
   return player.chips - before;
 }
 
 /** Aplica los movimientos externos pendientes del usuario. Devuelve el cambio en fichas. */
 export function syncPlayerWallet(room: MesaRoom, userId: string): Promise<number> {
-  if (!userId) return Promise.resolve(0);
+  return syncPlayerWalletChecked(room, userId).then(delta => delta ?? 0);
+}
+
+/** null significa que no hay una lectura confirmada para tomar decisiones sobre el asiento. */
+export function syncPlayerWalletChecked(room: MesaRoom, userId: string): Promise<number | null> {
+  if (!userId) return Promise.resolve(null);
   const state = stateOf(room);
-  if (!state.cursors.has(userId) && !state.inFlight.has(userId)) return Promise.resolve(0);
+  if (!state.cursors.has(userId) && !state.inFlight.has(userId)) return Promise.resolve(null);
   const previous = state.inFlight.get(userId) ?? Promise.resolve(0);
+  // Solo se encadenan promesas cuyo rechazo ya se maneja al entrar en la cola.
   const next = previous
-    .catch(() => 0)
     .then(() => applyExternalMovements(room, userId))
-    .catch(() => 0);
+    .catch(() => null);
   state.inFlight.set(userId, next);
   void next.finally(() => {
     if (state.inFlight.get(userId) === next) state.inFlight.delete(userId);

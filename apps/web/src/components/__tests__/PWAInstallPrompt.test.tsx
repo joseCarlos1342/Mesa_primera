@@ -69,6 +69,39 @@ describe('PWAInstallPrompt', () => {
     expect(dismissed.getByRole('button', { name: 'Instalar 4 Ases' })).toBeVisible()
   })
 
+  it('funciona en modo privado sin acceso a los almacenes del navegador', () => {
+    const read = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('modo privado') })
+    const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('modo privado') })
+    try {
+      render(<PWAInstallPrompt />)
+      act(() => { jest.advanceTimersByTime(2000) })
+      fireEvent.click(screen.getByRole('button', { name: /cerrar/i }))
+      expect(screen.queryByRole('region', { name: 'Instalar la app' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Instalar 4 Ases' })).toBeVisible()
+      fireEvent(window, new Event('appinstalled'))
+      expect(screen.queryByRole('button', { name: 'Instalar 4 Ases' })).toBeNull()
+      expect(write).toHaveBeenCalled()
+    } finally {
+      read.mockRestore()
+      write.mockRestore()
+    }
+  })
+
+  it('consume cada solicitud nativa una vez aunque tarde o falle', async () => {
+    const pending = Promise.withResolvers<void>()
+    const prompt = jest.fn().mockReturnValueOnce(pending.promise)
+    const event = Object.assign(new Event('beforeinstallprompt'), { prompt, userChoice: Promise.resolve({ outcome: 'dismissed' }) })
+    render(<PWAInstallPrompt />)
+    fireEvent(window, event)
+    act(() => { jest.advanceTimersByTime(2000) })
+    const install = screen.getByRole('button', { name: /instalar app/i })
+    fireEvent.click(install)
+    fireEvent.click(install)
+    expect(prompt).toHaveBeenCalledTimes(1)
+    await act(async () => pending.reject(new Error('privado')))
+    expect(screen.queryByRole('button', { name: /instalar app/i })).toBeNull()
+  })
+
   it('muestra banner cuando recibe beforeinstallprompt y permite instalar', async () => {
     const prompt = jest.fn().mockResolvedValue(undefined)
     const event = new Event('beforeinstallprompt') as Event & {

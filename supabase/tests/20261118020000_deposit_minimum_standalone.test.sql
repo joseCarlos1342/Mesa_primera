@@ -4,6 +4,8 @@
 -- actualizaciones de solicitudes antiguas (aprobar/rechazar) no se bloquean.
 \set ON_ERROR_STOP on
 BEGIN;
+CREATE ROLE anon;
+CREATE ROLE authenticated;
 SET LOCAL statement_timeout='20s';
 CREATE TABLE public.deposit_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL,
   amount_cents integer NOT NULL, status text NOT NULL DEFAULT 'pending', proof_url text, created_at timestamptz DEFAULT now());

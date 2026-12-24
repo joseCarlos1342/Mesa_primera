@@ -171,4 +171,27 @@ describe('loginWithPin coverage', () => {
     })
     expect(redirect).toHaveBeenCalledWith('/login/player/device-verify')
   })
+
+  it('cierra la sesión de una cuenta suspendida antes de consultar el dispositivo', async () => {
+    const client = buildSupabase()
+    client.rpc.mockResolvedValueOnce({ data: { blocked: true, expires_at: '2031-06-01T00:00:00Z' } })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(loginWithPin(null, buildFormData({ phone: TEST_PHONE_LOCAL, pin: '123456' })))
+      .resolves.toEqual({ error: expect.stringContaining('Motivo: sanción administrativa') })
+    expect(client.rpc).toHaveBeenCalledTimes(1)
+    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+  })
+
+  it.each(['sesión', 'cupo'])('no envía SMS cuando falla la comprobación de %s', async failure => {
+    const client = buildSupabase()
+    mockCookieGet.mockReturnValue(undefined)
+    if (failure === 'sesión') client.auth.signOut.mockResolvedValueOnce({ error: { code: 'auth_error' } })
+    else (reserveBetaSms as jest.Mock).mockResolvedValueOnce(null)
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(loginWithPin(null, buildFormData({ phone: TEST_PHONE_LOCAL, pin: '123456' })))
+      .resolves.toEqual({ error: expect.stringContaining(failure === 'sesión' ? 'servidor de autenticación' : 'en pausa') })
+    expect(client.auth.signInWithOtp).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
+  })
 })

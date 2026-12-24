@@ -51,6 +51,23 @@ describe('GananciasPage', () => {
     jest.clearAllMocks()
   })
 
+  it('preserva el historial al fallar la serie diaria y usa la primera página por defecto', async () => {
+    const { getAdminDashboardMetrics } = jest.requireMock('@/app/actions/admin-dashboard-metrics')
+    getAdminDashboardMetrics.mockRejectedValueOnce(new Error('serie no disponible'))
+    mockGetAdminRakeData.mockResolvedValueOnce({
+      entries: [{
+        id: 'rake-3', user_id: 'u1', game_id: 'game-1', table_id: 'table-1', amount_cents: 50,
+        metadata: {}, created_at: '2026-05-25T10:00:00.000Z', winner_username: 'Ana', win_amount: 950,
+      }],
+      totalCount: 1, stats: { totalRake: 50, totalRake24h: 50, totalRake7d: 50, rakeCount: 1 },
+    })
+    render(await GananciasPage({ searchParams: Promise.resolve({}) }))
+    expect(mockGetAdminRakeData).toHaveBeenCalledWith(1, 50)
+    expect(screen.queryByText('Rake diario')).not.toBeInTheDocument()
+    expect(screen.getByText('Partida game-1')).toBeVisible()
+    expect(screen.getByTitle('game-1')).toHaveTextContent('game-1')
+  })
+
   it('renderiza estadisticas, comisiones y paginacion', async () => {
     mockGetAdminRakeData.mockResolvedValue({
       entries: [

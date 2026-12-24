@@ -121,6 +121,50 @@ describe('social actions', () => {
     expect(rpc).toHaveBeenCalledWith('search_player_aliases', { p_query: 'ana' })
   })
 
+  it('no arrastra amistades anteriores cuando la RPC devuelve nulo', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: null, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ auth: buildAuth(), rpc })
+    await expect(getFriendships()).resolves.toEqual({ friends: [], pendingIncoming: [], pendingOutgoing: [] })
+    expect(rpc).toHaveBeenCalledWith('my_player_friendships')
+  })
+
+  it.each([null, 7, {}, ['texto']])('rechaza entradas no textuales antes de abrir sesión (%j)', async input => {
+    const value = input as unknown as string
+    await expect(sendDirectMessage('u2', value)).resolves.toEqual({ error: 'El mensaje no puede estar vacío' })
+    await expect(updateFriendNickname('f1', value)).resolves.toEqual({ error: 'Apodo inválido' })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it('rechaza el apodo si hay error incluso al recibir una fila', async () => {
+    const single = jest.fn().mockResolvedValue({ data: { user_id: currentUser.id, friend_id: 'u3' }, error: { message: 'denegado' } })
+    const client = queuedSupabase({ friendships: [{ select: () => ({ eq: () => ({ single }) }) }] })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(updateFriendNickname('f1', 'Compañero')).resolves.toEqual({ error: 'Amistad no encontrada' })
+    expect(client.from).toHaveBeenCalledTimes(1)
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('no actualiza apodos para una amistad de terceros', async () => {
+    const single = jest.fn().mockResolvedValue({ data: { user_id: 'u2', friend_id: 'u3' }, error: null })
+    const client = queuedSupabase({ friendships: [{ select: () => ({ eq: () => ({ single }) }) }] })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    await expect(updateFriendNickname('f1', 'Compañero')).resolves.toEqual({ error: 'Amistad no encontrada' })
+    expect(client.from).toHaveBeenCalledTimes(1)
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('notifica por RPC sin exponer el mensaje, incluso si el remitente no tiene alias', async () => {
+    const single = jest.fn().mockResolvedValue({ data: { id: 'm1' }, error: null })
+    const insert = jest.fn().mockReturnValue({ select: () => ({ single }) })
+    const rpc = jest.fn().mockResolvedValue({ error: null })
+    const client = queuedSupabase({ direct_messages: [{ insert }] }, { ...currentUser, email: '', user_metadata: {} })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...client, rpc })
+    await expect(sendDirectMessage('u2', ' mensaje privado ')).resolves.toEqual({ success: true, message: { id: 'm1' } })
+    expect(insert).toHaveBeenCalledWith({ sender_id: currentUser.id, receiver_id: 'u2', content: 'mensaje privado' })
+    expect(rpc).toHaveBeenCalledWith('notify_social_user', { p_type: 'direct_message', p_user_id: 'u2' })
+    expect(client.from).toHaveBeenCalledTimes(1)
+  })
+
   it('clasifica amistades aceptadas, pendientes entrantes y pendientes salientes', async () => {
     const friendships = [
       {
@@ -294,6 +338,13 @@ describe('social actions', () => {
     expect(revalidatePath).toHaveBeenCalledWith('/friends')
   })
 
+  it('rechaza el borrador de otra cuenta antes de escribir mensajes o notificaciones', async () => {
+    const supabase = queuedSupabase({})
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    await expect(sendDirectMessage('friend-1', 'Privado', 'otra')).resolves.toMatchObject({ accountChanged: true })
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
   it('envía mensaje directo y crea notificación truncada para el receptor', async () => {
     const message = 'x'.repeat(60)
     const single = jest.fn().mockResolvedValue({ data: { id: 'message-1', content: message }, error: null })
@@ -305,7 +356,7 @@ describe('social actions', () => {
       notifications: [{ insert: notificationInsert }],
     }))
 
-    const result = await sendDirectMessage('friend-1', message)
+    const result = await sendDirectMessage('friend-1', message, 'user-123')
 
     expect(result).toEqual({ success: true, message: { id: 'message-1', content: message } })
     expect(messageInsert).toHaveBeenCalledWith({ sender_id: 'user-123', receiver_id: 'friend-1', content: message })

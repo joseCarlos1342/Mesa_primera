@@ -37,14 +37,9 @@ function normalizeSnapshot(value: unknown): WalletSnapshot | null {
   const balance = candidate.wallet?.balance_cents
   if (typeof balance !== 'number' || !Number.isFinite(balance)) return null
   return {
-    wallet: candidate.wallet as WalletSnapshot['wallet'],
+    wallet: { balance_cents: balance },
     transactions: Array.isArray(candidate.transactions) ? (candidate.transactions as PlayerTransaction[]) : [],
   }
-}
-
-function readBalance(snapshot: WalletSnapshot): number | null {
-  const balance = snapshot.wallet?.balance_cents
-  return typeof balance === 'number' && Number.isFinite(balance) ? balance : null
 }
 
 export function PlayerDashboard({ initialData, initialAccessError, stats }: PlayerDashboardProps) {
@@ -103,7 +98,7 @@ export function PlayerDashboard({ initialData, initialAccessError, stats }: Play
 
   const accessError = state.status === 'error' ? state.accessError : undefined
   const snapshot = state.status === 'ready' ? state.snapshot : null
-  const balance = snapshot ? readBalance(snapshot) : null
+  const balance = snapshot?.wallet?.balance_cents ?? null
   const recent = (snapshot?.transactions ?? []).slice(0, 3)
   const welcomeId = snapshot?.transactions.find(tx => tx.type === 'demo_welcome')?.id
 

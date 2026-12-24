@@ -33,6 +33,72 @@ function send(body: string, signature = sign('request:' + origin + ':' + body)) 
 function packet(...args: unknown[]) { return JSON.stringify([Date.now(), randomUUID(), ...args]) }
 
 describe('servicio privado de coordinación de Beta 1', () => {
+  it('arranca con el cliente de coordinación y desconecta Redis después de cerrar HTTP', async () => {
+    const disconnect = vi.fn()
+    const listen = vi.fn()
+    const close = vi.fn()
+    const client = vi.fn()
+    const on = vi.fn()
+    const log = vi.spyOn(console,'error').mockImplementation(()=>{})
+    const once = vi.spyOn(process,'once')
+    vi.stubEnv('MESA_BETA_TARGET','beta1-demo')
+    vi.stubEnv('MESA_BETA_REDIS_ORIGIN',origin)
+    vi.stubEnv('MESA_BETA_REDIS_KEY',secret)
+    vi.stubEnv('MESA_BETA_BRIDGE_PASSWORD','b'.repeat(64))
+    vi.stubEnv('REDIS_URL',undefined)
+    vi.stubEnv('REDIS_PASSWORD',undefined)
+    vi.doMock('ioredis',()=>({default:class {
+      constructor(options: unknown) {client(options)}
+      on=on
+      disconnect=disconnect
+    }}))
+    vi.doMock('../beta-bridge',()=>({bridgeConfig,createBridge:()=>({listen,close})}))
+    vi.resetModules()
+    try {
+      await import('../../beta-bridge.js')
+      expect(client).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        host:'mesa-beta1-redis',port:6380,username:'beta-web',enableOfflineQueue:false,
+        autoResendUnfulfilledCommands:false,maxRetriesPerRequest:0,commandTimeout:1800,
+      }))
+      expect(listen).toHaveBeenCalledExactlyOnceWith(8080,'0.0.0.0')
+      expect(on).toHaveBeenCalledExactlyOnceWith('error',expect.any(Function))
+      on.mock.calls[0][1](Error('detalle privado'))
+      expect(log).toHaveBeenCalledExactlyOnceWith('Redis de coordinación no disponible')
+      expect(once).toHaveBeenCalledWith('SIGTERM',expect.any(Function))
+      const stop = once.mock.calls.find(([event])=>event==='SIGTERM')?.[1]
+      if (!stop) throw Error('Falta el cierre del puente')
+      stop('SIGTERM')
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(disconnect).not.toHaveBeenCalled()
+      close.mock.calls[0][0]()
+      expect(disconnect).toHaveBeenCalledTimes(1)
+    } finally {
+      const listener = once.mock.calls.find(([event])=>event==='SIGTERM')?.[1]
+      if (listener) process.off('SIGTERM',listener)
+      once.mockRestore()
+      log.mockRestore()
+      vi.doUnmock('ioredis')
+      vi.doUnmock('../beta-bridge')
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
+  })
+
+  it('el límite de coordinación admite 200 solicitudes por segundo y reinicia la ventana', async () => {
+    const clock=vi.spyOn(Date,'now').mockReturnValue(1_000_000)
+    try {
+      const sendInvalid = async () => (await send('{')).status
+      expect((await fetch(url,{method:'POST',body:'texto'})).status).toBe(415)
+      for (let i=0;i<200;i++) expect(await sendInvalid()).toBe(400)
+      expect(await sendInvalid()).toBe(429)
+      clock.mockReturnValue(1_001_000)
+      expect(await sendInvalid()).toBe(400)
+      expect(db.set).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('solo arranca con identidad, origen y contraseña específicos', () => {
     const env = { MESA_BETA_TARGET: 'beta1-demo', MESA_BETA_REDIS_KEY: secret,
       MESA_BETA_REDIS_ORIGIN: origin, MESA_BETA_BRIDGE_PASSWORD: 'b'.repeat(64) }

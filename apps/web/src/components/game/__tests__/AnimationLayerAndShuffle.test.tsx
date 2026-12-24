@@ -126,6 +126,9 @@ describe('AnimationLayer', () => {
       window.dispatchEvent(new CustomEvent('animate-deal', {
         detail: { toPlayerId: 'missing', cards: ['1-Oros'] },
       }))
+      window.dispatchEvent(new CustomEvent('animate-discard', {
+        detail: { fromPlayerId: 'missing', cards: ['7-Oros'] },
+      }))
     })
 
     expect(container).toBeEmptyDOMElement()
@@ -149,6 +152,18 @@ describe('ShuffleAnimation', () => {
       jest.runOnlyPendingTimers()
     })
     jest.useRealTimers()
+  })
+
+  it('omite el barajado con el mazo incompleto o al desmontar', () => {
+    const { container, unmount } = render(<ShuffleAnimation />)
+    const card = container.querySelector('.sc')!
+    card.remove()
+    expect(container.querySelectorAll('.sc')).toHaveLength(9)
+    useGSAPCallback?.()
+    expect(gsap.matchMedia).not.toHaveBeenCalled()
+    unmount()
+    useGSAPCallback?.()
+    expect(gsap.timeline).not.toHaveBeenCalled()
   })
 
   it('renderiza banner y diez cartas de barajado', () => {

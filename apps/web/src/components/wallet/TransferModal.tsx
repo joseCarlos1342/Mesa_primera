@@ -178,8 +178,10 @@ export function TransferModal({ balance, used, table, className }: Props) {
     if (!active.current) setOpen(false)
   }
 
-  const unavailable = !done && step === 'review' && request && table && !table.recipients.some(p =>
+  const unavailable = !done && (step === 'review' || retry) && request && table && !table.recipients.some(p =>
     p.id === request.recipient.id && p.username === request.recipient.username)
+  // Mantener montada la orden aunque se desconecte el último destinatario.
+  if (!open && !retry && table?.recipients.length === 0) return null
   const checking = editing && pending
   const title = done ? 'Envío confirmado' : editing || blocked ? 'Enviar fichas' : 'Revisa tu envío'
 
@@ -255,8 +257,12 @@ export function TransferModal({ balance, used, table, className }: Props) {
             )}
           </div>
         )}
-        {unavailable && <p role="alert">El jugador salió de la mesa. Elige otro destinatario.</p>}
-        {error && (
+        {unavailable && (
+          <p role="alert">{retry
+            ? 'El jugador se desconectó. Consulta el historial o espera a que vuelva al mismo asiento.'
+            : 'El jugador salió de la mesa. Elige otro destinatario.'}</p>
+        )}
+        {error && !unavailable && (
           <p role="alert" ref={alertRef} tabIndex={-1} className="mt-3 border-l-2 border-brand-gold pl-3 text-lg font-semibold text-text-premium">
             {error}
           </p>

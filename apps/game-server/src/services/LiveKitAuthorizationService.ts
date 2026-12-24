@@ -50,18 +50,21 @@ export function createLiveKitAuthorizationHandler(
     }
 
     const body = req.body as { roomId?: unknown; userId?: unknown } | undefined;
-    if (!body || !ROOM_ID_PATTERN.test(String(body.roomId ?? '')) || !isValidRequestValue(body.userId)) {
+    if (!body || typeof body.roomId !== 'string' || !ROOM_ID_PATTERN.test(body.roomId) || !isValidRequestValue(body.userId)) {
       res.status(400).json({ ok: false, error: 'Invalid request' });
       return;
     }
 
     try {
-      const result = await authorize(String(body.roomId), body.userId);
+      const result = await authorize(body.roomId, body.userId);
       if (!result.authorized) {
         res.status(403).json({ ok: false, authorized: false });
         return;
       }
-      res.json({ ok: true, ...result });
+      // La respuesta interna puede incorporar otros campos del estado de juego.
+      res.json(result.role === 'player'
+        ? { ok: true, authorized: true, role: 'player', identity: result.identity }
+        : { ok: true, authorized: true, role: 'admin_spectator' });
     } catch {
       res.status(503).json({ ok: false, error: 'Authorization unavailable' });
     }

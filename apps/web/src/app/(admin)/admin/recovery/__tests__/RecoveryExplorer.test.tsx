@@ -57,6 +57,29 @@ describe('RecoveryExplorer', () => {
     mockUseRouter.mockReturnValue({ push, refresh } as unknown as ReturnType<typeof useRouter>)
   })
 
+  it('omite filtros vacíos y no interpreta un estado desconocido como cierre', () => {
+    const row = {
+      ...page.incidents[0]!, status: 'en_revision_externa', resolutionReason: null, resolvedAt: null, display_reference: 'INC-17',
+    }
+    render(<RecoveryExplorer page={{ ...page, incidents: [row as unknown as typeof page.incidents[number]] }} filters={{}} />)
+    expect(screen.getByText('Sin motivo registrado')).toBeVisible()
+    expect(screen.getByText(/Sin resolución registrada/)).toBeVisible()
+    expect(screen.getByText('en_revision_externa')).toBeVisible()
+    expect(screen.getByText('INC-17 · Juego ' + row.gameId)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Marcar como revisado' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('searchbox', { name: /buscar sala o juego/i }), { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: /aplicar filtros/i }))
+    expect(push).toHaveBeenCalledWith('/admin/recovery')
+  })
+
+  it('exporta el intervalo y la causa aplicados sin incluir el cursor de paginación', () => {
+    const filters = { cause: 'process_restart', from: '2026-07-01', to: '2026-07-31' }
+    render(<RecoveryExplorer page={page} filters={filters} />)
+    expect(screen.getByRole('link', { name: 'Exportar CSV' })).toHaveAttribute(
+      'href', '/api/admin/recovery/export?cause=process_restart&from=2026-07-01&to=2026-07-31'
+    )
+  })
+
   it('envía todos los filtros de búsqueda a la URL sin cargar el historial en cliente', () => {
     render(<RecoveryExplorer page={page} filters={{}} />)
 

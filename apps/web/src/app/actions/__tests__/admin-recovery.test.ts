@@ -28,7 +28,7 @@ function buildSupabase({ user = adminUser, role = 'admin', rpcResult = { data: [
   user?: typeof adminUser | null
   role?: string | null
   rpcResult?: { data: unknown; error: { message: string } | null }
-  recoveryRows?: { id: string; game_id: string; acknowledged_at: string | null }[]
+  recoveryRows?: { id: string; game_id: string; acknowledged_at: string | null }[] | null
   recoveryError?: { message: string } | null
 } = {}) {
   const profileQuery = profileRoleQuery(role)
@@ -127,8 +127,9 @@ describe('getAdminRecoveryIncidentPage', () => {
     jest.clearAllMocks()
   })
 
-  it('valida filtros y solicita una página terminal con cursor estable', async () => {
+  it.each([{ recoveryRows: [] }, { recoveryRows: null }])('valida filtros y cursor sin metadatos de incidencia (%j)', async ({ recoveryRows }) => {
     const supabase = buildSupabase({
+      recoveryRows,
       rpcResult: {
         data: [{
           game_id: '00000000-0000-0000-0000-000000000111',
@@ -400,6 +401,63 @@ describe('getAdminRecoveryIncidentExport', () => {
     await expect(getAdminRecoveryIncidentExport()).rejects.toThrow(
       'La exportación supera 5000 filas; acota los filtros'
     )
+  })
+})
+
+describe('recibos de recuperación', () => {
+  const id = '00000000-0000-4000-8000-000000000121'
+  const other = '00000000-0000-4000-8000-000000000122'
+  const timestamp = '2026-07-18T03:00:00.000Z'
+  const reason = 'Control manual de la operación solicitada'
+
+  beforeEach(() => { jest.clearAllMocks() })
+
+  it('descarta confirmaciones de otra sesión antes de tocar las RPC o el límite de reintentos', async () => {
+    const client = buildSupabase({ user: { id: 'otro-admin' } })
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    const input = { adminId: adminUser.id, reason, confirmed: true, incidentId: id, refundId: id }
+    const changed = { error: 'Cambió la sesión. Vuelve a revisar la operación.' }
+    expect(await closeRecoveryIncident(input)).toEqual(changed)
+    expect(await reconcileRecoveryRefund(input)).toEqual(changed)
+    expect(client.rpc).not.toHaveBeenCalled()
+    expect(checkRateLimit).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { success: 'false' }, { refund_id: other }, { ledger_id: '   ' },
+    { already_reconciled: 'false' }, { error: 'contradicción' },
+  ])('no confirma una conciliación con recibo inconsistente (%j)', async override => {
+    const data = { success: true, refund_id: id, ledger_id: other, already_reconciled: false, ...override }
+    const client = buildSupabase({ rpcResult: { data, error: null } })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(client)
+    expect(await reconcileRecoveryRefund({ refundId: id, reason })).toEqual({ error: 'No fue posible reconciliar el refund' })
+    expect(client.rpc).toHaveBeenCalledTimes(1)
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { success: 'false' }, { incident_id: other }, { acknowledged_at: 'fecha imposible' },
+    { already_acknowledged: 1 }, { error: 'contradicción' },
+  ])('no marca como revisado un incidente con recibo inconsistente (%j)', async override => {
+    const data = { success: true, incident_id: id, acknowledged_at: timestamp, already_acknowledged: false, ...override }
+    const client = buildSupabase({ rpcResult: { data, error: null } })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(client)
+    expect(await acknowledgeRecoveryIncident(id)).toEqual({ error: 'No fue posible reconocer el incidente' })
+    expect(client.rpc).toHaveBeenCalledTimes(1)
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { success: 'false' }, { incident_id: other }, { closed_at: 'fecha imposible' },
+    { already_closed: 'true' }, { error: 'contradicción' },
+  ])('no confirma un cierre con recibo inconsistente (%j)', async override => {
+    const data = { success: true, incident_id: id, closed_at: timestamp, already_closed: false, ...override }
+    const client = buildSupabase({ rpcResult: { data, error: null } })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(client)
+    expect(await closeRecoveryIncident({ incidentId: id, reason, confirmed: true })).toEqual({ error: 'No fue posible cerrar el incidente' })
+    expect(client.rpc).toHaveBeenCalledTimes(1)
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 })
 
@@ -708,4 +766,33 @@ describe('closeRecoveryIncident', () => {
     })).resolves.toEqual({ error: 'No fue posible cerrar el incidente' })
     expect(revalidatePath).not.toHaveBeenCalled()
   })
+})
+
+it.each([
+  ['INC-4', 'incident', 'partida', 'partida'],
+  ['INC-4', 'incident', null, 'INC-4'],
+  ['MAN-4', 'game', null, 'objetivo'],
+  ['M-4', 'room', null, 'objetivo'],
+  ['J-4', 'player', null, 'J-4'],
+])('busca %s de clase %s y destino %s con el filtro correcto', async (code, kind, target, expected) => {
+  const client = buildSupabase()
+  client.rpc.mockResolvedValueOnce({
+    data: { kind, id: 'objetivo', target, entries: [], created_at: '2026-07-01', replay: null },
+    error: null,
+  })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await getAdminRecoveryIncidentPage({ query: code! })
+  expect(client.rpc).toHaveBeenNthCalledWith(1, 'admin_tracking_find', { p_reference: code })
+  expect(client.rpc).toHaveBeenNthCalledWith(2, 'list_admin_recovery_incidents_v2', expect.objectContaining({ p_query: expected }))
+})
+
+it('muestra el código del asiento que confirmó el reembolso', async () => {
+  const client = buildSupabase()
+  client.rpc.mockResolvedValueOnce({ data: [{ refund_id: 'r1', ledger_id: 'l1', amount_cents: 500, status: 'completed' }] })
+    .mockResolvedValueOnce({ data: { l1: 'REC-7' } })
+  ;(createClient as jest.Mock).mockResolvedValue(client)
+  await expect(getAdminRecoveryRefunds('00000000-0000-4000-8000-000000000140')).resolves.toMatchObject([
+    { display_reference: 'REC-7', refundId: 'r1', ledgerId: 'l1', amountCents: 500 },
+  ])
+  expect(client.rpc).toHaveBeenLastCalledWith('tracking_labels', { p_kind: 'ledger', p_ids: ['l1'] })
 })

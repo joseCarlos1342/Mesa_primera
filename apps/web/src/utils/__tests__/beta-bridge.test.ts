@@ -76,6 +76,9 @@ describe('conexión privada de la web de Beta 1', () => {
 
   it('rechaza respuestas incompatibles y contadores inválidos', async () => {
     const { redis, checkDistributedRateLimit } = await import('../redis')
+    respond(null)
+    await expect(redis.setex('k', 60, 'v')).rejects.toThrow('Conexión privada no disponible')
+
     respond({ data: 'secreto' })
     await expect(redis.get('k')).rejects.toThrow('Conexión privada no disponible')
     respond(0)

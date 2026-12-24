@@ -1,3 +1,5 @@
+import { betaTargetError } from '@/lib/security/beta-target'
+
 import { getPublicSupabaseEnv } from '@/utils/supabase/env'
 
 describe('destino de Supabase inyectado en la página', () => {
@@ -10,6 +12,11 @@ describe('destino de Supabase inyectado en la página', () => {
   afterEach(() => {
     process.env = original
     delete window.__MESA_PRIMERA_RUNTIME_ENV__
+  })
+
+  it('exige el mismo destino compilado incluso sin inyección de la página', () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321'
+    expect(betaTargetError('http://localhost:54321')).toBe('Destino Supabase incompatible con Beta 1')
   })
 
   it('rechaza un proyecto distinto en el navegador', () => {

@@ -103,6 +103,30 @@ const entriesWithUnknowns = [
 ]
 
 describe('Ledger filters', () => {
+  it('busca el código de jugador completo sin confundir un prefijo con otra cuenta', () => {
+    const rows = [{ ...users[0]!, display_reference: 'J-100' }, { ...users[1]!, display_reference: 'J-1000' }]
+    render(<LedgerUsersFilter users={rows} />)
+    fireEvent.change(screen.getByPlaceholderText('Buscar jugador...'), { target: { value: 'j100' } })
+    expect(screen.getAllByText('Ana Rivera').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Beto Mesa')).not.toBeInTheDocument()
+  })
+
+  it('filtra por partida y solo limpia la consulta remota al confirmar fuera de composición', () => {
+    mockPush.mockClear()
+    const rows = [{ ...entries[0]!, game_id: 'partida-x' }, entries[1]!]
+    render(<LedgerTransactionsFilter entries={rows} initialSearch="PARTIDA-X" />)
+    expect(screen.getByText('Transacciones (1)')).toBeInTheDocument()
+    expect(screen.queryByText('Comision mesa final')).not.toBeInTheDocument()
+    const search = screen.getByPlaceholderText('Buscar...')
+    fireEvent.change(search, { target: { value: '' } })
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Tab' })
+    expect(mockPush).not.toHaveBeenCalled()
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(mockPush).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith('/admin/ledger')
+  })
+
   it('conserva la búsqueda local con Enter y consulta solo movimientos o UUID en el servidor', () => {
     mockPush.mockClear()
     render(<LedgerTransactionsFilter entries={entries} />)

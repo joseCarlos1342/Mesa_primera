@@ -1,18 +1,22 @@
-import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { enterPlayerCredentials } from './player-session'
+import { expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
+import { randomUUID, randomInt } from 'node:crypto'
 
 export const LOCAL_WEB_URL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000'
 export const LOCAL_SUPABASE_URL = process.env.E2E_SUPABASE_URL ?? 'http://127.0.0.1:54321'
 export const LOCAL_GAME_SERVER_URL = process.env.E2E_GAME_SERVER_URL ?? 'http://127.0.0.1:2567'
-export const LOCAL_PG_URL =
-  process.env.E2E_PG_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres'
-export const LOCAL_INTERNAL_SECRET =
-  process.env.E2E_INTERNAL_SECRET ?? 'local-e2e-internal-secret-qa'
-// Clave estándar del contenedor local de Supabase CLI (nunca producción).
-const LOCAL_SERVICE_ROLE_KEY =
-  process.env.E2E_SUPABASE_SERVICE_ROLE_KEY ??
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU'
+export const LOCAL_PG_URL = process.env.E2E_PG_URL?.trim() ?? ''
+export const LOCAL_INTERNAL_SECRET = process.env.E2E_INTERNAL_SECRET?.trim() ?? ''
+const LOCAL_SERVICE_ROLE_KEY = process.env.E2E_SUPABASE_SERVICE_ROLE_KEY?.trim()
+
+// Con cartas fijadas, el objetivo se comprueba en una sola mano por variante.
+export function limiteDeManos(aleatorias: number) {
+  return process.env.E2E_SCRIPTED_DEALS === 'local' ? 1 : aleatorias
+}
+
+const cierres = new WeakMap<Page, number>()
 
 export interface QaPlayer {
   index: number
@@ -55,46 +59,39 @@ export function assertLocalTargetsOnly(): void {
     ['GAME_SERVER', LOCAL_GAME_SERVER_URL],
     ['POSTGRES', LOCAL_PG_URL],
   ]) {
+    if (!raw) throw new Error('Falta la URL de prueba de ' + label)
     const parsed = new URL(raw)
     if (!['localhost', '127.0.0.1'].includes(parsed.hostname)) {
       throw new Error(`Destino no local bloqueado para ${label}: ${parsed.hostname}`)
     }
-    if (label === 'POSTGRES') {
-      for (const param of parsed.searchParams.keys()) {
-        if (['host', 'hostaddr', 'port'].includes(param.toLowerCase())) {
-          throw new Error(`Parámetro libpq no permitido en E2E_PG_URL: ${param}`)
-        }
-      }
+    if (label === 'POSTGRES' && (parsed.protocol !== 'postgresql:' || parsed.port !== '54322'
+        || parsed.pathname !== '/postgres' || parsed.search || parsed.hash)) {
+      throw new Error('E2E_PG_URL debe apuntar al clon en el puerto 54322 sin opciones adicionales')
     }
   }
 }
 
 export function psqlQuery(query: string, vars: Record<string, string> = {}): string {
   assertLocalTargetsOnly()
-  return execFileSync(
-    'psql',
-    [
-      LOCAL_PG_URL,
-      '-XqAtw',
-      '-v',
-      'ON_ERROR_STOP=1',
-      ...Object.entries(vars).flatMap(([k, v]) => ['-v', `${k}=${v}`]),
-    ],
-    { input: query, encoding: 'utf8', timeout: 15_000 },
-  ).trim()
+  const db = new URL(LOCAL_PG_URL)
+  const result = spawnSync('psql', [
+    '-XqAtw', '-v', 'ON_ERROR_STOP=1',
+    ...Object.entries(vars).flatMap(([k, v]) => ['-v', `${k}=${v}`]),
+  ], {
+    input: query, encoding: 'utf8', timeout: 15_000,
+    env: {
+      PATH: process.env.PATH, PGHOST: db.hostname, PGPORT: db.port, PGDATABASE: 'postgres',
+      PGUSER: decodeURIComponent(db.username), PGPASSWORD: decodeURIComponent(db.password),
+    },
+  })
+  // Los errores del proceso pueden contener la consulta y los datos de la sesión.
+  if (result.status !== 0) throw new Error('Falló la consulta al clon local de PostgreSQL (' + (result.signal ?? result.status) + ')')
+  return result.stdout.trim()
 }
 
 export function psqlJson<T>(query: string, vars: Record<string, string> = {}): T {
   const raw = psqlQuery(query, vars)
   return JSON.parse(raw) as T
-}
-
-export function formatCop(cents: number): string {
-  return new Intl.NumberFormat('es-CO', {
-    style: 'currency',
-    currency: 'COP',
-    maximumFractionDigits: 0,
-  }).format(Math.round(cents / 100))
 }
 
 export function getWallets(userIds: string[]): WalletSnapshot {
@@ -128,75 +125,89 @@ export function getLedgerForGame(gameId: string): LedgerRow[] {
 
 export async function seedLocalTable(name: string): Promise<{ tableId: string; name: string }> {
   assertLocalTargetsOnly()
-  // Desactivar mesas previas de corridas QA anteriores para que el lobby muestre solo la mesa actual.
-  psqlQuery(`update public.tables set is_active = false where name like 'QA %'`)
+  if (!name.startsWith('QA ')) throw new Error('La mesa debe ser de prueba')
+  // Un puesto de catálogo nulo no compite con las mesas fijas del clon.
   const tableId = psqlQuery(
     `insert into public.tables (name, game_type, max_players, is_active, table_category, lobby_slot, min_entry_cents, min_pique_cents)
-     values (:'name', 'primera', 7, true, 'common', 1, 5000000, 500000)
+     values (:'name', 'primera', 7, true, 'common', null, 5000000, 500000)
      returning id::text`,
     { name },
   )
   return { tableId, name }
 }
 
+export async function createLocalAccount(tag: string, idx: number, handLimitCents = 10_000_000) {
+  assertLocalTargetsOnly()
+  if (!LOCAL_SERVICE_ROLE_KEY) throw new Error('Falta E2E_SUPABASE_SERVICE_ROLE_KEY del clon local')
+  const phoneLocal = String(randomInt(3_000_000_000, 3_010_000_000))
+  const phoneE164 = `+57${phoneLocal}`
+  const username = `qa_${tag}_p${idx}`
+  const pin = String(randomInt(100_000, 1_000_000))
+  const deviceId = randomUUID()
+
+  const createRes = await fetch(`${LOCAL_SUPABASE_URL}/auth/v1/admin/users`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      apikey: LOCAL_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${LOCAL_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      phone: phoneE164,
+      password: pin,
+      phone_confirm: true,
+      user_metadata: { username, full_name: username },
+    }),
+  })
+  if (!createRes.ok) {
+    throw new Error(`No se pudo crear usuario local ${username}: ${createRes.status}`)
+  }
+  const created = (await createRes.json()) as { id: string }
+  const userId = created.id
+
+  const receipt = psqlQuery(
+    `begin;
+     insert into public.profiles (id, username, full_name, avatar_url, phone, has_pin, role)
+     values (:'uid'::uuid, :'uname', :'uname', 'as-oros', :'phone', true, 'player')
+     on conflict (id) do update
+       set username = excluded.username,
+           full_name = excluded.full_name,
+           avatar_url = 'as-oros',
+           phone = excluded.phone,
+           has_pin = true,
+           role = 'player';
+     insert into public.user_devices (user_id, device_id, is_trusted, trusted_until)
+     values (:'uid'::uuid, :'dev', true, now() + interval '30 days');
+     set local role authenticated;
+     set local request.jwt.claims = :'claims';
+     select public.claim_beta_credit('welcome')->>'success';
+     commit;`,
+    { uid: userId, uname: username, phone: phoneE164, dev: deviceId,
+      claims: JSON.stringify({sub:userId, role:'authenticated', aal:'aal1'}) },
+  )
+  expect(receipt, 'Bienvenida de la campaña local').toBe('true')
+  const balance = getWallets([userId])[userId]
+  expect(balance).toBe(1_600_000_000)
+  // El cupo de una mano es distinto de los fondos de la billetera.
+  expect(balance, 'Fondos para cubrir el cupo inicial').toBeGreaterThanOrEqual(handLimitCents)
+  return { userId, username, phoneLocal, phoneE164, pin, deviceId }
+}
+
 export async function createLocalPlayers(
   browser: Browser,
   count: number,
   tag: string,
-  initialCents: number | number[] = 10_000_000,
+  handLimitCents = 10_000_000,
 ): Promise<QaPlayer[]> {
   assertLocalTargetsOnly()
-  const baseDigits = String(Math.floor(100000 + Math.random() * 800000))
   const players: QaPlayer[] = []
 
   for (let i = 0; i < count; i++) {
     const idx = i + 1
-    const phoneLocal = `300${baseDigits}${idx}`.slice(0, 10)
-    const phoneE164 = `+57${phoneLocal}`
-    const username = `qa_${tag}_p${idx}`
-    const pin = `24681${idx}`
-    const deviceId = randomUUID()
-
-    const createRes = await fetch(`${LOCAL_SUPABASE_URL}/auth/v1/admin/users`, {
-      method: 'POST',
-      headers: {
-        apikey: LOCAL_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${LOCAL_SERVICE_ROLE_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        phone: phoneE164,
-        password: pin,
-        phone_confirm: true,
-        user_metadata: { username, full_name: username },
-      }),
-    })
-    if (!createRes.ok) {
-      throw new Error(`No se pudo crear usuario local ${username}: ${createRes.status} ${await createRes.text()}`)
-    }
-    const created = (await createRes.json()) as { id: string }
-    const userId = created.id
-
-    const playerInitialCents = Array.isArray(initialCents)
-      ? (initialCents[i] ?? initialCents[initialCents.length - 1] ?? 10_000_000)
-      : initialCents
-
-    psqlQuery(
-      `insert into public.profiles (id, username, full_name, avatar_url, phone, has_pin, role)
-       values (:'uid'::uuid, :'uname', :'uname', 'as-oros', :'phone', true, 'player')
-       on conflict (id) do update
-         set username = excluded.username,
-             full_name = excluded.full_name,
-             avatar_url = 'as-oros',
-             phone = excluded.phone,
-             has_pin = true,
-             role = 'player';
-       insert into public.user_devices (user_id, device_id, is_trusted, trusted_until)
-       values (:'uid'::uuid, :'dev', true, now() + interval '30 days');
-       select public.process_ledger_entry(:'uid'::uuid, :'amt'::integer, 'deposit', 'credit');`,
-      { uid: userId, uname: username, phone: phoneE164, dev: deviceId, amt: String(playerInitialCents) },
+    const { userId, username, phoneLocal, phoneE164, pin, deviceId } = await createLocalAccount(
+      tag, idx, handLimitCents,
     )
-
     const webHost = new URL(LOCAL_WEB_URL)
     const context = await browser.newContext({
       viewport: { width: 1280, height: 720 },
@@ -214,13 +225,12 @@ export async function createLocalPlayers(
       },
     ])
     const page = await context.newPage()
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') console.error(`[P${idx} console.error]`, msg.text())
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).port !== new URL(LOCAL_GAME_SERVER_URL).port) return
+      socket.on('framesent', ({ payload }) => {
+        if (payload.includes('dismiss-showdown')) cierres.set(page, (cierres.get(page) ?? 0) + 1)
+      })
     })
-    page.on('pageerror', (err) => {
-      console.error(`[P${idx} pageerror]`, err.message)
-    })
-
     // Aislar la IP de login same-origin para evitar el límite 5/min al crear N<=7 contextos seguidos.
     const loginIp = `10.${(Math.floor(Date.now() / 1000) % 200) + 1}.${idx}.${Math.floor(Math.random() * 200) + 1}`
     const loginRouteUrl = `${LOCAL_WEB_URL}/login/player`
@@ -230,24 +240,9 @@ export async function createLocalPlayers(
 
     // Login real por UI con teléfono + PIN en /login/player.
     await page.goto(loginRouteUrl)
-    const phoneInput = page.getByPlaceholder('3001234567')
-    await expect(phoneInput).toBeVisible({ timeout: 20_000 })
-    await phoneInput.fill(phoneLocal)
-    await phoneInput.blur()
-    const digits = page.getByRole('group', { name: /clave de 6 dígitos/i }).getByRole('textbox')
-    await expect(digits.first()).toBeVisible({ timeout: 15_000 })
-    for (let d = 0; d < pin.length; d++) {
-      await digits.nth(d).fill(pin[d])
-    }
-    await page.locator('form').first().evaluate((form) => {
-      const input = document.createElement('input')
-      input.type = 'hidden'
-      input.name = 'cf-turnstile-response'
-      input.value = 'e2e-local-turnstile'
-      form.appendChild(input)
-    })
+    await enterPlayerCredentials(page, phoneLocal, pin)
     await page.getByRole('button', { name: /entrar a jugar/i }).click()
-    await page.waitForURL((url) => !url.pathname.startsWith('/login/player'), { timeout: 25_000 })
+    await page.waitForURL((url) => url.pathname === '/dashboard', { timeout: 25_000 })
     await page.unroute(loginRouteUrl)
 
     players.push({ index: idx, userId, username, phoneLocal, phoneE164, pin, deviceId, context, page })
@@ -256,7 +251,7 @@ export async function createLocalPlayers(
   return players
 }
 
-export async function seatPlayerByUI(player: QaPlayer, tableName: string): Promise<string> {
+export async function openTableCard(player: QaPlayer, tableName: string): Promise<Locator> {
   const { page } = player
   await page.goto(`${LOCAL_WEB_URL}/lobby`)
   await expect(page.getByTestId('server-status')).toHaveAttribute('data-status', 'online', {
@@ -264,6 +259,15 @@ export async function seatPlayerByUI(player: QaPlayer, tableName: string): Promi
   })
   const card = page.locator('article[data-testid="lobby-table"]', { hasText: tableName }).first()
   await expect(card).toBeVisible({ timeout: 15_000 })
+  return card
+}
+
+export async function seatPlayerByUI(player: QaPlayer, tableName: string): Promise<string> {
+  return enterTableByUI(await openTableCard(player, tableName))
+}
+
+export async function enterTableByUI(card: Locator): Promise<string> {
+  const page = card.page()
   await card.getByRole('button', { name: /abrir mesa|entrar/i }).click()
   await page.waitForURL(/\/play\//, { timeout: 25_000 })
 
@@ -289,7 +293,7 @@ export async function leaveTableByUI(player: QaPlayer): Promise<void> {
   const { page } = player
   await page.getByRole('button', { name: /opciones de la mesa/i }).click()
   await page.getByRole('menuitem', { name: /abandonar partida/i }).click()
-  await page.getByRole('button', { name: /sí, salir/i }).click()
+  await page.getByRole('button', { name: /sí, salir/i }).click({ timeout: 10_000 })
   await page.waitForURL(/\/lobby/, { timeout: 20_000 })
 }
 
@@ -301,7 +305,7 @@ async function bet5000ByUI(page: Page): Promise<void> {
   const plusBtn = page.getByRole('button', { name: /^\+$/ }).first()
   await expect(plusBtn).toBeVisible({ timeout: 5_000 })
   await plusBtn.click()
-  const confirmBtn = page.getByRole('button', { name: /^IR!\s*\$5[.,]000/i }).first()
+  const confirmBtn = page.getByRole('button', { name: /^IR!\s+5\.000$/i }).first()
   await expect(confirmBtn).toBeVisible({ timeout: 5_000 })
   await confirmBtn.click()
 }
@@ -350,40 +354,74 @@ export async function assertPrivateCardsIsolated(
   return true
 }
 
-/**
- * Emite el clic real en "Cerrar" desde todos los contextos en paralelo y exige
- * que al menos dos contextos disparen efectivamente la acción en la carrera multicliente.
- */
-export async function dismissShowdownConcurrently(players: QaPlayer[]): Promise<number> {
-  await Promise.all(
-    players.map((p) =>
-      expect(p.page.getByRole('button', { name: /^cerrar$/i })).toBeVisible({ timeout: 15_000 }),
-    ),
-  )
-  const results = await Promise.all(
-    players.map((p) =>
-      p.page
-        .getByRole('button', { name: /^cerrar$/i })
-        .evaluate((el: HTMLButtonElement) => {
-          el.click()
-          return true
-        })
-        .catch(() => false),
-    ),
-  )
-  const emitted = results.filter(Boolean).length
-  expect(emitted, 'La carrera de cierre requiere al menos 2 clientes emitiendo el clic').toBeGreaterThanOrEqual(
-    Math.min(2, players.length),
-  )
-  await expect(players[0].page.getByRole('heading', { name: /mostrando cartas/i })).toBeHidden({
-    timeout: 15_000,
-  })
-  return emitted
+// El clic por sí solo no demuestra que el cliente emitió la orden. Se observa
+// el tráfico de cada página, incluida la que acaba de recuperar su conexión.
+export async function dismissShowdownConcurrently(players: QaPlayer[]): Promise<void> {
+  const buttons = players.map(({ page }) => page.getByRole('button', { name: /^cerrar$/i }))
+  await Promise.all(buttons.map(button => expect(button).toBeVisible({ timeout: 15_000 })))
+  const before = players.map(({ page }) => cierres.get(page) ?? 0)
+  // El motor puede retirar el botón en todas las pantallas al recibir la
+  // primera orden. Retener únicamente las tramas que genera cada clic de
+  // forma síncrona y soltarlas juntas, sin fabricar mensajes ni respuestas.
+  const pendientes = await Promise.all(buttons.map(button => button.evaluateHandle((el: HTMLButtonElement) => {
+    const send = WebSocket.prototype.send
+    const tramas: (() => void)[] = []
+    WebSocket.prototype.send = function (data) {
+      const bytes = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : data instanceof ArrayBuffer ? new Uint8Array(data) : null
+      if (!bytes || !new TextDecoder().decode(bytes).includes('dismiss-showdown')) return send.call(this, data)
+      const copia = bytes.slice()
+      tramas.push(() => send.call(this, copia))
+    }
+    try {
+      el.click()
+    } finally {
+      WebSocket.prototype.send = send
+    }
+    return () => {
+      tramas.forEach(enviar => enviar())
+      return tramas.length
+    }
+  })))
+  try {
+    const emitidas = await Promise.all(pendientes.map(handle => handle.evaluate(enviar => enviar())))
+    expect(emitidas, 'Una orden de cierre generada por cada botón').toEqual(players.map(() => 1))
+  } finally {
+    await Promise.all(pendientes.map(handle => handle.dispose()))
+  }
+  await expect.poll(() => players.map(({ page }, i) => (cierres.get(page) ?? 0) - before[i]),
+    { message: 'Cada asiento debe enviar exactamente un cierre por showdown' },
+  ).toEqual(players.map(() => 1))
+  await Promise.all(players.map(({ page }) =>
+    expect(page.getByRole('heading', { name: /mostrando cartas/i })).toBeHidden({ timeout: 15_000 }),
+  ))
+}
+
+// Durante el sorteo y el reparto ningún cliente tiene necesariamente el turno.
+// Observar todos los asientos para no perder una decisión simultánea o el regreso al lobby.
+export async function waitForHandSignal(players: QaPlayer[], deadline: number): Promise<void> {
+  await expect.poll(async () => {
+    const states = await Promise.all(players.map(({ page }) => page.evaluate(() => {
+      if (document.querySelector('[data-testid="waiting-room"]')) return 'lobby'
+      if (/selecciona las cartas que vas a botar|mostrando cartas/i.test(document.body.innerText)) return 'acción'
+      const choice = /^(paso|pasar|mostrar|no mostrar|continuar|no canto|no cantar|no llevo|llevo juego|no tengo juego|tengo .+|voy .+|igualar .+)$/i
+      return Array.from(document.querySelectorAll('button:enabled')).some(button =>
+        button.getClientRects().length > 0 && choice.test(button.textContent?.trim() ?? ''),
+      ) ? 'acción' : 'espera'
+    })))
+    return states.includes('acción') || states.every(state => state === 'lobby')
+  }, {
+    timeout: Math.max(1, deadline - Date.now()),
+    intervals: [100, 200, 400],
+    message: 'El motor no habilitó una decisión ni devolvió a los jugadores a la sala de espera',
+  }).toBe(true)
 }
 
 export type HandStrategy = 'quick-fold' | 'fold-hide' | 'fold-show' | 'disputed-showdown'
 
 export interface HandTrace {
+  chivoUserId?: string
   discardedPlayers: Set<string>
   sawShowdownWait: boolean
   sawShowdownCinematic: boolean
@@ -432,13 +470,34 @@ export async function playHandByUI(
       trace.sawShowdownCinematic = true
       // Verificar que en showdown disputado se revelan cartas completas reglamentarias (4 por jugador mostrado).
       if (strategy === 'disputed-showdown') {
-        const cardsShown = await players[0].page
-          .locator('section[aria-label="Resultado de la mano"] img[alt*=" de "]')
-          .count()
-        expect(cardsShown).toBeGreaterThanOrEqual(players.length * 4)
-        expect(cardsShown % 4).toBe(0)
+        // La primera pantalla puede recibir el resultado antes que sus rivales.
+        await Promise.all(players.map(async ({ page }) => {
+          const result = page.getByRole('region', { name: 'Resultado de la mano' })
+          await expect(result).toBeVisible()
+          const cards = result.locator('img[alt*=" de "]')
+          await expect(cards).toHaveCount(players.length * 4)
+          for (const { username } of players) {
+            await expect(result.locator('li', { hasText: username }).locator('img[alt*=" de "]')).toHaveCount(4)
+          }
+          if (process.env.E2E_SCRIPTED_DEALS === 'local') {
+            // Identificar al titular por las cartas mostradas, sin usar el ganador del motor.
+            const chivo = result.locator('li')
+              .filter({ has: page.locator('img[alt="1 de Oros"]') })
+              .filter({ has: page.locator('img[alt="6 de Oros"]') })
+              .filter({ has: page.locator('img[alt="7 de Oros"]') })
+            await expect(chivo).toHaveCount(1)
+            await expect(chivo).toContainText('Ganador · Chivo')
+            const label = await chivo.getByRole('heading').innerText()
+            const holders = players.filter(p => label === p.username).map(p => p.userId)
+            expect(holders).toHaveLength(1)
+            if (trace.chivoUserId) expect(holders[0]).toBe(trace.chivoUserId)
+            trace.chivoUserId = holders[0]
+          }
+          const identities = await cards.evaluateAll(images => images.map(image => image.getAttribute('alt')))
+          expect(new Set(identities).size).toBe(players.length * 4)
+        }))
       }
-      // Carrera multicliente real: todos pulsan "Cerrar" simultáneamente y al menos 2 emiten la acción.
+      // Carrera multicliente real: todos pulsan "Cerrar" simultáneamente y cada conexión emite la orden.
       await dismissShowdownConcurrently(players)
       continue
     }
@@ -524,7 +583,10 @@ export async function playHandByUI(
       const llevoJuegoOnlyBtn = page.getByRole('button', { name: /^llevo juego$/i })
       if (await llevoJuegoOnlyBtn.isVisible().catch(() => false)) {
         await llevoJuegoOnlyBtn.click()
-        await expect(llevoJuegoOnlyBtn).toBeHidden({ timeout: 10_000 })
+        // El aviso se cierra al enviar la orden. Hasta que llegue PIQUE_REVEAL
+        // puede reaparecer el Paso del turno anterior en el mismo navegador.
+        await expect(page.getByRole('button', { name: /^continuar$/i })).toBeVisible({ timeout: 10_000 })
+        await expect(llevoJuegoOnlyBtn).toBeHidden()
         acted = true
         break
       }
@@ -558,7 +620,7 @@ export async function playHandByUI(
       }
 
       // 6e. PIQUE con monto ya fijado ("VOY $..." o "IGUALAR $...").
-      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s*\$/i }).first()
+      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s+[\d.,]+$/i }).first()
       if (await voyFixedBtn.isVisible().catch(() => false)) {
         await voyFixedBtn.click()
         await expect(voyFixedBtn).toBeHidden({ timeout: 10_000 })
@@ -639,8 +701,7 @@ export async function playHandByUI(
     }
 
     if (!acted) {
-      // Ceder un ciclo de evento corto mientras animan STARTING / BARAJANDO / SORTEO_MANO / COMPLETAR / REVELAR_CARTA.
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 
@@ -651,6 +712,8 @@ export async function verifyHandMCI(opts: {
   previousGameIds: string[]
   players: QaPlayer[]
   walletsBefore: WalletSnapshot
+  expectedDeal?: number | '12-dos'
+  expectedGuerra?: 'canto' | 'igualada'
   expectReplay?: boolean
 }): Promise<{ gameId: string; walletsAfter: WalletSnapshot; rakeCents: number; ledgerRows: LedgerRow[] }> {
   const { previousGameIds, players, walletsBefore, expectReplay = false } = opts
@@ -668,6 +731,22 @@ export async function verifyHandMCI(opts: {
     }, { timeout: 15_000 })
     .toBe(true)
 
+  // El replay local puede existir aunque falle la escritura en PostgreSQL.
+  // Comprobar por separado el cierre durable y la cantidad de grabaciones.
+  const closure = () => psqlQuery(
+    `select g.status, count(r.game_id)
+       from public.games g left join public.game_replays r on g.id = r.game_id
+      where g.id = :'game'::uuid group by g.status`,
+    { game: gameId },
+  )
+  if (expectReplay) {
+    await expect.poll(closure, { timeout: 15_000 }).toBe('finished|1')
+  } else {
+    expect(closure()).toBe('finished|0')
+  }
+  if (opts.expectedDeal && process.env.E2E_SCRIPTED_DEALS === 'local') {
+    expect(readFileSync('/tmp/repartos/' + gameId, 'utf8')).toBe(String(opts.expectedDeal))
+  }
   const ledgerRows = getLedgerForGame(gameId)
   expect(ledgerRows.length).toBeGreaterThan(0)
 
@@ -705,7 +784,7 @@ export async function verifyHandMCI(opts: {
     sumDeltaWallets += after - before
 
     // Verificar que el saldo visible en WaitingRoom coincide con la BD local.
-    const expectedText = formatCop(after)
+    const expectedText = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 }).format(after / 100) + ' fichas'
     const rowInLobby = players[0].page
       .locator('[data-testid^="waiting-player-"]', { hasText: p.username })
       .first()
@@ -744,6 +823,7 @@ export async function verifyHandMCI(opts: {
 
   // En manos cerradas por finalizeShowdown, contrastar también el replay privado del servidor (sin UI de admin).
   if (expectReplay) {
+    if (!LOCAL_INTERNAL_SECRET) throw new Error('Falta E2E_INTERNAL_SECRET del motor local')
     // Confirmar que sin secreto interno el acceso al replay crudo es 403 (Admin Blindness).
     const unauth = await fetch(`${LOCAL_GAME_SERVER_URL}/api/replays/${gameId}`)
     expect(unauth.status).toBe(403)
@@ -756,6 +836,7 @@ export async function verifyHandMCI(opts: {
     await expect
       .poll(async () => {
         const res = await fetch(`${LOCAL_GAME_SERVER_URL}/api/replays/${gameId}`, {
+          redirect: 'error',
           headers: { 'x-internal-secret': LOCAL_INTERNAL_SECRET },
         })
         if (!res.ok) return false
@@ -775,6 +856,14 @@ export async function verifyHandMCI(opts: {
     } | null
     expect(parsed?.game_id).toBe(gameId)
     expect((parsed?.timeline ?? []).length).toBeGreaterThan(0)
+    if (opts.expectedGuerra && process.env.E2E_SCRIPTED_DEALS === 'local') {
+      const actions = (parsed?.timeline ?? []).filter(e => e.event === 'action' && e.phase === 'GUERRA')
+      const canto = opts.expectedGuerra === 'canto'
+      expect(actions.map(e => e.action)).toEqual(canto ? ['voy', 'paso', 'llevo-juego-inmediato'] : ['voy', 'igualar'])
+      expect(actions.every(e => typeof e.player === 'string' && e.player.length > 0)).toBe(true)
+      expect(actions[0].player).not.toBe(actions[1].player)
+      if (canto) expect(actions[2].player).toBe(actions[1].player)
+    }
     const replayCards = (parsed?.players ?? []).flatMap((p) => (p.cards ?? '').split(',').filter(Boolean))
     expect(new Set(replayCards).size).toBe(replayCards.length)
     for (const c of replayCards) expect(CANONICAL_DECK.has(c)).toBe(true)

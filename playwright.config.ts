@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test'
 
 // Credenciales locales de QA (ignorado por git, ver .gitignore `.env.*.local`).
 const e2eEnvFile = path.join(__dirname, '.env.e2e.local')
-if (existsSync(e2eEnvFile)) process.loadEnvFile(e2eEnvFile)
+if (!process.env.E2E_LOCAL_FIXTURES && existsSync(e2eEnvFile)) process.loadEnvFile(e2eEnvFile)
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3000'
 const target = new URL(baseURL)
@@ -18,14 +18,15 @@ if (!isLocalTarget && (process.env.E2E_ENV !== 'staging' || process.env.E2E_STAG
 
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: process.env.E2E_LOCAL_FIXTURES ? './e2e/helpers/local-accounts.ts' : undefined,
   forbidOnly: !!process.env.CI,
   fullyParallel: true,
   // Las sesiones con MFA comparten cuenta y se invalidan al cambiar de dispositivo.
   projects: [
-    { name: 'admin', testMatch: '**/admin-*.spec.ts', workers: 1, fullyParallel: false },
-    { name: 'general', testIgnore: '**/admin-*.spec.ts' },
+    { name: 'admin', testMatch: ['**/admin-*.spec.ts', '**/broadcast.spec.ts'], workers: 1, fullyParallel: false },
+    { name: 'general', testIgnore: ['**/admin-*.spec.ts', '**/broadcast.spec.ts'] },
   ],
-  retries: process.env.CI ? 2 : 0,
+  retries: 0,
   workers: process.env.CI ? 1 : undefined,
   timeout: 30_000,
   expect: {
@@ -33,7 +34,7 @@ export default defineConfig({
   },
   use: {
     baseURL,
-    trace: 'on-first-retry',
+    trace: 'off',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },

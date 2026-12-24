@@ -34,6 +34,13 @@ describe('RecoveryVerifyPage', () => {
     mockUseActionState.mockReturnValue([null, formAction, false])
   })
 
+  it('asocia el rechazo al código sin mostrar el número del destinatario', () => {
+    mockUseActionState.mockReturnValue([{ fieldErrors: { token: 'Código vencido' } }, jest.fn(), false])
+    const { container } = render(<RecoveryVerifyPage />)
+    expect(screen.getByText('Código vencido')).toBeVisible()
+    expect(container.querySelector('input[name="phone"]')).toBeNull()
+  })
+
   it('renderiza recuperacion con telefono y flujo recovery', () => {
     const { container } = render(<RecoveryVerifyPage />)
 

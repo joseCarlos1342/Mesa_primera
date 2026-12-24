@@ -33,6 +33,17 @@ describe('ArchivePage', () => {
     mockList.mockResolvedValue({ data: [] })
   })
 
+  it('tolera una respuesta sin filas y muestra el estado literal si llega uno nuevo', async () => {
+    mockList.mockResolvedValueOnce({} as Awaited<ReturnType<typeof listAdminArchivedIssueTickets>>)
+    const view = render(await ArchivePage())
+    expect(screen.getByText(/no hay consultas archivadas/i)).toBeInTheDocument()
+    const row = makeArchived()
+    mockList.mockResolvedValueOnce({ data: [{ ...row, status: 'escalated' as typeof row.status }] })
+    view.rerender(await ArchivePage())
+    expect(screen.getByText('escalated')).toBeVisible()
+    expect(screen.queryByText('Cerrada')).not.toBeInTheDocument()
+  })
+
   it('lista tickets archivados con su etiqueta de estado visible', async () => {
     mockList.mockResolvedValue({
       data: [

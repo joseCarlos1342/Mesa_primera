@@ -17,7 +17,7 @@ describe('DisputesListPage', () => {
     mockListDisputes.mockResolvedValue({
       data: [
         {
-          id: 'dispute-1',
+          id: 'dispute-1', display_reference: 'DIS-24',
           title: 'Cobro duplicado',
           description: 'Jugador reporta doble cargo.',
           status: 'open',
@@ -66,6 +66,7 @@ describe('DisputesListPage', () => {
     expect(screen.getByRole('heading', { name: 'Investigaciones internas' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /consultas/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /nueva investigación/i })).toHaveAttribute('href', '/admin/disputes/new')
+    expect(screen.getByText('DIS-24 · Cobro duplicado')).toBeVisible()
     expect(screen.getByText('collusion')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /open critical .*cobro duplicado/i })).toHaveAttribute('href', '/admin/disputes/dispute-1')
     expect(screen.getByText('Asignado')).toBeInTheDocument()

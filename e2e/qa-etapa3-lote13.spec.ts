@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
@@ -10,6 +11,7 @@ import {
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -45,7 +47,7 @@ async function bet5000(player: QaPlayer): Promise<void> {
   const plusBtn = page.getByRole('button', { name: /^\+$/ }).first()
   await expect(plusBtn).toBeVisible({ timeout: 5_000 })
   await plusBtn.click()
-  const confirmBtn = page.getByRole('button', { name: /^IR!\s*\$5[.,]000/i }).first()
+  const confirmBtn = page.getByRole('button', { name: /^IR!\s+5\.000$/i }).first()
   await expect(confirmBtn).toBeVisible({ timeout: 5_000 })
   await confirmBtn.click()
 }
@@ -105,19 +107,18 @@ async function playLote13Hand(players: QaPlayer[]): Promise<L13HandResult> {
         // En showdown intermedio de pique: solo se revelan las 4 cartas del reclamante ("Pasó con juego"),
         // los rivales activos siguen ocultos ("Cartas no disponibles") y el pie muestra Pique activo.
         await expect(overlay).toContainText(/pasó con juego/i)
-        await expect(overlay).toContainText(/pique\s+\$/i)
+        await expect(overlay).toContainText(/pique\s+[\d.,]+/i)
         await expect(overlay).toContainText(/cartas no disponibles/i)
-        expect(await overlay.locator('img[alt*=" de "]').count()).toBe(4)
+        await expect(overlay.locator('img[alt*=" de "]')).toHaveCount(4, { timeout: 15_000 })
       } else {
         res.sawFinalShowdown = true
         // En showdown final tras pique ya liquidado: el pique ya no aparece en el pie y se revelan las cartas del principal.
         if (res.sawIntermediatePiqueShowdown) {
-          await expect(overlay).not.toContainText(/pique\s+\$/i)
-          expect(await overlay.locator('img[alt*=" de "]').count()).toBe(8)
+          await expect(overlay).not.toContainText(/pique\s+[\d.,]+/i)
+          await expect(overlay.locator('img[alt*=" de "]')).toHaveCount(8, { timeout: 15_000 })
         }
       }
 
-      // Cierre concurrente multicliente exigiendo >=2 clientes emitiendo el clic.
       await dismissShowdownConcurrently(players)
 
       // Tras el showdown intermedio de pique, el reclamante ya no debe tener cartas en su mano (recogida visible).
@@ -240,7 +241,7 @@ async function playLote13Hand(players: QaPlayer[]): Promise<L13HandResult> {
       }
 
       // PIQUE fijo ("VOY $...").
-      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s*\$/i }).first()
+      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s+[\d.,]+$/i }).first()
       if (await voyFixedBtn.isVisible().catch(() => false)) {
         await voyFixedBtn.click()
         await expect(voyFixedBtn).toBeHidden({ timeout: 10_000 })
@@ -320,7 +321,7 @@ async function playLote13Hand(players: QaPlayer[]): Promise<L13HandResult> {
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 
@@ -351,7 +352,7 @@ test.describe('Etapa 3 · Lote 13 · ID-37 (Mesa de 3 en Playwright local) @mult
 
       // Jugamos manos legales de N=3 hasta cubrir Cruzado de Mano (E-005) Y Llevo Juego con pique intermedio
       // separado del showdown final (al cubrir los 3 asientos, P(>=1 juego) > 65% por mano).
-      for (let round = 1; round <= 8 && (!verifiedManoCrossed || !verifiedSeparatedPiqueAndMain); round++) {
+      for (let round = 1; round <= limiteDeManos(8) && (!verifiedManoCrossed || !verifiedSeparatedPiqueAndMain); round++) {
         const gamesBefore = getKnownGameIds(allIds)
         const walletsBefore = getWallets(allIds)
 
@@ -362,6 +363,7 @@ test.describe('Etapa 3 · Lote 13 · ID-37 (Mesa de 3 en Playwright local) @mult
         expect(handTrace.checkedPrivacyMidHand, 'No se completó la verificación de privacidad entre navegadores').toBe(true)
 
         const mci = await verifyHandMCI({
+          expectedDeal: 13,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,

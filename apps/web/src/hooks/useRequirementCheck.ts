@@ -39,9 +39,12 @@ export function useRequirementCheck(): RequirementCheck {
 		else if (Notification.permission === "denied") current.notifications = "denied"
 
 		if (!detected.isSecureContext || !detected.hasGetUserMedia) current.microphone = "unavailable"
+		let disposed = false
+		let unsubscribe: (() => void) | undefined
 		navigator.permissions
 			?.query({ name: "microphone" as PermissionName })
 			.then((result) => {
+				if (disposed) return
 				const apply = (state: PermissionState) =>
 					setPermissions((prev) => ({
 						...prev,
@@ -49,13 +52,19 @@ export function useRequirementCheck(): RequirementCheck {
 					}))
 				apply(result.state)
 				// Si el jugador cambia el permiso en los ajustes mientras ve la puerta.
-				result.addEventListener("change", () => apply(result.state))
+				const sync = () => apply(result.state)
+				result.addEventListener("change", sync)
+				unsubscribe = () => result.removeEventListener?.("change", sync)
 			})
 			.catch(() => {
 				// Algunos navegadores no permiten consultar el micrófono: queda pendiente.
 			})
 
 		setPermissions(current)
+		return () => {
+			disposed = true
+			unsubscribe?.()
+		}
 	}, [])
 
 	const requestPermissions = useCallback(async () => {

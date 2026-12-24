@@ -23,6 +23,10 @@ function merge(current: Notice[], incoming: Notice[]) {
 }
 
 export function AdminInbox({ userId }: { userId: string }) {
+  return <PersonalInbox key={userId} userId={userId} />
+}
+
+function PersonalInbox({ userId }: { userId: string }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const [rows, setRows] = useState<Notice[]>([])

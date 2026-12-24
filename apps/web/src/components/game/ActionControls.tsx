@@ -350,17 +350,9 @@ export function ActionControls({
         {/* ── PASO — hidden during DECLARAR_JUEGO and DESCARTE (en bajada se debe descartar obligatoriamente) ── */}
         {!isDeclararJuego && phase !== 'DESCARTE' && (
           <button
-            onClick={() => {
-              if (phase === 'DESCARTE') {
-                // En DESCARTE, Paso = mantener todas las cartas (no botarse)
-                send('discard', { droppedCards: [] });
-              } else {
-                send('paso');
-              }
-            }}
+            onClick={() => send('paso')}
             className={isLateral ? CHOICE_SECONDARY : `h-8 md:h-10 px-3 md:px-6 rounded-lg font-bold text-[11px] md:text-sm shadow border-b-2 active:scale-95 transition-all uppercase tracking-widest ${
-              // Check style (green/neutral) when no active bet in 4-card phases or DESCARTE
-              ((is4CardBetting && !hasActiveBet) || phase === 'DESCARTE')
+              (is4CardBetting && !hasActiveBet)
                 ? 'bg-gradient-to-b from-[#6b7280] to-[#4b5563] text-white border-b-[#374151]'
                 // Fold/Stay style (red) otherwise
                 : 'bg-gradient-to-b from-[#f87171] to-[#dc2626] text-white border-b-[#7f1d1d]'

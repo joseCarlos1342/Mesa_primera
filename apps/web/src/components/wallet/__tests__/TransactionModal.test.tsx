@@ -34,3 +34,9 @@ it('copia la referencia corta sin exponer el UUID', async () => {
   expect(await screen.findByText('Copiado')).toBeVisible()
   expect(writeText).toHaveBeenCalledWith('REC-1')
 })
+
+it('presenta un débito de transferencia con signo negativo', () => {
+  render(<TransactionModal transaction={{ ...tx, type: 'demo_transfer', amount_cents: 100000, direction: 'debit' }}
+    isOpen onClose={jest.fn()} />)
+  expect(screen.getByRole('dialog')).toHaveTextContent('−1.000 fichas')
+})

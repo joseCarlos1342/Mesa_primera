@@ -241,6 +241,19 @@ export class SnapshotBuilder {
     return frame;
   }
 
+  /** El rechazo de una apuesta retira solo su fotograma, aunque hayan llegado otros eventos. */
+  discardEvent(eventIdx: number): void {
+    const index = this._frames.findIndex(frame => frame.eventIdx === eventIdx);
+    if (index >= 0) {
+      this._frames.splice(index, 1);
+      this._seq--;
+    }
+    for (const frame of this._frames) {
+      if (frame.eventIdx > eventIdx) frame.eventIdx--;
+      if (index >= 0 && frame.seq > index) frame.seq--;
+    }
+  }
+
   /** Devuelve el array de frames acumulado (misma referencia en cada llamada). */
   build(): ReplayFrame[] {
     return this._frames;

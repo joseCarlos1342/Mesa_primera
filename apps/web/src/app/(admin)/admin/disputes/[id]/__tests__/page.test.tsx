@@ -65,6 +65,19 @@ describe('DisputeDetailPage', () => {
     jest.clearAllMocks()
   })
 
+  it('omite datos ausentes del expediente original y usa el id de evidencia para el replay', async () => {
+    const row = makeDispute({
+      room_id: null, game_id: null,
+      evidence_snapshot: [{ entity: 'replay', entity_id: 'juego/2', label: 'Partida histórica' }],
+    })
+    mockGetDispute.mockResolvedValueOnce({ data: { ...row, source: null, investigation_type: null } as unknown as AdminDisputeCase })
+    render(await DisputeDetailPage({ params: Promise.resolve({ id: row.id }) }))
+    expect(screen.getByText('Partida histórica').closest('a')).toHaveAttribute('href', '/admin/replays/juego%2F2')
+    for (const label of ['Tipo', 'Origen', 'Partida terminada', 'Sala']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    }
+  })
+
   it('renderiza detalle abierto con evidencia, ticket y acciones', async () => {
     mockGetDispute.mockResolvedValue({ data: makeDispute() })
 
@@ -197,6 +210,33 @@ describe('DisputeActions', () => {
 
     expect(await screen.findByText('No se pudo iniciar la investigación')).toBeInTheDocument()
     expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Resolver', 'Notas de resolución…', 'Confirmar resolución'],
+    ['Descartar', 'Razón del descarte…', 'Confirmar descarte'],
+  ])('impide %s con una justificación en blanco', (action, placeholder, label) => {
+    render(<DisputeActions disputeId="dispute-1" status="investigating" />)
+    fireEvent.click(screen.getByRole('button', { name: action }))
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: '   ' } })
+    const button = screen.getByRole('button', { name: label })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(mockResolveDispute).not.toHaveBeenCalled()
+    expect(mockDismissDispute).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('refresca una vez tras confirmar una resolución con advertencia', async () => {
+    mockResolveDispute.mockResolvedValueOnce({ data: { id: 'dispute-1', status: 'resolved' } })
+    render(<DisputeActions disputeId="dispute-1" status="investigating" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resolver' }))
+    fireEvent.change(screen.getByLabelText('Resultado'), { target: { value: 'warning' } })
+    fireEvent.change(screen.getByPlaceholderText('Notas de resolución…'), { target: { value: 'Revisión completada' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar resolución' }))
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(mockResolveDispute).toHaveBeenCalledWith('dispute-1', { outcome: 'warning', notes: 'Revisión completada' })
+    expect(mockDismissDispute).not.toHaveBeenCalled()
   })
 
   it('muestra error al resolver y permite cancelar el formulario', async () => {

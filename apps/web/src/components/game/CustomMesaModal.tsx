@@ -60,9 +60,8 @@ export function CustomMesaModal({ isOpen, onClose, onCreateMesa, creating }: Cus
 
   const enabledCount = CHIP_DENOMS.length - disabledChips.length
 
+  const canSubmit = Boolean(tableName.trim()) && enabledCount > 0
   const handleSubmit = () => {
-    if (!tableName.trim()) return
-    if (enabledCount < 1) return
     onCreateMesa({
       tableName: tableName.trim(),
       maxPlayers,
@@ -99,7 +98,7 @@ export function CustomMesaModal({ isOpen, onClose, onCreateMesa, creating }: Cus
       description="Configura entrada, pique y fichas permitidas."
       closeLabel="Cerrar"
       footer={
-        <AuthButton onClick={handleSubmit} disabled={!tableName.trim() || enabledCount < 1} pending={creating}>
+        <AuthButton onClick={canSubmit ? handleSubmit : undefined} disabled={!canSubmit} pending={creating}>
           {creating ? 'Creando…' : 'Crear mesa'}
         </AuthButton>
       }

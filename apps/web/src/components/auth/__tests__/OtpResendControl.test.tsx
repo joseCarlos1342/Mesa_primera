@@ -22,6 +22,21 @@ describe('OtpResendControl (AUTH-05)', () => {
     jest.useRealTimers()
   })
 
+  it('ignora un segundo envío del formulario durante la espera y la petición', async () => {
+    const pending = Promise.withResolvers<{ ok: true }>()
+    mockResendOtp.mockReturnValueOnce(pending.promise)
+    render(<OtpResendControl flow="register" changePhoneHref="/register/player" initialCooldownSeconds={1} />)
+    const form = screen.getByRole('button').closest('form')!
+    fireEvent.submit(form)
+    expect(mockResendOtp).not.toHaveBeenCalled()
+    act(() => jest.advanceTimersByTime(1000))
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(mockResendOtp).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve({ ok: true }))
+    expect(screen.getByRole('button')).toBeDisabled()
+  })
+
   it('mantiene el botón deshabilitado durante el cooldown y permite reenviar al terminar', async () => {
     mockResendOtp.mockResolvedValueOnce({ ok: true })
     render(<OtpResendControl flow="register" changePhoneHref="/register/player" initialCooldownSeconds={2} />)

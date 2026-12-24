@@ -44,10 +44,8 @@ jobs:
           node-version: 24
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
-      - name: Probar la preparación local de Beta 1 sin credenciales externas
-        run: pnpm --filter game-server exec tsx --test ../../infra/vps/tests/prepare-beta1.test.mjs
-      - name: Probar el límite de coordinación sin contactar con Cloudflare
-        run: pnpm exec node --test infra/cloudflare/tests/coordination.test.mjs
+      - name: Cobertura de la preparación local de Beta 1 y coordinación sin red
+        run: pnpm test:coverage:infra
       - name: Lint web
         run: pnpm --filter web lint
       - name: Design system lint
@@ -56,12 +54,30 @@ jobs:
         run: pnpm --filter web exec tsc --noEmit -p tsconfig.json
       - name: Typecheck game-server
         run: pnpm --filter game-server exec tsc --noEmit -p tsconfig.json
+      - name: Verificar el control de resultados de Playwright
+        run: python3 -B -m unittest discover -s __tests__
+      - name: Validar tipos de Playwright
+        run: pnpm --filter web exec tsc -p ../../e2e/tsconfig.json
       - name: Validate Playwright discovery
         run: pnpm test:e2e --list
       - name: Web coverage gate
         run: pnpm --filter web test:coverage
       - name: Game server coverage gate
         run: pnpm --filter game-server test:coverage
+      - name: Cobertura ampliada y propiedades
+        env:
+          PROPERTY_RUNS: "100"
+          COVERAGE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: pnpm test:coverage:product
+      - name: Resumen sin datos privados
+        if: always() && hashFiles('coverage/product/report.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: producto-${{ github.sha }}
+          path: coverage/product/report.json
+      - name: Mutaciones de reglas críticas
+        run: pnpm test:mutation
+      - run: pnpm test:stryker
       - name: Build web
         run: pnpm --filter web build
       - name: Upload web coverage
@@ -78,9 +94,8 @@ jobs:
           path: apps/game-server/coverage
 
   # ── E2E ejecutables sin backend ──────────────────────────────────────────
-  # Solo los specs que pasan contra un servidor web aislado con env placeholder
-  # (landing y tema del login admin). El resto exige Supabase, sesión o el game
-  # server; su ejecución completa queda para la suite manual de QA.
+  # La vista previa de la mesa requiere Next en desarrollo. Se ejecuta en un
+  # puerto separado de la compilación de producción que comprueba las rutas públicas.
   e2e-smoke:
     name: E2E smoke (Playwright)
     runs-on: ubuntu-latest
@@ -122,8 +137,23 @@ jobs:
           done
           cat /tmp/next-smoke.log
           exit 1
+      - name: Comunidad con Redis aislado
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          pnpm test:e2e e2e/community.spec.ts --retries=0
       - name: Ejecutar smoke e2e
-        run: pnpm --filter web exec playwright test --config ../../playwright.config.ts e2e/landing.spec.ts e2e/admin-auth-theme.spec.ts
+        run: pnpm --filter web exec playwright test --config ../../playwright.config.ts e2e/landing.spec.ts e2e/admin-auth-theme.spec.ts --retries=0
+      - name: Verificar la mesa de demostración en los seis tamaños de pantalla
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3001
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          pnpm --filter web exec next dev --webpack --hostname 127.0.0.1 --port 3001 > "$RUNNER_TEMP/mesa-demo.log" 2>&1 &
+          preview=$!
+          trap 'kill "$preview" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 90 -o /dev/null "$PLAYWRIGHT_BASE_URL/play/demo"
+          pnpm test:e2e e2e/table-responsive.spec.ts --workers=1 --retries=0
 
   # Publicación desactivada hasta habilitar la variable de la demo.
   publish-game-server-image:

@@ -7,10 +7,13 @@ jest.mock('@/utils/supabase/server', () => ({
 }))
 
 jest.mock('@/components/admin/SupportConversationList', () => ({
-  SupportConversationList: ({ initialTickets, adminId }: { initialTickets: unknown[]; adminId: string }) => (
-    <div data-testid="support-conversation-list">Tickets: {initialTickets.length} Admin: {adminId}</div>
+  SupportConversationList: ({ initialTickets, adminId, initialTicketId }: { initialTickets: { id: string }[]; adminId: string; initialTicketId?: string }) => (
+    <div data-testid="support-conversation-list" data-tickets={initialTickets.map(ticket => ticket.id).join()} data-selected={initialTicketId}>Tickets: {initialTickets.length} Admin: {adminId}</div>
   ),
 }))
+
+jest.mock('@/app/actions/support', () => ({ listAllTickets: jest.fn() }))
+const { listAllTickets } = jest.requireMock('@/app/actions/support') as { listAllTickets: jest.Mock }
 
 const mockCreateClient = createClient as jest.MockedFunction<typeof createClient>
 
@@ -38,6 +41,36 @@ function createSupabaseMock({
 describe('AdminSupportPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+  })
+
+  it('mantiene la selección por enlace sin duplicar el ticket presente', async () => {
+    const supabase = createSupabaseMock()
+    mockCreateClient.mockResolvedValue(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    render(await AdminSupportPage({ searchParams: Promise.resolve({ ticket: 'ticket-1' }) }))
+    const list = screen.getByTestId('support-conversation-list')
+    expect(list).toHaveAttribute('data-tickets', 'ticket-1')
+    expect(list).toHaveAttribute('data-selected', 'ticket-1')
+    expect(listAllTickets).not.toHaveBeenCalled()
+  })
+
+  it('tolera una página sin filas sin crear conversaciones', async () => {
+    const supabase = createSupabaseMock({ tickets: null })
+    mockCreateClient.mockResolvedValue(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    render(await AdminSupportPage({}))
+    expect(screen.getByTestId('support-conversation-list')).toHaveTextContent('Tickets: 0 Admin: admin-1')
+  })
+
+  it.each([
+    [{ data: [{ id: 'fuera' }] }, 'fuera,ticket-1'],
+    [{ data: [] }, 'ticket-1'],
+    [{ error: 'denegado' }, 'ticket-1'],
+  ] as const)('solo agrega el ticket fuera de página autorizado por el servidor (%j)', async (result, expected) => {
+    const supabase = createSupabaseMock()
+    mockCreateClient.mockResolvedValue(supabase as unknown as Awaited<ReturnType<typeof createClient>>)
+    listAllTickets.mockResolvedValueOnce(result)
+    render(await AdminSupportPage({ searchParams: Promise.resolve({ ticket: 'fuera' }) }))
+    expect(listAllTickets).toHaveBeenCalledWith(undefined, 'fuera')
+    expect(screen.getByTestId('support-conversation-list')).toHaveAttribute('data-tickets', expected)
   })
 
   it('carga tickets con perfil y renderiza el centro de soporte', async () => {

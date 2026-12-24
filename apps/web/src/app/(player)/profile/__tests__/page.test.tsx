@@ -156,6 +156,27 @@ describe('ProfilePage', () => {
     await waitFor(() => expect(invites).toBeChecked())
   })
 
+  it.each([{ data: null, error: null }, { data: [], error: { message: 'denegado' } }])(
+    'no ofrece ajustes con una respuesta inválida %j', async response => {
+      preferences.mockResolvedValueOnce(response)
+      await renderLoadedProfile()
+      expect(await screen.findByText('No se pudieron cargar tus preferencias.')).toBeVisible()
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    },
+  )
+
+  it('abre la configuración de permisos del dispositivo una sola vez', async () => {
+    const open = jest.fn()
+    window.addEventListener('mesa:device-setup', open)
+    try {
+      await renderLoadedProfile()
+      fireEvent.click(screen.getByRole('button', { name: 'Configurar permisos del dispositivo' }))
+      expect(open).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('mesa:device-setup', open)
+    }
+  })
+
   it('no inventa preferencias si falla la carga y permite reintentar', async () => {
     preferences.mockRejectedValueOnce(new Error('offline'))
     await renderLoadedProfile()
@@ -201,7 +222,8 @@ describe('ProfilePage', () => {
     await waitFor(() => expect(updateEq).toHaveBeenCalledWith('id', 'user-1'))
     expect(supabase.from).toHaveBeenCalledWith('profiles')
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText('¡Perfil actualizado con éxito!')).toBeInTheDocument()
+    fireEvent.click(await screen.findByText('¡Perfil actualizado con éxito!'))
+    expect(screen.queryByText('¡Perfil actualizado con éxito!')).not.toBeInTheDocument()
   })
 
   it('pide OTP al cambiar telefono y guarda perfil cuando el codigo es valido', async () => {

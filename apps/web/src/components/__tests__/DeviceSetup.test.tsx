@@ -6,8 +6,9 @@ const mockNotify = jest.fn()
 const mockStop = jest.fn()
 const mockMic = jest.fn()
 let mockLocked = false
+let mockEnabled = false
 jest.mock('@/components/providers/AppLockProvider', () => ({
-  useAppLock: () => ({ isSupported: true, isEnabled: false, isLocked: mockLocked, enroll: mockEnroll }),
+  useAppLock: () => ({ isSupported: true, isEnabled: mockEnabled, isLocked: mockLocked, enroll: mockEnroll }),
 }))
 jest.mock('next/navigation', () => ({ usePathname: () => '/dashboard' }))
 
@@ -18,6 +19,7 @@ beforeEach(() => {
   localStorage.clear()
   jest.clearAllMocks()
   mockLocked = false
+  mockEnabled = false
   installed(true)
   Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
   Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'default', requestPermission: mockNotify } })
@@ -82,12 +84,65 @@ it('permite continuar si se cancela la activación biométrica', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+it('mantiene la revisión de permisos accesible sin almacenamiento persistente', async () => {
+  const read = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('privado') })
+  const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('privado') })
+  try {
+    mockEnabled = true
+    render(<DeviceSetup userId="uno" />)
+    expect(await screen.findByRole('status')).toHaveTextContent('Desbloqueo activado')
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al juego' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar permisos pendientes' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Activar avisos y micrófono' }))
+    await waitFor(() => expect(mockStop).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al juego' }))
+    expect(screen.queryByText('Revisar permisos pendientes')).toBeNull()
+  } finally {
+    read.mockRestore()
+    write.mockRestore()
+  }
+})
+
 describe('Android', () => {
   const ua = navigator.userAgent
   beforeEach(() => {
     Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Android 15' })
   })
   afterEach(() => { Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua }) })
+  it('informa al abrir desde el perfil con permisos ya concedidos y huella activa', async () => {
+    mockEnabled = true
+    const scroll = jest.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    try {
+      render(<DeviceSetup userId="uno" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Activar avisos y micrófono' }))
+      await waitFor(() => expect(mockStop).toHaveBeenCalled())
+      expect(screen.queryByRole('region')).toBeNull()
+      act(() => { window.dispatchEvent(new Event('mesa:device-setup')) })
+      expect(scroll).toHaveBeenCalledWith({ top: 0, behavior: 'instant' })
+      expect(screen.getByRole('status')).toHaveTextContent(/Avisos.*Micrófono/)
+      expect(mockNotify).toHaveBeenCalledTimes(1)
+    } finally {
+      scroll.mockRestore()
+    }
+  })
+
+  it('orienta sobre el micrófono bloqueado y avisa al fallar la huella sin detalle', async () => {
+    mockMic.mockRejectedValueOnce(new DOMException('Sin permiso', 'NotAllowedError'))
+    mockEnroll.mockResolvedValueOnce({ ok: false })
+    const scroll = jest.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    try {
+      render(<DeviceSetup userId="uno" />)
+      act(() => { window.dispatchEvent(new Event('mesa:device-setup')) })
+      fireEvent.click(screen.getByRole('button', { name: 'Activar avisos y micrófono' }))
+      expect(await screen.findByText(/Micrófono.*ajustes del sitio/)).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Activar huella' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo activar el desbloqueo.')
+    } finally {
+      scroll.mockRestore()
+    }
+  })
+
   it('lleva directamente a los permisos nativos y ofrece huella sin una pantalla intermedia', async () => {
     render(<DeviceSetup userId="uno" />)
     act(() => { window.dispatchEvent(new Event('appinstalled')) })

@@ -89,8 +89,8 @@ DO $$
 DECLARE g uuid := gen_random_uuid(); a uuid := gen_random_uuid(); b uuid := gen_random_uuid();
   q text; banda jsonb; recovery jsonb;
 BEGIN
-  PERFORM public.dblink_connect('recovery_a','host=/tmp/opencode/mesa-pg-banda port=55439 dbname=postgres');
-  PERFORM public.dblink_connect('recovery_b','host=/tmp/opencode/mesa-pg-banda port=55439 dbname=postgres');
+  PERFORM public.dblink_connect('recovery_a',current_setting('mesa_test.connection_string'));
+  PERFORM public.dblink_connect('recovery_b',current_setting('mesa_test.connection_string'));
   PERFORM public.dblink_exec('recovery_a','SET statement_timeout = 3000');
   PERFORM public.dblink_exec('recovery_b','SET statement_timeout = 3000');
   PERFORM public.dblink_exec('recovery_a',format('INSERT INTO public.games VALUES (%L,''in_progress'')',g));
@@ -116,8 +116,8 @@ DO $$
 DECLARE g uuid := gen_random_uuid(); a uuid := gen_random_uuid(); b uuid := gen_random_uuid();
   q text; banda jsonb; recovery jsonb;
 BEGIN
-  PERFORM public.dblink_connect('reverse_a','host=/tmp/opencode/mesa-pg-banda port=55439 dbname=postgres');
-  PERFORM public.dblink_connect('reverse_b','host=/tmp/opencode/mesa-pg-banda port=55439 dbname=postgres');
+  PERFORM public.dblink_connect('reverse_a',current_setting('mesa_test.connection_string'));
+  PERFORM public.dblink_connect('reverse_b',current_setting('mesa_test.connection_string'));
   PERFORM public.dblink_exec('reverse_a','SET statement_timeout = 3000');
   PERFORM public.dblink_exec('reverse_b','SET statement_timeout = 3000');
   PERFORM public.dblink_exec('reverse_a',format('INSERT INTO public.games VALUES (%L,''in_progress'')',g));

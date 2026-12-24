@@ -116,6 +116,59 @@ describe('Admin Security Actions', () => {
     delete process.env.APP_URL
   })
 
+  it('usa HTTPS por defecto al recuperar la contraseña fuera de localhost', async () => {
+    const client = buildAdminSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    ;(headers as jest.Mock).mockResolvedValue(new Headers({ host: 'panel.mesa.test' }))
+    const form = new FormData()
+    form.set('email', 'admin@mesa.test')
+    await requestAdminPasswordReset(null, form)
+    expect(client.auth.resetPasswordForEmail).toHaveBeenCalledWith('admin@mesa.test', {
+      redirectTo: 'https://panel.mesa.test/login/admin/password',
+    })
+  })
+
+  it('rechaza campos de archivo o ausentes antes de contactar con Auth', async () => {
+    const form = new FormData()
+    form.set('code', new File(['123456'], 'code'))
+    await expect(requestAdminEmailChange(null, form)).resolves.toMatchObject({
+      fieldErrors: { email: expect.any(String), code: expect.any(String) },
+    })
+    form.set('email', new File(['admin@mesa.test'], 'email'))
+    await expect(requestAdminPasswordReset(null, form)).resolves.toMatchObject({
+      fieldErrors: { email: expect.any(String) },
+    })
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it('bloquea cambios de correo si el proveedor MFA lanza una excepción', async () => {
+    const client = buildAdminSupabase()
+    client.auth.mfa.getAuthenticatorAssuranceLevel.mockRejectedValueOnce(new Error('fallo de red'))
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    const form = new FormData()
+    form.set('email', 'nuevo@mesa.test')
+    form.set('code', '123456')
+    await expect(requestAdminEmailChange(null, form)).resolves.toEqual({
+      error: 'No se pudo verificar la autenticación multifactor.',
+    })
+    expect(client.auth.updateUser).not.toHaveBeenCalled()
+    expect(client.auth.mfa.challenge).not.toHaveBeenCalled()
+  })
+
+  it('conserva la confirmación del cambio de correo si falla la auditoría', async () => {
+    const client = buildAdminSupabase()
+    ;(createClient as jest.Mock).mockResolvedValue(client)
+    ;(logAdminAction as jest.Mock).mockRejectedValueOnce(new Error('no disponible'))
+    const form = new FormData()
+    form.set('email', 'nuevo@mesa.test')
+    form.set('code', '123456')
+    await expect(requestAdminEmailChange(null, form)).resolves.toEqual({
+      success: 'Confirma el cambio desde el correo para completar la actualización. Falta confirmar el registro de auditoría.',
+    })
+    expect(client.auth.updateUser).toHaveBeenCalledTimes(1)
+    expect(logAdminAction).toHaveBeenCalledTimes(1)
+  })
+
   it('sends an admin recovery email to the password reset page', async () => {
     const supabase = buildAdminSupabase()
     ;(createClient as any).mockResolvedValue(supabase)

@@ -188,6 +188,29 @@ describe('admin table actions', () => {
       }
     })
 
+    it.each(['GAME_SERVER_URL', 'INTERNAL_API_SECRET'])('sin %s no pide ticket ni consulta el motor', async key => {
+      delete process.env[key]
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      await expect(getActiveGames()).rejects.toThrow('Motor de mesas no configurado')
+      expect(authorize).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('no presenta una lista ausente como una sala vacía', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, complete: true }) })
+      await expect(getActiveGames()).rejects.toThrow('No se recibió la lista de salas')
+    })
+
+    it('no atribuye un fallo de auditoría a una cancelación registrada', async () => {
+      ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }, authorize))
+      send.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ ok: false, handCancelled: true, auditPending: false }) })
+      const result = await kickPlayer('r1:g1', 'p1')
+      expect(result).toMatchObject({ success: false, warning: expect.stringContaining('no se confirmó la expulsión') })
+      expect(result.warning).not.toContain('auditoría está pendiente')
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
     it('exige HTTPS para el motor fuera del entorno local', async () => {
       process.env.GAME_SERVER_URL = 'http://motor.example.com'
       ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()] }))
@@ -350,6 +373,29 @@ describe('admin table actions', () => {
     await expect(updateTable('missing', { name: 'No existe' })).rejects.toThrow('Mesa no encontrada.')
   })
 
+  it.each([
+    ['error', { data: [], error: new Error('sin permiso') }],
+    ['sin datos', { data: null, error: null }],
+  ])('bloquea el borrado sin confirmación de ocupación (%s)', async (_, lookup) => {
+    const games = { select: () => ({ eq: () => ({ in: async () => lookup }) }) }
+    const deletion = jest.fn(() => ({ eq: async () => ({ count: 1, error: null }) }))
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
+      profiles: [roleQuery()], games: [games], tables: [{ delete: deletion }],
+    }))
+    await expect(deleteTable('t1')).rejects.toThrow('No se pudo verificar si la mesa está ocupada')
+    expect(deletion).not.toHaveBeenCalled()
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('no registra la eliminación de una mesa ausente', async () => {
+    const games = { select: () => ({ eq: () => ({ in: async () => ({ data: [], error: null }) }) }) }
+    const table = { delete: () => ({ eq: async () => ({ count: 0, error: null }) }) }
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], games: [games], tables: [table] }))
+    await expect(deleteTable('t1')).rejects.toThrow('Mesa no encontrada')
+    expect(logAdminAction).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
   it('blocks deleting tables with active games and cleans stale games', async () => {
     const gamesIn = jest.fn().mockResolvedValue({ data: [{ id: 'g1' }], error: null })
     const gamesEq = jest.fn().mockReturnValue({ in: gamesIn })
@@ -428,5 +474,57 @@ describe('admin table actions', () => {
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ tables: [{ select }] }, rpc))
 
     await expect(getLobbyTables()).rejects.toThrow('tables failed')
+  })
+})
+
+describe('búsqueda de asientos', () => {
+  const id = '00000000-0000-4000-8000-000000000010'
+  function search(hit: object | null) {
+    const query = {
+      eq: jest.fn(), in: jest.fn(), or: jest.fn(), order: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockResolvedValue({ data: null, error: null }),
+    }
+    const rpc = jest.fn().mockResolvedValueOnce({ data: hit, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
+      profiles: [roleQuery()], ledger: [{ select: () => query }],
+    }, rpc))
+    return query
+  }
+
+  it.each([null, { kind: 'player', id, target: null, entries: [], created_at: '2026-07-01', replay: null }])(
+    'no devuelve el historial general cuando no hay asientos asociados a %j', async hit => {
+      const query = search(hit)
+      await expect(getLedgerEntries(5, 'J-7')).resolves.toEqual([])
+      expect(query.limit).not.toHaveBeenCalled()
+    },
+  )
+
+  it('distingue asientos relacionados, partidas, identificadores y referencias antiguas', async () => {
+    const hit = { kind: 'game', id, target: null, entries: [], created_at: '2026-07-01', replay: null }
+    const linked = search({ ...hit, kind: 'transfer', entries: [id] })
+    await expect(getLedgerEntries(5, 'TRF-3')).resolves.toEqual([])
+    expect(linked.in).toHaveBeenCalledWith('id', [id])
+    expect(linked.limit).toHaveBeenCalledWith(5)
+    const game = search(hit)
+    await getLedgerEntries(5, 'MAN-3')
+    expect(game.eq).toHaveBeenCalledWith('game_id', id)
+    const uuid = search(null)
+    await getLedgerEntries(5, id)
+    expect(uuid.or).toHaveBeenCalledWith('id.eq.' + id + ',reference_id.eq.' + id + ',game_id.eq.' + id)
+    const legacy = search(null)
+    await getLedgerEntries(5, 'operacion')
+    expect(legacy.eq).toHaveBeenCalledWith('reference_id', 'operacion')
+  })
+
+  it('mantiene la referencia de jugador y no presenta saldo si falla la billetera', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: { u1: 'J-1' } })
+    const profile = { select: () => ({ eq: () => ({ single: async () => ({ data: { id: 'u1' } }) }) }) }
+    const wallet = { select: () => ({ eq: () => ({ maybeSingle: async () => ({
+      data: { currency: 'DEMO', balance_cents: 500 }, error: new Error('sin confirmar'),
+    }) }) }) }
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({
+      profiles: [roleQuery(), profile], wallets: [wallet],
+    }, rpc))
+    await expect(getUserProfile('u1')).resolves.toEqual({ id: 'u1', display_reference: 'J-1', balance: null })
   })
 })

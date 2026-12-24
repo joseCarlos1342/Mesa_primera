@@ -2,19 +2,9 @@ import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
 import { SupabaseService } from "../../services/SupabaseService";
 
-/**
- * LookupCommand — handler `lookup-player` (Fase 2.3).
- * Busca un jugador por teléfono vía SupabaseService. Comportamiento idéntico
- * al original embebido en `MesaRoom.onCreate()`.
- *
- * Nota: vi.mock('../../services/SupabaseService') en los tests sigue aplicando
- * porque vitest resuelve por ruta absoluta del módulo, no por archivo importador.
- */
-
-type RoomCtx = MesaRoom;
-
 interface LookupPayload {
-  phone?: string;
+  phone?: unknown;
+  requestId?: unknown;
 }
 
 export async function handleLookupPlayer(
@@ -22,17 +12,24 @@ export async function handleLookupPlayer(
   client: Client,
   message: LookupPayload,
 ): Promise<void> {
-  const r: RoomCtx = room;
-  if (r.spectators.has(client.sessionId)) return;
-  const { phone } = message || {};
-  if (!phone || typeof phone !== "string") {
-    client.send("lookup-result", { success: false, error: "Número inválido" });
+  const active = () => !room.spectators.has(client.sessionId) && room.clientMap.get(client.sessionId) === client;
+  if (!active()) return;
+
+  const { phone, requestId } = message || {};
+  // Los clientes anteriores no envían referencia. Conservar su formato de respuesta.
+  const reference = typeof requestId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(requestId)
+    ? { requestId }
+    : {};
+  if (!phone || typeof phone !== 'string') {
+    client.send('lookup-result', { ...reference, success: false, error: 'Número inválido' });
     return;
   }
+
+  let result: Awaited<ReturnType<typeof SupabaseService.lookupUserByPhone>>;
   try {
-    const result = await SupabaseService.lookupUserByPhone(phone);
-    client.send("lookup-result", result);
-  } catch (e) {
-    client.send("lookup-result", { success: false, error: "Error al buscar usuario" });
+    result = await SupabaseService.lookupUserByPhone(phone);
+  } catch {
+    result = { success: false, error: 'Error al buscar usuario' };
   }
+  if (active()) client.send('lookup-result', { ...result, ...reference });
 }

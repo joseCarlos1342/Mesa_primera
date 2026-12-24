@@ -1,7 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { AdminSession } from '@/components/admin/shell/admin-session'
 import { useRouter } from 'next/navigation'
 import { closeRecoveryIncident } from '@/app/actions/admin-recovery'
 import { CloseRecoveryIncident } from '../CloseRecoveryIncident'
+
+jest.mock('@/utils/supabase/client', () => ({
+  createClient: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } }) } }),
+}))
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
@@ -41,19 +46,58 @@ describe('CloseRecoveryIncident', () => {
     expect(closeButton).toBeEnabled()
   })
 
+  it('una segunda activación antes del repintado no duplica la operación', async () => {
+    render(<CloseRecoveryIncident incidentId="registro-1" />)
+    fireEvent.click(screen.getByText('Cerrar incidente', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Comprobado manualmente' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    const button = screen.getByRole('button', { name: /cerrar incidente/i })
+    const pending = Promise.withResolvers<{ error: string }>()
+    mockCloseRecoveryIncident.mockImplementationOnce(() => {
+      fireEvent.click(button)
+      return pending.promise
+    }).mockResolvedValue({ error: 'Duplicada' })
+
+    fireEvent.click(button)
+    expect(button).toBeDisabled()
+    expect(mockCloseRecoveryIncident).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve({ error: 'Operación pendiente de revisar' })
+      await pending.promise
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Operación pendiente de revisar')
+    expect(button).toBeEnabled()
+    expect(mockCloseRecoveryIncident).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('exige confirmar de nuevo al cambiar el registro en pantalla', () => {
+    const view = render(<CloseRecoveryIncident incidentId="registro-1" />)
+    fireEvent.click(screen.getByText('Cerrar incidente', { selector: 'summary' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Solo para el primero' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    view.rerender(<CloseRecoveryIncident incidentId="registro-2" />)
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: /cerrar incidente/i })).toBeDisabled()
+  })
+
   it('envía el motivo recortado y refresca después de cerrar el incidente', async () => {
     mockCloseRecoveryIncident.mockResolvedValue({ data: { incidentId: 'incident-1', closedAt: '2026-07-27T03:00:00.000Z', alreadyClosed: false } })
-    render(<CloseRecoveryIncident incidentId="incident-1" />)
+    render(<AdminSession adminId="operador-1"><CloseRecoveryIncident incidentId="incident-1" /></AdminSession>)
     prepareValidClose()
 
     fireEvent.click(screen.getByRole('button', { name: /cerrar incidente/i }))
 
     await waitFor(() => expect(mockCloseRecoveryIncident).toHaveBeenCalledWith({
+      adminId: 'operador-1',
       incidentId: 'incident-1',
       reason: 'Motivo operativo confirmado.',
       confirmed: true,
     }))
-    expect(refresh).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
 
   it('muestra el error de dominio y conserva el formulario para reintentar', async () => {

@@ -77,3 +77,34 @@ describe('Admin auth primitives', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Hecho')
   })
 })
+
+it('actualiza el fondo con el tema del sistema y restaura ambos colores al salir', () => {
+  const original = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+  const html = document.documentElement
+  const initial = [html.style.backgroundColor, document.body.style.backgroundColor]
+  const addEventListener = jest.fn()
+  const removeEventListener = jest.fn()
+  const matchMedia = jest.fn(() => ({ addEventListener, removeEventListener }))
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia })
+  try {
+    html.style.backgroundColor = 'red'
+    document.body.style.backgroundColor = 'blue'
+    const { container, unmount } = render(<AdminAuthShell icon={ShieldCheck} title="Admin">Acceso</AdminAuthShell>)
+    expect(matchMedia).toHaveBeenCalledWith('(prefers-color-scheme: dark)')
+    const paint = addEventListener.mock.calls[0][1]
+    const root = container.firstElementChild as HTMLElement
+    root.style.backgroundColor = 'rgb(10, 20, 30)'
+    paint()
+    expect(html.style.backgroundColor).toBe('rgb(10, 20, 30)')
+    expect(document.body.style.backgroundColor).toBe('rgb(10, 20, 30)')
+    unmount()
+    expect(removeEventListener).toHaveBeenCalledWith('change', paint)
+    expect(html.style.backgroundColor).toBe('red')
+    expect(document.body.style.backgroundColor).toBe('blue')
+  } finally {
+    if (original) Object.defineProperty(window, 'matchMedia', original)
+    else Reflect.deleteProperty(window, 'matchMedia')
+    html.style.backgroundColor = initial[0]
+    document.body.style.backgroundColor = initial[1]
+  }
+})

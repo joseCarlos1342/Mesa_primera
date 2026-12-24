@@ -1,6 +1,6 @@
 import 'server-only'
 import { tracked } from '@/lib/tracking'
-import { hasAal2 } from './admin-guard'
+import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from '@/utils/supabase/server'
 
@@ -77,17 +77,7 @@ export type AuditLogFilters = {
 
 async function verifyAdmin() {
   const supabase = await createClient()
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData?.user) throw new Error('No autenticado')
-
-  const { data: userRecord } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', userData.user.id)
-    .single()
-
-  if (userRecord?.role !== 'admin') throw new Error('Acceso denegado')
-  if (!await hasAal2(supabase)) throw new Error('Se requiere autenticación multifactor')
+  await ensureAdminWithAal2(supabase)
   return supabase
 }
 
@@ -96,7 +86,8 @@ export async function getAuditLog(filters: AuditLogFilters | number = 200): Prom
 
   // Backward compat: accept plain number as limit
   const opts: AuditLogFilters = typeof filters === 'number' ? { limit: filters } : filters
-  const limit = Number.isSafeInteger(opts.limit) ? Math.max(1, Math.min(opts.limit ?? 200, 5000)) : 200
+  const { limit: requested = 200 } = opts
+  const limit = Number.isSafeInteger(requested) ? Math.max(1, Math.min(requested, 5000)) : 200
 
   // admin_audit_log.admin_id references auth.users (not profiles),
   // so we fetch entries first, then resolve admin names from profiles separately.
@@ -133,7 +124,7 @@ export async function getAuditLog(filters: AuditLogFilters | number = 200): Prom
   }
 
   // Resolve admin names from profiles
-  const adminIds = [...new Set((entries || []).map((e: any) => e.admin_id).filter(Boolean))]
+  const adminIds = [...new Set(entries.flatMap(entry => entry.admin_id ? [entry.admin_id] : []))]
   const adminMap: Record<string, { full_name: string | null; username: string | null }> = {}
   if (adminIds.length > 0) {
     const { data: admins } = await supabase

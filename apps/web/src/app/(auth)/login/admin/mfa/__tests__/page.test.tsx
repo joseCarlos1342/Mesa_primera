@@ -41,4 +41,16 @@ describe('AdminMFAPage', () => {
 
     expect(await screen.findByText('Código usado')).toBeInTheDocument()
   })
+
+  it.each([
+    { error: 'Demasiados intentos.' },
+    { fieldErrors: { '': 'El código de recuperación debe tener formato XXXX-XXXX-XXXX' } },
+  ])('permite corregir el código tras el rechazo de la acción %j', async rejection => {
+    mockRedeemAdminRecoveryCode.mockResolvedValueOnce(rejection)
+    render(<AdminMFAPage />)
+    fireEvent.change(screen.getByPlaceholderText('ABCD-EFGH-IJKL'), { target: { value: 'ABCDEFGHIJKL' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Usar código de recuperación' }))
+    expect(await screen.findByText(rejection.error ?? rejection.fieldErrors![''])).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Usar código de recuperación' })).toBeEnabled()
+  })
 })

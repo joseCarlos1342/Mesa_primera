@@ -78,6 +78,15 @@ const edgeEntries = [
 ]
 
 describe('UserLedgerTable', () => {
+  it('encuentra el movimiento por código exacto sin guion ni distinción de mayúsculas', () => {
+    const rows = [{ ...entries[0]!, display_reference: 'TRF-23' }, { ...entries[1]!, display_reference: 'TRF-231' }]
+    render(<UserLedgerTable entries={rows} />)
+    fireEvent.change(screen.getByPlaceholderText('Buscar en descripción...'), { target: { value: 'trf23' } })
+    expect(screen.getByText('Historial (1 de 2)')).toBeInTheDocument()
+    expect(screen.getAllByText('TRF-23').length).toBeGreaterThan(0)
+    expect(screen.queryByText('TRF-231')).not.toBeInTheDocument()
+  })
+
   it('renderiza historial con conceptos, sala/ref y jugadores presentes', () => {
     render(<UserLedgerTable entries={entries} />)
 

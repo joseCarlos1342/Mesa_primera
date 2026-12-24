@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
@@ -10,6 +11,7 @@ import {
   readOwnPrivateCards,
   seatPlayerByUI,
   seedLocalTable,
+  waitForHandSignal,
   verifyHandMCI,
   type QaPlayer,
 } from './helpers/qa-etapa3'
@@ -80,7 +82,7 @@ async function bet5000(player: QaPlayer): Promise<void> {
   const plusBtn = page.getByRole('button', { name: /^\+$/ }).first()
   await expect(plusBtn).toBeVisible({ timeout: 5_000 })
   await plusBtn.click()
-  const confirmBtn = page.getByRole('button', { name: /^IR!\s*\$5[.,]000/i }).first()
+  const confirmBtn = page.getByRole('button', { name: /^IR!\s+5\.000$/i }).first()
   await expect(confirmBtn).toBeVisible({ timeout: 5_000 })
   await confirmBtn.click()
 }
@@ -288,7 +290,7 @@ async function playLote17Hand(players: QaPlayer[], mode: L17Mode): Promise<L17Ha
       }
 
       // PIQUE fijo ("VOY $...").
-      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s*\$/i }).first()
+      const voyFixedBtn = page.getByRole('button', { name: /^(voy|igualar)\s+[\d.,]+$/i }).first()
       if (await voyFixedBtn.isVisible().catch(() => false)) {
         await voyFixedBtn.click()
         await expect(voyFixedBtn).toBeHidden({ timeout: 10_000 })
@@ -417,7 +419,7 @@ async function playLote17Hand(players: QaPlayer[], mode: L17Mode): Promise<L17Ha
     }
 
     if (!acted) {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await waitForHandSignal(players, deadline)
     }
   }
 
@@ -453,7 +455,7 @@ test.describe('Etapa 3 · Lote 17 · ID-41 (Mesa de 7 en Playwright local) @mult
       let verifiedManoPermanentFold = false
 
       // Fase A: 7/7 activos hasta DESCARTE (baraja agotada 7×4=28, sin carta de fondo) + GUERRA_JUEGO.
-      for (let round = 1; round <= 8 && !verifiedExhaustedAndGuerraJuego; round++) {
+      for (let round = 1; round <= limiteDeManos(8) && !verifiedExhaustedAndGuerraJuego; round++) {
         const gamesBefore = getKnownGameIds(allIds)
         const walletsBefore = getWallets(allIds)
 
@@ -467,6 +469,7 @@ test.describe('Etapa 3 · Lote 17 · ID-41 (Mesa de 7 en Playwright local) @mult
         expect(handTrace.verifiedRetainedCardsAfterDiscard).toBe(true)
 
         await verifyHandMCI({
+          expectedDeal: 17,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,
@@ -479,7 +482,7 @@ test.describe('Etapa 3 · Lote 17 · ID-41 (Mesa de 7 en Playwright local) @mult
       }
 
       // Fase B: Variante de retiro definitivo de Mano en APUESTA_4_CARTAS con N=7 (E-006).
-      for (let round = 1; round <= 3 && !verifiedManoPermanentFold; round++) {
+      for (let round = 1; round <= limiteDeManos(3) && !verifiedManoPermanentFold; round++) {
         const gamesBefore = getKnownGameIds(allIds)
         const walletsBefore = getWallets(allIds)
 
@@ -493,6 +496,7 @@ test.describe('Etapa 3 · Lote 17 · ID-41 (Mesa de 7 en Playwright local) @mult
         expect(handTrace.sawShowdown).toBe(true)
 
         await verifyHandMCI({
+          expectedDeal: 17,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,
