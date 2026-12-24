@@ -25,6 +25,7 @@ import {
   clearWalletCursor,
   handleWalletCreditMessage,
   hasWalletCursor,
+  lastCreditedDeposit,
   hasPendingWalletSync,
   setWalletCursor,
   syncAllSeatedWallets,
@@ -64,6 +65,20 @@ const movements = vi.mocked(SupabaseService.getExternalWalletMovements);
 describe('WalletSync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('aplica el bono anterior a una transferencia una sola vez sin tratarlo como recarga', async () => {
+    const { room, send } = makeRoom({ s1: { nickname: 'Ana', supabaseUserId: USER_A, chips: 500_000 } });
+    setWalletCursor(room, USER_A, 10);
+    movements.mockResolvedValue([
+      { sequence: 11, type: 'bonus', direction: 'credit', amount_cents: 300_000 },
+      { sequence: 12, type: 'transfer', direction: 'credit', amount_cents: 100_000 },
+    ]);
+    await expect(Promise.all([syncPlayerWallet(room, USER_A), syncPlayerWallet(room, USER_A)])).resolves.toEqual([400_000, 0]);
+    expect(movements.mock.calls).toEqual([[USER_A, 10], [USER_A, 12]]);
+    expect(room.state.players.get('s1').chips).toBe(900_000);
+    expect(lastCreditedDeposit(room, USER_A)).toBeUndefined();
+    expect(send).toHaveBeenCalledExactlyOnceWith('wallet-updated', { deltaCents: 400_000, chips: 900_000 });
   });
 
   it('suma una recarga en plena mano y avisa al cliente', async () => {

@@ -1225,6 +1225,9 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   ): Promise<boolean> {
     if (this.closingRefundInFlight || this.closingAwardsInFlight) return false;
     if (this.state.phase === 'LOBBY') return true;
+    // Durante la presentación del premio la mano ya no admite reembolsos.
+    // El reloj debe completar el cierre antes de retirar al jugador.
+    if (this.handAwardsPublished) return false;
     // La fila de la partida debe existir antes de pedir una cancelación contable.
     if (this.state.phase === 'BARAJANDO' && this.recoveryGameCreation && !this.recoveryGameSessionReady) return false;
     if (this.declarationLateral) {

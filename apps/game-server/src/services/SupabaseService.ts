@@ -278,7 +278,7 @@ export class SupabaseService {
     return balance === null ? null : { balanceCents: balance, cursor: 0 };
   }
 
-  /** Recargas y ajustes del admin posteriores al cursor, en orden del ledger. */
+  /** Movimientos externos posteriores al cursor, en orden del ledger. */
   static async getExternalWalletMovements(userId: string, afterSequence: number): Promise<WalletMovement[] | null> {
     if (!supabaseKey) return null;
     const { data, error } = await supabase

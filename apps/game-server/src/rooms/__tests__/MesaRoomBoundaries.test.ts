@@ -441,6 +441,33 @@ describe('Recibos administrativos y financieros',()=>{
     expect(db.cancelActiveHand).not.toHaveBeenCalled()
   })
 
+  it('rechaza la expulsión durante el premio y permite volver al lobby sin cancelar la mano pagada',async()=>{
+    room.state.phase='APUESTA_4_CARTAS'
+    room.state.pot=actors[0].totalMainBet=500
+    actors[1].isFolded=actors[2].isFolded=true
+    Object.assign(room,{recoveryGameSessionReady:true})
+    db.finishGameSession.mockResolvedValueOnce(true)
+    db.awardPot.mockResolvedValueOnce({success:true})
+    db.cancelActiveHand.mockResolvedValueOnce({success:false,error:'game_not_in_progress'})
+    const timer=vi.spyOn(room.clock,'setTimeout')
+    await room.finishApuesta4WithoutOpponents([actors[0]],'fin')
+    await vi.waitFor(()=>expect(room.closingAwardsInFlight).toBe(false))
+    const cleanup=timer.mock.calls.find(([,delay])=>delay===3000)?.[0]
+    if(typeof cleanup!=='function') throw Error('Falta el cierre visual')
+    expect(actors[0].chips).toBe(1700)
+    expect(room.handAwardsPublished).toBe(true)
+    expect(await room.adminControl('partida','kick','a')).toBe(false)
+    await cleanup()
+    expect(db.cancelActiveHand).not.toHaveBeenCalled()
+    expect(room.financialReviewLocked).toBe(false)
+    expect(room.hasPendingHandCancellation()).toBe(false)
+    expect(room.state.phase).toBe('LOBBY')
+    expect(room.state.players.get('a')).toBe(actors[0])
+    expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+    expect(db.awardPot).toHaveBeenCalledOnce()
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+  })
+
   it('un cierre incierto tras publicar premios exige revisión y no repite liquidaciones',async ()=>{
     room.state.phase='SHOWDOWN'
     Object.assign(room,{earlyAwardsPublished:true,recoveryGameSessionReady:true})

@@ -5,14 +5,14 @@ import { AlertService } from "../../services/AlertService";
 import { EXTERNAL_WALLET_MOVEMENT_TYPES } from "../../services/wallet-movements";
 
 /**
- * WalletSync — refleja en `player.chips` las recargas, los ajustes del admin y
+ * WalletSync — refleja en `player.chips` las recargas, los bonos, los ajustes del admin y
  * las transferencias que ocurren mientras el jugador está sentado, en cualquier fase.
  *
  * - La web y el motor publican `{ userId }` en el canal Redis `wallet_credit`
  *   tras aprobar una recarga o confirmar una transferencia.
  *   El mensaje es solo un aviso: el monto se lee del ledger, nunca del payload.
  * - Cada sala guarda por usuario el último `ledger.sequence` aplicado. Se aplican
- *   solo filas `deposit`/`adjustment`/`transfer` con sequence mayor, así un aviso repetido
+ *   solo filas `deposit`/`adjustment`/`transfer`/`bonus` con sequence mayor, así un aviso repetido
  *   o una sincronización de respaldo no suman dos veces.
  * - Las sincronizaciones de un mismo usuario se serializan.
  */
