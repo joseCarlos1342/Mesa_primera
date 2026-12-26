@@ -72,6 +72,22 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
           sudo apt-get install -y postgresql-18 postgresql-contrib-18
+      - name: Preparar imagen de pgTAP
+        if: env.HAS_SCHEMA_DUMP == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="public.ecr.aws/supabase/postgres@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7"
+          if docker image inspect "$image" >/dev/null 2>&1; then exit 0; fi
+          for delay in 30 90 0; do
+            if log=$(docker pull "$image" 2>&1); then exit 0; fi
+            if [[ "$delay" == 0 || "$log" != *"Data limit exceeded"* ]]; then
+              printf '%s\n' "$log" >&2
+              exit 1
+            fi
+            echo "Registro limitado. Nueva descarga en ${delay} s." >&2
+            sleep "$delay"
+          done
       - name: Preparar dump de esquema
         if: env.HAS_SCHEMA_DUMP == 'true'
         env:
@@ -92,7 +108,6 @@ jobs:
         env:
           MESA_SCHEMA: supabase/rehearsal/schema.sql
         run: |
-          docker pull public.ecr.aws/supabase/postgres@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7
           export MESA_REMOTE_VERSION="$(tr -d '[:space:]' < supabase/rehearsal/remote-version)"
           python3 -B supabase/rehearsal/tap.py
 

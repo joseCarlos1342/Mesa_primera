@@ -6,14 +6,14 @@ Este documento define el estado actual de cobertura de `apps/web`, el objetivo d
 
 No es un documento aspiracional generico. Es una hoja de ruta operativa para que el equipo pueda tomar el trabajo por fases, medir avance real y evitar inflar coverage con pruebas de poco valor.
 
-## Estado del producto medido el 23 de diciembre de 2026
+## Estado del producto medido el 25 de diciembre de 2026
 
-La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas ediciones. Ver [medición y escenarios](TESTING.md#cobertura-de-producto-al-100) para las bases y los comandos. La medición local usa la superficie ampliada. Los SHA corresponden a los informes guardados de cada edición.
+La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas ediciones. Ver [medición y escenarios](TESTING.md#cobertura-de-producto-al-100) para las bases y los comandos. Los commits corresponden a los informes de cobertura ampliada de [estable](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51801658767) y [Beta 1](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51826475278) en GitHub Actions.
 
 | Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Estable `76b8dd8a` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
-| Beta 1 `82c4a28c` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+| Estable `1a319e1c` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+| Beta 1 `50fa1664` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
 
 1. Comprobar que `coverage/product/report.json` mantiene vacío el inventario de pendientes. Los límites por archivo ya protegen `auth-actions.ts`, `admin-issues.ts`, `support.ts`, `SupportChat.tsx`, la autorización de voz y la supervisión de salas al 100 % en las cuatro métricas.
 2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.
