@@ -18,6 +18,9 @@ import {
 
 test.use({
   channel: 'chromium',
+  // Una acción que pierde su turno no debe esperar los 20 minutos del caso.
+  actionTimeout: 15_000,
+  navigationTimeout: 35_000,
   launchOptions: {
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
   },
@@ -117,7 +120,7 @@ async function playLote16Hand(
     )
     if (showdownVis.some(Boolean)) {
       res.sawShowdownConcurrentClose = true
-      await dismissShowdownConcurrently(players)
+      await test.step('ID-40/cierre', () => dismissShowdownConcurrently(players), { timeout: 45_000 })
       continue
     }
 
@@ -268,21 +271,23 @@ async function playLote16Hand(
           expect(cardsBeforeReload.length).toBe(2)
 
           // Acción concurrente (último VOY que dispara reparto COMPLETAR) + recarga real de navegador del par.
-          await Promise.all([
+          await test.step('ID-40/recarga', () => Promise.all([
             voyFixedBtn.click(),
             peer.page.reload({ waitUntil: 'domcontentloaded' }),
-          ])
+          ]), { timeout: 40_000 })
 
-          // Si el gate pide botón tras recarga, aceptarlo y esperar rehidratación en el asiento exacto.
-          const permBtn = peer.page.getByRole('button', { name: /permitir micrófono y avisos/i })
-          if (await permBtn.isVisible().catch(() => false)) {
-            await permBtn.click()
-          }
-          await expect(peer.page.getByTestId('player-hud')).toBeVisible({ timeout: 25_000 })
-          // Con N=6, COMPLETAR reparte 12 cartas a 3s c/u (~36s) + pausa breve durante recarga.
-          await expect
-            .poll(async () => (await readOwnPrivateCards(peer.page)).length, { timeout: 65_000 })
-            .toBe(4)
+          await test.step('ID-40/reparto', async () => {
+            // Si el gate pide botón tras recarga, aceptarlo y esperar rehidratación en el asiento exacto.
+            const permBtn = peer.page.getByRole('button', { name: /permitir micrófono y avisos/i })
+            if (await permBtn.isVisible().catch(() => false)) {
+              await permBtn.click()
+            }
+            await expect(peer.page.getByTestId('player-hud')).toBeVisible({ timeout: 25_000 })
+            // Con N=6, COMPLETAR reparte 12 cartas a 3s c/u (~36s) + pausa breve durante recarga.
+            await expect
+              .poll(async () => (await readOwnPrivateCards(peer.page)).length, { timeout: 65_000 })
+              .toBe(4)
+          }, { timeout: 110_000 })
           const cardsAfterReload = await readOwnPrivateCards(peer.page)
           // Las 2 cartas originales del pique deben conservarse en el mismo asiento tras reconectar.
           for (const c of cardsBeforeReload) {
@@ -393,14 +398,17 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
 
     const tag = `l16_${Date.now().toString(36)}`
     const { name: tableName } = await seedLocalTable(`QA Lote 16 ${tag}`)
-    const players = await createLocalPlayers(browser, 6, tag, 10_000_000)
+    const players = await test.step('ID-40/cuentas', () =>
+      createLocalPlayers(browser, 6, tag, 10_000_000), { timeout: 240_000 })
 
     try {
       const allIds = players.map((p) => p.userId)
-      const roomId = await seatPlayerByUI(players[0], tableName)
-      for (let i = 1; i < players.length; i++) {
-        expect(await seatPlayerByUI(players[i], tableName)).toBe(roomId)
-      }
+      await test.step('ID-40/asientos', async () => {
+        const roomId = await seatPlayerByUI(players[0], tableName)
+        for (let i = 1; i < players.length; i++) {
+          expect(await seatPlayerByUI(players[i], tableName)).toBe(roomId)
+        }
+      }, { timeout: 180_000 })
 
       let verifiedReconnect = false
       let verifiedTieAndConcurrentClose = false
@@ -413,10 +421,13 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
           .locator('[data-testid^="waiting-player-"]')
           .evaluateAll((els) => els.map((el) => el.textContent ?? ''))
 
-        await Promise.all(players.map((p) => clickReadyByUI(p)))
-        await expect(players[0].page.getByTestId('waiting-countdown')).toBeVisible({ timeout: 10_000 })
+        await test.step('ID-40/inicio', async () => {
+          await Promise.all(players.map((p) => clickReadyByUI(p)))
+          await expect(players[0].page.getByTestId('waiting-countdown')).toBeVisible({ timeout: 10_000 })
+        }, { timeout: 55_000 })
 
-        const handTrace = await playLote16Hand(players, !verifiedReconnect)
+        const handTrace = await test.step('ID-40/mano', () =>
+          playLote16Hand(players, !verifiedReconnect), { timeout: 270_000 })
         expect(
           handTrace.checkedPrivacyAfterReconnect,
           'No se completó la verificación de privacidad tras reconexión',
@@ -436,13 +447,13 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
           expect(seatIdxAfter).toBe(seatIdxBefore)
         }
 
-        const mci = await verifyHandMCI({
+        const mci = await test.step('ID-40/saldos', () => verifyHandMCI({
           expectedDeal: 16,
           previousGameIds: gamesBefore,
           players,
           walletsBefore,
           expectReplay: true,
-        })
+        }), { timeout: 90_000 })
 
         if (handTrace.didReconnectDuringDeal) {
           verifiedReconnect = true
@@ -474,7 +485,8 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
         'No se verificó empate en showdown con cierre concurrente sin doble crédito',
       ).toBe(true)
     } finally {
-      await Promise.all(players.map((p) => p.context.close().catch(() => undefined)))
+      await test.step('ID-40/salida', () =>
+        Promise.all(players.map((p) => p.context.close())), { timeout: 30_000 })
     }
   })
 })
