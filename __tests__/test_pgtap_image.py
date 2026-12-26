@@ -34,7 +34,7 @@ docker() {
     return 1
   fi
 }
-sleep() { [[ "$1" -gt 0 ]] || exit 91; echo pausa >&3; }
+sleep() { [[ "$1" -gt 0 ]] || exit 91; echo "pausa $1" >&3; }
 exec 3>&1
 """
         with TemporaryDirectory() as folder:
@@ -50,7 +50,7 @@ exec 3>&1
     def test_un_limite_transitorio_se_recupera_antes_de_lanzar_sql(self):
         result = self.run_prepare("temporal")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["intento", "pausa", "intento"])
+        self.assertEqual(result.stdout.splitlines(), ["intento", "pausa 30", "intento"])
 
     def test_no_oculta_un_manifest_invalido_ni_un_limite_persistente(self):
         for mode, attempts in [("permanente", 1), ("limite", 3)]:
@@ -58,4 +58,16 @@ exec 3>&1
                 result = self.run_prepare(mode)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout.count("intento"), attempts)
-                self.assertEqual(result.stdout.count("pausa"), attempts - 1)
+                pauses = [line for line in result.stdout.splitlines() if line.startswith("pausa")]
+                self.assertEqual(pauses, ["pausa 30", "pausa 90"][:attempts - 1])
+
+    def test_preparacion_anterior_al_esquema_y_contratos_obligatorios(self):
+        workflow = (ROOT / ".github/workflows/db-suites.yml").read_text()
+        job = workflow.split("  recovery-e2e:", 1)[0]
+        steps = ["- name: Preparar imagen de pgTAP", "- name: Preparar dump de esquema",
+                 "python3 supabase/rehearsal/rehearse.py", "python3 -B supabase/rehearsal/standalone.py",
+                 "python3 -B supabase/rehearsal/tap.py"]
+        positions = [job.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(job.count(steps[-1]), 1)
+        self.assertNotIn("continue-on-error: true", job)

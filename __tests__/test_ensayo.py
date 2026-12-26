@@ -74,7 +74,9 @@ class Evidencia(unittest.TestCase):
                    "error": {"message": "dato privado"}}
         spec = {"file": "mesa.spec.ts", "line": 7, "title": "empate",
                 "tests": [{"projectName": "general", "results": [attempt]}]}
+        attempt["errorLocation"] = {"file": "/dato privado/mesa.spec.ts", "line": 19}
         case, = ensayo.results([{"specs": [spec]}])
+        self.assertEqual((case["failureFile"], case["failureLine"]), ("mesa.spec.ts", 19))
         self.assertEqual(case["failedStep"], 2)
         self.assertEqual(case["failurePhase"], "ID-40/recarga")
         self.assertNotIn("dato privado", json.dumps(case))
