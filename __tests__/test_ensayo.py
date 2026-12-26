@@ -64,6 +64,33 @@ class Evidencia(unittest.TestCase):
         self.assertEqual((case["durationMs"], case["failedStep"]), (3050, 2))
         self.assertEqual((case["failureFile"], case["failureLine"]), ("ayuda.ts", 4))
 
+    def test_ubica_el_paso_interrumpido_sin_exponer_el_contenido(self):
+        # Playwright no incluye error.location cuando vence el tiempo total.
+        steps = [{"title": "terminado", "duration": 55},
+                 {"title": "ID-40/mano", "duration": -1, "steps": [
+                     {"title": "ID-40/recarga", "duration": -1, "steps": [
+                         {"title": "ID-40/recarga dato privado", "duration": -1}]}]}]
+        attempt = {"status": "timedOut", "duration": 1201343, "steps": steps,
+                   "error": {"message": "dato privado"}}
+        spec = {"file": "mesa.spec.ts", "line": 7, "title": "empate",
+                "tests": [{"projectName": "general", "results": [attempt]}]}
+        case, = ensayo.results([{"specs": [spec]}])
+        self.assertEqual(case["failedStep"], 2)
+        self.assertEqual(case["failurePhase"], "ID-40/recarga")
+        self.assertNotIn("dato privado", json.dumps(case))
+        attempt["status"] = "passed"
+        case, = ensayo.results([{"specs": [spec]}])
+        self.assertIsNone(case["failedStep"])
+        self.assertIsNone(case["failurePhase"])
+
+    def test_localiza_el_error_anidado_aunque_el_cierre_posterior_termine_bien(self):
+        step = {"title": "ID-40/reparto", "duration": 150, "error": {"message": "dato privado"}}
+        attempt = {"status": "failed", "steps": [
+            {"title": "ID-40/mano", "steps": [step]}, {"title": "ID-40/salida", "duration": 40}]}
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-40/reparto"))
+        step["title"] = "dato privado"
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-40/mano"))
+
     def test_conserva_el_inventario_de_la_primera_vuelta(self):
         expected = {("mesa.spec.ts", 12, "reserva", "general")}
         self.assertEqual(self.suite("passed"), expected)
