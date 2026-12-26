@@ -76,7 +76,8 @@ def results(suites):
                 attempts = test["results"]
                 # No exponer mensajes, solicitudes, direcciones privadas ni tokens.
                 failed_attempt = next((a for a in attempts if a["status"] != "passed"), {})
-                location = (failed_attempt.get("error") or {}).get("location") or {}
+                location = ((failed_attempt.get("error") or {}).get("location")
+                            or failed_attempt.get("errorLocation") or {})
                 index, phase = failed_step(failed_attempt)
                 yield {
                     "durationMs": sum(a.get("duration", 0) for a in attempts),

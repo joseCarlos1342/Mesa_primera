@@ -76,7 +76,6 @@ async function bet5000(player: QaPlayer): Promise<void> {
 interface L16HandResult {
   checkedPrivacyAfterReconnect: boolean
   didReconnectDuringDeal: boolean
-  reconnectedUsername: string
   tiedGroupUserIds: string[]
   sawShowdownConcurrentClose: boolean
 }
@@ -90,7 +89,6 @@ async function playLote16Hand(
   const res: L16HandResult = {
     checkedPrivacyAfterReconnect: false,
     didReconnectDuringDeal: false,
-    reconnectedUsername: '',
     tiedGroupUserIds: [],
     sawShowdownConcurrentClose: false,
   }
@@ -300,7 +298,6 @@ async function playLote16Hand(
           const peerSeatIdxAfter = seatTextsAfter.findIndex((txt) => txt.includes(peer.username))
           expect(peerSeatIdxAfter).toBe(peerSeatIdxBefore)
           res.didReconnectDuringDeal = true
-          res.reconnectedUsername = peer.username
         } else {
           await voyFixedBtn.click()
           await expect(voyFixedBtn).toBeHidden({ timeout: 10_000 })
@@ -417,9 +414,10 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
         const gamesBefore = getKnownGameIds(allIds)
         const walletsBefore = getWallets(allIds)
 
-        const seatOrderBefore = await players[0].page
-          .locator('[data-testid^="waiting-player-"]')
-          .evaluateAll((els) => els.map((el) => el.textContent ?? ''))
+        const seats = players[0].page.locator('[data-testid^="waiting-player-"]')
+        const names = players.map((p) => p.username)
+        await expect(seats).toHaveCount(names.length)
+        await expect(seats).toContainText(names)
 
         await test.step('ID-40/inicio', async () => {
           await Promise.all(players.map((p) => clickReadyByUI(p)))
@@ -433,19 +431,9 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
           'No se completó la verificación de privacidad tras reconexión',
         ).toBe(true)
 
-        // Sin fantasmas al regresar al lobby: exactamente 6 asientos visibles y el reconectado conserva su asiento.
-        await expect(players[0].page.locator('[data-testid^="waiting-player-"]')).toHaveCount(6, {
-          timeout: 15_000,
-        })
-        if (handTrace.reconnectedUsername) {
-          const seatIdxBefore = seatOrderBefore.findIndex((txt) => txt.includes(handTrace.reconnectedUsername))
-          const seatOrderAfter = await players[0].page
-            .locator('[data-testid^="waiting-player-"]')
-            .evaluateAll((els) => els.map((el) => el.textContent ?? ''))
-          const seatIdxAfter = seatOrderAfter.findIndex((txt) => txt.includes(handTrace.reconnectedUsername))
-          expect(seatIdxBefore).toBeGreaterThanOrEqual(0)
-          expect(seatIdxAfter).toBe(seatIdxBefore)
-        }
+        // Mismos seis jugadores en el orden de entrada, aunque cambie la sesión.
+        await expect(seats).toHaveCount(names.length, { timeout: 15_000 })
+        await expect(seats).toContainText(names)
 
         const mci = await test.step('ID-40/saldos', () => verifyHandMCI({
           expectedDeal: 16,
@@ -463,17 +451,19 @@ test.describe('Etapa 3 · Lote 16 · ID-40 (Mesa de 6 en Playwright local) @mult
           const winRows = mci.ledgerRows.filter((r) => r.type === 'win' && r.direction === 'credit')
           const rakeRows = mci.ledgerRows.filter((r) => r.type === 'rake' && r.direction === 'debit')
 
-          // Exactamente un crédito y una comisión por ganador empatado (cerrar desde 6 pantallas NO acredita dos veces).
-          expect(winRows.length).toBe(handTrace.tiedGroupUserIds.length)
-          expect(rakeRows.length).toBe(handTrace.tiedGroupUserIds.length)
-          const winnerSet = new Set(winRows.map((r) => r.user_id))
-          for (const uid of handTrace.tiedGroupUserIds) {
-            expect(winnerSet.has(uid)).toBe(true)
-          }
+          // Una comisión duplicada puede cuadrar con las billeteras y el total del pozo.
+          const winners = [...handTrace.tiedGroupUserIds].sort()
+          expect(winRows.map((r) => r.user_id).sort()).toEqual(winners)
+          expect(rakeRows.map((r) => r.user_id).sort()).toEqual(winners)
 
-          // Reparto parejo (diferencia máxima de 1 centavo por residuo).
-          const amounts = winRows.map((r) => Number(r.amount_cents))
-          expect(Math.max(...amounts) - Math.min(...amounts)).toBeLessThanOrEqual(1)
+          // El crédito es bruto. La RPC divide por separado el neto y la comisión.
+          const fees = new Map(rakeRows.map((r) => [r.user_id, Number(r.amount_cents)]))
+          const net = winRows.map((r) => Number(r.amount_cents) - fees.get(r.user_id)!)
+          const gross = winRows.map((r) => Number(r.amount_cents))
+          for (const shares of [gross, net, [...fees.values()]]) {
+            expect(Math.min(...shares)).toBeGreaterThan(0)
+            expect(Math.max(...shares) - Math.min(...shares)).toBeLessThanOrEqual(1)
+          }
 
           verifiedTieAndConcurrentClose = true
         }
