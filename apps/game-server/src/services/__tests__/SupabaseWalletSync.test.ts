@@ -13,8 +13,11 @@ vi.mock('../ReplayFileService', () => ({ ReplayFileService: {} }));
 vi.mock('../redis', () => ({ redis: {} }));
 
 import { SupabaseService } from '../SupabaseService';
+import type { MesaRoom } from '../../rooms/MesaRoom';
+import { checkPendingRecharges, createWaitingRoomState } from '../../rooms/core/WaitingRoom';
+import { setWalletCursor, syncPlayerWalletChecked } from '../../rooms/core/WalletSync';
 
-type Result = { data?: unknown; error?: unknown };
+type Result = { data?: unknown; error?: unknown; count?: number };
 
 /** Query builder encadenable: registra llamadas y resuelve con `result`. */
 function builder(result: Result) {
@@ -73,6 +76,78 @@ describe('SupabaseService — saldo en tiempo real y asientos', () => {
 
     mockFrom.mockReturnValueOnce(builder({ data: null, error: { message: 'x' } }).proxy);
     await expect(SupabaseService.getExternalWalletMovements('u1', 4)).resolves.toBeNull();
+  });
+
+  const firstPage = Array.from({ length: 100 }, (_, index) => ({
+    sequence: 5 + index * 2, type: 'bonus', direction: 'credit', amount_cents: 100,
+  }));
+  const deposit = { sequence: 207, type: 'deposit', direction: 'credit', amount_cents: 500_000 };
+
+  it('incluye una recarga aprobada después de una página completa de movimientos', async () => {
+    const first = builder({ data: firstPage });
+    const next = builder({ data: [deposit] });
+    mockFrom.mockReturnValueOnce(first.proxy).mockReturnValueOnce(next.proxy);
+
+    const rows = await SupabaseService.getExternalWalletMovements('u1', 4);
+    expect(rows).toEqual([...firstPage, deposit]);
+    expect(first.calls).toContainEqual(['limit', [100]]);
+    expect(next.calls).toContainEqual(['gt', ['sequence', 203]]);
+    expect(next.calls).toContainEqual(['eq', ['user_id', 'u1']]);
+    expect(mockFrom).toHaveBeenCalledTimes(2);
+  });
+
+  it('si falla la segunda página, la mesa reintenta desde el cursor original y abona una sola vez', async () => {
+    const player = { id: 's1', supabaseUserId: 'u1', chips: 100_000, lobbyStatus: '' };
+    const send = vi.fn();
+    const room = {
+      state: { players: new Map([['s1', player]]), phase: 'PIQUE' },
+      waitingRoom: createWaitingRoomState(), checkStartCountdown: vi.fn(),
+      clientMap: new Map([['s1', { sessionId: 's1', send }]]), spectators: new Set(),
+    } as unknown as MesaRoom;
+    room.waitingRoom.rechargeChecks.set('s1', { resolved: false });
+    setWalletCursor(room, 'u1', 4);
+    const first = builder({ data: firstPage });
+    const retry = builder({ data: firstPage });
+    const done = builder({ data: [] });
+    mockFrom
+      .mockReturnValueOnce(builder({ count: 0 }).proxy)
+      .mockReturnValueOnce(first.proxy)
+      .mockReturnValueOnce(builder({ error: { message: 'sin conexión' } }).proxy)
+      .mockReturnValueOnce(builder({ count: 0 }).proxy)
+      .mockReturnValueOnce(retry.proxy)
+      .mockReturnValueOnce(builder({ data: [deposit] }).proxy)
+      .mockReturnValueOnce(done.proxy);
+
+    await checkPendingRecharges(room);
+    expect(room.waitingRoom.rechargeChecks.has('s1')).toBe(true);
+    expect(player.chips).toBe(100_000);
+    expect(send).not.toHaveBeenCalled();
+    await checkPendingRecharges(room);
+    expect(first.calls).toContainEqual(['gt', ['sequence', 4]]);
+    expect(retry.calls).toContainEqual(['gt', ['sequence', 4]]);
+    expect(room.waitingRoom.rechargeChecks.size).toBe(0);
+    await expect(syncPlayerWalletChecked(room, 'u1')).resolves.toBe(0);
+    expect(done.calls).toContainEqual(['gt', ['sequence', 207]]);
+    expect(player.chips).toBe(610_000);
+    expect(send).toHaveBeenCalledExactlyOnceWith('wallet-updated', { deltaCents: 510_000, chips: 610_000 });
+  });
+
+  it('comprueba que no queden movimientos si la última página tiene exactamente cien filas', async () => {
+    const end = builder({ data: [] });
+    mockFrom.mockReturnValueOnce(builder({ data: firstPage }).proxy).mockReturnValueOnce(end.proxy);
+    await expect(SupabaseService.getExternalWalletMovements('u1', 4)).resolves.toEqual(firstPage);
+    expect(end.calls).toContainEqual(['gt', ['sequence', 203]]);
+    expect(mockFrom).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['falla la segunda página', { data: null, error: { message: 'sin conexión' } }],
+    ['la consulta repite la última página', { data: firstPage }],
+    ['el cursor no es seguro', { data: [...firstPage.slice(0, 99), { ...firstPage[99], sequence: 2 ** 53 }] }],
+  ] as const)('no entrega movimientos parciales si %s', async (_, result) => {
+    mockFrom.mockReturnValueOnce(builder({ data: firstPage }).proxy).mockReturnValueOnce(builder(result).proxy);
+    await expect(SupabaseService.getExternalWalletMovements('u1', 4)).resolves.toBeNull();
+    expect(mockFrom).toHaveBeenCalledTimes(2);
   });
 
   it('registra asientos con heartbeat y los libera solo de esta sala', async () => {

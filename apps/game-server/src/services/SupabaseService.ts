@@ -281,21 +281,33 @@ export class SupabaseService {
   /** Movimientos externos posteriores al cursor, en orden del ledger. */
   static async getExternalWalletMovements(userId: string, afterSequence: number): Promise<WalletMovement[] | null> {
     if (!supabaseKey) return null;
-    const { data, error } = await supabase
-      .from('ledger')
-      .select('sequence, type, direction, amount_cents')
-      .eq('user_id', userId)
-      .gt('sequence', afterSequence)
-      .in('type', [...EXTERNAL_WALLET_MOVEMENT_TYPES])
-      .eq('status', 'completed')
-      .order('sequence', { ascending: true })
-      .limit(100);
-    if (error || !Array.isArray(data)) return null;
-    return (data as Array<Record<string, unknown>>).filter((row) =>
-      typeof row.sequence === 'number'
-      && typeof row.amount_cents === 'number'
-      && (row.direction === 'credit' || row.direction === 'debit')
-      && typeof row.type === 'string') as unknown as WalletMovement[];
+    const pageSize = 100;
+    const movements: WalletMovement[] = [];
+    let cursor = afterSequence;
+    // Entregar una sola lectura al motor. Si falla otra página, se reintenta
+    // desde el cursor original sin aplicar fichas ni cerrar el seguimiento.
+    for (;;) {
+      const { data, error } = await supabase
+        .from('ledger')
+        .select('sequence, type, direction, amount_cents')
+        .eq('user_id', userId)
+        .gt('sequence', cursor)
+        .in('type', [...EXTERNAL_WALLET_MOVEMENT_TYPES])
+        .eq('status', 'completed')
+        .order('sequence', { ascending: true })
+        .limit(pageSize);
+      if (error || !Array.isArray(data)) return null;
+      for (const row of data) {
+        if (typeof row.sequence === 'number'
+          && typeof row.amount_cents === 'number'
+          && (row.direction === 'credit' || row.direction === 'debit')
+          && typeof row.type === 'string') movements.push(row);
+      }
+      if (data.length < pageSize) return movements;
+      const next = data[pageSize - 1].sequence;
+      if (!Number.isSafeInteger(next) || next <= cursor) return null;
+      cursor = next;
+    }
   }
 
   /** Registra o renueva los asientos de una sala (heartbeat). */
