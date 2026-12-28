@@ -445,6 +445,19 @@ describe('Cambios de estado durante el cobro, la recarga y la votación',()=>{
   const recharge=(i=0)=>waiting.handleBrokeChoice(room,clients[i],{choice:'recharge_submitted'});
   const spectate=()=>waiting.handleBrokeChoice(room,clients[0],{choice:'spectate'});
 
+  it('ignora el aviso de recarga de una sesión que ya salió de la mesa', async () => {
+    room.state.players.delete('b');
+    waiting.onWaitingRoomPlayerRemoved(room, 'b');
+
+    await recharge(1);
+
+    expect(lookup).not.toHaveBeenCalled();
+    expect(SupabaseService.getExternalWalletMovements).not.toHaveBeenCalled();
+    expect(room.waitingRoom.pollTimer).toBeUndefined();
+    expect(room.state.rechargeWaitTargetIds).toBe('');
+    expect(clients[1].send).not.toHaveBeenCalled();
+  });
+
   it('recupera la aprobación que se adelantó al aviso del jugador aunque se pierda Redis', async () => {
     setWalletCursor(room, 'usuario-a', 10);
     lookup.mockResolvedValueOnce(false);
