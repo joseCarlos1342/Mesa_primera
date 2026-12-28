@@ -172,14 +172,14 @@ También intervienen los siguientes puntos de entrada.
 | `getAdminRecoveryIncidentPage(filters?)` | estado, causa, búsqueda, fechas y cursor opcionales | `Promise<RecoveryIncidentPage>` | Consulta terminal paginada con cursor estable y disponibilidad de replay |
 | `getAdminRecoveryRefunds(gameId)` | UUID de juego | `Promise<AdminRecoveryRefund[]>` | Detalle terminal de refunds con enlaces al ledger, sin `operation_id` ni metadata privada |
 | `reconcileRecoveryRefund({ refundId, reason })` | UUID de refund y motivo operativo | resultado con refund y ledger | Delega la reconciliación idempotente a la RPC; no acepta monto, jugador ni `operation_id` del cliente |
-| `closeRecoveryIncident({ incidentId, reason, confirmed })` | UUID, motivo y confirmación | resultado idempotente | Cierra solo un `manual_review` reconocido, con juego finalizado y todos los refunds completados |
+| `closeRecoveryIncident({ incidentId, reason, confirmed })` | UUID, motivo y confirmación | Respuesta idempotente de un cierre previo o error | Los cierres nuevos están bloqueados |
 | `getAdminRecoveryIncidentExport(filters?)` | filtros terminales | resumen CSV | Fuente de `GET /api/admin/recovery/export`; el Route Handler aplica escape anti-fórmulas y cabeceras de descarga seguras |
 
 La RPC `list_admin_recovery_incidents_v2` solo acepta filtros parametrizados, limita la página en servidor y ordena por `detected_at DESC, game_id DESC`. Conserva Admin Blindness: devuelve únicamente metadata terminal, conteos agregados de refunds y si existe replay; no expone checkpoints, roster ni datos por jugador.
 
 La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el refund, exige incidente terminal y juego finalizado, reutiliza el `operation_id` existente y valida cualquier crédito previo antes de crear uno. Al completarse, enlaza el ledger, marca el refund y registra `recovery_refund_reconciled` en auditoría dentro de la misma transacción.
 
-`close_game_recovery_incident(incidentId, reason)` adquiere el bloqueo del incidente y registra `recovery_incident_closed`. Es irreversible: no cambia refunds ni crea créditos; exige reconocimiento previo y evidencia de ledger para cada refund completado. La alerta de `manual_review` usa `server_alerts.dedupe_key` y solo se emite después de una transición real.
+La [migración de contención](../../supabase/migrations/20261108040000_contener_cierre_recovery.sql) permite a `close_game_recovery_incident` devolver `already_closed` para un incidente terminal ya cerrado. Bloquea todo cierre nuevo, incluso con reconocimiento y devoluciones enlazadas al ledger. Se necesita evidencia financiera verificable y auditada. Conservar el incidente en revisión. La llamada no crea créditos ni modifica devoluciones.
 
 ---
 
@@ -192,6 +192,10 @@ La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el 
 ### `admin-wallet.ts`
 
 `getPendingDeposits` admite un identificador opcional. `processTransaction(requestId, status)` exige confirmación de `process_admin_transaction` para aprobar o rechazar el pago. La operación financiera usa la referencia de la solicitud. El registro de la decisión forma parte de esa transacción. Un fallo al insertar la auditoría revierte también el pago.
+
+**Recarga en mesa · [PR 30](https://github.com/joseCarlos1342/Mesa_primera/pull/30).** Tras recibir un depósito confirmado con estado `completed`, [la acción de caja](../../apps/web/src/app/actions/admin-wallet.ts) publica en `wallet_credit` solo el identificador del jugador. La espera del aviso se limita a tres segundos. Un fallo de Redis no cambia la aprobación ni justifica repetirla.
+
+[WalletSync](../../apps/game-server/src/rooms/core/WalletSync.ts) serializa las lecturas por jugador. Toma los movimientos confirmados posteriores al último `ledger.sequence` aplicado y actualiza las fichas una sola vez. La lectura continúa por páginas cuando hay más de 100 movimientos. Si se pierde el aviso, la revisión de recargas pendientes en espera (cada 15 segundos por defecto mientras haya solicitudes en seguimiento), el retorno al lobby o la reconexión permiten recuperar movimientos. El aviso no fija el importe.
 
 ---
 
@@ -765,4 +769,4 @@ Relación de operaciones con las tablas y registros que utilizan. La edición es
 *Ver también:*
 - [ADMIN.md](ADMIN.md) — Guía funcional completa del administrador.
 - [ADMIN_SECURITY.md](ADMIN_SECURITY.md) — Autenticación, RLS y restricciones de seguridad.
-- [plan_primera.md](../game/plan_primera.md) — Contexto arquitectónico y decisiones de diseño originales.
+- [Plan original de Mesa Primera](../archive/audits/plan_primera_v3.md) · referencia histórica.

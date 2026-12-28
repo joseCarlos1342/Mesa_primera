@@ -6,6 +6,10 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 
 ## Índice de Escenarios
 
+E-018 corresponde a la confirmación de Saldos en `main`. La numeración de campaña de `beta1-demo` es independiente. Para identificar una incidencia, anotar también edición y commit.
+
+El estado de cada escenario resume las pruebas del motor. Las versiones indican dónde se documentó el cambio. Consultar el [parte de publicación](../deployment/README.md#estado-de-la-campaña) antes de atribuirlo al entorno público. Después de la campaña local de 41 familias siguen pendientes las pruebas integradas de E-008 y E-010 a E-013.
+
 | ID | Fase | Escenario | Estado | Versión |
 |----|------|-----------|--------|---------|
 | E-001 | APUESTA_4_CARTAS | Paso sin juego → fold inmediato | ✅ Correcto | 0.7.0 |
@@ -15,18 +19,25 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-005 | APUESTA_4_CARTAS | Cruzado — Mano reingresa tras apuesta de otro | ✅ Correcto | 0.7.0 |
 | E-006 | APUESTA_4_CARTAS | Excepción 7 jugadores — cartas de Mano barajadas | ✅ Correcto | 0.7.0 |
 | E-007 | APUESTA_4_CARTAS | Animación de recogida de cartas al naipe | ✅ Correcto | 0.7.1 |
-| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Sin publicar |
+| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Por verificar en destino |
 | E-009 | SHOWDOWN | Empate residual → división independiente de cada pozo | ✅ Correcto | 4.0.0 |
-| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Sin publicar |
+| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Por verificar en destino |
 | E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
-| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Sin publicar |
-| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Sin publicar |
-| E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Sin publicar |
-| E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Sin publicar |
-| E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Sin publicar |
-| E-018 | Fases de apuesta | Saldos con confirmación del importe | Regresiones automatizadas locales | Sin publicar |
+| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Por verificar en destino |
+| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Por verificar en destino |
+| E-014 | Transferencias desde la mesa | Envío fuera de mano activa | Interruptor apagado por defecto, piloto pendiente | Comercial |
+| E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Por verificar en destino |
+| E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Por verificar en destino |
+| E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Por verificar en destino |
+| E-018 | Fases de apuesta | Saldos con confirmación del importe | Regresiones automatizadas locales | Por verificar en destino |
 
 ---
+
+## Recarga aprobada durante la espera o el juego
+
+El [PR 30](https://github.com/joseCarlos1342/Mesa_primera/pull/30) conecta la aprobación del depósito con [WalletSync](../admin/ADMIN_TECHNICAL.md#admin-walletts). La mesa incorpora el movimiento confirmado sin salir, reiniciar la mano ni modificar lo ya apostado. En espera, la revisión vuelve a comprobar el saldo y las obligaciones pendientes antes de habilitar al jugador. Un rechazo o un fallo de confirmación no produce un crédito.
+
+Las regresiones de `WaitingRoomBroke.test.ts`, `SupabaseWalletSync.test.ts` y `admin-wallet.test.ts` cubren el seguimiento en espera, la lectura paginada y el aviso tras la aprobación. En destino queda probar ambos recorridos con servicios integrados, incluida la pérdida del aviso.
 
 ## E-018 · Saldos con confirmación del importe
 

@@ -1,4 +1,4 @@
-# Guia de Testing
+# Pruebas y certificación
 
 ## Entorno de desarrollo durante Beta 1
 
@@ -13,6 +13,10 @@ python3 -B supabase/rehearsal/rehearse.py --schema "$MESA_SCHEMA" --after "$MESA
 ```
 
 El ensayo anterior arranca PostgreSQL aislado. Para pruebas de Auth y Storage utilizar el lanzador Docker solo con el proyecto local libre. Las ramas comparten puertos y nombre de proyecto. Evitar el reinicio del clon de otro trabajo.
+
+## Qué queda por certificar
+
+**Revisión del 28 de diciembre de 2026.** La bitácora local del 13 de diciembre cerró las 41 familias de escenarios con grupos de dos a siete jugadores. El [informe del 25 de diciembre](#medición-de-github-actions-del-25-de-diciembre-de-2026) mide la cobertura por commit. Faltan las [tres ejecuciones completas consecutivas](#evidencia-de-navegador-y-cierre) de cada candidato y las comprobaciones de campo del [piloto](../README.md#beta-1). El cambio comercial de recargas `c06a35fe` es posterior a esa medición.
 
 ## Stack Real
 
@@ -32,7 +36,7 @@ pnpm --filter game-server test
 pnpm --filter web test:coverage
 pnpm --filter game-server test:coverage
 
-pnpm exec playwright test
+pnpm test:e2e
 
 pnpm --filter web lint
 pnpm --filter web exec tsc --noEmit -p tsconfig.json
@@ -195,23 +199,23 @@ Antes de cerrar cambios relevantes:
 
 Objetivo para estable y Beta 1 en cada aplicación y en cada archivo ejecutable. Debe quedar **cero deuda en sentencias, ramas, funciones y líneas**. El porcentaje redondeado no decide el cierre. La evidencia funcional y las mutaciones se revisan por separado.
 
-### Medición local del 23 de diciembre de 2026
+### Medición de GitHub Actions del 25 de diciembre de 2026
 
-Cada SHA identifica el árbol verificado en local, sin cambios pendientes. El informe local de cada edición indica el SHA y si había cambios pendientes. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
+Los informes de [estable](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51801658767) y [Beta 1](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51826475278) corresponden a los commits fusionados. El número de ramas puede variar entre versiones de V8. Se comprueba que el total cubierto coincida con el medido en cada ejecución.
 
 | Edición y commit | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Estable `76b8dd8a` | Web | 348 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Estable `76b8dd8a` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Beta 1 `82c4a28c` | Web | 362 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Beta 1 `82c4a28c` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `1a319e1c` | Web | 348 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `1a319e1c` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `50fa1664` | Web | 362 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `50fa1664` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
 
-La web cubre las 10.929 ramas de estable y las 11.682 de Beta 1. El motor cubre las 7.258 y las 8.195 ramas respectivas antes y después de combinar los resultados de recuperación. Las tres secciones de `__tests__/limits.json` exigen cero pendientes en las cuatro métricas. El control compara el inventario de Git con el informe. La interfaz `IGamePhase.ts` permanece en el inventario sin sentencias ejecutables. La huella de su contenido en `typesOnly` exige revisarla si cambia. La certificación de un candidato exige además repetir las integraciones, los escenarios y las mutaciones para ese mismo commit.
+La web cubre las 10.951 ramas de estable y las 11.705 de Beta 1. El motor cubre las 7.260 y las 8.197 ramas respectivas antes y después de combinar los resultados de recuperación. Las tres secciones de `__tests__/limits.json` exigen cero pendientes en las cuatro métricas. El control compara el inventario de Git con el informe. La interfaz `IGamePhase.ts` permanece en el inventario sin sentencias ejecutables. La huella de su contenido en `typesOnly` exige revisarla si cambia. La certificación de un candidato exige además repetir las integraciones, los escenarios y las mutaciones para ese mismo commit.
 
-| `MesaRoom.ts` | Sentencias cubiertas | Ramas cubiertas | Funciones cubiertas | Líneas cubiertas |
+| `MesaRoom.ts` en la medición local del mismo código | Sentencias cubiertas | Ramas cubiertas | Funciones cubiertas | Líneas cubiertas |
 |---|---:|---:|---:|---:|
-| Estable | 2.972 / 2.972 | 2.412 / 2.412 | 502 / 502 | 2.491 / 2.491 |
-| Beta 1 | 3.040 / 3.040 | 2.536 / 2.536 | 513 / 513 | 2.538 / 2.538 |
+| Estable | 2.974 / 2.974 | 2.414 / 2.414 | 502 / 502 | 2.492 / 2.492 |
+| Beta 1 | 3.042 / 3.042 | 2.538 / 2.538 | 513 / 513 | 2.539 / 2.539 |
 
 La comprobación del layout distingue la hidratación normal de la reconstrucción del documento tras una respuesta 404. En Beta 1 se verificaron las 28 rutas del panel en dos temas y tres tamaños, incluidas las dos rutas retiradas. Este recorrido aislado no certifica la matriz completa.
 
@@ -225,7 +229,7 @@ La recuperación comprueba que la Mano y el turno siguen al titular aunque cambi
 
 Las pruebas de liquidación provocan fallos de transporte después del recibo. Verifican el cargo y el abono completos, la limpieza del bote y un único reinicio. Si cambia el titular, el saldo disponible deja de cubrir el cargo o cambia el bote, se conserva la referencia para conciliación y se bloquea la mesa sin aplicar fichas.
 
-Se aprobaron 3.605 y 3.825 pruebas de web y 3.095 y 3.519 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+Se aprobaron 3.610 y 3.830 pruebas de web y 3.097 y 3.520 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
 
 | Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---:|---:|---:|---:|---:|
@@ -304,7 +308,11 @@ El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 
 
 ### Evidencia de navegador y cierre
 
-El 23 de diciembre, `pnpm test:e2e:local once` aprobó 12 pruebas multijugador y 60 de navegador en cada edición, todas al primer intento. Los cierres corresponden a estable `8eff51b5` y Beta 1 `dcebfc3d`, antes de corregir el bloqueo por apuestas rechazadas. Los ensayos usan cuentas sintéticas y un clon local. El caso de supervisión comprueba que se han repartido cartas privadas a los jugadores mientras el espectador recibe solo información pública.
+El 23 de diciembre pasaron 12 pruebas multijugador y 60 de navegador en estable `8eff51b5` y en Beta 1 `dcebfc3d` con cuentas sintéticas y un clon local. El caso de supervisión comprueba que los jugadores reciben cartas privadas y el espectador solo ve información pública.
+
+El 25 de diciembre se completaron diez vueltas de 12 pruebas multijugador y 60 casos adicionales de navegador por edición. También se ejecutaron diez repeticiones de comunidad con Redis. La [primera matriz de Beta 1](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51801663542) agotó el tiempo de ID-40 en la novena vuelta. La siguiente matriz del mismo commit pasó ese escenario y requirió repetir el trabajo SQL por una descarga fallida. Conservar ambos resultados. ID-40 cubre la recarga de la **página** con seis jugadores durante el pique. La acreditación de una recarga de **saldo** requiere su propia prueba.
+
+**Criterio de aceptación.** Ejecutar `pnpm test:e2e:local verify` desde el árbol limpio del candidato en su edición. Los informes de otra revisión, las ejecuciones parciales y la cobertura por sí sola no acreditan el cierre. No consta una serie certificada para `main` en `c06a35fe` ni para Beta 1 en `50fa1664` en el material revisado.
 
 El informe de producto vincula 18 identificadores de escenario en estable y 21 en Beta 1 a casos aprobados. Para cerrar un candidato hay que revisar los escenarios y mutaciones de esa edición, conservar la revisión independiente de los cambios críticos y completar tres ejecuciones consecutivas del mismo SHA. Cada ejecución exige el modo `full` con diez vueltas multijugador y la serie de navegador, además de cobertura, propiedades, integraciones y mutaciones. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
 
@@ -314,7 +322,7 @@ El informe de producto vincula 18 identificadores de escenario en estable y 21 e
 - Game server: el umbral oficial lo gobierna `apps/game-server`.
 - `MesaRoom` y sus fases son zona critica: cualquier cambio en flujo de juego, reconexion, payout o apuestas debe venir con pruebas especificas.
 - El roadmap detallado de cobertura web vive en `docs/testing/WEB_COVERAGE_ROADMAP.md`.
-- Frentes flojos actuales de game-server: `MesaRoom.ts` por volumen de reglas, `AdminCommand.ts`, `CrashRecoveryService.ts` y `notification-dispatcher.ts` por ramas de error/dispatch. `RecoveryService.ts` y `ReplayPhaseService.ts` no existen en el árbol actual y no deben usarse como objetivos.
+- Por su impacto operativo, priorizar las pruebas de regresión de `MesaRoom.ts` por volumen de reglas, `AdminCommand.ts`, `CrashRecoveryService.ts` y `notification-dispatcher.ts` por ramas de error/dispatch. `RecoveryService.ts` y `ReplayPhaseService.ts` no existen en el árbol actual y no deben usarse como objetivos.
 - Bitácora de mediciones y endurecimientos anteriores: `docs/archive/testing/coverage-log-2026.md`.
 - Gate operativo actual (fuente: `apps/web/jest.config.*` y `apps/game-server/vitest.config.ts`):
   - Web: `99%` statements, `91%` branches, `98%` functions, `99%` lines. Este control preserva el alcance del checkpoint 155 en statements, functions y lines.
@@ -325,17 +333,7 @@ El informe de producto vincula 18 identificadores de escenario en estable y 21 e
 
 ## Roadmap de Cobertura Web
 
-Para el esfuerzo de mediano y largo plazo sobre `apps/web`, usar como fuente viva:
-
-- `docs/testing/WEB_COVERAGE_ROADMAP.md`
-
-Ese documento define:
-
-- baseline real de coverage;
-- objetivo final y metas intermedias;
-- frentes de trabajo por dominio;
-- checklists por modulo;
-- procedimiento de ejecucion y checkpoints.
+La [guía de mantenimiento](WEB_COVERAGE_ROADMAP.md) conserva la estrategia y el historial. Los umbrales anteriores corresponden al control histórico de Jest y Vitest. La medición ampliada de producto exige cero elementos pendientes en cada métrica.
 
 ## Casos Sensibles Que Deben Mantenerse Cubiertos
 

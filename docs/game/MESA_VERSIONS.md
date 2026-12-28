@@ -9,11 +9,17 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 ---
 
-## v4.5.0 · 2026-12-21 · propuesta local, sin publicar
+## Cambios integrados al 28 de diciembre de 2026
+
+**Comercial.** La [PR 24](https://github.com/joseCarlos1342/Mesa_primera/pull/24) integró comunidad, amistades y la confirmación de Saldos (E-018). La [PR 30](https://github.com/joseCarlos1342/Mesa_primera/pull/30) añadió el aviso de recarga aprobada a la espera y a la partida, con lectura paginada de los movimientos. Pendiente la [validación comercial](../deployment/README.md#validación-comercial).
+
+Las entradas siguientes conservan los nombres propuestos y resultados de cada fecha. La versión que recibió tráfico se registra por commit en [despliegue](../deployment/README.md#estado-de-la-campaña).
+
+## v4.5.0 · 2026-12-21 · referencia histórica
 
 E-018 incorpora «Saldos» en main. `MesaRoom` emite una decisión ligada al turno y al importe en `GameState`. `Board` pide confirmación y `PlayerActionCommand` valida la decisión antes de aplicar las reglas de apuesta vigentes. Las pruebas de `MesaRoom` y `Board` cubren la confirmación, los cambios de turno o saldo, el pique fijado, los duplicados y el fallo del débito.
 
-## v4.4.0 · 2026-12-15 · propuesta local, sin publicar
+## v4.4.0 · 2026-12-15 · referencia histórica
 
 El control distingue la sala, el reparto y el lobby. El motor valida el destino y el recibo de cada reintento. Una nueva admisión tiene su propia identidad de voz. E-010 cubre ahora el cierre sin infractor y la retirada de un jugador. La pausa conserva los temporizadores de juego. El espectador recibe un resumen independiente por `admin:overview`. Se requiere desplegar juntos el motor y el panel compatibles.
 

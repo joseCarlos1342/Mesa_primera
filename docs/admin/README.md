@@ -4,6 +4,15 @@ Documento base para onboarding, operación diaria, soporte interno y futuros vid
 
 **Complementos:** [ADMIN.md](ADMIN.md) · [ADMIN_SECURITY.md](ADMIN_SECURITY.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
+**Versión comercial.** La caja y sus comprobantes pertenecen a `main`. Beta 1 opera con fichas de prueba y tiene los pagos reales deshabilitados.
+
+## Piloto con jugadores
+
+1. Comprobar el segundo factor y que **Resumen** muestre datos del motor. Si aparece una estimación histórica, registrar que falta el dato en vivo.
+2. En **Mesas**, separar las tres mesas configuradas de las salas ocupadas. Comparar el recuento con las personas que se sentaron y con las que recuperan su plaza durante los 60 segundos de gracia.
+3. Con cuentas de prueba, comprobar pausa y reanudación. En un ensayo controlado probar la expulsión y el cierre, el resultado de la orden y la conciliación. Ver [E-010](../game/GAME_SCENARIOS.md). Una respuesta incierta requiere revisar la auditoría antes de reintentar.
+4. Confirmar que la supervisión no revela cartas, apuestas ni estado privado de la mano. Probar voz y recepción del reporte con equipos físicos. Registrar fecha y versiones sin adjuntar información del jugador.
+
 ## Alcance
 
 - Acceso privilegiado y MFA.
@@ -229,6 +238,10 @@ Antes de aprobar, el admin debería validar:
 - Que el monto coincida con la solicitud.
 - Que el usuario correcto reciba la acreditación.
 - Que no haya una observación del jugador que cambie el contexto.
+
+### Tras la aprobación de una recarga
+
+La base confirma el movimiento y el motor recibe un aviso. Quien esté en la sala de espera o en una mano puede ver el saldo nuevo sin salir ni recargar la página. Si tarda en reflejarse, contrastar la solicitud y su asiento antes de investigar la conexión. No aprobar de nuevo ni crear un ajuste por el retraso de la pantalla. Ver [sincronización de la billetera](ADMIN_TECHNICAL.md#admin-walletts).
 
 ### Señal visual importante
 
@@ -458,7 +471,9 @@ La ruta `/admin/recovery` permite investigar incidentes de recuperación que ya 
 - abrir la auditoría y replay solo cuando este existe.
 - abrir el detalle terminal de refunds y su ledger asociado;
 - conciliar refunds pendientes con confirmación, motivo e idempotencia;
-- reconocer un `manual_review`, cerrarlo cuando los refunds tienen evidencia ledger y exportar el resultado filtrado a CSV.
+- reconocer un `manual_review` y exportar el resultado filtrado a CSV.
+
+**El cierre de incidentes nuevos está bloqueado.** Aunque se hayan conciliado las devoluciones, conservar el caso en revisión y escalarlo con su referencia. La [RPC de cierre](ADMIN_TECHNICAL.md#admin-recoveryts) solo devuelve un cierre anterior al repetir la misma operación.
 
 Los contadores corresponden al resultado filtrado y los refunds de la página actual. Un crash puede no tener replay; ese estado se informa explícitamente. Las acciones operativas solo aceptan incidentes terminales y aplican controles de autorización, auditoría, idempotencia y rate limit.
 

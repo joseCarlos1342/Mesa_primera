@@ -30,4 +30,6 @@ Respaldo previo a la migración: `supabase db dump --linked` (esquema y datos) d
 
 ## Decisión pendiente
 
-Confirmar caso por caso si se registran reversos. Ningún saldo se modificó al preparar este reporte.
+**Revisión documental del 28 de diciembre de 2026.** Ocho pares corresponden a abril y dos a mayo. Hay cinco posibles pagos duplicados y otros cinco casos con montos distintos que compartieron referencia. El [corte de la campaña](../deployment/README.md#estado-de-la-campaña) separó los datos de desarrollo. Esta lista pertenece al histórico y por sí sola no acredita un descuadre en Beta 1.
+
+Conservar la decisión y la evidencia de cada par en el registro privado. Si se confirma un duplicado, determinar si corresponde un asiento compensatorio con referencia propia. Mantener intactos los asientos originales. La revisión documental no modificó ningún saldo.

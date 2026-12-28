@@ -1,17 +1,11 @@
-# Seguridad
+# Seguridad y prevención del fraude
 
-Documentacion de seguridad transversal del proyecto.
+La [seguridad administrativa](../admin/ADMIN_SECURITY.md) define el segundo factor, la privacidad y el acceso a datos. Las [investigaciones del panel](../admin/ADMIN.md#11-investigaciones-internas) permiten revisar señales históricas sin acceder a las cartas de una mano activa.
 
-Estado actual:
+## Estado al 28 de diciembre de 2026
 
-- La seguridad admin y la politica de acceso viven en `docs/admin/ADMIN_SECURITY.md`.
-- El sistema anti-trampas (multi-cuenta, colusion, chip dumping, auto-ban, score de riesgo) se documenta en `mejoras_anti_colusion.md`.
+- **Implementado.** Registro de dispositivos y señales de abuso, detección periódica de parejas con alta coincidencia de partidas, avisos, auditoría e investigaciones. Una señal requiere comprobación antes de sancionar.
+- **Por priorizar.** Sanciones progresivas, restricciones temporales, bloqueo de billeteras comerciales, alertas críticas y límites por usuario. Definir evidencia, responsable, revisión de falsos positivos y reversión de cada medida.
+- **Evolución propuesta.** Vista unificada de fraude, puntuación de riesgo, cuentas relacionadas y análisis del traspaso coordinado de fichas. Las medidas avanzadas dependen del volumen y de decisiones específicas de producto.
 
-Archivos vivos:
-
-- `mejoras_anti_colusion.md`: roadmap maestro del sistema anti-trampas. Recopila lo ya implementado (cron anti-colusion, `AntiCheatService`, `user_devices`, KPI de fraude), lo que falta del plan original (bloqueo pre-juego, chip dumping, confiscacion) y nuevas medidas (pagina `/admin/fraud` consolidada, score de riesgo, strikes auto-ban, notificacion proactiva).
-
-Regla:
-
-- Si una migracion toca auth, RLS, MFA, passkeys, sesiones o controles antifraude, esta carpeta o `docs/admin/ADMIN_SECURITY.md` deben actualizarse.
-- Si se completa una fase del roadmap anti-trampas, mover los items de "Falta" a "Hecho" en `mejoras_anti_colusion.md` con commit hash referenciando la migracion+PR.
+El [plan de mejoras](mejoras_anti_colusion.md#4-plan-de-ejecución-priorizado) detalla las propuestas. Registrar cada entrega con su prueba, edición y referencia al cambio integrado. Consultar los [criterios del piloto](../README.md#beta-1) por separado.

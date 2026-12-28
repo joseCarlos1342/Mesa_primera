@@ -1,6 +1,6 @@
 # Guía del Administrador — Mesa Primera
 
-> Revisión funcional local del 15 de diciembre de 2026
+> **Versión comercial.** La caja y sus comprobantes pertenecen a `main`. Beta 1 opera con fichas de prueba y tiene los pagos reales deshabilitados.
 > **Audiencia:** Equipos técnicos externos, auditores, operadores y colaboradores que necesiten entender el alcance completo del perfil administrativo dentro de Mesa Primera.
 > **Complementos:** [README.md](README.md) · [ADMIN_SECURITY.md](ADMIN_SECURITY.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
@@ -172,14 +172,7 @@ Visibilidad completa sobre todos los jugadores registrados, herramientas de bús
 
 #### Modificar saldo de usuario
 
-El admin puede hacer **ajustes administrativos de saldo** cargando o debitando fichas de una cuenta. Esta operación:
-
-1. Requiere un motivo obligatorio (texto libre).
-2. Llama a la RPC `process_ledger_entry` con `type = 'adjustment'`.
-3. Genera una notificación automática al usuario afectado.
-4. Queda registrada en el log de auditoría con `before_state` y `after_state`.
-
-**No es posible** colocar un saldo en negativo; la RPC rechaza la operación si el balance resultante sería menor a cero.
+El operador proporciona un importe distinto de cero, el motivo y una referencia de operación. `adjustUserBalance` exige autorización administrativa y llama a `admin_adjust_user_balance`. Al reintentar con la misma referencia se conservan un movimiento, una notificación y una entrada de auditoría. No se permite dejar un saldo negativo.
 
 #### Banear y desbanear usuarios
 
@@ -228,9 +221,9 @@ Registro histórico, **inmutable** y completo de todas las transacciones financi
 
 ### Garantías del sistema
 
-- **INSERT-only:** Ninguna fila del ledger puede modificarse ni eliminarse. Las políticas RLS bloquean `UPDATE` y `DELETE` para todos los roles.
-- **Atomicidad:** Toda inserción pasa por la RPC `process_ledger_entry`, que actualiza ledger y wallet en una única transacción.
-- **Saldo calculado:** El balance actual de un usuario es `balance_after_cents` de la última entrada del ledger, no una suma en tiempo real.
+- **Historial inmutable.** Conservar todos los asientos. Corregir un error confirmado con un asiento inverso referenciado. Las políticas RLS por sí solas no restringen todos los contextos privilegiados.
+- **Atomicidad.** Las RPC financieras registran el movimiento y actualizan el saldo derivado de `wallets.balance_cents` en la misma transacción. La referencia de operación evita duplicar el movimiento al reintentar.
+- **Conciliación.** Comparar los movimientos confirmados con el saldo de la billetera. Si la base no confirma una operación, el motor conserva las fichas anteriores y deriva los casos inciertos a revisión.
 
 ### Qué no puede hacer el admin
 
@@ -280,7 +273,7 @@ Las mesas de categoría `custom` conservan los presets como atajos para saldo m�
 El historial lista solo incidentes `cancelled_crash`, `manual_review` o `closed` cuyas partidas ya terminaron. Permite buscar por sala o juego, filtrar por estado, causa y fechas, recorrer resultados mediante páginas estables, exportar el resumen filtrado y abrir el detalle terminal de refunds. Cuando una grabación histórica existe, el admin puede abrir su auditoría/replay; una caída no garantiza que haya replay disponible.
 
 > [!IMPORTANT]
-> Este módulo no muestra checkpoints, roster, cartas ni estados de recuperación activos. La conciliación reutiliza la operación idempotente original; el cierre exige reconocimiento, refunds completados con ledger vinculado y motivo operativo auditado.
+> Este módulo mantiene ocultos los puntos de control, los jugadores de una mano en curso y las cartas. La conciliación reutiliza la operación idempotente original. El [cierre de incidentes nuevos](ADMIN_TECHNICAL.md#admin-recoveryts) sigue bloqueado incluso con devoluciones conciliadas.
 
 #### Limitaciones explícitas de la vista
 
@@ -309,9 +302,11 @@ Cola de aprobación para las solicitudes de depósito enviadas por los jugadores
 3. Admin abre /admin/deposits                       →  Lista de solicitudes pendientes
 4. Admin revisa comprobante (URL de Storage)        →  Visualización del archivo firmado
 5a. Aprobación → RPC process_admin_transaction      →  Acredita monto en ledger + wallet
-5b. Rechazo → Registro con motivo                  →  Estado cambia a 'failed', ledger no se toca
-6. Auditoría → logAdminAction                      →  Registro inmutable de la decisión
+5b. Rechazo → Estado failed sin acreditar el depósito
+6. La RPC guarda la auditoría en la misma transacción. Un depósito aprobado genera un aviso al motor.
 ```
+
+Tras la aprobación, el motor [sincroniza las fichas](ADMIN_TECHNICAL.md#admin-walletts) en la sala de espera y en juego. Si el aviso se demora, comprobar el asiento y la conexión antes de intervenir.
 
 ### Datos visibles al admin por solicitud
 
@@ -349,8 +344,8 @@ Cola de aprobación para las solicitudes de retiro enviadas por los jugadores. E
 2. Admin abre /admin/withdrawals                        →  Lista de solicitudes pendientes
 3. Admin verifica datos del jugador y cuenta destino    →  Nombre, monto, banco
 4a. Aprobación → process_admin_transaction              →  Debita monto en ledger
-4b. Rechazo → motivo obligatorio                       →  Estado: failed
-5. Auditoría → logAdminAction                          →  Registro en audit log
+4b. Rechazo → Estado failed sin procesar el retiro
+5. La misma transacción guarda la auditoría de la decisión.
 ```
 
 ### Validación de nombre
