@@ -7,7 +7,7 @@ const roomIdSchema = z.string().trim().min(1).max(128);
 const recoveryResultSchema = z.object({
   status: z.enum(["recovery_pending", "resumed"]),
   recovered_room_id: z.string().trim().min(1).max(128),
-  recovery_deadline_at: z.string().datetime(),
+  recovery_deadline_at: z.string().datetime({ offset: true }),
 });
 
 export type RecoveredRoom = {

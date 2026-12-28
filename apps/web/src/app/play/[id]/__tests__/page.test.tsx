@@ -630,6 +630,73 @@ describe('GameRoomPage', () => {
     expect(screen.queryByText('Sincronizando tu mesa...')).not.toBeInTheDocument()
   })
 
+  it('no hereda la recuperación si cambia el titular durante la espera', async () => {
+    const supabase = makeSupabase()
+    mockCreateClient.mockReturnValue(supabase as unknown as ReturnType<typeof createClient>)
+    saveSeat('expired-token')
+    mockReconnect.mockRejectedValueOnce(new Error('expired'))
+    mockJoinById.mockRejectedValueOnce(new Error('room not found'))
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    supabase.auth.getUser.mockResolvedValueOnce({ data: { user: { id: 'user-2', user_metadata: { username: 'Beto' } } } })
+    await act(async () => { await jest.advanceTimersByTimeAsync(2000) })
+    expect(screen.getByRole('alert')).toHaveTextContent('La sesión cambió')
+    expect(mockJoinById).toHaveBeenCalledTimes(1)
+    expect(mockResolveRecoveredRoom).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem('seatOwner_room-123')).toBeNull()
+  })
+
+  it('ignora un fallo de consulta si ya se abandonó la página', async () => {
+    const pending = Promise.withResolvers<null>()
+    saveSeat('expired-token')
+    mockReconnect.mockRejectedValueOnce(new Error('expired'))
+    mockResolveRecoveredRoom.mockReturnValueOnce(pending.promise)
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const page = render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(mockResolveRecoveredRoom).toHaveBeenCalledTimes(1)
+    page.unmount()
+    await act(async () => { pending.reject(Error('conexión perdida')) })
+    expect(log).not.toHaveBeenCalled()
+    expect(mockJoinById).not.toHaveBeenCalled()
+  })
+
+  it('limita los reintentos de transporte sin reservar otro asiento', async () => {
+    saveSeat('expired-token')
+    mockReconnect.mockRejectedValueOnce(new Error('expired'))
+    mockJoinById.mockRejectedValue(new Error('room not found'))
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    await act(async () => { await jest.advanceTimersByTimeAsync(122_000) })
+    expect(screen.getByRole('alert')).toHaveTextContent('No pudimos entrar')
+    expect(mockJoinById).toHaveBeenCalledTimes(61)
+    expect(mockReconnect).toHaveBeenCalledTimes(1)
+    expect(mockJoinById.mock.calls.every(([, options]) => options?.returnOnly === true)).toBe(true)
+  })
+
+  it('espera la publicación tras la caída y mantiene el bloqueo hasta el último reingreso', async () => {
+    saveSeat('expired-token')
+    mockReconnect.mockRejectedValueOnce(new Error('expired'))
+    mockJoinById.mockRejectedValueOnce(new Error('room not found'))
+    mockResolveRecoveredRoom.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      status: 'recovery_pending', recoveredRoomId: 'nueva',
+      deadline: new Date(Date.now() + 90_000).toISOString(),
+    })
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    await act(async () => { await jest.advanceTimersByTimeAsync(2000) })
+    expect(mockJoinById).toHaveBeenLastCalledWith('nueva', expect.objectContaining({
+      userId: 'user-1', returnOnly: true, accessToken: 'access-token',
+    }))
+    emitState({ phase: 'DESCARTE', recoveryLocked: true })
+    act(() => { messageHandlers.get('private-cards')?.(['1O', '7C']) })
+    expect(screen.getByText(/Esperando a los demás jugadores/)).toBeInTheDocument()
+    emitState({ phase: 'DESCARTE', recoveryLocked: false })
+    expect(screen.queryByText(/Esperando a los demás jugadores/)).not.toBeInTheDocument()
+    expect(mockJoinById).toHaveBeenCalledTimes(2)
+  })
+
   it('entra a la sala recuperada si falla el token de reconexión', async () => {
     saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
@@ -696,7 +763,7 @@ describe('GameRoomPage', () => {
     expect(consoleError).toHaveBeenCalledWith('Join Error:', originalJoinError)
   })
 
-  it('muestra revisión manual cuando el join falla y el mapping pendiente ya venció', async () => {
+  it('informa del vencimiento cuando el join falla y el mapping pendiente ya venció', async () => {
     sessionStorage.removeItem('reconnectionToken_room-123')
     mockJoinById.mockRejectedValueOnce(new Error('Mesa original no disponible'))
     mockResolveRecoveredRoom.mockResolvedValue({
@@ -708,8 +775,8 @@ describe('GameRoomPage', () => {
     render(<GameRoomPage />)
     await flushJoinDelay()
 
-    expect(await screen.findByText(/recuperación fue cancelada/i)).toBeInTheDocument()
-    expect(screen.getByText(/revisión manual/i)).toBeInTheDocument()
+    expect(await screen.findByText(/plazo de recuperación terminó/i)).toBeInTheDocument()
+    expect(screen.getByText(/historial de movimientos/i)).toBeInTheDocument()
     expect(mockJoinById).toHaveBeenCalledTimes(1)
   })
 
@@ -730,7 +797,7 @@ describe('GameRoomPage', () => {
     expect(screen.queryByText(/Fondos insuficientes/)).not.toBeInTheDocument()
   })
 
-  it('muestra cancelación y revisión manual si vence la recuperación pendiente', async () => {
+  it('indica cómo verificar la devolución si vence la recuperación pendiente', async () => {
     saveSeat('expired-token')
     mockReconnect.mockRejectedValue(new Error('expired'))
     mockResolveRecoveredRoom.mockResolvedValue({
@@ -742,8 +809,8 @@ describe('GameRoomPage', () => {
     render(<GameRoomPage />)
     await flushJoinDelay()
 
-    expect(await screen.findByText(/recuperación fue cancelada/i)).toBeInTheDocument()
-    expect(screen.getByText(/revisión manual/i)).toBeInTheDocument()
+    expect(await screen.findByText(/plazo de recuperación terminó/i)).toBeInTheDocument()
+    expect(screen.getByText(/historial de movimientos/i)).toBeInTheDocument()
     expect(mockJoinById).not.toHaveBeenCalled()
     expect(screen.queryByText('No pudimos entrar a la mesa')).not.toBeInTheDocument()
   })

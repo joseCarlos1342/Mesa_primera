@@ -62,7 +62,7 @@ El asiento se recupera por identidad, sin jugadores fantasma ni cobros por la de
 <td valign="top">
 
 **Recuperación tras caída**<br/>
-El motor guarda puntos de control. La reanudación automática sigue bloqueada hasta validar la conciliación.
+Con [E-008](docs/game/GAME_SCENARIOS.md#e-008-crash-recovery-con-roster-bloqueado) activado, el motor verifica los saldos y espera hasta 120 segundos a que regrese el grupo original. La función está apagada por defecto.
 
 </td>
 <td valign="top">

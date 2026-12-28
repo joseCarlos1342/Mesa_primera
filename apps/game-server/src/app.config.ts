@@ -19,7 +19,7 @@ export default defineServer({
 
     rooms: {
         "lobby": defineRoom(LobbyRoom),
-        "mesa": defineRoom(MesaRoom).enableRealtimeListing(),
+        "mesa": defineRoom(MesaRoom, { requireRecoveryClaim: true }).enableRealtimeListing(),
     },
 
     express: (app) => {

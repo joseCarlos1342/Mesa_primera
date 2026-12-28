@@ -32,7 +32,7 @@ El calendario oficial cubre del **18 de diciembre de 2026 a las 08:00** al **17 
 | Área | Trabajo pendiente y criterio de cierre |
 |---|---|
 | Entorno | Validar `main` con un proyecto Supabase nuevo, sin datos ni fichas demo. Retirar sesiones y cachés de campaña. [Probar restauración y reversión](deployment/README.md#validación-comercial) antes de autorizar la publicación. |
-| Motor | [E-008 y E-010 a E-013](game/GAME_SCENARIOS.md#índice-de-escenarios). La caída del servidor sigue en revisión manual. Completar la recuperación segura y probar expulsión, banda, rotación y desconexiones con servicios integrados. |
+| Motor | [E-008 y E-010 a E-013](game/GAME_SCENARIOS.md#índice-de-escenarios). E-008 tiene ensayo local con PostgreSQL y Colyseus. Queda validar la activación en destino y probar expulsión, banda, rotación y desconexiones con los servicios integrados. |
 | Billetera | Probar la aprobación de recargas en ambas vistas y el [piloto de transferencias](finance/transferencias-protocolo.md) con dos cuentas. Mantener apagado el interruptor comercial hasta validar el piloto. |
 | Administración | Verificar [permisos y segundo factor](admin/ADMIN_SECURITY.md) de perfiles, sanciones, supervisión, difusiones, ajustes y repeticiones en el destino comercial. Proteger las manos activas. |
 | Calidad | Para cada edición, reunir [tres ejecuciones completas consecutivas](testing/TESTING.md#evidencia-de-navegador-y-cierre) sobre el mismo commit, sin omisiones ni reintentos. |

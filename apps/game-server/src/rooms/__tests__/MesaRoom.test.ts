@@ -928,6 +928,12 @@ describe('MesaRoom via Colyseus Testing', () => {
     it('el checkpoint tras Voy conserva la apuesta y el turno sucesor', async () => {
       const { room, players, mano, run, inventory } = await pique(3);
       const checkpoints = vi.mocked(SupabaseService.saveRecoveryCheckpoint);
+      // Antes de la apuesta ya existe una captura del primer turno.
+      await room['recoveryCheckpointQueue'];
+      expect(checkpoints.mock.lastCall?.[0].privateState).toMatchObject({
+        gameState: { phase: 'PIQUE', turnPlayerId: mano.id, piquePot: 0 },
+      });
+      checkpoints.mockClear();
       await run(2, 'voy', 900_000);
       await room.persistRecoveryCheckpoint();
       expect(checkpoints.mock.calls.length).toBeGreaterThan(1);

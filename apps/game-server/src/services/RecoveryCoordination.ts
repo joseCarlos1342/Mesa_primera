@@ -249,14 +249,16 @@ export function decideLease(renewed: boolean, attempts: number):
 
 /** Un intento de lease con efectos suministrados por el llamador, sin acceso a clientes. */
 export async function coordinateLeaseAttempt(attempts: number, ports: {
-  renew: () => Promise<{ renewed: boolean; error?: string }>;
+  renew: () => Promise<{ renewed: boolean; inactive?: boolean; error?: string }>;
   schedule: (delayMs: number, nextAttempts: number) => void;
   review: (reason: string) => Promise<{ success: boolean; status?: string }>;
   dispose: () => Promise<void>;
 }): Promise<void> {
-  let renewal: { renewed: boolean; error?: string };
+  let renewal: { renewed: boolean; inactive?: boolean; error?: string };
   try { renewal = await ports.renew(); }
   catch (error) { renewal = { renewed: false, error: error instanceof Error ? error.message : String(error) }; }
+  // El propietario o la fase cambiaron. Es un relevo confirmado, sin reintento.
+  if (renewal.inactive) return;
   const decision = decideLease(renewal.renewed, attempts);
   if (decision.kind === 'renew') { ports.schedule(10_000, 0); return; }
   if (decision.kind === 'retry') { ports.schedule(decision.delayMs, attempts + 1); return; }
@@ -269,7 +271,7 @@ type LeaseMapping = {
 };
 
 export function bindLeaseRenewal(mapping: LeaseMapping, ports: {
-  renew: (mapping: LeaseMapping) => Promise<{ renewed: boolean; error?: string }>;
+  renew: (mapping: LeaseMapping) => Promise<{ renewed: boolean; inactive?: boolean; error?: string }>;
   schedule: (delayMs: number, nextAttempts: number) => void;
   register: (gameId: string, roomId: string) => void;
   review: (input: { gameId: string; reason: string }) => Promise<{ success: boolean; status?: string }>;

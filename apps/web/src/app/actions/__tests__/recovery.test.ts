@@ -30,6 +30,19 @@ describe('resolveRecoveredRoom', () => {
     },
   )
 
+  it('admite el plazo con zona horaria de PostgreSQL', async () => {
+    const deadline = '2026-12-28T12:05:00.123456+00:00'
+    const rpc = jest.fn().mockResolvedValue({data: [{
+      status: 'recovery_pending', recovered_room_id: 'reemplazo', recovery_deadline_at: deadline,
+    }], error:null})
+    ;(createClient as jest.Mock).mockResolvedValue({
+      auth: { getUser: async () => ({ data: { user: { id: 'jugador' } } }) }, rpc,
+    })
+    await expect(resolveRecoveredRoom('mesa')).resolves.toEqual({
+      status: 'recovery_pending', recoveredRoomId: 'reemplazo', deadline,
+    })
+  })
+
   it('resuelve una sala recuperada para el usuario autenticado', async () => {
     const rpc = jest.fn().mockResolvedValue({
       data: [{

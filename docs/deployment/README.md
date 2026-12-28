@@ -126,7 +126,7 @@ Antes de autorizar la publicación de `main`, registrar versión, entorno, evide
 - [ ] **Partida completa.** Con tres clientes, Redis y LiveKit, probar una mano y una reconexión dentro de 60 segundos. Validar asientos, visibilidad, historial y conciliación.
 - [ ] **Recargas comerciales.** Con la versión que incluye el [PR 30](https://github.com/joseCarlos1342/Mesa_primera/pull/30), aprobar un depósito en espera y otro en juego. Verificar un abono por operación sin salir, también si se pierde el aviso y se sincroniza después.
 - [ ] **Transferencias.** Mantener `transfers_enabled` apagado para el público durante el [piloto entre dos cuentas](../finance/transferencias-protocolo.md).
-- [ ] **Motor.** Probar [E-010 a E-013](../game/GAME_SCENARIOS.md#índice-de-escenarios) con especial atención al pago del pozo antes de una expulsión. E-008 permanece en revisión manual hasta acreditar la recuperación completa y la conciliación financiera.
+- [ ] **Motor.** Probar [E-010 a E-013](../game/GAME_SCENARIOS.md#índice-de-escenarios) con especial atención al pago del pozo antes de una expulsión. Para E-008, ensayar el reinicio del servicio y la conciliación con cuentas de prueba antes de activar la recuperación.
 - [ ] **Salida y reversión.** Conservar las [tres ejecuciones completas](../testing/TESTING.md#evidencia-de-navegador-y-cierre) del candidato, ensayar el retorno a la versión previa y obtener autorización independiente.
 
 ## Build y Deploy
@@ -148,28 +148,11 @@ Antes de autorizar la publicación de `main`, registrar versión, entorno, evide
 
 ## Verificacion Post-Deploy
 
-**Segunda caída de una mesa reanudada.** Aplicar `20261121000000_resumed_lease.sql`
-antes de publicar el motor que la consume. Solo la sala reanudada renueva su
-permiso (30 s), presentando su identidad y generación; la base nunca amplía el
-plazo original. Sin confirmación, la sala bloquea el turno. Al arrancar y cada
-15 s el servidor comprueba si han vencido ambos permisos. Dos servidores pueden
-detectar la misma mesa, pero se persiste una sola revisión y una alerta
-`expired_recovery_lease` por partida y generación. La reserva no otorga derecho
-a repartir, pagar o reembolsar. No cambiar `resumed` a `recovery_pending` a mano.
+**Recuperación de partidas E-008.** La activación está pendiente. Con autorización independiente, comprobar el respaldo y el ensayo de migraciones, aplicar `20261228185048_automatic_game_recovery.sql` y desplegar el motor y la web compatibles. La variable `MESA_AUTOMATIC_RECOVERY` del motor queda en `false` por defecto. En un entorno de prueba con la variable en `true`, verificar el [escenario completo](../game/GAME_SCENARIOS.md#e-008-crash-recovery-con-roster-bloqueado) y comparar saldos y recibos antes y después de reiniciar. No interrumpir una mano con dinero de jugadores para esta comprobación.
 
-Prueba SQL: en el PostgreSQL desechable sin TCP, aplicar las migraciones y
-ejecutar, en la base `nextturn_test`, `20261119040000_record_recovery_next_turn.test.sql`
-y después `20261121000000_resumed_lease.test.sql`. No ejecutar las fixtures en
-una base compartida.
+La sala reanudada renueva cada 10 segundos su permiso de 30 segundos. El plazo de 120 segundos rige el regreso del grupo. Una mano reanudada puede continuar más allá de ese plazo. Al iniciar y cada 15 segundos el proceso comprueba si ambos permisos vencieron. Solo una generación puede reanudar, mover dinero o cerrar la partida. Si se desactiva la función, los próximos arranques conservan la revisión manual. Evitar cambios directos de estado, desactivar triggers o editar el ledger.
 
-La migración `20261122000000_fence_game_ledger.sql` impide nuevas apuestas,
-premios, comisiones y devoluciones sin `game_id` o sobre una partida con
-incidente. La apertura del incidente espera a las escrituras previas y las
-posteriores se rechazan; una operación ya confirmada con la misma referencia
-y datos sigue siendo consultable. No marcar la recuperación como automática:
-el bloqueo también se aplica a la sala de reemplazo. Si una deuda pertenece
-a una partida con incidente, conservarla para conciliación, sin reincorporar
-al deudor por un cobro no confirmado. No retirar el trigger para desbloquear.
+**Compatibilidad de la ruta privada anterior.** Las siguientes migraciones describen el ensayo de descarte previo al protocolo 2.
 
 **Elección del sucesor en cuarentena.** `20261122010000_claim_recovery_successor.sql`
 permite que un servidor prepare en privado la captura del último turno. Requiere

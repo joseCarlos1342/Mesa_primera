@@ -135,7 +135,7 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
   if (actualBet > 0) {
     const gameId = room.currentGameId;
     const roundNo = room.piqueRoundNo;
-    const meta = { roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
+    const meta = { recoveryWriter: room.recoveryWriter, roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
     // Esperar directamente la promesa de la RPC. Otra microtarea entre el acuse
     // y la publicación permitiría procesar una baja antes de registrar el aporte.
     beginOpeningDebit(room, userId);
@@ -375,7 +375,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       else r.ledgerWritesInFlight += 1;
       try {
         result = await SupabaseService.recordBet(player.supabaseUserId, cents, gameId, undefined,
-          { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId });
+          { recoveryWriter: r.recoveryWriter, roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId });
       } catch (cause) {
         result = { success: false, uncertain: true, error: String(cause) };
       } finally {

@@ -8,7 +8,7 @@ const references = {
   'E-005': ['MesaRoom', 'Mano recibe turno de vuelta cuando P2 apuesta'],
   'E-006': ['MesaRoom', '7 jugadores: Mano pasa → cartas barajadas'],
   'E-007': ['MesaRoom', 'P2/P3 sin juego pasan → fold inmediato, cartas recogidas al naipe'],
-  'E-008': ['recovery-boundary', 'ante una lectura parcial degrada la salud'],
+  'E-008': ['CrashRecoveryService', 'publica una sola vez y deja de renovar cuando PostgreSQL confirma el cambio de propietario'],
   'E-009': ['invariants', 'E-009 conserva cada centésima'],
   'E-010': ['MesaRoom', 'dos órdenes simultáneas comparten una sola cancelación'],
   'E-011': ['MesaRoom', 'liquida refund y banda antes de rotar P1-P2-P3'],

@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
   saveReplay:vi.fn(), updatePlayerStats:vi.fn(),
   finishRoomCommand:vi.fn(), finishGameSession:vi.fn(), validateRecoveryIdentity:vi.fn(),
   settlePiqueRestart:vi.fn(), awardPot:vi.fn(), refundPlayer:vi.fn(), recordBet:vi.fn(), releaseTableSeats:vi.fn(),
+  validateGameRecoveryClaim:vi.fn(), renewVerifiedGame:vi.fn(), resumeVerifiedGame:vi.fn(),
   renewResumedGameLease:vi.fn(), saveRecoveryCheckpoint:vi.fn(), recordRecoveryNextTurn:vi.fn(), verifyRecoveryFinancials:vi.fn(),
   cancelActiveHand:vi.fn(), createGameSession:vi.fn(),
 }))
@@ -1549,6 +1550,16 @@ describe('Principal reservado y cierre del lateral', () => {
     expect(room.hasPendingApuesta4Credit('usuario-a')).toBe(false)
     expect(room.hasPendingApuesta4Credit('usuario-b')).toBe(false)
   }
+
+  it.each([true,false])('el lateral de la mesa recuperada espera la confirmación de cierre %s',async ack=>{
+    open()
+    resumeHand()
+    db.finishGameSession.mockResolvedValueOnce(ack)
+    await close()
+    expect(db.finishGameSession).toHaveBeenCalledWith('partida',expectedWriter)
+    expect(room.state.phase==='SHOWDOWN').toBe(ack)
+    expect(room.financialReviewLocked).toBe(!ack)
+  })
 
   it('la ventaja de Mano empata el lateral y conserva cada centésima sin duplicar premios',async()=>{
     // B suma 25 + 1 por Mano. C suma 26. Ninguno tiene combinación.
@@ -3377,6 +3388,76 @@ describe('Interrupciones en el registro y en el relevo',()=>{
     db.saveRecoveryCheckpoint.mockResolvedValue({success:true})
   })
 
+  it('conserva la captura privada aunque aún no haya metadatos de la sala',async()=>{
+    vi.spyOn(room,'metadata','get').mockReturnValue(undefined)
+    expect(await room.persistRecoveryCheckpoint()).toBe(true)
+    const [saved]=db.saveRecoveryCheckpoint.mock.calls[0]
+    expect(saved.privateState).toMatchObject({recoveryProtocol:2,currentGameId:'partida',gameState:{phase:'PIQUE'}})
+    expect(saved.privateState).not.toHaveProperty('table')
+  })
+
+  it.each(['antigua','sin reserva','reserva ajena'])('rechaza la creación pública con captura %s',async cause=>{
+    const recovery=room['createRecoverySnapshot']()
+    if(cause!=='antigua') recovery.recoveryProtocol=2
+    const replacement=new MesaRoom()
+    vi.spyOn(replacement,'setMetadata').mockResolvedValue(undefined)
+    db.validateGameRecoveryClaim.mockResolvedValue(false)
+    try {
+      await expect(replacement.onCreate({recovery,requireRecoveryClaim:true,
+        recoveryContext:cause==='sin reserva'?undefined:{ownerId:'otro',fence:2,checkpointVersion:5},
+      })).rejects.toThrow(/autorización|permiso/)
+      expect(db.verifyRecoveryFinancials).not.toHaveBeenCalled()
+    } finally { replacement.clock.clear() }
+  })
+
+  it.each([true,false])('espera el transporte vivo y confirma la nueva generación, con metadatos %s',async withTable=>{
+    room.state.activeManoId=room.state.dealerId='a'
+    const recovery=room['createRecoverySnapshot']()
+    recovery.recoveryProtocol=2
+    if(withTable) recovery.table={tableName:'T',minEntry:100,minPique:10,disabledChips:[],isCustom:true}
+    const next=new MesaRoom()
+    next.roomId='nueva'
+    vi.spyOn(next,'setMetadata').mockResolvedValue(undefined)
+    vi.spyOn(next,'metadata','get').mockReturnValue(room.metadata)
+    vi.spyOn(next,'setPrivate').mockResolvedValue(undefined)
+    db.verifyRecoveryFinancials.mockResolvedValue({verified:true,gameId:'partida',digest:'válido'})
+    db.validateGameRecoveryClaim.mockResolvedValue(true)
+    db.resumeVerifiedGame.mockResolvedValue(true)
+    db.renewVerifiedGame.mockResolvedValue(true)
+    try {
+      await next.onCreate({recovery, requireRecoveryClaim:true, recoveryContext:{ownerId:'dueño',fence:3,checkpointVersion:7}})
+      expect(next.setPrivate).toHaveBeenCalledWith(true)
+      if(withTable) expect(next.setMetadata).toHaveBeenCalledWith(recovery.table)
+      for(const player of next.state.players.values()) player.connected=true
+      for(const id of next.seatOrder) {
+        const c=Object.assign(client(id),{ref:{}})
+        await next.unlockRecoveryWhenRosterReturns()
+        next.clientMap.set(id,c)
+        await next.unlockRecoveryWhenRosterReturns()
+        next.clients.push(c)
+        await next.unlockRecoveryWhenRosterReturns()
+        Object.assign(c.ref,{readyState:WebSocket.CLOSED})
+        await next.unlockRecoveryWhenRosterReturns()
+        expect(db.resumeVerifiedGame).not.toHaveBeenCalled()
+        Object.assign(c.ref,{readyState:WebSocket.OPEN})
+      }
+      await next.unlockRecoveryWhenRosterReturns()
+      const writer={roomId:'nueva',ownerId:'dueño',fence:3}
+      expect(db.resumeVerifiedGame).toHaveBeenCalledWith(expect.objectContaining({...writer,baseVersion:7}))
+      expect(next.state.recoveryLocked).toBe(false)
+      expect(next.recoveryWriter).toEqual(writer)
+      expect(db.renewVerifiedGame).toHaveBeenCalledWith('partida',writer,expect.any(AbortSignal))
+      await next.recordCompletedRecoveryTurn('partida','a',0)
+      expect(db.recordRecoveryNextTurn).not.toHaveBeenCalled()
+      expect(db.saveRecoveryCheckpoint).toHaveBeenCalledWith(expect.objectContaining({recoveryWriter:writer,checkpointVersion:9}))
+      next.currentGameId='otra'
+      expect(next.recoveryWriter).toBeUndefined()
+    } finally {
+      clearTimeout(next['leaseTimer'])
+      next.clock.clear()
+    }
+  })
+
   it('sin evidencia financiera conserva el código de fallo y no restaura las fichas',async()=>{
     room.state.activeManoId=room.state.dealerId='a'
     const recovery=room['createRecoverySnapshot']()
@@ -4262,5 +4343,58 @@ describe('Reingreso con token agotado', () => {
     expect(actors[1].connected).toBe(false)
     expect(room.clientMap.get('b')).not.toBe(incoming)
     expect(metadata).not.toHaveBeenCalled()
+  })
+})
+
+
+const expectedWriter={roomId:'mesa',ownerId:'propietario',fence:2}
+function resumeHand() {
+  Object.assign(room,{verifiedRecovery:true,restoredGameId:'partida',recoveryGameSessionReady:true,
+    recoveryContext:{...expectedWriter,checkpointVersion:5}})
+  vi.spyOn(room,'setPrivate').mockResolvedValue(undefined)
+}
+
+describe('Final de una mano recuperada',()=>{
+  beforeEach(()=>{
+    room.state.phase='GUERRA'
+    resumeHand()
+  })
+
+  it.each(['éxito','falló','cambió'])('el cierre protege la publicación cuando el acuse %s',async mode=>{
+    db.finishGameSession.mockImplementation(async()=>{
+      if(mode==='cambió') room.state.phase='CANTICOS'
+      return mode!=='falló'
+    })
+    db.awardPot.mockResolvedValue({success:true})
+    const publish=vi.fn()
+    await payments.runClosingAwards([{player:actors[0],payout:95,rake:5,operationId:'premio'}],publish,true)
+    expect(db.finishGameSession).toHaveBeenCalledWith('partida',expectedWriter)
+    expect(publish).toHaveBeenCalledTimes(Number(mode==='éxito'))
+    expect(room.setPrivate).toHaveBeenCalledTimes(Number(mode!=='falló'))
+  })
+
+  it.each(['cerrada','fallida','destruida'])('limpia la mesa solo tras cierre verificado con sala %s',async mode=>{
+    const cleanup=vi.spyOn(room,'cleanupRound')
+    db.finishGameSession.mockResolvedValueOnce(mode!=='fallida')
+    vi.mocked(room.setPrivate).mockImplementationOnce(async()=>{
+      if(mode==='destruida') Object.assign(room,{roomDisposed:true})
+    })
+    room.cleanupRound()
+    await vi.waitFor(()=>expect(room['closingAwardsInFlight']).toBe(false))
+    expect(db.finishGameSession).toHaveBeenCalledWith('partida',expectedWriter)
+    expect(cleanup).toHaveBeenCalledTimes(mode==='cerrada'?2:1)
+  })
+
+  it('resincroniza la decisión pendiente de paso solo al titular conectado con cartas',()=>{
+    room.pendingPasoJuegoPlayerId='a'
+    const c=room.clientMap.get('a')!
+    send('request-resync',c)
+    actors[0].cards='1-O,2-O,3-O,4-O'
+    actors[0].connected=false
+    send('request-resync',c)
+    expect(c.send).not.toHaveBeenCalledWith('paso-juego-choice',expect.anything())
+    actors[0].connected=true
+    send('request-resync',c)
+    expect(c.send).toHaveBeenCalledWith('paso-juego-choice',{hasJuego:true,handType:expect.any(String)})
   })
 })

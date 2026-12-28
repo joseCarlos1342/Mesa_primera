@@ -44,7 +44,23 @@ export interface PiqueRestartPayer {
   chargedCents: number;
 }
 
+/** Identidad del proceso, nunca se obtiene de mensajes ni de metadata del jugador. */
+export interface RecoveryWriter {
+  roomId: string;
+  ownerId: string;
+  fence: number;
+}
+
+function gameRpc(writer: RecoveryWriter | undefined, operation: string, payload: Record<string, unknown>) {
+  if (!writer) return supabase.rpc(operation, payload);
+  return supabase.rpc('write_recovered_game', {
+    p_game_id: payload.p_game_id, p_room_id: writer.roomId, p_owner_id: writer.ownerId,
+    p_fence: writer.fence, p_operation: operation, p_payload: payload,
+  });
+}
+
 export interface PiqueRestartSettlementInput {
+  recoveryWriter?: RecoveryWriter;
   operationId: string;
   gameId: string;
   roundNo: number;
@@ -79,6 +95,7 @@ export interface RecoveryFinancialEvidence {
 }
 
 export interface RecoveryCheckpointInput {
+  recoveryWriter?: RecoveryWriter;
   gameId: string;
   roomId: string;
   checkpointVersion: number;
@@ -581,6 +598,36 @@ export class SupabaseService {
     return readDiscardReceipt(input, data);
   }
 
+  static async validateGameRecoveryClaim(gameId: string, version: number, hash: string, ownerId: string, fence: number): Promise<boolean> {
+    if (!supabaseKey) return false;
+    const { data, error } = await supabase.rpc('validate_game_recovery_claim', {
+      p_game_id: gameId, p_version: version, p_hash: hash, p_owner_id: ownerId, p_fence: fence,
+    }).abortSignal(AbortSignal.timeout(5_000));
+    return !error && data === true;
+  }
+
+  static async checkGameRecovery(checkpoint: PendingRecoveryCheckpoint): Promise<'verified' | 'inactive' | 'stale' | 'review'> {
+    const { data, error } = await supabase.rpc('check_game_recovery', {
+      p_game_id: checkpoint.gameId, p_version: checkpoint.checkpointVersion, p_hash: checkpoint.stateHash,
+    }).abortSignal(AbortSignal.timeout(5_000));
+    if (error || !['verified', 'inactive', 'stale', 'review'].includes(data)) throw new Error('Verificación de partida sin confirmar');
+    return data;
+  }
+
+  static async expireVerifiedGame(checkpoint: PendingRecoveryCheckpoint): Promise<string> {
+    const { data, error } = await supabase.rpc('expire_verified_game', {
+      p_game_id: checkpoint.gameId, p_version: checkpoint.checkpointVersion, p_hash: checkpoint.stateHash,
+    }).abortSignal(AbortSignal.timeout(10_000));
+    if (error || typeof data !== 'string') throw new Error('Vencimiento de partida sin confirmar');
+    return data;
+  }
+
+  static async reopenExpiredRecoveredGames(): Promise<number> {
+    const { data, error } = await supabase.rpc('reopen_expired_recovered_games').abortSignal(AbortSignal.timeout(5_000));
+    if (error || !Number.isSafeInteger(data) || data < 0) throw new Error('Barrido de permisos sin confirmar');
+    return data;
+  }
+
   static async loadPendingRecoveryCheckpoints(): Promise<PendingRecoveryCheckpoint[]> {
     if (!supabaseKey || !supabase) throw new Error('Supabase service_role no configurado o cliente no disponible para recovery');
 
@@ -703,7 +750,7 @@ export class SupabaseService {
 
   static async renewRecoveredRoomMappingLease(
     input: RecoveredRoomMappingInput,
-  ): Promise<{ renewed: boolean; error?: string }> {
+  ): Promise<{ renewed: boolean; inactive?: boolean; error?: string }> {
     if (!supabaseKey) return { renewed: false, error: 'Supabase service_role no configurado' };
 
     try {
@@ -715,6 +762,7 @@ export class SupabaseService {
       });
       if (error) throw error;
       if (data?.error) return { renewed: false, error: String(data.error) };
+      if (data?.renewed === false && data.inactive === true) return { renewed:false, inactive:true };
       return { renewed: data?.renewed === true };
     } catch (error) {
       console.error("[SupabaseService] Error renewing recovered room mapping lease:", error);
@@ -813,6 +861,10 @@ export class SupabaseService {
     }
   }
 
+  static async resumeVerifiedGame(input: RecoveryRosterCheckpointInput): Promise<boolean> {
+    return this.writeRecoveryEvidence('resume_verified_game', input);
+  }
+
   static async recordRecoveryRosterCheckpoint(input: RecoveryRosterCheckpointInput): Promise<boolean> {
     return this.writeRecoveryEvidence('record_recovery_roster_checkpoint', input);
   }
@@ -821,7 +873,7 @@ export class SupabaseService {
     return this.writeRecoveryEvidence('record_recovery_next_turn', input);
   }
 
-  private static async writeRecoveryEvidence(rpc: 'record_recovery_roster_checkpoint' | 'record_recovery_next_turn', input: RecoveryRosterCheckpointInput): Promise<boolean> {
+  private static async writeRecoveryEvidence(rpc: 'record_recovery_roster_checkpoint' | 'record_recovery_next_turn' | 'resume_verified_game', input: RecoveryRosterCheckpointInput): Promise<boolean> {
     if (!supabaseKey) return false;
     const args = {
       p_game_id: input.gameId, p_room_id: input.roomId, p_owner_id: input.ownerId, p_fence: input.fence,
@@ -832,6 +884,7 @@ export class SupabaseService {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const { data, error } = await supabase.rpc(rpc, args);
+        if (!error && rpc === 'resume_verified_game') return data === true;
         if (!error) return data?.saved === true && data.checkpoint_version === input.baseVersion + 1;
         if (error.code) return false;
       } catch { /* Puede haberse perdido la respuesta tras el commit. */ }
@@ -880,7 +933,7 @@ export class SupabaseService {
     }
 
     try {
-      const { data, error } = await supabase.rpc("save_game_recovery_checkpoint", {
+      const { data, error } = await gameRpc(input.recoveryWriter, "save_game_recovery_checkpoint", {
         p_game_id: input.gameId,
         p_room_id: input.roomId,
         p_checkpoint_version: input.checkpointVersion,
@@ -911,7 +964,7 @@ export class SupabaseService {
     rake: number,
     gameId?: string,
     tableId?: string,
-    meta?: { roomId?: string; tableName?: string; operationId?: string; requireReceipt?: boolean; playersPresent?: { odisplayName: string; odisplayAvatar?: string }[] }
+    meta?: { recoveryWriter?: RecoveryWriter; roomId?: string; tableName?: string; operationId?: string; requireReceipt?: boolean; playersPresent?: { odisplayName: string; odisplayAvatar?: string }[] }
   ): Promise<{ success: boolean; balance_after?: number; error?: string }> {
     if (!supabaseKey) return { success: false, error: 'Ledger no disponible' };
     try {
@@ -927,7 +980,7 @@ export class SupabaseService {
         commission_pct: 0.05
       };
 
-      const request = supabase.rpc('award_pot', {
+      const request = gameRpc(meta?.recoveryWriter, 'award_pot', {
         p_winner_id: userId,
         p_payout: payout,
         p_rake: rake,
@@ -966,7 +1019,7 @@ export class SupabaseService {
     amount: number,
     gameId?: string,
     tableId?: string,
-    meta?: { roomId?: string; tableName?: string; phase?: string; operationId?: string }
+    meta?: { recoveryWriter?: RecoveryWriter; roomId?: string; tableName?: string; phase?: string; operationId?: string }
   ) {
     const mainBet = meta?.phase !== undefined
       && ['APUESTA_4_CARTAS', 'JUEGO_VALIDACION', 'GUERRA', 'CANTICOS', 'GUERRA_JUEGO', 'GUERRA_LATERAL'].includes(meta.phase);
@@ -975,7 +1028,7 @@ export class SupabaseService {
       return { success: false, error: 'Ledger no disponible', requiresReview: true };
     }
     try {
-      const request = supabase.rpc('process_ledger_entry', {
+      const request = gameRpc(meta?.recoveryWriter, 'process_ledger_entry', {
         p_user_id: userId,
         p_amount_cents: amount,
         p_type: 'bet',
@@ -1066,7 +1119,7 @@ export class SupabaseService {
   static async settlePiqueRestart(input: PiqueRestartSettlementInput): Promise<PiqueRestartSettlementResult> {
     if (!supabaseKey) return { status: "rejected", errorCode: "service_role_unconfigured", error: "Ledger no disponible" };
     try {
-      const { data, error } = await supabase.rpc("settle_pique_restart", {
+      const { data, error } = await gameRpc(input.recoveryWriter, "settle_pique_restart", {
         p_operation_id: input.operationId,
         p_game_id: input.gameId,
         p_round_no: input.roundNo,
@@ -1319,9 +1372,18 @@ export class SupabaseService {
   }
 
   /** El cierre administrativo también admite la confirmación previa del replay. */
-  static async finishGameSession(gameId: string): Promise<boolean> {
+  static async renewVerifiedGame(gameId: string, writer: RecoveryWriter, signal: AbortSignal): Promise<boolean> {
+    const { data, error } = await gameRpc(writer, 'renew', { p_game_id: gameId }).abortSignal(signal);
+    return !error && data?.renewed === true;
+  }
+
+  static async finishGameSession(gameId: string, writer?: RecoveryWriter): Promise<boolean> {
     if (!supabase || !gameId) return false;
     try {
+      if (writer) {
+        const { data, error } = await gameRpc(writer, 'finish', { p_game_id: gameId }).abortSignal(AbortSignal.timeout(5_000));
+        return !error && data?.finished === true;
+      }
       const { data, error } = await supabase.from('games').update({ status: 'finished' })
         .eq('id', gameId).in('status', ['in_progress', 'finished']).select('id,status')
         .abortSignal(AbortSignal.timeout(5_000)).maybeSingle();
@@ -1401,12 +1463,12 @@ export class SupabaseService {
     userId: string,
     amount: number,
     gameId?: string,
-    meta?: { roomId?: string; tableName?: string; reason?: string; operationId?: string; requireReceipt?: boolean }
+    meta?: { recoveryWriter?: RecoveryWriter; roomId?: string; tableName?: string; reason?: string; operationId?: string; requireReceipt?: boolean }
   ) {
     if (!supabaseKey) return { success: false, error: 'Ledger no disponible' };
     if (amount <= 0) return { success: true };
     try {
-      const request = supabase.rpc('process_ledger_entry', {
+      const request = gameRpc(meta?.recoveryWriter, 'process_ledger_entry', {
         p_user_id: userId,
         p_amount_cents: amount,
         p_type: 'refund',

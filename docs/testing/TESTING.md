@@ -137,8 +137,7 @@ El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/me
 
 ## E2E de recuperación tras una caída
 
-Prueba local, sin red, de la recuperación de una mano con dinero real con
-PostgreSQL real, el motor Colyseus real y tres clientes WebSocket:
+Ensayo con saldos sintéticos, PostgreSQL local, Colyseus y tres clientes WebSocket.
 
 ```bash
 python3 supabase/rehearsal/recovery_e2e.py --schema /ruta/schema.sql [--after 20261107180947]
@@ -157,27 +156,18 @@ El script arranca PostgreSQL por socket privado y ejecuta
 `RECOVERY_E2E=1`. Sin esa variable la prueba se omite, así que
 `vitest run` y la cobertura normales no necesitan PostgreSQL.
 
-Escenario: depósitos, apuestas y liquidación de pique en el ledger mediante sus
-RPC reales; checkpoint 7; caída del proceso original; incidente y claim con las
-RPC reales; reingreso de los tres jugadores a la `MesaRoom` recuperada con token
-verificado y `userId` del roster (se rechazan un token ajeno y un admin); paso
-durable (turno 9); caída de esa sala; elección de sucesor; arranque que
-materializa la captura 10; primer descarte en `RecoveredDiscardRoom` con el
-acuse perdido tras el COMMIT, caída del proceso y reintento con la misma
-operación. Las capturas 10 y 11 se comparan con lo que produce `MesaRoom`
-(oráculo). Al final, ledger, wallets y deudas de pique son idénticos a los de
-antes de la caída, un admin autenticado no ve el estado privado y el arranque de
-producción sobre una copia de la base abre el incidente y lo deja en
-`manual_review`, porque `financialStateAllowsRecovery()` sigue deshabilitado.
+El lanzador enciende `MESA_AUTOMATIC_RECOVERY` únicamente en el proceso de ensayo. Los casos E-008 generan capturas del motor sobre apuestas insertadas por las RPC reales. Comprueban el arranque desde las ocho fases, la privacidad de las cartas, el orden de reingreso, el paso en descarte, la carta del fondo, el turno sin reloj, la pérdida de un acuse, una segunda caída, el rechazo al servidor anterior y un único premio final.
 
-Sustituido: el `fetch` de supabase-js (cada RPC y ruta REST se traduce a psql
-sobre la misma base; una ruta no prevista hace fallar la prueba), Supabase Auth
-(tokens opacos emitidos por la prueba) y Redis. No cubre: una mano jugada en vivo
-hasta el checkpoint (el estado de partida es sintético, las apuestas sí van al
-ledger), un `SIGKILL` real (la caída es el cierre del servidor Colyseus dentro
-del mismo proceso Node), el paso del gate financiero (la sala recuperada se crea
-con las mismas RPC que el ciclo de reemplazo, sin ese gate) ni PostgREST o
-GoTrue reales.
+El ensayo con un jugador ausente adelanta el vencimiento en el clon y verifica las devoluciones por cuenta. También comprueba la revisión manual con la función desactivada y cuando cambia la secuencia del ledger sin variar el saldo. `rehearse.py` ejecuta `20261228185048_automatic_game_recovery.test.sql`, que inyecta un fallo en el segundo recibo y verifica la reversión completa y el reintento. La [prueba concurrente](../../supabase/tests/20261228185048_automatic_game_recovery_races.test.sql) bloquea una billetera y lanza dos vencimientos desde sesiones PostgreSQL independientes. Las dos deben confirmar el mismo cierre con una única devolución por participante.
+
+Se conserva la prueba privada anterior de `RecoveredDiscardRoom` y la revisión manual para una copia antigua sin sello. En el ensayo se sustituyen Auth, Redis y el transporte de PostgREST. Las RPC se ejecutan por `psql`. La suite simula las caídas con instancias de servicio, cierre de salas y vencimiento de permisos en el mismo proceso Node.
+
+**Comprobaciones locales adicionales del 28 de diciembre de 2026.** Se usó un clon aislado de la edición comercial con GoTrue, PostgREST, Redis y Colyseus. Estas comprobaciones se realizaron fuera de la suite automatizada, con usuarios y saldos sintéticos. Se mantuvieron separados los datos de la beta. La voz, las estadísticas y el guardado de repeticiones quedaron fuera del ensayo.
+
+- Con tres jugadores en `GUERRA_JUEGO`, se interrumpió el proceso con `SIGKILL` tras confirmar una apuesta por WebSocket. Otro proceso esperó el vencimiento real del permiso. Recuperó el pozo de 320.000 centavos, el turno del segundo jugador, las cartas privadas y los cuatro débitos. Los dos rivales igualaron y se pagó un solo premio. La consulta de sala dejó de devolver un destino tras el cierre.
+- En otra partida volvieron dos de tres jugadores. La mesa bloqueó sus apuestas durante los 120 segundos completos. Los tres recuperaron sus aportes de 100.000, 80.000 y 30.000 centavos. Repetir el vencimiento mantuvo tres recibos y los mismos saldos.
+
+La activación y la comprobación del servicio desplegado siguen sujetas al [procedimiento comercial](../deployment/README.md#validación-comercial).
 
 ## Ubicacion de Tests
 
@@ -293,7 +283,7 @@ El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificad
 | Ambas | E-001, E-002, E-005, E-007 · paso, canto, cruzado y recogida | `MesaRoom.test.ts`, `e2e/qa-etapa3-lote13.spec.ts` |
 | Ambas | E-003, E-004, E-017 · juego simultáneo y destino del pique | `JuegoValidation.test.ts`, `MesaRoom.test.ts`, `e2e/qa-etapa3-lote14.spec.ts` |
 | Ambas | E-006 · siete jugadores | `DeckManager.test.ts`, `e2e/qa-etapa3-lote17.spec.ts` |
-| Ambas | E-008 · caída y revisión manual | `CrashRecoveryService.test.ts`, `recovery-e2e.pg.test.ts`, `20260713040000_game_recovery_idempotent_refunds.test.sql` |
+| Comercial | E-008 · reanudación, vencimiento y revisión | `CrashRecoveryService.test.ts`, `recovery-e2e.pg.test.ts`, `20261228185048_automatic_game_recovery.test.sql` |
 | Ambas | E-009 · empate y reparto | `invariants.test.ts`, `ShowdownCommand.test.ts`, lotes 15 y 16 |
 | Ambas | E-010, E-011 · moderación, cancelación, banda y rotación | `AdminCommand.test.ts`, `MesaRoom.test.ts`, `SupabaseFinancialFlows.test.ts` |
 | Ambas | E-012, E-013 · reemplazo y gracia | `ReemplazoDescartePhase.test.ts`, `ConnectionManagerReconnection.test.ts`, `e2e/gameplay.spec.ts` |

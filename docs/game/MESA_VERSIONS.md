@@ -15,6 +15,10 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 
 Las entradas siguientes conservan los nombres propuestos y resultados de cada fecha. La versión que recibió tráfico se registra por commit en [despliegue](../deployment/README.md#estado-de-la-campaña).
 
+## v4.6.0 · 2026-12-28 · candidata local
+
+[E-008](GAME_SCENARIOS.md#e-008-crash-recovery-con-roster-bloqueado) incorpora la captura con evidencia financiera, el regreso de los titulares por identidad, la renovación del permiso de la sala y el cierre idempotente al vencer el plazo. La migración `20261228185048` precede a la activación de `MESA_AUTOMATIC_RECOVERY` en el motor. La validación corresponde al entorno local.
+
 ## v4.5.0 · 2026-12-21 · referencia histórica
 
 E-018 incorpora «Saldos» en main. `MesaRoom` emite una decisión ligada al turno y al importe en `GameState`. `Board` pide confirmación y `PlayerActionCommand` valida la decisión antes de aplicar las reglas de apuesta vigentes. Las pruebas de `MesaRoom` y `Board` cubren la confirmación, los cambios de turno o saldo, el pique fijado, los duplicados y el fallo del débito.

@@ -1,5 +1,6 @@
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
+import { evaluateHand } from '../combinations';
 import { sendDeclarationOption } from "../phases/DeclararJuegoPhase";
 import { MIN_BALANCE_CENTS } from "../core/constants";
 
@@ -68,6 +69,9 @@ export function handleRequestResync(room: MesaRoom, client: Client): void {
     // Enviar directamente por el client live (no depender de clientMap lookup)
     const cards = player.cards.split(",").filter(Boolean);
     client.send("private-cards", cards);
+  }
+  if (r.pendingPasoJuegoPlayerId === client.sessionId && player.connected && player.cards) {
+    client.send('paso-juego-choice', { hasJuego: true, handType: evaluateHand(player.cards).type });
   }
   if (r.state.phase === 'DECLARAR_JUEGO' && player.connected && !player.isWaiting && !player.isFolded && !player.hasActed) {
     sendDeclarationOption(client, player);

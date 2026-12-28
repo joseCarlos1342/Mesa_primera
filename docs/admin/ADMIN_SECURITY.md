@@ -295,6 +295,8 @@ aplica la misma separación mediante el primer segmento de `storage.objects.name
 
 La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
 
+En E-008 la sala en recuperación rechaza supervisión y solo admite identidades de jugador del grupo original. La función `resolve_player_recovery_room` solo informa del destino, el estado y el plazo a un participante de la mano abierta. La tabla `game_recovery_authority` tiene RLS y carece de permisos directos para los clientes y `service_role`. Las funciones de reanudación y devolución se ejecutan desde el motor.
+
 La sala privada de descarte recuperado no admite supervisión ni cuentas admin.
 `game_recovery_discard_actions` y `game_recovery_hand_steps` (descartes restantes
 y reparto de reemplazos) no conceden lectura directa ni a `service_role`:

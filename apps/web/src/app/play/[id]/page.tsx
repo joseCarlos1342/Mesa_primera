@@ -301,7 +301,9 @@ function GameRoomSession() {
       if (event === 'SIGNED_OUT' || (account && account !== session?.user.id)) accountChanged()
     })
 
-    async function joinRoom() {
+    let waitUntil = 0
+    let waitingForRoster = false
+    async function joinRoom(retrying = false) {
       try {
 
         // Always fetch Supabase user for features that need it (e.g. table help requests)
@@ -311,20 +313,21 @@ function GameRoomSession() {
           setError('No se pudo verificar tu sesión. Vuelve a intentarlo.')
           return
         }
+        if (retrying && account !== sbUser?.id) return accountChanged()
         account = sbUser?.id
         if (sbUser) setSupabaseUserId(sbUser.id);
 
         let joinedRoom: Room | undefined;
-        let nativeReconnectFailed = false;
+        let nativeReconnectFailed = retrying;
         const tokenKey = `reconnectionToken_${roomId}`;
         const nickKey = `nickname_${roomId}`;
 
         const savedToken = sessionStorage.getItem(tokenKey);
         // Recargar una URL antigua no equivale a elegir de nuevo la mesa en el lobby.
-        if (!savedToken && sessionStorage.getItem(`returnOnly_${roomId}`) === 'released') return seatReleased()
+        if (!retrying && !savedToken && sessionStorage.getItem(`returnOnly_${roomId}`) === 'released') return seatReleased()
         let nick = sessionStorage.getItem(nickKey);
 
-        if (savedToken) {
+        if (!retrying && savedToken) {
           if (!ownsSeat(roomId, account)) return accountChanged()
           try {
             joinedRoom = await client.reconnect(savedToken);
@@ -444,7 +447,19 @@ function GameRoomSession() {
           try {
             joinedRoom = await client.joinById(recovered?.recoveredRoomId ?? roomId, joinOptions)
           } catch (originalJoinError) {
-            if (cancelled() || recovered || recoveryLookupDone) throw originalJoinError
+            if (cancelled()) return
+            // El servidor puede tardar en publicar la sala o en retomar el
+            // permiso anterior. Solo reintentar el asiento del titular.
+            if (nativeReconnectFailed && account && originalJoinError instanceof Error
+                && /room.*(not found|doesn.t exist|not available)|network|fetch|connection|timeout|unavailable|ECONNREFUSED/i.test(originalJoinError.message)) {
+              if (!waitUntil) waitUntil = Date.now() + 120_000
+              if (Date.now() < waitUntil) {
+                setIsReconnecting(true)
+                reload = setTimeout(() => { if (!cancelled()) void joinRoom(true) }, 2_000)
+                return
+              }
+            }
+            if (recovered || recoveryLookupDone) throw originalJoinError
 
             recovered = await resolveRecoveredRoom(roomId)
             if (cancelled() || !recovered) throw originalJoinError
@@ -464,6 +479,7 @@ function GameRoomSession() {
             void joinedRoom.leave(false)
             return
           }
+          waitingForRoster = recovered?.status === 'recovery_pending'
           // Guardar el token para permitir reconexiones si se recarga la página (F5)
           if (account) saveSeatToken(roomId, account, joinedRoom.reconnectionToken);
         }
@@ -498,6 +514,15 @@ function GameRoomSession() {
         // State Listeners
         joinedRoom.onStateChange((state: any) => {
           if (cancelled() || activeRoom !== joinedRoom) return
+          if (state.recoveryLocked === true) {
+            waitingForRoster = true
+            clearTimeout(hydration)
+            setIsReconnecting(true)
+          } else if (waitingForRoster && state.recoveryLocked === false) {
+            waitingForRoster = false
+            setRecovery(null)
+            setIsReconnecting(false)
+          }
           // Convert MapSchema to Array for React rendering
           const playersArray: any[] = []
           state.players.forEach((player: any) => {
@@ -590,8 +615,8 @@ function GameRoomSession() {
         // Cartas privadas: solo el dueño recibe sus cartas reales
         listen("private-cards", (cards: string[]) => {
           setMyCards(cards.join(','));
-          // Reconnect hydration complete — cards have been restored
-          setIsReconnecting(false);
+          // Las cartas pueden llegar antes de la confirmación del último asiento.
+          if (!waitingForRoster) setIsReconnecting(false);
         })
 
         // Moderación de voz: apagar la publicación local de LiveKit.
@@ -885,8 +910,8 @@ function GameRoomSession() {
         isVisible={isReconnecting}
         message={recovery
           ? recoverySecondsRemaining === 0
-            ? 'La recuperación fue cancelada. Tu partida pasará a revisión manual.'
-            : `Recuperando tu mesa... La mesa se reanudó.${recoverySecondsRemaining !== null ? ` Tiempo restante: ${Math.floor(recoverySecondsRemaining / 60)}:${String(recoverySecondsRemaining % 60).padStart(2, '0')}.` : ''}`
+            ? 'El plazo de recuperación terminó. Consulta tu saldo y el historial de movimientos para verificar la devolución.'
+            : `Recuperando tu mesa... ${recovery.status === 'resumed' ? 'La mesa se reanudó.' : 'Esperando a los demás jugadores.'}${recoverySecondsRemaining !== null ? ` Tiempo restante: ${Math.floor(recoverySecondsRemaining / 60)}:${String(recoverySecondsRemaining % 60).padStart(2, '0')}.` : ''}`
           : 'Sincronizando tu mesa...'}
       />
       <DepositModal

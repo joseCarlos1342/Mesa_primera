@@ -270,6 +270,7 @@ describe('Conexión no disponible', () => {
       baseStateHash: 'h3', rosterUserIds: ['p1'], privateState: {},
     };
     await expect(db.reserveExpiredResumedReviews('a')).rejects.toThrow('conexión autorizada');
+    await expect(db.validateGameRecoveryClaim('g',4,'h4','a',3)).resolves.toBe(false);
     await expect(db.recordRecoveryRosterCheckpoint(checkpoint)).resolves.toBe(false);
     await expect(db.saveRecoveryCheckpoint(checkpoint)).resolves.toEqual({ success: false, error: 'service_role_unconfigured' });
     await expect(db.confirmRecoveryResumed(mapping, 4, 'h4')).resolves.toBe(false);
@@ -557,5 +558,68 @@ describe('Mesa inicial del catálogo', () => {
     Object.assign(selection(null, error), { insert: vi.fn().mockReturnThis() });
     await expect(db.createGameSession('g', 'Mesa inicial')).resolves.toBe(false);
     expect(from.mock.calls).toEqual([['tables'], ['tables']]);
+  });
+});
+
+
+describe('Partidas verificadas tras el reinicio', () => {
+  const writer = { roomId: 'r2', ownerId: 'a', fence: 3 };
+  const checkpoint = {
+    ...writer, gameId: 'g', checkpointVersion: 4, baseVersion: 3, stateHash: 'h4',
+    baseStateHash: 'h3', rosterUserIds: ['p1','p2'], privateState: { recoveryProtocol: 2 },
+  };
+
+  it('exige un permiso literal y vuelve a enviar la misma captura si se pierde el acuse', async () => {
+    for (const [data, error, expected] of [[true,null,true], [1,null,false], [true,{},false]] as const) {
+      timed(data,error);
+      expect(await db.validateGameRecoveryClaim('g',4,'h4','a',3)).toBe(expected);
+      expect(rpc).toHaveBeenLastCalledWith('validate_game_recovery_claim', {
+        p_game_id:'g',p_version:4,p_hash:'h4',p_owner_id:'a',p_fence:3,
+      });
+    }
+    rpc.mockRejectedValueOnce(Error('acuse perdido')).mockResolvedValueOnce({ data:true });
+    expect(await db.resumeVerifiedGame(checkpoint)).toBe(true);
+    expect(rpc.mock.calls[3]).toEqual(rpc.mock.calls[4]);
+    rpc.mockResolvedValueOnce({ data:{ saved:true } });
+    expect(await db.resumeVerifiedGame(checkpoint)).toBe(false);
+    rpc.mockResolvedValueOnce({ data:{ renewed:false, inactive:true } });
+    expect(await db.renewRecoveredRoomMappingLease(mapping)).toEqual({renewed:false,inactive:true});
+  });
+
+  it('distingue un resultado comprobado de errores y respuestas incompletas de PostgreSQL', async () => {
+    timed('verified');
+    expect(await db.checkGameRecovery(checkpoint)).toBe('verified');
+    timed('cancelled_crash');
+    expect(await db.expireVerifiedGame(checkpoint)).toBe('cancelled_crash');
+    timed(2);
+    expect(await db.reopenExpiredRecoveredGames()).toBe(2);
+    for (const error of [null, {code:'timeout'}]) {
+      timed('desconocido',error);
+      await expect(db.checkGameRecovery(checkpoint)).rejects.toThrow('Verificación');
+      timed(null,error);
+      await expect(db.expireVerifiedGame(checkpoint)).rejects.toThrow('Vencimiento');
+      timed(null,error);
+      await expect(db.reopenExpiredRecoveredGames()).rejects.toThrow('Barrido');
+    }
+    timed(-1);
+    await expect(db.reopenExpiredRecoveredGames()).rejects.toThrow('Barrido');
+  });
+
+  it('renueva y cierra solo con la identidad de la generación y confirmación expresa', async () => {
+    for (const [data,error,expected] of [[{renewed:true,finished:true},null,true],
+      [null,null,false],[null,{code:'timeout'},false]] as const) {
+      const signal = new AbortController().signal;
+      const renew = timed(data,error);
+      expect(await db.renewVerifiedGame('g',writer,signal)).toBe(expected);
+      expect(renew).toHaveBeenCalledWith(signal);
+      timed(data,error);
+      expect(await db.finishGameSession('g',writer)).toBe(expected);
+      for (const [i,op] of ['renew','finish'].entries()) {
+        expect(rpc.mock.calls.at(i-2)).toEqual(['write_recovered_game',{
+          p_game_id:'g',p_room_id:'r2',p_owner_id:'a',p_fence:3,p_operation:op,p_payload:{p_game_id:'g'},
+        }]);
+      }
+    }
+    expect(from).not.toHaveBeenCalled();
   });
 });

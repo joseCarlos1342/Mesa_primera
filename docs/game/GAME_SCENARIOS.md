@@ -8,7 +8,7 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 
 E-018 corresponde a la confirmación de Saldos en `main`. La numeración de campaña de `beta1-demo` es independiente. Para identificar una incidencia, anotar también edición y commit.
 
-El estado de cada escenario resume las pruebas del motor. Las versiones indican dónde se documentó el cambio. Consultar el [parte de publicación](../deployment/README.md#estado-de-la-campaña) antes de atribuirlo al entorno público. Después de la campaña local de 41 familias siguen pendientes las pruebas integradas de E-008 y E-010 a E-013.
+El estado de cada escenario resume las pruebas del motor. Las versiones indican dónde se documentó el cambio. Consultar el [parte de publicación](../deployment/README.md#estado-de-la-campaña) antes de atribuirlo al entorno público. E-008 cuenta con ensayo local de recuperación. Quedan la validación en destino y las pruebas integradas de E-010 a E-013.
 
 | ID | Fase | Escenario | Estado | Versión |
 |----|------|-----------|--------|---------|
@@ -19,7 +19,7 @@ El estado de cada escenario resume las pruebas del motor. Las versiones indican 
 | E-005 | APUESTA_4_CARTAS | Cruzado — Mano reingresa tras apuesta de otro | ✅ Correcto | 0.7.0 |
 | E-006 | APUESTA_4_CARTAS | Excepción 7 jugadores — cartas de Mano barajadas | ✅ Correcto | 0.7.0 |
 | E-007 | APUESTA_4_CARTAS | Animación de recogida de cartas al naipe | ✅ Correcto | 0.7.1 |
-| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Por verificar en destino |
+| E-008 | Recovery | Recuperación tras caída del servidor | Reanudación automática verificada en local, activación pendiente | 4.6.0 candidata |
 | E-009 | SHOWDOWN | Empate residual → división independiente de cada pozo | ✅ Correcto | 4.0.0 |
 | E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Por verificar en destino |
 | E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
@@ -105,7 +105,7 @@ Un jugador desconectado que conserva su asiento durante la gracia de reconexión
 
 **Pruebas**: `ReemplazoDescartePhase.test.ts` cubre espera, reconexión, vencimiento, bloqueos, cambio de fase, finalización única y privacidad. El bloqueo actual vive en memoria; no acredita recuperación durable tras crash. Los demás repartos y la liquidación financiera siguen pendientes.
 
-**Avance adicional local**: COMPLETAR, sorteo de Mano y reparto de PIQUE usan una referencia opaca de participante por reparto, transferida en ghost restore; una nueva incorporación con el mismo `userId` no la hereda. Durante el reparto se preserva el roster ante una retirada que requiere revisión. Estas referencias y el bloqueo no son durables. En la vía de recuperación tras caída, los descartes restantes y el reparto de reemplazos se registran en PostgreSQL (E-008, `20261203000000`); allí, si faltan cartas no se extrae ninguna y la mano queda en revisión manual.
+**Avance adicional local**: COMPLETAR, sorteo de Mano y reparto de PIQUE usan una referencia opaca de participante por reparto, transferida en ghost restore; una nueva incorporación con el mismo `userId` no la hereda. Durante el reparto se preserva el roster ante una retirada que requiere revisión. Estas referencias y el bloqueo no son durables. En la prueba privada anterior al protocolo 2, los descartes restantes y el reparto de reemplazos se registran en PostgreSQL (E-008, `20261203000000`); allí, si faltan cartas no se extrae ninguna y la mano queda en revisión manual.
 
 La protección comienza en STARTING o BARAJANDO y se mantiene hasta la transición posterior al reparto. Los callbacks usan una generación efímera para rechazar timers anteriores incluso si la fase tiene de nuevo el mismo nombre. El ghost restore anónimo por `deviceId` se rechaza; la reconexión nativa con la reserva de Colyseus no usa ese criterio. El timeout de validación bloquea si no puede identificar inequívocamente al roster original. Estas medidas son locales y no resuelven la recuperación durable ni las apuestas en vuelo.
 
@@ -121,7 +121,7 @@ La protección comienza en DESCARTE, antes de formar la cola de reemplazos. Si e
 
 **Ejemplo**: con P1 de Mano y P2 cobrador, la rotación elige P3; en rotaciones posteriores P2 vuelve a ser elegible.
 
-**Candidato local:** antes de ordenar la liquidación, la mesa espera la escritura confirmada del checkpoint con la clave de la operación. Si no se confirma, no ordena el pago. Tras el commit, repetir la misma operación devuelve el recibo anterior sin nuevos movimientos. Cada intento de liquidación se acota a 10 s; un vencimiento es incierto, no un rechazo. El recibo debe corresponder a la operación y cuadrar devolución, banda y deuda. Un bloqueo nuevo, la retirada definitiva de un involucrado o la detección de un movimiento externo de su billetera durante la liquidación conservan el pozo y la evidencia: no se incorpora un acuse tardío ni se vuelve a repartir. Si moderación confirma la cancelación, sus saldos se aplican desde el ledger. Guardar la intención no demuestra que una sala nueva tenga derecho a continuar la mano: E-008 sigue en revisión manual.
+**Candidato local:** antes de ordenar la liquidación, la mesa espera la escritura confirmada del checkpoint con la clave de la operación. Si no se confirma, no ordena el pago. Tras el commit, repetir la misma operación devuelve el recibo anterior sin nuevos movimientos. Cada intento de liquidación se acota a 10 s; un vencimiento es incierto, no un rechazo. El recibo debe corresponder a la operación y cuadrar devolución, banda y deuda. Un bloqueo nuevo, la retirada definitiva de un involucrado o la detección de un movimiento externo de su billetera durante la liquidación conservan el pozo y la evidencia: no se incorpora un acuse tardío ni se vuelve a repartir. Si moderación confirma la cancelación, sus saldos se aplican desde el ledger. Una liquidación pendiente de pique sigue requiriendo revisión manual en E-008.
 
 **Pruebas**: `MesaRoom.test.ts` (tarifas, deuda, recibo discrepante y tardío, restauración de auto-dispose, retirada durante la liquidación y rotación); `ConnectionManagerReconnection.test.ts` (remapeo del pasador); SQL con dos rondas de un `gameId` y pruebas de carreras de liquidación/cobro de deuda.
 
@@ -397,44 +397,22 @@ En mesa de 3 jugadores:
 
 ## E-008: Crash Recovery con Roster Bloqueado
 
-**Relevo probado en PostgreSQL (sin Colyseus):** después de confirmar el pago a P2 y perder la respuesta, dos sesiones compiten por el mismo incidente. Si A pierde la concesión y B publica su sala, A no puede renovar ni marcar la mano como reanudada; B sí, sin nuevos asientos de ledger. La migración `20261119000000_recovery_resolution_boolean.sql` hace explícito el rechazo (`updated: false`, no `null`).
+**Estado local.** La migración [20261228185048](../../supabase/migrations/20261228185048_automatic_game_recovery.sql) y la variable del motor `MESA_AUTOMATIC_RECOVERY=true` habilitan esta ruta. El valor predeterminado conserva la revisión manual. La reconexión individual de 60 segundos sigue siendo independiente.
 
-**Escrituras tardías:** `20261119010000_fence_legacy_pique_checkpoint.sql` serializa la apertura del incidente con el guardado del checkpoint y con una nueva liquidación de pique. Si el incidente se confirma, las dos rutas antiguas quedan cerradas para esa partida, incluso después de `resumed`; si se revierte, el pago puede seguir. Un recibo ya confirmado sigue siendo consultable por reintento idempotente. `20261122000000_fence_game_ledger.sql` bloquea además los movimientos de ledger de una partida con incidente abierto. Ningún reemplazo está autorizado a mover dinero: `financialStateAllowsRecovery()` sigue cerrada y falta la prueba desde el servicio real.
+**Cuándo se puede recuperar.** El motor guarda las cartas, el mazo, las apuestas, los asientos y el turno al entrar en una decisión estable de `PIQUE`, `APUESTA_4_CARTAS`, `DESCARTE`, `CANTICOS`, `DECLARAR_JUEGO`, `GUERRA`, `GUERRA_JUEGO` o `PIQUE_REVEAL`. PostgreSQL registra en la misma transacción la versión, el hash y la evidencia de saldos, aportes y secuencias del ledger. Al arrancar se cotejan los 28 naipes, el SHA-256 del contenido, el grupo original y la evidencia financiera.
 
-**Estado actual:** la ruta pública de `CrashRecoveryService` envía el incidente a revisión. El contrato de reanudación descrito a continuación no está habilitado. Para la banda, `MesaRoom` exige que la BD confirme el checkpoint de la operación **antes** de solicitar el pago. `MesaRoom.test.ts` cubre confirmación y rechazo; `20261118000001_pique_restart_settlement_races_standalone.test.sql` comprueba que descartar la respuesta tras un commit visible y reintentar desde la clave persistida no duplica movimientos. No es una prueba de autorización para crear una sala de reemplazo.
+**Regreso de los jugadores**
 
-**Primer descarte recuperado (privado):** tras la reserva exclusiva del sucesor (`20261122010000`), la confirmación única del paso (`20261123000000`) y la materialización de DESCARTE (`20261123010000`), `apply_recovered_discard` (`20261124000000`) registra el descarte de la Mano en la captura privada: retira las cartas, las agrega al final del mazo en el orden recibido y pasa el turno. No reparte reemplazos ni escribe en el ledger. La primera escritura exige el roster completo con WebSocket abierto; un reintento exacto del mismo actor reconoce el recibo sin mutar. La sala `RecoveredDiscardRoom` no está registrada en el matchmaking, no admite admins y entrega a cada jugador solo su mano. Se probó con PostgreSQL y tres clientes, con pérdida del acuse y cambio de proceso. No certifica el resto de la mano.
+1. El servicio abre un incidente por partida. Repetir la apertura conserva el plazo original de 120 segundos. Solo el proceso con reserva vigente puede crear y publicar la sala privada en Colyseus.
+2. La página de juego busca el destino por identidad y reintenta si el servidor todavía está iniciando. El jugador conserva su asiento aunque cambie su sesión. Cada cliente recibe sus propias cartas. La mesa rechaza espectadores, cuentas ajenas y acciones mientras espera.
+3. Cuando todos tienen conexión abierta, PostgreSQL valida el orden de los asientos, vuelve a conciliar la captura y confirma la reanudación en una transacción. La mesa recupera el turno. En `DECLARAR_JUEGO` se respeta el canto sin reloj del jugador con juego y sin fichas.
+4. La mano continúa en `MesaRoom`, incluido botarse con `paso` en descarte, repartir reemplazos, revelar la carta del fondo, apostar y pagar. Las escrituras de la partida recuperada requieren el propietario, la sala y la generación vigentes. El servidor anterior pierde el permiso de escribir, pagar y cerrar.
+5. Si la sala reanudada cae de nuevo, el servicio detecta el vencimiento de ambos permisos y vuelve a abrir la espera desde la última captura confirmada. Los temporizadores de una generación anterior no pueden devolver apuestas de una partida ya reanudada.
 
-**Descartes restantes y reemplazos recuperados (privado):** `20261203000000_recovered_replacements.sql` añade `apply_next_recovered_discard` y `deal_recovered_replacements` sobre la misma versión origen. Cada jugador activo descarta de 0 a 4 cartas en orden de asiento desde la Mano; tras el último, la captura pasa a `COMPLETAR_DESCARTE` con el turno en ese jugador. El reparto da todas las cartas de un jugador antes del siguiente, desde la Mano y tomando cada una del inicio del mazo, como `ReemplazoDescartePhase`, pero en una sola transacción: no reproduce los 800 ms por carta. Si el mazo no alcanza para todos los pendientes, no se extrae ninguna carta, se guarda un paso sin captura jugable y una alerta `recovered_replacements_review`. Cada paso tiene su recibo por `operation_id`; la primera escritura exige todo el roster con WebSocket abierto y un reintento exacto se reconoce sin mutar. Como el reparto se confirma para todos a la vez, la salida de un jugador posterior al commit no interrumpe la entrega a los demás. No escribe en el ledger ni ejecuta `REVELAR_CARTA`.
+**Si falta alguien.** Al vencer, `expire_verified_game` calcula el aporte neto pendiente por usuario a partir del ledger, excluye la banda y sus cobros pendientes, acredita mediante `process_ledger_entry` y cierra la partida. Cada recibo usa el UUID derivado de `recovery-refund:<gameId>:<userId>`. Si falla un crédito se revierte el lote entero. Dos solicitudes simultáneas se ordenan bloqueando primero la partida y después el incidente. Ambas reciben el mismo resultado y los reintentos conservan los recibos existentes.
 
-**Pruebas:** `supabase/tests/fixtures/recovered_replacements_oracle.json` (cuatro asientos, Mano en el tercero, un retirado, descartes de 2, 0 y 4 cartas) se ejecuta en `MesaRoom.test.ts` («oráculo de reemplazos recuperados») y en `20261203000000_recovered_replacements_oracle.test.sql`. `20261203000000_apply_recovered_replacements.test.sql` cubre rollback, carreras con dos conexiones, reintentos, mazo corto, ACL y ledger intacto. `SupabaseRecovery.test.ts` cubre la sala con tres transportes, acuse perdido del reparto, salida de un jugador ya servido y rechazo del admin.
+**Revisión manual.** Se mantiene para las capturas antiguas sin sello, una fase incompatible, una liquidación pendiente, premios ya iniciados o una diferencia de inventario, identidad, versión financiera o saldo. Un cambio posterior de secuencia invalida la prueba aunque el saldo vuelva al mismo importe. La recuperación parte de la última captura estable confirmada. Las animaciones y las operaciones sin confirmación requieren especial atención.
 
-**Pendiente en la vía recuperada:** botarse (`paso`) en DESCARTE, el turno sin temporizador, `REVELAR_CARTA` y las fases siguientes, la publicación de la sala y un E2E con servicios reales.
+**Pruebas.** El [ensayo local](../testing/TESTING.md#e2e-de-recuperación-tras-una-caída) verifica las ocho fases, dos caídas, el relevo entre procesos, la pérdida del acuse de reanudación, el pago final y la devolución con un ausente. El [contrato SQL](../../supabase/tests/20261228185048_automatic_game_recovery.test.sql) cubre permisos, visibilidad, plazo, reversión e idempotencia.
 
-**Fase**: Recovery desde una fase estable (`APUESTA_4_CARTAS`, `PIQUE`, `DESCARTE`, `CANTICOS`, `DECLARAR_JUEGO`, `GUERRA`, `GUERRA_JUEGO` o `PIQUE_REVEAL`)
-**Regla**: Tras un crash, el servidor reconstruye una replacement desde el checkpoint íntegro y solo el roster original puede volver. La mano permanece bloqueada hasta que todos regresen. Si el deadline expira con miembros ausentes, los refunds derivados del ledger se aplican con un `operationId` estable; un segundo crash no puede crear otra replacement ni duplicar créditos.
-
-**Lógica del servidor**:
-1. `CrashRecoveryService` verifica hash, versión, fase y roster del checkpoint.
-2. Reclama el incidente de forma durable antes de crear la replacement y persiste su mapping.
-3. `MesaRoom.restoreFromRecoverySnapshot()` activa `recoveryLocked` y desactiva `autoDispose`, para que un intento outsider rechazado no elimine la replacement vacía.
-4. `onAuth` y `onJoin` rechazan identidades fuera del roster. Los rejoin se emparejan por `supabaseUserId` y conservan asiento y estado privado.
-5. Cuando todo el roster queda conectado, se desbloquea la mano, se reactiva `autoDispose` y se rearma el timer de turno.
-6. Al deadline, los importes se derivan del ledger y se envían con UUID determinista `recovery-refund:<gameId>:<userId>`. El RPC de expiración aplica cada operación una sola vez.
-
-**Ejemplo**:
-```
-Checkpoint: Ana, Beto y Carla en APUESTA_4_CARTAS; pozo activo.
-
-1. El proceso cae después del checkpoint.
-2. El nuevo proceso reclama el incidente y crea una sola replacement bloqueada.
-3. Un outsider intenta entrar: se rechaza; la replacement sigue viva sin clientes.
-4. Ana, Beto y Carla hacen rejoin: se restauran sus tres asientos y la mano se desbloquea.
-
-Alternativa con Carla ausente:
-1. El deadline vence y deriva los tres refunds pendientes.
-2. El proceso vuelve a caer durante recovery.
-3. El claim existente impide una segunda replacement; repetir la expiración reutiliza los mismos operationId y no duplica refunds.
-```
-
-**Tests**: `CrashRecoveryChaos.test.ts` usa `@colyseus/testing`, reloj y scheduler inyectados, replacement local y ledger idempotente en memoria; no usa Redis, Supabase ni esperas arbitrarias.
+La ruta privada de `RecoveredDiscardRoom` de las migraciones `20261122010000` a `20261203000000` permanece como prueba de compatibilidad. Sus recibos parciales no autorizan pagos ni publican una mesa.
