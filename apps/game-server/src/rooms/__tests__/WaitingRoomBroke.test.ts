@@ -63,6 +63,31 @@ describe('Sala de espera: jugador sin saldo', () => {
     return ctx;
   }
 
+  it.each(['LOBBY', 'APUESTA_4_CARTAS'])('el cliente recibe el nuevo saldo en %s sin reconectar ni duplicar el abono', async phase => {
+    const { room, internalRoom, ids, players, clients } = await createMesaTestContext(colyseus, { tableId: 'recarga-' + phase });
+    const userId = '56e3f6ff-6bfb-47ff-9df1-f74e024335f5';
+    room.state.phase = phase;
+    players[0].supabaseUserId = userId;
+    setWalletCursor(internalRoom, userId, 10);
+    const chips = players[0].chips;
+    const received = vi.fn();
+    clients[0].onMessage('wallet-updated', received);
+    const movements = vi.mocked(SupabaseService.getExternalWalletMovements);
+    const deposit = { sequence: 11, type: 'deposit', direction: 'credit', amount_cents: 1_000_000 } as const;
+    movements.mockResolvedValueOnce([deposit]).mockResolvedValueOnce([deposit]);
+
+    internalRoom.redisSub.emit('message', 'wallet_credit', JSON.stringify({ userId }));
+    internalRoom.redisSub.emit('message', 'wallet_credit', JSON.stringify({ userId }));
+
+    await vi.waitFor(() => {
+      expect(clients[0].state.players.get(ids[0])?.chips).toBe(chips + deposit.amount_cents);
+      expect(received).toHaveBeenCalledExactlyOnceWith({ deltaCents: deposit.amount_cents, chips: chips + deposit.amount_cents });
+    });
+    expect(clients[0].sessionId).toBe(ids[0]);
+    expect(clients[0].state.phase).toBe(phase);
+    expect(clients[0].state.players.get(ids[1])?.chips).toBe(chips);
+  });
+
   it('el jugador sin saldo queda en espera, ve sus opciones y no bloquea el arranque', async () => {
     const { room, internalRoom, players, clients } = await brokeTable('broke-no-bloquea');
     expect(players[2].isWaiting).toBe(true);
@@ -380,6 +405,7 @@ describe('Cambios de estado durante el cobro, la recarga y la votación',()=>{
   const timers=new Map<object,()=>unknown>();
   beforeEach(()=>{
     vi.clearAllMocks();
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockReset().mockResolvedValue([]);
     lookup.mockReset().mockResolvedValue(true);
     collect.mockReset().mockResolvedValue({...empty,collected:[]});
     room=new MesaRoom();
@@ -418,6 +444,78 @@ describe('Cambios de estado durante el cobro, la recarga y la votación',()=>{
   }
   const recharge=(i=0)=>waiting.handleBrokeChoice(room,clients[i],{choice:'recharge_submitted'});
   const spectate=()=>waiting.handleBrokeChoice(room,clients[0],{choice:'spectate'});
+
+  it('recupera la aprobación que se adelantó al aviso del jugador aunque se pierda Redis', async () => {
+    setWalletCursor(room, 'usuario-a', 10);
+    lookup.mockResolvedValueOnce(false);
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockResolvedValueOnce([
+      { sequence: 11, type: 'deposit', direction: 'credit', amount_cents: MIN_PIQUE },
+    ]);
+    await recharge();
+    expect(players[0].chips).toBe(MIN_PIQUE);
+    expect(players[0].isWaiting).toBe(false);
+    expect(room.waitingRoom.brokeTimers.has('a')).toBe(false);
+    expect(room.state.rechargeWaitVoting).toBe(false);
+    expect(clients[0].send).not.toHaveBeenCalledWith('recharge-not-found', expect.anything());
+  });
+
+  it.each(['LOBBY', 'PIQUE'])('sin Redis, revisa solo la recarga del jugador activo en %s sin apartarlo ni abrir una votación', async phase => {
+    room.state.phase = phase;
+    setWalletCursor(room, 'usuario-b', 10);
+    await recharge(1);
+    const timer = room.waitingRoom.pollTimer;
+    expect(timer).toBeDefined();
+    await recharge(1);
+    expect(room.waitingRoom.pollTimer).toBe(timer);
+    await expire(timer);
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('usuario-b');
+    expect(room.state.rechargeWaitVoting).toBe(false);
+    expect(room.state.rechargeWaitTargetIds).toBe('');
+    expect(players[1].isWaiting).toBe(false);
+    expect(players[1].lobbyStatus).toBe('');
+    lookup.mockResolvedValueOnce(false);
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockResolvedValueOnce([
+      { sequence: 11, type: 'deposit', direction: 'credit', amount_cents: MIN_PIQUE },
+    ]);
+    await expire(room.waitingRoom.pollTimer);
+    expect(players[1].chips).toBe(2 * MIN_PIQUE);
+    expect(room.state.phase).toBe(phase);
+    expect(room.waitingRoom.pollTimer).toBeUndefined();
+    expect(collect).not.toHaveBeenCalled();
+  });
+
+  it('al terminar la espera pública sigue revisando la recarga privada hasta que el jugador sale', async () => {
+    await recharge();
+    await recharge(1);
+    const poll = room.waitingRoom.pollTimer;
+    players[0].chips = MIN_PIQUE;
+    await waiting.onPlayerChipsChanged(room, 'a');
+    expect(room.state.rechargeWaitVoting).toBe(false);
+    expect(room.state.rechargeWaitTargetIds).toBe('');
+    lookup.mockClear();
+    await expire(poll);
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('usuario-b');
+    room.state.players.delete('b');
+    waiting.onWaitingRoomPlayerRemoved(room, 'b');
+    expect(room.waitingRoom.pollTimer).toBeUndefined();
+  });
+
+  it('una segunda recarga durante la consulta de la primera conserva el seguimiento', async () => {
+    setWalletCursor(room, 'usuario-b', 10);
+    await recharge(1);
+    lookup.mockImplementationOnce(async () => {
+      await recharge(1);
+      return false;
+    });
+    await expire(room.waitingRoom.pollTimer);
+    lookup.mockResolvedValueOnce(false);
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockResolvedValueOnce([
+      { sequence: 11, type: 'deposit', direction: 'credit', amount_cents: MIN_PIQUE },
+    ]);
+    await expire(room.waitingRoom.pollTimer);
+    expect(players[1].chips).toBe(2 * MIN_PIQUE);
+    expect(room.waitingRoom.pollTimer).toBeUndefined();
+  });
 
   it.each(['sin respuesta','petición activa','acreditada','rechazada'])('actualiza el sondeo al encontrar una recarga %s',async stage=>{
     setWalletCursor(room,'usuario-a',10);

@@ -21,7 +21,7 @@ export function DepositModal({ isOpen, onClose, onSubmitted }: DepositModalProps
       closeLabel="Cerrar"
     >
       <div className="pt-2">
-        <DepositForm onSuccess={() => { onSubmitted?.(); onClose() }} />
+        <DepositForm onSubmitted={onSubmitted} onSuccess={onClose} />
       </div>
     </PlayerSheet>
   )
