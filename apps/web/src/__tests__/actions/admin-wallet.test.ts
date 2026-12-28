@@ -2,7 +2,10 @@
  * @jest-environment node
  */
 import { processTransaction, getPendingDeposits } from '@/app/actions/admin-wallet';
+import { redis } from '@/utils/redis';
 import { createClient } from '@/utils/supabase/server';
+
+jest.mock('@/utils/redis', () => ({ redis: { publish: jest.fn() } }));
 
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
@@ -58,6 +61,68 @@ describe('Admin Wallet Server Actions', () => {
   // ── processTransaction ───────────────────────────────────
 
   describe('processTransaction', () => {
+    const deposit = {
+      success: true, type: 'deposit', user_id: '56e3f6ff-6bfb-47ff-9df1-f74e024335f5',
+      ledger_id: '96ef404e-0cde-4ae4-aea4-b4cb6d9178ce',
+    }
+
+    it('al aprobar una recarga avisa a la mesa solo con el titular confirmado por la base', async () => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: deposit, error: null })
+      await expect(processTransaction('solicitud', 'completed')).resolves.toEqual({ success: true })
+      expect(redis.publish).toHaveBeenCalledTimes(1)
+      expect(redis.publish).toHaveBeenCalledWith('wallet_credit', JSON.stringify({ userId: deposit.user_id }))
+    })
+
+    it.each([
+      ['failed', deposit],
+      ['completed', { ...deposit, type: 'withdrawal' }],
+      ['completed', { ...deposit, success: false }],
+      ['completed', { ...deposit, user_id: 'inválido' }],
+      ['completed', { ...deposit, error: 'Ya procesada' }],
+    ] as const)('omite el aviso si no hay un depósito aprobado válido (%s, %j)', async (status, data) => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data, error: null })
+      await processTransaction('solicitud', status)
+      expect(redis.publish).not.toHaveBeenCalled()
+    })
+
+    it('confirma la aprobación en tres segundos si Redis queda conectado sin responder', async () => {
+      jest.useFakeTimers()
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+      const publication = Promise.withResolvers<number>()
+      try {
+        mockSupabase.rpc.mockResolvedValueOnce({ data: deposit, error: null })
+        jest.mocked(redis.publish).mockReturnValueOnce(publication.promise)
+        const confirmed = jest.fn()
+        const result = processTransaction('solicitud', 'completed').then(confirmed)
+        await jest.advanceTimersByTimeAsync(3000)
+        expect(confirmed).toHaveBeenCalledWith({ success: true })
+        expect(revalidatePath).toHaveBeenCalledWith('/wallet')
+        publication.reject(new Error('Fallo tardío de Redis'))
+        await result
+        expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
+        expect(redis.publish).toHaveBeenCalledTimes(1)
+        expect(warn).toHaveBeenCalledTimes(1)
+      } finally {
+        publication.resolve(0)
+        warn.mockRestore()
+        jest.useRealTimers()
+      }
+    })
+
+    it('mantiene la aprobación sin repetirla aunque falle el aviso a la mesa', async () => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: deposit, error: null })
+      jest.mocked(redis.publish).mockRejectedValueOnce(new Error('Redis sin conexión'))
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        await expect(processTransaction('solicitud', 'completed')).resolves.toEqual({ success: true })
+        expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
+        expect(redis.publish).toHaveBeenCalledTimes(1)
+        expect(revalidatePath).toHaveBeenCalledWith('/wallet')
+      } finally {
+        warn.mockRestore()
+      }
+    })
+
     it('returns error when user is not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
       const result = await processTransaction('req-1', 'completed');

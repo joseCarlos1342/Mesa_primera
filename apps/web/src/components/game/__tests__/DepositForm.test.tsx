@@ -114,9 +114,10 @@ describe('DepositForm', () => {
     expect(screen.queryByText('Solicitud enviada')).toBeNull()
   })
 
-  it('sube archivo y crea solicitud exitosa, muestra confirmación y llama onSuccess al tocar Listo', async () => {
+  it('avisa a la mesa al registrar el comprobante y reserva Listo para cerrar la confirmación', async () => {
+    const onSubmitted = jest.fn()
     const onSuccess = jest.fn()
-    render(<DepositForm initialAmount="10000" onSuccess={onSuccess} />)
+    render(<DepositForm initialAmount="10000" onSubmitted={onSubmitted} onSuccess={onSuccess} />)
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(fileInput, { target: { files: [file] } })
@@ -130,21 +131,25 @@ describe('DepositForm', () => {
 
     expect(await screen.findByText('Solicitud enviada')).toBeInTheDocument()
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+    expect(onSubmitted).toHaveBeenCalledTimes(1)
     expect(onSuccess).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Listo' }))
+    expect(onSubmitted).toHaveBeenCalledTimes(1)
     expect(onSuccess).toHaveBeenCalledTimes(1)
   })
 
   it('muestra error del backend en AuthAlert cuando createDepositRequest falla', async () => {
     mockCreateDepositRequest.mockResolvedValue({ error: 'Saldo en revisión' } as never)
-    render(<DepositForm initialAmount="10000" />)
+    const onSubmitted = jest.fn()
+    render(<DepositForm initialAmount="10000" onSubmitted={onSubmitted} />)
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(fileInput, { target: { files: [file] } })
     fireEvent.submit(screen.getByRole('button', { name: /confirmar depósito/i }).closest('form') as HTMLFormElement)
 
     expect(await screen.findByText(/saldo en revisión/i)).toBeInTheDocument()
+    expect(onSubmitted).not.toHaveBeenCalled()
   })
 
   it('limpia archivo y preview cuando el archivo es inválido', () => {
