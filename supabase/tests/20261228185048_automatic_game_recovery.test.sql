@@ -58,9 +58,9 @@ BEGIN
   again:=public.open_game_recovery_incident(i.g,'origen',now()+interval '1 day','process_restart');
   IF opened->>'recovery_deadline_at' IS NULL OR opened->>'recovery_deadline_at' IS DISTINCT FROM again->>'recovery_deadline_at'
     THEN RAISE EXCEPTION 'El plazo no es estable'; END IF;
-  IF public.check_game_recovery(i.g,1,h)<>'verified' OR public.check_game_recovery(i.g,2,h)<>'stale'
-      OR public.check_game_recovery(i.g,1,repeat('b',64))<>'stale'
-      OR public.expire_verified_game(i.g,1,h)<>'recovery_pending' THEN RAISE EXCEPTION 'Versión o plazo inválido'; END IF;
+  IF public.check_game_recovery(i.g,1,h) IS DISTINCT FROM 'verified' OR public.check_game_recovery(i.g,2,h) IS DISTINCT FROM 'stale'
+      OR public.check_game_recovery(i.g,1,repeat('b',64)) IS DISTINCT FROM 'stale'
+      OR public.expire_verified_game(i.g,1,h) IS DISTINCT FROM 'recovery_pending' THEN RAISE EXCEPTION 'Versión o plazo inválido'; END IF;
   claim:=public.claim_game_recovery_incident(i.g,i.owner_id);
   IF claim->>'claimed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Reserva fallida'; END IF;
   PERFORM public.save_game_recovery_room_mapping(i.g,'origen','destino',i.owner_id,(claim->>'fence')::bigint);

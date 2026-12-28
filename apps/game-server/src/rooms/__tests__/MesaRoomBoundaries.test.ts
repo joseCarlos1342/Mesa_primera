@@ -1561,6 +1561,40 @@ describe('Principal reservado y cierre del lateral', () => {
     expect(room.financialReviewLocked).toBe(!ack)
   })
 
+  it.each(['reingreso','destruida','saldo','bloqueada','recuperación'])(
+    'revalida la mesa y los asientos tras confirmar el cierre del lateral con %s', async change=>{
+      open()
+      resumeHand()
+      const previous=actors[0]
+      vi.mocked(room.setPrivate).mockImplementationOnce(async()=>{
+        if(change==='destruida') Object.assign(room,{roomDisposed:true})
+        if(change==='saldo') previous.chips++
+        if(change==='bloqueada') room.lockForFinancialReview('En revisión')
+        if(change==='recuperación') room.recoveryLocked=true
+        if(change==='reingreso') {
+          db.checkTableAccess.mockResolvedValue({blocked:false})
+          db.upsertTableSeats.mockResolvedValue(true)
+          db.renewTableSeats.mockResolvedValue(true)
+          db.getExternalWalletMovements.mockResolvedValue([])
+          previous.connected=false
+          await room.onJoin(client('otra'),{userId:previous.supabaseUserId,nickname:previous.nickname,chips:previous.chips})
+        }
+      })
+      await close()
+      expect(db.awardPot).toHaveBeenCalledTimes(2)
+      expect(previous.chips).toBe(change==='saldo'?1:0)
+      if(change==='reingreso') {
+        expect(room.state.players.get('otra')?.chips).toBe(290_000)
+        expect(room.state.phase).toBe('SHOWDOWN')
+        expect(db.saveReplay).toHaveBeenCalledOnce()
+      } else {
+        expect(room.state.phase).toBe('GUERRA_LATERAL')
+        expect(db.saveReplay).not.toHaveBeenCalled()
+        expect(room.financialReviewLocked).toBe(change!=='destruida')
+      }
+    },
+  )
+
   it('la ventaja de Mano empata el lateral y conserva cada centésima sin duplicar premios',async()=>{
     // B suma 25 + 1 por Mano. C suma 26. Ninguno tiene combinación.
     actors[1].cards='2-C,3-C,1-B,5-E'
@@ -3321,7 +3355,9 @@ describe('Descarte sin transporte y pistas de repetición',()=>{
     actors[0].hasActed=true
     actors[1].hasActed=state==='completo'
     actors[2].isWaiting=true
+    const persist=vi.spyOn(room,'persistRecoveryCheckpoint')
     room.advanceTurnPhaseDescarte(state==='sucesor'?'a':'ausente')
+    expect(persist).toHaveBeenCalledOnce()
     expect(room.state.turnPlayerId).toBe(state==='primer pendiente'?'b':'a')
     expect(room.turnTimer).toBeUndefined()
     expect(room.state.phase).toBe('DESCARTE')

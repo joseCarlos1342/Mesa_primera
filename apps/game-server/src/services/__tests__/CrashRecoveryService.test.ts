@@ -1585,6 +1585,24 @@ describe('Recuperación automática de las decisiones estables', () => {
     expect(expire).toHaveBeenCalledTimes(3);
   });
 
+  it('rescata el incidente si se pierde el acuse de la reapertura y el siguiente barrido devuelve cero', async () => {
+    const reopen = vi.fn().mockResolvedValueOnce(0).mockRejectedValueOnce(Error('acuse perdido')).mockResolvedValue(0);
+    const {service, deps, tick} = automatic({
+      reopenExpiredRecoveredGames: reopen,
+      reserveExpiredResumedReviews: vi.fn().mockResolvedValue([]),
+      loadPendingRecoveryCheckpoints: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([
+        {...checkpoint, recoveryDeadlineAt:undefined}, {...checkpoint, recoveredRoomId:'viva'}, checkpoint,
+      ]),
+    });
+    await service.start();
+    await tick(15_000);
+    await tick(15_000);
+    expect(reopen).toHaveBeenCalledTimes(3);
+    expect(deps.createReplacementRoom).toHaveBeenCalledOnce();
+    expect(deps.checkGameRecovery).toHaveBeenCalledOnce();
+    service.stop();
+  });
+
   it('relee el estado tras error o cambio de versión y omite mesas vivas durante el barrido', async () => {
     const check = vi.fn().mockRejectedValueOnce(Error('red')).mockResolvedValueOnce('stale')
       .mockResolvedValueOnce('inactive').mockResolvedValueOnce('review');

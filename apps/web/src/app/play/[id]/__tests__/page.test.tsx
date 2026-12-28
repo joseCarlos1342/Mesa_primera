@@ -675,6 +675,20 @@ describe('GameRoomPage', () => {
     expect(mockJoinById.mock.calls.every(([, options]) => options?.returnOnly === true)).toBe(true)
   })
 
+  it.each(['2026-12-28T12:00:00Z', '2026-12-28T14:00:00+02:00'])(
+    'calcula el mismo minuto restante para el vencimiento %s', async deadline => {
+      jest.setSystemTime(new Date('2026-12-28T11:59:00Z'))
+      saveSeat('expired-token')
+      mockReconnect.mockRejectedValueOnce(new Error('expired'))
+      mockResolveRecoveredRoom.mockResolvedValueOnce({ status:'recovery_pending', recoveredRoomId:'nueva', deadline })
+      render(<GameRoomPage />)
+      await flushJoinDelay()
+      expect(screen.getByText(/Tiempo restante: 1:00/)).toBeInTheDocument()
+      await act(async () => { await jest.advanceTimersByTimeAsync(60_000) })
+      expect(screen.getByText(/plazo de recuperación terminó/i)).toBeInTheDocument()
+    },
+  )
+
   it('espera la publicación tras la caída y mantiene el bloqueo hasta el último reingreso', async () => {
     saveSeat('expired-token')
     mockReconnect.mockRejectedValueOnce(new Error('expired'))

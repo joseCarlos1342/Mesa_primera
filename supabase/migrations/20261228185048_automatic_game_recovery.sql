@@ -156,18 +156,28 @@ DECLARE
   i public.game_recovery_incidents%ROWTYPE;
   result jsonb;
   roster uuid[];
+  already_finished boolean;
   denied constant jsonb := '{"error":"recovery_fenced"}';
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN RETURN denied; END IF;
   -- El cierre cambia el estado de la partida. Reservar ese bloqueo antes
   -- del incidente evita una promoción de SHARE con otro escritor en espera.
-  PERFORM FROM public.games WHERE id=p_game_id AND status='in_progress' FOR NO KEY UPDATE;
+  SELECT status='finished' INTO already_finished FROM public.games WHERE id=p_game_id
+    AND (status='in_progress' OR (p_operation='finish' AND status='finished')) FOR NO KEY UPDATE;
   IF NOT FOUND THEN RETURN denied; END IF;
   SELECT * INTO i FROM public.game_recovery_incidents
     WHERE game_id=p_game_id AND status='resumed' AND resolution_reason='verified_roster'
       AND recovered_room_id=p_room_id AND recovered_room_owner_id=p_owner_id AND recovered_room_fence=p_fence
       AND recovery_claim_owner_id=p_owner_id AND recovery_claim_fence=p_fence FOR UPDATE;
-  IF NOT FOUND OR (i.recovered_room_lease_expires_at>clock_timestamp()
+  IF NOT FOUND THEN RETURN denied; END IF;
+  -- Tras perder el acuse, el titular del cierre solo puede leer su resultado.
+  -- La consulta no renueva el permiso ni habilita otra escritura.
+  IF already_finished THEN
+    IF EXISTS (SELECT FROM public.game_recovery_authority WHERE game_id=p_game_id AND fence=p_fence)
+      THEN RETURN '{"finished":true}'::jsonb; END IF;
+    RETURN denied;
+  END IF;
+  IF (i.recovered_room_lease_expires_at>clock_timestamp()
      AND i.recovery_claim_expires_at>clock_timestamp()) IS NOT TRUE THEN RETURN denied; END IF;
   UPDATE public.game_recovery_authority SET writer=pg_current_xact_id() WHERE game_id=p_game_id AND fence=p_fence;
   IF NOT FOUND THEN RETURN denied; END IF;

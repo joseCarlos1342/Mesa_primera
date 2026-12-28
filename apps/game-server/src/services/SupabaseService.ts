@@ -1381,8 +1381,16 @@ export class SupabaseService {
     if (!supabase || !gameId) return false;
     try {
       if (writer) {
-        const { data, error } = await gameRpc(writer, 'finish', { p_game_id: gameId }).abortSignal(AbortSignal.timeout(5_000));
-        return !error && data?.finished === true;
+        // Si se perdió el acuse, solo la misma generación puede confirmar el cierre.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const { data, error } = await gameRpc(writer, 'finish', { p_game_id: gameId }).abortSignal(AbortSignal.timeout(5_000));
+            if (!error) return data?.finished === true;
+          } catch {
+            // El transporte no permite saber si la transacción se confirmó.
+          }
+        }
+        return false;
       }
       const { data, error } = await supabase.from('games').update({ status: 'finished' })
         .eq('id', gameId).in('status', ['in_progress', 'finished']).select('id,status')

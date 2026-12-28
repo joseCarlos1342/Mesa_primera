@@ -312,7 +312,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
     }
     r.clearTurnTimer();
     player.hasActed = true;
-    r.recordEvent({ event: 'action', phase: 'DESCARTE', player: client.sessionId, action, droppedCards, time: Date.now(), rng_state: r.getRngState() });
+    r.recordEvent({ event: 'action', phase: 'DESCARTE', player: client.sessionId, action, droppedCards, time: Date.now(), rng_state: r.getRngState() }, { checkpoint: false });
 
     if (action === "discard") {
       if (droppedCards && Array.isArray(droppedCards) && droppedCards.length > 0) {

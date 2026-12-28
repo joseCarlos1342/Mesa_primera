@@ -3403,6 +3403,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       const seat = startFromId && contenders.find(p => p.id === startFromId);
       this.state.turnPlayerId = (seat || contenders.find(p => !p.hasActed) || contenders[0]).id;
       this.clearTurnTimer();
+      void this.persistRecoveryCheckpoint();
       return;
     }
     let startSeatIdx = this.seatOrder.indexOf(startFromId || this.state.turnPlayerId);
@@ -3425,7 +3426,11 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       if (p && !p.isFolded && !p.isWaiting && !p.hasActed) {
         this.state.turnPlayerId = id;
         if (p.connected) this.startTurnTimer();
-        else this.clearTurnTimer();
+        else {
+          this.clearTurnTimer();
+          // También sin reloj se guarda el descarte completo y el siguiente titular.
+          void this.persistRecoveryCheckpoint();
+        }
         return;
       }
     }
@@ -3729,13 +3734,18 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       const paid = await this.confirmInterimAwards(plan, row =>
         resolveSeats()?.find(player => player.supabaseUserId === row.userId));
       if (!sameHand()) return;
-      const currentPlayers = resolveSeats();
-      if (!paid || !currentPlayers || this.financialReviewLocked || this.recoveryLocked) {
+      const seatsForPublication = () => !this.financialReviewLocked && !this.recoveryLocked && resolveSeats();
+      let currentPlayers = seatsForPublication();
+      if (paid && currentPlayers && this.verifiedRecovery) {
+        if (!await this.finishPublishedHand(this.adminHandId) || !sameHand()) return;
+        // Una reconexión durante el cierre puede haber cambiado el objeto Player.
+        currentPlayers = seatsForPublication();
+      }
+      if (!paid || !currentPlayers) {
         if (paid) this.recordUnconfirmedAwards(plan.map(row => row.operationId), null, []);
         this.lockDeclarationLateral();
         return;
       }
-      if (this.verifiedRecovery && !await this.finishPublishedHand(this.adminHandId)) return;
       const currentByUser = new Map(currentPlayers.map(p => [p.supabaseUserId, p]));
       const overallWinner = currentByUser.get(players.find(p => p.id === winners[0])!.supabaseUserId)!;
       const awards = plan.map(({ userId, potAmount, payout, rake }) => ({

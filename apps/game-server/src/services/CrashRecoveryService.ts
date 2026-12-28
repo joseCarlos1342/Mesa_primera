@@ -266,18 +266,19 @@ export class CrashRecoveryService {
       ownerId:this.recoveryOwnerId,actorId,operationId});
   }
 
-  private async reopenExpiredGames(): Promise<number> {
+  private async reopenExpiredGames(): Promise<number | null> {
     try {
       return await this.dependencies.reopenExpiredRecoveredGames?.() ?? 0;
     } catch {
       this.observer.record({level: 'error', event: 'checkpoint_load_failed', errCode: 'recovery_reopen_failed'});
-      return 0;
+      // El cambio a pendiente pudo confirmarse aunque se perdiera el acuse.
+      return null;
     }
   }
 
   private async inspectExpiredResumedRooms(initial = false): Promise<void> {
     if (this.stopped) return;
-    if (!initial && await this.reopenExpiredGames()) await this.recoverPendingCheckpoints(true);
+    if (!initial && await this.reopenExpiredGames() !== 0) await this.recoverPendingCheckpoints(true);
     try {
       await this.dependencies.reserveExpiredResumedReviews?.(this.recoveryOwnerId);
     } catch {

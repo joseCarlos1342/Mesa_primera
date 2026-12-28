@@ -66,6 +66,7 @@ const issueToken = (userId: string) => { const t = `tok-${randomUUID()}`; tokens
 const calls: { name: string; args: Record<string, unknown> }[] = [];
 const unexpected: string[] = [];
 let loseResumeResponse = false;
+let loseFinishResponse = false;
 let awardResponse: ((args: Record<string, unknown>, execute: () => Response) => Promise<Response>) | undefined;
 let ledgerResponse: typeof awardResponse;
 let transferResponse: typeof awardResponse;
@@ -116,6 +117,11 @@ async function postgrest(req: Request): Promise<Response> {
     const args = JSON.parse((await req.text()) || '{}');
     calls.push({ name, args });
     const execute = () => Response.json(invoke(name, args));
+    if (name === 'write_recovered_game' && args.p_operation === 'finish' && loseFinishResponse) {
+      loseFinishResponse = false;
+      execute();
+      throw new TypeError('Sin respuesta del cierre');
+    }
     if (name === 'resume_verified_game' && loseResumeResponse) {
       loseResumeResponse = false;
       execute(); // PostgreSQL confirmó el roster, se pierde solo el acuse HTTP.
@@ -416,6 +422,8 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       await vi.waitFor(() => expect(next.recoveryLocked).toBe(false));
       expect(next.state.turnPlayerId).toBe(clients[1].sessionId);
       expect(next.recoveryWriter?.fence).toBe(2);
+      const closingWriter = next.recoveryWriter!;
+      loseFinishResponse = true;
       expect(await SupabaseService.recordBet(users[1], 20_000, game, undefined, {
         phase: 'GUERRA_JUEGO', operationId: randomUUID(), recoveryWriter: writer,
       })).toMatchObject({success:false});
@@ -433,7 +441,14 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       expect(rows('games')).toMatchObject([{status:'finished'}]);
       expect(ledger(game).filter((x: {type: string}) => x.type==='win')).toHaveLength(1);
       expect(await SupabaseService.loadPendingRecoveryCheckpoints()).toEqual([]);
+      expect(loseFinishResponse).toBe(false);
+      expect(await SupabaseService.finishGameSession(game,closingWriter)).toBe(true);
+      expect(await SupabaseService.finishGameSession(game,writer)).toBe(false);
+      expect(await SupabaseService.finishGameSession(game,{...closingWriter,roomId:'otra'})).toBe(false);
+      expect(await SupabaseService.finishGameSession(game,{...closingWriter,ownerId:randomUUID()})).toBe(false);
+      expect(await SupabaseService.renewVerifiedGame(game,closingWriter,new AbortController().signal)).toBe(false);
     } finally {
+      loseFinishResponse = false;
       loseResumeResponse = false;
       successor.stop();
       service.stop();
@@ -566,7 +581,16 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
           const clients = next.seatOrder.map(id => next.clientMap.get(id)!);
           await handlePlayerAction(next,clients[0],{action:'paso'});
           expect(next.state.players.get(clients[0].sessionId)?.isFolded).toBe(true);
+          const following = next.state.players.get(clients[2].sessionId)!;
+          following.connected = false;
           await handlePlayerAction(next,clients[1],{ action:'discard',droppedCards:['1-C'] });
+          const paused = rows('game_recovery_checkpoints')[0].private_state;
+          expect(paused.gameState.turnPlayerId).toBe(following.id);
+          expect(paused.players[1].serverState.pendingDiscardCards).toEqual(['1-C']);
+          expect(paused.players[1].serverState.cards.split(',')).not.toContain('1-C');
+          expect(paused.deck).toContain('1-C');
+          expect((await import('../core/RecoverySnapshot')).isPlayableRecoverySnapshot(paused)).toBe(true);
+          following.connected = true;
           await handlePlayerAction(next,clients[2],{ action:'discard',droppedCards:[] });
           expect(next.state.phase).toBe('COMPLETAR_DESCARTE');
           await vi.waitFor(() => {

@@ -605,6 +605,16 @@ describe('Partidas verificadas tras el reinicio', () => {
     await expect(db.reopenExpiredRecoveredGames()).rejects.toThrow('Barrido');
   });
 
+  it.each(['error','excepción','sin confirmación'])('reconsulta el mismo cierre ante %s de transporte', async mode => {
+    const first = timed(null,{code:'timeout'});
+    if (mode === 'excepción') first.mockRejectedValueOnce(Error('red'));
+    timed({finished:true}, mode === 'sin confirmación' ? {code:'timeout'} : null);
+    expect(await db.finishGameSession('g',writer)).toBe(mode !== 'sin confirmación');
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[1]);
+    expect(from).not.toHaveBeenCalled();
+  });
+
   it('renueva y cierra solo con la identidad de la generación y confirmación expresa', async () => {
     for (const [data,error,expected] of [[{renewed:true,finished:true},null,true],
       [null,null,false],[null,{code:'timeout'},false]] as const) {
@@ -613,9 +623,11 @@ describe('Partidas verificadas tras el reinicio', () => {
       expect(await db.renewVerifiedGame('g',writer,signal)).toBe(expected);
       expect(renew).toHaveBeenCalledWith(signal);
       timed(data,error);
+      if (error) timed(data,error);
       expect(await db.finishGameSession('g',writer)).toBe(expected);
-      for (const [i,op] of ['renew','finish'].entries()) {
-        expect(rpc.mock.calls.at(i-2)).toEqual(['write_recovered_game',{
+      const operations = error ? ['renew','finish','finish'] : ['renew','finish'];
+      for (const [i,op] of operations.entries()) {
+        expect(rpc.mock.calls.at(i-operations.length)).toEqual(['write_recovered_game',{
           p_game_id:'g',p_room_id:'r2',p_owner_id:'a',p_fence:3,p_operation:op,p_payload:{p_game_id:'g'},
         }]);
       }

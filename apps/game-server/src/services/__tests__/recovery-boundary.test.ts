@@ -8,14 +8,14 @@ import type { PreparedRecoverySuccessor } from '../RecoverySuccessor'
 
 const backend = vi.hoisted(() => ({
   loadPendingRecoveryCheckpoints:vi.fn(), createRecoveryIncident:vi.fn(),
-  reserveExpiredResumedReviews:vi.fn(), materializeSuccessorDiscards:vi.fn(),
+  reserveExpiredResumedReviews:vi.fn(), materializeSuccessorDiscards:vi.fn(), reopenExpiredRecoveredGames:vi.fn(),
   claimRecoverySuccessor:vi.fn(), loadSuccessorDiscard:vi.fn(), acceptSuccessorCheck:vi.fn(),
   applyRecoveredDiscard:vi.fn(), applyNextRecoveredDiscard:vi.fn(), dealRecoveredReplacements:vi.fn(),
   markRecoveryIncidentManualReview:vi.fn(), deriveRecoveryRefunds:vi.fn(),
   expireRecoveryIncidentAndRefund:vi.fn(), claimRecoveryIncident:vi.fn(),
 }))
 const alerts = vi.hoisted(()=>({emitAsync:vi.fn(), recoveryManualReview:vi.fn()}))
-const rooms = vi.hoisted(()=>({create:vi.fn()}))
+const rooms = vi.hoisted(()=>({createRoom:vi.fn()}))
 vi.mock('../SupabaseService',()=>({SupabaseService:backend}))
 vi.mock('../AlertService',()=>({AlertService:alerts}))
 vi.mock('colyseus',()=>({matchMaker:rooms}))
@@ -41,6 +41,7 @@ it('ante una lectura parcial degrada la salud, alerta por cada partida y reinten
   const affected = [request,{gameId:'otra',roomId:'otra-sala'}]
   backend.loadPendingRecoveryCheckpoints.mockRejectedValueOnce(new IncompleteRecoveryBatch(affected))
     .mockResolvedValueOnce([checkpoint])
+  backend.reopenExpiredRecoveredGames.mockResolvedValue(0)
   backend.reserveExpiredResumedReviews.mockRejectedValueOnce(Error('dato privado'))
   backend.createRecoveryIncident.mockResolvedValue({success:true})
   backend.markRecoveryIncidentManualReview.mockResolvedValue({success:true,status:'manual_review'})
@@ -62,10 +63,12 @@ it('ante una lectura parcial degrada la salud, alerta por cada partida y reinten
       gameId:'juego',reason:expect.stringContaining('evidencia financiera durable'),
     })
     expect(backend.claimRecoveryIncident).not.toHaveBeenCalled()
-    expect(rooms.create).not.toHaveBeenCalled()
+    expect(rooms.createRoom).not.toHaveBeenCalled()
     expect(backend.deriveRecoveryRefunds).not.toHaveBeenCalled()
     expect(backend.expireRecoveryIncidentAndRefund).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(14_000)
+    expect(backend.reopenExpiredRecoveredGames).toHaveBeenCalledTimes(2)
+    expect(backend.loadPendingRecoveryCheckpoints).toHaveBeenCalledTimes(2)
     expect(backend.materializeSuccessorDiscards).toHaveBeenCalledTimes(2)
   } finally {
     service.stop()
