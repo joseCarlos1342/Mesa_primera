@@ -1,10 +1,28 @@
-# Despliegue Canonico
+# Despliegue de Mesa Primera
 
-> **Beta 1 · 2026-12-15.** Se reutilizan el proyecto Vercel actual, el dominio principal y el VPS. Solo `beta1-demo` atenderá jugadores durante la campaña. Antes de publicar, aplicar el [procedimiento de corte y reversión](vps_actualizacion_motor.md#beta-1). La instalación estable se conserva detenida. Los controles locales no acreditan cambios en los proveedores.
+## Estado de la campaña
+
+**Último parte operativo del 17 de diciembre de 2026, consolidado el 28 de diciembre.** El registro de apertura anticipada corresponde a `beta1-demo`. Las versiones siguientes identifican las comprobaciones de ese día. Antes de intervenir, identificar las revisiones que están sirviendo tráfico y conservar los datos de reversión de forma privada.
+
+| Componente | Evidencia del corte | Pendiente en destino |
+|---|---|---|
+| Web y acceso | Promoción inicial de `a1e07aa` y actualización a `daf4afce`. Alta con teléfono y filtro de admisión, primer dispositivo y acceso administrativo con segundo factor. | Confirmar la web publicada y completar el flujo desde cero con una cuenta nueva. |
+| Motor y puente | Se preparó el puente en `a1e07aa`. El motor beta de esa revisión respondió por WebSocket con TLS. Se detuvo la instalación estable. | Cotejar las dos versiones, medir coordinación y alarmas con jugadores, y probar la reversión. |
+| Supabase | Respaldo cifrado de PostgreSQL y Storage restaurado en aislamiento. Historial de desarrollo separado. Se aplicaron 31 migraciones hasta `20261216195121`. La primera bienvenida se concilió sin diferencias. | Comparar el inventario antes de nuevos cambios. Conservar aparte el [histórico de abril](../finance/ledger-duplicados-2026-04.md). |
+| Aforo | Se configuraron tres mesas de siete plazas. | Empezar por una mano con tres personas y reconexión. Después medir 21 jugadores simultáneos. |
+
+[Seguimiento de la campaña](../product/BETA1_SEGUIMIENTO.md#próximos-bloques-y-criterio-de-apertura) · [Corte y reversión](vps_actualizacion_motor.md#beta-1) · [Pendientes por edición](../README.md).
+
+### Publicación durante la beta
+
+- Solo `beta1-demo` puede atender jugadores. `dev` integra correcciones y `main` conserva la edición comercial. Tramitar los cambios compartidos por separado y mantener aisladas las reglas de campaña.
+- El flujo de `main` ejecuta validaciones. Verificar también la protección de ramas, la promoción efectiva de Vercel, la publicación de imágenes y los temporizadores del VPS. El [archivo de reglas de la rama estable](https://github.com/joseCarlos1342/Mesa_primera/blob/c06a35fe/.github/rulesets/ramas.json) describe la política prevista.
+- Tratar Supabase en línea como producción. Usar [datos sintéticos en local](../testing/TESTING.md) para reproducir incidencias. Cada operación remota requiere autorización. Antes de aplicar migraciones, disponer de una copia verificada, revisar el ensayo y el resultado de `--dry-run`.
+- Al cierre de la campaña, conservar el historial, conciliar las partidas pendientes y dejar la portada de cierre hasta que se autorice la promoción comercial en un proyecto nuevo.
 
 ## Respaldo de Beta 1
 
-**Supabase en línea se trata como producción desde ahora.** Desarrollo y reproducción de fallos se hacen en [local](../testing/TESTING.md) con datos sintéticos. El propietario considera prescindibles las filas de desarrollo. Esto no autoriza un borrado ni un traslado de datos. Antes del corte, confirmar que se pueden reconstruir la base y los escenarios de prueba sin depender del proyecto en línea, revisar archivos y dependencias, detener escritores y comprobar el respaldo cifrado y su restauración aislada. Cuando se cumplan estos requisitos, avisar al propietario y facilitarle el procedimiento de limpieza del destino verificado. El restablecimiento lo realiza él. Se mantienen pendientes los permisos para copiar datos reales, restablecer y migrar.
+El inventario y la secuencia siguientes describen el procedimiento del primer corte. El corte ya figura en el parte del 17 de diciembre. No repetir la preparación inicial sobre una campaña con jugadores. Conservar una copia independiente de los objetos de Storage y probar su restauración junto a la base.
 
 Según la [guía de respaldos de Supabase](https://supabase.com/docs/guides/platform/backups), el respaldo de PostgreSQL conserva metadatos de Storage y excluye los archivos. Revisar también las [limitaciones de clonación](https://supabase.com/docs/guides/platform/clone-project) y el [procedimiento de migración](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
 
@@ -13,7 +31,7 @@ Según la [guía de respaldos de Supabase](https://supabase.com/docs/guides/plat
 | Grupo | Elementos que se deben conciliar por separado |
 |---|---|
 | Acceso | Auth, identidades, MFA, sesiones y disparador de alta. En `public`, `profiles`, `user_devices`, `user_sanctions`, `player_stats`, `admin_mfa_recovery_codes` y `feature_flags`. Comprobar que el alta crea exactamente un perfil, una billetera y una fila de estadísticas. |
-| Economía | `wallets`, `ledger`, `transactions`, `deposit_requests`, `withdrawal_requests`, `player_transfers`, `bonus_*` y `pique_*`. Conservar referencias y secuencias. Investigar por separado la diferencia histórica de −1.000.000 centavos en una copia autorizada. No modificar saldos ni asientos directamente. |
+| Economía | `wallets`, `ledger`, `transactions`, `deposit_requests`, `withdrawal_requests`, `player_transfers`, `bonus_*` y `pique_*`. Conservar referencias y secuencias. El parte de §56 explica la diferencia histórica en los datos de desarrollo. Separar su revisión de la conciliación de la demo. No modificar saldos ni asientos directamente. |
 | Juego | `tables`, `table_seats`, `games`, `game_*`, `tournaments` y `tournament_participants`. Incluir recuperaciones, descartes, reembolsos, cancelaciones, revisiones y replays. Solo validar agregados de actividad. |
 | Atención y control | `support_*`, `issue_*`, `table_help_requests`, `admin_audit_log`, `admin_dispute_*` y `anti_cheat_events`. Mantener autoría y privacidad. |
 | Comunicaciones | `chat_messages`, `direct_messages`, `friendships`, `broadcast_*`, `notifications`, `notification_outbox`, `server_alerts` y, al migrar, `push_preferences` y `server_alert_inbox_receipts`. No reenviar mensajes del respaldo. |
@@ -42,27 +60,27 @@ Para cada contenedor conservar un manifiesto privado con ruta, propietario, tipo
 
 ## Instalación estable
 
-Esta es la guia viva de despliegue de Mesa Primera. El stack operativo actual es:
+Los requisitos, variables y pasos siguientes pertenecen a `main`. La operación de la campaña se rige por el [procedimiento de Beta 1](vps_actualizacion_motor.md#beta-1).
 
 - Web en Vercel.
 - Game Server en un VPS endurecido conforme al runbook del repositorio.
 - Base de datos, Auth y Storage en Supabase.
 - Redis para game-server, workers y colas.
 
-## Topologia
+## Topología
 
 - `apps/web`: Next.js 16 desplegado en Vercel.
 - `apps/game-server`: Colyseus + Socket.IO + BullMQ desplegado en VPS.
 - `supabase/migrations`: fuente de verdad del schema y las RPCs.
 
-## Requisitos Previos
+## Requisitos previos
 
 1. Proyecto Supabase creado y migraciones aplicadas.
 2. Proyecto Vercel conectado al repo con `Root Directory = apps/web`.
 3. VPS aprovisionado y validado con `docs/deployment/vps_actualizacion_motor.md`.
 4. Variables de entorno configuradas en cada runtime.
 
-## Variables de Entorno
+## Variables de entorno
 
 ### Web en Vercel
 
@@ -85,7 +103,7 @@ LIVEKIT_API_SECRET="..."
 INTERNAL_API_SECRET="..."
 NEXT_PUBLIC_TURNSTILE_SITE_KEY="..."
 TURNSTILE_SECRET_KEY="..."
-NEXT_PUBLIC_ONESIGNAL_APP_ID="c5e160be-6676-421a-9424-7a6943a55db7"
+NEXT_PUBLIC_ONESIGNAL_APP_ID="<id-de-la-aplicación-de-este-entorno>"
 
 WEBAUTHN_RP_ID="..."
 WEBAUTHN_ORIGINS="..."
@@ -115,7 +133,7 @@ REDIS_PORT="6380"
 REDIS_PASSWORD="<redis-password>"
 
 # OneSignal (server-only; never expose the REST key to the web client)
-ONESIGNAL_APP_ID="c5e160be-6676-421a-9424-7a6943a55db7"
+ONESIGNAL_APP_ID="<id-de-la-aplicación-de-este-entorno>"
 ONESIGNAL_REST_API_KEY="<onesignal-app-api-key>"
 ```
 
@@ -128,19 +146,9 @@ Notas:
   configurarse como secreto en el VPS. Nunca usar una clave VAPID hardcodeada
   ni reutilizar credenciales expuestas.
 
-## Estado operativo y despliegue (2026-12-13)
+## Preparación comercial
 
-- **Web en Vercel (`https://primerariveradalos4ases.com`):** publicada y sincronizada con `main` (`HTTP/2 200`, CSP apuntando a `game.primerariveradalos4ases.com`, Supabase Cloud y LiveKit). Registro público controlado hasta finalizar la preparación de beta abierta.
-- **Supabase Cloud:** al día (`upToDate: true`), incluidas `20261205000000_safe_player_transfers.sql` (`transfers_enabled = false` por defecto) y `20261206000000_fix_integrity_rpc_grants.sql`.
-- **VPS del motor (`game.primerariveradalos4ases.com`):** activo en host compartido (junto con `loan-web.service`), corriendo `mesa-backend` (`v4.3.0`, pull-based vía `/usr/local/bin/mesa-deploy` + `mesa-deploy.timer`) y `mesa-redis` en `mesa-internal` sin puertos públicos, detrás de Caddy TLS. Usuarios SSH dedicados: `mesaops` (Mesa Primera) y `prestamosops` (préstamos).
-- **Calidad validada (41/41):** campaña QA completa (Etapa 1 documental, Etapa 2 motor + 1.873 casos PostgreSQL local + 17 suites SQL, Etapa 3 Playwright multicliente real N=2–7 con oráculos M/C/I y cierre H9). El gate público de recuperación tras caída (`E-008` / H12) permanece deliberadamente en `manual_review`.
-- **Pendientes antes de abrir a dinero real:**
-  - [x] **Endurecimiento SSH final:** `PermitRootLogin no` y `PasswordAuthentication no` activos en `/etc/ssh/sshd_config.d/99-hardening.conf`; acceso verificado solo por llave ED25519 con `mesaops` y `prestamosops` (`root` rechazado).
-  - [x] **Integridad de bóveda (`integrityCheck`):** migración `20261206000000_fix_integrity_rpc_grants.sql` aplicada en Supabase Cloud y cron fail-closed en `apps/game-server/src/cron/integrityCheck.ts` validado (`rehearse.py` 18/18 + Vitest 12/12). Pendiente solo limpiar los datos históricos de prueba (`-1.000.000` centavos) cuando se reinicie la base para la beta abierta.
-  - [ ] **Transferencias P2P:** mantener `transfers_enabled = false` hasta validar el piloto.
-  - [ ] **Recovery público (E-008):** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada).
-
-**Advertencia de transición.** Hasta integrar y verificar los controles, un envío a `main` puede publicar en Vercel y generar una imagen en GHCR. Durante la campaña, comprobar que solo `beta1-demo` puede recibir tráfico y que las demás ramas ejecutan únicamente validaciones. No habilitar publicación automática al fusionar correcciones.
+El endurecimiento de SSH y la verificación de integridad de la bóveda constan en el informe previo del 13 de diciembre. Los ensayos SQL cambiaron de alcance entre revisiones. Consultar los [resultados por edición](../testing/TESTING.md#escenarios-y-evidencias) para comparar conjuntos equivalentes.
 
 ### Evidencia histórica (2026-12-01)
 
@@ -148,14 +156,16 @@ Notas:
 - **Deriva corregida:** `get_active_users_count`, `get_table_financials` y `v_table_financials` constaban como aplicadas pero no existían en el remoto. `20261201000000_restore_admin_aggregate_rpcs.sql` recrea las dos RPC exigiendo admin con AAL2; la vista no se recrea porque concedía `SELECT` a cualquier sesión autenticada.
 - **Pruebas:** web 2.550 y motor 1.337, con los umbrales de cobertura, con Colyseus 0.18, Vitest 5, TypeScript 6 y Next 16.4. `next build` sin red. No hay E2E con servicios reales.
 
-### Checklist para reconsiderar la promoción
+## Validación comercial
 
-- [ ] **Backup y vuelta atrás:** restaurar un backup real en un destino aislado, con Vault y roles, y conciliar saldos con el ledger.
-- [ ] **Motor actualizado:** probar Colyseus 0.18, ioredis 6 y bullmq 6 con Redis y LiveKit reales.
-- [ ] **E2E con tres clientes:** completar una mano con desconexión y reconexión en staging, conservando trazas y conciliación.
-- [ ] **Recovery:** sigue en revisión manual (`financialStateAllowsRecovery()` cerrada). La vía recuperada llega hasta el reparto de reemplazos (`20261203000000`); faltan botarse en DESCARTE, `REVELAR_CARTA` y las fases siguientes, y un E2E continuo desde la caída hasta nuevos pagos.
-- [ ] **Transferencias P2P:** siguen deshabilitadas.
-- [ ] **E-010:** la cancelación de mano por expulsión (`20261201010000` y `20261202000000`) devuelve aportes si no se pagó el pozo principal (el pique pagado se respeta); si se pagó, remite a revisión manual. Probar con servicios reales.
+Antes de autorizar la publicación de `main`, registrar versión, entorno, evidencia y resultado de cada prueba.
+
+- [ ] **Base independiente.** Usar un proyecto nuevo, sin fichas, identidades, sesiones ni cachés de la campaña. Verificar roles, permisos, segundo factor y restauración aislada de base, Vault y Storage. Conciliar billeteras con el ledger.
+- [ ] **Partida completa.** Con tres clientes, Redis y LiveKit, probar una mano y una reconexión dentro de 60 segundos. Validar asientos, visibilidad, historial y conciliación.
+- [ ] **Recargas comerciales.** Con la versión que incluye el [PR 30](https://github.com/joseCarlos1342/Mesa_primera/pull/30), aprobar un depósito en espera y otro en juego. Verificar un abono por operación sin salir, también si se pierde el aviso y se sincroniza después.
+- [ ] **Transferencias.** Mantener `transfers_enabled` apagado para el público durante el [piloto entre dos cuentas](../finance/transferencias-protocolo.md).
+- [ ] **Motor.** Probar [E-010 a E-013](../game/GAME_SCENARIOS.md#índice-de-escenarios) con especial atención al pago del pozo antes de una expulsión. E-008 permanece en revisión manual hasta acreditar la recuperación completa y la conciliación financiera.
+- [ ] **Salida y reversión.** Conservar las [tres ejecuciones completas](../testing/TESTING.md#evidencia-de-navegador-y-cierre) del candidato, ensayar el retorno a la versión previa y obtener autorización independiente.
 
 ## Build y Deploy
 
@@ -269,40 +279,20 @@ en un clon aparte (`supabase/rehearsal/rehearse.py` ejecuta ambas).
 5. Confirmar soporte/notificaciones en Socket.IO.
 6. Validar dashboard admin, ledger, replays y supervision.
 
-## Runbooks Relacionados
+## Procedimientos relacionados
 
-- `docs/deployment/vps_actualizacion_motor.md`: bootstrap seguro, hardening, operación y rollback.
-- `docs/deployment/email-soporte-profesional.md`: configuracion del correo de soporte.
+- [Preparación, operación y reversión del VPS](vps_actualizacion_motor.md)
+- [Configuración del correo de soporte](email-soporte-profesional.md)
 
-## Estado de reactivación del VPS
+## Notificaciones
 
-Actualmente el VPS del game-server está desactivado. La base de notificaciones ya
-está aplicada y verificada en Supabase remoto, pero Push no podrá entregar avisos
-hasta que vuelva a existir un runtime que ejecute el dispatcher y tenga acceso a
-Redis, Supabase y OneSignal.
+Comprobar el procesador de avisos, la cola, las credenciales del entorno correcto y la entrega a una cuenta de prueba autorizada. Mantener separadas las audiencias de campaña y comercial. La salud del motor por sí sola no demuestra la entrega de una notificación.
 
-El `NEXT_PUBLIC_ONESIGNAL_APP_ID` está configurado en Vercel únicamente para
-Production. Desarrollo y Preview no apuntan a la app productiva. Las variables
-del game-server y el App API Key siguen pendientes del VPS; una Preview deberá
-usar una app OneSignal separada si se necesita probar push fuera de producción.
+## Prueba de transporte WebSocket
 
-Pendientes antes de reactivar producción:
+Medición sintética del 11 de diciembre de 2026. Se midió la apertura de conexiones. El ensayo carecía de partidas completas, voz, persistencia y conciliación.
 
-- [ ] Crear una instancia limpia; no restaurar una imagen de sistema no verificada.
-- [ ] Crear `mesaops`, verificar sudo y endurecer SSH sin acceso root/remoto por contraseña.
-- [ ] Activar firewall del proveedor, UFW, fail2ban y actualizaciones de seguridad.
-- [ ] Instalar Docker, Redis privado, Caddy y backups conforme al runbook.
-- [ ] Crear `/etc/mesa/runtime.env` con OneSignal, Supabase, Redis e internos.
-- [ ] Configurar las nuevas URLs del game-server/socket en Vercel.
-- [ ] Ejecutar `mesa-deploy.service` y validar health, WSS, Redis, logs y rollback.
-- [ ] Probar una notificación transaccional con una cuenta de prueba, nunca con una audiencia real.
-
-El procedimiento detallado y el rollback están en
-`docs/deployment/vps_actualizacion_motor.md`.
-
-## Límite medido del VPS (2026-12-11)
-
-Prueba de carga real contra un servidor WebSocket Node 24 con `ws` (mismo runtime y librería que el motor), cliente escalonado con varias IP de origen:
+Se usó un servidor Node 24 con `ws` y un cliente escalonado con varias IP de origen.
 
 | Conexiones | Fallidas | Latencia media | RSS servidor |
 |---|---|---|---|
@@ -311,10 +301,6 @@ Prueba de carga real contra un servidor WebSocket Node 24 con `ws` (mismo runtim
 | 100 000 (80 000 abiertas) | 0 | 246 ms | 966 MB |
 | 3 000 con `ulimit -n 1024` | 1 998 reseteadas | 17 ms | estable en 1002 conexiones |
 
-Conclusiones:
+La última fila reproduce el agotamiento de descriptores. Verificar los límites del proceso y del contenedor, la memoria de Redis y los errores de escritura al ensayar la capacidad real.
 
-- **El número de conexiones no es el límite.** Con descriptores suficientes, 100 000 conexiones concurrentes no causaron ni un error; el costo es ~24 KB de RSS por conexión y ~2 KB de heap.
-- **El límite operativo era `ulimit -n 1024`** del contenedor `mesa-backend`: se saturaba en ~1000 conexiones simultáneas. `mesa-deploy.sh` ahora pasa `--ulimit nofile=65536:65536` (`CONTAINER_NOFILE`).
-- **Memoria**: con ~24 KB por conexión, el contenedor de 2 GiB no es el cuello para decenas de miles de conexiones. Un `--max-old-space-size` acorde al cgroup evita que V8 pida heap de más y el OOM killer mate sin stack útil.
-- **Redis**: `redis.conf` del VPS no define `maxmemory`; el contenedor está limitado a 512 MiB. Añadir `maxmemory 384mb` y `maxmemory-policy noeviction` convierte un OOM kill silencioso en errores explícitos de escritura (las colas BullMQ y la presencia no deben evictarse).
-- **Escala horizontal**: el game-server ya usa `@colyseus/redis-presence` y `redis-driver`, así que varios procesos del motor detrás de Caddy comparten presencia cuando un solo hilo de Node no baste.
+Para el piloto registrar jugadores que completan la mano, reconexiones, latencia y errores del motor y del puente, consumos de memoria y CPU y conciliación final. La cifra de sockets abiertos no permite estimar mesas simultáneas. El canal de [comunidad](../product/ROUTES.md#comunidad-de-jugadores) usa un proceso por entorno y requiere compartir la presencia y las invitaciones antes de escalar a más procesos.

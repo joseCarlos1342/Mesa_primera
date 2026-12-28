@@ -1,73 +1,65 @@
-# Documentacion de Mesa Primera
+# Mesa Primera · Avances y pendientes
 
-Esta carpeta es la fuente de verdad documental del monorepo. Describe el estado actual del codigo, no la historia de decisiones ya superadas.
+**Corte documental del 28 de diciembre de 2026 · Beta 1.** Esta rama contiene la demo con fichas. Los depósitos y retiros están deshabilitados.
 
-## Arquitectura del Repo
+## Qué está hecho
 
-- `apps/web`: Next.js 16, React 19, Tailwind 4, Supabase Auth y App Router.
-- `apps/game-server`: Node.js 24, Colyseus, Redis, Socket.IO y BullMQ.
-- `supabase/migrations`: schema, RLS y RPCs financieras/autenticacion.
+| Fecha | Evidencia | Alcance |
+|---|---|---|
+| 13 dic | La bitácora local de QA cerró **41 de 41 familias de escenarios** con grupos de 2 a 7 jugadores en `11897269`. | Pruebas de reglas y multijugador de aquella revisión. [Escenarios vigentes](game/GAME_SCENARIOS.md). |
+| 17 dic | El parte operativo registra respaldo restaurado, 31 migraciones aplicadas, web y motor de Beta 1 publicados, acceso anticipado con cupos y primera cuenta completada. | Un abono de bienvenida, conciliación sin diferencias y acceso administrativo con segundo factor. [Evidencia y límites](deployment/README.md#estado-de-la-campaña). |
+| 21–25 dic | Se integraron comunidad, voz y amistades en las dos ramas. La beta incorporó nueve tutoriales narrados. | La [medición del 25 de diciembre](testing/TESTING.md#medición-de-github-actions-del-25-de-diciembre-de-2026) registró 100 % en web y motor de ambas ediciones. |
+| 28 dic | [PR 30](https://github.com/joseCarlos1342/Mesa_primera/pull/30) integrado en `main` (`c06a35fe`). | Las recargas comerciales aprobadas se sincronizan en la mesa y la sala de espera. Falta verificar la entrega en el entorno comercial. |
 
-## Estructura
+El último parte de operación es del **17 de diciembre**. Hay cambios de código posteriores. Antes de atribuirlos al entorno público, comprobar la revisión de web, motor y puente que recibe el tráfico. [Bitácora y criterios del piloto](product/BETA1_SEGUIMIENTO.md#próximos-bloques-y-criterio-de-apertura).
 
-- `admin/`: operacion funcional, seguridad y referencia tecnica del panel administrativo.
-- `deployment/`: despliegue canonico y runbooks operativos.
-- `game/`: documentacion viva del motor, fases, escenarios y versionado del flujo de juego.
-- `product/`: mapa de rutas y guias funcionales del producto visibles para equipo y soporte.
-- `security/`: notas de seguridad transversales y mejoras futuras.
-- `testing/`: comandos y criterios reales de validacion.
-- `archive/`: sprints, auditorias y documentos historicos que ya no son fuente viva.
+## Beta 1
 
-## Lectura Recomendada Para Onboarding
+El calendario oficial cubre del **18 de diciembre de 2026 a las 08:00** al **17 de enero de 2027 a las 08:00**, hora de Colombia. El acceso anticipado se registró el día anterior a la apertura oficial. La campaña usa fichas de prueba y tiene tres mesas de siete plazas.
 
-1. `deployment/README.md`
-2. `admin/README.md`
-3. `admin/ADMIN_SECURITY.md`
-4. `admin/ADMIN_TECHNICAL.md`
-5. `game/README.md`
-6. `game/phases.md`
-7. `game/GAME_SCENARIOS.md`
-8. `game/MESA_VERSIONS.md`
-9. `product/ROUTES.md`
-10. `product/player/README.md`
-11. `testing/TESTING.md`
-12. `testing/WEB_COVERAGE_ROADMAP.md`
+**Siguiente ensayo.** Registrar una cuenta nueva y completar una mano entre tres personas. Cortar la conexión de una, volver dentro de 60 segundos y cotejar asientos, saldos, historial y ocupación del panel. Guardar la fecha, las versiones probadas y los resultados sin datos personales. Ampliar a tres mesas después del primer ensayo satisfactorio.
 
-## Hechos Tecnicos Canonicos
+| Bloque abierto | Evidencia que falta |
+|---|---|
+| 64 · Infraestructura | Confirmar la elegibilidad del plan de Vercel y medir latencia y errores de coordinación con Redis. Ensayar alertas y reversión del motor. |
+| 65 · Identidad | Alta completa sin interrupciones, segundo acceso con clave sin otro SMS en el mismo dispositivo, recuperación, relevo entre dispositivos y pausa de solicitudes directas. |
+| 67–69 · Piloto | Probar [órdenes del panel](admin/README.md#piloto-con-jugadores), privacidad, voz y reportes en iPhone, Android y escritorio. Medir tres mesas de siete jugadores bajo carga. |
+| 70 · Operación | Asignar responsable, revisar reportes y consumo cada semana. Atender de inmediato incidentes de saldo, privacidad o seguridad y priorizar acceso y juego en 24 horas. |
+| 71 · Cierre | Cerrar altas y nuevas manos al vencer la campaña. Liquidar las iniciadas, conciliar y conservar el historial. Mantener la portada de cierre hasta la autorización comercial. |
 
-- Monorepo gestionado con `pnpm` y `turbo`.
-- Runtime canonico: Node.js 24.
-- Web deployada en Vercel.
-- Game server deployado en VPS CubePath.
-- Supabase usa claves nuevas (`sb_publishable_*`, `sb_secret_*`) con compatibilidad legacy.
-- El login publico de jugador y recuperacion usan Cloudflare Turnstile.
-- El login de jugador soporta OTP, PIN, dispositivo confiable y passkeys WebAuthn.
-- El login admin exige password + MFA.
-- La reconexión real del jugador en mesa usa un grace period de `60s`.
-- El token de supervision admin dura `60s` en Redis y solo sirve para abrir la sesion de observacion.
-- El ledger es inmutable y las mutaciones pasan por RPCs.
+## Versión comercial
 
-## Guías Clave
+| Área | Trabajo pendiente y criterio de cierre |
+|---|---|
+| Entorno | Validar `main` con un proyecto Supabase nuevo, sin datos ni fichas demo. Retirar sesiones y cachés de campaña. [Probar restauración y reversión](deployment/README.md#validación-comercial) antes de autorizar la publicación. |
+| Motor | [E-008 y E-010 a E-013](game/GAME_SCENARIOS.md#índice-de-escenarios). La caída del servidor sigue en revisión manual. Completar la recuperación segura y probar expulsión, banda, rotación y desconexiones con servicios integrados. |
+| Billetera | Probar la aprobación de recargas en ambas vistas y el [piloto de transferencias](finance/transferencias-protocolo.md) con dos cuentas. Mantener apagado el interruptor comercial hasta validar el piloto. |
+| Administración | Verificar [permisos y segundo factor](admin/ADMIN_SECURITY.md) de perfiles, sanciones, supervisión, difusiones, ajustes y repeticiones en el destino comercial. Proteger las manos activas. |
+| Calidad | Para cada edición, reunir [tres ejecuciones completas consecutivas](testing/TESTING.md#evidencia-de-navegador-y-cierre) sobre el mismo commit, sin omisiones ni reintentos. |
 
-- `deployment/README.md`: despliegue actual Vercel + CubePath + Supabase.
-- `deployment/vps_actualizacion_motor.md`: operacion manual del VPS del motor.
-- `admin/README.md`: recorrido operativo del panel admin.
-- `admin/ADMIN.md`: capacidades funcionales del admin.
-- `admin/ADMIN_SECURITY.md`: MFA, RLS, admin blindness, ledger y sanciones.
-- `admin/ADMIN_TECHNICAL.md`: server actions, RPCs y trazabilidad tecnica.
-- `game/phases.md`: fases reales registradas por el motor.
-- `game/GAME_SCENARIOS.md`: escenarios funcionales del motor.
-- `game/MESA_VERSIONS.md`: cambios y validaciones del motor.
-- `product/ROUTES.md`: rutas reales expuestas por la app.
-- `product/player/README.md`: recorrido del jugador.
-- `testing/TESTING.md`: comandos reales de test, lint y typecheck.
-- `testing/WEB_COVERAGE_ROADMAP.md`: estado actual, objetivo y hoja de ruta para subir cobertura de `apps/web`.
+## Seguimientos independientes
 
-## Regla de Mantenimiento
+- **Historial financiero.** Resolver los [diez pares de movimientos de abril y mayo](finance/ledger-duplicados-2026-04.md) en la copia histórica. Decidir por separado si se incorpora la propuesta local de referencias públicas para operaciones comerciales.
+- **Panel.** [Medir el resumen de repeticiones](admin/seguimiento-rendimiento-summary-replays.md) con un historial representativo antes de optimizarlo.
+- **Prevención del fraude.** [Priorizar las medidas propuestas](security/README.md) sobre sanciones, billeteras, alertas, detección de cuentas relacionadas y traspasos coordinados.
 
-- No agregar nuevos `.md` sueltos en la raiz de `docs/`.
-- Si un documento deja de reflejar el codigo actual, reescribirlo o moverlo a `archive/`.
-- Toda ruta nueva en `apps/web/src/app` debe reflejarse en `product/ROUTES.md`.
-- Todo cambio en auth, MFA, passkeys, PIN o sesiones debe reflejarse en la documentacion de seguridad/admin.
-- Todo cambio en `MesaRoom`, fases o reconexion debe reflejarse en la documentacion de juego.
-- Toda migracion que toque ledger, wallets o RPCs debe revisar la documentacion admin/financiera.
+## Guías por área
+
+| Necesito consultar | Fuente |
+|---|---|
+| Registro, disponibilidad y recorrido | [Producto](product/README.md) · [Rutas](product/ROUTES.md) · [Jugador](product/player/README.md) |
+| Operación y permisos | [Guía del panel](admin/README.md) · [Funciones](admin/ADMIN.md) · [Seguridad](admin/ADMIN_SECURITY.md) · [Acciones y RPC](admin/ADMIN_TECHNICAL.md) |
+| Motor y reglas | [Juego](game/README.md) · [Fases](game/phases.md) · [Escenarios](game/GAME_SCENARIOS.md) · [Versiones](game/MESA_VERSIONS.md) |
+| Validación | [Pruebas](testing/TESTING.md) · [Cobertura web](testing/WEB_COVERAGE_ROADMAP.md) |
+| Publicación | [Despliegue](deployment/README.md) · [VPS](deployment/vps_actualizacion_motor.md) · [Correo de soporte](deployment/email-soporte-profesional.md) |
+| Instalación e historia | [Repositorio](../README.md) · [Archivo histórico](archive/README.md) |
+
+## Referencias técnicas
+
+- Usar Node.js 24, pnpm 11 y Turborepo. La web usa Next.js 16 y React 19. El motor usa Colyseus, Socket.IO, Redis y BullMQ.
+- El acceso del jugador depende de la [edición](product/ROUTES.md). El panel requiere segundo factor. El permiso de supervisión dura 60 segundos y permite abrir una sesión sin acceso a cartas ni manos activas.
+- La gracia de reconexión del jugador también es de 60 segundos. El servidor recupera el asiento por identidad. Solo las RPC financieras confirman los movimientos y actualizan el saldo derivado.
+
+## Mantenimiento
+
+Actualizar la guía del área cuando cambie el comportamiento y este índice cuando cambie una decisión o un pendiente. Separar fecha, edición, commit, entorno y resultado. Conservar los registros antiguos como evidencia de su fecha. Las pruebas locales usan datos sintéticos. Mantener fuera del repositorio las credenciales, los respaldos y los datos de jugadores.

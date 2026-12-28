@@ -2,7 +2,9 @@
 
 ## Beta 1
 
-**Decisión del 2026-12-15 · pendiente de aplicar en los proveedores.** Una sola web pública en `primerariveradalos4ases.com`, proyecto `mesa-primera-web` y VPS actual. Durante 720 horas solo se sirve `beta1-demo`. El proyecto vacío `mesa-primera-beta1` se conserva sin tráfico. El dominio `www` redirige al principal. La versión comercial tendrá su propia base de datos. Los recursos de la tabla permiten conservar la instalación estable detenida y preparar una reversión. Las secciones desde «Instalación estable» corresponden a `main`.
+El [parte de operación](README.md#estado-de-la-campaña) del 17 de diciembre de 2026 registra el cambio a la beta. La web pasó de `a1e07aa` a `daf4afce`. El motor de referencia y el puente se prepararon en `a1e07aa`. Comprobar las tres revisiones, la salud y la ocupación antes de cualquier relevo. Evitar sustituciones con una mano activa o una reserva en gracia.
+
+La preparación inicial se conserva para reproducir el procedimiento. Con la campaña iniciada, usar las comprobaciones de pausa y reversión. Mantener desactivados los automatismos de la instalación comercial.
 
 | Recurso | `beta1-demo` | `main` |
 |---|---|---|
@@ -15,6 +17,8 @@
 | Puertos del host en loopback | `2667` para juego y `2668` para Socket.IO | `2567` y `2568` |
 
 ### Antes del primer cambio
+
+> Referencia del corte inicial. La decisión de apertura y la validación posterior figuran en el [seguimiento](../product/BETA1_SEGUIMIENTO.md#próximos-bloques-y-criterio-de-apertura).
 
 - El flujo estable y su temporizador pueden seguir activos hasta verificar lo contrario. Bloquear publicaciones desde `main` y `dev` antes de fusionar. Comprobar permisos, condiciones del plan de alojamiento y una ventana de mantenimiento con el propietario.
 - Someter cada cambio remoto a aprobación separada. Una imagen en GHCR no implica que se haya desplegado. Registrar por separado la aprobación de web, motor, base y cambio de tráfico.
@@ -55,7 +59,7 @@ Antes de ejecutar un cambio, anotar el ID del despliegue web, el SHA y digest de
 
 ### Prueba privada de Vercel
 
-**Estado de §64.7.** En `mesa-primera-web` se configuró `beta1-demo` como rama de producción con la asignación automática de dominios desactivada. Permanecen desactivadas las vistas previas y se conserva la orden general de omitir compilaciones. La [promoción manual](https://vercel.com/docs/deployments/promoting-a-deployment) queda pendiente. Los dominios de cliente conservan la portada anterior. Las direcciones de la revisión preparada requieren autenticación de Vercel.
+**Preparación histórica de §64.7, anterior a la promoción de §67.1.** En `mesa-primera-web` se configuró `beta1-demo` como rama de producción con la asignación automática de dominios desactivada. Permanecen desactivadas las vistas previas y se conserva la orden general de omitir compilaciones. La [promoción manual](https://vercel.com/docs/deployments/promoting-a-deployment) queda pendiente. Los dominios de cliente conservan la portada anterior. Las direcciones de la revisión preparada requieren autenticación de Vercel.
 
 Para repetir la validación con autorización, verificar la protección y los dominios antes y después. Pedir una compilación desde la integración nativa de GitHub con rama y SHA completos. La excepción a la orden de omitir compilaciones debe limitarse a esa solicitud y al SHA aprobado. Confirmar que no se asigna ningún dominio de cliente. Probar sin sesión y después con [Vercel CLI autenticado](https://vercel.com/docs/cli/curl) contra la URL concreta. Verificar arranque, portada, acceso y redirección de las rutas restringidas. Una prueba auxiliar precompilada por CLI puede registrar los metadatos del commit sin que las variables de sistema lleguen a la función. Nunca completar a mano las variables de identidad de Git ni promover un artefacto de diagnóstico.
 
@@ -189,14 +193,7 @@ Para dejar apagado un servicio opcional, retirar todas sus variables específica
 
 ## Instalación estable
 
-> Estado (2026-12-13): **VPS activo y en operación** (host compartido con el
-> servicio web de préstamos `loan-web.service`, aislado de Docker y `/etc/mesa`).
-> Mesa Primera corre mediante `mesa-backend` (imagen `ghcr.io/josecarlos1342/mesa-game-server:main`,
-> desplegada con `/usr/local/bin/mesa-deploy` + `mesa-deploy.timer`) y `mesa-redis`
-> en la red privada `mesa-internal` detrás de Caddy TLS. Usuarios operativos SSH
-> separados: `mesaops` (Mesa Primera, fuera del grupo `docker`) y `prestamosops`
-> (préstamos, con `sudo` acotado a `loan-web.service` y Caddy). No registrar IP,
-> host key ni credenciales en este documento.
+> **Instalación comercial.** La configuración de referencia del 13 de diciembre quedó detenida al pasar a Beta 1 según el [parte del 17 de diciembre](README.md#estado-de-la-campaña). Este procedimiento no autoriza reactivar el motor estable. Confirmar el entorno y el impacto en los demás servicios del host antes de intervenir. No guardar credenciales ni datos del host en Git.
 
 Esta guía separa el **bootstrap inicial**, que requiere la consola del proveedor,
 de la operación diaria con un usuario dedicado. El objetivo es exponer únicamente

@@ -6,6 +6,10 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 
 ## Índice de Escenarios
 
+En esta rama E-018 cubre el fin de campaña y E-019 a E-021 describen las fichas de prueba. El E-018 de `main` trata la confirmación de Saldos. Identificar siempre la edición en los informes.
+
+El estado de cada escenario resume las pruebas del motor. Las versiones indican dónde se documentó el cambio. Consultar el [parte de publicación](../deployment/README.md#estado-de-la-campaña) antes de atribuirlo al entorno público. Después de la campaña local de 41 familias siguen pendientes las pruebas integradas de E-008 y E-010 a E-013.
+
 | ID | Fase | Escenario | Estado | Versión |
 |----|------|-----------|--------|---------|
 | E-001 | APUESTA_4_CARTAS | Paso sin juego → fold inmediato | ✅ Correcto | 0.7.0 |
@@ -15,15 +19,16 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-005 | APUESTA_4_CARTAS | Cruzado — Mano reingresa tras apuesta de otro | ✅ Correcto | 0.7.0 |
 | E-006 | APUESTA_4_CARTAS | Excepción 7 jugadores — cartas de Mano barajadas | ✅ Correcto | 0.7.0 |
 | E-007 | APUESTA_4_CARTAS | Animación de recogida de cartas al naipe | ✅ Correcto | 0.7.1 |
-| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Sin publicar |
+| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Por verificar en destino |
 | E-009 | SHOWDOWN | Empate residual → división independiente de cada pozo | ✅ Correcto | 4.0.0 |
-| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Sin publicar |
+| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Por verificar en destino |
 | E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
-| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Sin publicar |
-| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Sin publicar |
-| E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Sin publicar |
-| E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Sin publicar |
-| E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Sin publicar |
+| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Por verificar en destino |
+| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Por verificar en destino |
+| E-014 | Transferencias comerciales | Referencia de la versión estable | En la demo se aplica E-020 | Solo `main` |
+| E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Por verificar en destino |
+| E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Por verificar en destino |
+| E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Por verificar en destino |
 | E-018 | Apertura de mano en Beta 1 | Confirmación antes del reparto y cierre sin interrumpir liquidaciones | Validado en local, solo demo | 4.9.0-beta.1 |
 | E-019 | Entrada y recarga en Beta 1 | Saldo confirmado al reservar una plaza | Validado en local, solo demo | 4.5.0-beta.1 |
 | E-020 | LOBBY de Beta 1 | Envío de fichas con cupo compartido | Validado en local, solo demo | 4.6.0-beta.1 |
@@ -99,15 +104,7 @@ Si todavía se cumple el quórum, un jugador que ya estaba desconectado al comen
 
 ## E-014: Transferencias desde la mesa
 
-**Regla**: un jugador solo transfiere desde la mesa fuera de una mano activa: en la sala de espera sin cuenta atrás, o cuando está en espera de la próxima partida. En cualquier otro momento la mesa responde «Podrás transferir cuando termine la mano». Mínimo $1.000 en múltiplos de $1.000, máximo $500.000; los límites diarios ($1.000.000 y 10 transferencias) los aplica la base.
-
-**Motor**: `TransferCommand` valida, permite una transferencia en vuelo por usuario y llama a `transfer_from_table` con el `operationId` del cliente. No toca `player.chips`: `WalletSync` aplica el débito y el crédito leyendo el ledger (`transfer` es ya un movimiento externo), y el aviso `wallet_credit` actualiza al receptor en cualquier mesa. Mientras haya una transferencia en vuelo, la cuenta atrás no arranca la partida.
-
-**Estado**: implementado con el interruptor `transfers_enabled` apagado (`20261205000000`). Diseño en `docs/finance/transferencias-protocolo.md`.
-
-**Pruebas**: `TransferCommand.test.ts`, `WalletSync.test.ts`, `MesaRoom.test.ts` (`transfer handler`, regla de mano activa, cuenta atrás en espera), `SorteoStartingLeave.test.ts`; SQL `20261205000000_safe_player_transfers.test.sql` y `_races`.
-
----
+El [protocolo comercial](../finance/transferencias-protocolo.md#protocolo-de-la-versión-estable) pertenece a `main`. Beta 1 usa el envío único de E-020. Exige que las dos personas compartan la sala de espera antes de la cuenta atrás. El envío por Billetera requiere que ambas estén fuera de mesa y consume el mismo cupo.
 
 ## E-013: Gracia de reconexión durante PIQUE
 
