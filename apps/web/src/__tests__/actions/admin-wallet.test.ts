@@ -85,6 +85,30 @@ describe('Admin Wallet Server Actions', () => {
       expect(redis.publish).not.toHaveBeenCalled()
     })
 
+    it('confirma la aprobación en tres segundos si Redis queda conectado sin responder', async () => {
+      jest.useFakeTimers()
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+      const publication = Promise.withResolvers<number>()
+      try {
+        mockSupabase.rpc.mockResolvedValueOnce({ data: deposit, error: null })
+        jest.mocked(redis.publish).mockReturnValueOnce(publication.promise)
+        const confirmed = jest.fn()
+        const result = processTransaction('solicitud', 'completed').then(confirmed)
+        await jest.advanceTimersByTimeAsync(3000)
+        expect(confirmed).toHaveBeenCalledWith({ success: true })
+        expect(revalidatePath).toHaveBeenCalledWith('/wallet')
+        publication.reject(new Error('Fallo tardío de Redis'))
+        await result
+        expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
+        expect(redis.publish).toHaveBeenCalledTimes(1)
+        expect(warn).toHaveBeenCalledTimes(1)
+      } finally {
+        publication.resolve(0)
+        warn.mockRestore()
+        jest.useRealTimers()
+      }
+    })
+
     it('mantiene la aprobación sin repetirla aunque falle el aviso a la mesa', async () => {
       mockSupabase.rpc.mockResolvedValueOnce({ data: deposit, error: null })
       jest.mocked(redis.publish).mockRejectedValueOnce(new Error('Redis sin conexión'))

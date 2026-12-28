@@ -45,7 +45,7 @@ export interface WaitingRoomState {
   waitVoteTimer?: { clear(): void };
   waitTimer?: { clear(): void };
   /** Seguimiento privado de recargas. Solo los jugadores sin saldo participan en la espera pública. */
-  rechargeChecks: Map<string, symbol>;
+  rechargeChecks: Map<string, { resolved: boolean }>;
   pollTimer?: { clear(): void };
 }
 
@@ -362,7 +362,6 @@ function removeRechargeTarget(room: MesaRoom, sessionId: string) {
   const remaining = rechargeTargets(room).filter((id) => id !== sessionId);
   setRechargeTargets(room, remaining);
   if (remaining.length === 0) endRechargeWait(room);
-  stopRechargeCheck(room, sessionId);
 }
 
 function stopRechargeCheck(room: MesaRoom, sessionId: string) {
@@ -467,13 +466,15 @@ export async function onPlayerChipsChanged(room: MesaRoom, previousId: string): 
   // En LOBBY vuelve a la mesa de inmediato; en partida espera al siguiente LOBBY.
   if (room.state.phase === "LOBBY") p.isWaiting = false;
   removeRechargeTarget(room, sessionId);
+  // Una transferencia o un cobro de banda puede devolver fichas antes de la aprobación.
+  if (room.waitingRoom.rechargeChecks.get(sessionId)?.resolved) stopRechargeCheck(room, sessionId);
   notifySeat(room, sessionId, "recharge-credited", { chips: p.chips });
   room.checkStartCountdown();
 }
 
 function watchRecharge(room: MesaRoom, sessionId: string) {
   // Una consulta anterior no debe cerrar el seguimiento de una solicitud nueva.
-  room.waitingRoom.rechargeChecks.set(sessionId, Symbol());
+  room.waitingRoom.rechargeChecks.set(sessionId, { resolved: false });
   scheduleRechargePoll(room);
 }
 
@@ -494,17 +495,19 @@ export async function checkPendingRecharges(room: MesaRoom) {
     const p = room.state.players.get(targetId);
     if (!p) {
       removeRechargeTarget(room, targetId);
+      stopRechargeCheck(room, targetId);
       continue;
     }
     const seat = waitingSeat(p);
     const pending = await SupabaseService.hasPendingDepositRequest(p.supabaseUserId);
-    if (pending !== false) continue; // pendiente o desconocido: se mantiene
-    // Resuelta: si fue aprobada, WalletSync acredita las fichas.
+    // Una solicitud aún pendiente puede coexistir con otra ya acreditada.
+    // El cursor del ledger evita sumar dos veces una recarga que también avisó Redis.
     const delta = await syncPlayerWalletChecked(room, p.supabaseUserId);
-    if (delta === null) continue;
+    if (pending !== false || delta === null) continue;
     const { sessionId } = seat;
     const current = currentOccupant(room, seat);
     if (!current || checks.get(sessionId) !== check) continue;
+    check.resolved = true;
     if (current.lobbyStatus !== "recharge_pending") {
       stopRechargeCheck(room, sessionId);
       continue;
@@ -515,6 +518,7 @@ export async function checkPendingRecharges(room: MesaRoom) {
       continue;
     }
     removeRechargeTarget(room, sessionId);
+    stopRechargeCheck(room, sessionId);
     if (room.waitingRoom.spectatorApproved.has(sessionId)) current.lobbyStatus = "spectator";
     else setBroke(room, current, "broke_choosing");
     if (lastCreditedDeposit(room, current.supabaseUserId) === seat.previousDeposit) {
@@ -546,7 +550,7 @@ export function onWaitingRoomPlayerRemoved(room: MesaRoom, sessionId: string) {
   if (room.state.spectatorVoteTargetId === sessionId) endSpectatorVote(room);
   else resolveSpectator(room, false);
   if (rechargeTargets(room).includes(sessionId)) removeRechargeTarget(room, sessionId);
-  else stopRechargeCheck(room, sessionId);
+  stopRechargeCheck(room, sessionId);
   room.waitingRoom.waitBallots = room.waitingRoom.waitBallots.filter((b) => b.voterId !== sessionId);
   resolveRechargeWait(room, false);
 }

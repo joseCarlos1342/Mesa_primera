@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 
 const depositReceipt = z.object({ type: z.literal('deposit'), user_id: z.uuid() })
+const walletNoticeTimeoutMs = 3_000
 
 export async function processTransaction(requestId: string, status: 'completed' | 'failed') {
   const supabase = await createClient()
@@ -35,10 +36,19 @@ export async function processTransaction(requestId: string, status: 'completed' 
   // La mesa obtiene el importe del ledger. El aviso nunca vuelve a procesar el abono.
   const deposit = depositReceipt.safeParse(data)
   if (status === 'completed' && deposit.success) {
+    let timeout: ReturnType<typeof setTimeout> | undefined
     try {
-      await redis.publish('wallet_credit', JSON.stringify({ userId: deposit.data.user_id }))
+      // Redis puede dejar de responder incluso después de abrir la conexión.
+      await Promise.race([
+        redis.publish('wallet_credit', JSON.stringify({ userId: deposit.data.user_id })),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Redis no respondió a tiempo')), walletNoticeTimeoutMs)
+        }),
+      ])
     } catch {
       console.warn('[admin-wallet] Recarga aprobada. No se pudo avisar a la mesa.')
+    } finally {
+      clearTimeout(timeout)
     }
   }
 

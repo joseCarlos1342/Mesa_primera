@@ -500,16 +500,68 @@ describe('Cambios de estado durante el cobro, la recarga y la votación',()=>{
   it('al terminar la espera pública sigue revisando la recarga privada hasta que el jugador sale', async () => {
     await recharge();
     await recharge(1);
-    const poll = room.waitingRoom.pollTimer;
-    players[0].chips = MIN_PIQUE;
-    await waiting.onPlayerChipsChanged(room, 'a');
+    setWalletCursor(room, 'usuario-a', 10);
+    lookup.mockResolvedValueOnce(false);
+    vi.mocked(SupabaseService.getExternalWalletMovements).mockResolvedValueOnce([
+      { sequence: 11, type: 'deposit', direction: 'credit', amount_cents: MIN_PIQUE },
+    ]);
+    await expire(room.waitingRoom.pollTimer);
+    expect(players[0].chips).toBe(MIN_PIQUE);
     expect(room.state.rechargeWaitVoting).toBe(false);
     expect(room.state.rechargeWaitTargetIds).toBe('');
     lookup.mockClear();
-    await expire(poll);
+    await expire(room.waitingRoom.pollTimer);
     expect(lookup).toHaveBeenCalledExactlyOnceWith('usuario-b');
     room.state.players.delete('b');
     waiting.onWaitingRoomPlayerRemoved(room, 'b');
+    expect(room.waitingRoom.pollTimer).toBeUndefined();
+  });
+
+  it.each(['mesa', 'espera'])('mantiene la consulta si llega una transferencia antes de la recarga en %s', async origen => {
+    const i = origen === 'mesa' ? 1 : 0;
+    const player = players[i];
+    const movements = vi.mocked(SupabaseService.getExternalWalletMovements);
+    setWalletCursor(room, player.supabaseUserId, 10);
+    await recharge(i);
+    if (origen === 'mesa') {
+      player.chips = 0;
+      waiting.markBrokePlayers(room);
+    }
+    movements.mockResolvedValueOnce([
+      { sequence: 11, type: 'transfer', direction: 'credit', amount_cents: MIN_PIQUE },
+    ]);
+    await syncPlayerWallet(room, player.supabaseUserId);
+    await vi.waitFor(() => expect(player.lobbyStatus).toBe(''));
+    expect(player.chips).toBe(MIN_PIQUE);
+    expect(room.state.rechargeWaitTargetIds).toBe('');
+    expect(room.waitingRoom.pollTimer).toBeDefined();
+
+    lookup.mockResolvedValueOnce(false);
+    movements.mockResolvedValueOnce([
+      { sequence: 12, type: 'deposit', direction: 'credit', amount_cents: MIN_PIQUE },
+    ]);
+    await expire(room.waitingRoom.pollTimer);
+    expect(player.chips).toBe(2 * MIN_PIQUE);
+    expect(room.waitingRoom.pollTimer).toBeUndefined();
+  });
+
+  it.each([0, 1])('refleja la primera recarga aunque otra siga pendiente en el asiento %i', async i => {
+    const player = players[i];
+    const initial = player.chips;
+    setWalletCursor(room, player.supabaseUserId, 10);
+    await recharge(i);
+    const movements = vi.mocked(SupabaseService.getExternalWalletMovements);
+    const first = { sequence: 11, type: 'deposit', direction: 'credit', amount_cents: MIN_PIQUE } as const;
+    movements.mockResolvedValueOnce([first]);
+    await expire(room.waitingRoom.pollTimer);
+    expect(player.chips).toBe(initial + MIN_PIQUE);
+    expect(room.waitingRoom.pollTimer).toBeDefined();
+
+    lookup.mockResolvedValueOnce(false);
+    movements.mockResolvedValueOnce([first, { ...first, sequence: 12 }]);
+    await expire(room.waitingRoom.pollTimer);
+    expect(movements.mock.calls).toEqual([[player.supabaseUserId, 10], [player.supabaseUserId, 11]]);
+    expect(player.chips).toBe(initial + 2 * MIN_PIQUE);
     expect(room.waitingRoom.pollTimer).toBeUndefined();
   });
 
@@ -823,6 +875,7 @@ describe('Cambios de estado durante el cobro, la recarga y la votación',()=>{
   });
 
   it.each(['retirado','acreditado'])('no revive una recarga que dejó de estar en espera durante la consulta (%s)',async state=>{
+    setWalletCursor(room,'usuario-a',10);
     await recharge();
     lookup.mockImplementationOnce(async()=>{
       if(state==='retirado'){
