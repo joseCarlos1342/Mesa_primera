@@ -17,7 +17,7 @@ import { removeModeratedPlayer, handleAdminKick, handleAdminMute, handleAdminUnm
 import { handleProposePique, handleVotePique } from "./commands/PiqueVotingCommand";
 import { handleLookupPlayer } from "./commands/LookupCommand";
 import { handleTransfer } from "./commands/TransferCommand";
-import { handleToggleReady, handleAbandon, handleRequestResync } from "./commands/RoomLifecycleCommand";
+import { handleToggleReady, handleAbandon, handleRequestResync, connectedPlayer } from "./commands/RoomLifecycleCommand";
 import { handleDismissShowdown, handleShowMuck, handleDeclararJuego, handleDismissReveal, handleLlevoJuego, handlePasoJuegoResponse, handleJuegoValidationResponse } from "./commands/ShowdownCommand";
 import { canBetAll, handlePlayerAction } from "./commands/PlayerActionCommand";
 import { setupSessionKickListener, handleSessionKick } from "../services/SessionEnforcer";
@@ -172,7 +172,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   private recoveredTurnBase?: { gameId: string; version: number; hash: string };
   private restoredGameId?: string;
   private roomDisposed = false;
-  public get isDisposedForJoin(): boolean { return this.roomDisposed; }
+  private preservingHandOnShutdown = false;
+  public get isDisposedForJoin(): boolean { return this.roomDisposed || this.preservingHandOnShutdown; }
   private leaseTimer?: ReturnType<typeof setTimeout>;
   private leaseRequest?: AbortController;
   private recoveryRosterGeneration = 0;
@@ -421,50 +422,54 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       await handleDeleteRoom(this, client, message);
     });
 
+    // Un transporte anterior puede conservar el mismo sessionId tras el regreso.
+    const canPlay = (client: Client) => !this.state.adminPaused && !this.recoveryLocked
+      && !this.financialReviewLocked && !!connectedPlayer(this, client);
+
     this.onMessage("toggleReady", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleToggleReady(this, client, message);
     });
 
     // ── Pique Fijo: Propuesta y Votación Democrática ──
 
     this.onMessage("propose_pique", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleProposePique(this, client, message);
     });
 
     this.onMessage("vote_pique", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleVotePique(this, client, message);
     });
 
     // ── Sala de espera: jugador sin saldo ──
     this.onMessage("broke-choice", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       void handleBrokeChoice(this, client, message);
     });
     this.onMessage("spectator-vote", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleSpectatorVote(this, client, message);
     });
     this.onMessage("recharge-wait-vote", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleRechargeWaitVote(this, client, message);
     });
 
     // Abandono explícito: el jugador decidió irse voluntariamente
     this.onMessage("abandon", (client) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleAbandon(this, client);
     });
 
     this.onMessage("action", async (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       await handlePlayerAction(this, client, message);
     });
 
     this.onMessage("dismiss-reveal", (client, message?: { playerId?: string }) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       // Los clientes anteriores no indicaban qué muestra estaban viendo.
       if (message?.playerId !== undefined && message.playerId !== this.state.turnPlayerId) return;
       handleDismissReveal(this, client);
@@ -472,34 +477,34 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Llevo Juego: jugador que pasó con juego reclama el pique durante DESCARTE ──
     this.onMessage("llevo-juego", (client) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleLlevoJuego(this, client);
     });
 
     // ── Resolución inmediata de Llevo Juego / No Llevo en cualquier fase de apuestas ──
     this.onMessage("paso-juego-response", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handlePasoJuegoResponse(this, client, message);
     });
 
     // ── Respuesta a la re-pregunta de juego tras all-check con juego detectado ──
     this.onMessage("juego-validation-response", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleJuegoValidationResponse(this, client, message);
     });
 
     this.onMessage("dismiss-showdown", (client) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleDismissShowdown(this, client);
     });
 
     this.onMessage("declarar-juego", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleDeclararJuego(this, client, message);
     });
 
     this.onMessage("show-muck", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleShowMuck(this, client, message);
     });
 
@@ -546,12 +551,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Lookup de jugador por teléfono (para transferencia en mesa sin HTTP) ──
     this.onMessage("lookup-player", async (client, message) => {
-      await handleLookupPlayer(this, client, message);
+      if (connectedPlayer(this, client)) await handleLookupPlayer(this, client, message);
     });
 
     // ── Transferencia P2P entre jugadores ──
     this.onMessage("transfer", async (client, message) => {
-      if (this.recoveryLocked || this.financialReviewLocked) return;
+      if (this.recoveryLocked || this.financialReviewLocked || !connectedPlayer(this, client)) return;
       await handleTransfer(this, client, message);
     });
   }
@@ -833,6 +838,12 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   async onLeave(client: Client, code?: number) {
+    const current = this.clientMap.get(client.sessionId);
+    if (current && current !== client) return;
+    if (this.preservingHandOnShutdown) {
+      this.clientMap.delete(client.sessionId);
+      return;
+    }
     return handleConnectionLeave(this, client, code);
   }
 
@@ -1157,6 +1168,26 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     return result;
   }
 
+  private requestGameClosure(gameId: string) {
+    return (this.recoveryWriter
+      ? SupabaseService.finishGameSession(gameId, this.recoveryWriter)
+      : SupabaseService.finishGameSession(gameId)).catch(() => false);
+  }
+
+  private async markGameClosed(gameId: string) {
+    this.closedGameId = gameId;
+    this.recoveryGameSessionReady = false;
+    if (this.verifiedRecovery) {
+      clearTimeout(this.leaseTimer);
+      this.leaseRequest?.abort();
+      this.verifiedRecovery = false;
+      this.recoveryContext = undefined;
+      this.restoredGameId = undefined;
+      this.recoveredTurnBase = undefined;
+      await this.setPrivate(false);
+    }
+  }
+
   /** El premio ya fue acreditado. Solo queda confirmar el estado de la partida. */
   private async finishPublishedHand(hand: string, retryLock?: number): Promise<boolean> {
     const gameId = this.currentGameId;
@@ -1164,9 +1195,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.closingAwardsInFlight = true;
     this.ledgerWritesInFlight++;
     try {
-      const finished = await (this.recoveryWriter
-        ? SupabaseService.finishGameSession(gameId, this.recoveryWriter)
-        : SupabaseService.finishGameSession(gameId)).catch(() => false);
+      const finished = await this.requestGameClosure(gameId);
       if (this.roomDisposed || gameId !== this.currentGameId) return false;
       if (!finished) {
         if (this.financialReviewLocked) return false;
@@ -1179,17 +1208,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         this.financialLockState = false;
         this.pendingAdminClose = undefined;
       }
-      this.closedGameId = gameId;
-      this.recoveryGameSessionReady = false;
-      if (this.verifiedRecovery) {
-        clearTimeout(this.leaseTimer);
-        this.leaseRequest?.abort();
-        this.verifiedRecovery = false;
-        this.recoveryContext = undefined;
-        this.restoredGameId = undefined;
-        this.recoveredTurnBase = undefined;
-        await this.setPrivate(false);
-      }
+      await this.markGameClosed(gameId);
     } finally {
       this.ledgerWritesInFlight--;
       this.closingAwardsInFlight = false;
@@ -1385,7 +1404,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     }
     const refundPendingBets = !options.refundedByLedger && !this.discardRecoveryReplacementWithoutRefund
       && this.state.phase !== 'LOBBY' && !this.handAwardsPublished;
-    const plan = refundPendingBets ? this.planClosingRefund() : [];
+    if (!refundPendingBets) return this.applyRoomReset();
+    const plan = this.planClosingRefund();
     if (plan === null) return;
     return this.runClosingRefund(plan, 'Reembolso: todos los jugadores se desconectaron', () => this.applyRoomReset());
   }
@@ -4284,7 +4304,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   private runClosingRefund(plan: readonly ClosingRefund[], reason: string, publish: () => void) {
-    if (plan.length === 0) return publish();
+    if (plan.length === 0 && !this.recoveryGameSessionReady) return publish();
     this.closingRefundTask = this.confirmClosingRefunds(plan, reason, publish);
     return this.closingRefundTask;
   }
@@ -4345,6 +4365,14 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
           return await stop(index + 1, row.ref);
         }
         confirmed.push(row.ref);
+      }
+      // El último recibo devuelve el dinero, pero el arranque sigue buscando
+      // capturas mientras la partida figure en curso, incluso sin apuestas.
+      if (this.recoveryGameSessionReady) {
+        if (!canContinue() || !rows.every(recipient)) return await stop(rows.length);
+        if (!await this.requestGameClosure(gameId)) return await stop(rows.length, `finish-game-${gameId}`);
+        if (!canContinue()) return await stop(rows.length);
+        await this.markGameClosed(gameId);
       }
       const recipients = rows.map(recipient);
       if (!canContinue() || !recipients.every((player): player is Player => player !== undefined)) return await stop(rows.length);
@@ -4428,7 +4456,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public sendPrivateCards(sessionId: string): void {
     const client = this.clientMap.get(sessionId);
     const player = this.state.players.get(sessionId);
-    if (!client || !player || client.sessionId !== sessionId || this.spectators.has(sessionId)) return;
+    if (!client || !player || client.sessionId !== sessionId || !connectedPlayer(this, client) || player.isWaiting) return;
     const cards = player.cards ? player.cards.split(',').filter(Boolean) : [];
     try {
       client.send("private-cards", cards);
@@ -4495,6 +4523,22 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     handleSessionKick(this, userId, newDeviceId);
   }
 
+  override onBeforeShutdown() {
+    // Solo el servidor puede iniciar el relevo. Al desconectar, Colyseus
+    // rechaza incluso las reservas de 60 s que ya estaban pendientes.
+    if (process.env.MESA_AUTOMATIC_RECOVERY === 'true' && this.recoveryGameSessionReady
+        && this.recoveryCheckpointVersion > 0 && isRecoverableGamePhase(this.state.phase)
+        && !this.financialReviewLocked && !this.closingRefundInFlight
+        && !this.closingAwardsInFlight && !this.handAwardsPublished) {
+      this.preservingHandOnShutdown = true;
+      this.recoveryLocked = true;
+      this.clearTurnTimer();
+      this.clearShowdownAutoTimer();
+      this.juegoValidationTimer?.clear();
+    }
+    super.onBeforeShutdown();
+  }
+
   onDispose() {
     updateCommunityTable(this, true);
     if (this.roomDisposed) return this.closingRefundTask;
@@ -4502,7 +4546,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     const activeRestoredHand = this.restoredGameId === this.currentGameId && this.state.phase !== 'LOBBY';
     const ledgerInFlight = this.ledgerWritesInFlight > 0 || this.apuesta4PiqueClosing
       || this.declarationLateral !== null || this.pendingPiqueSettlement !== null;
-    const refundPendingBets = !activeRestoredHand && !ledgerInFlight && !this.discardRecoveryReplacementWithoutRefund
+    const refundPendingBets = !this.preservingHandOnShutdown && !activeRestoredHand && !ledgerInFlight && !this.discardRecoveryReplacementWithoutRefund
       && this.state.phase !== 'LOBBY' && !this.handAwardsPublished;
     const plan = refundPendingBets ? this.planClosingRefund() : null;
     this.roomDisposed = true;
@@ -4510,7 +4554,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.leaseRequest?.abort();
     clearWaitingRoomTimers(this);
     // ── Settlement: refund unsettled bets if a game was in progress ──
-    if ((activeRestoredHand || ledgerInFlight) && !this.discardRecoveryReplacementWithoutRefund && !this.financialReviewLocked) {
+    if (((activeRestoredHand && !this.preservingHandOnShutdown) || ledgerInFlight) && !this.discardRecoveryReplacementWithoutRefund && !this.financialReviewLocked) {
       void AlertService.recoveryManualReview(this.currentGameId, this.roomId).catch(() => undefined);
     }
     // Cleanup Redis subscriber when room is destroyed
@@ -4520,12 +4564,15 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       this.redisSub.disconnect();
       this.redisSub = undefined;
     }
+    // Como en una caída abrupta, el heartbeat mantiene bloqueados los
+    // retiros durante el relevo. La nueva sala validará la captura y el ledger.
+    if (this.preservingHandOnShutdown) return this.recoveryCheckpointQueue.then(() => undefined);
     const refund = plan === null ? pendingRefund : this.runClosingRefund(plan, 'Reembolso por cierre de sala en partida activa', () => {
       this.state.pot = 0;
       this.state.players.forEach(player => { player.totalMainBet = 0; player.roundBet = 0; });
     });
-    if (refund) return refund.finally(() => { void releaseAllTableSeats(this); });
-    void releaseAllTableSeats(this);
+    if (refund) return refund.finally(() => releaseAllTableSeats(this));
+    return releaseAllTableSeats(this);
   }
 
   // ──────────────────────────────────────────────────────────────────
@@ -4553,6 +4600,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
    * con el panel admin ni con clientes que no pertenezcan al roster original.
    */
   public async persistRecoveryCheckpoint(): Promise<boolean> {
+    if (this.preservingHandOnShutdown) return false;
     const recordsLateralIntent = this.state.phase === 'GUERRA_LATERAL' && this.declarationLateral !== null;
     if ((!isRecoverableGamePhase(this.state.phase) && !recordsLateralIntent) || !this.recoveryGameSessionReady) return false;
     const rosterUserIds = this.recoveryRosterUserIds;
@@ -4592,7 +4640,10 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
           });
         }
         return result.success;
-      }).catch(() => false);
+      }).catch(async () => {
+        await AlertService.recoveryManualReview(gameId, this.roomId).catch(() => undefined);
+        return false;
+      });
     return this.recoveryCheckpointQueue;
   }
 

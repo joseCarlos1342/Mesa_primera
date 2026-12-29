@@ -29,7 +29,8 @@ function setup() {
   const newClient = { sessionId: 'p1', send: vi.fn(), leave: vi.fn() } as unknown as Client;
   const data = {
     roomId: 'room-1', spectators: new Map(), spectatorAdminIds: new Map(), waitingRoom: createWaitingRoomState(),
-    state: { players: new Map([['p1', player], ['p2', other]]), phase: 'PIQUE', dealerId: 'p1', activeManoId: 'p1' },
+    maxClients: 7,
+    state: { maxPlayers: 7, players: new Map([['p1', player], ['p2', other]]), phase: 'PIQUE', dealerId: 'p1', activeManoId: 'p1' },
     recoveryLocked: false, financialReviewLocked: false, seatOrder: ['p1', 'p2'], clientMap: new Map(), metadata: {}, mutedPlayerIds: new Set(),
     updateLobbyMetadata: vi.fn(), checkStartCountdown: vi.fn(), resetRoomState: vi.fn(),
     clearTurnTimer: vi.fn(), startTurnTimer: vi.fn(),
@@ -411,8 +412,9 @@ describe('ConnectionManager reconexión', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('revalida el roster tras marcar conectado el transporte nativo sin sincronizar saldo durante recuperación', async () => {
+  it.each([false, true])('revalida el roster tras la reconexión nativa sin sincronizar saldo, con fallo de envío %s', async fail => {
     const { data, room, player, oldClient, newClient, resolve } = setup();
+    if (fail) vi.mocked(newClient.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     data.recoveryLocked = true;
     const rosterEvents: boolean[] = [];
     data.noteRecoveryRosterChange.mockImplementation(() => rosterEvents.push(player.connected));
@@ -426,7 +428,7 @@ describe('ConnectionManager reconexión', () => {
     expect(syncPlayerWallet).not.toHaveBeenCalledWith(room, expect.anything());
   });
 
-  it('el último ghost deja al desbloqueo reanudar el turno una sola vez', async () => {
+  it.each([false, true])('el último ghost reanuda el turno una sola vez, con fallo de envío %s', async fail => {
     const { data, room } = setup();
     Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
     data.state.players.set('p1', Object.assign(new Player(), { id: 'p1', connected: false, supabaseUserId: 'user-1' }));
@@ -436,6 +438,7 @@ describe('ConnectionManager reconexión', () => {
       data.startTurnTimer();
     });
     const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    if (fail) vi.mocked(joined.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     await handleConnectionJoin(room, joined, { userId: 'user-1' });
     expect(data.startTurnTimer).toHaveBeenCalledOnce();
   });
@@ -772,6 +775,7 @@ describe('ConnectionManager reconexión', () => {
       expect(player.connected).toBe(false);
       expect(sdk.hasReservedSeat('p1', token)).toBe(true);
       expect(sdk.hasReservedSeat('p1', 'ajeno')).toBe(false);
+      expect(room.maxClients).toBe(8);
 
       await vi.advanceTimersByTimeAsync(elapsed);
       const canRejoin = elapsed < 60_000;
@@ -780,6 +784,7 @@ describe('ConnectionManager reconexión', () => {
       // Simular la llegada del transporte solo si Colyseus aún valida el token.
       if (canRejoin) reserve.mock.results[0].value.resolve(newClient);
       await leaving;
+      expect(room.maxClients).toBe(7);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(sdk.checkReconnectionToken(token)).toBeUndefined();
       expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(false);
@@ -830,12 +835,16 @@ describe('ConnectionManager reconexión', () => {
     expect(data.removePlayer).not.toHaveBeenCalled();
   });
 
-  it('permite cancelar la reserva pendiente sin ejecutar el cleanup de expiración', async () => {
+  it.each([false, true])('cancela la reserva sin ejecutar el cierre por expiración (sala cerrada=%s)', async disposed => {
     const { data, room, oldClient, pending } = setup();
     const leaving = handleConnectionLeave(room, oldClient, 1006);
+    expect(room.maxClients).toBe(8);
+    Object.assign(room, { isDisposedForJoin: disposed });
     expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(true);
     await leaving;
 
+    // Una sala ya desechada no debe volver a publicar cambios en el lobby.
+    expect(room.maxClients).toBe(disposed ? 8 : 7);
     expect(pending.reject).toHaveBeenCalledOnce();
     expect(data.transferMano).not.toHaveBeenCalled();
     expect(data.removePlayer).not.toHaveBeenCalled();
@@ -944,6 +953,32 @@ describe('ConnectionManager reconexión', () => {
     expect(pending.potWinners[0].winnerId).toBe('p3');
     expect(pending.activePlayers[0]).toBe(data.state.players.get('p3'));
     expect(history).toEqual([{ player: 'p1', event: 'paso', sidePots: [{ winnerId: 'p1', payout: 100 }] }]);
+  });
+
+  it('una reserva solo admite a su titular con las siete plazas ocupadas', async () => {
+    const { room, oldClient, pending, resolve, newClient } = setup();
+    for (let i = 3; i <= 7; i++) {
+      const id = 'p' + i;
+      room.state.players.set(id, Object.assign(new Player(), { id, connected: true, supabaseUserId: 'user-' + i }));
+    }
+    const lost = handleConnectionLeave(room, oldClient, 1006);
+    const extra = { sessionId: 'extra', send: vi.fn() } as unknown as Client;
+    try {
+      expect(room.maxClients).toBe(8);
+      expect(room.allowReconnection).toHaveBeenCalledWith(oldClient, 60);
+      await expect(handleConnectionJoin(room, extra, { userId: 'user-8', chips: 6_000_000 })).rejects.toThrow('Mesa llena');
+      vi.mocked(SupabaseService.validateSupervisionToken).mockResolvedValueOnce({ valid: true, adminId: 'admin' });
+      await expect(handleConnectionJoin(room, extra, { spectator: true })).rejects.toThrow('Mesa llena');
+      expect(extra.send).not.toHaveBeenCalled();
+      expect(room.state.players.size).toBe(7);
+      expect(room.spectators.size).toBe(0);
+      expect(pending.reject).not.toHaveBeenCalled();
+    } finally {
+      resolve(newClient);
+      await lost;
+    }
+    expect(room.maxClients).toBe(7);
+    expect(room.state.players.get(oldClient.sessionId)?.connected).toBe(true);
   });
 
   it('al restaurar por identidad cancela la reserva nativa anterior', async () => {
@@ -1161,13 +1196,16 @@ describe('Transporte, moderación y titularidad durante la reserva', () => {
     data.allowReconnection.mockReturnValueOnce(Object.assign(wait.promise,{reject:vi.fn()}));
     const firstLeave=handleConnectionLeave(room,oldClient,1006);
     const secondLeave=handleConnectionLeave(room,second,1006);
+    expect(room.maxClients).toBe(9);
     wait.resolve(newClient);
     await firstLeave;
+    expect(room.maxClients).toBe(8);
     expect(data.clientMap.get('p1')).toBe(newClient);
     expect(data.resetRoomState).not.toHaveBeenCalled();
     expect(cancelPendingPlayerReconnection(room,'p1')).toBe(false);
     resolve(second);
     await secondLeave;
+    expect(room.maxClients).toBe(7);
     expect(data.clientMap.get('p2')).toBe(second);
     expect(second.send).not.toHaveBeenCalledWith('private-cards',expect.anything());
     expect(data.removePlayer).not.toHaveBeenCalled();

@@ -16,6 +16,31 @@ export type RecoveredRoom = {
   deadline: string;
 };
 
+const receiptSchema = z.object({
+  status: z.literal("cancelled_crash"),
+  refund_cents: z.number().int().positive().nullable(),
+});
+
+export type RecoveryReceipt = { refundCents: number | null };
+
+/** Una consulta sin confirmación nunca equivale a una devolución. */
+export async function readRecoveryReceipt(room: string, expectedUser: string): Promise<RecoveryReceipt | null> {
+  const roomId = roomIdSchema.safeParse(room);
+  if (!roomId.success || !z.uuid().safeParse(expectedUser).success) return null;
+  try {
+    const supabase = await createClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || user?.id !== expectedUser) return null;
+
+    const { data, error } = await supabase.rpc("read_my_recovery_receipt", { p_room_id: roomId.data });
+    if (error || !Array.isArray(data) || data.length !== 1) return null;
+    const receipt = receiptSchema.safeParse(data[0]);
+    return receipt.success ? { refundCents: receipt.data.refund_cents } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveRecoveredRoom(roomIdInput: string): Promise<RecoveredRoom | null> {
   const roomId = roomIdSchema.safeParse(roomIdInput);
   if (!roomId.success) return null;

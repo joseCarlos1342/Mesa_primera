@@ -390,13 +390,11 @@ Todas las confirmaciones del jugador (cerrar sesión, abandonar la mesa, elimina
 
 ## 11. Reconexión y continuidad
 
-Si pierdes la red, dispones de **60 segundos** de gracia para recuperar el asiento. Una caída del servidor requiere un procedimiento de [revisión independiente](../../game/GAME_SCENARIOS.md#índice-de-escenarios).
+Si pierdes la red, dispones de **60 segundos** de gracia para recuperar el asiento. La app intenta reconectarte. También puedes volver con la misma cuenta desde el enlace de la mesa. Cuando vence la reserva, la sala resuelve la salida según la fase de juego.
 
-Si el jugador pierde conexión:
+Si se cae el servidor y está habilitada la [recuperación automática](../../game/GAME_SCENARIOS.md#e-008-crash-recovery-con-roster-bloqueado), el motor comprueba la última jugada guardada y los saldos. El grupo tiene **120 segundos** desde que se detecta la caída para volver. Durante la espera no se puede apostar.
 
-- La app intenta preservar la sesión de la mesa.
-- Puede regresar usando el mismo enlace o la misma sesión.
-- Si no vuelve a tiempo, la sala aplica el flujo de expiración correspondiente y termina la reserva del asiento.
+Si falta alguien y el servidor confirma la cancelación, verás «Partida cancelada». Solo verás un importe si hay una devolución acreditada a tu cuenta. Pulsa «Ver movimientos» para consultar el historial o «Volver a las mesas» para salir. Si la espera termina sin confirmación, comprueba tu saldo antes de volver a jugar. Los casos que el servidor no puede verificar pasan a revisión.
 
 ## 12. Valores de referencia de la edición comercial
 

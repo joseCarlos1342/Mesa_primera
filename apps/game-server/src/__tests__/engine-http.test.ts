@@ -28,6 +28,7 @@ vi.mock('../services/LiveKitAuthorizationService', () => ({createLiveKitAuthoriz
 // Se sustituye el montaje de Colyseus. Peticiones, validación de cabeceras,
 // parser de JSON y middleware de errores pasan por la aplicación Express real.
 const config = configuration as unknown as {
+  gracefullyShutdown:boolean
   express:(app:express.Express)=>void
   transport:{options:{
     server?:Server
@@ -62,6 +63,10 @@ afterEach(async () => {
   setDraining(false)
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
+})
+
+it('cede a la aplicación el cierre de Colyseus y la salida del proceso',()=>{
+  expect(config.gracefullyShutdown).toBe(false)
 })
 
 it('una sesión de administrador sin autorización interna no puede listar ni leer archivos privados',async () => {

@@ -9,6 +9,8 @@ describe("installCrashProcessHandlers", () => {
     { scenario: 'drena una sola vez tras un fallo de recuperación y otra señal', early:false, crash:true },
     { scenario: 'una caída durante el drenaje eleva el código de salida sin cerrar dos veces', early:false, crashDuring:true },
     { scenario: 'si una cola falla igualmente cierra las demás', early:false, queueFails:true },
+    { scenario: 'espera las salas al reiniciar antes de cerrar las colas y salir', early:false, waitRooms:true },
+    { scenario: 'si falla el cierre de salas no interrumpe las demás limpiezas', early:false, roomsFail:true },
     { scenario: 'un error de HTTP por callback también informa del fallo', early:false, httpFails:true },
     { scenario: 'un error al cerrar Socket.IO no cancela el drenaje', early:false, ioFails:true },
     { scenario: 'una caída del transporte al apagar termina con error', early:false, closeFails:true },
@@ -52,7 +54,11 @@ describe("installCrashProcessHandlers", () => {
     const on = vi.spyOn(process, 'on').mockImplementation(((event: string, listener: () => void) => { listeners.set(event, listener); return process; }) as typeof process.on);
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     vi.doMock('@colyseus/tools', () => ({ listen: vi.fn(() => listening) }));
-    vi.doMock('../../app.config', () => ({ default: {} }));
+    const rooms = Promise.withResolvers<void>();
+    const shutdownRooms = vi.fn().mockResolvedValue(undefined);
+    if ('waitRooms' in options) shutdownRooms.mockReturnValueOnce(rooms.promise);
+    if ('roomsFail' in options) shutdownRooms.mockRejectedValueOnce(new Error('salas pendientes'));
+    vi.doMock('../../app.config', () => ({ default: { gracefullyShutdown: shutdownRooms } }));
     vi.doMock('../../cron/integrityCheck', () => ({ startIntegrityCron: starts }));
     vi.doMock('../../cron/antiCollusion', () => ({ startAntiCollusionCron: starts }));
     vi.doMock('../socket', async (importOriginal) => ({
@@ -78,11 +84,18 @@ describe("installCrashProcessHandlers", () => {
       }
       if (stuck) vi.useFakeTimers();
       if (crash) drain('uncaughtException');
+      else if ('waitRooms' in options) listeners.get('SIGUSR2')!();
       else listeners.get('SIGTERM')!();
       if ('crashDuring' in options) drain('uncaughtException');
       listeners.get('SIGINT')!();
       if (beforeListen) ready();
       if (early) finishRecovery();
+      if ('waitRooms' in options) {
+        await vi.waitFor(() => expect(shutdownRooms).toHaveBeenCalledExactlyOnceWith(false));
+        expect(exit).not.toHaveBeenCalled();
+        expect(closed.close).not.toHaveBeenCalled();
+        rooms.resolve();
+      }
       if (stuck) {
         await vi.advanceTimersByTimeAsync(29_999);
         expect(exit).not.toHaveBeenCalled();
@@ -93,7 +106,10 @@ describe("installCrashProcessHandlers", () => {
         return;
       }
       await vi.waitFor(() => expect(exit).toHaveBeenCalled());
-      const failed = crash || 'crashDuring' in options || closeFails || 'queueFails' in options || 'httpFails' in options || 'ioFails' in options;
+      const failed = crash || 'crashDuring' in options || closeFails || 'queueFails' in options ||
+        'httpFails' in options || 'ioFails' in options || 'roomsFail' in options;
+      expect(shutdownRooms).toHaveBeenCalledExactlyOnceWith(false);
+      expect(shutdownRooms).toHaveBeenCalledBefore(closed.close);
       expect(exit).toHaveBeenCalledExactlyOnceWith(failed ? 1 : 0);
       expect(boot).toHaveBeenCalledTimes(beforeListen ? 0 : 1);
       expect(closed.close).toHaveBeenCalledTimes(3);

@@ -12,6 +12,8 @@ import { adminRooms } from "./services/admin-rooms";
 import { createLiveKitAuthorizationHandler } from "./services/LiveKitAuthorizationService";
 
 export default defineServer({
+    // index.ts coordina en un solo lugar el cierre de salas, colas y sockets.
+    gracefullyShutdown: false,
     transport: new WebSocketTransport({
         pingInterval: 5000,
         pingMaxRetries: 3,

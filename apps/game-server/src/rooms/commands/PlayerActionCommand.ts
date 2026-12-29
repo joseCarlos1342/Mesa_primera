@@ -59,6 +59,7 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
   const phase = room.state.phase;
   const game = room.currentGameId;
   const turn = room.state.turnPlayerId;
+  const transport = room.clientMap.get(client.sessionId);
   const lateralDecision = phase === 'GUERRA_LATERAL' ? room.state.lateralDecision : null;
   // La reapertura puede devolverle el turno al mismo asiento inmediatamente.
   // Un mensaje en cola de la vuelta anterior no es una decisión de la nueva.
@@ -67,6 +68,8 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
   } : null;
   const operation = room.actionQueue.then(async () => {
     if (room.state.adminPaused || room.recoveryLocked || room.financialReviewLocked) return;
+    // Descartar decisiones pendientes del transporte anterior antes del primer débito.
+    if (transport !== room.clientMap.get(client.sessionId)) return;
     // Una decisión solo vale para la partida, fase y turno en que llegó.
     if (room.isDisposedForJoin || game !== room.currentGameId || phase !== room.state.phase
         || turn !== client.sessionId || room.state.turnPlayerId !== turn) return;

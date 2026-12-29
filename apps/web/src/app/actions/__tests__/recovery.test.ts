@@ -1,9 +1,52 @@
-import { resolveRecoveredRoom } from '../recovery'
+import { readRecoveryReceipt, resolveRecoveredRoom } from '../recovery'
 import { createClient } from '@/utils/supabase/server'
 
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
 }))
+
+describe('readRecoveryReceipt', () => {
+  const userId = '00000000-1111-4444-8888-111111111111'
+  const row = { status: 'cancelled_crash', refund_cents: 500_000 }
+  function setup(data: unknown, error: Error | null = null) {
+    const rpc = jest.fn().mockResolvedValue({ data, error })
+    const getUser = jest.fn().mockResolvedValue({ data: { user: { id: userId } }, error: null })
+    jest.mocked(createClient).mockResolvedValue({ auth: { getUser }, rpc } as never)
+    return { rpc, getUser }
+  }
+
+  it('lee solo el recibo de la sesión actual para la sala solicitada', async () => {
+    const { rpc } = setup([row])
+    await expect(readRecoveryReceipt(' inicio ', userId)).resolves.toEqual({ refundCents: 500_000 })
+    expect(rpc).toHaveBeenCalledWith('read_my_recovery_receipt', { p_room_id: 'inicio' })
+    rpc.mockResolvedValueOnce({ data: [{ ...row, refund_cents: null }] })
+    await expect(readRecoveryReceipt('inicio', userId)).resolves.toEqual({ refundCents: null })
+  })
+
+  it('no consulta recibos sin sesión, tras un cambio de cuenta o con entradas inválidas', async () => {
+    const { getUser, rpc } = setup([row])
+    await expect(readRecoveryReceipt(' ', userId)).resolves.toBeNull()
+    await expect(readRecoveryReceipt('inicio', 'invalido')).resolves.toBeNull()
+    expect(getUser).not.toHaveBeenCalled()
+    getUser.mockResolvedValueOnce({ data: { user: null } })
+      .mockResolvedValueOnce({ data: { user: { id: 'otro' } } })
+      .mockResolvedValueOnce({ data: { user: { id: userId } }, error: new Error('caducó') })
+    for (let i = 0; i < 3; i++) await expect(readRecoveryReceipt('inicio', userId)).resolves.toBeNull()
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('no atribuye abonos a un reloj, un error o una respuesta ambigua', async () => {
+    const { rpc } = setup([row], new Error('sin confirmar'))
+    for (const data of [null, [], [row, row], [{ ...row, status: 'manual_review' }],
+      [{ ...row, refund_cents: 0 }], [{ ...row, refund_cents: 2.5 }]]) {
+      rpc.mockResolvedValueOnce({ data })
+      await expect(readRecoveryReceipt('inicio', userId)).resolves.toBeNull()
+    }
+    await expect(readRecoveryReceipt('inicio', userId)).resolves.toBeNull()
+    rpc.mockRejectedValueOnce(new Error('Sin conexión'))
+    await expect(readRecoveryReceipt('inicio', userId)).resolves.toBeNull()
+  })
+})
 
 describe('resolveRecoveredRoom', () => {
   beforeEach(() => {

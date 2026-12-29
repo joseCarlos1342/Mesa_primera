@@ -187,7 +187,8 @@ export function toTableView(room: {
   const meta = (room.metadata ?? {}) as Record<string, unknown>
   const db = room._dbConfig
   const isPlaceholder = meta.isPlaceholder === true
-  const capacity = Number(room.maxClients || db?.max_players || 7)
+  // Una reconexión puede ocupar temporalmente dos conexiones para una misma plaza.
+  const capacity = Number(meta.maxPlayers || room.maxClients || db?.max_players || 7)
   const occupied = isPlaceholder ? 0 : Number((meta.activePlayers as number | undefined) ?? room.clients ?? 0)
   const reserved = Number((meta.totalReservedSeats as number | undefined) ?? occupied)
   const disabledChips = Array.isArray(meta.disabledChips) ? meta.disabledChips.length : (db?.disabled_chips?.length ?? 0)

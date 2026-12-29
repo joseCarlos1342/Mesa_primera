@@ -5,7 +5,9 @@ import {
   assertPrivateCardsIsolated,
   clickReadyByUI,
   createLocalPlayers,
+  disconnectAndWaitForGame,
   dismissShowdownConcurrently,
+  enableGameDisconnect,
   getKnownGameIds,
   getWallets,
   readOwnPrivateCards,
@@ -64,6 +66,7 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
   }
 
   const discardPlan = [1, 2, 3, 4]
+  const replacementOrder: QaPlayer[] = []
   let checkedPrivacyMidHand = false
   let guerraCalls = 0
   const declarantHandsBeforeDeclare = new Map<string, string[]>()
@@ -229,6 +232,19 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
         await botarBtn.click()
         await expect(discardBanner).toBeHidden({ timeout: 10_000 })
         res.discardCounts.push(countToDrop)
+        replacementOrder.push(p)
+        if (replacementOrder.length === 4) {
+          // E-012. Al empezar la reposición, la Mano conserva tres cartas y
+          // el segundo jugador espera dos. Su turno no puede adelantarse.
+          const [first, second] = replacementOrder
+          const kept = await readOwnPrivateCards(first.page)
+          expect(kept).toHaveLength(3)
+          const room = new URL(first.page.url()).pathname.split('/').pop()!
+          await disconnectAndWaitForGame(first.page, room)
+          expect(await readOwnPrivateCards(second.page)).toHaveLength(2)
+          await expect.poll(() => assertPrivateCardsIsolated(players, 4), { timeout: 30_000 }).toBe(true)
+          expect(await readOwnPrivateCards(first.page)).toEqual(expect.arrayContaining(kept))
+        }
         acted = true
         break
       }
@@ -301,6 +317,7 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
 
     try {
       const allIds = players.map((p) => p.userId)
+      await Promise.all(players.map(p => enableGameDisconnect(p.page)))
       const roomId = await seatPlayerByUI(players[0], tableName)
       for (let i = 1; i < players.length; i++) {
         expect(await seatPlayerByUI(players[i], tableName)).toBe(roomId)

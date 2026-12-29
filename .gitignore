@@ -130,6 +130,7 @@ qa-artifacts/
 # ── Dumps de Supabase para ensayos (datos personales) ──
 supabase/rehearsal/*.sql
 !supabase/rehearsal/storage-stub.sql
+!supabase/rehearsal/benchmark.sql
 
 # ── Flujo interno de trabajo (no se publica) ──
 AGENTS.md

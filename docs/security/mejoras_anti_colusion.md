@@ -56,25 +56,17 @@ Antes de publicar el panel comercial, aplicar también las migraciones de [histo
 
 La [prueba SQL](../../supabase/tests/20261228213124_game_integrity.test.sql) reproduce dos motores concurrentes, rollback de la auditoría, permisos, umbral exacto, relaciones inválidas, notificación única y conciliación. La [medición de carga](../admin/seguimiento-rendimiento-summary-replays.md) documenta el coste local. Falta calibrar los umbrales y revisar los falsos positivos antes de considerar medidas adicionales.
 
-### 1.3 Anti-cheat en game server (hecho, pero solo rate-limiting y logging)
+### 1.3 Peticiones de sincronización de la mesa
 
-- **`AntiCheatService`** en `apps/game-server/src/services/AntiCheatService.ts`:
-  - **Rate limit por sesión WebSocket** (Redis): 30 mensajes/minuto, 10 burst/5s por tipo.
-  - **Señales** que persiste en `anti_cheat_events`:
-    - `rate_limit` y `burst` (warning) — excede velocidad.
-    - `out_of_turn` (warning) — intenta actuar fuera de turno.
-    - `invalid_payload` — payload ilegal.
-    - `server_override` (warning) — cliente mintió y el server forzó la verdad (ej. cliente dice "no tengo primera", server resuelve "sí tienes primera").
-    - `resync_abuse` — abusa de la petición de resincronización.
-  - **Escalado a `AlertService`** solo cuando la severidad es `critical`. Hoy ninguna señal se marca como `critical`.
-  - **Fails open**: si Redis cae, permite el mensaje para no bloquear gameplay.
+En la versión local, [RoomLifecycleCommand](../../apps/game-server/src/rooms/commands/RoomLifecycleCommand.ts) comprueba que quien pide sincronizar sea la conexión vigente de un asiento conectado. Solo los jugadores que participan en la mano reciben sus cartas. Una cuenta que espera la siguiente mano recibe la configuración. La supervisión administrativa queda fuera de este canal.
 
-**Limitaciones:**
+[AntiCheatService](../../apps/game-server/src/services/AntiCheatService.ts) admite hasta diez peticiones de `request-resync` en cinco segundos y treinta en un minuto por conexión. Las ventanas son móviles. Solo cuentan las peticiones aceptadas. El motor conserva hasta treinta instantes por conexión en memoria y decide antes de reenviar la mano, sin esperar a Redis ni a la base. La reconexión validada dispone de su propio cupo. Una ráfaga de peticiones descartadas no prolonga la espera.
 
-1. **Persiste señales, pero no toma acciones.** Si un jugador dispara 30 `server_override` en 20 minutos, el sistema lo loguea pero no lo kickea ni banea.
-2. **No hay umbral de strike acumulativo.** No existe "3 strikes = ban temporal" ni nada similar.
-3. **No hay alertas `critical` activas.** Todas las señales críticas requieren código nuevo en `MesaRoom` que llame a `recordSignal` con `severity: 'critical'`.
-4. **No hay prevención.** Es puramente telemetría.
+- El primer exceso registra una señal `resync_abuse` en `anti_cheat_events`. Se registra como máximo una por minuto y conexión. El motivo distingue una ráfaga de un exceso por minuto.
+- Al exceder el máximo por minuto, el motor solicita además un aviso de categoría `anti_cheat` y gravedad `warning`. El registro deduplica los avisos de la cuenta en el mismo minuto UTC. Revisar la conectividad del jugador antes de atribuir intenciones.
+- La señal y el aviso identifican la cuenta. Se omiten sala, partida, fase, cartas y datos del transporte. La columna obligatoria `session_id` recibe el texto `omitida`. Un fallo de escritura puede dejar el exceso sin registro. El límite sigue activo y las acciones de juego conservan su turno.
+
+Las [pruebas del servicio](../../apps/game-server/src/services/__tests__/AntiCheatService.test.ts) cubren los bordes de ambas ventanas y los fallos de registro. El contador genérico de mensajes en Redis existe como auxiliar. Los topes anteriores solo se aplican a la petición de sincronización. No hay sanciones automáticas por estos avisos.
 
 ### 1.4 Límites de acceso y transferencias
 

@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const mutations = [
+  ['index', 'await close("salas",', 'void close("salas",', 'CrashProcessHandlers', 'espera las salas al reiniciar'],
+  ['rooms/MesaRoom', 'this.preservingHandOnShutdown = true;', 'this.preservingHandOnShutdown = false;', 'MesaRoomBoundaries', 'espera la última captura y conserva los tres asientos'],
+  ['rooms/MesaRoom', 'return this.recoveryCheckpointQueue.then(() => undefined);', 'return;', 'MesaRoomBoundaries', 'espera la última captura y conserva los tres asientos'],
+  ['rooms/MesaRoom', 'if (!canContinue() || !rows.every(recipient))', 'if (!canContinue())', 'MesaRoomBoundaries', 'no cierra si cambia la mano en el último recibo (aporte distinto)'],
+  ['rooms/MesaRoom', 'if (!await this.requestGameClosure(gameId))', 'if (false)', 'MesaRoomBoundaries', 'no vuelve al lobby sin cierre confirmado tras devolver (rechazo)'],
   ['rooms/MesaRoom', 'if (this.closedGameId === gameId) return true;', '', 'MesaRoomBoundaries', 'el fin sin replay conserva el acuse'],
   ['rooms/MesaRoom', 'this.recoveryGameSessionReady ? this.finishPublishedHand(this.adminHandId) : undefined', 'undefined', 'MesaRoomBoundaries', 'el fin sin replay solicita el cierre del premio'],
   ['rooms/MesaRoom', 'if (closing && !await closing) return;', '', 'MesaRoomBoundaries', 'el fin sin replay confirma la partida antes de volver al lobby: confirmado'],
@@ -57,8 +62,8 @@ const mutations = [
   ['services/onesignal', "typeof responseBody.id !== 'string' || responseBody.id.trim() === ''", '!responseBody.id', 'onesignal', 'no confirma una respuesta sin identificador válido'],
   ['services/notification-dispatcher', ".eq('claim_token', row.claim_token)", '', 'notification-dispatcher', 'clasifica el fallo del intento'],
   ['services/notification-dispatcher', 'row.attempts >= MAX_ATTEMPTS', 'row.attempts > MAX_ATTEMPTS', 'notification-dispatcher', 'clasifica el fallo del intento 5'],
-  ['rooms/MesaRoom', ' || this.spectators.has(sessionId)) return;\n    const cards', ' ) return;\n    const cards', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (observador)'],
-  ['rooms/MesaRoom', 'client.sessionId !== sessionId || this.spectators.has(sessionId)', 'this.spectators.has(sessionId)', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (sesión ajena)'],
+  ['rooms/MesaRoom', '!connectedPlayer(this, client) || player.isWaiting', 'player.isWaiting', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (observador)'],
+  ['rooms/MesaRoom', 'client.sessionId !== sessionId || !connectedPlayer(this, client)', '!connectedPlayer(this, client)', 'MesaRoomBoundaries', 'no envía cartas a un transporte incorrecto (sesión ajena)'],
   ['rooms/core/DealParticipants', 'if (dealt.has(card)) return lockInterruptedDeal(room);', '', 'SorteoPhase', 'el pique no abre apuestas si dos jugadores'],
   ['rooms/core/DealParticipants', 'if (!player.connected) waiting = true;', '', 'SorteoPhase', 'COMPLETAR conserva el orden de reparto'],
   ['rooms/core/DealParticipants', 'count !== 2', 'count > 2', 'SorteoPhase', 'un pique incompleto conserva la carta'],
@@ -152,7 +157,7 @@ const mutations = [
   ['services/CrashRecoveryService', 'room.clientMap.get(client.sessionId)!==client', '!room.clientMap.has(client.sessionId)', 'recovery-boundary', 'exige al actor del turno'],
   ['app.config', 'if (!requireInternalReplayAccess(req, res)) return;\n            const replay =', 'const replay =', 'engine-http', 'una sesión de administrador'],
   ['rooms/combinations', 'index < remainder', 'index <= remainder', 'invariants', 'conserva cada centésima'],
-  ['rooms/commands/RoomLifecycleCommand', 'if (r.spectators.has(client.sessionId)) return;', '', 'invariants', 'no entrega cartas'],
+  ['rooms/commands/RoomLifecycleCommand', 'room.spectators.has(id) || ', '', 'invariants', 'no entrega cartas'],
   ['rooms/core/ConnectionManager', 'allowReconnection(client, 60)', 'allowReconnection(client, 59)', 'ConnectionManagerReconnection', 'Colyseus decide la reserva en PIQUE a los 59999'],
   ['services/SupabaseService', 'result.operation_id !== operationId || ', '', 'SupabaseFinancialFlows', 'recibo incoherente (operación ajena)'],
 ]

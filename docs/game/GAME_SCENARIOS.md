@@ -8,7 +8,7 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 
 E-018 corresponde a la confirmación de Saldos en `main`. La numeración de campaña de `beta1-demo` es independiente. Para identificar una incidencia, anotar también edición y commit.
 
-El estado de cada escenario resume las pruebas del motor. Las versiones indican dónde se documentó el cambio. Consultar el [parte de publicación](../deployment/README.md#estado-de-la-campaña) antes de atribuirlo al entorno público. E-008 cuenta con ensayo local de recuperación. Quedan la validación en destino y las pruebas integradas de E-010 a E-013.
+El estado de cada escenario resume las pruebas del motor. Las versiones indican dónde se documentó el cambio. Consultar el [parte de publicación](../deployment/README.md#estado-de-la-campaña) antes de atribuirlo al entorno público. E-008 cuenta con ensayo local de recuperación. En el clon comercial también se verificaron [gracia en pique, banda, rotación, reposiciones y expulsión](../testing/TESTING.md#tres-mesas-simultáneas-y-moderación) para E-010 a E-013. Falta la validación en destino.
 
 | ID | Fase | Escenario | Estado | Versión |
 |----|------|-----------|--------|---------|
@@ -21,10 +21,10 @@ El estado de cada escenario resume las pruebas del motor. Las versiones indican 
 | E-007 | APUESTA_4_CARTAS | Animación de recogida de cartas al naipe | ✅ Correcto | 0.7.1 |
 | E-008 | Recovery | Recuperación tras caída del servidor | Reanudación automática verificada en local, activación pendiente | 4.6.0 candidata |
 | E-009 | SHOWDOWN | Empate residual → división independiente de cada pozo | ✅ Correcto | 4.0.0 |
-| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Por verificar en destino |
-| E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
-| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Por verificar en destino |
-| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Por verificar en destino |
+| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Expulsión y devolución verificadas en local. Si ya se pagó el principal, revisión manual | Por verificar en destino |
+| E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Banda y rotación verificadas con tres jugadores en local | 4.1.0 candidata |
+| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | Reposición tras reconexión verificada en local. El bloqueo por naipe insuficiente sigue en revisión | Por verificar en destino |
+| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | Reconexión en turno verificada en local. Vencimiento cubierto en motor y SQL | Por verificar en destino |
 | E-014 | Transferencias desde la mesa | Envío fuera de mano activa | Interruptor apagado por defecto, piloto pendiente | Comercial |
 | E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Por verificar en destino |
 | E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Por verificar en destino |
@@ -91,6 +91,12 @@ Si todavía se cumple el quórum, un jugador que ya estaba desconectado al comen
 
 ## E-013: Gracia de reconexión durante PIQUE
 
+**Conexión del asiento.** Un corte conserva el asiento y retira la conexión anterior. La petición de sincronización no cambia el titular. Aunque se reutilice el identificador del asiento, el motor rechaza mensajes y cierres del transporte sustituido. Una decisión que sigue en cola al cambiar la conexión se descarta antes de iniciar el cobro. Si el cobro ya empezó se conserva el procedimiento de confirmación del recibo.
+
+Si una apuesta redujo el saldo por debajo del mínimo y el jugador vuelve sin token, la web comprueba si su cuenta tiene presencia reciente en esa mesa. Solo solicita recuperar la plaza existente. La presencia por sí sola no amplía los 60 segundos de gracia ni permite una entrada nueva. El motor exige que la plaza siga reservada y desconectada.
+
+Al regresar, el titular recupera sus cartas y la opción de paso pendiente aunque su primera petición se haya adelantado a la validación. Quien espera la siguiente mano recibe la configuración sin cartas. Las [pruebas de la conexión privada](../../apps/game-server/src/rooms/__tests__/MesaRoomBoundaries.test.ts) comprueban esas condiciones y el [límite de sincronización](../security/mejoras_anti_colusion.md#13-peticiones-de-sincronización-de-la-mesa).
+
 Un jugador desconectado conserva su lugar y no es convertido en pasador por esa desconexión durante la gracia de 60 segundos. Si es su turno, el temporizador se detiene y se reactiva al reconectar. Si vence la gracia, se retira sin agregarlo como pasador ni cobrarle banda por la desconexión; se continúa desde el siguiente asiento. La reapertura también espera al jugador desconectado que deba decidir.
 
 Tras repartir PIQUE o seleccionar Mano, la transición espera a que vuelvan los participantes desconectados y conserva la protección del roster. Las pruebas focalizadas cubren turno, reconexión, vencimiento, reapertura y transiciones. El bloqueo y la identidad de reparto siguen siendo efímeros. La banda se liquida de forma durable con `settle_pique_restart` (ver E-011).
@@ -102,6 +108,8 @@ Tras repartir PIQUE o seleccionar Mano, la transición espera a que vuelvan los 
 ## E-012: Reemplazos durante desconexión
 
 Un jugador desconectado que conserva su asiento durante la gracia de reconexión espera su turno sin consumir cartas; si vuelve, recibe solo sus reemplazos pendientes. El turno pertenece al participante del reparto, no a una nueva incorporación con el mismo `userId` o `deviceId`. Si el naipe no alcanza o una mano pendiente no suma cuatro con sus reposiciones, el motor bloquea antes de repartir. Si falta una carta entre entregas, conserva el pendiente y no avanza. El fondo ceremonial, en cambio, puede estar vacío: las manos completas pasan a Guerra sin carta del fondo. Los relojes de reposición y fondo solo avanzan una vez y para la generación vigente.
+
+**Ensayo comercial local del 28 de diciembre.** En el [lote 14](../../e2e/qa-etapa3-lote14.spec.ts), cuatro jugadores descartan una, dos, tres y cuatro cartas. Se interrumpe el enlace de la Mano al empezar la reposición. En el momento de su reconexión el segundo todavía tiene dos cartas. La Mano conserva las tres retenidas y los cuatro jugadores completan su mano sin cartas compartidas. La prueba incluye el cierre y la conciliación del ledger. Esta interrupción de cliente se ensayó con el proceso del motor en marcha.
 
 **Pruebas**: `ReemplazoDescartePhase.test.ts` cubre espera, reconexión, vencimiento, bloqueos, cambio de fase, finalización única y privacidad. El bloqueo actual vive en memoria; no acredita recuperación durable tras crash. Los demás repartos y la liquidación financiera siguen pendientes.
 
@@ -409,10 +417,14 @@ En mesa de 3 jugadores:
 
 **Cuándo se puede recuperar.** El motor guarda las cartas, el mazo, las apuestas, los asientos y el turno al entrar en una decisión estable de `PIQUE`, `APUESTA_4_CARTAS`, `DESCARTE`, `CANTICOS`, `DECLARAR_JUEGO`, `GUERRA`, `GUERRA_JUEGO` o `PIQUE_REVEAL`. PostgreSQL registra en la misma transacción la versión, el hash y la evidencia de saldos, aportes y secuencias del ledger. Al arrancar se cotejan los 28 naipes, el SHA-256 del contenido, el grupo original y la evidencia financiera.
 
+**Reinicio del motor.** Con la recuperación activa y una captura de una fase compatible, el apagado detiene el reloj antes de desconectar a los jugadores. Espera la escritura pendiente y conserva los asientos hasta el relevo o el vencimiento normal de su reserva en la base. El cierre de los transportes por el servidor no expulsa jugadores ni modifica la captura, incluso si había una reconexión de 60 segundos en curso. Al arrancar se vuelven a comprobar la mano y los movimientos.
+
+**Cierre con devolución.** Si el abandono de la mesa activa la devolución ordinaria, el motor confirma los recibos del pozo principal y del pique por separado. Antes de publicar los saldos y volver a la sala de espera, comprueba los aportes y confirma el cierre de la partida en la base, incluso con cero apuestas. Si falta una confirmación, la mesa se bloquea para revisión. El siguiente arranque descarta las partidas ya cerradas.
+
 **Regreso de los jugadores**
 
 1. El servicio abre un incidente por partida. Repetir la apertura conserva el plazo original de 120 segundos. Solo el proceso con reserva vigente puede crear y publicar la sala privada en Colyseus.
-2. La página de juego busca el destino por identidad y reintenta si el servidor todavía está iniciando. El jugador conserva su asiento aunque cambie su sesión. Cada cliente recibe sus propias cartas. La mesa rechaza espectadores, cuentas ajenas y acciones mientras espera.
+2. La página busca la sala por identidad y reintenta si el servidor todavía está iniciando. Si pierde la conexión durante la espera, el jugador recupera la cuenta regresiva original. Si abre el enlace en otra pestaña sin token, puede recuperar su plaza aunque el pique haya reducido su saldo por debajo del mínimo de entrada. El motor verifica que la plaza reservada sea suya. Cada reserva de 60 segundos permite sustituir la conexión sin crear otra plaza ni ampliar el plazo del incidente. Cada cliente recibe sus propias cartas. La mesa rechaza espectadores, cuentas ajenas y acciones mientras espera.
 3. Cuando todos tienen conexión abierta, PostgreSQL valida el orden de los asientos, vuelve a conciliar la captura y confirma la reanudación en una transacción. La mesa recupera el turno. En `DECLARAR_JUEGO` se respeta el canto sin reloj del jugador con juego y sin fichas.
 4. La mano continúa en `MesaRoom`, incluido botarse con `paso` en descarte, repartir reemplazos, revelar la carta del fondo, apostar y pagar. Las escrituras de la partida recuperada requieren el propietario, la sala y la generación vigentes. El servidor anterior pierde el permiso de escribir, pagar y cerrar.
 5. Si la sala reanudada cae de nuevo, el servicio detecta el vencimiento de ambos permisos y vuelve a abrir la espera desde la última captura confirmada. Los temporizadores de una generación anterior no pueden devolver apuestas de una partida ya reanudada.
@@ -421,6 +433,8 @@ En mesa de 3 jugadores:
 
 **Revisión manual.** Se mantiene para las capturas antiguas sin sello, una fase incompatible, una liquidación pendiente, premios ya iniciados o una diferencia de inventario, identidad, versión financiera o saldo. Un cambio posterior de secuencia invalida la prueba aunque el saldo vuelva al mismo importe. La recuperación parte de la última captura estable confirmada. Las animaciones y las operaciones sin confirmación requieren especial atención.
 
-**Pruebas.** El [ensayo local](../testing/TESTING.md#e2e-de-recuperación-tras-una-caída) verifica las ocho fases, dos caídas, el relevo entre procesos, la pérdida del acuse de reanudación, el pago final y la devolución con un ausente. El [contrato SQL](../../supabase/tests/20261228185048_automatic_game_recovery.test.sql) cubre permisos, visibilidad, plazo, reversión e idempotencia.
+**Recibo del jugador.** Al cerrar la sala de espera, la web consulta [`read_my_recovery_receipt`](../../supabase/migrations/20261229035800_player_recovery_receipt.sql) con la sesión del jugador. Solo una cancelación por vencimiento con partida terminada acredita el cierre. El importe requiere un recibo completado y el crédito correspondiente de la misma cuenta, partida, operación y cuantía. Si el reloj llega a cero sin confirmación, la pantalla ofrece ver movimientos o volver a las mesas sin anunciar un abono.
+
+**Pruebas.** El [ensayo local](../testing/TESTING.md#e2e-de-recuperación-tras-una-caída) verifica las ocho fases, dos caídas, el relevo entre procesos, la pérdida del acuse de reanudación, el pago final y la devolución con un ausente. El [ensayo en Chromium](../testing/TESTING.md#caída-y-reinicio-con-tres-o-siete-jugadores-en-chromium) corta el motor tras el primer pique y comprueba la cuenta regresiva, las cartas y el turno con la mesa llena. El [contrato SQL](../../supabase/tests/20261228185048_automatic_game_recovery.test.sql) cubre permisos, visibilidad, plazo, reversión e idempotencia. La [prueba del recibo](../../supabase/tests/20261229035800_player_recovery_receipt.test.sql) comprueba la separación entre cuentas y rechaza un débito como prueba de devolución.
 
 La ruta privada de `RecoveredDiscardRoom` de las migraciones `20261122010000` a `20261203000000` permanece como prueba de compatibilidad. Sus recibos parciales no autorizan pagos ni publican una mesa.

@@ -72,6 +72,7 @@ SUITE = [
     ('20261228213124_game_integrity.test.sql', 'game_integrity_test'),
     ('20261229011030_admin_alert_feed.test.sql', 'alert_feed_test'),
     ('20261229015051_transfer_lookup_limits.test.sql', 'lookup_limit_test'),
+    ('20261229035800_player_recovery_receipt.test.sql', 'recovery_receipt_test'),
     ('20261229044902_commercial_ledger_reconciliation.test.sql', 'commercial_ledger_test'),
     ('20261229044902_commercial_ledger_reconciliation_races.test.sql', 'commercial_ledger_races'),
     ('20261229051314_admin_shared_device_directory.test.sql', 'shared_device_directory_test'),
@@ -142,7 +143,7 @@ def main() -> None:
     ap.add_argument('--data', type=pathlib.Path)
     ap.add_argument('--after', default='20261107180947')
     ap.add_argument('--restore-drill', action='store_true')
-    ap.add_argument('--benchmark', action='store_true', help='Medir repeticiones e integridad con datos sintéticos')
+    ap.add_argument('--benchmark', action='store_true', help='Medir recibos de recuperación, repeticiones e integridad con datos sintéticos')
     args = ap.parse_args()
     if args.benchmark and args.data:
         ap.error('El ensayo de rendimiento requiere una copia de solo esquema')
@@ -227,6 +228,8 @@ def main() -> None:
             run(f'clon {db}', f'CREATE DATABASE {db} TEMPLATE postgres')
             created.add(db)
         sql = (TESTS / name).read_text().replace('\\set ON_ERROR_STOP on', '')
+        if args.benchmark and db == 'recovery_receipt_test':
+            sql = '\\set benchmark_recovery on\n' + sql
         run(name, sql, db)
 
     if args.restore_drill:

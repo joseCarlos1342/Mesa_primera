@@ -19,9 +19,15 @@ Las entradas siguientes conservan los nombres propuestos y resultados de cada fe
 
 En [E-009](GAME_SCENARIOS.md#e-009-empate-residual--división-de-cada-pozo), la liquidación comprueba el recibo del premio antes de reintentarlo. ID-27 cubre el cambio de titular, una comisión ausente y dos solicitudes concurrentes. La mejora requiere la [migración compartida de premios](../../supabase/migrations/20261229123038_validar_recibo_premio.sql).
 
+## v4.7.0 · 2026-12-29 · propuesta local, sin publicar
+
+En [E-013](GAME_SCENARIOS.md#e-013-gracia-de-reconexión-durante-pique), solo la conexión vigente puede actuar o pedir sus cartas. La anterior deja de recibirlas durante la gracia y sus mensajes tardíos no ocupan ni liberan el asiento. Se limita la frecuencia de sincronización por conexión y se devuelve la decisión privada de paso al reconectar.
+
 ## v4.6.0 · 2026-12-28 · candidata local
 
 [E-008](GAME_SCENARIOS.md#e-008-crash-recovery-con-roster-bloqueado) incorpora la captura con evidencia financiera, el regreso de los titulares por identidad, la renovación del permiso de la sala y el cierre idempotente al vencer el plazo. La migración `20261228185048` precede a la activación de `MESA_AUTOMATIC_RECOVERY` en el motor. La validación corresponde al entorno local.
+
+Una mesa llena admite el regreso simultáneo por identidad durante los 60 segundos de gracia. El aforo del lobby sigue siendo de siete jugadores. En la [prueba de recuperación](../testing/TESTING.md#e2e-de-recuperación-tras-una-caída), un titular pierde la conexión durante la espera y vuelve después de los otros seis sin duplicar el primer cobro.
 
 ## v4.5.0 · 2026-12-21 · referencia histórica
 

@@ -2,11 +2,72 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+import signal
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from e2e import ensayo
+
+
+class ReinicioLocal(unittest.TestCase):
+    def setUp(self):
+        self.game = Mock(pid=1401)
+        self.game.poll.return_value = None
+        self.log = Mock()
+        self.groups = patch.object(ensayo.os, "getpgid", return_value=self.game.pid)
+        self.signals = patch.object(ensayo.os, "killpg")
+        self.group = self.groups.start()
+        self.send = self.signals.start()
+        self.addCleanup(self.groups.stop)
+        self.addCleanup(self.signals.stop)
+
+    def test_rechaza_un_proceso_ajeno_terminado_o_un_modo_desconocido(self):
+        for mode, group, code in [("recovery", 1402, None), ("restart", 1401, 0), ("otro", 1401, None)]:
+            self.game.poll.return_value = code
+            self.group.return_value = group
+            with self.subTest(mode=mode), self.assertRaises(SystemExit):
+                ensayo.interrupt_engine(self.game, mode, self.log)
+        self.send.assert_not_called()
+
+    def test_caida_exige_confirmacion_de_la_senal(self):
+        self.game.wait.return_value = -signal.SIGKILL
+        ensayo.interrupt_engine(self.game, "recovery", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGKILL)
+        self.game.wait.return_value = 0
+        with self.assertRaises(SystemExit):
+            ensayo.interrupt_engine(self.game, "recovery", self.log)
+
+    def test_vencimiento_con_ausente_exige_una_caida_real(self):
+        self.game.wait.return_value = -signal.SIGKILL
+        ensayo.interrupt_engine(self.game, "refund", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGKILL)
+        self.game.wait.return_value = 0
+        with self.assertRaises(SystemExit):
+            ensayo.interrupt_engine(self.game, "refund", self.log)
+
+    def test_mesa_llena_ejecuta_siete_sesiones_y_una_caida_real(self):
+        self.game.wait.return_value = -signal.SIGKILL
+        ensayo.interrupt_engine(self.game, "recovery-seven", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGKILL)
+        prior = {"E2E_RECOVERY_ABSENCE": "1", "E2E_RECOVERY_PLAYERS": "3"}
+        seven = ensayo.recovery_settings(prior, "recovery-seven")
+        self.assertEqual(seven, {"E2E_RECOVERY_ABSENCE": "0", "E2E_RECOVERY_PLAYERS": "7"})
+        for mode in ["restart", "recovery", "refund"]:
+            standard = ensayo.recovery_settings(seven, mode)
+            self.assertEqual(standard["E2E_RECOVERY_PLAYERS"], "3")
+            self.assertEqual(standard["E2E_RECOVERY_ABSENCE"], "1" if mode == "refund" else "0")
+        self.assertEqual(seven["E2E_RECOVERY_PLAYERS"], "7")
+
+    def test_el_fin_del_lanzador_no_confirma_el_cierre_de_las_salas(self):
+        self.game.wait.return_value = -signal.SIGTERM
+        self.log.read_bytes.return_value = "[shutdown] Saliendo con código 0\n".encode()
+        ensayo.interrupt_engine(self.game, "restart", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGTERM)
+        for output in ("", "[shutdown] Saliendo con código 1\n"):
+            self.log.read_bytes.return_value = output.encode()
+            with self.subTest(output=output), patch.object(ensayo.time, "monotonic", side_effect=[1, 40]), self.assertRaises(SystemExit):
+                ensayo.interrupt_engine(self.game, "restart", self.log)
 
 
 class Evidencia(unittest.TestCase):

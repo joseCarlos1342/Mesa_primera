@@ -11,11 +11,21 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "http://127.0.0.1:"
 EDITION = json.loads((ROOT / "__tests__/limits.json").read_text())["edition"]
+INTERRUPTIONS = {
+    "recovery": signal.SIGKILL, "recovery-seven": signal.SIGKILL,
+    "refund": signal.SIGKILL, "restart": signal.SIGTERM,
+}
+
+
+def recovery_settings(env, mode):
+    return dict(env, E2E_RECOVERY_ABSENCE="1" if mode == "refund" else "0",
+                E2E_RECOVERY_PLAYERS="7" if mode == "recovery-seven" else "3")
 
 
 def require(value, message):
@@ -181,6 +191,25 @@ def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None)
     return inventory
 
 
+def interrupt_engine(game, mode, log):
+    # El PID proviene del hijo creado con start_new_session. El navegador
+    # solo marca el momento del corte, nunca el proceso ni la señal.
+    require(mode in INTERRUPTIONS and game.poll() is None and os.getpgid(game.pid) == game.pid,
+            "El motor de ensayo no tiene un grupo propio o el modo es inválido")
+    os.killpg(game.pid, INTERRUPTIONS[mode])
+    if INTERRUPTIONS[mode] == signal.SIGKILL:
+        require(game.wait(timeout=10) == -signal.SIGKILL, "No se pudo confirmar la caída")
+    else:
+        # pnpm puede terminar por la señal antes de que el proceso Node
+        # complete onDispose. El motor tiene un límite interno de 30 s.
+        deadline = time.monotonic() + 35
+        game.wait(timeout=35)
+        while "[shutdown] Saliendo con código 0".encode() not in log.read_bytes().splitlines():
+            require(time.monotonic() < deadline, "El motor no confirmó el cierre de las salas")
+            time.sleep(0.1)
+    print(f"Corte confirmado con {INTERRUPTIONS[mode].name} tras la apuesta de pique", flush=True)
+
+
 def exercise(work, mode, sha, evidence):
     env = dict(os.environ)
     with ExitStack() as stack:
@@ -210,21 +239,50 @@ def exercise(work, mode, sha, evidence):
                                   "select public.beta_campaign_active('local')"],
                                  env=env, stdout=sp.PIPE, stderr=log)
             require(enabled.returncode == 0 and enabled.stdout.strip() == b"t", "Campaña local inactiva")
-        game = start("game", "pnpm", "--filter", "game-server", "exec", "tsx", "../../e2e/helpers/servidor-local.ts")
-        ready(game, HOST + "2567/health")
+
+        def motor(name):
+            proc = start(name, "pnpm", "--filter", "game-server", "exec", "tsx", "../../e2e/helpers/servidor-local.ts")
+            ready(proc, HOST + "2567/health")
+            return proc
+
+        if mode in INTERRUPTIONS:
+            require(EDITION == "main" and env.get("E2E_SCRIPTED_DEALS") == "local",
+                    "La caída controlada requiere el ensayo comercial local")
+            env["MESA_AUTOMATIC_RECOVERY"] = "true"
+        game = motor("game")
         # Liberar las compilaciones de Next entre vueltas. Redis y el motor se
         # conservan para que una fuga de plazas afecte a las siguientes pruebas.
         def browser_suite(name, selectors, settings, minimum, expected=None):
+            nonlocal game
             with service("env", "NODE_OPTIONS=--max-old-space-size=6144",
                          "pnpm", "--filter", "web", "exec", "next", "dev", "--turbopack",
                          "--hostname", "127.0.0.1", "--port", "3000",
                          env=env, log=work / ("web-" + name + ".log")) as web:
                 ready(web, HOST + "3000/login/player")
-                cases = run_suite(name, selectors, settings, work, sha, evidence, minimum, expected)
+                if mode in INTERRUPTIONS:
+                    marker = work / "pique-confirmado"
+                    require(not marker.exists(), "Ya existe una marca de caída")
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        suite = pool.submit(run_suite, name, selectors, dict(settings, E2E_CRASH_MARKER=str(marker)),
+                                            work, sha, evidence, minimum, expected)
+                        while not marker.exists() and not suite.done():
+                            time.sleep(0.05)
+                        if suite.done():
+                            suite.result()
+                            require(False, "El escenario terminó sin pedir la caída")
+                        interrupt_engine(game, mode, work / "game.log")
+                        # Permitir que el cliente encuentre el motor aún fuera de servicio.
+                        time.sleep(6)
+                        game = motor("game-reinicio")
+                        cases = suite.result()
+                else:
+                    cases = run_suite(name, selectors, settings, work, sha, evidence, minimum, expected)
                 require(all(proc.poll() is None for proc in (redis, game, web)),
                         "Un servicio se detuvo durante la prueba")
                 return cases
 
+        if mode in INTERRUPTIONS:
+            browser_suite("recuperacion", ["--project=recuperacion"], recovery_settings(env, mode), 1)
         if mode in ("full", "multiplayer", "once"):
             expected = None
             for number in range(1, 2 if mode == "once" else 11):
@@ -288,7 +346,8 @@ def launch(mode):
             require(proxy.poll() is None and link.is_socket(), "No se creó el canal local")
         started = datetime.now(timezone.utc)
         stamp = started.strftime("%Y%m%dT%H%M%SZ")
-        evidence = ROOT / "coverage/e2e" / sha / (stamp + "-" + secrets.token_hex(4))
+        folder = "coverage/e008" if mode in INTERRUPTIONS else "coverage/e2e"
+        evidence = ROOT / folder / sha / (stamp + "-" + secrets.token_hex(4))
         evidence.mkdir(parents=True, exist_ok=False)
         paths = [evidence, work]
         cmd = ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--dev", "/dev", "--proc", "/proc",
@@ -329,7 +388,7 @@ if __name__ == "__main__":
     os.chdir(ROOT)
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once", "verify"), default="full", nargs="?")
+    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once", *INTERRUPTIONS, "verify"), default="full", nargs="?")
     mode = parser.parse_args().mode
     if mode == "verify":
         verify_candidate()
