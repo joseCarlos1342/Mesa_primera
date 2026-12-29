@@ -6,7 +6,6 @@ import { redirect } from 'next/navigation'
 import { createClient, createAdminClient } from '@/utils/supabase/server'
 import { enforceSessionPolicy } from '../auth-actions-helpers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
-import { checkRateLimit } from '@/utils/redis'
 import { verifyTurnstile } from '@/lib/security/turnstile'
 import {
   completeGoogleRegistration,
@@ -35,10 +34,6 @@ jest.mock('@/lib/security/turnstile', () => ({
 
 jest.mock('@/app/actions/anti-fraud', () => ({
   enforceRateLimiting: jest.fn().mockResolvedValue({ success: true }),
-}))
-
-jest.mock('@/utils/redis', () => ({
-  checkRateLimit: jest.fn().mockResolvedValue({ success: true, limit: 1, remaining: 0, reset: 60 }),
 }))
 
 jest.mock('next/headers', () => ({
@@ -127,6 +122,37 @@ describe('OTP y PIN auth actions', () => {
 
   afterEach(() => {
     jest.restoreAllMocks()
+  })
+
+  it.each([
+    ['login_player', loginWithPin, 5, { phone: TEST_PHONE_LOCAL, pin: '012345' }],
+    ['verify_otp', verifyOtp, 5, { phone: TEST_PHONE_E164, token: '012345' }],
+    ['pin_recovery', startPinRecovery, 3, { phone: TEST_PHONE_LOCAL }],
+  ] as const)('aplica un segundo límite a %s por número normalizado', async (action, run, limit, input) => {
+    const guard = jest.mocked(enforceRateLimiting)
+    guard.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ error: 'Espera' })
+    await expect(run(null, formData(input))).resolves.toEqual({ error: 'Espera' })
+    expect(guard).toHaveBeenLastCalledWith(action, limit, 300, TEST_PHONE_E164)
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it.each([registerPlayer, completeGoogleRegistration])('comparte el cupo horario de altas por IP entre los dos métodos', async register => {
+    const guard = jest.mocked(enforceRateLimiting)
+    guard.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ error: 'Espera' })
+    const data = formData({ phone: TEST_PHONE_LOCAL, fullName: 'Juan Perez', nickname: 'PruebaLocal' })
+    await expect(register(null, data)).resolves.toEqual({ error: 'Espera' })
+    expect(guard).toHaveBeenLastCalledWith('register_hourly', 21, 3600)
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it('comprueba el titular de la sesión antes de modificar la clave', async () => {
+    const supabase = buildSupabase()
+    jest.mocked(createClient).mockResolvedValue(supabase as never)
+    const guard = jest.mocked(enforceRateLimiting)
+    guard.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ error: 'Espera' })
+    await expect(setPlayerPin(null, formData({ pin: '012345', pinConfirm: '012345' }))).resolves.toEqual({ error: 'Espera' })
+    expect(guard).toHaveBeenLastCalledWith('set_pin', 5, 300, 'user-123')
+    expect(supabase.auth.updateUser).not.toHaveBeenCalled()
   })
 
   it('verifyOtp sincroniza el teléfono verificado por Auth y redirige a PIN', async () => {
@@ -745,11 +771,8 @@ describe('OTP y PIN auth actions', () => {
     await expect(loginWithPhone(null, formData({ phone: TEST_PHONE_LOCAL }))).resolves.toEqual({
       error: 'Si el número está registrado, recibirás un SMS. De lo contrario, regístrate primero.',
     })
-    expect(consoleErrSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[AUTH_RECOVERY] No fue posible consultar perfil por teléfono'),
-      TEST_PHONE_E164,
-      'rls select denied',
-    )
+    expect(consoleErrSpy).toHaveBeenCalledWith(expect.stringContaining('[AUTH_RECOVERY] No fue posible consultar perfil por teléfono'))
+    expect(JSON.stringify(consoleErrSpy.mock.calls)).not.toContain(TEST_PHONE_E164)
   })
 
   it('loginWithPhone considera la recuperación ya aplicada cuando Supabase indica already registered', async () => {
@@ -1218,11 +1241,11 @@ describe('OTP y PIN auth actions', () => {
       ;(enforceRateLimiting as jest.Mock).mockResolvedValueOnce({ success: false, error: 'Demasiados intentos.' })
       await expect(resendOtp(TEST_PHONE_E164, 'login')).resolves.toEqual({ error: 'Demasiados intentos.' })
 
-      ;(checkRateLimit as jest.Mock).mockResolvedValueOnce({ success: false, limit: 1, remaining: 0, reset: 60 })
+      jest.mocked(enforceRateLimiting).mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ error: 'Espera' })
       await expect(resendOtp(TEST_PHONE_E164, 'login')).resolves.toEqual({
         error: 'Espera 60 segundos antes de solicitar otro código.',
       })
-      expect(checkRateLimit).toHaveBeenCalledWith(`rate_limit:resend_otp_phone:${TEST_PHONE_E164}`, 1, 60)
+      expect(enforceRateLimiting).toHaveBeenCalledWith('resend_otp_phone', 1, 60, TEST_PHONE_E164)
 
       supabase.auth.signInWithOtp.mockResolvedValueOnce({ error: null })
       await expect(resendOtp(TEST_PHONE_LOCAL, 'register')).resolves.toEqual({ ok: true })

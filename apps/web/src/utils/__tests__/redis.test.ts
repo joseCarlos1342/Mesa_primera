@@ -8,8 +8,6 @@ class MockRedis {
   static publish = jest.fn()
   static setex = jest.fn()
   static get = jest.fn()
-  static incr = jest.fn()
-  static expire = jest.fn()
   static eval = jest.fn()
   static call = jest.fn()
 
@@ -34,14 +32,6 @@ class MockRedis {
 
   get(key: string) {
     return MockRedis.get(key)
-  }
-
-  incr(key: string) {
-    return MockRedis.incr(key)
-  }
-
-  expire(key: string, seconds: number) {
-    return MockRedis.expire(key, seconds)
   }
 
   eval(script: string, keyCount: number, key: string, windowSecs: number) {
@@ -116,35 +106,57 @@ describe('redis utils', () => {
     await expect(checkRateLimit('ip:1', 2, 60)).resolves.toEqual({ success: false, limit: 2, remaining: 0, reset: 60 })
   })
 
+  it('libera intentos en el instante de vencimiento, sin ampliar la ventana con cada solicitud', async () => {
+    const { checkRateLimit } = await loadRedisModule()
+    expect((await checkRateLimit('cuenta', 1, 2)).success).toBe(true)
+    jest.mocked(Date.now).mockReturnValue(2999)
+    expect((await checkRateLimit('cuenta', 1, 2)).success).toBe(false)
+    jest.mocked(Date.now).mockReturnValue(3000)
+    expect((await checkRateLimit('cuenta', 1, 2)).success).toBe(true)
+  })
+
+  it('acota la memoria sin expulsar contadores vigentes y reutiliza los que caducan', async () => {
+    const { checkRateLimit } = await loadRedisModule()
+    for (let n = 0; n < 10_000; n++) await checkRateLimit('cuenta:' + n, 1, n === 0 ? 300 : 60)
+    expect((await checkRateLimit('nueva', 2, 60)).success).toBe(false)
+    expect((await checkRateLimit('cuenta:0', 1, 300)).success).toBe(false)
+    jest.mocked(Date.now).mockReturnValue(61_000)
+    expect((await checkRateLimit('nueva', 2, 60)).success).toBe(true)
+    expect((await checkRateLimit('cuenta:0', 1, 300)).success).toBe(false)
+  })
+
   it('publica, setea expiracion y limita usando Redis configurado', async () => {
     MockRedis.publish.mockResolvedValue(1)
     MockRedis.setex.mockResolvedValue('OK')
-    MockRedis.incr.mockResolvedValueOnce(1).mockResolvedValueOnce(3)
-    MockRedis.expire.mockResolvedValue(1)
+    MockRedis.eval.mockResolvedValueOnce(1).mockResolvedValueOnce(3)
 
     const { checkRateLimit, redis } = await loadRedisModule('redis://localhost:6380')
 
     expect(redisInstances[0]).toMatchObject({
       url: 'redis://localhost:6380',
-      options: { lazyConnect: true, enableOfflineQueue: false, maxRetriesPerRequest: 1 },
+      options: {
+        lazyConnect: true, enableOfflineQueue: false, maxRetriesPerRequest: 1,
+        commandTimeout: 3000, autoResendUnfulfilledCommands: false,
+      },
     })
     await expect(redis.publish('support', 'hola')).resolves.toBe(1)
     await expect(redis.setex('session', 30, '1')).resolves.toBe('OK')
     MockRedis.get.mockResolvedValue('1')
     await expect(redis.get('session')).resolves.toBe('1')
     await expect(checkRateLimit('ip:2', 2, 60)).resolves.toEqual({ success: true, limit: 2, remaining: 1, reset: 60 })
-    expect(MockRedis.expire).toHaveBeenCalledWith('ip:2', 60)
+    expect(MockRedis.eval).toHaveBeenCalledWith(expect.stringMatching(/INCR[\s\S]*TTL[\s\S]*EXPIRE/), 1, 'ip:2', 60)
     await expect(checkRateLimit('ip:2', 2, 60)).resolves.toEqual({ success: false, limit: 2, remaining: 0, reset: 60 })
   })
 
   it('cae a memoria si Redis falla durante rate limit', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
-    MockRedis.incr.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    MockRedis.eval.mockRejectedValueOnce(new Error('ECONNREFUSED'))
 
     const { checkRateLimit } = await loadRedisModule('redis://localhost:6380')
 
     await expect(checkRateLimit('ip:fallback', 1, 10)).resolves.toEqual({ success: true, limit: 1, remaining: 0, reset: 10 })
-    expect(warn).toHaveBeenCalledWith('[REDIS_FALLBACK] Redis error in rate limit — using memory fallback:', 'ECONNREFUSED')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[REDIS_FALLBACK]'))
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('ECONNREFUSED')
   })
 
   it('falla cerrado cuando el rate limit distribuido no tiene Redis', async () => {
@@ -228,7 +240,6 @@ describe('redis utils', () => {
       return new Promise(resolve => { ready = resolve })
     })
     MockRedis.eval.mockResolvedValue(1)
-    MockRedis.incr.mockResolvedValue(1)
     const results = Promise.all([
       redis.setex('supervision:sala:token', 60, 'valor'),
       redis.get('voice-muted:sala:jugador'),
@@ -238,13 +249,15 @@ describe('redis utils', () => {
       checkDistributedRateLimit('ip:dos', 1, 10),
     ])
     await Promise.resolve()
-    const commands = [MockRedis.setex, MockRedis.get, MockRedis.publish, MockRedis.call, MockRedis.incr, MockRedis.eval]
+    const commands = [MockRedis.setex, MockRedis.get, MockRedis.publish, MockRedis.call]
+    expect(MockRedis.eval).not.toHaveBeenCalled()
     for (const command of commands) expect(command).not.toHaveBeenCalled()
     expect(client.connect).toHaveBeenCalledTimes(1)
     client.status = 'ready'
     ready()
     await results
     for (const command of commands) expect(command).toHaveBeenCalledTimes(1)
+    expect(MockRedis.eval).toHaveBeenCalledTimes(2)
   })
 
   it('si falla la apertura no ejecuta ni reenvía las operaciones pendientes', async () => {

@@ -290,6 +290,22 @@ describe('passkey-actions', () => {
     expect(redisSetex).toHaveBeenCalledWith(expect.stringMatching(/^webauthn:challenge:/), 120, expect.stringContaining('authentication'))
   })
 
+  it('limita la verificación por el titular registrado del dispositivo antes de validar o abrir sesión', async () => {
+    const admin = adminClientWithFrom(jest.fn((table: string) => query({
+      data: table === 'user_devices'
+        ? { user_id: 'user-1', credential_id: 'credential-1', public_key: 'prueba', sign_count: 7 }
+        : { id: 'user-1', phone: '+573001234567' },
+      error: null,
+    })))
+    createAdminClient.mockResolvedValue(admin)
+    enforceRateLimiting.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ error: 'Espera' })
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ error: 'Espera' })
+    expect(enforceRateLimiting).toHaveBeenLastCalledWith('passkey_login_verify', 5, 300, 'user-1')
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
+    expect(admin.auth.admin.generateLink).not.toHaveBeenCalled()
+  })
+
   it('rechaza opciones de login por rate limit o sin dispositivos confiables', async () => {
     const { getPasskeyLoginOptions } = await import('../passkey-actions')
 

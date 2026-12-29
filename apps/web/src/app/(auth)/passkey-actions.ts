@@ -267,6 +267,9 @@ export async function verifyPasskeyLogin(
     return { error: 'Dispositivo no coincide con el teléfono.' }
   }
 
+  const account = await enforceRateLimiting('passkey_login_verify', 5, 300, device.user_id)
+  if (!account.success) return { error: account.error }
+
   let verification
   try {
     verification = await verifyAuthenticationResponse({

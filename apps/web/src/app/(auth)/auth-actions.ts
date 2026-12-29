@@ -4,7 +4,6 @@ import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
-import { checkRateLimit } from '@/utils/redis'
 import {
   registerPlayerSchema,
   loginPlayerSchema,
@@ -173,7 +172,7 @@ async function getPhoneProfileCandidate(phone: string) {
     .maybeSingle()
 
   if (error) {
-    console.error('[AUTH_RECOVERY] No fue posible consultar perfil por teléfono (%s): %s', phone, error.message)
+    console.error('[AUTH_RECOVERY] No fue posible consultar perfil por teléfono.')
     return null
   }
 
@@ -233,11 +232,11 @@ async function provisionMissingPhoneAuthUser(phone: string) {
       return { recovered: true as const, reason: 'already_exists' as const }
     }
 
-    console.error('[AUTH_RECOVERY] No fue posible crear auth.user faltante para %s: %s', phone, createError.message)
+    console.error('[AUTH_RECOVERY] No fue posible restaurar el acceso.')
     return { recovered: false as const, reason: 'create_failed' as const }
   }
 
-  console.info('[AUTH_RECOVERY] Usuario auth restaurado para teléfono %s', phone)
+  console.info('[AUTH_RECOVERY] Acceso restaurado.')
 
   return { recovered: true as const, reason: 'created' as const }
 }
@@ -270,6 +269,9 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
+  const hourly = await enforceRateLimiting('register_hourly', 21, 3600)
+  if (!hourly.success) return { error: hourly.error }
+
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
@@ -293,8 +295,6 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   })
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en registro (%s): %s', phone, error.message, error)
-
     if (isSupabaseLegacyKeyDisabled(error.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
     }
@@ -334,8 +334,11 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
-  const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
+  const account = await enforceRateLimiting('login_player', 5, 300, phone)
+  if (!account.success) return { error: account.error }
+
+  const supabase = await createClient()
 
   // Authenticate with password (PIN)
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -344,7 +347,7 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
   })
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en login PIN (%s): %s', phone, error.message)
+    console.error('[AUTH_ERROR] Falló el acceso con clave.')
     if (isSupabaseLegacyKeyDisabled(error.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
     }
@@ -395,7 +398,7 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
   })
 
   if (otpError) {
-    console.error('[AUTH_ERROR] Error enviando OTP para 2FA (%s): %s', phone, otpError.message)
+    console.error('[AUTH_ERROR] Falló el envío del código del dispositivo.')
 
     if (isSupabaseLegacyKeyDisabled(otpError.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
@@ -460,7 +463,7 @@ export async function loginWithPhone(prevState: unknown, formData: FormData) {
   }
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en login (%s): %s', phone, error.message)
+    console.error('[AUTH_ERROR] Falló el acceso con SMS.')
 
     if (isSupabaseLegacyKeyDisabled(error.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
@@ -494,6 +497,9 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
   if (!tokenParsed.success) {
     return { fieldErrors: { token: tokenParsed.error.issues?.[0]?.message ?? 'Código inválido' } }
   }
+
+  const account = await enforceRateLimiting('verify_otp', 5, 300, normalizePhone(phone))
+  if (!account.success) return { error: account.error }
 
   const supabase = await createClient()
 
@@ -575,7 +581,7 @@ export async function resendOtp(
   if (!rlIp.success) return { error: rlIp.error ?? 'Demasiados intentos. Espera antes de volver a intentar.' }
 
   // Cuota por teléfono independiente de la IP para evitar abuso distribuido (CWE-799).
-  const rlPhone = await checkRateLimit(`rate_limit:resend_otp_phone:${phone}`, 1, 60)
+  const rlPhone = await enforceRateLimiting('resend_otp_phone', 1, 60, phone)
   if (!rlPhone.success) return { error: 'Espera 60 segundos antes de solicitar otro código.' }
 
   const supabase = await createClient()
@@ -878,6 +884,9 @@ export async function setPlayerPin(prevState: unknown, formData: FormData) {
     redirect('/login/player')
   }
 
+  const account = await enforceRateLimiting('set_pin', 5, 300, user.id)
+  if (!account.success) return { error: account.error }
+
   // Set the password (PIN) on the auth user
   const { error } = await supabase.auth.updateUser({
     password: parsed.data.pin,
@@ -924,8 +933,11 @@ export async function startPinRecovery(prevState: unknown, formData: FormData) {
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
-  const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
+  const account = await enforceRateLimiting('pin_recovery', 3, 300, phone)
+  if (!account.success) return { error: account.error }
+
+  const supabase = await createClient()
 
   // Check if phone exists
   const { data: phoneExists } = await supabase.rpc('check_phone_exists', { p_phone: phone })
@@ -1023,6 +1035,9 @@ export async function completeGoogleRegistration(prevState: unknown, formData: F
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
+  const hourly = await enforceRateLimiting('register_hourly', 21, 3600)
+  if (!hourly.success) return { error: hourly.error }
+
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
@@ -1105,7 +1120,7 @@ export async function completeGoogleRegistration(prevState: unknown, formData: F
   })
 
   if (otpError) {
-    console.error('[GOOGLE_REG] OTP send failed for %s: %s', phone, otpError.message)
+    console.error('[GOOGLE_REG] Falló el envío del código.')
     if (isOtpProviderDisabled(otpError.message)) {
       return { error: 'El servicio de SMS no está disponible. Inténtalo más tarde.' }
     }
