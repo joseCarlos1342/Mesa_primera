@@ -116,3 +116,69 @@ describe('proxy', () => {
     expect(response.headers.get('Content-Security-Policy')).toContain("script-src")
   })
 })
+
+describe('QR permanente del club', () => {
+  const env = process.env
+  beforeEach(() => {
+    process.env = { ...env }
+    delete process.env.MESA_QR_DESTINO
+    delete process.env.MESA_BETA_WEB_ORIGIN
+    jest.clearAllMocks()
+  })
+  afterEach(() => { process.env = env })
+
+  const abrir = (method = 'GET') => proxy(new NextRequest(
+    'https://primerariveradalos4ases.com/jugar?next=https://otro.example', { method },
+  ))
+
+  it.each([undefined, 'espera', 'incorrecto', 'beta'])('muestra la invitación pública sin destino válido (%s)', async modo => {
+    if (modo) process.env.MESA_QR_DESTINO = modo
+    const res = await abrir()
+    expect(res.status).toBe(200)
+    expect(res.headers.get('x-middleware-next')).toBe('1')
+    expect(res.headers.get('Content-Security-Policy')).toContain('script-src')
+    expect(res.headers.get('cache-control')).toContain('no-store')
+    expect(mockUpdateSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['http://beta.primerariveradalos4ases.com', 'https://beta.primerariveradalos4ases.com.otro.example',
+    'https://otro.example@beta.primerariveradalos4ases.com', 'https://beta.primerariveradalos4ases.com/ruta',
+    'https://primerariveradalos4ases.com', 'https://www.primerariveradalos4ases.com',
+    'https://beta.primerariveradalos4ases.com:8443', 'https://beta.primerariveradalos4ases.com?next=/',
+    'https://beta.primerariveradalos4ases.com#registro',
+  ])('descarta un origen no dedicado o inseguro %s', async origin => {
+    process.env.MESA_QR_DESTINO = 'beta'
+    process.env.MESA_BETA_WEB_ORIGIN = origin
+    expect((await abrir()).headers.get('location')).toBeNull()
+  })
+
+  it.each(['GET', 'HEAD'])('envía %s al registro de la beta sin copiar parámetros', async method => {
+    process.env.MESA_QR_DESTINO = 'beta'
+    process.env.MESA_BETA_WEB_ORIGIN = 'https://beta.primerariveradalos4ases.com'
+    const res = await abrir(method)
+    expect(res.status).toBe(307)
+    expect(res.headers.get('location')).toBe('https://beta.primerariveradalos4ases.com/register/player')
+    expect(res.headers.get('cache-control')).toContain('no-store')
+  })
+
+  it('admite el subdominio numerado y descarta los parámetros del visitante', async () => {
+    process.env.MESA_QR_DESTINO = 'beta'
+    process.env.MESA_BETA_WEB_ORIGIN = 'https://beta1.primerariveradalos4ases.com'
+    const res = await abrir()
+    expect(res.headers.get('location')).toBe('https://beta1.primerariveradalos4ases.com/register/player')
+    expect(mockUpdateSession).not.toHaveBeenCalled()
+  })
+
+  it('permite volver a la web oficial sin cambiar el video', async () => {
+    process.env.MESA_QR_DESTINO = 'oficial'
+    const res = await abrir()
+    expect(res.status).toBe(307)
+    expect(res.headers.get('location')).toBe('https://primerariveradalos4ases.com/')
+  })
+
+  it('conserva la protección de las demás rutas y métodos', async () => {
+    await abrir('POST')
+    await proxy(new NextRequest('https://primerariveradalos4ases.com/jugar/privada'))
+    expect(mockUpdateSession).toHaveBeenCalledTimes(2)
+  })
+})
