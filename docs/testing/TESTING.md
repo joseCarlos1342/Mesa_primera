@@ -148,9 +148,11 @@ En Linux se necesitan Chromium de Playwright, PostgreSQL cliente, Redis con `red
 | `pnpm test:e2e:local` | Diez vueltas multijugador, seguidas por los demás casos. |
 | `pnpm test:e2e:local multiplayer` | Diez vueltas con Redis, motor y navegadores independientes. |
 | `pnpm test:e2e:local verify` | Valida los tres últimos ensayos del commit sin arrancar los servicios. |
-| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. El panel necesita un replay terminado en el clon. |
+| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. Si hace falta una repetición para el panel, primero se juega ID-36 en el clon. |
 
 El ensayo local usa Next en desarrollo con Turbopack. Con Webpack se observó una recarga del lobby después de recibir la respuesta de la mesa. El servidor web se reinicia en cada vuelta. El motor y Redis se conservan para detectar plazas que queden ocupadas. La compilación de producción sigue usando Webpack.
+
+El modo `browser` comprueba si el clon local tiene una repetición asociada a una partida terminada. Si falta, ejecuta [ID-36](../../e2e/qa-etapa3-lote12.spec.ts) con tres jugadores de prueba y vuelve a comprobar el resultado en PostgreSQL. Si la consulta falla o sigue sin haber una repetición, el ensayo se detiene. La preparación tiene un informe propio (`preparar-repeticion.json`) y queda fuera del recuento de navegador. Los modos `once` y `full` ya juegan ID-36 en cada vuelta multijugador.
 
 El servidor de ensayo de `e2e/helpers/servidor-local.ts` limita los repartos reproducibles a las mesas QA de los lotes 12 a 17. Cada variante debe resolverse en la primera mano y dejar una marca ligada al identificador de la partida. Las apuestas, el reloj, el descarte, la liquidación y la recuperación los ejecuta el motor. Para ensayar también el barajado normal usa `pnpm test:e2e` sobre los servicios de desarrollo con sus credenciales de prueba. El micrófono es sintético y este ensayo no certifica el transporte de audio de LiveKit.
 
@@ -226,6 +228,22 @@ MESA_TEST_SMS_RATE="$cuota" bash supabase/rehearsal/local_supabase.sh start &&
 Con las migraciones del panel B1 se puede añadir `MESA_TEST_ADMIN_RECOVERY=1` a la línea de Python. La cuota es por hora en Auth. El valor 30 solo sirve de control. El límite de la web por 24 horas es independiente.
 
 El ensayo activa un [receptor de SMS](https://supabase.com/docs/guides/auth/auth-hooks/send-sms-hook) de PostgreSQL en la copia de trabajo. Usa credenciales ficticias y comprueba la configuración efectiva de Docker antes de solicitar códigos para una cuenta sintética fuera de `test_otp`. Con reservas pausadas, tanto la solicitud de código como el cambio de teléfono deben llegar al receptor local y devolver su rechazo HTTP 403 con cuota 30. Con cuota cero, Auth debe responder HTTP 429 antes del receptor. En ambos casos se exige acceso con contraseña y el mismo número de reservas. No trasladar este receptor a Supabase Cloud.
+
+### Recorrido de navegador y conciliación del panel
+
+El 29 de diciembre de 2026 (UTC), un clon vacío sobre `665ec027` con los cambios locales de registro, notificaciones, reconexión y billetera completó la preparación de [ID-36](../../e2e/qa-etapa3-lote12.spec.ts). Cerraron cuatro manos y se guardaron tres repeticiones. Pasaron los 64 casos de navegador con un intento por caso, incluidos ocho de acceso del jugador. La vista de una repetición respondió en móvil, tableta y escritorio con los dos temas.
+
+Al terminar el navegador se conciliaron 18 cuentas y 48 movimientos. Después se ejecutó por separado el envío entre billetera y mesa, con el historial sin conexión a Realtime. El total acumulado fue de 20 cuentas, 54 movimientos y tres envíos. Cada envío tuvo un débito y un crédito del mismo importe. No hubo referencias duplicadas por usuario, discontinuidades de saldo ni plazas ocupadas.
+
+En ambos cortes, `beta_reconcile_ledger()` devolvió `difference_cents = 0` y `invalid_games = 1`. El [ensayo del panel](../../e2e/admin-visual.spec.ts) crea una incidencia por falta de copia con una apuesta de 5.000 fichas y una devolución fallida. Se comprobó que era la única mano cuyo importe seguía sin liquidar. En una transacción local revertida se intentó conciliar dos veces con un administrador de prueba con segundo factor. Ambas llamadas devolvieron `55000` por falta de comprobante financiero. No se creó ningún abono ni auditoría de éxito. La incidencia siguió en revisión manual. Investigar cualquier otra diferencia y comprobar siempre la identidad de la incidencia antes de atribuirla al ensayo.
+
+Los tres recorridos terminaron sin avisos de `Wake Lock error`. En el clon sin proveedor de audio, la ruta de voz respondió HTTP 503. Estos resultados de desarrollo quedan fuera del cierre de tres matrices por commit.
+
+## Pantalla activa durante la partida
+
+En las diez vueltas multijugador del 29 de diciembre de 2026 (UTC) sobre `665ec027`, Chromium registró 860 avisos de `Wake Lock error`. Con varias pestañas abiertas el navegador puede rechazar la petición de mantener la pantalla activa.
+
+La [prueba de visibilidad](../../apps/web/src/hooks/__tests__/useWakeLock.test.tsx) comprueba que una pestaña oculta no pida el bloqueo, que al volver haya una sola petición y que una respuesta tardía libere el recurso anterior. La denegación opcional se tolera y los errores inesperados se siguen registrando. Pasaron los once casos de Jest del cambio local.
 
 ## E2E de recuperación tras una caída
 
