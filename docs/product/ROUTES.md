@@ -17,11 +17,14 @@ La acción de alta y el reenvío de verificación de registro consultan `PLAYER_
 | Ruta | Descripción | Estado |
 |---|---|---|
 | `/` | Landing / entrada principal | Activa |
+| `/jugar` | Invitación del QR del club por correo o redirección temporal al destino configurado | Activa |
 | `/privacy` | Política de privacidad | Activa |
 | `/terms` | Términos y condiciones | Activa |
 | `/rules` | Reglas públicas | Activa |
 | `/security-policy` | Política de seguridad pública | Activa |
 | `/primera-riverada-los-4-ases` | Landing SEO de campaña | Activa |
+
+El QR de la web estable admite `GET` y `HEAD`. Con `MESA_QR_DESTINO=beta` abre `/register/player` solo si `MESA_BETA_WEB_ORIGIN` es el origen HTTPS del subdominio `beta` del club, opcionalmente seguido de dígitos. Con `oficial` vuelve a la portada. Cualquier otra configuración muestra la invitación por correo. Los enlaces de destino se construyen en el servidor y omiten los parámetros de la solicitud.
 
 ## Acceso del jugador
 
