@@ -10,6 +10,7 @@ import { TextareaField } from '@/components/player/PlayerUI'
 
 interface DepositFormProps {
   initialAmount?: string
+  onSubmitted?: () => void
   onSuccess?: () => void
 }
 
@@ -17,7 +18,7 @@ const NEQUI_NUMBER = '3125822841'
 const BLOCKED_KEYS = ['.', ',', 'e', 'E', '+', '-']
 
 /** Formulario de carga: datos de Nequi, monto, comprobante y notas. Se usa en la billetera y en la mesa. */
-export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps) {
+export function DepositForm({ initialAmount = '', onSubmitted, onSuccess }: DepositFormProps) {
   const [amount, setAmount] = useState(initialAmount)
   const [observations, setObservations] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -134,6 +135,7 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
       if (result?.success !== true) throw new Error('No pudimos confirmar la solicitud.')
       setPreviewUrl(null)
       setSent(true)
+      onSubmitted?.()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'No pudimos enviar la solicitud.')
     } finally {
