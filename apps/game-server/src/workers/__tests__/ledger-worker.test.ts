@@ -20,21 +20,8 @@ class Worker extends Channel {
   }
 }
 vi.mock('bullmq', () => ({ Queue:Channel, QueueEvents:Channel, Worker }))
-const from = vi.fn()
-const discrepancy = vi.fn()
-vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from }) }))
-vi.mock('../../services/AlertService', () => ({ AlertService: {discrepancy} }))
-
-function ledger(record:unknown, error:unknown = null) {
-  const builder = { select:vi.fn().mockReturnThis(), eq:vi.fn().mockReturnThis(),
-    order:vi.fn().mockReturnThis(), limit:vi.fn().mockReturnThis(),
-    maybeSingle:vi.fn().mockResolvedValue({data:record,error}) }
-  from.mockReturnValueOnce(builder)
-  return builder
-}
-function wallets(data: unknown, error:unknown = null) {
-  from.mockReturnValueOnce({select:vi.fn().mockResolvedValue({data,error})})
-}
+const reconcileLedger = vi.fn()
+vi.mock('../../services/ledger-reconciliation', () => ({reconcileLedger}))
 
 beforeEach(() => {
   vi.resetModules()
@@ -58,11 +45,9 @@ describe('Conciliación de BullMQ', () => {
       host:'localhost',port:6379,password:undefined,
     }}]))
     for (const emitter of channels) emitter.emit('error',new Error('offline'))
-    expect(console.warn).toHaveBeenCalledTimes(3)
+    expect(console.error).toHaveBeenCalledTimes(3)
     channels[2].emit('failed', undefined, new Error('conexión perdida'))
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('falló'),expect.any(Error))
-    channels[2].emit('completed',job)
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('42'))
+    expect(console.error).toHaveBeenCalledWith(JSON.stringify({event:'ledger_worker_failed'}))
   })
 
   it('respeta el destino Redis configurado y aísla trabajos ajenos', async () => {
@@ -71,48 +56,23 @@ describe('Conciliación de BullMQ', () => {
     vi.stubEnv('REDIS_PASSWORD','prueba')
     await import('../index')
     expect(queue).toHaveBeenCalledWith('ledgerProcessing',{connection:{host:'127.0.0.1',port:6380,password:'prueba'}})
-    await expect(processJob({...job,name:'otro'})).resolves.toBeUndefined()
-    expect(from).not.toHaveBeenCalled()
+    await expect(processJob({...job,name:'otro'})).rejects.toThrow('desconocido')
+    expect(reconcileLedger).not.toHaveBeenCalled()
   })
 
-  it('sin credencial no lee la base ni confirma una conciliación', async () => {
-    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', undefined)
+  it('solo confirma los resultados verificados', async () => {
     await import('../index')
-    await expect(processJob(job)).resolves.toEqual({skipped:true})
-    expect(from).not.toHaveBeenCalled()
+    const snapshot = {checked:2}
+    reconcileLedger.mockResolvedValueOnce({status:'verified',snapshot})
+    await expect(processJob(job)).resolves.toEqual(snapshot)
+    expect(reconcileLedger).toHaveBeenCalledTimes(1)
   })
 
-  it('solo compara contra el último asiento de cada usuario y alerta el descuadre exacto', async () => {
-    await import('../index')
-    wallets([{user_id:'a',balance_cents:99},{user_id:'b',balance_cents:null}])
-    const query = ledger({balance_after_cents:100})
-    ledger(null)
-    await expect(processJob(job)).resolves.toEqual({
-      checked:2, discrepancies:[{userId:'a',walletBalance:99,ledgerBalance:100}],
-    })
-    expect(from.mock.calls).toEqual([['wallets'],['ledger'],['ledger']])
-    expect(query.eq).toHaveBeenCalledWith('user_id','a')
-    expect(query.order).toHaveBeenCalledWith('sequence',{ascending:false})
-    expect(query.limit).toHaveBeenCalledWith(1)
-    expect(discrepancy).toHaveBeenCalledExactlyOnceWith('a',99,100)
-  })
-
-  it('distingue inventario vacío de una lectura fallida', async () => {
-    await import('../index')
-    wallets([], null)
-    wallets(null, {message:'sin conexión'})
-    await expect(processJob(job)).resolves.toEqual({checked:0,discrepancies:[]})
-    await expect(processJob(job)).rejects.toThrow('Conciliación incompleta')
-    wallets(null)
-    await expect(processJob(job)).rejects.toThrow('Conciliación incompleta')
-    expect(discrepancy).not.toHaveBeenCalled()
-  })
-
-  it('no certifica un saldo cuando falló la consulta de su último asiento', async () => {
-    await import('../index')
-    wallets([{user_id:'a',balance_cents:99}])
-    ledger(null, {message:'sin conexión'})
-    await expect(processJob(job)).rejects.toThrow('Conciliación incompleta')
-    expect(discrepancy).not.toHaveBeenCalled()
-  })
+  it.each([['incomplete','incompleta'],['discrepancy','Descuadre']])(
+    'marca el trabajo como fallido ante %s',async (status,message) => {
+      await import('../index')
+      reconcileLedger.mockResolvedValueOnce({status})
+      await expect(processJob(job)).rejects.toThrow(message)
+    },
+  )
 })

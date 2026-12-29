@@ -243,6 +243,42 @@ describe('OTP y PIN auth actions', () => {
     await expect(registerPlayer(null, data())).resolves.toEqual({ error: 'SMS provider down' })
   })
 
+  it.each(['válido', 'inválido', 'error', 'timeout', 'registro fallido', 'sin respuesta', 'interrumpido'])(
+    'verifica el dispositivo anterior (%s) sin interferir con el acceso por OTP', async mode => {
+      const supabase = buildSupabase()
+      ;(createClient as jest.Mock).mockResolvedValue(supabase)
+      const previous = mode === 'inválido' ? 'malformado' : 'bc9af550-85cc-4896-8d81-a73feff73927'
+      cookieGet.mockReturnValueOnce({ value: previous })
+      const failed = mode === 'registro fallido' || mode === 'sin respuesta' || mode === 'interrumpido'
+      if (failed) {
+        supabase.rpc.mockResolvedValueOnce({ data: { blocked: false }, error: null })
+        if (mode === 'interrumpido') supabase.rpc.mockRejectedValueOnce(Error(previous))
+        else supabase.rpc.mockResolvedValueOnce(mode === 'sin respuesta' ? null : { error: { code: 'timeout' } })
+      }
+      const abortSignal = jest.fn().mockResolvedValue({ error: mode === 'error' ? { code: 'error' } : null })
+      if (mode === 'timeout') abortSignal.mockRejectedValueOnce(Error(previous))
+      const rpc = jest.fn().mockReturnValue({ abortSignal })
+      ;(createAdminClient as jest.Mock).mockResolvedValue({ rpc })
+      await expect(verifyOtp(null, formData({
+        phone: TEST_PHONE_E164, token: '654321', flow: 'device-verify',
+      }))).rejects.toThrow('NEXT_REDIRECT')
+      if (failed) {
+        expect(cookieSet).not.toHaveBeenCalledWith('device_trusted_id', expect.anything(), expect.anything())
+      }
+      if (mode === 'inválido' || failed) {
+        expect(rpc).not.toHaveBeenCalled()
+      } else {
+        expect(createAdminClient).toHaveBeenCalledWith({ isolated: true })
+        expect(rpc).toHaveBeenCalledWith('note_previous_device', {
+          p_user_id: 'user-123', p_previous_device: previous,
+        })
+        expect(abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal))
+      }
+      expect(enforceSessionPolicy).toHaveBeenCalledWith('user-123')
+      expect(jest.mocked(console.error).mock.calls.flat().join(' ')).not.toContain(previous)
+    },
+  )
+
   it('verifyOtp en device-verify registra dispositivo confiable y completa sesión', async () => {
     const supabase = buildSupabase()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)

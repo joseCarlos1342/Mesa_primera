@@ -126,6 +126,7 @@ describe('AdminPage', () => {
     mockStats.mockResolvedValueOnce({
       ...baseStats, vaultStatus: 'CRÍTICO', vaultCoverage: 100,
       ledgerIntegrityStatus: 'DESCONOCIDO', ledgerIntegrityDiff: null, totalUsersBalance: null, totalLedgerBalance: null,
+      totalRake: null, volume24h: null,
       pendingAlerts: 0, pendingSupport: 0, fraudAccountsCount: 0, pendingDeposits: 0, pendingWithdrawals: 0,
     })
     mockMetrics.mockResolvedValueOnce({ ok: true, metrics: { ...metrics, openDisputes: 0, openIssues: 0 } })
@@ -135,7 +136,42 @@ describe('AdminPage', () => {
     expect(ledger).not.toHaveTextContent('Sin diferencias')
     expect(screen.queryByText('Todo al día')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /fichas en plataforma/i })).toHaveTextContent('—')
+    expect(screen.getByText('Rake histórico').parentElement?.parentElement).not.toHaveTextContent('—')
     expect(screen.getByLabelText('Estado Bóveda')).toHaveTextContent('Cobertura inferior al 100 %')
+  })
+
+  it('no da por conciliadas dos diferencias opuestas con saldo neto cero', async () => {
+    mockStats.mockResolvedValueOnce({
+      ...baseStats, ledgerIntegrityStatus: 'CRÍTICO', ledgerIntegrityDiff: 0,
+      pendingAlerts: 0, pendingSupport: 0, fraudAccountsCount: 0, pendingDeposits: 0, pendingWithdrawals: 0,
+    })
+    mockMetrics.mockResolvedValueOnce({ ok: true, metrics: { ...metrics, openDisputes: 0, openIssues: 0 } })
+    render(await AdminPage({}))
+    const ledger = screen.getByLabelText('Estado Libro mayor')
+    expect(ledger).toHaveTextContent('Movimientos por revisar')
+    expect(ledger).not.toHaveTextContent('Sin diferencias')
+    expect(screen.queryByText('Todo al día')).not.toBeInTheDocument()
+  })
+
+  it('evita mostrar comisiones y volumen en cero si fallan ambas lecturas', async () => {
+    mockStats.mockResolvedValueOnce({
+      ...baseStats, totalRake: null, volume24h: null, ledgerIntegrityStatus: 'DESCONOCIDO', ledgerIntegrityDiff: null,
+    })
+    mockMetrics.mockResolvedValueOnce({ ok: false, warning: 'Sin lectura' })
+    render(await AdminPage({}))
+    expect(screen.getByText('Rake histórico').parentElement?.parentElement).toHaveTextContent('—')
+    expect(screen.getByText('Volumen apostado').parentElement?.parentElement).toHaveTextContent('—')
+    expect(screen.getByRole('link', { name: /^rake/i })).toHaveTextContent('—')
+  })
+
+  it('no presenta la señal de dispositivo como revisada si falló el recuento', async () => {
+    mockStats.mockResolvedValueOnce({
+      ...baseStats, fraudAccountsCount: null, pendingAlerts: 0, pendingSupport: 0, pendingDeposits: 0, pendingWithdrawals: 0,
+    })
+    mockMetrics.mockResolvedValueOnce({ ok: true, metrics: { ...metrics, openDisputes: 0, openIssues: 0 } })
+    render(await AdminPage({}))
+    expect(screen.getByRole('link', { name: /dispositivo compartido/i })).toHaveTextContent('Sin datos')
+    expect(screen.queryByText('Todo al día')).not.toBeInTheDocument()
   })
 
   it('fuerza render dinamico sin cache', () => {
@@ -194,7 +230,7 @@ describe('AdminPage', () => {
     expect(deposits).toHaveTextContent('hace 30 h')
     expect(deposits).toHaveTextContent('3')
     expect(screen.getByRole('link', { name: /incidentes de recovery/i })).toHaveTextContent('Al día')
-    expect(screen.getByRole('link', { name: /dispositivo compartido/i })).toHaveAttribute('href', '/admin/users?q=fraud')
+    expect(screen.getByRole('link', { name: /dispositivo compartido/i })).toHaveAttribute('href', '/admin/users?device=shared')
     expect(screen.getByText('20 elementos pendientes')).toBeInTheDocument()
 
     const vault = screen.getByLabelText('Estado Bóveda')

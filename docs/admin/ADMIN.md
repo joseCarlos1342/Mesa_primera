@@ -130,22 +130,24 @@ Vista consolidada del estado operativo y financiero de la plataforma. Es el punt
 | **Usuarios activos** | Total de cuentas registradas activas en la plataforma |
 | **Balance total en wallets** | Suma de los saldos de todos los jugadores en centavos |
 | **Balance del ledger (neto)** | Diferencia `SUM(créditos) - SUM(débitos)` en el registro histórico |
-| **Integrity check** | Comparación entre balance del ledger y balance de wallets; dispara alertas si hay discrepancia |
-| **Rake total** | Acumulado de comisiones cobradas por la casa (5%) |
-| **Volumen 24h** | Monto total transaccionado en las últimas 24 horas |
+| **Libro mayor** | Conciliación por cuenta y comprobación de asientos, transferencias y liquidaciones |
+| **Rake total** | Comisiones confirmadas desde el inicio |
+| **Volumen apostado** | Apuestas confirmadas en el periodo elegido. Si falta esa serie, se indica el volumen de las últimas 24 horas cuando está disponible |
 | **Mesas activas** | Número de salas con al menos un jugador en el servidor de juego |
 | **Depósitos pendientes** | Solicitudes de depósito esperando revisión |
 | **Retiros pendientes** | Solicitudes de retiro esperando aprobación |
 | **Tickets de soporte** | Mensajes sin respuesta del admin |
 | **Alertas pendientes** | Solicitudes de ayuda en vivo sin atender |
 | **Estado del vault** | Cobertura financiera del sistema (OPERATIVO / ALERTA / CRÍTICO) |
-| **Cuentas con fraude detectado** | Usuarios marcados por el sistema anti-fraude |
+| **Cuentas con dispositivo compartido** | Jugadores distintos que usaron un mismo dispositivo de confianza en los últimos 30 días |
 
 ### Advertencias automáticas
 
 Si el servidor de juego no responde, el dashboard activa un fallback desde la base de datos para estimar partidas activas, y muestra un banner de advertencia explicando que los datos pueden estar desactualizados.
 
-Si la diferencia entre el ledger neto y el balance total de wallets supera cierto umbral, el estado de integridad cambia a `ALERTA` o `CRÍTICO` con el valor exacto de la discrepancia.
+El libro mayor aparece como **Operativo** cuando el saldo de cada cuenta concuerda con sus movimientos y la revisión de operaciones se completa sin incidencias. Una diferencia aislada de hasta 100 centavos muestra **Alerta**. El estado **Crítico** indica una diferencia mayor, varias cuentas afectadas o incidencias en movimientos o liquidaciones. Si dos diferencias opuestas se compensan, el panel muestra «Movimientos por revisar» aunque la suma sea cero.
+
+Si la consulta falla o llega incompleta, el panel muestra «Conciliación no disponible» y deja los importes sin verificar con un guion. La [revisión horaria del motor](ADMIN_TECHNICAL.md#conciliación-comercial) es independiente y registra las incidencias sin modificar saldos.
 
 ### Auto-refresh
 
@@ -165,10 +167,9 @@ Visibilidad completa sobre todos los jugadores registrados, herramientas de bús
 
 #### Consultar usuarios
 
-- Listar todos los usuarios con estado de cuenta, saldo, fecha de registro y dispositivos asociados.
-- Buscar por nombre, apodo (`@username`) o número de teléfono.
-- Filtrar cuentas marcadas como fraude potencial: el sistema detecta cuando múltiples cuentas comparten el mismo `device_fingerprint`.
-- Ver estadísticas de partidas: total jugadas y total ganadas.
+- Consultar el estado, saldo, fecha de alta y número de partidas de cada usuario. Si falta el saldo, la ficha muestra «Sin saldo verificado» y se oculta el ajuste.
+- Buscar por nombre, teléfono, identificador o apodo. Con `@apodo` se busca una coincidencia exacta. El filtro se aplica al directorio completo y se mantiene al avanzar de página.
+- Revisar el filtro «Dispositivo compartido» del resumen. Cada jugador figura una sola vez aunque comparta el dispositivo con varias cuentas. El directorio muestra «Uso compartido» sin exponer identificadores del equipo. Una familia puede usar el mismo dispositivo. Antes de abrir una investigación, revisar el contexto y las alertas de partidas cerradas. Esta señal no impone restricciones.
 
 #### Modificar saldo de usuario
 
@@ -252,6 +253,8 @@ Visión operativa de todas las mesas y salas activas, con herramientas para gest
 - **Ver financieros por mesa:** Rake total generado, apuestas totales, créditos y débitos acumulados por mesa.
 
 #### Sobre la configuración del lobby
+
+Las secciones **Resultados por mesa** y **Configuración de mesas** muestran hasta 20 filas cada una. Al avanzar en una se conserva la posición de la otra. Si una página queda vacía, usa **Primera página** para regresar. Las salas en vivo permanecen visibles por separado.
 
 - **Crear nuevas mesas:** El admin puede crear mesas con nombre, tipo de juego, apuesta mínima, capacidad máxima, denominaciones de fichas permitidas y posición en el lobby.
 - **Asignar categoría:** `common` (mesa estándar) o `custom` (personalizada).
@@ -648,9 +651,9 @@ Consola de alertas automáticas generadas por el sistema (no por usuarios). Dete
 
 ### Qué puede hacer el admin
 
-- Filtrar por categoría y/o severidad.
-- Marcar alertas como resueltas una vez atendidas.
-- Navegar a las entidades relacionadas (game_id, player_id) directamente desde la alerta.
+- Filtrar por categoría y severidad o buscar un identificador de cuenta, partida, sala o aviso.
+- En la edición comercial en pruebas, [clasificar el aviso de colusión](README.md#cómo-buscar-un-aviso-del-motor), abrir una investigación vinculada y consultar los resultados por señal de los últimos 30 días.
+- Consultar los movimientos de las cuentas vinculadas y volver a los avisos resueltos. La revisión preserva los saldos y el acceso del jugador.
 
 ---
 

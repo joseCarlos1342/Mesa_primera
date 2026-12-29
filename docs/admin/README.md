@@ -491,6 +491,20 @@ Los contadores corresponden al resultado filtrado y los refunds de la página ac
 
 Es la consola de incidentes en mesa. Une información de salas activas con solicitudes de ayuda en tiempo real.
 
+### Cómo buscar un aviso del motor
+
+En la edición comercial en pruebas, abre `/admin/server-log` con segundo factor. Puedes filtrar por gravedad o categoría y buscar por texto o por identificador completo de alerta, sala, partida o jugador. La búsqueda abarca el historial y presenta 50 resultados por página, del más reciente al más antiguo.
+
+En **Colusión**, busca por el identificador de cualquiera de las dos o tres cuentas. Abre sus movimientos y contrasta las [señales de partidas cerradas](../security/mejoras_anti_colusion.md#12-revisión-de-partidas-cerradas). Pulsa **Revisar aviso** y elige el resultado antes de confirmar.
+
+- **Sin indicios** cuando los datos revisados explican la coincidencia.
+- **Información insuficiente** cuando falta evidencia para decidir.
+- **Abrir investigación** cuando corresponde reunir más pruebas en un expediente. La opción requiere referencias válidas. El panel permite volver del expediente al aviso original.
+
+El cierre conserva los saldos y el acceso. Para volver a verlo, pulsa **Mostrar resueltas** o abre su enlace directo. Los cierres anteriores sin motivo figuran como **Sin clasificar**. Las demás categorías conservan **Resolver**.
+
+Para comparar resultados, deja seleccionada **Colusión**, borra la búsqueda y elige **Todos** en severidad. En la primera página, despliega **Revisión de colusión · 30 días**. Incluye los avisos creados en ese plazo aunque la lista oculte los resueltos. Cada aviso puede incluir varias señales. Usa el total para contar avisos distintos.
+
 ### Qué ve el admin en alertas
 
 - Conteo de `Pendientes`.
@@ -737,7 +751,7 @@ Si hay un problema en vivo, el admin puede supervisar y decidir, pero no romper 
 - [ADMIN_SECURITY.md](ADMIN_SECURITY.md): restricciones, ceguera administrativa y superficie de seguridad.
 - [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md): rutas, server actions, RPCs y trazabilidad técnica.
 - [Archivo de summary cards de replays](../archive/admin/MEJORAS_SUMMARY_CARDS_REPLAYS_2026-07-18.md): implementación del agregado terminal de replays.
-- [Seguimiento de rendimiento del summary de replays](seguimiento-rendimiento-summary-replays.md): medición requerida antes de optimizar el agregado histórico.
+- [Seguimiento de rendimiento del summary de replays](seguimiento-rendimiento-summary-replays.md): medición local del agregado y criterio para repetirla.
 - [Archivo de acciones de recovery](../archive/admin/MEJORAS_RECOVERY_ACTIONS_2026-07-18.md): implementación histórica del detalle terminal, conciliación, cierre y exportación.
 - [Archivo de valores personalizados de mesa](../archive/admin/MEJORAS_CREATE_TABLE_PERSONALIZADOS_2026-07-17.md): mejora ya implementada en `CreateTableModal`.
 

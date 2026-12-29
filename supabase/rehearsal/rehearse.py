@@ -3,7 +3,7 @@
 
 Uso (desde la raíz del repositorio, sin red):
   python3 supabase/rehearsal/rehearse.py --schema /ruta/schema.sql \
-      [--data /ruta/data.sql] [--after 20261107180947] [--restore-drill]
+      [--data /ruta/data.sql] [--after 20261107180947] [--restore-drill] [--benchmark]
 
 - --schema: salida de `supabase db dump --linked`. No se commitea.
 - --data: salida de `supabase db dump --linked --data-only --use-copy`. Solo se
@@ -17,7 +17,7 @@ Uso (desde la raíz del repositorio, sin red):
 Usa PostgreSQL en un directorio temporal, por socket privado y sin puerto TCP.
 No equivale a restaurar un backup real con Vault y roles gestionados.
 """
-import argparse, atexit, hashlib, os, pathlib, re, shutil, subprocess, sys, tempfile
+import argparse, atexit, hashlib, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
@@ -66,6 +66,12 @@ SUITE = [
     ('20261228185048_automatic_game_recovery.test.sql', 'automatic_recovery_test'),
     ('20261228185048_automatic_game_recovery_races.test.sql', 'automatic_recovery_races'),
     ('20261228213124_game_integrity.test.sql', 'game_integrity_test'),
+    ('20261229011030_admin_alert_feed.test.sql', 'alert_feed_test'),
+    ('20261229044902_commercial_ledger_reconciliation.test.sql', 'commercial_ledger_test'),
+    ('20261229044902_commercial_ledger_reconciliation_races.test.sql', 'commercial_ledger_races'),
+    ('20261229051314_admin_shared_device_directory.test.sql', 'shared_device_directory_test'),
+    ('20261229055336_collusion_reviews_races.test.sql', 'collusion_reviews_races'),
+    ('20261229084732_commercial_game_finished_at.test.sql', 'game_finished_at_test'),
 ]
 
 BOOTSTRAP = '''CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
@@ -131,7 +137,10 @@ def main() -> None:
     ap.add_argument('--data', type=pathlib.Path)
     ap.add_argument('--after', default='20261107180947')
     ap.add_argument('--restore-drill', action='store_true')
+    ap.add_argument('--benchmark', action='store_true', help='Medir repeticiones e integridad con datos sintéticos')
     args = ap.parse_args()
+    if args.benchmark and args.data:
+        ap.error('El ensayo de rendimiento requiere una copia de solo esquema')
 
     pg = pg_bin()
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='mesa-rehearsal-'))
@@ -262,6 +271,67 @@ def main() -> None:
         print('OK reversión previa a escrituras y reaplicación del panel', flush=True)
     elif args.restore_drill:
         print('AVISO: no se ensayó la reversión del panel. Falta el esquema previo.', flush=True)
+    if args.benchmark:
+        db = 'replay_benchmark'
+        run('clon para la carga sintética', 'CREATE DATABASE replay_benchmark TEMPLATE postgres_migrated')
+        run('conciliación de 4.000 solicitudes, 25.000 manos, 1.000 transferencias, 1.050 reintentos y 231.000 asientos', (HERE / 'benchmark.sql').read_text(), db)
+        admin = query('SELECT id FROM bench.people WHERE n=0', db).strip()
+        claims = json.dumps({'role': 'authenticated', 'sub': admin, 'aal': 'aal2'})
+        auth = f"SET ROLE authenticated; SET request.jwt.claims='{claims}';"
+        summary = 'SELECT * FROM public.get_admin_replays_summary();'
+        # Reiniciar solo este clúster efímero. El sistema operativo conserva su caché.
+        subprocess.run([pg / 'pg_ctl', '-D', data_dir, '-m', 'fast', '-l', tmp / 'pg.log', 'restart'],
+                       check=True, stdout=subprocess.DEVNULL)
+
+        def explain(prefix, sql):
+            raw = query(prefix + 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' + sql, db)
+            return json.loads(raw[raw.index('['):])[0]
+
+        results = [explain(auth, summary) for _ in range(31)]
+        if query(auth + summary, db).splitlines()[-1] != '25000|75000000|2000':
+            sys.exit('Resumen de repeticiones incorrecto')
+        ordered = sorted(results[1:], key=lambda r: r['Execution Time'])
+        p95 = ordered[28]  # Rango más próximo, ceil(30 * 0,95).
+        sizes = query("SELECT pg_total_relation_size('game_replays'),pg_total_relation_size('ledger'),"
+                      "current_setting('work_mem')", db).strip()
+        print('RENDIMIENTO tamaños en bytes y work_mem', sizes)
+        for name, plan in [('inicio', results[0]), ('p95', p95)]:
+            print('RENDIMIENTO', name, json.dumps(plan))
+        print('RENDIMIENTO mediana en ms', statistics.median(p['Execution Time'] for p in ordered))
+        financial = fingerprints(db, ['wallets', 'player_transfers', 'deposit_requests', 'withdrawal_requests'])
+        scan = "SET ROLE service_role; SET statement_timeout='30s';"
+        expected = {
+            'accounts': 2000, 'checked': 2000, 'ledger_entries': 231000, 'checked_entries': 231000,
+            'invalid_accounts': 0, 'invalid_entries': 0, 'invalid_requests': 0, 'invalid_transfers': 0, 'invalid_games': 0,
+            'wallet_cents': 49925000000, 'ledger_cents': 49925000000, 'difference_cents': 0,
+            'rake_cents': 75000000, 'volume_24h_cents': 1750000000,
+        }
+        if json.loads(query(auth + 'SELECT public.commercial_ledger_snapshot()', db).splitlines()[-1]) != expected:
+            sys.exit('El panel no concilia las operaciones del ensayo')
+        audit = 'SELECT public.audit_commercial_ledger();'
+        if json.loads(query(scan + audit, db).splitlines()[-1]) != {**expected, 'alerts_created': 0}:
+            sys.exit('La auditoría no concilia las operaciones del ensayo')
+        print('RENDIMIENTO conciliación comercial en ms',
+              [explain(scan, audit)['Execution Time'] for _ in range(5)])
+        print('RENDIMIENTO análisis de integridad en ms',
+              [explain(scan, 'SELECT public.scan_game_integrity();')['Execution Time'] for _ in range(6)])
+        # Los vecinos comparten 6 de cada 7 mesas. Solo la mitad de las parejas transfiere.
+        counts = query("""
+            WITH alerts AS (
+                SELECT id,severity,metadata->>'player_1' AS p1,metadata->>'player_2' AS p2
+                FROM public.server_alerts WHERE category='collusion'
+            ), reviews AS (
+                SELECT details->>'alert_id' AS alert_id
+                FROM public.admin_audit_log WHERE action='SYSTEM_ANTI_COLLUSION_ALERT'
+            )
+            SELECT count(*),count(DISTINCT (p1,p2)),count(*) FILTER (WHERE severity='critical'),
+                   count(*) FILTER (WHERE severity='warning'),count(alert_id)
+            FROM alerts FULL JOIN reviews ON id::text=alert_id""", db).strip()
+        if counts != '2000|2000|1000|1000|2000':
+            sys.exit('Recuento de alertas o auditorías incorrecto tras seis análisis: ' + counts)
+        if financial != fingerprints(db, list(financial)) or query('SELECT count(*) FROM public.ledger', db).strip() != '231000':
+            sys.exit('Los análisis cambiaron las billeteras, las solicitudes, los envíos o el número de asientos')
+        print('OK seis análisis, 1.000 avisos y 1.000 alertas críticas sin duplicados ni movimientos')
     print('ENSAYO COMPLETO')
 
 

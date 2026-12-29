@@ -295,6 +295,41 @@ export async function clickReadyByUI(player: QaPlayer): Promise<void> {
   })
 }
 
+export async function enableGameDisconnect(page: Page) {
+  // Conservar el transporte nativo y cerrar únicamente la conexión de juego.
+  // La aplicación debe volver a entrar sin que la prueba recargue la página.
+  await page.addInitScript(gamePort => {
+    window.WebSocket = new Proxy(WebSocket, {
+      construct(target, args) {
+        const socket = Reflect.construct(target, args) as WebSocket
+        const url = new URL(socket.url)
+        if (url.port === gamePort) {
+          const drop = (event: Event) => {
+            // Tras un relevo la URL de la página conserva la sala anterior.
+            if (event instanceof CustomEvent && url.pathname.endsWith('/' + event.detail)) socket.close(4200)
+          }
+          window.addEventListener('qa-drop-game', drop)
+          socket.addEventListener('close', () => window.removeEventListener('qa-drop-game', drop))
+        }
+        return socket
+      },
+    })
+  }, new URL(LOCAL_GAME_SERVER_URL).port)
+}
+
+export async function disconnectAndWaitForGame(page: Page, room: string) {
+  const port = new URL(LOCAL_GAME_SERVER_URL).port
+  const [connection] = await Promise.all([
+    page.waitForEvent('websocket', {
+      predicate: socket => new URL(socket.url()).port === port && new URL(socket.url()).pathname.endsWith('/' + room),
+      timeout: 45_000,
+    }),
+    page.evaluate(id => window.dispatchEvent(new CustomEvent('qa-drop-game', { detail: id })), room),
+  ])
+  // Solo comprobar el tipo de retorno. Nunca guardar el token de la sesión.
+  return new URL(connection.url()).searchParams.has('reconnectionToken')
+}
+
 export async function leaveTableByUI(player: QaPlayer): Promise<void> {
   const { page } = player
   await page.getByRole('button', { name: /opciones de la mesa/i }).click()
@@ -304,7 +339,7 @@ export async function leaveTableByUI(player: QaPlayer): Promise<void> {
 }
 
 /** Selecciona la ficha 5k ($5.000 = 500.000 centavos) en ChipSelector y pulsa IR! */
-async function bet5000ByUI(page: Page): Promise<void> {
+export async function bet5000ByUI(page: Page): Promise<void> {
   const chip5k = page.locator('button[data-chip-shape="casino-plate"]', { hasText: /^5k$/i }).first()
   await expect(chip5k).toBeVisible({ timeout: 10_000 })
   await chip5k.click()
@@ -738,17 +773,17 @@ export async function verifyHandMCI(opts: {
     .toBe(true)
 
   // El replay local puede existir aunque falle la escritura en PostgreSQL.
-  // Comprobar por separado el cierre durable y la cantidad de grabaciones.
+  // El panel cuenta la partida por finished_at. Exigir la fecha incluso sin grabación.
   const closure = () => psqlQuery(
-    `select g.status, count(r.game_id)
+    `select g.status, g.finished_at is not null, count(r.game_id)
        from public.games g left join public.game_replays r on g.id = r.game_id
-      where g.id = :'game'::uuid group by g.status`,
+      where g.id = :'game'::uuid group by g.status, g.finished_at`,
     { game: gameId },
   )
   if (expectReplay) {
-    await expect.poll(closure, { timeout: 15_000 }).toBe('finished|1')
+    await expect.poll(closure, { timeout: 15_000 }).toBe('finished|t|1')
   } else {
-    expect(closure()).toBe('finished|0')
+    expect(closure()).toBe('finished|t|0')
   }
   if (opts.expectedDeal && process.env.E2E_SCRIPTED_DEALS === 'local') {
     expect(readFileSync('/tmp/repartos/' + gameId, 'utf8')).toBe(String(opts.expectedDeal))

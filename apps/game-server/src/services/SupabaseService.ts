@@ -23,8 +23,6 @@ if (!supabaseKey) {
   }
 }
 
-/** Cached table ID to avoid refetching on every saveReplay/createGameSession call */
-let cachedTableId: string | null = null;
 const FOUR_CARD_LEDGER_TIMEOUT_MS = 10_000;
 
 function matchesLedgerMovement(receipt: unknown, expectedDelta: number): boolean {
@@ -202,20 +200,19 @@ export interface SupportTicketEventState {
 }
 
 async function getOrCreateTableId(tableName: string): Promise<string> {
-  if (cachedTableId) return cachedTableId;
-  const { data: table } = await supabase.from('tables').select('id').limit(1).single();
-  if (table) {
-    cachedTableId = table.id;
-    return table.id;
-  }
-  const { data: newTable, error: tableErr } = await supabase
-    .from('tables')
-    .insert({ name: tableName, game_type: 'Mesa' })
-    .select()
-    .single();
-  if (tableErr || !newTable) throw new Error(`Could not create default table: ${tableErr?.message}`);
-  cachedTableId = newTable.id;
-  return newTable.id;
+  // El lobby identifica cada mesa por su nombre. Una coincidencia ambigua
+  // debe detener la apertura antes del reparto, sin elegir otra mesa del catálogo.
+  const { data: table, error } = await supabase.from('tables').select('id')
+    .eq('name', tableName).eq('is_active', true).maybeSingle();
+  if (error) throw error;
+  if (table) return table.id;
+
+  // Una mesa abierta desde la sala puede no tener una entrada de catálogo.
+  const { data: id, error: reserveError } = await supabase.rpc('reserve_temporary_game_table', {
+    p_name: tableName,
+  });
+  if (reserveError || !id) throw new Error('No se confirmó la referencia de la mesa temporal');
+  return id;
 }
 
 export interface TransferFromTableResult {
@@ -1328,14 +1325,16 @@ export class SupabaseService {
     }
 
     try {
-      const tableId = await getOrCreateTableId(tableName || 'Default Table');
-
-      // Upsert game record (necesario para INNER JOIN en admin replays)
-      const { error: gameErr } = await supabase.from('games').upsert(
-        { id: gameId, table_id: tableId, status: 'finished' }
-      );
+      // Una mesa puede cambiar de nombre o desactivarse durante la mano.
+      // Conservar siempre la asociación elegida al abrir la partida.
+      const { data: game, error: gameErr } = await supabase.from('games')
+        .update({ status: 'finished' }).eq('id', gameId).select('id').maybeSingle();
       if (gameErr) {
-        console.error(`[SupabaseService] games upsert failed (non-fatal):`, gameErr.message);
+        console.error('[SupabaseService] No se pudo confirmar el cierre de la partida:', gameErr.message);
+      } else if (!game) {
+        const tableId = await getOrCreateTableId(tableName || 'Default Table');
+        const { error } = await supabase.from('games').insert({ id: gameId, table_id: tableId, status: 'finished' });
+        if (error) throw error;
       }
 
       // Insertar la grabación

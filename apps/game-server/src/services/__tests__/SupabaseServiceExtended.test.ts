@@ -512,21 +512,14 @@ describe('SupabaseService — Extended Coverage', () => {
       mockReplayFileSave.mockReturnValue(true);
       mockReplayGetMonthDir.mockReturnValue('2026-04');
 
-      // Mock supabase for games upsert + game_replays insert
-      const mockUpsert = vi.fn().mockResolvedValue({ error: null });
       const mockInsert = vi.fn().mockResolvedValue({ error: null });
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
 
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            single: mockSelectSingle,
-          };
-        }
         if (table === 'games') {
-          return { upsert: mockUpsert };
+          return {
+            update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'game' }, error: null }),
+          };
         }
         if (table === 'game_replays') {
           return { insert: mockInsert };
@@ -551,10 +544,12 @@ describe('SupabaseService — Extended Coverage', () => {
     it('logs CRITICAL when filesystem save fails', async () => {
       mockReplayFileSave.mockReturnValue(false);
 
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
+        if (table === 'games') {
+          return {
+            update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'game' }, error: null }),
+          };
         }
         return { upsert: vi.fn().mockResolvedValue({ error: null }), insert: vi.fn().mockResolvedValue({ error: null }) };
       });
@@ -570,13 +565,12 @@ describe('SupabaseService — Extended Coverage', () => {
       mockReplayFileSave.mockReturnValue(true);
       mockReplayGetMonthDir.mockReturnValue('2026-04');
 
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
-        }
         if (table === 'games') {
-          return { upsert: vi.fn().mockResolvedValue({ error: null }) };
+          return {
+            update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'game' }, error: null }),
+          };
         }
         if (table === 'game_replays') {
           return { insert: vi.fn().mockResolvedValue({ error: { message: 'duplicate replay' } }) };
@@ -603,7 +597,7 @@ describe('SupabaseService — Extended Coverage', () => {
 
       mockFrom.mockImplementation((table: string) => {
         if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
+          return { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: mockSelectSingle };
         }
         if (table === 'games') {
           return { upsert: mockUpsert };
@@ -626,8 +620,8 @@ describe('SupabaseService — Extended Coverage', () => {
         if (table === 'tables') {
           return {
             select: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            single: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
+            eq: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
           };
         }
         if (table === 'games') {
@@ -724,8 +718,8 @@ describe('SupabaseService — Extended Coverage', () => {
     it('creates a game session with in_progress status', async () => {
       const tableQuery = {
         select: vi.fn().mockReturnThis(),
-        limit: vi.fn().mockReturnThis(),
-        single: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
+        eq: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
       };
       const gameQuery = {
         upsert: vi.fn().mockResolvedValue({ error: null }),

@@ -67,95 +67,52 @@ describe('Admin Users Server Actions', () => {
       expect(mockSupabase.order).not.toHaveBeenCalled();
     });
 
-    it('distingue una lista nula de un error de consulta', async () => {
-      mockSupabase.order.mockResolvedValueOnce({ data: null, error: null });
-      await expect(getUsersList()).resolves.toEqual([]);
-    });
+    const item = {
+      id: '87000000-0000-4000-8000-000000000003', created_at: '2026-05-18T10:00:00.123456+00:00',
+      display_name: 'Ana Mesa', username: 'ana', phone: '', role: 'player', is_banned: false,
+      ban_reason: null, balance_cents: 2500, sharesDevice: true, games_played: 7,
+    };
 
-    it('mantiene las estadísticas parciales separadas por jugador', async () => {
-      mockSupabase.order.mockResolvedValueOnce({ data: [
-        { id: 'uno', stats: [], wallets: null },
-        { id: 'dos', stats: {}, wallets: {} },
-        { id: 'tres', stats: { games_won: 3, games_played: 7 }, wallets: [] },
-      ], error: null });
-      const rows = await getUsersList();
-      expect(rows.map(row => row.stats)).toEqual([
-        { games_played: 0, games_won: 0 },
-        { games_played: 0, games_won: 0 },
-        { games_played: 7, games_won: 3 },
-      ]);
-      expect(rows.map(row => row.balance_cents)).toEqual([0, 0, 0]);
-    });
-
-    it('should return mapped array of users', async () => {
-      mockSupabase.order.mockResolvedValue({
-        data: [{
-          id: 'user-1',
-          full_name: 'Player One',
-          wallets: [{ balance: 1000 }],
-          is_banned: false,
-          stats: [{ games_played: 5, games_won: 2 }],
-          devices: [{ fingerprint: 'xyz' }]
-        }],
-        error: null,
+    it('solo consulta la página autorizada y conserva los microsegundos del cursor', async () => {
+      const before = { id: item.id, created_at: item.created_at };
+      const page = { items: [{ ...item, created_at: null, balance_cents: null }], more: false };
+      mockSupabase.rpc.mockResolvedValueOnce({ data: page, error: null });
+      await expect(getUsersList({ sharedOnly: true, query: ' Ana ', before })).resolves.toEqual(page);
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('admin_user_directory', {
+        p_query: 'Ana', p_shared_only: true, p_before_at: before.created_at, p_before_id: before.id,
       });
-
-      const result = await getUsersList();
-      expect(result).toHaveLength(1);
-      expect(result[0].stats?.games_played).toBe(5);
-      expect(result[0].display_name).toBe('Player One');
+      expect(mockSupabase.from).not.toHaveBeenCalledWith('user_devices');
     });
 
-    it('should default stats to 0 if not present', async () => {
-      mockSupabase.order.mockResolvedValue({
-        data: [{
-          id: 'user-2',
-          full_name: 'Player Two',
-          wallets: [],
-          is_banned: false,
-          stats: null,
-          devices: []
-        }],
-        error: null,
+    it('acepta una página llena y distingue el final del directorio', async () => {
+      const items = Array.from({ length: 50 }, (_, i) => ({ ...item, id: item.id.slice(0,-2) + String(i).padStart(2, '0') }));
+      mockSupabase.rpc.mockResolvedValueOnce({ data: { items, more: true } });
+      await expect(getUsersList()).resolves.toEqual({ items, more: true });
+      mockSupabase.rpc.mockResolvedValueOnce({ data: { items: [], more: false } });
+      await expect(getUsersList({ before: { id: item.id, created_at: null } })).resolves.toEqual({ items: [], more: false });
+      expect(mockSupabase.rpc).toHaveBeenLastCalledWith('admin_user_directory', {
+        p_query: '', p_shared_only: false, p_before_at: null, p_before_id: item.id,
       });
-
-      const result = await getUsersList();
-      expect(result[0].stats?.games_played).toBe(0);
     });
 
-    it('normaliza datos parciales de perfil sin filtrar usuarios validos', async () => {
-      mockSupabase.order.mockResolvedValue({
-        data: [{
-          id: 'abc-def-ghi',
-          full_name: null,
-          username: null,
-          phone: null,
-          role: 'player',
-          wallets: { balance_cents: '2500' },
-          is_banned: false,
-          stats: { games_played: 7, games_won: 3 },
-          devices: [],
-          created_at: '2026-06-20T10:00:00.000Z',
-        }],
-        error: null,
-      });
-
-      const [user] = await getUsersList();
-
-      expect(user).toEqual(expect.objectContaining({
-        username: '',
-        display_name: 'Desconocido',
-        phone: 'abc',
-        balance_cents: 2500,
-        last_login: '2026-06-20T10:00:00.000Z',
-        stats: { games_played: 7, games_won: 3 },
-      }));
+    it.each([
+      { query: 'z'.repeat(161) }, { before: { id: 'ajeno', created_at: null } },
+      { before: { id: item.id, created_at: 'ayer' } },
+    ])('rechaza filtros o cursores inválidos (%#)', async input => {
+      await expect(getUsersList(input)).rejects.toThrow();
+      expect(mockSupabase.rpc).not.toHaveBeenCalled();
     });
 
-    it('propaga errores de consulta sin intentar mapear datos incompletos', async () => {
-      mockSupabase.order.mockResolvedValue({ data: null, error: new Error('query failed') });
-
-      await expect(getUsersList()).rejects.toThrow('query failed');
+    it.each([
+      { data: null }, { data: {} }, { data: { items: [], more: true } },
+      { data: { items: [item,item], more: false } },
+      { data: { items: [{ ...item, sharesDevice: false }], more: false } },
+      { data: { items: [{ ...item, fingerprint: 'privado' }], more: false } },
+      { data: { items: [{ ...item, balance_cents: 0.1 }], more: false } },
+      { data: { items: [item], more: false }, error: { message: 'privado' } },
+    ])('no presenta una lectura inválida como directorio vacío (%#)', async result => {
+      mockSupabase.rpc.mockResolvedValueOnce(result);
+      await expect(getUsersList({ sharedOnly: true })).rejects.toThrow('No se pudo verificar el directorio');
     });
 
     it('rechaza usuarios sin sesion antes de consultar el listado', async () => {

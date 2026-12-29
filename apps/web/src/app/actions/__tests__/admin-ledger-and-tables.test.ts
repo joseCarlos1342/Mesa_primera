@@ -124,10 +124,12 @@ describe('admin table actions', () => {
   it('lists tables and computes active games count', async () => {
     const eq = jest.fn().mockResolvedValue({ data: [{ id: 't1', games: [{ count: 2 }] }], error: null })
     const order = jest.fn().mockReturnValue({ eq })
-    const select = jest.fn().mockReturnValue({ order })
+    const neq = jest.fn().mockReturnValue({ order })
+    const select = jest.fn().mockReturnValue({ neq })
     ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], tables: [{ select }] }))
 
     await expect(getTablesList('common')).resolves.toEqual([expect.objectContaining({ id: 't1', active_games: 2 })])
+    expect(neq).toHaveBeenCalledWith('game_type', 'primera_temporal')
     expect(eq).toHaveBeenCalledWith('table_category', 'common')
   })
 

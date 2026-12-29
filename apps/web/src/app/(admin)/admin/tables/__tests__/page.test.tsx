@@ -97,6 +97,42 @@ describe('AdminTablesPage', () => {
     ])
   })
 
+  it('pagina resultados y catálogo por separado, sin recortar las salas en vivo', async () => {
+    const [table] = await mockGetTablesList()
+    const [total] = await mockGetTableFinancials()
+    mockGetTablesList.mockResolvedValueOnce(Array.from({ length: 21 }, (_, i) => ({ ...table, id: 't-' + i, name: 'Catálogo ' + i })))
+    mockGetTableFinancials.mockResolvedValueOnce(Array.from({ length: 21 }, (_, i) => ({ ...total, table_id: 'f-' + i, table_name: 'Resultado ' + i })))
+    render(await AdminTablesPage({ searchParams: Promise.resolve({ resultados: '2', catalogo: '3' }) }))
+    expect(mockGetTablesList).toHaveBeenLastCalledWith(undefined, 3)
+    expect(mockGetTableFinancials).toHaveBeenLastCalledWith(2)
+    expect(screen.getByText('2 salas activas')).toBeVisible()
+    expect(screen.getAllByText('Resultado 19')).toHaveLength(2)
+    expect(screen.getAllByText('Catálogo 19')).toHaveLength(2)
+    expect(screen.queryByText('Resultado 20')).toBeNull()
+    expect(screen.queryByText('Catálogo 20')).toBeNull()
+    const links = screen.getAllByRole('link').map(link => link.getAttribute('href'))
+    expect(links).toEqual(expect.arrayContaining([
+      '/admin/tables?catalogo=3#fin-title', '/admin/tables?resultados=3&catalogo=3#fin-title',
+      '/admin/tables?resultados=2&catalogo=2#cfg-title', '/admin/tables?resultados=2&catalogo=4#cfg-title',
+    ]))
+  })
+
+  it('normaliza filtros inválidos, permite volver de una página vacía y separa errores de consulta', async () => {
+    const view = render(await AdminTablesPage({ searchParams: Promise.resolve({ resultados: ['2'], catalogo: '1e4' }) }))
+    expect(mockGetTablesList).toHaveBeenLastCalledWith(undefined, 1)
+    expect(mockGetTableFinancials).toHaveBeenLastCalledWith(1)
+    expect(screen.queryByText('Siguiente')).toBeNull()
+    mockGetTablesList.mockResolvedValueOnce([])
+    mockGetTableFinancials.mockResolvedValueOnce([])
+    view.rerender(await AdminTablesPage({ searchParams: Promise.resolve({ resultados: '5', catalogo: '2' }) }))
+    expect(screen.getAllByRole('link', { name: 'Primera página' })).toHaveLength(2)
+    expect(screen.queryByText('No hay mesas configuradas')).toBeNull()
+    expect(screen.queryByText('Aún no hay resultados')).toBeNull()
+    view.rerender(await AdminTablesPage({ searchParams: Promise.resolve({ catalogo: '2' }) }))
+    expect(screen.getByRole('link', { name: 'Anterior' })).toHaveAttribute('href', '/admin/tables#cfg-title')
+    expect(screen.queryByText('Siguiente')).toBeNull()
+  })
+
   it('fuerza render dinamico sin cache', () => {
     expect(dynamic).toBe('force-dynamic')
     expect(revalidate).toBe(0)
@@ -134,7 +170,7 @@ describe('AdminTablesPage', () => {
     expect(screen.getByText('Pausada')).toBeInTheDocument()
     expect(screen.getByText('Ana')).toBeInTheDocument()
     expect(screen.getByText('Mesa libre, esperando jugadores.')).toBeInTheDocument()
-    expect(screen.getByText('1 mesas en el local')).toBeInTheDocument()
+    expect(screen.getByText('1 mesa en el local')).toBeInTheDocument()
     expect(screen.getAllByText('Mesa comun')).toHaveLength(4)
     expect(screen.getByRole('button', { name: /Eliminar table-1 sm/ })).toBeInTheDocument()
   })

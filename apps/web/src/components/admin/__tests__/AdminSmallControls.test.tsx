@@ -44,12 +44,12 @@ describe('admin small controls', () => {
     jest.useRealTimers()
   })
 
-  it('renderiza warnings degradados y no renderiza si no hay warnings', () => {
-    const { rerender, container } = render(<DashboardWarnings warnings={['wallets timeout', 'redis down']} />)
+  it('agrupa las incidencias y las lecturas no disponibles, y se oculta sin avisos', () => {
+    const { rerender, container } = render(<DashboardWarnings warnings={['Movimientos por revisar', 'Sin lectura de la bóveda']} />)
 
-    expect(screen.getByText('2 fuentes degradadas')).toBeInTheDocument()
-    expect(screen.getByText(/wallets timeout/)).toBeInTheDocument()
-    expect(screen.getByText(/redis down/)).toBeInTheDocument()
+    expect(screen.getByText('2 avisos')).toBeInTheDocument()
+    expect(screen.getByText(/Movimientos por revisar/)).toBeInTheDocument()
+    expect(screen.getByText(/Sin lectura de la bóveda/)).toBeInTheDocument()
 
     rerender(<DashboardWarnings warnings={[]} />)
     expect(container).toBeEmptyDOMElement()
@@ -86,7 +86,7 @@ describe('admin small controls', () => {
     jest.useFakeTimers()
     render(<UserSearch />)
 
-    const input = screen.getByPlaceholderText('Buscar nombre o teléfono...')
+    const input = screen.getByPlaceholderText('Nombre, @apodo o teléfono')
     expect(input).toHaveValue('ana')
 
     fireEvent.change(input, { target: { value: 'carlos' } })
@@ -103,12 +103,34 @@ describe('admin small controls', () => {
     expect(replace).toHaveBeenLastCalledWith('/admin/users?page=2&q=carlos')
   })
 
+  it('mantiene el filtro al buscar desde un enlace anterior del panel', () => {
+    jest.useFakeTimers()
+    const params = new URLSearchParams('q=fraud')
+    mockUseSearchParams.mockReturnValue(params as ReturnType<typeof useSearchParams>)
+    render(<UserSearch />)
+    const field = screen.getByRole('searchbox')
+    expect(field).toHaveValue('')
+    fireEvent.change(field, { target: { value: '@Ana' } })
+    act(() => jest.advanceTimersByTime(300))
+    expect(replace).toHaveBeenCalledWith('/admin/users?q=%40Ana&device=shared')
+  })
+
+  it('descarta el cursor al buscar y conserva el filtro de dispositivo', () => {
+    jest.useFakeTimers()
+    const params = new URLSearchParams('device=shared&before=abc&at=ayer')
+    mockUseSearchParams.mockReturnValue(params as ReturnType<typeof useSearchParams>)
+    render(<UserSearch />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Beto' } })
+    act(() => jest.advanceTimersByTime(300))
+    expect(replace).toHaveBeenCalledWith('/admin/users?device=shared&q=Beto')
+  })
+
   it('no añade un signo de interrogación al retirar el último filtro de usuarios', () => {
     jest.useFakeTimers()
     const params = new URLSearchParams()
     mockUseSearchParams.mockReturnValue(params as ReturnType<typeof useSearchParams>)
     render(<UserSearch />)
-    const field = screen.getByPlaceholderText('Buscar nombre o teléfono...')
+    const field = screen.getByPlaceholderText('Nombre, @apodo o teléfono')
     expect(field).toHaveValue('')
     act(() => { jest.advanceTimersByTime(300) })
     expect(replace).not.toHaveBeenCalled()
@@ -138,7 +160,7 @@ describe('admin small controls', () => {
     jest.useFakeTimers()
     render(<UserSearch />)
 
-    const input = screen.getByPlaceholderText('Buscar nombre o teléfono...')
+    const input = screen.getByPlaceholderText('Nombre, @apodo o teléfono')
     fireEvent.change(input, { target: { value: '' } })
 
     act(() => {
@@ -188,11 +210,11 @@ describe('admin small controls', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 
-  it('rendera DashboardWarnings en singular cuando hay una sola fuente degradada', () => {
-    render(<DashboardWarnings warnings={['redis down']} />)
+  it('muestra el número de avisos en singular cuando solo hay uno', () => {
+    render(<DashboardWarnings warnings={['Sin lectura de la bóveda']} />)
 
-    expect(screen.getByText('1 fuente degradada')).toBeInTheDocument()
-    expect(screen.queryByText('1 fuentes degradadas')).not.toBeInTheDocument()
+    expect(screen.getByText('1 aviso')).toBeInTheDocument()
+    expect(screen.queryByText('1 avisos')).not.toBeInTheDocument()
   })
 
   it('desactiva mesa activa con confirmacion y refresca', async () => {

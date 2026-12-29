@@ -116,6 +116,8 @@ En Linux se necesitan Chromium de Playwright, PostgreSQL cliente, Redis con `red
 
 El modo `browser` comprueba si el clon local tiene una repetición asociada a una partida terminada. Si falta, ejecuta [ID-36](../../e2e/qa-etapa3-lote12.spec.ts) con tres jugadores de prueba y vuelve a comprobar el resultado en PostgreSQL. Si la consulta falla o sigue sin haber una repetición, el ensayo se detiene. La preparación tiene un informe propio (`preparar-repeticion.json`) y queda fuera del recuento de navegador. Los modos `once` y `full` ya juegan ID-36 en cada vuelta multijugador.
 
+La [prueba de integridad del panel](../../e2e/admin-integridad.spec.ts) requiere las migraciones de [detección](../../supabase/migrations/20261228213124_game_integrity.sql), [consulta](../../supabase/migrations/20261229011030_admin_alert_feed.sql), [directorio](../../supabase/migrations/20261229051314_admin_shared_device_directory.sql) y [revisión](../../supabase/migrations/20261229055336_collusion_reviews.sql) en el clon desechable. Crea diez manos cerradas con las mismas siete cuentas de prueba. Dos comparten un dispositivo. Ejecuta dos barridos y añade 250 avisos posteriores. Con segundo factor, al buscar la segunda cuenta deben aparecer seis parejas con el contexto de mesa llena y una sola alerta crítica. Comprueba dos páginas sin solapamiento, la apertura del expediente, el enlace de vuelta a la alerta, el recuento en mesas completas y una única resolución auditada con los siete saldos intactos. La agrupación de eventos y la reconexión del canal se prueban con un cliente simulado en Jest.
+
 El ensayo local usa Next en desarrollo con Turbopack. Con Webpack se observó una recarga del lobby después de recibir la respuesta de la mesa. El servidor web se reinicia en cada vuelta. El motor y Redis se conservan para detectar plazas que queden ocupadas. La compilación de producción sigue usando Webpack.
 
 El servidor de ensayo de `e2e/helpers/servidor-local.ts` limita los repartos reproducibles a las mesas QA de los lotes 12 a 17. Cada variante debe resolverse en la primera mano y dejar una marca ligada al identificador de la partida. Las apuestas, el reloj, el descarte, la liquidación y la recuperación los ejecuta el motor. Para ensayar también el barajado normal usa `pnpm test:e2e` sobre los servicios de desarrollo con sus credenciales de prueba. El micrófono es sintético y este ensayo no certifica el transporte de audio de LiveKit.
@@ -142,6 +144,14 @@ bash supabase/rehearsal/local_supabase.sh stop
 ```
 
 El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/mesa-supabase-local`) con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Actualizar la versión y la copia de estructura juntas solo durante un mantenimiento autorizado.
+
+## Rendimiento del panel de administración
+
+En el ensayo comercial del 29 de diciembre de 2026 (UTC), `ada3f015` completó diez vueltas de doce pruebas multijugador. La fase de navegador se interrumpió después de 32 casos aprobados, un fallo al abrir Mesas y 27 casos sin ejecutar. El servidor respondió en 941 ms. Al reproducir el fallo en el mismo clon, Chromium tenía 80.893 elementos del DOM en Usuarios. Desde que terminó el clic hasta el cambio de URL transcurrieron 31.229 ms en oscuro y más de 45 s en claro.
+
+Con los cambios locales del directorio y de Mesas, en otro clon con 1.136 perfiles sintéticos y 330 mesas antes de abrir el panel, el mismo intervalo fue de 540 ms en oscuro y 274 ms en claro. Se midieron 3.908 elementos del DOM en Usuarios y 2.230 en Mesas. La segunda comprobación también cubrió los enlaces de paginación en móvil, el regreso desde una página vacía y el foco del buscador. La [prueba del panel](../../e2e/admin-states.spec.ts) pasó después en los dos temas con el límite habitual de diez segundos.
+
+Son mediciones locales dirigidas en Chromium y Next en desarrollo. La matriz inicial quedó fallida. Para certificar otro commit se requieren sus propias tres ejecuciones completas y consecutivas.
 
 ## Pantalla activa durante la partida
 

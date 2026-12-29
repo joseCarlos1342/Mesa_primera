@@ -56,10 +56,25 @@ type ProfileSeedCandidate = {
  * Genera y persiste un device_trusted_id en cookie httpOnly (30 días)
  * y lo registra como dispositivo confiable en la BD.
  */
-async function registerTrustedDevice(_userId: string) {
+async function registerTrustedDevice(userId: string) {
   const deviceId = crypto.randomUUID()
   const cookieStore = await cookies()
 
+  // El OTP ya se verificó. Si no se confirma el alta del dispositivo,
+  // conservar la cookie anterior y omitir la señal para el panel.
+  const supabase = await createClient()
+  try {
+    const registered = await supabase.rpc('register_trusted_device', {
+      p_device_id: deviceId,
+      p_trust_days: DEVICE_TRUST_DAYS,
+    })
+    if (registered?.error !== null) return
+  } catch {
+    console.error('[Integridad] No se pudo confirmar el dispositivo de confianza.')
+    return
+  }
+
+  const previous = cookieStore.get(DEVICE_COOKIE_NAME)?.value
   cookieStore.set(DEVICE_COOKIE_NAME, deviceId, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -68,13 +83,21 @@ async function registerTrustedDevice(_userId: string) {
     maxAge: DEVICE_COOKIE_MAX_AGE,
   })
 
-  const supabase = await createClient()
-  await supabase.rpc('register_trusted_device', {
-    p_device_id: deviceId,
-    p_trust_days: DEVICE_TRUST_DAYS,
-  })
-
-  return deviceId
+  // La cookie anterior ya fue reemplazada. Solo una cuenta verificada
+  // puede aportar una señal y el análisis nunca condiciona su acceso.
+  if (previous && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(previous)) {
+    try {
+      const { createAdminClient } = await import('@/utils/supabase/server')
+      const admin = await createAdminClient({ isolated: true })
+      const { error } = await admin.rpc('note_previous_device', {
+        p_user_id: userId,
+        p_previous_device: previous,
+      }).abortSignal(AbortSignal.timeout(2500))
+      if (error) throw new Error('Señal sin confirmar')
+    } catch {
+      console.error('[Integridad] No se pudo comprobar el dispositivo anterior.')
+    }
+  }
 }
 
 /**

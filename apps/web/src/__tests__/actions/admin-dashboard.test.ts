@@ -10,6 +10,12 @@ jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
 }));
 
+const summary = {
+  accounts: 1205, checked: 1205, ledger_entries: 1552, checked_entries: 1552,
+  invalid_accounts: 0, invalid_entries: 0, invalid_requests: 0, invalid_transfers: 0, invalid_games: 0,
+  wallet_cents: 10_000, ledger_cents: 10_000, difference_cents: 0, rake_cents: 15, volume_24h_cents: 500,
+};
+
 describe('Admin Dashboard Server Actions', () => {
   let mockSupabase: any;
 
@@ -51,12 +57,11 @@ describe('Admin Dashboard Server Actions', () => {
     'no infiere cobertura de la bóveda de una lectura incompleta (%j)', async data => {
       setupDashboardClient({
         rpcResults: { get_vault_status: { data, error: null } },
-        tables: { rakeRows: [{ amount_cents: 15 }, { amount_cents: null }] },
       });
       const stats = await getAdminDashboardStats();
       expect(stats.totalRake).toBe(15);
       expect(stats.vaultStatus).toBe('DESCONOCIDO');
-      expect(stats.warnings).toContainEqual(expect.stringContaining('get_vault_status'));
+      expect(stats.warnings).toContainEqual(expect.stringContaining('cobertura de la bóveda'));
     }
   );
 
@@ -72,33 +77,31 @@ describe('Admin Dashboard Server Actions', () => {
     await expect(getAdminDashboardStats()).rejects.toThrow('NEXT_REDIRECT');
   });
 
-  it('should return correct format array of stats for admin dashboard with proper values', async () => {
-    // Mock specific counts
-    mockSupabase.rpc.mockImplementation((rpcName: string) => {
-      if (rpcName === 'get_total_users_balance') return Promise.resolve({ data: 10000 });
-      if (rpcName === 'get_ledger_net_balance') return Promise.resolve({ data: 10000 });
-      if (rpcName === 'get_daily_volume') return Promise.resolve({ data: 50000 });
-      return Promise.resolve({ data: 0 });
+  it('muestra una sola lectura coherente de saldos, comisiones y apuestas', async () => {
+    const client = setupDashboardClient({ playersByRoom: [2, 0, 1], rpcResults: {
+      get_active_users_count: { data: 7, error: null },
+    } });
+    expect(await getAdminDashboardStats()).toMatchObject({
+      activeUsers: 7, activeGames: 2, ledgerIntegrityStatus: 'OPERATIVO',
+      totalUsersBalance: 10_000, totalLedgerBalance: 10_000, totalRake: 15, volume24h: 500,
     });
-
-    const result = await getAdminDashboardStats();
-
-    expect(result).toHaveProperty('activeUsers');
-    expect(result.ledgerIntegrityStatus).toBe('OPERATIVO'); 
-    expect(result.totalLedgerBalance).toBe(10000); 
+    expect(client.rpc.mock.calls.map(([name]) => name)).toEqual([
+      'get_active_users_count', 'commercial_ledger_snapshot', 'admin_shared_device_count', 'get_vault_status',
+    ]);
+    expect(client.from).not.toHaveBeenCalledWith('wallets');
+    expect(client.from).not.toHaveBeenCalledWith('ledger');
   });
 
-  it('should reflect CRÍTICO status when ledger net balance is lower than total user balance', async () => {
-    // Simulate money missing from backend operations
-    mockSupabase.rpc.mockImplementation((rpcName: string) => {
-      if (rpcName === 'get_total_users_balance') return Promise.resolve({ data: 50000 }); // Users claim they have $500
-      if (rpcName === 'get_ledger_net_balance') return Promise.resolve({ data: 49000 }); // System says there's only $490
-      return Promise.resolve({ data: 0 });
-    });
-
-    const result = await getAdminDashboardStats();
-    
-    expect(result.ledgerIntegrityStatus).toBe('CRÍTICO');
+  it.each([
+    { invalid_accounts: 1, ledger_cents: 9000, difference_cents: -1000 },
+    { invalid_accounts: 2 }, { invalid_entries: 1 }, { invalid_transfers: 1 }, { invalid_games: 1 },
+    { invalid_requests: 1 },
+    { invalid_entries: 2, ledger_cents: 10_001, difference_cents: 1 },
+  ])('muestra un estado crítico aun cuando varios errores se compensan (%#)', async changes => {
+    setupDashboardClient({ rpcResults: { commercial_ledger_snapshot: { data: { ...summary, ...changes } } } });
+    const stats = await getAdminDashboardStats();
+    expect(stats.ledgerIntegrityStatus).toBe('CRÍTICO');
+    expect(stats.warnings).toContainEqual(expect.stringMatching(/cuentas.*asientos.*recargas y retiros.*transferencias.*partidas/i));
   });
 
   it('should include fetchedAt ISO timestamp', async () => {
@@ -112,8 +115,7 @@ describe('Admin Dashboard Server Actions', () => {
 
   it('should include empty warnings array when all RPCs succeed', async () => {
     mockSupabase.rpc.mockImplementation((rpcName: string) => {
-      if (rpcName === 'get_total_users_balance') return Promise.resolve({ data: 10000, error: null });
-      if (rpcName === 'get_ledger_net_balance') return Promise.resolve({ data: 10000, error: null });
+      if (rpcName === 'commercial_ledger_snapshot') return Promise.resolve({ data: summary, error: null });
       if (rpcName === 'get_vault_status') return Promise.resolve({ data: { total_deposits: 10000, total_withdrawals: 0, vault_balance: 10000, user_balances: 10000, coverage: 100 }, error: null });
       return Promise.resolve({ data: 0, error: null });
     });
@@ -136,30 +138,6 @@ describe('Admin Dashboard Server Actions', () => {
     expect(result.activeUsers).toBeNull();
   });
 
-  it('should add warning when get_total_users_balance RPC fails', async () => {
-    mockSupabase.rpc.mockImplementation((rpcName: string) => {
-      if (rpcName === 'get_total_users_balance') return Promise.resolve({ data: null, error: { message: 'RPC not found' } });
-      if (rpcName === 'get_ledger_net_balance') return Promise.resolve({ data: 10000, error: null });
-      return Promise.resolve({ data: 0, error: null });
-    });
-
-    const result = await getAdminDashboardStats();
-
-    expect(result.warnings).toContainEqual(expect.stringContaining('get_total_users_balance'));
-  });
-
-  it('should add warning when get_ledger_net_balance RPC fails', async () => {
-    mockSupabase.rpc.mockImplementation((rpcName: string) => {
-      if (rpcName === 'get_total_users_balance') return Promise.resolve({ data: 10000, error: null });
-      if (rpcName === 'get_ledger_net_balance') return Promise.resolve({ data: null, error: { message: 'RPC not found' } });
-      return Promise.resolve({ data: 0, error: null });
-    });
-
-    const result = await getAdminDashboardStats();
-
-    expect(result.warnings).toContainEqual(expect.stringContaining('get_ledger_net_balance'));
-  });
-
   it('should show DESCONOCIDO vault status and warning when get_vault_status RPC fails', async () => {
     mockSupabase.rpc.mockImplementation((rpcName: string) => {
       if (rpcName === 'get_vault_status') return Promise.resolve({ data: null, error: { message: 'not found' } });
@@ -169,7 +147,7 @@ describe('Admin Dashboard Server Actions', () => {
     const result = await getAdminDashboardStats();
 
     expect(result.vaultStatus).toBe('DESCONOCIDO');
-    expect(result.warnings).toContainEqual(expect.stringContaining('get_vault_status'));
+    expect(result.warnings).toContainEqual(expect.stringContaining('cobertura de la bóveda'));
   });
 
   it('cuenta solo salas con jugadores mediante la misma consulta protegida de Mesas', async () => {
@@ -211,7 +189,7 @@ describe('Admin Dashboard Server Actions', () => {
     tables = {},
     playersByRoom = [],
   }: {
-    rpcResults?: Record<string, { data: any; error?: any }>;
+    rpcResults?: Record<string, { data: unknown; error?: unknown } | Error>;
     tables?: Record<string, any>;
     playersByRoom?: number[];
   }) {
@@ -227,11 +205,13 @@ describe('Admin Dashboard Server Actions', () => {
       auth: {
         mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' }, error: null }) }, getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } }, error: null }),
       },
-      rpc: jest.fn((name: string) => Promise.resolve(rpcResults[name] ?? { data: 0, error: null })),
+      rpc: jest.fn(async (name: string) => {
+        const result = rpcResults[name];
+        if (result instanceof Error) throw result;
+        return result ?? { data: name === 'commercial_ledger_snapshot' ? summary : 0, error: null };
+      }),
       from: jest.fn((table: string) => {
-        const filters: Array<{ method: string; field: string; value: any }> = [];
         let selectOptions: { head?: boolean; count?: string } | undefined;
-        let selectedColumns = '';
 
         const resolve = () => {
           if (table === 'profiles') return { data: { role: 'admin' }, error: null };
@@ -241,39 +221,18 @@ describe('Admin Dashboard Server Actions', () => {
             return { count: configuredCount ?? 0, error: null };
           }
 
-          if (table === 'ledger' && selectedColumns === 'amount_cents, direction') {
-            return tables.ledgerResult ?? { data: tables.ledgerNetRows ?? [], count: tables.ledgerNetRows?.length ?? 0, error: null };
-          }
-
-          if (table === 'ledger' && filters.some(filter => filter.field === 'type' && filter.value === 'rake')) {
-            return { data: tables.rakeRows ?? [], error: null };
-          }
-
-          if (table === 'ledger') return { data: tables.volumeRows ?? [], error: null };
-          if (table === 'wallets') return tables.walletResult ?? { data: tables.walletRows ?? [], count: tables.walletRows?.length ?? 0, error: null };
-          if (table === 'user_devices') return { data: tables.deviceRows ?? [], error: null };
 
           return { data: tables[table] ?? [], error: null };
         };
 
         const builder = {
-          select: (columns?: string, options?: { head?: boolean; count?: string }) => {
-            selectedColumns = columns ?? '';
+          select: (_columns?: string, options?: { head?: boolean; count?: string }) => {
             selectOptions = options;
             return builder;
           },
-          eq: (field: string, value: any) => {
-            filters.push({ method: 'eq', field, value });
-            return builder;
-          },
-          in: (field: string, value: any) => {
-            filters.push({ method: 'in', field, value });
-            return builder;
-          },
-          gte: (field: string, value: any) => {
-            filters.push({ method: 'gte', field, value });
-            return builder;
-          },
+          eq: () => builder,
+          in: () => builder,
+          gte: () => builder,
           single: async () => resolve(),
           then: (resolvePromise: (value: any) => unknown, reject?: (reason: unknown) => unknown) =>
             Promise.resolve(resolve()).then(resolvePromise, reject),
@@ -288,23 +247,33 @@ describe('Admin Dashboard Server Actions', () => {
   }
 
   it.each([
-    [{ data: null, error: { message: 'denegado' } }, { data: null, error: { message: 'denegado' } }],
-    [{ data: [], count: 1 }, { data: [], count: 0 }],
-    [{ data: [], count: 0 }, { data: [], count: 1000 }],
-    [{ data: [{ balance_cents: null }], count: 1 }, { data: [], count: 0 }],
-    [{ data: [{ balance_cents: 1 }, { balance_cents: Number.MAX_SAFE_INTEGER }], count: 2 }, { data: [], count: 0 }],
-    [{ data: [], count: 0 }, { data: [{ amount_cents: 999, direction: 'ignored' }], count: 1 }],
-    [{ data: [{ balance_cents: 'NaN' }], count: 1 }, { data: [], count: 0 }],
-    [{ data: [], count: 0 }, { data: [{ direction: 'credit', amount_cents: 0.1 }], count: 1 }],
-  ])('no declara conciliados totales incompletos o parciales (%#)', async (walletResult, ledgerResult) => {
-    const unavailable = { data: null, error: { message: 'RPC no disponible' } };
-    setupDashboardClient({
-      rpcResults: { get_total_users_balance: unavailable, get_ledger_net_balance: unavailable },
-      tables: { walletResult, ledgerResult },
-    });
+    new Error('información privada'), { data: null }, { data: summary, error: { message: 'información privada' } },
+    { data: {} }, { data: { ...summary, checked: 1000 } }, { data: { ...summary, checked_entries: 1000 } },
+    { data: { ...summary, difference_cents: -1 } }, { data: { ...summary, invalid_accounts: 1206 } },
+    { data: { ...summary, invalid_entries: 1553 } }, { data: { ...summary, ledger_entries: 0, checked_entries: 0 } },
+    { data: { ...summary, accounts: 0, checked: 0 } }, { data: { ...summary, invalid_games: -1 } },
+    { data: { ...summary, invalid_requests: undefined } }, { data: { ...summary, invalid_requests: -1 } },
+    { data: { ...summary, volume_24h_cents: 0.1 } }, { data: { ...summary, rake_cents: Number.MAX_SAFE_INTEGER + 1 } },
+    { data: { ...summary, affected: ['información privada'] } },
+  ])('no sustituye un corte inválido por lecturas parciales o por ceros (%#)', async response => {
+    const client = setupDashboardClient({ rpcResults: { commercial_ledger_snapshot: response } });
     const stats = await getAdminDashboardStats();
-    expect(stats.ledgerIntegrityStatus).toBe('DESCONOCIDO');
-    expect(stats.ledgerIntegrityDiff).toBeNull();
+    expect(stats).toMatchObject({
+      ledgerIntegrityStatus: 'DESCONOCIDO', ledgerIntegrityDiff: null, totalUsersBalance: null,
+      totalLedgerBalance: null, totalRake: null, volume24h: null,
+    });
+    expect(stats.warnings).toContainEqual(expect.stringMatching(/conciliación/i));
+    expect(JSON.stringify(stats)).not.toContain('información privada');
+    expect(client.from).not.toHaveBeenCalledWith('wallets');
+    expect(client.from).not.toHaveBeenCalledWith('ledger');
+  });
+
+  it('acepta un corte confirmado sin cuentas ni movimientos', async () => {
+    const data = Object.fromEntries(Object.keys(summary).map(key => [key, 0]));
+    setupDashboardClient({ rpcResults: { commercial_ledger_snapshot: { data } } });
+    expect(await getAdminDashboardStats()).toMatchObject({
+      ledgerIntegrityStatus: 'OPERATIVO', ledgerIntegrityDiff: 0, totalRake: 0, volume24h: 0,
+    });
   });
 
   it.each([
@@ -320,61 +289,29 @@ describe('Admin Dashboard Server Actions', () => {
     expect((await getAdminDashboardStats()).vaultStatus).toBe(status);
   });
 
-  it('uses read-only wallet and ledger fallbacks when balance RPCs fail', async () => {
-    setupDashboardClient({
-      rpcResults: {
-        get_active_users_count: { data: 7, error: null },
-        get_total_users_balance: { data: null, error: { message: 'missing rpc' } },
-        get_ledger_net_balance: { data: null, error: { message: 'missing rpc' } },
-        get_vault_status: {
-          data: { total_deposits: 120_000, total_withdrawals: 20_000, vault_balance: 100_000, user_balances: 100_000, coverage: 100 },
-          error: null,
-        },
-      },
-      tables: {
-        walletRows: [{ balance_cents: 7000 }, { balance_cents: '3000' }],
-        ledgerNetRows: [
-          { amount_cents: 12_000, direction: 'credit' },
-          { amount_cents: 2_000, direction: 'debit' },
-        ],
-        volumeRows: [{ amount_cents: 500 }, { amount_cents: null }],
-      },
-      playersByRoom: [2, 0, 1],
-    });
-
+  it.each([
+    { data: null }, { data: '2' }, { data: -1 }, { data: 0.1 }, { data: Number.MAX_SAFE_INTEGER + 1 },
+    { data: 0, error: { message: 'privado' } }, new Error('privado'),
+  ])('distingue un recuento sin verificar de cero cuentas con dispositivo compartido (%#)', async response => {
+    const client = setupDashboardClient({ rpcResults: { admin_shared_device_count: response } });
     const result = await getAdminDashboardStats();
-
-    expect(result.activeUsers).toBe(7);
-    expect(result.activeGames).toBe(2);
-    expect(result.totalUsersBalance).toBe(10_000);
-    expect(result.totalLedgerBalance).toBe(10_000);
-    expect(result.volume24h).toBe(500);
-    expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('get_total_users_balance'),
-        expect.stringContaining('get_ledger_net_balance'),
-      ])
-    );
+    expect(result.fraudAccountsCount).toBeNull();
+    expect(result.warnings).toContainEqual(expect.stringMatching(/dispositivo compartido/i));
+    expect(JSON.stringify(result)).not.toContain('privado');
+    expect(client.from).not.toHaveBeenCalledWith('user_devices');
   });
 
-  it('marks small ledger differences as ALERTA and detects shared fingerprints', async () => {
-    setupDashboardClient({
+  it('muestra una alerta menor y cuenta titulares distintos sin descargar las huellas', async () => {
+    const client = setupDashboardClient({
       rpcResults: {
-        get_total_users_balance: { data: 10_000, error: null },
-        get_ledger_net_balance: { data: 10_050, error: null },
+        admin_shared_device_count: { data: 1204 },
+        commercial_ledger_snapshot: { data: {
+          ...summary, ledger_cents: 10_050, difference_cents: 50, invalid_accounts: 1, rake_cents: 150,
+        } },
         get_vault_status: {
           data: { total_deposits: 100_000, total_withdrawals: 25_000, vault_balance: 75_000, user_balances: 83_333, coverage: 90 },
           error: null,
         },
-      },
-      tables: {
-        deviceRows: [
-          { fingerprint: 'shared-device', user_id: 'user-a' },
-          { fingerprint: 'shared-device', user_id: 'user-b' },
-          { fingerprint: '', user_id: 'ignored' },
-          { fingerprint: 'solo', user_id: 'user-c' },
-        ],
-        rakeRows: [{ amount_cents: 100 }, { amount_cents: 50 }],
       },
     });
 
@@ -382,7 +319,8 @@ describe('Admin Dashboard Server Actions', () => {
 
     expect(result.ledgerIntegrityStatus).toBe('ALERTA');
     expect(result.ledgerIntegrityDiff).toBe(50);
-    expect(result.fraudAccountsCount).toBe(2);
+    expect(result.fraudAccountsCount).toBe(1204);
+    expect(client.from).not.toHaveBeenCalledWith('user_devices');
     expect(result.totalRake).toBe(150);
     expect(result.vaultStatus).toBe('CRÍTICO');
     expect(result.vaultCoverage).toBe(90);
@@ -391,8 +329,6 @@ describe('Admin Dashboard Server Actions', () => {
   it('keeps vault status in ALERTA when coverage reaches 100 percent', async () => {
     setupDashboardClient({
       rpcResults: {
-        get_total_users_balance: { data: 10_000, error: null },
-        get_ledger_net_balance: { data: 10_000, error: null },
         get_vault_status: {
           data: { total_deposits: 50_000, total_withdrawals: 0, vault_balance: 50_000, user_balances: 50_000, coverage: 100 },
           error: null,

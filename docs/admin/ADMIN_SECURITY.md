@@ -597,14 +597,11 @@ solo en Pro o superior).
 
 ## 12. Modelo de Amenazas y Defensas
 
-### Anti-colusion actual
+### Revisión de colusión en la edición comercial en pruebas
 
-El sistema actual no hace bloqueo preventivo en tiempo real, pero si tiene deteccion operativa activa:
+Cada dos horas, `apps/game-server/src/cron/antiCollusion.ts` llama a `scan_game_integrity()`. Analiza siete días de partidas cerradas y registra las [señales de coincidencia](../security/mejoras_anti_colusion.md#12-revisión-de-partidas-cerradas). Los movimientos y dispositivos aportan contexto. Una familia puede compartir un equipo.
 
-- `apps/game-server/src/cron/antiCollusion.ts` ejecuta un cron cada 2 horas.
-- Llama a la RPC `detect_potential_collusion(threshold := 10)`.
-- La RPC analiza coincidencia de parejas en partidas de los ultimos 7 dias y marca pares con superposicion mayor al 80%.
-- Cuando encuentra casos, emite alertas operativas y registra eventos en `admin_audit_log` para revision manual.
+El panel y la RPC exigen un administrador con segundo factor. Para abrir un expediente se verifican las dos o tres cuentas, la referencia del aviso y, si corresponde, la partida finalizada. El expediente conserva la referencia histórica sin copiar el estado de juego. La decisión queda auditada y no aplica sanciones ni mueve fondos. Dos revisores del mismo aviso no pueden sobrescribir la decisión inicial.
 
 ### Amenazas consideradas y mitigaciones activas
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { ensureAdminWithAal2 } from './admin-guard'
+import { adminPageRange } from "@/lib/admin-pagination";
 
 import { createClient } from "@/utils/supabase/server";
 import { z } from "zod";
@@ -97,7 +98,7 @@ function validateCustomTableFinancials(minEntryCents: number, minPiqueCents: num
   }
 }
 
-export async function getTablesList(category?: TableCategory) {
+export async function getTablesList(category?: TableCategory, page?: number) {
   const supabase = await createClient();
   await ensureAdminWithAal2(supabase);
 
@@ -109,12 +110,16 @@ export async function getTablesList(category?: TableCategory) {
       disabled_chips, is_active, sort_order,
       games:games(count) 
     `)
+    .neq("game_type", "primera_temporal")
     .order("sort_order", { ascending: true });
 
   if (category) {
     query = query.eq("table_category", category);
   }
 
+  if (page !== undefined) {
+    query = query.order("id", { ascending: true }).range(...adminPageRange(page));
+  }
   const { data: tables, error } = await query;
 
   if (error) throw error;
@@ -412,11 +417,18 @@ export async function cleanupStaleGames() {
   return { success: true, cleaned: data };
 }
 
-export async function getTableFinancials(): Promise<TableFinancials[]> {
+export async function getTableFinancials(page?: number): Promise<TableFinancials[]> {
   const supabase = await createClient();
   await ensureAdminWithAal2(supabase);
 
-  const { data, error } = await supabase.rpc('get_table_financials');
+  let query = supabase.rpc('get_table_financials');
+  if (page !== undefined) {
+    query = query
+      .order("last_activity", { ascending: false, nullsFirst: false })
+      .order("table_id", { ascending: true })
+      .range(...adminPageRange(page));
+  }
+  const { data, error } = await query;
 
   if (error) throw error;
   return (data || []) as TableFinancials[];

@@ -511,8 +511,7 @@ describe('Cierre, estadísticas y respaldo de la mano', () => {
     save.mockReturnValueOnce(saved);
     const insert = vi.fn().mockResolvedValue({ error: null });
     const upsert = vi.fn().mockResolvedValue({ error: saved ? new Error('cuadros no disponibles') : null });
-    selection({ id: 'table' });
-    from.mockReturnValueOnce({ upsert: vi.fn().mockResolvedValue({ error: new Error('error al cerrar') }) });
+    Object.assign(selection(null, new Error('error al cerrar')), { update: vi.fn().mockReturnThis() });
     from.mockReturnValueOnce({ insert }).mockReturnValueOnce({ upsert });
     await storeReplay();
     expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ game_id: 'g', version: 2, frames }));
@@ -527,8 +526,7 @@ describe('Cierre, estadísticas y respaldo de la mano', () => {
   it('si falla el replay no intenta insertar cuadros huérfanos y comunica la pérdida de ambos respaldos', async () => {
     const report = vi.spyOn(console, 'error').mockImplementation(() => {});
     save.mockReturnValueOnce(false);
-    selection({ id: 'table' });
-    from.mockReturnValueOnce({ upsert: vi.fn().mockResolvedValue({ error: null }) });
+    Object.assign(selection({ id: 'g' }), { update: vi.fn().mockReturnThis() });
     from.mockReturnValueOnce({ insert: vi.fn().mockResolvedValue({ error: 'offline' }) });
     await storeReplay();
     expect(from).toHaveBeenCalledWith('game_replays');
@@ -538,26 +536,58 @@ describe('Cierre, estadísticas y respaldo de la mano', () => {
 });
 
 describe('Mesa inicial del catálogo', () => {
-  it('crea una mesa cuando el catálogo está vacío y reutiliza su identificador', async () => {
+  it('reserva la referencia de una mesa temporal sin publicar una mesa nueva', async () => {
     selection(null);
-    const create = Object.assign(selection({ id: 'new' }), { insert: vi.fn().mockReturnThis() });
+    rpc.mockResolvedValueOnce({ data: 'id-temporal', error: null });
     const upsert = vi.fn().mockResolvedValue({ error: null });
-    from.mockReturnValueOnce({ upsert }).mockReturnValueOnce({ upsert });
+    from.mockReturnValueOnce({ upsert });
     await expect(db.createGameSession('g', 'Mesa inicial')).resolves.toBe(true);
-    await expect(db.createGameSession('g2', 'Mesa inicial')).resolves.toBe(true);
-    expect(create.insert).toHaveBeenCalledExactlyOnceWith({ name: 'Mesa inicial', game_type: 'Mesa' });
-    expect(from.mock.calls).toEqual([['tables'], ['tables'], ['games'], ['games']]);
-    expect(upsert.mock.calls).toEqual([
-      [{ id: 'g', table_id: 'new', status: 'in_progress' }],
-      [{ id: 'g2', table_id: 'new', status: 'in_progress' }],
-    ]);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('reserve_temporary_game_table', { p_name: 'Mesa inicial' });
+    expect(upsert).toHaveBeenCalledExactlyOnceWith({ id: 'g', table_id: 'id-temporal', status: 'in_progress' });
+  });
+
+  it('asocia cada partida a su propia mesa activa en el mismo proceso', async () => {
+    const upsert = vi.fn().mockResolvedValue({ error: null });
+    for (const name of ['Uno', 'Dos']) {
+      const lookup = selection({ id: 'id-' + name });
+      from.mockReturnValueOnce({ upsert });
+      await expect(db.createGameSession('g-' + name, name)).resolves.toBe(true);
+      expect(lookup.eq.mock.calls).toEqual([['name', name], ['is_active', true]]);
+      expect(lookup.maybeSingle).toHaveBeenCalledOnce();
+      expect(upsert).toHaveBeenLastCalledWith({ id: 'g-' + name, table_id: 'id-' + name, status: 'in_progress' });
+    }
+  });
+
+  it('rechaza un nombre ambiguo sin crear mesas ni partidas', async () => {
+    selection(null, new Error('varias filas'));
+    await expect(db.createGameSession('g', 'Duplicada')).resolves.toBe(false);
+    expect(from.mock.calls).toEqual([['tables']]);
+  });
+
+  it('cierra por identificador de partida aunque cambie el nombre del catálogo', async () => {
+    const close = Object.assign(selection({ id: 'g' }), { update: vi.fn().mockReturnThis() });
+    from.mockReturnValueOnce({ insert: vi.fn().mockResolvedValue({ error: null }) });
+    await db.saveReplay('g', 'seed', [], [], undefined, undefined, undefined, 'r', 'Nombre anterior');
+    expect(close.update).toHaveBeenCalledExactlyOnceWith({ status: 'finished' });
+    expect(close.eq).toHaveBeenCalledExactlyOnceWith('id', 'g');
+    expect(from.mock.calls).toEqual([['games'], ['game_replays']]);
+  });
+
+  it.each([null, new Error('rechazo')])('si falta la partida intenta insertar sin sobrescribir otra sesión (%#)', async error => {
+    Object.assign(selection(null), { update: vi.fn().mockReturnThis() });
+    selection({ id: 'a' });
+    const insert = vi.fn().mockResolvedValue({ error });
+    from.mockReturnValueOnce({ insert }).mockReturnValueOnce({ insert: vi.fn().mockResolvedValue({ error: null }) });
+    await db.saveReplay('g', 'seed', [], []);
+    expect(insert).toHaveBeenCalledExactlyOnceWith({ id: 'g', table_id: 'a', status: 'finished' });
+    expect(from.mock.calls.some(([table]) => table === 'game_replays')).toBe(!error);
   });
 
   it.each([null, new Error('rechazo')])('no crea una partida sin confirmación de la mesa (%#)', async error => {
     selection(null);
-    Object.assign(selection(null, error), { insert: vi.fn().mockReturnThis() });
+    rpc.mockResolvedValueOnce({ data: null, error });
     await expect(db.createGameSession('g', 'Mesa inicial')).resolves.toBe(false);
-    expect(from.mock.calls).toEqual([['tables'], ['tables']]);
+    expect(from.mock.calls).toEqual([['tables']]);
   });
 });
 

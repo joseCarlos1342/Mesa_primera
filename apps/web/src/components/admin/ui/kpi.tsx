@@ -72,13 +72,13 @@ type AttentionRowProps = {
   icon: ReactNode
   title: string
   detail?: ReactNode
-  count: number
+  count: number | null
   tone?: Tone
 }
 
 /** Fila de cola pendiente. El contador solo se colorea cuando hay trabajo. */
 export function AttentionRow({ href, icon, title, detail, count, tone = 'warning' }: AttentionRowProps) {
-  const pending = count > 0
+  const pending = count !== null && count > 0
   return (
     <Link
       href={href}
@@ -100,7 +100,7 @@ export function AttentionRow({ href, icon, title, detail, count, tone = 'warning
       {pending ? (
         <CountBadge count={count} tone={tone} className="h-6 min-w-6 text-[12px]" />
       ) : (
-        <span className="text-[12px] text-adm-fg-subtle">Al día</span>
+        <span className="text-[12px] text-adm-fg-subtle">{count === null ? 'Sin datos' : 'Al día'}</span>
       )}
       <ChevronRight className="size-4 shrink-0 text-adm-fg-subtle" aria-hidden />
     </Link>
