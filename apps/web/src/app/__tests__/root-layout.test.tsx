@@ -3,6 +3,7 @@ import { DocumentScripts } from '../document-scripts'
 import { headers } from 'next/headers'
 import { renderToStaticMarkup } from 'react-dom/server'
 import RootLayout from '../layout'
+import { buildContentSecurityPolicy } from '@/lib/security/csp'
 
 jest.mock('next/headers', () => ({ headers: jest.fn() }))
 jest.mock('@/components/VercelAnalytics', () => ({ VercelAnalytics: () => null }))
@@ -40,7 +41,7 @@ async function renderDocument(env: Record<string, string>, nonce?: string) {
 describe('Documento HTML inicial', () => {
   afterEach(() => jest.restoreAllMocks())
 
-  it('prioriza las variables públicas, mantiene el nonce y no incluye datos privados ni rompe el script', async () => {
+  it('prioriza las claves públicas de Supabase, mantiene el nonce y no incluye datos privados ni rompe el script', async () => {
     const config = { ...publicConfig, NEXT_PUBLIC_ONESIGNAL_APP_ID: 'antes</script>después' }
     const { doc, markup, runtime } = await renderDocument({
       ...config, ...fallbackConfig,
@@ -50,11 +51,52 @@ describe('Documento HTML inicial', () => {
     expect(doc.documentElement.lang).toBe('es')
     expect(doc.querySelector('main')?.textContent).toBe('Inicio')
     expect(markup).not.toContain('privado-solo-servidor')
-    expect(runtime).toEqual(config)
+    expect(runtime).toEqual({ ...config, NEXT_PUBLIC_GAME_SERVER_URL: fallbackConfig.GAME_SERVER_URL })
     for (const script of doc.scripts) expect(script.nonce).toBe('nonce-de-la-peticion')
     const schemas = Array.from(doc.querySelectorAll('script[type="application/ld+json"]'), script =>
       JSON.parse(script.textContent ?? '')['@type'])
     expect(schemas).toEqual(expect.arrayContaining(['WebSite', 'Organization', 'WebApplication', 'FAQPage']))
+  })
+
+  it.each([
+    ['https://actual.example/mesa', 'https://actual.example/mesa'],
+    ['   ', 'https://compilado.example'],
+  ])('entrega el mismo motor que autoriza la CSP con GAME_SERVER_URL=%j', async (server, expected) => {
+    const { runtime } = await renderDocument({
+      GAME_SERVER_URL: server,
+      NEXT_PUBLIC_GAME_SERVER_URL: 'https://compilado.example',
+      SOCKET_URL: 'https://avisos.example',
+    })
+    const policy = buildContentSecurityPolicy({ nonce: 'prueba', isDevelopment: false })
+    const connections = policy.split(';').find(rule => rule.trim().startsWith('connect-src '))?.trim().split(/\s+/)
+    const origin = new URL(expected).origin
+    expect(runtime.NEXT_PUBLIC_GAME_SERVER_URL).toBe(expected)
+    expect(connections).toEqual(expect.arrayContaining([origin, origin.replace('https:', 'wss:'), 'wss://avisos.example']))
+    if (server.trim()) {
+      expect(connections).not.toContain('https://compilado.example')
+      expect(connections).not.toContain('wss://compilado.example')
+    }
+  })
+
+  it.each(['https://interno@motor.example/mesa', 'https://motor.example/mesa?dato=solo-servidor'])(
+    'omite la dirección del motor si contiene datos privados (%s)',
+    async server => {
+      const { markup, runtime } = await renderDocument({
+        GAME_SERVER_URL: server,
+        NEXT_PUBLIC_GAME_SERVER_URL: 'https://publico.example',
+      })
+      expect(runtime.NEXT_PUBLIC_GAME_SERVER_URL).toBe('https://publico.example')
+      expect(markup).not.toContain('motor.example')
+      expect(markup).not.toContain('solo-servidor')
+    },
+  )
+
+  it('omite la dirección privada si tampoco existe un destino público de respaldo', async () => {
+    const { markup, runtime } = await renderDocument({
+      GAME_SERVER_URL: 'https://motor.example/mesa?dato=solo-servidor',
+    })
+    expect(runtime.NEXT_PUBLIC_GAME_SERVER_URL).toBe('')
+    expect(markup).not.toContain('solo-servidor')
   })
 
   it('acepta los nombres anteriores si faltan los públicos y omite un nonce ausente', async () => {

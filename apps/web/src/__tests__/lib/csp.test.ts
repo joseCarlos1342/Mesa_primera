@@ -23,12 +23,24 @@ describe('buildContentSecurityPolicy', () => {
 
   it('conserva los orígenes seguros por defecto sin configuración del servidor', () => {
     delete process.env.GAME_SERVER_URL
+    delete process.env.NEXT_PUBLIC_GAME_SERVER_URL
     delete process.env.SOCKET_URL
     const policy = buildContentSecurityPolicy({ nonce: 'test', isDevelopment: false })
     const connect = policy.split(';').find(item => item.trim().startsWith('connect-src'))
     expect(connect).toContain('https://vps24726.cubepath.net')
     expect(connect).toContain('wss://vps24726.cubepath.net')
     expect(connect).not.toContain('undefined')
+  })
+
+  it.each([
+    ['wss://motor.example', 'https://motor.example'],
+    ['ws://127.0.0.1:2567', 'http://127.0.0.1:2567'],
+  ])('autoriza la sesión HTTP y el WebSocket del motor %s sin exponer su ruta', (ws, http) => {
+    process.env.GAME_SERVER_URL = ws + '/mesa'
+    process.env.SOCKET_URL = 'https://avisos.example'
+    const policy = buildContentSecurityPolicy({ nonce: 'prueba', isDevelopment: false })
+    const connect = policy.split(';').find(rule => rule.trim().startsWith('connect-src '))?.trim().split(/\s+/)
+    expect(connect).toEqual(expect.arrayContaining([ws, http, 'https://avisos.example', 'wss://avisos.example']))
   })
 
   it('uses a nonce in production instead of unsafe script directives', () => {
