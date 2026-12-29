@@ -4,7 +4,6 @@ import {
   formatTutorialDuration,
   getTutorialDefinition,
   TUTORIAL_CATALOG,
-  VISIBLE_TUTORIALS,
   type TutorialKey,
 } from '../tutorialCatalog'
 
@@ -17,10 +16,10 @@ function cues(vttPath: string): string[] {
 }
 
 describe('tutorialCatalog', () => {
-  it('mantiene los 9 tutoriales con claves únicas', () => {
+  it('mantiene los tutoriales con claves únicas', () => {
     const keys = TUTORIAL_CATALOG.map((tutorial) => tutorial.key)
     expect(new Set(keys).size).toBe(keys.length)
-    expect(TUTORIAL_CATALOG).toHaveLength(9)
+    expect(TUTORIAL_CATALOG).toHaveLength(8)
   })
 
   it('cada tutorial tiene póster y, por tramo, video y subtítulos publicados', () => {
@@ -28,7 +27,9 @@ describe('tutorialCatalog', () => {
       expect(existsSync(path.join(publicDir, tutorial.video.poster))).toBe(true)
       expect(tutorial.video.segments.length).toBeGreaterThan(0)
       for (const segment of tutorial.video.segments) {
+        expect(segment.src).toMatch(/^\/noprecache\/guias\//)
         expect(existsSync(path.join(publicDir, segment.src))).toBe(true)
+        expect(existsSync(path.join(publicDir, segment.src.replace('.mp4', '.jpg')))).toBe(true)
         expect(existsSync(path.join(publicDir, segment.captions))).toBe(true)
       }
       const total = tutorial.video.segments.reduce((sum, segment) => sum + segment.duration, 0)
@@ -38,12 +39,27 @@ describe('tutorialCatalog', () => {
 
   it('el conteo de pasos coincide con los subtítulos de todos los tramos', () => {
     for (const tutorial of TUTORIAL_CATALOG) {
-      const total = tutorial.video.segments.reduce((sum, segment) => {
+      tutorial.video.segments.forEach((segment, i) => {
         const vtt = readFileSync(path.join(publicDir, segment.captions), 'utf8')
         expect(vtt.startsWith('WEBVTT')).toBe(true)
-        return sum + cues(segment.captions).length
-      }, 0)
-      expect(total).toBe(tutorial.stepCount)
+        expect(vtt).not.toMatch(/\b(beta|demo)\b|fichas de prueba|millones de fichas/i)
+        const starts = new Map<number, number>()
+        const seconds = (stamp: string) => stamp.split(':').reduce((sum, n) => sum * 60 + Number(n), 0)
+        let last = 0
+        for (const cue of cues(segment.captions)) {
+          const [id, timing] = cue.split('\n')
+          const [start, end] = timing.split(' --> ').map(seconds)
+          expect(start).toBeCloseTo(last, 3)
+          expect(end).toBeGreaterThan(start)
+          last = end
+          const step = Number(id.split('.')[0])
+          if (!starts.has(step)) starts.set(step, start)
+        }
+        expect(last).toBeCloseTo(segment.duration, 3)
+        const steps = tutorial.steps.filter(step => step.segment === i)
+        expect(steps.length).toBe(starts.size)
+        steps.forEach((step, j) => expect(starts.get(j + 1)).toBeCloseTo(step.start, 3))
+      })
     }
   })
 
@@ -54,10 +70,9 @@ describe('tutorialCatalog', () => {
     }
   })
 
-  it('oculta la transferencia mientras siga desactivada', () => {
-    expect(getTutorialDefinition('transfer').hidden).toBe(true)
-    expect(VISIBLE_TUTORIALS.map((tutorial) => tutorial.key)).not.toContain('transfer')
-    expect(VISIBLE_TUTORIALS).toHaveLength(8)
+  it('mantiene las guías vigentes sin mostrar transferencias desactivadas', () => {
+    expect(TUTORIAL_CATALOG.map(item => item.key)).not.toContain('transfer')
+    expect(JSON.stringify(TUTORIAL_CATALOG)).not.toMatch(/\b(beta|demo)\b|fichas de prueba/i)
   })
 
   it('resuelve un tutorial por clave y rechaza claves desconocidas', () => {
