@@ -883,6 +883,57 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
   });
 
   // ── ID-27: una sola liquidación por negocio, reembolsos por origen ─────────
+  it.each(['falta la comisión', 'otro ganador'] as const)(
+    'ID-27 retiene el pozo y alerta si encuentra un recibo en conflicto (%s)', async conflict => {
+      const f = await setup([100_000, 100_000, 100_000]);
+      const { room, players, game } = f;
+      onTestFinished(() => { awardResponse = undefined; room.clock.clear(); vi.restoreAllMocks(); });
+      const before = f.chips();
+      const reference = `showdown-${game}-${players[0].id}`;
+      let seed: unknown;
+      let rejection: unknown;
+      let attempts = 0;
+      awardResponse = async (args, execute) => {
+        // Reproducir el recibo previo con las RPC reales y el plan exacto del motor.
+        // No simular la respuesta que recibe la sala.
+        if (++attempts === 1) {
+          seed = conflict === 'otro ganador'
+            ? invoke('award_pot', { ...args, p_winner_id: players[1].supabaseUserId })
+            : invoke('process_ledger_entry', {
+                p_user_id: args.p_winner_id, p_game_id: game, p_amount_cents: 300_000,
+                p_type: 'win', p_direction: 'credit', p_description: 'Ganancia bruta de pozo',
+                p_reference_id: `pot-win-${reference}`,
+                p_metadata: {
+                  ...(args.p_pot_details as Record<string, unknown>), settlement_operation_id: reference,
+                  payout_gross: 300_000, payout_net: 290_000,
+                },
+              });
+        }
+        const result = execute();
+        rejection = await result.clone().json();
+        return result;
+      };
+      await room.startPhase6Showdown();
+      expect(seed).toMatchObject({ success: true });
+      expect(rejection).toMatchObject({ error_code: 'pot_receipt_conflict' });
+      expect(room.financialReviewLocked).toBe(true);
+      expect(room.handAwardsPublished).toBe(false);
+      f.dismiss();
+      expect(room.state.pot).toBe(300_000);
+      expect(f.chips()).toEqual(before);
+      expect(f.wallets()).toEqual(conflict === 'otro ganador'
+        ? [900_000, 1_190_000, 900_000] : [1_200_000, 900_000, 900_000]);
+      expect(ledger(game)).toHaveLength(conflict === 'otro ganador' ? 5 : 4);
+      expect(f.replay).not.toHaveBeenCalled();
+      inventory(room);
+      await vi.waitFor(() => expect(json(`select coalesce(jsonb_agg(metadata),'[]') from public.server_alerts
+        where game_id=:'game' and category='settlement' and severity='critical'`, { game })).toEqual([
+        { confirmed: [], unconfirmed: reference, notSent: [] },
+      ]));
+      expect(attempts).toBe(1);
+    },
+  );
+
   it('ID-27 reintenta el mismo identificador y rechaza otro payload con la misma referencia', async () => {
     const f = await setup([100_000, 100_000]);
     inventory(f.room);

@@ -65,6 +65,8 @@ SUITE = [
     ('20261203000000_apply_recovered_replacements.test.sql', 'nextturn_test'),
     ('20261203000000_recovered_replacements_oracle.test.sql', 'replacements_oracle'),
     ('20261122000000_fence_game_ledger.test.sql', 'ledger_fence_test'),
+    ('20261229123038_validar_recibo_premio.test.sql', 'pot_receipts_test'),
+    ('20261229123038_validar_recibo_premio_races.test.sql', 'pot_receipts_races'),
     ('20261201000000_restore_admin_aggregate_rpcs.test.sql', 'admin_rpcs_test'),
     ('20261201010000_cancel_active_hand.test.sql', 'hand_cancel_test'),
     ('20261201010001_cancel_active_hand_races.test.sql', 'hand_cancel_races'),
