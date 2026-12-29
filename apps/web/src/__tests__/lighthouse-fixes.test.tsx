@@ -10,9 +10,13 @@
  * - Biometric: has its own canonical metadata
  */
 import { viewport } from '@/app/layout'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import fs from 'fs'
 import path from 'path'
+
+jest.mock('@/app/actions/transfer', () => ({
+  getTransferReceipt: jest.fn(), lookupUserByPhone: jest.fn(), transferToPlayer: jest.fn(),
+}))
 
 // ────────────────────────────────────────────────
 // 1. Viewport — must allow zoom
@@ -286,13 +290,22 @@ describe('Wallet page button accessibility', () => {
     expect(source).toMatch(/closeLabel=/)
   })
 
-  it('TransferModal provee un cierre accesible vía PlayerSheet (closeLabel)', () => {
-    const source = fs.readFileSync(
-      path.resolve(__dirname, '../components/wallet/TransferModal.tsx'),
-      'utf-8'
-    )
-    expect(source).toMatch(/PlayerSheet/)
-    expect(source).toMatch(/closeLabel=/)
+  it('el diálogo de transferencia permite cerrar con el botón accesible o Escape y devuelve el foco', async () => {
+    const { TransferModal } = await import('@/components/wallet/TransferModal')
+    const close = jest.fn()
+    const trigger = render(<button>Transferir</button>)
+    const button = trigger.getByRole('button', { name: 'Transferir' })
+    button.focus()
+    const view = render(<TransferModal senderId="player" currentBalance={100000} isOpen onClose={close} />)
+    const dialog = screen.getByRole('dialog', { name: 'Transferir saldo' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(within(dialog).getByLabelText('Celular del jugador')).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(close).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar transferencia' }))
+    expect(close).toHaveBeenCalledTimes(2)
+    view.unmount()
+    expect(button).toHaveFocus()
   })
 
   it('TransferModal back button has aria-label', () => {
@@ -697,12 +710,13 @@ describe('TransactionModal mobile overlay & content visibility', () => {
 })
 
 describe('TransferModal mobile overlay', () => {
-  const transferModalPath = path.resolve(__dirname, '../components/wallet/TransferModal.tsx')
-  let transferSource: string
-  beforeAll(() => { transferSource = fs.readFileSync(transferModalPath, 'utf-8') })
+  const transferSource = ['wallet/TransferModal', 'game/TransferModal', 'player/TransferSheet']
+    .map(file => fs.readFileSync(path.resolve(__dirname, '../components/' + file + '.tsx'), 'utf-8'))
+    .join('\n')
 
   it('delega el overlay en PlayerSheet en lugar de un contenedor propio', () => {
-    expect(transferSource).toMatch(/PlayerSheet/)
+    expect(transferSource.match(/<TransferSheet\b/g)).toHaveLength(2)
+    expect(transferSource).toMatch(/<PlayerSheet\b/)
     expect(transferSource).not.toMatch(/fixed inset-0 z-\[\d+\]/)
   })
 

@@ -88,8 +88,10 @@ En la rama comercial en pruebas, el [servidor web](../../apps/web/src/app/action
 | Inicio de recuperación | 3 cada 5 min | 3 cada 5 min por teléfono |
 | Guardar clave | 5 cada 5 min | 5 cada 5 min por usuario de la sesión |
 | Verificar passkey | 5 por minuto | 5 cada 5 min por titular del dispositivo identificado |
+| Buscar destinatario desde la web | 30 por minuto | 10 por minuto por emisor, con otra comprobación compartida en SQL |
+| Enviar desde la web | 10 por minuto | 10 por minuto por emisor, además de los topes diarios en SQL |
 
-[Redis](../../apps/web/src/utils/redis.ts) incrementa y establece el vencimiento de la ventana en una sola operación. Repara un contador sin caducidad y conserva el vencimiento al repetir. Cada orden tiene un plazo de tres segundos. Si Redis falla, estas acciones usan hasta 10.000 contadores por proceso. En ese modo el cupo puede variar entre instancias y se pierde en un reinicio. Los controles que exigen un límite distribuido rechazan la solicitud cuando Redis no confirma.
+[Redis](../../apps/web/src/utils/redis.ts) incrementa y establece el vencimiento de la ventana en una sola operación. Repara un contador sin caducidad y conserva el vencimiento al repetir. Cada orden tiene un plazo de tres segundos. Si Redis falla, estas acciones usan hasta 10.000 contadores por proceso. En ese modo el cupo puede variar entre instancias y se pierde en un reinicio. Los controles que exigen un límite distribuido rechazan la solicitud cuando Redis no confirma. Las [reglas de transferencias](../finance/transferencias-protocolo.md#5-límites-y-anticolusión) se aplican también en PostgreSQL.
 
 Los límites de alta son provisionales. El umbral horario equivale a tres mesas de siete jugadores. Antes de publicarlo, medir los rechazos en redes compartidas y verificar que el proxy entregue la IP del cliente. Estos contadores no identifican a una persona ni justifican bloquear a un grupo de jugadores.
 

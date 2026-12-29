@@ -242,6 +242,13 @@ describe('TransferCommand', () => {
     expect(lastReply(senderClient)).toMatchObject({ success: false, error });
   });
 
+  it('permite corregir el importe si se comprobó que faltan fichas y no hay recibo', async () => {
+    const { senderClient, run } = setup();
+    await run({ ...valid, amountCents: 600_000 });
+    expect(SupabaseService.hasTableTransferReceipt).toHaveBeenCalledTimes(1);
+    expect(lastReply(senderClient)).toMatchObject({ success: false, operationId: OP, retryable: false });
+  });
+
   it('ignora espectadores y rechaza jugadores sin cuenta', async () => {
     const { room, senderClient, run } = setup({ sender: { supabaseUserId: '' } });
     await run(valid);

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 
 import { WalletContent } from '../WalletContent'
 
@@ -29,6 +29,23 @@ jest.mock('../TransferModal', () => ({
   ),
 }))
 
+const mockChannel = {
+  on: jest.fn().mockReturnThis(),
+  subscribe: jest.fn().mockReturnThis(),
+}
+const mockTable = {
+  select: jest.fn().mockReturnThis(),
+  eq: jest.fn().mockReturnThis(),
+  abortSignal: jest.fn().mockReturnThis(),
+  maybeSingle: jest.fn(),
+}
+const mockDb = {
+  channel: jest.fn(() => mockChannel),
+  removeChannel: jest.fn(),
+  from: jest.fn(() => mockTable),
+}
+jest.mock('@/utils/supabase/client', () => ({ createClient: () => mockDb }))
+
 const wallet = { user_id: 'user-1', balance_cents: 275000 }
 const transactions = [
   { id: 'w1', type: 'deposit', direction: 'credit', status: 'completed', amount_cents: 50000, created_at: '2025-01-01T10:00:00.000Z' },
@@ -39,6 +56,83 @@ const transactions = [
 describe('WalletContent', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+    jest.restoreAllMocks()
+  })
+
+  it('actualiza solo la billetera abierta, recupera el foco y descarta avisos de una sesión anterior', () => {
+    const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const { unmount } = render(<WalletContent wallet={wallet} transactions={[]} />)
+    expect(mockChannel.on).toHaveBeenCalledWith('postgres_changes', {
+      schema: 'public', table: 'wallets', event: 'UPDATE', filter: 'user_id=eq.user-1',
+    }, expect.any(Function))
+    const notify = mockChannel.on.mock.calls[0][2]
+    notify()
+    expect(routerRefresh).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(true)
+    notify()
+    expect(routerRefresh).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(routerRefresh).toHaveBeenCalledTimes(2)
+    fireEvent(window, new Event('online'))
+    expect(routerRefresh).toHaveBeenCalledTimes(3)
+    unmount()
+    notify()
+    fireEvent(document, new Event('visibilitychange'))
+    fireEvent(window, new Event('online'))
+    expect(routerRefresh).toHaveBeenCalledTimes(3)
+    expect(mockDb.removeChannel).toHaveBeenCalledWith(mockChannel)
+  })
+
+  it('recupera el historial tras una lectura fallida aunque el saldo vuelva al anterior', async () => {
+    jest.useFakeTimers()
+    mockTable.maybeSingle.mockRejectedValueOnce(new Error('red'))
+      .mockResolvedValueOnce({ data: { ...wallet, updated_at: '2026-12-29T10:01:00Z' } })
+    render(<WalletContent wallet={{ ...wallet, updated_at: '2026-12-29T10:00:00Z' }} transactions={[]} />)
+    await act(async () => { mockChannel.subscribe.mock.calls[0][0]('SUBSCRIBED') })
+    await act(async () => { await jest.advanceTimersByTimeAsync(16000) })
+    expect(routerRefresh).toHaveBeenCalledTimes(1)
+    expect(mockTable.maybeSingle).toHaveBeenCalledTimes(2)
+  })
+
+  it('consulta el saldo y la revisión al perder el canal y evita sondeos simultáneos o en segundo plano', async () => {
+    jest.useFakeTimers()
+    const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const pending = Promise.withResolvers<{ data: { balance_cents: number } }>()
+    mockTable.maybeSingle.mockResolvedValueOnce({ data: { balance_cents: 275000 } })
+      .mockRejectedValueOnce(new Error('red')).mockResolvedValueOnce({ data: null })
+      .mockResolvedValueOnce({ data: { balance_cents: 375000 } }).mockReturnValueOnce(pending.promise)
+    const { unmount } = render(<WalletContent wallet={wallet} transactions={[]} />)
+    const status = mockChannel.subscribe.mock.calls[0][0]
+    const tick = () => act(async () => { await jest.advanceTimersByTimeAsync(8000) })
+    await act(async () => { status('SUBSCRIBED') })
+    await tick()
+    expect(mockDb.from).toHaveBeenCalledTimes(1)
+    expect(mockDb.from).toHaveBeenCalledWith('wallets')
+    expect(mockTable.select).toHaveBeenCalledWith('balance_cents,updated_at')
+    expect(mockTable.eq).toHaveBeenCalledWith('user_id', 'user-1')
+    status('CHANNEL_ERROR')
+    hidden.mockReturnValue(true)
+    await tick()
+    expect(mockDb.from).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(false)
+    await tick()
+    await tick()
+    expect(routerRefresh).not.toHaveBeenCalled()
+    await tick()
+    expect(routerRefresh).toHaveBeenCalledTimes(1)
+    await tick()
+    await tick()
+    expect(mockDb.from).toHaveBeenCalledTimes(5)
+    unmount()
+    await act(async () => { pending.resolve({ data: { balance_cents: 0 } }) })
+    await tick()
+    expect(mockDb.from).toHaveBeenCalledTimes(5)
+    expect(routerRefresh).toHaveBeenCalledTimes(1)
   })
 
   it('renderiza encabezado, saldo, carga rápida y acciones principales', () => {

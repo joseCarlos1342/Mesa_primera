@@ -100,7 +100,7 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
         return;
       }
       if (!recorded) {
-        reply({ success: false, error: "Saldo insuficiente en la mesa", operationId });
+        reply({ success: false, error: "Saldo insuficiente en la mesa", operationId, retryable: false });
         return;
       }
     }

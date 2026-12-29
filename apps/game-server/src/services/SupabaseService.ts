@@ -1544,7 +1544,7 @@ export class SupabaseService {
     recipientId: string;
     amountCents: number;
   }): Promise<TransferFromTableResult> {
-    if (!supabaseKey) return { success: false, error: 'Supabase no configurado', retryable: false };
+    if (!supabaseKey) return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
     try {
       const { data, error } = await supabase.rpc('transfer_from_table', {
         p_operation_id: input.operationId,
@@ -1554,11 +1554,13 @@ export class SupabaseService {
         p_amount_cents: input.amountCents,
       });
       if (error) {
-        console.error('[SupabaseService] transfer_from_table falló:', error.message);
+        console.error('[SupabaseService] No se pudo confirmar la transferencia de mesa.');
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
-      if (typeof data?.error === 'string') return { success: false, error: data.error, retryable: false };
-      if (data?.success !== true ||
+      if (data?.success !== true && typeof data?.error === 'string' && data.error.trim()) {
+        return { success: false, error: data.error, retryable: false };
+      }
+      if (data?.success !== true || data.error != null ||
           data.operation_id !== input.operationId.toLowerCase() ||
           data.recipient_id !== input.recipientId.toLowerCase() ||
           data.amount_cents !== input.amountCents ||
@@ -1572,8 +1574,8 @@ export class SupabaseService {
         recipientName: typeof data.recipient_name === 'string' ? data.recipient_name : undefined,
         senderBalanceAfter: data.sender_balance_after,
       };
-    } catch (e) {
-      console.error('[SupabaseService] transfer_from_table falló:', (e as Error)?.message);
+    } catch {
+      console.error('[SupabaseService] No se pudo confirmar la transferencia de mesa.');
       return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
     }
   }
@@ -1590,17 +1592,16 @@ export class SupabaseService {
     return cleaned;
   }
 
-  /**
-   * Look up a user by phone number using the `lookup_user_by_phone` RPC.
-   * Used by the in-game transfer modal to find recipients without going through HTTP/cookies.
-   */
+  /** La mesa comparte el límite de búsqueda de la billetera por titular. */
   static async lookupUserByPhone(
-    phone: string
+    phone: string,
+    senderId: string,
   ): Promise<{ success: boolean; userId?: string; name?: string; avatar_url?: string | null; error?: string }> {
     if (!supabaseKey) return { success: false, error: 'Supabase no configurado' };
     try {
       const normalized = this.normalizePhone(phone);
-      const { data, error } = await supabase.rpc('lookup_user_by_phone', {
+      const { data, error } = await supabase.rpc('lookup_table_recipient', {
+        p_sender_id: senderId,
         p_phone: normalized,
       });
       if (error) throw error;
@@ -1613,9 +1614,9 @@ export class SupabaseService {
         name: data.username,
         avatar_url: data.avatar_url ?? null,
       };
-    } catch (e) {
-      console.error('[SupabaseService] Error looking up user by phone:', e);
-      return { success: false, error: String(e) };
+    } catch {
+      console.error('[SupabaseService] No se pudo buscar el destinatario.');
+      return { success: false, error: 'Error al buscar usuario' };
     }
   }
 

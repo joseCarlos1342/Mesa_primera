@@ -245,7 +245,7 @@ describe('Conexión no disponible', () => {
     await expect(db.getWalletSnapshot('p1')).resolves.toBeNull();
     await expect(db.getExternalWalletMovements('p1', 4)).resolves.toBeNull();
     await expect(db.hasPendingDepositRequest('p1')).resolves.toBeNull();
-    await expect(db.lookupUserByPhone('3000000000')).resolves.toMatchObject({ success: false });
+    await expect(db.lookupUserByPhone('3000000000', 'sender-1')).resolves.toMatchObject({ success: false });
     await expect(db.releaseTableSeats('r', ['p1'])).resolves.toBe(false);
   });
 

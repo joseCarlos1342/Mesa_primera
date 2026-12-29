@@ -921,7 +921,9 @@ function GameRoomSession() {
         onSubmitted={() => room?.send('broke-choice', { choice: 'recharge_submitted' })}
       />
       <GameTransferModal
-        isOpen={showTransfer}
+        key={supabaseUserId}
+        senderId={supabaseUserId}
+        isOpen={showTransfer && !!supabaseUserId}
         onClose={() => setShowTransfer(false)}
         room={room}
         myChips={players.find(p => p.id === room?.sessionId)?.chips ?? 0}

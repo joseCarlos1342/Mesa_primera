@@ -71,6 +71,7 @@ SUITE = [
     ('20261228185048_automatic_game_recovery_races.test.sql', 'automatic_recovery_races'),
     ('20261228213124_game_integrity.test.sql', 'game_integrity_test'),
     ('20261229011030_admin_alert_feed.test.sql', 'alert_feed_test'),
+    ('20261229015051_transfer_lookup_limits.test.sql', 'lookup_limit_test'),
     ('20261229044902_commercial_ledger_reconciliation.test.sql', 'commercial_ledger_test'),
     ('20261229044902_commercial_ledger_reconciliation_races.test.sql', 'commercial_ledger_races'),
     ('20261229051314_admin_shared_device_directory.test.sql', 'shared_device_directory_test'),

@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
+import { getTransferReceipt, lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
 import { createClient } from '@/utils/supabase/server'
 
 jest.mock('@/utils/supabase/server', () => ({
@@ -31,7 +31,54 @@ describe('Transfer Server Actions', () => {
     ;(enforceRateLimiting as jest.Mock).mockResolvedValue({ success: true })
   })
 
+  describe('getTransferReceipt', () => {
+    const op = 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33'
+
+    it('consulta el monto por emisor y referencia, sin volver a ejecutar la transferencia', async () => {
+      const query = { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+        maybeSingle: jest.fn().mockResolvedValue({ data: { amount_cents: 100000 }, error: null }) }
+      mockSupabase.from = jest.fn(() => query)
+      await expect(getTransferReceipt('user-1', op)).resolves.toBe(100000)
+      expect(mockSupabase.from).toHaveBeenCalledWith('player_transfers')
+      expect(query.select).toHaveBeenCalledWith('amount_cents')
+      expect(query.eq.mock.calls).toEqual([['sender_id', 'user-1'], ['operation_id', op]])
+      query.maybeSingle.mockResolvedValueOnce({ data: { amount_cents: 100000 }, error: {} })
+      await expect(getTransferReceipt('user-1', op)).resolves.toBeNull()
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+      expect(redis.publish).not.toHaveBeenCalled()
+    })
+
+    it('rechaza referencias dañadas, otra sesión y credenciales vencidas', async () => {
+      await expect(getTransferReceipt('user-1', 'mal')).resolves.toBeNull()
+      await expect(getTransferReceipt('otro', op)).resolves.toBeNull()
+      mockSupabase.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: {} })
+        .mockResolvedValueOnce({ data: { user: null } })
+      await expect(getTransferReceipt('user-1', op)).resolves.toBeNull()
+      await expect(getTransferReceipt('user-1', op)).resolves.toBeNull()
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it.each([null, -1, 0, 100001, 51000000, '100000'])('no presenta un recibo inválido (%s)', async amount => {
+      mockSupabase.from = jest.fn(() => ({
+        select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+        maybeSingle: jest.fn().mockResolvedValue({ data: amount === null ? null : { amount_cents: amount } }),
+      }))
+      await expect(getTransferReceipt('user-1', op)).resolves.toBeNull()
+    })
+  })
+
   describe('lookupUserByPhone', () => {
+    it.each([1, 2])('frena la búsqueda antes de la RPC al agotarse el contador %i', async exhausted => {
+      const limit = jest.mocked(enforceRateLimiting)
+      if (exhausted === 2) limit.mockResolvedValueOnce({ success: true })
+      limit.mockResolvedValueOnce({ error: 'Demasiados intentos.' })
+      await expect(lookupUserByPhone('3000000000')).resolves.toEqual({ error: 'Demasiados intentos.' })
+      expect(limit).toHaveBeenCalledTimes(exhausted)
+      expect(limit).toHaveBeenNthCalledWith(1, 'transfer_lookup', 30, 60)
+      if (exhausted === 2) expect(limit).toHaveBeenLastCalledWith('transfer_lookup', 10, 60, 'user-1')
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    })
+
     it('returns error when not authenticated', async () => {
       mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
       const result = await lookupUserByPhone('+573001234567')
@@ -134,6 +181,15 @@ describe('Transfer Server Actions', () => {
       expect(mockSupabase.rpc).not.toHaveBeenCalled()
     })
 
+    it('limita al titular de la sesión antes del cobro aun cuando la IP tiene cupo', async () => {
+      const limit = jest.mocked(enforceRateLimiting)
+      limit.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ error: 'Espera' })
+      await expect(transferToPlayer(OP, RECIPIENT, 100000)).resolves.toEqual({ error: 'Espera' })
+      expect(limit.mock.calls).toEqual([['transfer_player', 10, 60], ['transfer_player', 10, 60, 'user-1']])
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+      expect(redis.publish).not.toHaveBeenCalled()
+    })
+
     it('respeta el límite de intentos', async () => {
       ;(enforceRateLimiting as jest.Mock).mockResolvedValue({ error: 'Demasiados intentos.' })
       const result = await transferToPlayer(OP, RECIPIENT, 100000)
@@ -172,6 +228,7 @@ describe('Transfer Server Actions', () => {
 
     it.each([
       { operation_id: RECIPIENT }, { recipient_id: OP }, { amount_cents: 99999 },
+      { error: 'Saldo insuficiente' }, { error: { message: 'Error' } },
       { sender_balance_after: -1 }, { sender_balance_after: 0.01 }, { sender_balance_after: null },
     ])('no anuncia el abono con un recibo contradictorio %j', async invalid => {
       mockSupabase.rpc.mockResolvedValueOnce({ data: {
@@ -217,12 +274,14 @@ describe('Transfer Server Actions', () => {
     it('devuelve el error de negocio sin marcarlo como reintentable', async () => {
       mockSupabase.rpc.mockResolvedValue({ data: { error: 'Saldo insuficiente' }, error: null })
       const result = await transferToPlayer(OP, RECIPIENT, 100000)
-      expect(result).toEqual({ error: 'Saldo insuficiente' })
+      expect(result).toEqual({ error: 'Saldo insuficiente', retryable: false })
       expect(redis.publish).not.toHaveBeenCalled()
     })
 
     it.each([
       [{ data: null, error: { message: 'connection refused' } }],
+      [{ data: { error: 7 }, error: null }],
+      [{ data: { error: '  ' }, error: null }],
       [{ data: { success: false }, error: null }],
     ])('marca como reintentable un fallo transitorio (%o)', async (response) => {
       mockSupabase.rpc.mockResolvedValue(response)

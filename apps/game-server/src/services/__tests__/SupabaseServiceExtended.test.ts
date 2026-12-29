@@ -648,7 +648,7 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      const result = await SupabaseService.lookupUserByPhone('+573001234567');
+      const result = await SupabaseService.lookupUserByPhone('+573001234567', 'sender-1');
 
       expect(result.success).toBe(true);
       expect(result.userId).toBe('user-2');
@@ -662,9 +662,10 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      await SupabaseService.lookupUserByPhone('3001234567');
+      await SupabaseService.lookupUserByPhone('3001234567', 'sender-1');
 
-      expect(mockRpc).toHaveBeenCalledWith('lookup_user_by_phone', {
+      expect(mockRpc).toHaveBeenCalledWith('lookup_table_recipient', {
+        p_sender_id: 'sender-1',
         p_phone: '+573001234567',
       });
     });
@@ -675,9 +676,10 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      await SupabaseService.lookupUserByPhone('573001234567');
+      await SupabaseService.lookupUserByPhone('573001234567', 'sender-1');
 
-      expect(mockRpc).toHaveBeenCalledWith('lookup_user_by_phone', {
+      expect(mockRpc).toHaveBeenCalledWith('lookup_table_recipient', {
+        p_sender_id: 'sender-1',
         p_phone: '+573001234567',
       });
     });
@@ -688,7 +690,7 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      const result = await SupabaseService.lookupUserByPhone('3009999999');
+      const result = await SupabaseService.lookupUserByPhone('3009999999', 'sender-1');
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('No encontrado');
@@ -700,15 +702,16 @@ describe('SupabaseService — Extended Coverage', () => {
         error: { message: 'function not found' },
       });
 
-      const result = await SupabaseService.lookupUserByPhone('3001234567');
+      const result = await SupabaseService.lookupUserByPhone('3001234567', 'sender-1');
 
+      expect(result.error).toBe('Error al buscar usuario');
       expect(result.success).toBe(false);
     });
 
     it('returns error when RPC data is null (unexpected)', async () => {
       mockRpc.mockResolvedValue({ data: null, error: null });
 
-      const result = await SupabaseService.lookupUserByPhone('3001234567');
+      const result = await SupabaseService.lookupUserByPhone('3001234567', 'sender-1');
 
       expect(result.success).toBe(false);
     });
@@ -795,6 +798,11 @@ describe('SupabaseService — Extended Coverage', () => {
 
       mockRpc.mockResolvedValueOnce({ data: { error: 'Saldo insuficiente' }, error: null });
       await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({ success: false, error: 'Saldo insuficiente', retryable: false });
+
+      for (const data of [{ success: true, error: 'Saldo insuficiente' }, { error: '   ' }]) {
+        mockRpc.mockResolvedValueOnce({ data, error: null });
+        await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
+      }
 
       mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'timeout' } });
       await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);

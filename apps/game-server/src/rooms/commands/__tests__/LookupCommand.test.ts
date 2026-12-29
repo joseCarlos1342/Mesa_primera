@@ -22,7 +22,8 @@ function client(sessionId = 'player-session'): TestClient {
 }
 
 function room(spectatorIds: string[] = []) {
-  return { spectators: new Set(spectatorIds), clientMap: new Map<string, TestClient>() };
+  const players = new Map([['player-session', { supabaseUserId: 'titular' }]]);
+  return { state: { players }, spectators: new Set(spectatorIds), clientMap: new Map<string, TestClient>() };
 }
 
 async function lookup(r: ReturnType<typeof room>, c: TestClient, message: LookupPayload) {
@@ -45,14 +46,24 @@ describe('LookupCommand branch behavior', () => {
     expect(c.send).not.toHaveBeenCalled();
   });
 
-  it.each(['reemplazo', 'espectador'])('descarta una consulta en curso tras %s del cliente', async cambio => {
+  it('rechaza la consulta de una sesión sin asiento identificado', async () => {
+    const c = client();
+    const r = room();
+    r.state.players.clear();
+    await lookup(r, c, { phone: '3001234567', requestId: 'a' });
+    expect(SupabaseService.lookupUserByPhone).not.toHaveBeenCalled();
+    expect(c.send).toHaveBeenCalledWith('lookup-result', { requestId: 'a', success: false, error: 'Jugador no válido' });
+  });
+
+  it.each(['reemplazo', 'espectador', 'cambio de titular'])('descarta una consulta en curso tras %s del cliente', async cambio => {
     const c = client();
     const r = room();
     const pending = Promise.withResolvers<{ success: boolean; userId: string }>();
     vi.mocked(SupabaseService.lookupUserByPhone).mockReturnValueOnce(pending.promise);
     const task = lookup(r, c, { phone: '3001234567', requestId: 'consulta-1' });
-    expect(SupabaseService.lookupUserByPhone).toHaveBeenCalledWith('3001234567');
+    expect(SupabaseService.lookupUserByPhone).toHaveBeenCalledWith('3001234567', 'titular');
     if (cambio === 'reemplazo') r.clientMap.set(c.sessionId, client());
+    else if (cambio === 'cambio de titular') r.state.players.set(c.sessionId, { supabaseUserId: 'otro' });
     else r.spectators.add(c.sessionId);
     pending.resolve({ success: true, userId: 'destino' });
     await task;
