@@ -147,10 +147,10 @@ En Linux se necesitan Chromium de Playwright, PostgreSQL cliente, Redis con `red
 | `pnpm test:e2e:local once` | Una vuelta multijugador y los demás casos de navegador. |
 | `pnpm test:e2e:local` | Diez vueltas multijugador, seguidas por los demás casos. |
 | `pnpm test:e2e:local multiplayer` | Diez vueltas con Redis, motor y navegadores independientes. |
-| `pnpm test:e2e:local verify` | Valida los tres últimos ensayos del commit sin arrancar los servicios. |
-| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. El panel necesita un replay terminado en el clon. |
 | `pnpm test:e2e:local pilot` | Registro de una cuenta de Beta 1, primera mano con tres jugadores y reconexión en Chromium táctil. Requiere un clon nuevo. |
 | `pnpm test:e2e:local pilot-close` | Repite el alta y hace vencer la campaña local tras la primera apuesta. Requiere otro clon desechable y exclusivo de Beta 1. |
+| `pnpm test:e2e:local verify` | Valida los tres últimos ensayos del commit sin arrancar los servicios. |
+| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. El panel necesita un replay terminado en el clon. |
 
 El ensayo local usa Next en desarrollo con Turbopack. Con Webpack se observó una recarga del lobby después de recibir la respuesta de la mesa. El servidor web se reinicia en cada vuelta. El motor y Redis se conservan para detectar plazas que queden ocupadas. La compilación de producción sigue usando Webpack.
 
