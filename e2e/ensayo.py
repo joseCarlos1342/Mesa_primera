@@ -54,6 +54,7 @@ def ready(process, address):
 # Solo estas etiquetas fijas pueden salir del clon. Un título libre de Playwright
 # puede contener selectores, usuarios o datos de la sesión.
 PUBLIC_PHASES = {
+    "ID-38/cuentas", "ID-38/asientos", "ID-38/mano", "ID-38/validación", "ID-38/salida",
     "ID-40/cuentas", "ID-40/asientos", "ID-40/inicio", "ID-40/mano",
     "ID-40/recarga", "ID-40/reparto", "ID-40/cierre", "ID-40/saldos", "ID-40/salida",
 }
