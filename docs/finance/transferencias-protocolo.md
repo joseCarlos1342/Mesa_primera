@@ -46,20 +46,20 @@ Tabla nueva `public.player_transfers`, de solo inserción:
 | `debit_ledger_id`, `credit_ledger_id` | `uuid` | Asientos creados |
 | `created_at` | `timestamptz` | |
 
-RLS activado y deny-by-default. Emisor y receptor leen sus propias filas con una política `SELECT`. No contiene cartas ni estado de juego, así que no afecta a Admin Blindness. Un trigger impide `UPDATE`, `DELETE` y `TRUNCATE`, como en `ledger`.
+La [política de lectura](../../supabase/migrations/20261229131327_validar_asientos_envio.sql) solo permite al emisor y al receptor consultar un recibo respaldado por ambos asientos. Se exponen la operación, las dos cuentas, el importe, el origen y la fecha. La sala, los vínculos contables y el saldo posterior quedan fuera de la consulta del jugador. El emisor recibe su propio saldo en la respuesta de la RPC. Un trigger impide actualizar, borrar o truncar los recibos.
 
 Interruptor en `public.feature_flags` (`key = 'transfers_enabled'`), apagado por defecto. `allowed_user_ids` permite encenderlo solo para cuentas de prueba. Tabla sin acceso para clientes.
 
 ### 2. Núcleo SQL compartido: `_transfer_core(...)`
 
-Función interna, sin `EXECUTE` para ningún rol cliente. Una sola transacción, y cualquier fallo es `RAISE EXCEPTION` para que todo se deshaga:
+El [núcleo de transferencias](../../supabase/migrations/20261229131400_confirmar_transferencia_comercial.sql) se ejecuta dentro de la transacción de la billetera o la mesa. Los clientes solo pueden llamar a la RPC de su canal.
 
-1. Rechaza si `transfers_enabled` está apagado, si el monto no cumple las reglas o si el receptor no existe, está suspendido o es el mismo emisor.
-2. Toma los dos `pg_advisory_xact_lock` **en orden por uuid** (el menor primero). El lock es reentrante, así que el `process_ledger_entry` posterior no se bloquea y el orden global queda fijo: no hay deadlock.
-3. Idempotencia: si `operation_id` ya existe con el mismo emisor, receptor y monto, devuelve ese recibo sin escribir. Si existe con otros datos, falla con «La operación ya existe con otros datos».
-4. Comprueba los límites (sección 5).
-5. Débito y crédito con `process_ledger_entry`, tipo `transfer`, referencias deterministas `transfer:<operation_id>:debit` y `transfer:<operation_id>:credit`. Si cualquiera devuelve `error`, lanza `RAISE`.
-6. Inserta en `player_transfers` y devuelve `{ operation_id, amount_cents, sender_balance_after, recipient_name, recipient_id }`.
+1. Bloquea las cuentas por orden de clave numérica con signo y luego la operación. Si ya hay asientos sin recibo, detiene el envío para su revisión.
+2. Ante un reintento con el mismo identificador, comprueba emisor, receptor, importe, origen y sala. Si coinciden y los asientos son válidos, devuelve el saldo del recibo original, aunque el saldo actual haya cambiado.
+3. Para una orden nueva comprueba el interruptor, los jugadores, las sanciones, el asiento y los límites. Registra el débito y el crédito con `process_ledger_entry`, con referencias `transfer:<operation_id>:debit` y `transfer:<operation_id>:credit`.
+4. Comprueba el recibo, el par de asientos y los saldos antes de confirmar. Una inconsistencia revierte los movimientos, los saldos y los avisos en la misma transacción.
+
+La [prueba con dos conexiones](../../supabase/tests/20261229131400_confirmar_transferencia_comercial_races.test.sql) comprueba que, si la primera sesión revierte el envío, la segunda pueda completarlo. Un nuevo reintento recupera el recibo sin repetir el cargo ni el aviso.
 
 ### 3. Desde la Billetera: `transfer_from_wallet(p_operation_id, p_recipient_id, p_amount_cents)`
 
