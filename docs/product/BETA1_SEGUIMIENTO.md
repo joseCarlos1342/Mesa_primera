@@ -1,18 +1,21 @@
-# Plan de seguimiento — Beta 1 (saldo demo)
+# Beta 1 · Seguimiento de la campaña con fichas
 
-> **Fecha de la auditoría:** 2026-12-13
-> **Rama:** `main` · **HEAD auditado:** `dc5a548` · **Motor:** `v4.3.0`
-> **Modalidad inicial:** auditoría de solo lectura. Los hallazgos históricos se conservan abajo.
-> **Corte del 2026-12-15 · `beta1-demo` · NO-GO.** §25 recoge las reglas de la demo con duración revisable y sustituye las propuestas anteriores de recarga diaria y bloqueo de toda transferencia. Ver §24 para los commits locales, §23 para soporte y §19–21 para el PR #4. Ver presupuesto y criterios de revisión en §27. §28 reserva el Supabase actual para la beta y un proyecto nuevo para producción real. §29 verifica el destino de Supabase al arrancar. §30 añade controles de campaña y fichas en SQL local. §31 conecta el registro, el inicio, la billetera, el lobby y el motor con la campaña. §32 habilita la recarga única y cierra los pagos reales en la aplicación demo. §33 conecta el envío único de fichas desde billetera y sala de espera. §34 aplica el máximo acumulado de 100.000 fichas por jugador y mano. §35 adapta la portada, el acceso, las guías públicas, las reglas y las condiciones a la demo. El corte se documenta en §66.7.
-> **Decisión vigente · §62.** Una sola versión pública durante 30 días. Se reutilizan el dominio principal, el proyecto Vercel actual y el VPS. Supabase en línea queda reservado a la campaña y se trata como producción desde ahora. Solo pruebas locales con datos sintéticos. Este acuerdo sustituye la segunda web propuesta en §§40 y 57–61.
-> **Último estado documentado en esta rama · 2026-12-17 · §67.8.** Web de la beta en `daf4afce` y motor en `a1e07aa`. HTTPS, WebSocket y origen comprobados. El motor estable permanece detenido.
-> **Acceso · §67.7.** Registro abierto con filtro previo al alta, confirmación telefónica y cupos de SMS. Queda comprobar el relevo de sesión entre dispositivos. Consultar el [estado actual](#próximos-bloques-y-criterio-de-apertura).
-> **SMS · §67.9.** Se completó el alta pendiente con teléfono verificado y clave. Queda comprobar el registro de una cuenta nueva en un solo recorrido tras la corrección.
-> **Servicios.** §41 aísla push, voz y alarmas externas. §64.7 verifica la coordinación desde Vercel al VPS. OPS-01 continúa abierto hasta comprobar la versión definitiva bajo carga y ensayar la reversión.
-> **Objetivo de aprendizaje.** §36 implementa la guía opcional de Inicio y §37 habilita los reportes de voz o texto de §26 en local. Pendientes las pruebas físicas de voz.
-> **Integridad de fichas.** El histórico de desarrollo de §56 se conserva aislado. Se comprobó el primer abono de bienvenida y la conciliación dio cero diferencias (§67.9).
-> **Ciclo de campaña · §67.7.** Acceso anticipado desde el 17 de diciembre de 2026. Apertura oficial el 18 de diciembre a las 08:00 y cierre el 17 de enero de 2027 a las 08:00, hora de Colombia. Los jugadores conservan sus fichas y el consumo de cupos durante toda la campaña.
-> **Estado:** seguridad, notificaciones, soporte, reporte de bugs beta, correcciones de revisión, puerta de acceso móvil/escritorio (UX-01/02/03/13) y controles de alta/OTP (AUTH-01/02/04/05) validados en local. Los encargos de §9 y §10 son históricos. Ver §11–§18 para las entregas, diagnóstico remoto de solo lectura, correcciones locales y pendientes de aquella etapa.
+**Corte documental del 28 de diciembre de 2026.** El último parte operativo del **17 de diciembre** registró la apertura anticipada de registro y juego con cupos. El calendario oficial va del 18 de diciembre de 2026 a las 08:00 al 17 de enero de 2027 a las 08:00, hora de Colombia. Tres mesas de siete puestos. La campaña usa solo fichas demo.
+
+**Para continuar**, ir a [los cinco bloques abiertos](#próximos-bloques-y-criterio-de-apertura). La prioridad es confirmar las versiones desplegadas y completar una mano con tres personas antes de ampliar la convocatoria. El [índice general](../README.md) separa este piloto de la preparación comercial.
+
+| Evidencia | Último registro de esta revisión |
+|---|---|
+| Entorno público | Web `daf4afce` y motor `a1e07aa` al 17 de diciembre. Se verificó la primera cuenta después de una interrupción. Falta repetir el alta completa con otra cuenta. |
+| Cambios integrados después de esa web | [Bienvenida y registro](https://github.com/joseCarlos1342/Mesa_primera/pull/19), [entrada a la aplicación](https://github.com/joseCarlos1342/Mesa_primera/pull/22), [nueve tutoriales](https://github.com/joseCarlos1342/Mesa_primera/pull/23) y [comunidad, voz y amistades](https://github.com/joseCarlos1342/Mesa_primera/pull/25). Confirmar la revisión publicada antes de dar estas funciones por disponibles. |
+| Pruebas | [Mediciones y criterio de cierre](../testing/TESTING.md#evidencia-de-navegador-y-cierre) hasta `50fa1664`. La aprobación de CI por sí sola no certifica la campaña en dispositivos físicos. |
+
+## Cómo leer la bitácora
+
+La auditoría inicial del 13 de diciembre corresponde a `main` en `dc5a548`, motor 4.3.0. Las decisiones de no apertura, listas y cifras de las secciones anteriores al corte son históricas. §25 sustituyó las propuestas de recarga diaria. §62 estableció una única versión pública. §§66.2–67.9 recogen el parte operativo posterior. El ensayo de cinco mesas de la propuesta inicial se redujo a **tres** en el piloto autorizado.
+
+<details>
+<summary>Consultar la auditoría inicial y las propuestas anteriores a la decisión de campaña (secciones 1 a 61)</summary>
 
 ### Registro de avances · 2026-12-13
 
@@ -39,7 +42,7 @@ Rama `fix/beta-privacidad-perfiles`, base `674c301`. Los checks de código indic
 
 ## 1. Veredicto ejecutivo
 
-### NO-GO para Beta 1 abierta hoy
+### Decisión inicial del 13 de diciembre · apertura aplazada
 
 El motor y las reglas de juego están suficientemente maduros para empezar una beta con jugadores reales, pero el producto que lo rodea no está listo para abrir el registro público.
 
@@ -507,6 +510,8 @@ Para Beta 1 aceptaría: mantener cerrado el gate E-008; detener nuevas entradas 
 
 ## 4. Pendientes documentales
 
+**Revisión del 28 de diciembre.** Conservar la tabla como diagnóstico original. DOC-01 y DOC-06 se tratan en el [mapa de accesos](ROUTES.md). DOC-02 tiene los recuentos por edición en [pruebas](../testing/TESTING.md). DOC-03 separa la prueba de transporte del piloto en [despliegue](../deployment/README.md#prueba-de-transporte-websocket). DOC-04 y DOC-05 se contrastan con [las reglas de acceso](../admin/ADMIN_SECURITY.md) y [la RPC de cierre](../admin/ADMIN_TECHNICAL.md#admin-recoveryts). Queda verificar los controles efectivos con las versiones que reciban tráfico.
+
 | ID | Severidad | Evidencia | Inconsistencia | Acción |
 |---|---|---|---|---|
 | DOC-01 | P1 | `docs/deployment/README.md:91`; `W/utils/supabase/middleware.ts:71-104` | Registro «controlado» sin control explícito identificado. | Documentar dónde se controla realmente la apertura. |
@@ -521,6 +526,8 @@ No encontré marcadores `TODO`, `FIXME` o `HACK` críticos explícitos en las pr
 ---
 
 ## 5. Checklist mínimo de salida para Beta 1
+
+> Plan inicial para consulta histórica. Usar [el estado consolidado](#próximos-bloques-y-criterio-de-apertura) para planificar el trabajo actual.
 
 ### Fase 0 — Decisiones de producto
 
@@ -1849,6 +1856,8 @@ En Consultas, `trf1` y `TRF-1` encuentran ambos asientos del mismo envío. Para 
 3. Con autorización previa, respaldar y restaurar en aislamiento la base real y Storage. Resolver la conservación de archivos de §56. Actualizar el inventario de migraciones (23 pendientes en §57), ensayar su aplicación y verificar la conciliación por cuenta y global antes de abrir. Mantener intacto el proyecto actual hasta verificar la restauración.
 4. Con los permisos de despliegue, validar el entorno cerrado en teléfonos físicos. Probar registro controlado, fichas, voz, privacidad, reconexión y actualización de la PWA. Ensayar carga, alertas y reversión. Mantener apagadas las integraciones opcionales sin validar. Asignar responsable de los reportes y revisar el piloto de tres mesas antes de abrir al público.
 
+</details>
+
 ## 62. Tres ramas y una única versión pública · 2026-12-15
 
 **Decisión de José.** La beta será la única versión pública durante 720 horas desde la apertura efectiva. Se mantiene el nombre `beta1-demo`. La duración puede revisarse mediante decisión explícita. No se activa la versión comercial al vencer el plazo. Las decisiones anteriores que exigían dos portadas o dos motores simultáneos se conservan como histórico.
@@ -2240,7 +2249,7 @@ FROM public.beta_sms_attempts;
 
 **Alcance.** La solicitud y el canje se realizaron directamente en Verify. No se creó una cuenta en Supabase alojado. En un clon desechable se probaron por separado el alta controlada con OTP simulado, el PIN, el dispositivo de confianza, el crédito de bienvenida y el acceso posterior. El clon se cerró y concilió. Para probar el registro real de extremo a extremo hay que iniciar una nueva solicitud desde la web privada con el filtro de altas conectado y un nuevo envío autorizado.
 
-## 66. Comprobaciones previas al corte · 2026-12-16 · sin cambios remotos
+## 66. Preparación, respaldo y corte · 16 y 17 de diciembre de 2026
 
 **Destino.** La comparación de solo lectura confirmó `auth.enable_signup = false`. Los 145 identificadores de migración alojados coinciden en orden con el inicio de los 176 locales. Quedan 31 entre `20261213000000` y `20261216195121`, ambos incluidos. Se observaron cuatro contenedores de Storage, cero tablas públicas sin RLS y ausencia de `beta_session_fence` y `recover_beta_seat`. Los identificadores no prueban igualdad de contenido. Recalcular el inventario antes de cualquier intervención.
 
@@ -2325,6 +2334,8 @@ Se compararon el inventario y las huellas de los 28 objetos con la captura cifra
 
 El plan previo y el posterior a la limpieza coincidieron con las 31 migraciones ensayadas. Se aplicaron hasta `20261216195121`. La comprobación posterior devolvió 176 versiones, cero migraciones pendientes, 71 tablas públicas con RLS, 150 políticas públicas y siete tablas en Realtime. Se verificaron cero cuentas, objetos y asientos operativos. La conciliación de la beta devolvió diferencia cero. El respaldo cifrado se conserva fuera del repositorio.
 
+## 67. Publicación y acceso
+
 ### 67.1. Web publicada y motor iniciado · 2026-12-17 · UTC
 
 A las 12:47 arrancó la imagen oficial de `a1e07aa` en el VPS. El actualizador terminó correctamente y ambos temporizadores permanecieron deshabilitados. Se comprobaron la revisión, recuperación, contadores, las tres rutas de salud, Redis autenticado, puente y túnel. Vercel promovió la compilación de producción de la misma revisión. El dominio raíz sirve la beta, www redirige al principal y las rutas restringidas de lobby, administración, exportación y voz redirigen al inicio de sesión sin autenticar.
@@ -2395,37 +2406,14 @@ La precarga de la portada cerraba la sesión temporal después de verificar el t
 
 El propietario confirmó la creación de la cuenta desde el celular y el funcionamiento del panel. Se verificaron en destino el teléfono confirmado, la clave reconocida por el acceso, el dispositivo vinculado y la sesión administrativa con segundo factor. El alta interrumpida de §67.8 quedó completada. Las dos solicitudes de SMS registradas por la aplicación no equivalen a dos altas. El abono de bienvenida se registró una sola vez y la conciliación dio cero diferencias.
 
-La web publicada coincide con la revisión aprobada y la ejecución de CI posterior a la fusión terminó correctamente. El motor respondió a las comprobaciones de disponibilidad y WebSocket. Las tres mesas están configuradas. A las 10:52 de Colombia aún no había partidas finalizadas. El siguiente ensayo debe cubrir una cuenta nueva, una mano entre varios jugadores, una reconexión y la comprobación de los saldos y del recuento en el panel.
+La web publicada coincide con la revisión aprobada y la ejecución de CI posterior a la fusión terminó correctamente. El motor respondió a las comprobaciones de disponibilidad y WebSocket. Las tres mesas están configuradas. A las 10:52 de Colombia aún no había partidas finalizadas. El siguiente ensayo debe cubrir una cuenta nueva, una mano entre varios jugadores, una reconexión y la comprobación de los saldos y del recuento en el panel. El reporte describe el corte del 17 de diciembre y no acredita la actividad posterior.
 
 ### Próximos bloques y criterio de apertura
 
-Las secciones anteriores conservan la evidencia de cada revisión. Esta lista distingue las tareas terminadas de las que requieren integración o pruebas en destino.
+El acceso anticipado consta en §67.7. Para ampliar la convocatoria registrar fecha, edición, versiones de web, puente y motor, dispositivos, resultado esperado y observado, y evidencias sin identificadores privados.
 
-- [x] **64. Integración.** Panel y referencias en la beta, controles de GitHub y protección de las tres ramas (§64.1).
-- [x] **64. Coordinación privada.** Redis, puente, túnel y política de acceso configurados. Comunicación desde Vercel comprobada (§64.7). Web privada, puente e imagen de reserva alineados en `a1e07aa` (§66.2).
-- [x] **64. Revisión y coordinación local.** Configuración de CodeRabbit en las tres ramas, imagen candidata y ensayo de capacidad documentados en §§64.12–64.13.
-- [x] **65. SMS.** Alertas y restricciones de Verify configuradas, recarga automática desactivada y entrega a un teléfono previamente verificado comprobada (§§65.3–65.5).
-- [x] **65. Sesión única local.** Corrección y pruebas con dos contextos de Chromium completadas (§65.8).
-- [x] **65. Registro general.** Cierre preventivo de §65.9 sustituido por el acceso anticipado con filtro de §67.7.
-- [x] **Despliegue de sesión única.** Migración y motor de la misma revisión en destino. La prueba entre dispositivos sigue en §65.
-- [ ] **64. Infraestructura.** Confirmar elegibilidad de Vercel y capacidad de coordinación. Validar motor y reversión durante el corte autorizado.
-- [x] **65. Verify directo.** Entrega y canje con un destino nuevo y consumo promocional comprobados (§65.10).
-- [x] **67. Rol administrativo.** Asignación de la primera cuenta y verificación independiente (§67.4).
-- [x] **65. Primera cuenta.** Alta completada, dispositivo vinculado y acceso administrativo con segundo factor confirmados (§67.9).
-- [ ] **65. Identidad en destino.** Validar un alta nueva sin interrupciones, entrada posterior con clave sin otro SMS en el mismo dispositivo, recuperación, relevo entre dispositivos y pausa de solicitudes directas.
-- [x] **66. Preparación local.** Inventario de versiones por identificador, control de restauración parcial y ensayo local de §66.
-- [x] **66. Imagen oficial en local.** Sesión única, tres mesas llenas, gracia y reinicio validados en §66.1.
-- [x] **66. Ensayo de las 31 migraciones.** Estructura contrastada, restauración y controles de integridad con datos sintéticos (§66.3).
-- [x] **66. Respaldo real.** Ventana cerrada, copia cifrada de PostgreSQL y Storage restaurada y contrastada en aislamiento (§66.4).
-- [x] **66. Piloto SQL.** Campaña y cierre sobre la estructura recuperada, con tres jugadores ficticios (§66.5).
-- [x] **66. Ensayo de limpieza.** Reversión, protección del historial y piloto verificados en §66.6.
-- [x] **66. Corte real.** Originales retirados, datos de desarrollo aislados o retirados y migraciones aplicadas (§66.7).
-- [x] **67. Publicación.** Web en producción y motor beta iniciado (§67.1).
-- [x] **67. Calendario y catálogo.** Preparación inicial en §67.2 y acceso anticipado a los 21 puestos en §67.7.
-- [x] **67. Motor público.** DNS, certificado, WebSocket y origen autorizados y comprobados (§67.3).
-- [x] **67. Acceso anticipado.** Registro y juego habilitados con autorización del propietario (§67.7).
-- [ ] **67–69. Validación de campo.** Medir el recuento y las órdenes del panel con jugadores de prueba. Validar partidas, reconexión, audio en dispositivos físicos, piloto de tres mesas, carga, alarmas y reversión.
-- [ ] **70. Operación.** Revisar reportes semanalmente, entregar las correcciones por lotes y atender los fallos críticos de inmediato.
-- [ ] **71. Cierre.** Cerrar altas y nuevas partidas, liquidar, conciliar y preservar el historial. Mostrar la portada de cierre hasta la aprobación comercial. Validar `main` con un Supabase nuevo, retirar sesiones y cachés de campaña y recuperar la publicación estable solo con aprobación separada.
-
-**Decisión del 17 de diciembre de 2026 · acceso anticipado activo.** Registro y juego abiertos con cupos. Se conserva la apertura oficial del 18 de diciembre a las 08:00 de Colombia y el cierre del 17 de enero a las 08:00. Priorizar el piloto multijugador antes de ampliar la convocatoria.
+- [ ] **64. Infraestructura.** Comprobar las revisiones activas y la elegibilidad del plan de Vercel. Medir latencia y respuestas 429 y 503 del puente con Redis y el motor bajo carga. Ensayar alarmas y reversión en una ventana autorizada.
+- [ ] **65. Identidad.** Registrar una cuenta nueva sin interrupciones con Turnstile y verificación telefónica. Comprobar un solo abono, nuevo acceso con clave sin repetir SMS en el mismo equipo, recuperación, cambio de dispositivo y pausa de solicitudes directas.
+- [ ] **67–69. Piloto.** Completar una mano con tres personas y una reconexión dentro de 60 segundos. Conciliar movimientos, historial y ocupación. Probar [las órdenes administrativas](../admin/README.md#piloto-con-jugadores) y la privacidad de la mano. Validar audio, permisos opcionales, cambio de red y reportes en iPhone, Android y escritorio. Si se habilitan las notificaciones, confirmar suscripción, aceptación de OneSignal, entrega y lectura desde un dispositivo real. Después probar tres mesas llenas, 21 puestos en total.
+- [ ] **70. Operación.** Asignar responsable y registrar versión, reproducción y comprobación de cada corrección según §62. Atender de inmediato seguridad, saldo o privacidad, priorizar acceso y juego en 24 horas y agrupar los demás reportes semanalmente. Revisar actividad, reconexiones, abandono, consumo de fichas y SMS.
+- [ ] **71. Cierre.** El 17 de enero de 2027 a las 08:00 de Colombia, cerrar altas y nuevas partidas, liquidar las iniciadas, conciliar y conservar el historial. Mostrar la portada de cierre, retirar sesiones y cachés de campaña y validar `main` con un proyecto Supabase nuevo. La publicación comercial requiere aprobación separada.

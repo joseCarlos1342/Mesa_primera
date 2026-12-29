@@ -22,8 +22,7 @@ Si el jugador usa el cupo en la mesa mientras tiene otra orden abierta en la bil
 
 ## Protocolo de la versión estable
 
-Estado: **implementado y ensayado en local, con el interruptor apagado**. La migración `20261205000000_safe_player_transfers.sql` no está aplicada en Supabase remoto.
-Fecha: 2026-12-05.
+**Estado de la edición comercial al 28 de diciembre de 2026.** La migración `20261205000000_safe_player_transfers.sql` está integrada con `transfers_enabled` apagado por defecto. Su aplicación en el proyecto anterior consta en el informe del 13 de diciembre. La activación comercial requiere comprobar la instalación de destino y terminar el piloto de dos cuentas. El envío único de fichas de Beta 1 sigue reglas propias.
 
 ## Decisiones del dueño del producto
 
@@ -136,15 +135,14 @@ Web (Jest) para la server action y los dos modales. Pendiente: E2E con dos cuent
 
 Resultado del ensayo local: `python3 supabase/rehearsal/rehearse.py --schema <dump> --after 20261203000000` termina en `ENSAYO COMPLETO`, con las dos pruebas nuevas en verde.
 
-## Despliegue
+## Despliegue comercial
 
-1. Migración nueva con el interruptor apagado, ensayada con `python3 supabase/rehearsal/rehearse.py`.
-2. Dump de respaldo y `supabase db push --dry-run`. Después, `db push` con autorización explícita.
-3. Desplegar web y motor (los dos toleran el interruptor apagado).
-4. Encender para cuentas de prueba (`UPDATE public.feature_flags SET allowed_user_ids = ARRAY['<uuid>']::uuid[] WHERE key = 'transfers_enabled'`), verificar y luego para todos (`SET enabled = true`).
-5. Mostrar la tarjeta del tutorial: quitar `hidden: true` de `transfer` en `apps/web/src/components/landing/tutorialCatalog.ts`. El video ya está grabado.
+1. Comprobar en el proyecto comercial nuevo la versión de la migración y el valor efectivo del interruptor. Si falta la migración, ensayarla localmente y seguir el [procedimiento de respaldo y publicación](../deployment/README.md#validación-comercial) con autorización.
+2. Validar web y motor con el interruptor apagado para el público. Limitar la prueba a las dos cuentas autorizadas.
+3. Probar Billetera y mesa con una cuenta sentada y otra fuera. Comprobar los límites de fase, los saldos antes y después, un débito y un crédito por operación, el reintento idempotente y la reconexión tras perder el aviso.
+4. Registrar el resultado y conciliar el ledger. Tras la aprobación de la apertura general, habilitar el acceso y mostrar el tutorial comercial de transferencias.
 
-Para revertir, basta con apagar el interruptor. No se borra ningún dato.
+Para revertir, desactivar el interruptor y conservar íntegro el historial.
 
 ## Alternativas descartadas
 

@@ -1,16 +1,14 @@
 # Juego
 
-Documentacion viva del motor autoritativo de Mesa Primera.
+El servidor decide el reparto, los turnos y las liquidaciones. Las reglas aplicables son las de la rama que se va a probar. Al citar un escenario, indicar la edición y la revisión.
 
-Archivos vivos:
+| Consulta | Guía |
+|---|---|
+| Orden y transiciones | [Fases del motor](phases.md) |
+| Comportamiento, excepciones y pruebas pendientes | [Escenarios de juego](GAME_SCENARIOS.md) |
+| Cambios de cada versión | [Versionado del motor](MESA_VERSIONS.md) |
+| Pruebas necesarias para publicar | [Certificación](../testing/TESTING.md#evidencia-de-navegador-y-cierre) |
 
-- `phases.md`: fases reales registradas actualmente por el motor.
-- `GAME_SCENARIOS.md`: escenarios funcionales y expectativas del motor.
-- `MESA_VERSIONS.md`: historial de cambios del motor y fixes validados.
+La desconexión de un jugador conserva su plaza durante 60 segundos. La caída del servidor con una partida pendiente sigue un proceso distinto de revisión manual (E-008). En ambas situaciones, el motor debe preservar los movimientos ya confirmados y evitar pagos duplicados.
 
-Documentacion historica movida a `docs/archive/audits/`:
-
-- auditorias de logica ya resueltas o superadas por el codigo.
-- planes de correccion ya ejecutados o parciales.
-- notas de refactor y fixes historicos que ya no describen el estado operativo actual.
-- planes maestros o propuestas de arquitectura que ya no son fuente de verdad del runtime actual.
+El [archivo de auditorías](../archive/audits/README.md) conserva el plan original, decisiones anteriores y propuestas de arquitectura. Consultar el [estado por edición](../README.md) para los siguientes pasos.

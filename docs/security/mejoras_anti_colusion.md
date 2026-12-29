@@ -1,12 +1,10 @@
-# Mejoras Futuras: Sistema Anti-Trampas Avanzado para Mesa Primera
+# Prevención de colusión y abuso
 
-> Este es el roadmap maestro para todas las medidas anti-trampas de la plataforma: multi-cuenta, colusión, chip dumping, ban real-time y score de riesgo. Recopila lo que ya se ha hecho, lo que falta del plan original (`mejoras_anti_colusion.md` ya implementado parcialmente) y nuevas medidas resultado de revisar el código actual.
+Ver el [estado de las medidas](README.md) para distinguir lo implementado de lo propuesto. La detección de coincidencias, los avisos y las investigaciones ya tienen soporte en el código. Las fases y estimaciones siguientes sirven para priorizar futuras entregas. Ninguna señal aislada justifica una sanción automática.
 
-El sistema actual tiene fragmentos dispersos de anti-trampas, pero no hay un motor coherente: la colusión se chequea con un cron cada 2 horas, el `AntiCheatService` solo hace rate-limiting y registro post-hoc, el "fraude" del dashboard solo es multi-cuenta por fingerprint, y nada bloquea a un jugador sospechoso de seguir jugando. Este documento es el plan para consolidar todo en un sistema accionable.
+## 0. Partidas y riesgos
 
-## 0. Mesa Primera: cómo juega y dónde se puede hacer trampa
-
-Mesa Primera es un juego de cartas con apuestas (Primera), dominó, parqués y más. En Primera los jugadores apuestan fichas en rondas con un pote. Las formas de trampa más relevantes:
+En Primera los participantes apuestan fichas durante la mano. Los principales riesgos incluyen el uso de varias cuentas, la coordinación entre jugadores y los movimientos de saldo indebidos.
 
 - **Multi-cuenta stalking:** un mismo humano crea varias cuentas para sentarse en la misma mesa e impulsar pote sin riesgo.
 - **Colusión en mesa:** dos jugadores (no necesariamente multi-cuenta) intercambian señas de cartas o coordinan folds para miel-brillar a un tercero y repartirse ganancias.
@@ -123,7 +121,7 @@ El plan original pedía **bloqueos pre-juego**:
 
 ---
 
-## 3. Lo que NO estaba en el plan original y vamos a añadir
+## 3. Propuestas adicionales
 
 Estos son frentes nuevos que surgieron al auditar el código:
 

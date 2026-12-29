@@ -1,6 +1,6 @@
 # Seguridad y Permisos del Administrador — Mesa Primera
 
-> **Versión:** 1.0 — _Abril 2026_
+> Revisión de permisos y despliegue del 28 de diciembre de 2026 · Beta 1.
 > **Audiencia:** Equipos de seguridad, auditores técnicos y desarrolladores que necesiten revisar los mecanismos de autorización, restricciones de acceso a datos y trazabilidad del perfil administrativo.
 > **Relacionado:** [ADMIN.md](ADMIN.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
@@ -197,21 +197,27 @@ WITH CHECK (
 );
 ```
 
-### Perfiles y sanciones · cambio local de Beta 1
+### Validación de permisos por edición
+
+En la beta, el parte del 17 de diciembre registra el corte de migraciones y una sesión administrativa con segundo factor. Validar cada denegación con la versión y los permisos efectivos durante el piloto. Ver [estado de publicación](../deployment/README.md#estado-de-la-campaña).
+
+Probar con jugador, administrador sin segundo factor y administrador con AAL2. Comprobar que se deniegan las acciones sensibles sin el nivel requerido, que la supervisión mantiene oculta la mano y que la consulta de una repetición se restringe al historial permitido. Verificar tanto las acciones web como las RPC y políticas aplicables.
+
+### Perfiles y sanciones
 
 `20261213000000_profile_privacy.sql` retira la lectura general de perfiles. La sesión puede leer su propia fila; para leer otras filas privadas necesita rol administrativo y AAL2. `search_player_aliases` y `my_player_friendships` no devuelven nombre real ni teléfono.
 
-La edición directa se limita a `username`, `full_name` y `avatar_url`. `sync_my_auth_profile` consulta Auth, `rotate_my_profile_device` genera el identificador y `set_player_ban` exige admin AAL2 y registra la sanción en la misma transacción. La prueba `supabase/tests/20261213000000_profile_privacy.test.sql` verifica estos límites en PostgreSQL desechable. No implica que la migración esté aplicada en producción.
+La edición directa se limita a `username`, `full_name` y `avatar_url`. `sync_my_auth_profile` consulta Auth, `rotate_my_profile_device` genera el identificador y `set_player_ban` exige admin AAL2 y registra la sanción en la misma transacción. La prueba `supabase/tests/20261213000000_profile_privacy.test.sql` verifica estos límites en PostgreSQL desechable.
 
-### Supervisión, difusiones y ajustes · cambio local de Beta 1
+### Supervisión, difusiones y ajustes
 
 `admin-guard.ts` comprueba el nivel actual de la sesión, no el nivel al que podría ascender. Se requiere admin con AAL2 para emitir tokens de supervisión, enviar o consultar difusiones y ajustar reclamos. Si falla la comprobación MFA, la acción se deniega.
 
-`20261213184434_admin_aal2_guards.sql` exige también AAL2 en las políticas de difusión y en `resolve_support_issue_adjustment`. La función interna no concede ejecución a clientes. Las notificaciones sociales se generan por RPC o triggers; el destinatario solo puede actualizar `read_at` e `is_read`. Ensayo local: `supabase/tests/20261213184434_admin_aal2_guards.test.sql`. Despliegue pendiente.
+`20261213184434_admin_aal2_guards.sql` exige también AAL2 en las políticas de difusión y en `resolve_support_issue_adjustment`. La función interna no concede ejecución a clientes. Las notificaciones sociales se generan por RPC o triggers; el destinatario solo puede actualizar `read_at` e `is_read`. Ensayo local: `supabase/tests/20261213184434_admin_aal2_guards.test.sql`.
 
-### Replays · cambio local de Beta 1
+### Replays
 
-`20261213185901_replay_rpc_only.sql` retira las políticas de lectura directa de `game_replays` y los privilegios de `anon` y `authenticated`. El motor conserva la inserción y los clientes consultan las RPC de historial. La prueba homónima comprueba que ni siquiera un `GRANT SELECT` accidental exponga filas a jugadores o administradores. Este cambio no añade MFA a las RPC administrativas históricas ni está desplegado.
+`20261213185901_replay_rpc_only.sql` retira las políticas de lectura directa de `game_replays` y los privilegios de `anon` y `authenticated`. El motor conserva la inserción y los clientes consultan las RPC de historial. La prueba homónima comprueba que ni siquiera un `GRANT SELECT` accidental exponga filas a jugadores o administradores. Este cambio no añade MFA a las RPC administrativas históricas.
 
 ### Función auxiliar de verificación
 
@@ -356,7 +362,7 @@ En **Salud del sistema → Libro mayor** se muestran los conteos de la revisión
 
 La migración `20261215010755_beta1_voice_reports.sql` activa RLS en `beta_voice_reports`, retira el acceso directo de los roles API y restringe la creación y el listado de limpieza al rol de servicio. La escucha caduca a los 30 días del envío, incluso si la limpieza se retrasa. El motor elimina archivos por la API de Storage. El caso y sus metadatos permanecen en soporte. No se captura el canal LiveKit ni se adjuntan manos, cartas, pantallas o identificadores de partida.
 
-En la rama `beta1-demo`, la migración local `20261214205130_beta1_demo_economy.sql` retira las escrituras directas de los roles API, incluido `service_role`, sobre billeteras, ledger, solicitudes de pago, transacciones y recibos de transferencias. También retira los permisos de las RPC de pago, ajustes, bonificaciones y compensaciones, incluso para un admin con AAL2. Las consultas de auditoría siguen sujetas a sus reglas de lectura.
+En la rama `beta1-demo`, la migración `20261214205130_beta1_demo_economy.sql` retira las escrituras directas de los roles API, incluido `service_role`, sobre billeteras, ledger, solicitudes de pago, transacciones y recibos de transferencias. También retira los permisos de las RPC de pago, ajustes, bonificaciones y compensaciones, incluso para un admin con AAL2. Las consultas de auditoría siguen sujetas a sus reglas de lectura.
 
 La tabla `beta_campaign` tiene RLS sin acceso directo desde la API. El servidor puede consultar un booleano mediante `beta_campaign_active`. Solo una sesión de jugador elegible puede obtener su propio abono por `claim_beta_credit`. La función de emisión no recibe importe ni identidad y usa el mismo bloqueo por cuenta que la RPC del motor. La migración `20261214212401_beta1_reserve_seat.sql` reserva al motor las RPC de admisión y renovación e impide la inserción y actualización directa de plazas desde la API. También retira la cancelación de compensaciones por RPC.
 
@@ -364,48 +370,19 @@ En la web demo, las rutas de depósitos y retiros administrativos devuelven 404 
 
 ### El ledger como fuente de verdad
 
-El ledger (`public.ledger`) es la tabla de registro histórico de todas las operaciones financieras. Su inmutabilidad está garantizada a nivel de base de datos mediante políticas RLS explícitas:
+El historial de `public.ledger` es de solo inserción. Las políticas `ledger_no_update` y `ledger_no_delete` no conceden acceso a filas para modificar o borrar. Al revisar permisos hay que comprobar también las demás políticas, los privilegios y las funciones con permisos elevados. RLS por sí sola no protege las operaciones de `service_role` ni las de una función `SECURITY DEFINER` ejecutada con un propietario que pueda omitirla.
 
-```sql
--- Migration: 20260328000000_immutable_ledger_and_replays.sql
-CREATE POLICY "ledger_no_update" ON public.ledger
-  FOR UPDATE USING (false);
+### Operaciones de saldo
 
-CREATE POLICY "ledger_no_delete" ON public.ledger
-  FOR DELETE USING (false);
-```
-
-`USING (false)` hace que la política se evalúe como falsa para todas las filas, bloqueando la operación para **todos los roles**, incluido el admin.
-
-### Único punto de entrada para mutaciones de saldo
-
-La RPC `process_ledger_entry()` es la funcion central que inserta entradas en el ledger. Corre como `SECURITY DEFINER`, serializa escrituras por usuario y valida:
-
-1. `direction` debe ser `'credit'` o `'debit'`.
-2. `p_amount_cents` debe ser mayor que cero.
-3. Si la operación es un débito, el balance resultante (`v_new_balance`) no puede ser negativo.
-4. Actualiza `wallets.balance_cents` en la misma transaccion para mantener sincronia.
-5. En su version actual admite tambien `transfer` y `bonus` como tipos validos.
+Las RPC financieras, entre ellas `process_ledger_entry` y `award_pot`, registran el asiento y actualizan `wallets.balance_cents` dentro de la misma transacción. Cada operación usa una referencia estable para que un reintento recupere el resultado confirmado una sola vez. No se permiten saldos negativos. Una corrección exige un asiento inverso con referencia propia. Si falta la confirmación, el motor conserva las fichas anteriores.
 
 ### Consecuencia para el administrador
 
-El admin **no puede** ejecutar correcciones retroactivas. Si aprobó un depósito incorrecto, la corrección operativa correcta es generar una nueva entrada de tipo `refund` o `adjustment`. La entrada original queda en el ledger de forma permanente como evidencia del error y de la corrección posterior.
-
-### Compensaciones por investigación
-
-Los resultados posibles son `no_action`, `warning`, `sanction` y `compensation`. Una compensación se separa en propuesta y confirmación: proponerla no modifica saldos; puede cancelarse con un motivo registrado en el historial inmutable y sustituirse por una propuesta corregida; confirmarla ejecuta `approve_admin_investigation_compensation`.
-
-La RPC bloquea el expediente y comprueba que siga en `investigating`. Si ya existe una acreditación para el `operation_id`, verifica beneficiario, monto, dirección, tipo, referencia, partida, estado y metadata antes de reutilizarla; cualquier discrepancia aborta. De lo contrario, llama a `process_ledger_entry`. La misma transacción enlaza el movimiento, marca la compensación como aprobada y cierra el expediente.
-
-En la etapa actual de un solo admin, los dos pasos son una **barrera de seguridad** para revisar la operación y evitar acreditaciones accidentales; no constituyen separación de funciones ni aprobación por una segunda persona.
+En Beta 1 las acciones de pagos, ajustes de saldo y compensaciones están bloqueadas. Registrar las discrepancias como incidencias y preservar los movimientos de la campaña. La investigación puede concluir con una advertencia, una sanción o sin medida, según la evidencia.
 
 ### Integridad continua
 
-El dashboard compara permanentemente:
-- `SUM(amount_cents) WHERE direction = 'credit' - SUM(amount_cents) WHERE direction = 'debit'` (saldo del ledger)
-- `SUM(balance_cents) FROM wallets` (saldo espejo de wallets)
-
-Si la diferencia supera el umbral esperado, el estado de integridad cambia de `OPERATIVO` a `ALERTA` o `CRÍTICO`.
+Contrastar los saldos agregados con los movimientos confirmados y comprobar que la revisión ha terminado. Si está incompleta, mantener la incidencia abierta. Consultar el [procedimiento del piloto](README.md#piloto-con-jugadores) antes de ampliar el acceso.
 
 ---
 
@@ -674,4 +651,4 @@ El sistema actual no hace bloqueo preventivo en tiempo real, pero si tiene detec
 *Ver también:*
 - [ADMIN.md](ADMIN.md) — Guía funcional completa del administrador.
 - [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md) — Referencia técnica de server actions, RPCs y tipos.
-- [plan_primera.md](../../plan_primera.md) — Contexto arquitectónico y decisiones de diseño originales.
+- [Plan original de Mesa Primera](../archive/audits/plan_primera_v3.md) · referencia histórica.
