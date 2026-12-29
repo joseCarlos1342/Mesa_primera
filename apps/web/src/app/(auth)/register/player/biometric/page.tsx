@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { getPasskeyRegistrationOptions, verifyPasskeyRegistration } from '../../../passkey-actions'
 import { Fingerprint, ShieldCheck, ArrowRight, Loader2 } from 'lucide-react'
@@ -10,33 +10,42 @@ import { AuthShell } from '@/components/auth/AuthShell'
 import { REGISTER_STEPS } from '@/components/auth/AuthStepper'
 import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
 
+async function supportsBiometrics() {
+  try {
+    return !!(await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.())
+  } catch {
+    return false
+  }
+}
+
+function cancelled(reason: unknown) {
+  return reason instanceof Error &&
+    /cancelled|canceled|AbortError|NotAllowedError/i.test(reason.name + ' ' + reason.message)
+}
+
 export default function BiometricSetupPage() {
   const router = useRouter()
-  const [isSupported, setIsSupported] = useState<boolean | null>(null)
+  const [supported, setSupported] = useState<boolean | null>(null)
+  const leaving = useRef(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
 
   useEffect(() => {
-    checkBiometricSupport()
-  }, [])
+    let active = true
+    supportsBiometrics().then(supported => {
+      if (!active || leaving.current) return
+      setSupported(supported)
+      if (!supported) router.replace('/')
+    })
+    return () => { active = false }
+  }, [router])
 
-  async function checkBiometricSupport() {
-    if (
-      typeof window === 'undefined' ||
-      !window.PublicKeyCredential ||
-      typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function'
-    ) {
-      setIsSupported(false)
-      return
-    }
-    try {
-      const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
-      setIsSupported(available)
-    } catch {
-      setIsSupported(false)
-    }
-  }
+  useEffect(() => {
+    if (!success) return
+    const timer = setTimeout(() => router.replace('/'), 1500)
+    return () => clearTimeout(timer)
+  }, [success, router])
 
   async function handleEnableBiometric() {
     setError(null)
@@ -50,13 +59,7 @@ export default function BiometricSetupPage() {
 
       const registration = await startRegistration({ optionsJSON: options })
 
-      // Use device_trusted_id cookie value or generate a fallback
-      const deviceId = document.cookie
-        .split('; ')
-        .find(c => c.startsWith('device_trusted_id='))
-        ?.split('=')[1] ?? crypto.randomUUID()
-
-      const result = await verifyPasskeyRegistration(registration, deviceId)
+      const result = await verifyPasskeyRegistration(registration)
 
       if (result.error) {
         setError(result.error)
@@ -65,11 +68,9 @@ export default function BiometricSetupPage() {
 
       setSuccess(true)
       setAuthBypass()
-      setTimeout(() => router.push('/'), 1500)
     } catch (e) {
-      const msg = (e as Error).message ?? ''
-      if (msg.includes('cancelled') || msg.includes('canceled') || msg.includes('AbortError') || msg.includes('NotAllowedError')) {
-        setError('Verificación cancelada. Puedes intentar de nuevo o saltar este paso.')
+      if (cancelled(e)) {
+        setError('Verificación cancelada. Tu clave ya está guardada. Puedes volver a intentarlo o continuar sin huella.')
       } else {
         setError('Error al configurar la biometría. Puedes intentar de nuevo.')
       }
@@ -79,24 +80,37 @@ export default function BiometricSetupPage() {
   }
 
   function handleSkip() {
+    leaving.current = true
+    setSupported(false)
     setAuthBypass()
-    router.push('/')
+    router.replace('/')
   }
 
-  // If still checking support, show nothing
-  if (isSupported === null) {
+  if (supported === false) {
     return (
-      <div className="flex min-h-dvh items-center justify-center gap-3 bg-[#0a0a0a] text-lg text-[#d9d3bf]" role="status">
+      <p role="status" className="flex min-h-dvh items-center justify-center gap-3 bg-[#0a0a0a] text-lg text-[#d9d3bf]">
         <Loader2 className="h-5 w-5 animate-spin text-brand-gold motion-reduce:animate-none" aria-hidden="true" />
-        Verificando compatibilidad...
-      </div>
+        Entrando…
+      </p>
     )
   }
 
-  // If biometric is not supported on this device, skip automatically
-  if (!isSupported) {
-    router.push('/')
-    return null
+  if (supported === null) {
+    return (
+      <AuthShell
+        steps={{ labels: REGISTER_STEPS, current: 4 }}
+        title="Tu clave está lista"
+        lead="La huella es opcional. Puedes continuar sin esperar."
+      >
+        <p className="mb-6 flex items-center gap-3 text-lg text-[#d9d3bf]" role="status">
+          <Loader2 className="h-5 w-5 animate-spin text-brand-gold motion-reduce:animate-none" aria-hidden="true" />
+          Verificando compatibilidad…
+        </p>
+        <AuthButton variant="secondary" onClick={handleSkip}>
+          Continuar sin activar huella
+        </AuthButton>
+      </AuthShell>
+    )
   }
 
   if (success) {
@@ -104,7 +118,7 @@ export default function BiometricSetupPage() {
       <AuthShell
         steps={{ labels: REGISTER_STEPS, current: 4 }}
         title="¡Listo!"
-        lead="Tu huella digital ha sido registrada. Ahora podrás desbloquear tu cuenta con solo un toque."
+        lead="Ya puedes usar el desbloqueo de tu dispositivo para entrar a tu cuenta."
       >
         <p role="status" className="flex items-center gap-3 text-lg text-brand-gold-light">
           <ShieldCheck className="h-6 w-6" aria-hidden="true" />
@@ -122,7 +136,7 @@ export default function BiometricSetupPage() {
           ¿Activar <span className="italic text-brand-gold-light">huella digital</span>?
         </>
       }
-      lead="Es opcional. Entra más rápido usando tu huella o reconocimiento facial. Es seguro y solo tarda un segundo."
+      lead="Tu clave ya está guardada. Si quieres, también puedes entrar con tu huella o reconocimiento facial."
     >
       {error && <AuthAlert className="mb-6">{error}</AuthAlert>}
 
@@ -145,8 +159,7 @@ export default function BiometricSetupPage() {
       </div>
 
       <AuthFooter>
-        <p>Siempre podrás activar o desactivar esta opción desde tu perfil.</p>
-        <p>Tu clave de 6 dígitos seguirá siendo tu principal forma de acceso.</p>
+        <p>Siempre puedes entrar con tu celular y tu clave de 6 dígitos.</p>
       </AuthFooter>
     </AuthShell>
   )

@@ -225,7 +225,7 @@ describe('Google Auth Actions', () => {
 
       expect(result).toEqual({
         fieldErrors: {
-          phone: [expect.stringContaining('ya está registrado')],
+          phone: expect.stringContaining('ya está registrado con otra cuenta'),
         },
       })
       expect(redirect).not.toHaveBeenCalled()

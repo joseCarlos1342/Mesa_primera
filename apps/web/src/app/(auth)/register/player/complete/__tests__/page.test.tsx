@@ -46,7 +46,7 @@ describe('CompleteGoogleRegistrationPage', () => {
     const nickname = screen.getByPlaceholderText('AsDelDestino')
     fireEvent.change(nickname, { target: { value: 'apodo con espacios' } })
     fireEvent.blur(nickname)
-    expect(screen.getByText(/sin espacios|letras/i)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/sin espacios/i)
 
     const phone = screen.getByPlaceholderText('3001234567')
     fireEvent.change(phone, { target: { value: '30a' } })
@@ -76,6 +76,7 @@ describe('CompleteGoogleRegistrationPage', () => {
 
   it('limpia errores locales y muestra campos válidos al corregir el perfil', async () => {
     render(<CompleteGoogleRegistrationPage />)
+    await screen.findByText('ana@google.test')
 
     const fullName = screen.getByPlaceholderText('Jose Carlos')
     const nickname = screen.getByPlaceholderText('AsDelDestino')
@@ -106,5 +107,25 @@ describe('CompleteGoogleRegistrationPage', () => {
     await waitFor(() => expect(mockGetGoogleUserData).toHaveBeenCalledTimes(1))
     expect(screen.queryByText('Conectado como')).not.toBeInTheDocument()
     expect(screen.getByPlaceholderText('Jose Carlos')).toHaveValue('')
+  })
+
+  it('permite corregir el perfil sin borrar los demás datos ni sobrescribir el nombre al llegar Google', async () => {
+    mockUseActionState.mockReturnValue([
+      { fieldErrors: { phone: 'Número ocupado', nickname: 'Apodo ocupado' } }, formAction, false,
+    ])
+    render(<CompleteGoogleRegistrationPage />)
+    const name = screen.getByPlaceholderText('Jose Carlos')
+    fireEvent.change(name, { target: { value: 'Nombre elegido' } })
+    await screen.findByText('ana@google.test')
+    expect(name).toHaveValue('Nombre elegido')
+    const nickname = screen.getByPlaceholderText('AsDelDestino')
+    fireEvent.change(nickname, { target: { value: 'Ana_2026' } })
+    expect(screen.queryByText('Apodo ocupado')).toBeNull()
+    expect(screen.getByText('Número ocupado')).toBeVisible()
+    const phone = screen.getByPlaceholderText('3001234567')
+    fireEvent.paste(phone, { clipboardData: { getData: () => '+57 (300) 123-4567' } })
+    expect(phone).toHaveValue('3001234567')
+    expect(screen.queryByText('Número ocupado')).toBeNull()
+    expect(nickname).toHaveValue('Ana_2026')
   })
 })

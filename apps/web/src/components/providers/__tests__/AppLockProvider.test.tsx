@@ -372,6 +372,8 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       })
 
       expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBe('true')
+      expect(verifyPasskeyRegistration).toHaveBeenCalledWith({ id: 'attestation' })
+      expect(localStorage.getItem('mesa_primera_device_id')).toBeNull()
       expect(localStorage.getItem('mesa_primera_lock_credential_id')).toBe('server-cred')
       expect(screen.getByTestId('enabled').textContent).toBe('true')
     })
@@ -538,8 +540,7 @@ describe('AppLockProvider — new reduced-sensitivity policy', () => {
       expect(localStorage.getItem('mesa_primera_app_lock_enabled')).toBe('true')
       expect(screen.getByTestId('enabled').textContent).toBe('true')
       expect(consoleSpy).toHaveBeenCalledWith(
-        '[AppLock] Server-side passkey registration skipped:',
-        expect.any(Error),
+        '[AppLock] No se completó el registro de acceso rápido.',
       )
 
       consoleSpy.mockRestore()

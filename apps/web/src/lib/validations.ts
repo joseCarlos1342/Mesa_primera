@@ -153,7 +153,7 @@ export const balanceReasonSchema = z
 // ─── Schemas compuestos ───────────────────────────────────────────────────────
 
 export const registerPlayerSchema = z.object({
-  phone: phoneSchema,
+  phone: phoneSchema.startsWith('3', MESSAGES.phone),
   fullName: fullNameSchema,
   nickname: nicknameSchema,
 })
