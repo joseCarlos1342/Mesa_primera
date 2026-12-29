@@ -194,6 +194,15 @@ export async function createLocalAccount(tag: string, idx: number, handLimitCent
   return { userId, username, phoneLocal, phoneE164, pin, deviceId }
 }
 
+export function observeShowdown(page: Page) {
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).port !== new URL(LOCAL_GAME_SERVER_URL).port) return
+    socket.on('framesent', ({ payload }) => {
+      if (payload.includes('dismiss-showdown')) cierres.set(page, (cierres.get(page) ?? 0) + 1)
+    })
+  })
+}
+
 export async function createLocalPlayers(
   browser: Browser,
   count: number,
@@ -225,12 +234,7 @@ export async function createLocalPlayers(
       },
     ])
     const page = await context.newPage()
-    page.on('websocket', socket => {
-      if (new URL(socket.url()).port !== new URL(LOCAL_GAME_SERVER_URL).port) return
-      socket.on('framesent', ({ payload }) => {
-        if (payload.includes('dismiss-showdown')) cierres.set(page, (cierres.get(page) ?? 0) + 1)
-      })
-    })
+    observeShowdown(page)
     // Aislar la IP de login same-origin para evitar el límite 5/min al crear N<=7 contextos seguidos.
     const loginIp = `10.${(Math.floor(Date.now() / 1000) % 200) + 1}.${idx}.${Math.floor(Math.random() * 200) + 1}`
     const loginRouteUrl = `${LOCAL_WEB_URL}/login/player`
@@ -298,7 +302,7 @@ export async function leaveTableByUI(player: QaPlayer): Promise<void> {
 }
 
 /** Selecciona la ficha 5k ($5.000 = 500.000 centavos) en ChipSelector y pulsa IR! */
-async function bet5000ByUI(page: Page): Promise<void> {
+export async function bet5000ByUI(page: Page): Promise<void> {
   const chip5k = page.locator('button[data-chip-shape="casino-plate"]', { hasText: /^5k$/i }).first()
   await expect(chip5k).toBeVisible({ timeout: 10_000 })
   await chip5k.click()
@@ -609,7 +613,13 @@ export async function playHandByUI(
           .locator('img[alt$=" de O"], img[alt$=" de C"], img[alt$=" de E"], img[alt$=" de B"]')
           .first()
         await expect(ownCard).toBeVisible({ timeout: 10_000 })
-        await ownCard.click()
+        if (await page.evaluate(() => navigator.maxTouchPoints > 0)) {
+          // En el abanico compacto la segunda carta cubre el centro de la primera.
+          const position = await ownCard.evaluate(el => ({ x: el.clientWidth / 5, y: el.clientHeight / 2 }))
+          await ownCard.tap({ position })
+        } else {
+          await ownCard.click()
+        }
         const botarBtn = page.getByRole('button', { name: /^botar \d+$/i })
         await expect(botarBtn).toBeVisible({ timeout: 5_000 })
         await botarBtn.click()

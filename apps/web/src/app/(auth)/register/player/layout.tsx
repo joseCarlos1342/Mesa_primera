@@ -1,11 +1,16 @@
 import { InviteMode } from '@/components/auth/invite-only'
+import { BetaNotice, betaNotice } from '@/components/landing/beta-notice'
+import { BetaRefresh } from '@/components/landing/beta-refresh'
+import { betaCampaignClock } from '@/lib/security/beta-campaign'
 import { getBetaRegistrationMode } from '@/lib/security/beta-registration'
 import { Metadata } from "next";
 
-const description = "Crea tu cuenta para la Beta 1 gratuita de Mesa Primera. Verifica tu celular y juega con fichas de prueba sin valor en dinero.";
+export const dynamic = 'force-dynamic'
+
+const description = "Consulta la disponibilidad del registro de la Beta 1 gratuita de Mesa Primera, con fichas de prueba sin valor en dinero.";
 
 export const metadata: Metadata = {
-  title: "Crear cuenta en la Beta 1",
+  title: "Registro de la Beta 1",
   description,
   alternates: {
     canonical: "https://primerariveradalos4ases.com/register/player",
@@ -18,7 +23,7 @@ export const metadata: Metadata = {
     "jugar cartas online registro",
   ],
   openGraph: {
-    title: "Crear Cuenta — Primera Riverada los 4 Ases",
+    title: "Registro de la Beta 1 — Primera Riverada los 4 Ases",
     description,
     url: "https://primerariveradalos4ases.com/register/player",
     type: "website",
@@ -56,11 +61,15 @@ const breadcrumbJsonLd = {
   ],
 };
 
-export default function RegisterLayout({
+export default async function RegisterLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const clock = await betaCampaignClock()
+  const mode = getBetaRegistrationMode()
+  const notice = betaNotice(clock) ? <BetaNotice clock={clock} />
+    : mode === 'closed' ? <BetaNotice clock={{ phase: 'registration_closed' }} /> : null
   return (
     <>
       <script
@@ -69,7 +78,10 @@ export default function RegisterLayout({
           __html: JSON.stringify(breadcrumbJsonLd),
         }}
       />
-      <InviteMode enabled={getBetaRegistrationMode() === 'invite_only'}>{children}</InviteMode>
+      {clock.phase === 'open' && <BetaRefresh nextMs={clock.nextMs} />}
+      <InviteMode enabled={mode === 'invite_only'} notice={notice}>
+        {children}
+      </InviteMode>
     </>
   );
 }

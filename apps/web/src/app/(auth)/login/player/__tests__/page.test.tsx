@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useActionState, useTransition } from 'react'
 import { useSearchParams } from 'next/navigation'
 
@@ -246,5 +246,93 @@ describe('PlayerLoginPage', () => {
       expect(screen.getByText(/teléfono bloqueado temporalmente/i)).toBeInTheDocument()
     })
     expect(screen.getByText(/otp falló/i)).toBeInTheDocument()
+  })
+
+  it('permite pegar un celular colombiano sin truncar sus últimos dígitos', () => {
+    renderPage()
+    const phone = screen.getByLabelText('Tu número de celular')
+    fireEvent.paste(phone, { clipboardData: { getData: () => '+57 (300) 123 4567' } })
+    expect(phone).toHaveValue('3001234567')
+  })
+
+  it('no avisa antes de escribir ni borra la clave al pegar el mismo número con prefijo', async () => {
+    renderPage()
+    await fillPhoneAndBlur('3001234567')
+    fireEvent.blur(passwordInput())
+    expect(screen.queryByText(/exactamente 6 dígitos numéricos/i)).toBeNull()
+    fillPin('012345')
+    const phone = screen.getByLabelText('Tu número de celular')
+    fireEvent.paste(phone, { clipboardData: { getData: () => '+57 (300) 123 4567' } })
+    expect(new FormData(phone.closest('form')!).get('pin')).toBe('012345')
+  })
+
+  it('al cambiar de celular borra la clave, vuelve a ocultarla y descarta la validación anterior', async () => {
+    renderPage()
+    await fillPhoneAndBlur('3001234567')
+    const first = fillPin('012345')
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar clave' }))
+    expect(first).toHaveAttribute('type', 'text')
+    fireEvent.blur(first)
+    const phone = screen.getByLabelText('Tu número de celular')
+    fireEvent.change(phone, { target: { value: '3012345678' } })
+    const field = passwordInput()
+    expect(field).toHaveAttribute('type', 'password')
+    expect(field).toHaveValue('')
+    expect(new FormData(phone.closest('form')!).get('pin')).toBe('')
+    expect(screen.getByRole('button', { name: 'Mostrar clave' })).toBeEnabled()
+    fillPin('0')
+    expect(screen.queryByText(/exactamente 6 dígitos numéricos/i)).toBeNull()
+  })
+
+  it('solo conserva el aviso de acceso para el intento al que corresponde', async () => {
+    const { rerender } = renderPage()
+    await fillPhoneAndBlur('3001234567')
+    fillPin('012345')
+    const reject = () => {
+      setupActionStates([{ error: 'Número o clave incorrectos.' }, jest.fn(), false])
+      rerender(<PlayerLoginPage />)
+      expect(screen.getByText(/número o clave incorrectos/i)).toBeVisible()
+    }
+    reject()
+    fillPin('012346')
+    expect(screen.queryByText(/número o clave incorrectos/i)).toBeNull()
+    reject()
+    fireEvent.change(screen.getByLabelText('Tu número de celular'), { target: { value: '3012345678' } })
+    expect(screen.queryByText(/número o clave incorrectos/i)).toBeNull()
+  })
+
+  it('descarta los avisos del SMS al cambiar de una cuenta sin clave a otra', async () => {
+    mockCheckPhoneHasPin.mockResolvedValue(false)
+    const { rerender } = renderPage()
+    await fillPhoneAndBlur('3001234567')
+    await screen.findByRole('button', { name: /enviar código sms/i })
+    setupActionStates([null, jest.fn(), false], [{
+      error: 'No se envió el mensaje.', fieldErrors: { phone: 'Celular anterior' },
+    }, jest.fn(), false])
+    rerender(<PlayerLoginPage />)
+    expect(screen.getByText('No se envió el mensaje.')).toBeVisible()
+    await fillPhoneAndBlur('3012345678')
+    await screen.findByRole('button', { name: /enviar código sms/i })
+    expect(screen.queryByText('No se envió el mensaje.')).toBeNull()
+    expect(screen.queryByText('Celular anterior')).toBeNull()
+  })
+
+  it('conserva la respuesta más reciente al corregir el celular y volver al número inicial', async () => {
+    const earlier = Promise.withResolvers<boolean>()
+    mockCheckPhoneHasPin.mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(true)
+    renderPage()
+    await fillPhoneAndBlur('3001234567')
+    fireEvent.change(screen.getByLabelText('Tu número de celular'), { target: { value: '300123456' } })
+    await fillPhoneAndBlur('3001234567')
+    await act(async () => { earlier.resolve(false) })
+    expect(screen.getByRole('button', { name: /entrar a jugar/i })).toBeEnabled()
+    expect(screen.queryByText(/tu cuenta aún no tiene clave/i)).toBeNull()
+  })
+
+  it('mantiene el acceso con clave si se interrumpe la consulta del celular', async () => {
+    mockCheckPhoneHasPin.mockRejectedValueOnce(new Error('Sin conexión'))
+    renderPage()
+    await fillPhoneAndBlur('3001234567')
+    expect(screen.getByRole('button', { name: /entrar a jugar/i })).toBeEnabled()
   })
 })

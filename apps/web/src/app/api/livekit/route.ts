@@ -53,19 +53,21 @@ export async function POST(request: NextRequest) {
       user.email?.split('@')[0] ?? user.id
     );
 
+    // En local la voz está deshabilitada. Solo el destino aprobado de la
+    // campaña permite consultar la moderación y emitir un token.
+    const wsUrl = betaVoiceOrigin();
+    if (!wsUrl) {
+      return NextResponse.json({ error: 'El servicio de voz no está disponible.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    }
+
     const apiKey = process.env.LIVEKIT_API_KEY;
     const apiSecret = process.env.LIVEKIT_API_SECRET;
-    const wsUrl = process.env.LIVEKIT_URL;
-
-    if (!apiKey || !apiSecret || !wsUrl) {
+    if (!apiKey || !apiSecret) {
       return NextResponse.json(
         { error: 'Server misconfigured. LiveKit credentials are required.' },
         { status: 500 }
       );
-    }
-
-    if (!betaVoiceOrigin()) {
-      return NextResponse.json({ error: 'El servicio de voz no está disponible.' }, { status: 503 });
     }
 
     if (!validRedisDestination(false)) {

@@ -28,7 +28,8 @@ TESTS = ROOT / 'supabase/tests'
 
 # Los contratos históricos que exigen depósitos, ajustes o transferencias
 # reales se ensayan sobre el último esquema que permite esas operaciones.
-BETA_ONLY = {'20261216195121_beta1_session_device.sql',
+BETA_ONLY = {'20261229103340_beta1_campaign_clock.sql',
+             '20261216195121_beta1_session_device.sql',
              '20261216024310_beta1_sms_admission.sql', '20261216030326_beta1_sms_budget.sql',
              '20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_reserve_seat.sql',
              '20261214231006_beta1_demo_transfer.sql', '20261214234803_beta1_hand_limit.sql',
@@ -48,6 +49,7 @@ REAL_FIXTURES = {
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261229103340_beta1_campaign_clock.test.sql', 'beta_clock'),
     ('20261216023333_referencias_beta1.test.sql', 'referencias'),
     ('20261215231249_admin_recovery_proof_b1.test.sql', 'recovery_proof'),
     ('20261215155113_admin_room_commands_b1_races.test.sql', 'room_commands'),

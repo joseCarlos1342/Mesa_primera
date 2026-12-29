@@ -191,7 +191,11 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   if (limitError) return { error: limitError }
 
   const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
-  if (!betaAccess.allowed) return { error: betaAccess.error }
+  if (!betaAccess.allowed) {
+    return getBetaRegistrationMode() === 'invite_only'
+      ? { fieldErrors: { inviteCode: betaAccess.error } }
+      : { error: betaAccess.error }
+  }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()
@@ -371,7 +375,10 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
     token: token.data,
     type: 'sms',
   })
-  if (error) return { error: 'El código es incorrecto o ha vencido. Solicita otro si lo necesitas.' }
+  if (error?.code === 'otp_expired' || error?.message === 'Token has expired or is invalid') {
+    return { fieldErrors: { token: 'El código es incorrecto o ha vencido. Solicita otro si lo necesitas.' } }
+  }
+  if (error) return { error: 'No pudimos verificar el código. Intenta de nuevo en unos minutos.' }
   if (!data.user) return { error: 'Error de verificación. Intenta de nuevo.' }
   if (!(await challenge.consume())) return rejectSession(supabase, expired)
 

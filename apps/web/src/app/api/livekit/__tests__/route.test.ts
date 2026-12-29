@@ -1,6 +1,7 @@
 /**
  * @jest-environment node
  */
+import { randomBytes } from 'node:crypto'
 import { AccessToken } from 'livekit-server-sdk'
 import { POST } from '../route'
 import { createClient } from '@/utils/supabase/server'
@@ -96,6 +97,19 @@ describe('POST /api/livekit', () => {
 
   const requestVoice = (body = JSON.stringify({ room: 'mesa-1' })) =>
     POST(new Request('https://mesa.test/api/livekit', { method: 'POST', body }) as Parameters<typeof POST>[0])
+
+  it('en el clon sin voz responde indisponible sin pedir acceso ni revelar la configuración', async () => {
+    process.env.MESA_BETA_TARGET = 'local'
+    delete process.env.LIVEKIT_URL
+    delete process.env.LIVEKIT_API_KEY
+    delete process.env.LIVEKIT_API_SECRET
+    const response = await requestVoice()
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: 'El servicio de voz no está disponible.' })
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(AccessToken).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
 
   it.each(['{', 'null', '1', '[]'])('rechaza un cuerpo inválido antes de leer la sesión %#', async raw => {
     const response = await requestVoice(raw)
@@ -214,6 +228,28 @@ describe('POST /api/livekit', () => {
     }) as Parameters<typeof POST>[0])
     expect(response.status).toBe(503)
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('el SDK verifica la sala, la vigencia y el permiso de publicar con silencio %s', async muted => {
+    // Solo se sustituye el constructor en esta petición. La firma y la verificación son locales.
+    const sdk = jest.requireActual<typeof import('livekit-server-sdk')>('livekit-server-sdk')
+    const key = randomBytes(16).toString('hex')
+    const secret = randomBytes(32).toString('hex')
+    process.env.LIVEKIT_API_KEY = key
+    process.env.LIVEKIT_API_SECRET = secret
+    jest.mocked(AccessToken).mockImplementationOnce((...args) => new sdk.AccessToken(...args))
+    mockRedisGet.mockResolvedValueOnce(muted ? '1' : null)
+
+    const start = Math.floor(Date.now() / 1000)
+    const response = await requestVoice()
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const { token } = await response.json()
+    const claims = await new sdk.TokenVerifier(key, secret).verify(token)
+    expect(claims.sub).toBe('seat-12345678-1234-4234-8234-123456789abc')
+    expect(claims.video).toEqual({ room: 'mesa-1', roomJoin: true, canPublish: !muted })
+    expect(claims.exp).toBeGreaterThanOrEqual(start + 300)
+    expect(claims.exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 300)
   })
 
   it('retorna token y url derivando identidad desde la sesión autenticada', async () => {

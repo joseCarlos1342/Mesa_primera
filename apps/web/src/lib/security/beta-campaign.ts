@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { cache } from 'react'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { BETA_CREDIT_CENTS } from '@/lib/beta-credits'
 import { getAdminSupabaseEnv } from '@/utils/supabase/env'
@@ -15,6 +16,36 @@ function campaignClient() {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
   })
 }
+
+export type BetaClock =
+  | { phase: 'open' | 'paused' | 'upcoming'; nextMs: number }
+  | { phase: 'ended' | 'unavailable' | 'preview' }
+
+// Estado de presentación. Las operaciones siguen comprobando el acceso en la
+// base al ejecutarse. Compartir la lectura solo dentro de la petición de React.
+export const betaCampaignClock = cache(async (): Promise<BetaClock> => {
+  const target = process.env.MESA_BETA_TARGET ?? 'local'
+  let service: ReturnType<typeof campaignClient>
+  try {
+    service = campaignClient()
+  } catch {
+    // La vista local de la portada funciona también sin credenciales de servidor.
+    return { phase: target === 'local' && !process.env.VERCEL ? 'preview' : 'unavailable' }
+  }
+  try {
+    const { data, error } = await service.rpc('beta_campaign_clock', { p_target: target })
+      .abortSignal(AbortSignal.timeout(2500))
+    if (!error && data) {
+      const { phase, next_ms: nextMs } = data
+      if (phase === 'ended') return { phase }
+      if ((phase === 'open' || phase === 'upcoming' || phase === 'paused')
+        && Number.isSafeInteger(nextMs) && nextMs > 0) return { phase, nextMs }
+    }
+  } catch {
+    return { phase: 'unavailable' }
+  }
+  return { phase: 'unavailable' }
+})
 
 type SmsPurpose = 'register' | 'login' | 'recovery' | 'resend' | 'phone_change'
 

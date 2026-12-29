@@ -16,6 +16,8 @@ import { CommunityHeader, CommunityProvider } from "@/components/player/communit
 import { PlayerHeader } from "@/components/player/PlayerHeader";
 import { createClient } from "@/utils/supabase/server";
 import { OneSignalPushOptIn } from "@/components/OneSignalPushOptIn";
+import { BetaRefresh } from "@/components/landing/beta-refresh";
+import { betaCampaignClock } from "@/lib/security/beta-campaign";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
@@ -27,7 +29,7 @@ export default async function PlayerLayout({
   children: React.ReactNode;
 }) {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const [{ data: { user } }, clock] = await Promise.all([supabase.auth.getUser(), betaCampaignClock()]);
 
   let profile = null;
   if (user) {
@@ -43,6 +45,7 @@ export default async function PlayerLayout({
     <PlayerAppLockWrapper userId={user?.id ?? ''}>
     <CommunityProvider key={user?.id} userId={user?.id ?? ''}>
     <OrientationPortrait />
+    {'nextMs' in clock && <BetaRefresh nextMs={clock.nextMs} />}
     <div className="player-layout relative flex min-h-dvh flex-col bg-[#0a0a0a] font-sans text-text-premium selection:bg-brand-gold/35 selection:text-text-premium">
       <PlayerHeader
         community={user && <CommunityHeader />}
