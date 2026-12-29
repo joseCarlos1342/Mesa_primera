@@ -38,7 +38,8 @@ BETA_ONLY = {'20261216195121_beta1_session_device.sql',
              '20261215041003_beta1_settlement_review.sql',
              '20261215124930_admin_operaciones_b1.sql', '20261215155113_admin_room_commands_b1.sql',
              '20261215165301_admin_recovery_b1.sql', '20261215231249_admin_recovery_proof_b1.sql',
-             '20261216023333_referencias_beta1.sql'}
+             '20261216023333_referencias_beta1.sql',
+             '20261229131407_confirmar_envio_beta1.sql'}
 REAL_FIXTURES = {
     'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
     'hand_cancel_races', 'hand_cancel_pique', 'ledger_append_only',
@@ -69,6 +70,10 @@ SUITE = [
     ('20261204000000_ledger_append_only_trigger.test.sql', 'ledger_append_only'),
     ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
     ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
+    ('20261229131030_proteger_recibos_transferencias.test.sql', 'transfer_privacy'),
+    ('20261229131327_validar_asientos_envio.test.sql', 'transfer_proofs'),
+    ('20261229131407_confirmar_envio_beta1.test.sql', 'transfer_write'),
+    ('20261229131407_confirmar_envio_beta1_races.test.sql', 'transfer_write_races'),
     ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
     ('20261216195121_beta1_session_device.test.sql', 'session_device_test'),
     ('20261213000000_profile_privacy.test.sql', 'profile_privacy_test'),

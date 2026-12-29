@@ -8,6 +8,10 @@ Solo en `beta1-demo`, el jugador dispone de un envío de prueba en toda la campa
 - **Mesa.** Ambos en la misma sala de espera antes de la cuenta atrás. El servidor resuelve la sesión seleccionada y pasa a `transfer_beta_table` los identificadores privados de reserva y el apodo del destinatario. La base comprueba que corresponde a esa cuenta.
 - **Confirmación.** Las dos RPC usan `beta_transfer_internal`. Se bloquean las cuentas por orden de identificador, se concilian los saldos y se comprueba la campaña. Débito, crédito, saldos y recibo se confirman juntos. El mismo identificador de operación y los mismos datos recuperan el recibo original. Ante incertidumbre en mesa se suspende el reparto hasta confirmar el envío o liberar ambas reservas. Ver [E-020](../game/GAME_SCENARIOS.md) y [seguimiento §33](../product/BETA1_SEGUIMIENTO.md).
 
+La [confirmación de Beta 1](../../supabase/migrations/20261229131407_confirmar_envio_beta1.sql) coteja los asientos, los saldos y la referencia de soporte antes de devolver el éxito. Un fallo revierte la operación sin consumir el envío de la campaña. Los participantes solo pueden consultar el identificador de operación, las cuentas, el importe, el origen y la fecha de los recibos con ambos asientos verificados. El saldo del emisor solo se devuelve al propio emisor.
+
+La [prueba concurrente](../../supabase/tests/20261229131407_confirmar_envio_beta1_races.test.sql) comprueba que otra sesión pueda completar una orden revertida y que los reintentos posteriores devuelvan un solo recibo, con dos movimientos y un aviso.
+
 ## Protocolo de la versión estable
 
 Estado: **implementado y ensayado en local, con el interruptor apagado**. La migración `20261205000000_safe_player_transfers.sql` no está aplicada en Supabase remoto.
