@@ -51,14 +51,18 @@ export function TransferModal({ balance, used, table, className }: Props) {
   const [reference, setReference] = useState<string>()
   const [confirmedBalance, setConfirmedBalance] = useState<number>()
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
+  const [formError, setError] = useState('')
   const alertRef = useRef<HTMLParagraphElement>(null)
   const active = useRef<AbortController | null>(null)
   const minimum = Math.max(5_000_000, table?.minEntry ?? 0)
   const done = confirmedBalance !== undefined
-  const editing = step === 'edit'
+  // Otra pestaña puede usar el cupo mientras se prepara la orden. En cambio,
+  // si el envío propio está en curso hay que esperar su recibo.
+  const consumed = open && used && !pending && !done
+  const editing = step === 'edit' && !consumed
   const retry = step === 'retry'
-  const blocked = step === 'blocked'
+  const blocked = step === 'blocked' || consumed
+  const error = consumed ? 'Ya se realizó tu envío de Beta 1. Revisa el historial de la billetera.' : formError
 
   useEffect(() => () => active.current?.abort(), [])
   useEffect(() => {
@@ -214,7 +218,8 @@ export function TransferModal({ balance, used, table, className }: Props) {
         )}
       >
         {editing && !checking && (
-          <form id={formId} className="grid gap-3 sm:grid-cols-2 [@media(max-height:480px)]:gap-y-1" onSubmit={event => { event.preventDefault(); review() }}>
+          <form id={formId} className="grid gap-3 sm:grid-cols-2 [@media(max-height:480px)]:gap-y-1"
+            onChange={() => setError('')} onSubmit={event => { event.preventDefault(); review() }}>
             <p className="text-lg text-body-warm sm:col-span-2 [@media(max-height:480px)]:text-base">
               Un solo envío en toda la beta, desde mesa o billetera.
               {!table && ' Ambos deben estar fuera de la mesa.'}
@@ -242,7 +247,7 @@ export function TransferModal({ balance, used, table, className }: Props) {
             </div>
           </form>
         )}
-        {!editing && request && (
+        {!editing && !blocked && request && (
           <div role="status" className="space-y-3 break-words text-lg text-body-warm">
             <p className="text-xl font-semibold text-text-premium">
               {done ? 'Enviaste' : 'Enviarás'} {formatChips(request.amountCents)} fichas a {request.recipient.username}

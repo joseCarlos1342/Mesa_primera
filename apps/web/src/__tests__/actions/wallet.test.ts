@@ -47,7 +47,10 @@ describe('Billetera de prueba', () => {
   it('retira la acción de depósitos y carga solo el saldo y los abonos demo del jugador', async () => {
     expect(actions).not.toHaveProperty('createDepositRequest')
     const result = await getWalletData()
-    expect(result).toEqual({ wallet, transactions: [{ ...entry, status: 'completed' }] })
+    expect(result).toEqual({
+      wallet, transactions: [{ ...entry, status: 'completed' }],
+      sync: { userId: 'player', updatedAt: revision.updated_at },
+    })
     expect(session.from.mock.calls).toEqual([['wallets'], ['ledger'], ['wallets']])
     expect(query.eq).toHaveBeenCalledWith('user_id', 'player')
     expect(query.in).toHaveBeenCalledWith('type', ['demo_welcome', 'demo_recharge', 'demo_transfer'])
@@ -79,13 +82,17 @@ describe('Billetera de prueba', () => {
   })
 
   it('muestra el historial propio sin activar una bienvenida ni requerir campaña abierta', async () => {
-    expect(await getWalletHistory()).toEqual({ transactions: [{ ...entry, status: 'completed' }] })
+    expect(await getWalletHistory()).toEqual({
+      transactions: [{ ...entry, status: 'completed' }], sync: { userId: 'player', movementId: ledgerId },
+    })
+    query.limit.mockResolvedValueOnce({ data: [], error: null })
+    expect(await getWalletHistory()).toEqual({ transactions: [], sync: { userId: 'player', movementId: null } })
     expect(prepareBetaPlayer).not.toHaveBeenCalled()
-    expect(session.from.mock.calls).toEqual([['ledger']])
+    expect(session.from.mock.calls).toEqual([['ledger'], ['ledger']])
     expect(query.eq).toHaveBeenCalledWith('user_id', 'player')
     session.auth.getUser.mockResolvedValueOnce({ data: { user: null } })
     expect(await getWalletHistory()).toHaveProperty('error')
-    expect(session.from).toHaveBeenCalledTimes(1)
+    expect(session.from).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -161,7 +168,11 @@ it('rechaza un movimiento de transferencia inválido', async () => {
 it('no mezcla el saldo anterior con el recibo de una recarga concurrente', async () => {
   const changed = { ...wallet, balance_cents: credit.balance_after, updated_at: '2026-12-14T12:00:01Z' }
   query.maybeSingle.mockResolvedValueOnce({ data: revision, error: null }).mockResolvedValue({ data: changed, error: null })
-  expect(await getWalletData()).toEqual({ wallet: { currency: changed.currency, balance_cents: changed.balance_cents }, transactions: [{ ...entry, status: 'completed' }] })
+  expect(await getWalletData()).toEqual({
+    wallet: { currency: changed.currency, balance_cents: changed.balance_cents },
+    transactions: [{ ...entry, status: 'completed' }],
+    sync: { userId: 'player', updatedAt: changed.updated_at },
+  })
   expect(query.limit).toHaveBeenCalledTimes(2)
 })
 

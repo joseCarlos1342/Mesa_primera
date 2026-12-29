@@ -12,6 +12,14 @@ La [confirmación de Beta 1](../../supabase/migrations/20261229131407_confirmar_
 
 La [prueba concurrente](../../supabase/tests/20261229131407_confirmar_envio_beta1_races.test.sql) comprueba que otra sesión pueda completar una orden revertida y que los reintentos posteriores devuelvan un solo recibo, con dos movimientos y un aviso.
 
+### Actualización de fichas en Beta 1
+
+Mientras una pantalla está abierta, [la web](../../apps/web/src/components/wallet/wallet-updates.tsx) escucha los cambios de la billetera de la cuenta activa en Supabase Realtime. El aviso solo dispara una lectura con la sesión del jugador. La aplicación comprueba la moneda `DEMO` y el saldo antes de actualizar Mesas. Inicio, Billetera y la pantalla de recarga pendiente comparan `wallets.updated_at` con la revisión que se mostró. Si cambió, el servidor vuelve a cargar saldo, cupos y recibos juntos, incluso cuando dos movimientos dejaron el mismo saldo.
+
+Historial compara el último movimiento demo en orden de `ledger.sequence`. Así puede seguir consultándose tras el cierre sin activar una bienvenida. La aplicación vuelve a comprobar los datos al recuperar la conexión o mostrar la pestaña. Si el canal está caído o la lectura falla, vuelve a comprobar cada ocho segundos mientras la pestaña esté visible. Cerrar sesión o cambiar de cuenta descarta las respuestas pendientes.
+
+Si el jugador usa el cupo en la mesa mientras tiene otra orden abierta en la billetera, la confirmación anterior deja de estar disponible. Una operación en curso conserva la espera de su propio recibo. El [ensayo de dos cuentas](../testing/TESTING.md#envíos-entre-billetera-y-mesa-en-beta-1) comprueba ambos sentidos y el límite compartido.
+
 ## Protocolo de la versión estable
 
 Estado: **implementado y ensayado en local, con el interruptor apagado**. La migración `20261205000000_safe_player_transfers.sql` no está aplicada en Supabase remoto.

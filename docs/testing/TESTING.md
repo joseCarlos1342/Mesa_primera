@@ -229,6 +229,22 @@ Con las migraciones del panel B1 se puede añadir `MESA_TEST_ADMIN_RECOVERY=1` a
 
 El ensayo activa un [receptor de SMS](https://supabase.com/docs/guides/auth/auth-hooks/send-sms-hook) de PostgreSQL en la copia de trabajo. Usa credenciales ficticias y comprueba la configuración efectiva de Docker antes de solicitar códigos para una cuenta sintética fuera de `test_otp`. Con reservas pausadas, tanto la solicitud de código como el cambio de teléfono deben llegar al receptor local y devolver su rechazo HTTP 403 con cuota 30. Con cuota cero, Auth debe responder HTTP 429 antes del receptor. En ambos casos se exige acceso con contraseña y el mismo número de reservas. No trasladar este receptor a Supabase Cloud.
 
+## Envíos entre billetera y mesa en Beta 1
+
+El [recorrido de envíos](../../e2e/transferencias-beta.spec.ts) se incluye en `pnpm test:e2e:local multiplayer`. Usa dos cuentas independientes en Chromium, una campaña local y el servicio Realtime con la publicación de `public.wallets`. El Historial pierde a propósito su conexión a Realtime. La Billetera sigue recibiendo avisos. La prueba compara el origen temporal de ambos documentos antes y después para detectar recargas de página.
+
+1. Con ambos jugadores fuera de mesa, el primero envía 50.000 fichas por apodo. Inicio, Mesas, Historial y Billetera del segundo deben reflejar la entrada sin navegar. El segundo conserva su único envío y prepara una orden de 1.000 fichas sin confirmarla.
+2. Ambos entran a la misma sala de espera. La mesa debe rechazar un nuevo envío del primero. El segundo envía 12.000 fichas al primero desde la mesa. Las dos pantallas deben mostrar los mismos saldos. La orden anterior de 1.000 fichas pierde el botón de confirmación y ofrece revisar el historial.
+3. Se comprueban las dos órdenes con sus débitos y créditos. El saldo final es de 15.962.000 y 16.038.000 fichas. Ambos salen de la mesa y se verifica la liberación de las dos plazas.
+
+**Resultado local del 29 de diciembre de 2026 (UTC).** En un clon nuevo de Beta 1 se combinaron los cambios locales de registro, notificaciones, reconexión y billetera sobre `665ec027`. Primero se había reproducido el fallo con el código anterior de la billetera. Veinte segundos después de acreditarse 50.000 fichas, la pestaña abierta aún mostraba 16.000.000 en lugar de 16.050.000.
+
+Con la corrección pasaron diez vueltas consecutivas sin reintentos. Se mantuvieron el mismo motor, Redis, Realtime y la base de prueba. Las veinte cuentas conservaron en conjunto 320.000.000 de fichas. La función `beta_reconcile_ledger()` revisó los 60 movimientos, correspondientes a 20 bienvenidas y los dos movimientos de cada uno de los 20 envíos. Al comprobar también las referencias y la continuidad de los saldos por cuenta no se encontraron duplicados ni diferencias. No quedaron plazas reservadas.
+
+El adjunto `envios-ms` mide desde el clic de confirmación hasta comprobar el saldo en la billetera abierta del segundo jugador, incluido cerrar el recibo de quien envió. La mediana fue de 763 ms al recibir desde la otra billetera y de 2.754,5 ms al gastar el propio cupo desde la mesa. Son tiempos del recorrido local en Chromium, con otras pruebas en el mismo equipo. Estos ensayos dirigidos quedan fuera de la certificación de tres matrices sobre un commit limpio y del piloto en dispositivos físicos.
+
+La segunda serie del mismo día aisló los cambios locales de reconexión y billetera sobre `50fa1664`, sin combinar las otras ramas. Pasaron las diez vueltas con `--repeat-each=10 --workers=1 --retries=0`. Las medianas respectivas fueron de 1.045 ms y 3.087 ms. Se conciliaron otras 20 cuentas, 20 envíos y 60 movimientos sin duplicados, diferencias de saldo ni plazas retenidas.
+
 ### Recorrido de navegador y conciliación del panel
 
 El 29 de diciembre de 2026 (UTC), un clon vacío sobre `665ec027` con los cambios locales de registro, notificaciones, reconexión y billetera completó la preparación de [ID-36](../../e2e/qa-etapa3-lote12.spec.ts). Cerraron cuatro manos y se guardaron tres repeticiones. Pasaron los 64 casos de navegador con un intento por caso, incluidos ocho de acceso del jugador. La vista de una repetición respondió en móvil, tableta y escritorio con los dos temas.

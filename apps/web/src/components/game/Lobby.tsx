@@ -5,6 +5,7 @@ import { client } from '@/lib/colyseus'
 import { clearSeatSession, findSeat, saveSeatToken } from '@/lib/seat-session'
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { createClient } from '@/utils/supabase/client'
+import { useLobbyBalance } from '@/components/wallet/wallet-updates'
 import { RoomAvailable, Room } from '@colyseus/sdk'
 import { useRouter } from 'next/navigation'
 import { Film, Plus, RefreshCcw } from 'lucide-react'
@@ -67,13 +68,19 @@ export function Lobby({ lobbyTables }: LobbyProps) {
   const [rooms, setRooms] = useState<RoomAvailable[]>([])
   const [status, setStatus] = useState<ServerStatus>('connecting')
   const [roomsReceived, setRoomsReceived] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setError] = useState<string | { minimum: number; message: string } | null>(null)
   const [staleSeatCleared, setStaleSeatCleared] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
   const [creating, setCreating] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [userProfile, setUserProfile] = useState<LobbyProfile | null>(null)
   const isAdmin = userProfile?.role === 'admin'
+  const error = typeof failure === 'string' ? failure
+    : failure && userProfile && userProfile.balance_cents < failure.minimum ? failure.message : null
+  useLobbyBalance(isAdmin || reconnecting ? undefined : userProfile?.id, cents => {
+    setUserProfile(current => current && current.id === userProfile?.id && current.balance_cents !== cents
+      ? { ...current, balance_cents: cents } : current)
+  })
   const [balanceFailed, setBalanceFailed] = useState(false)
   const [balanceAttempt, setBalanceAttempt] = useState(0)
   const router = useRouter()
@@ -225,7 +232,10 @@ export function Lobby({ lobbyTables }: LobbyProps) {
     }
     const balance = userProfile.balance_cents
     if (balance >= minEntryCents) return true
-    setError(`Necesitas al menos ${formatChips(minEntryCents)} fichas para entrar a ${tableName}. Puedes usar tu recarga gratuita si aún la tienes disponible.`)
+    setError({
+      minimum: minEntryCents,
+      message: `Necesitas al menos ${formatChips(minEntryCents)} fichas para entrar a ${tableName}. Puedes usar tu recarga gratuita si aún la tienes disponible.`,
+    })
     return false
   }
 
