@@ -1,5 +1,6 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { useState, useEffect, useRef } from 'react'
 import { X, Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
 import { formatAmount } from '@/utils/format'
@@ -32,9 +33,9 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   const [amountInput, setAmountInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ success: boolean; recipientName?: string; amountCents?: number; newBalance?: number; error?: string } | null>(null)
+  const [result, setResult] = useState<{ success: boolean; recipientName?: string; amountCents?: number; display_reference?: string; newBalance?: number; error?: string } | null>(null)
   // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
-  const operationIdRef = useRef<string | null>(null)
+  const operationRef = useRef<{ id: string; amountCents: number } | null>(null)
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [retryable, setRetryable] = useState(false)
 
@@ -49,7 +50,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     setError('')
     setResult(null)
     setRetryable(false)
-    operationIdRef.current = null
+    operationRef.current = null
     clearReplyTimer()
   }
 
@@ -59,14 +60,14 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   }
 
   function goToReview() {
-    operationIdRef.current = crypto.randomUUID()
+    operationRef.current = { id: crypto.randomUUID(), amountCents }
     setRetryable(false)
     setError('')
     setStep('confirm-transfer')
   }
 
   function backToAmount() {
-    operationIdRef.current = null
+    operationRef.current = null
     setRetryable(false)
     setError('')
     setStep('amount')
@@ -81,12 +82,16 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   useEffect(() => {
     if (!room || !isOpen) return
 
-    const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; newBalance?: number; error?: string; retryable?: boolean }) => {
+    const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; display_reference?: string; newBalance?: number; error?: string; retryable?: boolean }) => {
       // Una respuesta de otra operación (p. ej. de un intento ya abandonado) no aplica aquí.
-      if (data.operationId && data.operationId !== operationIdRef.current) return
+      const operation = operationRef.current
+      if (!operation || (data.operationId && data.operationId !== operation.id)) return
+      if (data.success && (data.success !== true || data.error != null ||
+          data.operationId !== operation.id || data.amountCents !== operation.amountCents)) return
       clearReplyTimer()
       setLoading(false)
       if (data.success) {
+        operationRef.current = null
         setResult(data)
         setStep('result')
       } else {
@@ -132,7 +137,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   }
 
   function handleTransfer() {
-    const operationId = operationIdRef.current
+    const operationId = operationRef.current?.id
     if (loading || !room || !recipient || !operationId || amountCents < MIN_TRANSFER_CENTS) return
     setLoading(true)
     setError('')
@@ -303,6 +308,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
                 <p className="mt-1 text-lg text-[#d9d3bf]">
                   enviados a <strong className="font-semibold text-text-premium">{result.recipientName}</strong>
                 </p>
+                {result.display_reference && <Reference code={result.display_reference} />}
                 {result.newBalance !== undefined && (
                   <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
                     Fichas restantes: <Money cents={result.newBalance} className="font-semibold" />

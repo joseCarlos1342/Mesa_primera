@@ -84,28 +84,34 @@ export async function transferToPlayer(operationId: string, recipientId: string,
   })
 
   if (error) {
-    console.error('[transfer] transfer_from_wallet error:', error.message)
+    console.error('[transfer] No se recibió confirmación de la billetera.')
     return { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
   }
 
-  if (data?.error) {
+  if (data?.success !== true && typeof data?.error === 'string' && data.error.trim()) {
     return { error: data.error as string }
   }
 
-  if (data?.success !== true) {
+  if (data?.success !== true || data.error != null ||
+      data.operation_id !== parsed.data.operationId.toLowerCase() ||
+      data.recipient_id !== parsed.data.recipientId.toLowerCase() ||
+      data.amount_cents !== parsed.data.amountCents ||
+      !Number.isSafeInteger(data.sender_balance_after) || data.sender_balance_after < 0) {
     return { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
   }
 
   // Si el receptor está sentado, su mesa relee el ledger (solo se envía el userId).
   try {
-    await redis.publish(WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: parsed.data.recipientId }))
-  } catch (publishError) {
-    console.warn('[transfer] No se pudo avisar a la mesa del receptor:', (publishError as Error)?.message)
+    await redis.publish(WALLET_CREDIT_CHANNEL, JSON.stringify({ userId: data.recipient_id }))
+  } catch {
+    console.warn('[transfer] No se pudo avisar a la mesa del receptor.')
   }
 
   return {
     success: true,
     operationId: data.operation_id as string,
+    ...(typeof data.display_reference === 'string' && /^TRF-[1-9]\d*$/.test(data.display_reference)
+      ? { display_reference: data.display_reference } : {}),
     senderBalanceAfter: data.sender_balance_after as number,
     recipientName: data.recipient_name as string,
     amountCents: data.amount_cents as number,

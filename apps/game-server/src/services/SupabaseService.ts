@@ -1370,23 +1370,30 @@ export class SupabaseService {
         p_amount_cents: input.amountCents,
       });
       if (error) {
-        console.error('[SupabaseService] transfer_from_table falló:', error.message);
+        console.error('[SupabaseService] No se pudo confirmar la transferencia de mesa.');
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
-      if (typeof data?.error === 'string') return { success: false, error: data.error, retryable: false };
-      if (data?.success !== true) {
+      if (data?.success !== true && typeof data?.error === 'string' && data.error.trim()) {
+        return { success: false, error: data.error, retryable: false };
+      }
+      if (data?.success !== true || data.error != null ||
+          data.operation_id !== input.operationId.toLowerCase() ||
+          data.recipient_id !== input.recipientId.toLowerCase() ||
+          data.amount_cents !== input.amountCents ||
+          !Number.isSafeInteger(data.sender_balance_after) || data.sender_balance_after < 0 ||
+          typeof data.idempotent !== 'boolean') {
         return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
       }
       return {
         success: true,
-        idempotent: data.idempotent === true,
+        idempotent: data.idempotent,
         ...(typeof data.display_reference === 'string' && /^TRF-[1-9]\d*$/.test(data.display_reference)
           ? { display_reference: data.display_reference } : {}),
         recipientName: typeof data.recipient_name === 'string' ? data.recipient_name : undefined,
-        senderBalanceAfter: typeof data.sender_balance_after === 'number' ? data.sender_balance_after : undefined,
+        senderBalanceAfter: data.sender_balance_after,
       };
-    } catch (e) {
-      console.error('[SupabaseService] transfer_from_table falló:', (e as Error)?.message);
+    } catch {
+      console.error('[SupabaseService] No se pudo confirmar la transferencia de mesa.');
       return { success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true };
     }
   }

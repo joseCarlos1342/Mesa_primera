@@ -23,7 +23,9 @@ describe('TransferModal', () => {
     jest.clearAllMocks()
     mockGetAvatarSvg.mockReturnValue(null)
     mockLookupUserByPhone.mockResolvedValue({ user: { id: 'user-2', username: 'AsDelDestino', avatar_url: null, level: 8 } } as never)
-    mockTransferToPlayer.mockResolvedValue({ referenceId: 'ref-1', senderBalanceAfter: 150000 } as never)
+    mockTransferToPlayer.mockImplementation(async (operationId, _recipient, amountCents) => ({
+      success: true, operationId, display_reference: 'TRF-1', amountCents, recipientName: 'AsDelDestino', senderBalanceAfter: 150000,
+    }))
   })
 
   it('no renderiza nada cuando isOpen es false', () => {
@@ -156,6 +158,7 @@ describe('TransferModal', () => {
 
     await waitFor(() => {
       expect(mockTransferToPlayer).toHaveBeenCalledWith(expect.stringMatching(UUID), 'user-2', 100000)
+      expect(screen.getByText('TRF-1')).toBeVisible()
       expect(screen.getByText(/transferencia exitosa/i)).toBeInTheDocument()
     })
 
@@ -206,6 +209,21 @@ describe('TransferModal', () => {
     expect(second[0]).toBe(first[0])
   })
 
+  it('no muestra el recibo de otra orden y reintenta con la misma clave', async () => {
+    mockTransferToPlayer.mockResolvedValueOnce({
+      success: true, operationId: 'otra', display_reference: 'TRF-7',
+      recipientName: 'AsDelDestino', amountCents: 100000, senderBalanceAfter: 175000,
+    })
+    render(<TransferModal isOpen onClose={jest.fn()} currentBalance={275000} />)
+    await reachReview()
+    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
+    const retry = await screen.findByRole('button', { name: /^reintentar$/i })
+    expect(screen.queryByText('TRF-7')).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    expect(await screen.findByText('TRF-1')).toBeVisible()
+    expect(mockTransferToPlayer.mock.calls[1]).toEqual(mockTransferToPlayer.mock.calls[0])
+  })
+
   it('genera una operación nueva si se vuelve a cambiar el monto', async () => {
     mockTransferToPlayer.mockResolvedValue({ error: 'Saldo insuficiente' } as never)
     render(<TransferModal isOpen={true} onClose={jest.fn()} currentBalance={275000} />)
@@ -230,7 +248,7 @@ describe('TransferModal', () => {
     fireEvent.click(confirm)
     fireEvent.click(screen.getByRole('button', { name: /enviando/i }))
     expect(mockTransferToPlayer).toHaveBeenCalledTimes(1)
-    resolve({ success: true, operationId: 'x', amountCents: 100000, senderBalanceAfter: 175000 } as never)
+    resolve({ success: true, operationId: mockTransferToPlayer.mock.calls[0][0], amountCents: 100000, senderBalanceAfter: 175000 } as never)
     expect(await screen.findByText(/transferencia exitosa/i)).toBeInTheDocument()
   })
 

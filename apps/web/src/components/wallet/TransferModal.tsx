@@ -1,5 +1,6 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { useState } from 'react'
 import { ArrowLeft, ArrowRightLeft, Check, Search } from 'lucide-react'
 import { lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
@@ -43,7 +44,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
   const [amountInput, setAmountInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ success: boolean; operationId?: string; newBalance?: number } | null>(null)
+  const [result, setResult] = useState<{ success: boolean; operationId?: string; display_reference?: string; newBalance?: number } | null>(null)
   // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
   const [operationId, setOperationId] = useState<string | null>(null)
   const [retryable, setRetryable] = useState(false)
@@ -122,14 +123,20 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
       res = { error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true }
     }
 
-    if (res.error) {
-      setError(res.error)
+    if (!('operationId' in res)) {
+      setError(res.error || 'No pudimos confirmar la transferencia.')
       setRetryable('retryable' in res && res.retryable === true)
       setLoading(false)
       return
     }
+    if (res.success !== true || res.operationId !== operationId || res.amountCents !== amountCents) {
+      setError('No pudimos confirmar la transferencia. Inténtalo de nuevo.')
+      setRetryable(true)
+      setLoading(false)
+      return
+    }
 
-    setResult({ success: true, operationId: res.operationId, newBalance: res.senderBalanceAfter })
+    setResult({ success: true, operationId: res.operationId, display_reference: res.display_reference, newBalance: res.senderBalanceAfter })
     setStep('result')
     setLoading(false)
   }
@@ -290,6 +297,7 @@ export function TransferModal({ isOpen, onClose, currentBalance }: TransferModal
             <p className="mt-1 text-lg text-[#d9d3bf]">
               enviados a <strong className="font-semibold text-text-premium">{recipient?.username}</strong>
             </p>
+            {result.display_reference && <Reference code={result.display_reference} />}
             {result.newBalance !== undefined && (
               <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
                 Tu nuevo saldo: <Money cents={result.newBalance} className="font-semibold" />

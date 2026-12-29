@@ -143,7 +143,7 @@ describe('Transfer Server Actions', () => {
 
     it('llama a transfer_from_wallet con el operationId y avisa a la mesa del receptor', async () => {
       mockSupabase.rpc.mockResolvedValue({
-        data: { success: true, operation_id: OP, sender_balance_after: 450000, recipient_name: 'PlayerTwo', amount_cents: 100000 },
+        data: { success: true, operation_id: OP, recipient_id: RECIPIENT, display_reference: 'TRF-8', sender_balance_after: 450000, recipient_name: 'PlayerTwo', amount_cents: 100000 },
         error: null,
       })
 
@@ -158,14 +158,41 @@ describe('Transfer Server Actions', () => {
       expect(result).toEqual({
         success: true,
         operationId: OP,
+        display_reference: 'TRF-8',
         senderBalanceAfter: 450000,
         recipientName: 'PlayerTwo',
         amountCents: 100000,
       })
     })
 
+    it.each([
+      { operation_id: RECIPIENT }, { recipient_id: OP }, { amount_cents: 99999 },
+      { error: 'Saldo insuficiente' }, { error: { message: 'Error' } },
+      { sender_balance_after: -1 }, { sender_balance_after: 0.01 }, { sender_balance_after: null },
+    ])('no anuncia el abono con un recibo contradictorio %j', async invalid => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: {
+        success: true, operation_id: OP, recipient_id: RECIPIENT, amount_cents: 100000,
+        sender_balance_after: 0, recipient_name: 'Ana', display_reference: 'TRF-1', ...invalid,
+      } })
+      await expect(transferToPlayer(OP, RECIPIENT, 100000)).resolves.toMatchObject({
+        error: expect.stringContaining('confirmar'), retryable: true,
+      })
+      expect(redis.publish).not.toHaveBeenCalled()
+    })
+
+    it('acepta un recibo idempotente de la misma operación incluso con saldo final cero', async () => {
+      mockSupabase.rpc.mockResolvedValueOnce({ data: {
+        success: true, idempotent: true, operation_id: OP, recipient_id: RECIPIENT,
+        amount_cents: 100000, sender_balance_after: 0, recipient_name: 'Ana',
+      } })
+      await expect(transferToPlayer(OP.toUpperCase(), RECIPIENT.toUpperCase(), 100000)).resolves.toMatchObject({
+        success: true, operationId: OP, senderBalanceAfter: 0,
+      })
+      expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
+    })
+
     it('confirma aunque Redis no esté disponible', async () => {
-      mockSupabase.rpc.mockResolvedValue({ data: { success: true, operation_id: OP, amount_cents: 100000 }, error: null })
+      mockSupabase.rpc.mockResolvedValue({ data: { success: true, operation_id: OP, recipient_id: RECIPIENT, sender_balance_after: 0, recipient_name: 'Ana', amount_cents: 100000 }, error: null })
       ;(redis.publish as jest.Mock).mockRejectedValue(new Error('sin redis'))
       const result = await transferToPlayer(OP, RECIPIENT, 100000)
       expect(result).toMatchObject({ success: true, operationId: OP })
