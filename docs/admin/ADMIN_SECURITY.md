@@ -560,6 +560,25 @@ Si el rol temporal remoto `cli_login_postgres` falla, configurar `SUPABASE_DB_PA
 - El ajuste manual del admin usa `admin_adjust_user_balance`, una RPC con guard interno `public.is_admin()` que delega en `process_ledger_entry` sin exponer la primitiva financiera cruda.
 - RPCs legacy remotas como `record_ledger_entry`, si existen, quedan revocadas para clientes y limitadas a `service_role`.
 
+#### Referencias de dinero real
+
+La migración `20261216025709_referencias_dinero_real.sql` añade una etiqueta pública por operación. El UUID y la referencia de idempotencia siguen identificando la operación en las RPC. La referencia bancaria y los datos de pago permanecen separados del código visible.
+
+| Código de ejemplo | Alcance |
+|---|---|
+| `DEP-1`, `RET-1` | Solicitud de depósito o retiro. Una aprobación vincula el asiento al mismo número. Un rechazo conserva el número sin crear un asiento. |
+| `TRF-1` | Envío desde billetera o mesa. El emisor y el receptor consultan el mismo código en su propio movimiento. Los reintentos usan el mismo UUID de operación. |
+| `AJU-1`, `COMP-1`, `REE-1` | Ajuste, compensación aprobada por investigación y reembolso sin mano, respectivamente. |
+| `BON-1` | Bono con asiento confirmado. La migración conserva las reglas de pago. En el esquema local de diciembre de 2026, `claim_bonus` solicita el tipo `bonus` y `process_ledger_entry` lo rechaza. |
+| `J-1`, `M-1`, `SAL-1` | Jugador, mesa de catálogo y sala del motor. Si el nombre no identifica una única mesa activa, se muestra la sala. |
+| `MAN-27`, `MAN-27/3` | Mano y tercer asiento de la mano. Los reembolsos de juego también llevan este formato. |
+| `CAS-1`, `INV-1`, `INC-1` | Caso de soporte, investigación e incidente de recuperación. El chat, los reclamos y la ayuda en mesa comparten la serie de casos. |
+| `ALE-1`, `SAN-1`, `AUD-1`, `DIF-1` | Alerta, sanción, registro de auditoría y difusión. |
+
+Cada serie empieza en 1 y puede tener saltos tras una reversión. Al instalar, se numeran los perfiles de jugador por antigüedad, las mesas activas por posición, las manos abiertas por identificador y las solicitudes pendientes por fecha. Los movimientos anteriores conservan sus identificadores. La instalación no modifica saldos ni asientos.
+
+La tabla `tracking_references` tiene RLS y carece de permisos directos para los clientes. La RPC `tracking_labels` limita la consulta a 500 identificadores por lote y aplica los permisos del solicitante. Solo el motor puede registrar una sala. El panel requiere segundo factor para resolver un código y solo puede localizar manos finalizadas. La política restrictiva `admin_ledger_finished_games` aplica el mismo límite a las consultas directas del panel sobre el ledger, incluso por UUID. En Consultas, `trf1` y `TRF-1` recuperan los dos asientos. Para buscar el apodo homónimo se usa `@trf1`.
+
 ### 11.9 Superficie RPC interna reducida
 
 **Descripción:** Funciones internas de trigger y agregados financieros aparecían como ejecutables desde roles cliente por grants heredados de PostgreSQL.

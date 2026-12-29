@@ -2,6 +2,7 @@
 
 import { ensureAdminWithAal2 } from './admin-guard'
 
+import { tracked } from '@/lib/tracking'
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 
@@ -10,6 +11,7 @@ import { revalidatePath } from "next/cache";
 export type SanctionType = 'full_suspension' | 'game_suspension' | 'permanent_ban';
 
 export type SanctionRecord = {
+  display_reference?: string;
   id: string;
   user_id: string;
   sanction_type: SanctionType;
@@ -120,7 +122,7 @@ export async function getActiveSanctions(userId: string): Promise<SanctionRecord
   });
 
   if (error) throw new Error(error.message);
-  return (data || []) as SanctionRecord[];
+  return tracked(supabase, 'sanction', (data || []) as SanctionRecord[], r => r.id);
 }
 
 /**

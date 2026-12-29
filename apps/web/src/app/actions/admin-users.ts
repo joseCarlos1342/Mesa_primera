@@ -1,5 +1,6 @@
 "use server";
 
+import { findReference, normalizeReference, tracked, type Tracked } from '@/lib/tracking'
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { ensureAdminWithAal2 } from "./admin-guard";
@@ -19,14 +20,16 @@ const user = cursor.extend({
 const directory = z.strictObject({ items: z.array(user).max(50), more: z.boolean() })
   .refine(({ items, more }) => (!more || items.length === 50) && new Set(items.map(item => item.id)).size === items.length);
 
-export type AdminUserView = z.infer<typeof user>;
+export type AdminUserView = z.infer<typeof user> & Tracked;
 
 export async function getUsersList(input: z.input<typeof filters> = {}) {
   const supabase = await createClient();
   await ensureAdminWithAal2(supabase);
   const { query, sharedOnly, before } = filters.parse(input);
+  const code = normalizeReference(query)
+  const player = code?.startsWith('J-') ? await findReference(supabase, code) : null
   const { data, error } = await supabase.rpc("admin_user_directory", {
-    p_query: query,
+    p_query: player?.kind === "player" ? player.id : query,
     p_shared_only: sharedOnly,
     p_before_id: before?.id ?? null,
     p_before_at: before?.created_at ?? null,
@@ -35,7 +38,8 @@ export async function getUsersList(input: z.input<typeof filters> = {}) {
   if (error || !result.success || (sharedOnly && result.data.items.some(item => !item.sharesDevice))) {
     throw new Error("No se pudo verificar el directorio");
   }
-  return result.data;
+  const items = await tracked(supabase, 'player', result.data.items, row => row.id);
+  return { ...result.data, items };
 }
 
 export async function adjustUserBalance(userId: string, deltaCents: number, reason: string, operationId: string) {

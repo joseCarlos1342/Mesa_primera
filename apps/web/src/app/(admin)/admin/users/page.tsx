@@ -52,7 +52,7 @@ function Identity({ user }: { user: UserRow }) {
           <span className="truncate">{user.display_name}</span>
           {user.role === "admin" && <Badge tone="accent">Admin</Badge>}
         </p>
-        <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{user.phone || user.id.substring(0, 8)}</p>
+        <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{user.display_reference && `${user.display_reference} · `}{user.phone || user.id.substring(0, 8)}</p>
       </div>
     </div>
   );

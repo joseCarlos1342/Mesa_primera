@@ -2,6 +2,7 @@
 
 import { ensureAdminWithAal2 } from './admin-guard'
 
+import { labels, findReference, normalizeReference } from '@/lib/tracking'
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
@@ -27,7 +28,13 @@ type RecoveryIncidentPageRow = RecoveryIncidentRow & {
   total_count: number
 }
 
-export type AdminRecoveryIncident = {
+type RecoveryReferences = {
+  display_reference?: string
+  gameReference?: string
+  roomReference?: string
+}
+
+export type AdminRecoveryIncident = RecoveryReferences & {
   incidentId?: string
   gameId: string
   roomId: string
@@ -53,7 +60,7 @@ export type RecoveryIncidentPage = {
   nextCursor: RecoveryIncidentCursor | null
 }
 
-export type AdminRecoveryIncidentExport = {
+export type AdminRecoveryIncidentExport = RecoveryReferences & {
   roomId: string
   gameId: string
   cause: string
@@ -115,6 +122,7 @@ export type AdminRecoveryRefund = {
   userId: string
   amountCents: number
   status: 'pending' | 'completed' | 'failed'
+  display_reference?: string
   ledgerId: string | null
   completedAt: string | null
 }
@@ -123,6 +131,27 @@ async function verifyAdmin() {
   const supabase = await createClient()
   await ensureAdminWithAal2(supabase)
   return supabase
+}
+
+async function recoveryQuery(client: Awaited<ReturnType<typeof verifyAdmin>>, query?: string) {
+  const code = normalizeReference(query ?? '')
+  if (!code) return query || null
+  const hit = await findReference(client, code)
+  if (hit?.kind === 'incident') return hit.target ?? code
+  return hit?.kind === 'game' || hit?.kind === 'room' ? hit.id : code
+}
+
+async function recoveryLabels(client: Awaited<ReturnType<typeof verifyAdmin>>, rows: RecoveryIncidentRow[]) {
+  const [games, rooms, incidents] = await Promise.all([
+    labels(client, 'game', rows.map(row => row.game_id)),
+    labels(client, 'room', rows.map(row => row.room_id)),
+    labels(client, 'incident_game', rows.map(row => row.game_id)),
+  ])
+  return (row: RecoveryIncidentRow) => ({
+    gameReference: games.get(row.game_id),
+    roomReference: rooms.get(row.room_id),
+    display_reference: incidents.get(row.game_id),
+  })
 }
 
 function mapRecoveryIncident(incident: RecoveryIncidentRow | RecoveryIncidentPageRow): AdminRecoveryIncident {
@@ -161,7 +190,7 @@ export async function getAdminRecoveryIncidentPage(input: RecoveryIncidentFilter
   const { data, error } = await supabase.rpc('list_admin_recovery_incidents_v2', {
     p_status: filters.status ?? null,
     p_cause_code: filters.cause ?? null,
-    p_query: filters.query || null,
+    p_query: await recoveryQuery(supabase, filters.query),
     p_detected_from: filters.from ?? null,
     p_detected_to: filters.to ?? null,
     p_cursor_detected_at: filters.cursor?.detectedAt ?? null,
@@ -188,11 +217,13 @@ export async function getAdminRecoveryIncidentPage(input: RecoveryIncidentFilter
   if (recoveryError) throw new Error('No se pudo cargar el historial de recuperación')
   const recoveryByGameId = new Map((recoveryRows ?? []).map((incident) => [incident.game_id, incident]))
 
+  const references = await recoveryLabels(supabase, pageRows)
   return {
     incidents: pageRows.map((row) => {
       const incident = recoveryByGameId.get(row.game_id)
       return {
         ...mapRecoveryIncident(row),
+        ...references(row),
         incidentId: incident?.id,
         acknowledgedAt: incident?.acknowledged_at,
       }
@@ -213,7 +244,7 @@ export async function getAdminRecoveryIncidentExport(input: Omit<RecoveryInciden
   const { data, error } = await supabase.rpc('list_admin_recovery_incidents_export', {
     p_status: filters.status ?? null,
     p_cause_code: filters.cause ?? null,
-    p_query: filters.query || null,
+    p_query: await recoveryQuery(supabase, filters.query),
     p_detected_from: filters.from ?? null,
     p_detected_to: filters.to ?? null,
   }) as {
@@ -227,7 +258,9 @@ export async function getAdminRecoveryIncidentExport(input: Omit<RecoveryInciden
     throw new Error('La exportación supera 5000 filas; acota los filtros')
   }
 
+  const references = await recoveryLabels(supabase, rows)
   return rows.map((incident) => ({
+    ...references(incident),
     roomId: incident.room_id,
     gameId: incident.game_id,
     cause: incident.cause_code,
@@ -303,7 +336,9 @@ export async function getAdminRecoveryRefunds(gameId: string): Promise<AdminReco
   }
 
   if (error) throw new Error('No se pudo cargar el detalle de refunds')
+  const references = await labels(supabase, 'ledger', (data ?? []).flatMap(r => r.ledger_id ? [r.ledger_id] : []))
   return (data ?? []).map((refund) => ({
+    display_reference: references.get(refund.ledger_id ?? ''),
     refundId: refund.refund_id,
     userId: refund.user_id,
     amountCents: Number(refund.amount_cents),

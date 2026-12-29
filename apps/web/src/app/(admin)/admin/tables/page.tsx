@@ -96,7 +96,7 @@ export default async function AdminTablesPage({ searchParams }: PageProps = {}) 
                         <p className="truncate text-[14px] font-semibold text-adm-fg">{game.name}</p>
                         <Badge tone={status.tone}>{status.label}</Badge>
                       </div>
-                      <p className="mt-0.5 font-mono text-[12px] text-adm-fg-subtle">Sala {game.id.split("-")[0]}</p>
+                      <p className="mt-0.5 font-mono text-[12px] text-adm-fg-subtle">{game.display_reference ?? game.id.split("-")[0]}</p>
                     </div>
                     <Link className="text-sm text-adm-accent" href={`/admin/spectate/${game.id}`}>Supervisar</Link>
                     <TableControls gameId={`${game.id}:${game.gameId}`} currentStatus={game.status} />
@@ -202,7 +202,7 @@ export default async function AdminTablesPage({ searchParams }: PageProps = {}) 
               render: (table) => (
                 <div className="min-w-0">
                   <p className="truncate font-medium text-adm-fg">{table.name}</p>
-                  <p className="font-mono text-[12px] text-adm-fg-subtle">{table.id.substring(0, 8)}</p>
+                  <p id={`table-${table.id}`} className="font-mono text-[12px] text-adm-fg-subtle">{table.display_reference ?? table.id.substring(0, 8)}</p>
                 </div>
               ),
             },
@@ -236,7 +236,7 @@ export default async function AdminTablesPage({ searchParams }: PageProps = {}) 
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <p className="truncate font-medium text-adm-fg">{table.name}</p>
+                  <p className="truncate font-medium text-adm-fg">{table.display_reference && `${table.display_reference} · `}{table.name}</p>
                   <Badge>{table.game_type}</Badge>
                 </div>
                 <p className="mt-0.5 font-mono text-[12px] tabular-nums text-adm-fg-muted">

@@ -64,6 +64,9 @@ DO $$ DECLARE i race_tx.ids%ROWTYPE; p1 int; p2 int; op uuid := gen_random_uuid(
   SELECT x INTO r2 FROM extensions.dblink_get_result('two') t(x jsonb);
   PERFORM * FROM extensions.dblink_get_result('two') t(x jsonb);
   IF r2->>'success' IS DISTINCT FROM 'true' OR NOT (r2->>'idempotent')::boolean THEN RAISE EXCEPTION '1 reintento: %', r2; END IF;
+  IF r1->>'display_reference' IS DISTINCT FROM 'TRF-1' OR r2->>'display_reference' IS DISTINCT FROM r1->>'display_reference'
+    OR (SELECT count(*) FROM public.tracking_references WHERE kind='transfer' AND source_id=op::text) <> 1
+    THEN RAISE EXCEPTION 'Dos recibos para la misma transferencia'; END IF;
   IF (SELECT count(*) FROM public.ledger WHERE reference_id LIKE 'transfer:' || op || ':%') <> 2
      OR (SELECT count(*) FROM public.player_transfers WHERE operation_id = op) <> 1
      OR (SELECT balance_cents FROM public.wallets WHERE user_id = i.a) <> a0 - 300000 THEN

@@ -1,5 +1,6 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { requestWithdrawal } from '@/app/actions/withdrawals'
@@ -15,6 +16,7 @@ const WITHDRAW_RULES = [
 const BLOCKED_KEYS = ['.', ',', 'e', 'E', '+', '-']
 
 export default function WithdrawPage() {
+  const [reference, setReference] = useState<string>()
   const [amount, setAmount] = useState('')
   const [bankDetails, setBankDetails] = useState('')
   const [loading, setLoading] = useState(false)
@@ -28,16 +30,26 @@ export default function WithdrawPage() {
     setLoading(true)
     setError(null)
     try {
-      const { error: actionError } = await requestWithdrawal(Number(amount), bankDetails)
-      if (actionError) throw new Error(actionError)
+      const response = await requestWithdrawal(Number(amount), bankDetails)
+      if (response.error) throw new Error(response.error)
 
-      router.push('/wallet')
+      if ('display_reference' in response && response.display_reference) setReference(response.display_reference)
+      else router.push('/wallet')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No pudimos enviar la solicitud. Inténtalo de nuevo.')
     } finally {
       setLoading(false)
     }
   }
+
+  if (reference) return (
+    <section className="mx-auto max-w-md space-y-5 py-8 text-center text-text-premium" role="status">
+      <h1 className="font-display text-2xl">Solicitud de retiro enviada</h1>
+      <p>Guarda esta referencia para consultar el estado del retiro.</p>
+      <Reference code={reference} />
+      <AuthButton onClick={() => router.push('/wallet')}>Volver a la billetera</AuthButton>
+    </section>
+  )
 
   return (
     <>

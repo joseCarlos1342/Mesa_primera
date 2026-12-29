@@ -122,7 +122,7 @@ describe('TransferCommand', () => {
 
   it('aplica débito y crédito leyendo el ledger, sin tocar fichas a mano', async () => {
     const { players, senderClient, recipientClient, run } = setup({ recipientInRoom: true });
-    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true, recipientName: 'Receptor' });
+    vi.mocked(SupabaseService.transferFromTable).mockResolvedValue({ success: true, display_reference: 'TRF-1', recipientName: 'Receptor' });
     ledgerAfterTransfer(200_000);
 
     await run(valid);
@@ -133,9 +133,9 @@ describe('TransferCommand', () => {
     expect(players.get('s1')!.chips).toBe(300_000);
     expect(players.get('s2')!.chips).toBe(300_000);
     expect(lastReply(senderClient)).toEqual({
-      success: true, operationId: OP, recipientName: 'Receptor', amountCents: 200_000, newBalance: 300_000,
+      success: true, operationId: OP, display_reference: 'TRF-1', recipientName: 'Receptor', amountCents: 200_000, newBalance: 300_000,
     });
-    expect(recipientClient.send).toHaveBeenCalledWith('transfer-received', { senderName: 'Emisor', amountCents: 200_000, newBalance: 300_000 });
+    expect(recipientClient.send).toHaveBeenCalledWith('transfer-received', { display_reference: 'TRF-1', senderName: 'Emisor', amountCents: 200_000, newBalance: 300_000 });
     expect(redis.publish).toHaveBeenCalledWith('wallet_credit', JSON.stringify({ userId: RECIPIENT }));
   });
 

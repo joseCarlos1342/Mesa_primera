@@ -36,7 +36,7 @@ export default async function MesaDetailPage({ params, searchParams }: Props) {
           result.ok ? (
             <>
               {replays.length} {replays.length === 1 ? "partida" : "partidas"} · {periodLabel(filters.period)} · mesa{" "}
-              <span className="font-mono text-[#bdb7a6]">{roomId.substring(0, 8)}</span>
+              <span className="font-mono text-[#bdb7a6]">{replays[0]?.room_reference ?? roomId.substring(0, 8)}</span>
             </>
           ) : (
             "No pudimos mostrar el resumen de esta mesa."
@@ -70,7 +70,7 @@ export default async function MesaDetailPage({ params, searchParams }: Props) {
                   iconTone={r.is_winner ? "credit" : "debit"}
                   title={
                     <>
-                      {r.is_winner ? "Ganaste" : "Perdiste"}
+                      {r.display_reference && `${r.display_reference} · `}{r.is_winner ? "Ganaste" : "Perdiste"}
                       <span className="ml-2 text-base font-normal tabular-nums text-[#bdb7a6]">
                         {dateFormat.format(playedAt)} · {timeFormat.format(playedAt)}
                       </span>

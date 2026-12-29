@@ -143,6 +143,27 @@ describe('globalSearch', () => {
     expect(db.rpc).toHaveBeenCalledWith('search_admin_replays', { p_identifier: 'a'.repeat(32) })
   })
 
+  it.each([['dep1', 'deposit'], ['ret1', 'withdrawal']])('localiza la solicitud y el asiento de %s', async (code, kind) => {
+    const ledger = '76000000-0000-4000-8000-000000000001'
+    const supabase = buildSupabase({ profiles: [profileRoleQuery('admin')] }, adminUser, [
+      { data: { kind, id: 'solicitud', target: null, replay: null, created_at: '2026-12-15', entries: [ledger] } },
+    ])
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    const result = await globalSearch(code)
+    expect(result.data?.matches).toMatchObject([{ entity: kind, id: 'solicitud' }, { entity: 'ledger', id: ledger }])
+  })
+
+  it('resuelve una transferencia por código y conserva ambos asientos', async () => {
+    const entries = ['76000000-0000-4000-8000-000000000001', '76000000-0000-4000-8000-000000000002']
+    const supabase = buildSupabase({ profiles: [profileRoleQuery('admin')] }, adminUser, [
+      { data: { kind: 'transfer', id: 'op', target: null, replay: null, created_at: '2026-12-15', entries } },
+    ])
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+    const result = await globalSearch('trf1')
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_tracking_find', { p_reference: 'TRF-1' })
+    expect(result.data?.matches).toMatchObject(entries.map(id => ({ id, entity: 'ledger', display_reference: 'TRF-1' })))
+  })
+
   it('rechaza consulta vacía sin abrir cliente Supabase', async () => {
     await expect(globalSearch('   ')).resolves.toEqual({ error: 'Consulta vacía' })
 
@@ -291,4 +312,11 @@ describe('globalSearch', () => {
     })
     expect(logAdminAction).toHaveBeenCalledWith('admin-1', 'global_search', 'search', 'sin datos', { detected_type: 'unknown', match_count: 0 })
   })
+})
+
+it('distingue códigos, movimientos de mano y alias explícitos', () => {
+  const { detectIdentifier: detect } = jest.requireActual('@/lib/detect-identifier')
+  for (const raw of ['trf1', ' TRF-1 ', 'TrF1']) expect(detect(raw)).toMatchObject({ type: 'reference', normalized: 'TRF-1' })
+  expect(detect('man27/3')).toMatchObject({ type: 'reference', normalized: 'MAN-27/3' })
+  for (const raw of ['@TRF1', 'CAS0', 'mar1', 'J-01']) expect(detect(raw).type).toBe('username')
 })

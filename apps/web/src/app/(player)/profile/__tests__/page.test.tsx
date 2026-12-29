@@ -464,8 +464,10 @@ describe('ProfilePage', () => {
   })
 
   it('muestra error cuando falla la actualizacion de profiles con phoneOverride tras OTP', async () => {
-    supabase.rpc.mockResolvedValueOnce({ error: { message: 'DB offline' } })
+    supabase.rpc.mockResolvedValueOnce({ data: { 'user-1': 'J-23' }, error: null })
     await renderLoadedProfile()
+    expect(await screen.findByRole('button', { name: 'Copiar J-23' })).toBeVisible()
+    supabase.rpc.mockResolvedValueOnce({ error: { message: 'DB offline' } })
 
     fireEvent.change(screen.getByDisplayValue('+573000000000'), { target: { value: '3000000001' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
@@ -474,6 +476,7 @@ describe('ProfilePage', () => {
     fireEvent.click(screen.getByRole('button', { name: /verificar código/i }))
 
     expect(await screen.findByText('No pudimos actualizar el teléfono. Intenta de nuevo.')).toBeInTheDocument()
+    expect(supabase.rpc).toHaveBeenCalledWith('sync_my_auth_profile')
     expect(refresh).not.toHaveBeenCalled()
   })
 })

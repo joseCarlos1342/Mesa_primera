@@ -1,5 +1,6 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { useState, useEffect, useRef } from 'react'
 import { Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
 import { MIN_TRANSFER_CENTS, transferAmountError } from '@/lib/transfer-amount'
@@ -34,7 +35,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips, senderId }: 
   const [amountInput, setAmountInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ recipientName?: string; amountCents: number; newBalance?: number } | null>(null)
+  const [result, setResult] = useState<{ recipientName?: string; amountCents: number; display_reference?: string; newBalance?: number } | null>(null)
   // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
   const operationIdRef = useRef<string | null>(null)
   const lookupId = useRef<string | null>(null)
@@ -91,7 +92,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips, senderId }: 
   useEffect(() => {
     if (!room || !isOpen) return
 
-    const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; newBalance?: number; error?: string; retryable?: boolean }) => {
+    const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; display_reference?: string; newBalance?: number; error?: string; retryable?: boolean }) => {
       // Una respuesta de otra operación (p. ej. de un intento ya abandonado) no aplica aquí.
       const amount = sentAmount.current
       if (!amount || !data || data.operationId !== operationIdRef.current || typeof data.success !== 'boolean') return
@@ -102,7 +103,11 @@ export function GameTransferModal({ isOpen, onClose, room, myChips, senderId }: 
         sentAmount.current = null
         setRetryable(false)
         setError('')
-        setResult({ amountCents: amount, recipientName: data.recipientName, newBalance: data.newBalance })
+        setResult({
+          amountCents: amount, recipientName: data.recipientName, newBalance: data.newBalance,
+          display_reference: typeof data.display_reference === 'string' && /^TRF-[1-9]\d*$/.test(data.display_reference)
+            ? data.display_reference : undefined,
+        })
         setStep('result')
       } else {
         setError(data.error || 'Error en la transferencia')
@@ -350,6 +355,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips, senderId }: 
             <p className="mt-1 text-lg text-[#d9d3bf]">
               enviados a <strong className="font-semibold text-text-premium">{result.recipientName}</strong>
             </p>
+            {result.display_reference && <Reference code={result.display_reference} />}
             {result.newBalance !== undefined && (
               <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
                 Fichas restantes: <Money cents={result.newBalance} className="font-semibold" />

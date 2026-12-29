@@ -49,7 +49,7 @@ export default async function AdminReplaysPage() {
       <ResponsiveDataView
         caption="Historial de partidas"
         columns={[
-          { key: "date", header: "Fecha", render: (r) => <span className="whitespace-nowrap font-mono text-[12px] text-adm-fg-muted">{formatPlayedAt(r.played_at)}</span> },
+          { key: "date", header: "Fecha", render: (r) => <span className="whitespace-nowrap font-mono text-[12px] text-adm-fg-muted">{r.display_reference && `${r.display_reference} · `}{formatPlayedAt(r.played_at)}</span> },
           { key: "players", header: "Jugadores", render: players },
           {
             key: "winner",
@@ -86,7 +86,7 @@ export default async function AdminReplaysPage() {
         renderCard={(r) => (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[12px] text-adm-fg-subtle">{formatPlayedAt(r.played_at)}</span>
+              <span className="font-mono text-[12px] text-adm-fg-subtle">{r.display_reference && `${r.display_reference} · `}{formatPlayedAt(r.played_at)}</span>
               <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-adm-fg">
                 <Trophy className="size-3.5 text-adm-fg-subtle" aria-hidden />
                 {winner(r)}

@@ -1,5 +1,6 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { ExternalLink, FileText } from 'lucide-react'
 import { createClient } from '@/utils/supabase/client'
 import { useEffect, useState } from 'react'
@@ -72,7 +73,7 @@ export function TransactionModal({ transaction, isOpen, onClose }: TransactionMo
           </DetailRow>
         )}
         <DetailRow label="Referencia">
-          <span className="break-all font-mono text-[0.95rem] text-[#d9d3bf]">{transaction.id}</span>
+          <span className="break-all font-mono text-[0.95rem] text-[#d9d3bf]"><Reference code={transaction.display_reference ?? transaction.id} /></span>
         </DetailRow>
       </dl>
 

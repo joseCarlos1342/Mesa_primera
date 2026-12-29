@@ -30,13 +30,22 @@ function BadgeEntity({ entity }: { entity: string }) {
 function entityLink(entity: string, id: string, targetId?: string): string {
   const query = encodeURIComponent(id)
   switch (entity) {
+    case 'game': return `/admin/ledger?q=${query}`
+    case 'incident': return `/admin/recovery?q=${encodeURIComponent(targetId || id)}`
+    case 'issue': return `/admin/consultas/${query}`
+    case 'help': return `/admin/alerts?request=${query}`
+    case 'table': return `/admin/tables#table-${query}`
+    case 'room': return targetId ? `/admin/tables#table-${encodeURIComponent(targetId)}` : '/admin/alerts'
+    case 'audit': return `/admin/audit?id=${query}`
+    case 'broadcast': return `/admin/broadcast/history?id=${query}`
+    case 'sanction': return `/admin/users?q=${encodeURIComponent(targetId || id)}`
     case 'ledger': return `/admin/ledger?q=${query}`
     case 'deposit': return `/admin/deposits?q=${query}`
     case 'withdrawal': return `/admin/withdrawals?q=${query}`
     case 'replay': return `/admin/replays/${encodeURIComponent(targetId || id)}`
     case 'user': return `/admin/users?q=${query}`
     case 'ticket': return `/admin/support?ticket=${query}`
-    case 'alert': return `/admin/server-log?q=${query}`
+    case 'alert': return `/admin/server-log?id=${query}`
     case 'dispute': return `/admin/disputes/${query}`
     default: return '#'
   }
@@ -56,7 +65,7 @@ function GlobalSearchForm({ query }: { query: string }) {
           required
           minLength={2}
           maxLength={64}
-          placeholder="UUID, seed o usuario"
+          placeholder="TRF-1, MAN-2/3, CAS-4, UUID, seed o @usuario"
           enterKeyHint="search"
           className={`${controlClasses} h-10 pl-9 pr-3 font-mono`}
         />
@@ -125,7 +134,7 @@ export default async function ConsultasPage({
                       <Badge tone="warning">{issue.status}</Badge>
                     </div>
                     <p className="mt-0.5 truncate text-[13px] text-adm-fg-muted">{issue.description}</p>
-                    <p className="mt-1 truncate font-mono text-[12px] text-adm-fg-subtle">{issue.transaction_reference || issue.table_reference || issue.id}</p>
+                    <p className="mt-1 truncate font-mono text-[12px] text-adm-fg-subtle">{issue.display_reference || issue.transaction_reference || issue.table_reference || issue.id}</p>
                   </div>
                   <ChevronRight className="size-4 shrink-0 text-adm-fg-subtle" aria-hidden />
                 </Link>
@@ -138,7 +147,7 @@ export default async function ConsultasPage({
           <SectionHeading id="search-help-title" title="Qué puedes buscar" />
           <Card>
             <p className="border-b border-adm-line px-4 py-3 text-[13px] text-adm-fg-muted">
-              Ingresa un ID de transacción, seed de juego, nombre de usuario o UUID para investigar una entidad.
+              Busca por referencia, UUID, seed o apodo. Para buscar un apodo que coincide con una referencia, usa @.
             </p>
             <dl className="divide-y divide-adm-line text-[13px]">
               {[
@@ -212,7 +221,7 @@ export default async function ConsultasPage({
                     <span className="truncate text-[14px] font-medium text-adm-fg">{match.label}</span>
                     <span className="ml-auto shrink-0 text-[12px] text-adm-fg-subtle">{match.detail}</span>
                   </div>
-                  <p className="mt-1 truncate font-mono text-[12px] text-adm-fg-subtle">{match.id}</p>
+                  <p className="mt-1 truncate font-mono text-[12px] text-adm-fg-subtle">{match.display_reference ?? match.id}</p>
                 </div>
                 <ChevronRight className="size-4 shrink-0 text-adm-fg-subtle" aria-hidden />
               </Link>
@@ -220,9 +229,10 @@ export default async function ConsultasPage({
           </Card>
 
           {/* La disputa se abre desde la consulta para evitar serializar evidencia en la URL. */}
+          {matches.every(m => ['ledger','deposit','withdrawal','replay','user','ticket','alert','dispute'].includes(m.entity)) &&
           <ButtonLink href={`/admin/disputes/new?q=${encodeURIComponent(query)}`} variant="primary" icon={<Scale aria-hidden />}>
             Abrir investigación con esta evidencia
-          </ButtonLink>
+          </ButtonLink>}
         </section>
       )}
     </div>

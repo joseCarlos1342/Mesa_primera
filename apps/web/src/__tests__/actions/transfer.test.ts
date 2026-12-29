@@ -205,7 +205,7 @@ describe('Transfer Server Actions', () => {
 
     it('llama a transfer_from_wallet con el operationId y avisa a la mesa del receptor', async () => {
       mockSupabase.rpc.mockResolvedValue({
-        data: { success: true, operation_id: OP, recipient_id: RECIPIENT, sender_balance_after: 450000, recipient_name: 'PlayerTwo', amount_cents: 100000 },
+        data: { success: true, operation_id: OP, recipient_id: RECIPIENT, display_reference: 'TRF-8', sender_balance_after: 450000, recipient_name: 'PlayerTwo', amount_cents: 100000 },
         error: null,
       })
 
@@ -220,6 +220,7 @@ describe('Transfer Server Actions', () => {
       expect(result).toEqual({
         success: true,
         operationId: OP,
+        display_reference: 'TRF-8',
         senderBalanceAfter: 450000,
         recipientName: 'PlayerTwo',
         amountCents: 100000,
@@ -233,7 +234,7 @@ describe('Transfer Server Actions', () => {
     ])('no anuncia el abono con un recibo contradictorio %j', async invalid => {
       mockSupabase.rpc.mockResolvedValueOnce({ data: {
         success: true, operation_id: OP, recipient_id: RECIPIENT, amount_cents: 100000,
-        sender_balance_after: 0, recipient_name: 'Ana', ...invalid,
+        sender_balance_after: 0, recipient_name: 'Ana', display_reference: 'TRF-1', ...invalid,
       } })
       await expect(transferToPlayer(OP, RECIPIENT, 100000)).resolves.toMatchObject({
         error: expect.stringContaining('confirmar'), retryable: true,

@@ -1,5 +1,6 @@
 "use server";
 
+import { labels, tracked } from '@/lib/tracking'
 import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
@@ -48,8 +49,13 @@ const alertPage = z.object({
 
 export type AlertFilters = z.input<typeof filters>;
 export type AlertCursor = z.infer<typeof cursor>;
-export type AlertPage = z.infer<typeof alertPage>;
-export type ServerAlert = AlertPage["items"][number];
+type ParsedPage = z.infer<typeof alertPage>;
+export type ServerAlert = ParsedPage["items"][number] & {
+  display_reference?: string;
+  room_reference?: string;
+  game_reference?: string;
+};
+export type AlertPage = Omit<ParsedPage, "items"> & { items: ServerAlert[] };
 export type ReviewOutcome = z.infer<typeof decision>;
 export type ReviewReceipt = z.infer<typeof receipt>;
 
@@ -66,7 +72,17 @@ export async function getServerAlerts(input: AlertFilters = {}): Promise<AlertPa
     p_before_id: filter.before?.id ?? null,
   });
   if (error) throw error;
-  return alertPage.parse(data);
+  const page = alertPage.parse(data);
+  const [items, rooms, games] = await Promise.all([
+    tracked(supabase, 'alert', page.items, row => row.id),
+    labels(supabase, 'room', page.items.flatMap(row => row.room_id ? [row.room_id] : [])),
+    labels(supabase, 'game', page.items.flatMap(row => row.game_id ? [row.game_id] : [])),
+  ]);
+  return { ...page, items: items.map(row => ({
+    ...row,
+    room_reference: rooms.get(row.room_id ?? ''),
+    game_reference: games.get(row.game_id ?? ''),
+  })) };
 }
 
 export async function resolveAlert(alertId: string): Promise<string> {

@@ -136,6 +136,7 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
     reply({
       success: true,
       operationId,
+      ...(result.display_reference && { display_reference: result.display_reference }),
       recipientName: result.recipientName,
       amountCents,
       ...(delta !== null && { newBalance: sender.chips }),
@@ -146,6 +147,7 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
       if (recipient?.supabaseUserId === recipientUserId) {
         try {
           walletClient(room, recipientSessionId)?.send("transfer-received", {
+            ...(result.display_reference && { display_reference: result.display_reference }),
             senderName: sender.nickname,
             amountCents,
             newBalance: recipient.chips,

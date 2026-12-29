@@ -777,7 +777,7 @@ describe('SupabaseService — Extended Coverage', () => {
     it('transferFromTable llama a transfer_from_table y devuelve el recibo', async () => {
       mockRpc.mockResolvedValue({
         data: {
-          success: true, idempotent: false, recipient_name: 'Ana', sender_balance_after: 90000,
+          success: true, idempotent: false, recipient_name: 'Ana', sender_balance_after: 90000, display_reference: 'TRF-8',
           operation_id: 'op-1', recipient_id: 'recipient-1', amount_cents: 100000,
         },
         error: null,
@@ -785,7 +785,7 @@ describe('SupabaseService — Extended Coverage', () => {
       const input = { operationId: 'op-1', senderId: 'sender-1', roomId: 'room-1', recipientId: 'recipient-1', amountCents: 100000 };
 
       await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({
-        success: true, idempotent: false, recipientName: 'Ana', senderBalanceAfter: 90000,
+        success: true, idempotent: false, recipientName: 'Ana', senderBalanceAfter: 90000, display_reference: 'TRF-8',
       });
       expect(mockRpc).toHaveBeenCalledWith('transfer_from_table', {
         p_operation_id: 'op-1', p_sender_id: 'sender-1', p_room_id: 'room-1', p_recipient_id: 'recipient-1', p_amount_cents: 100000,
@@ -830,7 +830,7 @@ describe('SupabaseService — Extended Coverage', () => {
       const input = { operationId: 'OP-1', senderId: 's', roomId: 'r', recipientId: 'B', amountCents: 100000 };
       const receipt = {
         success: true, idempotent: true, operation_id: 'op-1', recipient_id: 'b',
-        amount_cents: 100000, sender_balance_after: 0, recipient_name: null,
+        amount_cents: 100000, sender_balance_after: 0, recipient_name: null, display_reference: 'TRF-0',
       };
       mockRpc.mockResolvedValueOnce({ data: { ...receipt, ...change }, error: null });
 

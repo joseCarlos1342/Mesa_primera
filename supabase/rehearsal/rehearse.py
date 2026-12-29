@@ -23,6 +23,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 MIGRATIONS = ROOT / 'supabase/migrations'
 TESTS = ROOT / 'supabase/tests'
+# Se ejecuta sobre el clon anterior a la migración, fuera de la suite posterior.
+REFERENCE_UPGRADE_TEST = '20261216025709_referencias_previas.test.sql'
 
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
@@ -31,6 +33,9 @@ SUITE = [
     ('20261215231252_admin_recovery_proof_estable.test.sql', 'recovery_proof'),
     ('20261215155114_admin_room_commands_estable_races.test.sql', 'room_commands'),
     ('20261215135700_admin_operaciones_estable.test.sql', 'admin_operaciones'),
+    ('20261229215026_admin_broadcast_por_referencia.test.sql', 'broadcast_reference'),
+    ('20261229181208_admin_ledger_finished_games.test.sql', 'admin_ledger_real'),
+    ('20261216025709_referencias_dinero_real.test.sql', 'referencias_real'),
     ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'postgres'),
     ('20261119040000_record_recovery_next_turn.test.sql', 'nextturn_test'),
     ('20261121000000_resumed_lease.test.sql', 'nextturn_test'),
@@ -202,6 +207,11 @@ def main() -> None:
     for path in pending:
         if args.restore_drill and path.name == '20261215135700_admin_operaciones_estable.sql':
             subprocess.run([pg / 'pg_dump', '-Fc', '-f', tmp / 'admin_before.dump', 'postgres'], check=True)
+        if not args.data and path.name == '20261216025709_referencias_dinero_real.sql':
+            # La prueba instala la migración sobre una mano ya iniciada, en su propio clon.
+            run('clon referencias_previas', 'CREATE DATABASE referencias_previas TEMPLATE postgres')
+            test = TESTS / REFERENCE_UPGRADE_TEST
+            run(test.name, test.read_text(), 'referencias_previas')
         run(f'{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}', path.read_text())
     print(f'   {len(pending)} migraciones aplicadas', flush=True)
 

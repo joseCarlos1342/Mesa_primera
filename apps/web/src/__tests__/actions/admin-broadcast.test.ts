@@ -70,9 +70,23 @@ it('un fallo de tiempo real no duplica las notificaciones persistidas', async ()
 
 it('consulta los totales completos y no oculta un fallo de lectura', async () => {
   const rows = [{ id: 'id', audience_count: 1500, read_count: 1200, push_sent_count: 850, push_failed_count: 5 }]
-  rpc.mockResolvedValueOnce({ data: rows }).mockResolvedValueOnce({ data: null }).mockResolvedValue({ error: new Error('fallo') })
+  rpc.mockResolvedValueOnce({ data: rows })
+    .mockResolvedValueOnce({ error: new Error('referencias no disponibles') })
+    .mockResolvedValueOnce({ data: null })
+    .mockResolvedValue({ error: new Error('fallo') })
   await expect(getBroadcastHistory()).resolves.toEqual(rows)
   expect(rpc).toHaveBeenCalledWith('admin_broadcast_history', { p_limit: 50 })
   await expect(getBroadcastHistory(5)).resolves.toEqual([])
   await expect(getBroadcastHistory()).rejects.toThrow('fallo')
+})
+
+it('abre el aviso solicitado por referencia aunque no sea el último y rechaza identificadores inválidos', async () => {
+  const id = '00000000-0000-4000-8000-000000000021'
+  await expect(getBroadcastHistory(1, 'inválido')).resolves.toEqual([])
+  expect(rpc).not.toHaveBeenCalled()
+  rpc.mockResolvedValueOnce({ data: [{ id, read_count: 9 }] })
+    .mockResolvedValueOnce({ data: { [id]: 'DIF-41' } })
+  await expect(getBroadcastHistory(1, id)).resolves.toEqual([{ id, read_count: 9, display_reference: 'DIF-41' }])
+  expect(rpc).toHaveBeenCalledWith('admin_broadcast_history', { p_limit: 1, p_id: id })
+  expect(rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'broadcast', p_ids: [id] })
 })

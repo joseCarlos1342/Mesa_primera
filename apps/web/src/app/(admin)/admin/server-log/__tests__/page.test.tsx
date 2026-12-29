@@ -378,6 +378,15 @@ describe('ServerLogPage', () => {
     expect(within(row).getByRole('link', { name: 'Ver investigación' })).toHaveAttribute('href', '/admin/disputes/' + id)
   })
 
+  it('abre una alerta desde la búsqueda y conserva sus referencias al refrescar', async () => {
+    mockParams = new URLSearchParams('id=alert-critical')
+    rows = [{ ...alerts[0]!, display_reference: 'ALE-1', room_reference: 'SAL-1', game_reference: 'MAN-1' }]
+    render(<ServerLogPage />)
+    expect(await screen.findByText(/Sala: SAL-1/)).toHaveTextContent('MAN-1')
+    expect(screen.getByText('ALE-1')).toBeVisible()
+    expect(mockGetServerAlerts).toHaveBeenCalledWith(expect.objectContaining({ query: 'alert-critical', showResolved: true }))
+  })
+
   it('refresca una decisión concurrente y conserva el cierre histórico sin clasificar', async () => {
     mockParams = new URLSearchParams('q=alert-critical')
     mockReview.mockImplementationOnce(async () => {
