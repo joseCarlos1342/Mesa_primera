@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { CodeInput } from '../CodeInput'
 
@@ -48,6 +49,20 @@ describe('CodeInput', () => {
     expect(hidden(container)).toHaveValue('5')
   })
 
+  it('al corregir con el cursor a la izquierda cambia solo esa cifra aunque la clave esté visible', () => {
+    const { container } = render(<CodeInput name="pin" label="Clave" masked />)
+    const all = boxes()
+    fireEvent.change(all[0], { target: { value: '019345' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar clave' }))
+    // El navegador antepone el 2 al 9 cuando el cursor está al comienzo.
+    fireEvent.change(all[2], { target: { value: '29' } })
+    expect(hidden(container, 'pin')).toHaveValue('012345')
+    expect(all[3]).toHaveFocus()
+    expect(all[3]).toHaveValue('3')
+    fireEvent.paste(all[2], { clipboardData: { getData: () => '82' } })
+    expect(hidden(container, 'pin')).toHaveValue('018245')
+  })
+
   it('reparte el pegado y el autocompletar del SMS en todas las casillas', () => {
     const { container } = render(<CodeInput name="token" label="Código" />)
     const all = boxes()
@@ -95,6 +110,28 @@ describe('CodeInput', () => {
     expect(all[3]).toHaveFocus()
     fireEvent.keyDown(all[3], { key: 'Enter' })
     expect(all[3]).toHaveFocus()
+  })
+
+  it('permite salir y volver con Tab aunque falten dígitos del SMS', async () => {
+    const user = userEvent.setup()
+    render(<><CodeInput name="token" label="Código" oneTimeCode /><button>Continuar</button></>)
+    const all = boxes()
+    await user.tab()
+    expect(all[0]).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button')).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(all[0]).toHaveFocus()
+    await user.keyboard('03')
+    expect(all[2]).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button')).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(all[2]).toHaveFocus()
+    await user.keyboard('9518')
+    expect(all[5]).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button')).toHaveFocus()
   })
 
   it('no deja huecos: al enfocar una casilla posterior salta a la primera vacía', () => {
@@ -167,5 +204,19 @@ describe('CodeInput', () => {
     render(<CodeInput name="token" label="Código" value="1" />)
     expect(boxes()[0].className).toContain('border-[#c5a059]')
     expect(boxes()[1].className).toContain('border-[#8b6b2e]/70')
+  })
+
+  it('conserva las casillas vecinas al borrar en móvil y admite corregir dos posiciones', () => {
+    const { container } = render(<CodeInput name="token" label="Código" />)
+    const all = boxes()
+    fireEvent.change(all[0], { target: { value: '122456' } })
+    fireEvent.change(all[2], { target: { value: '' } })
+    expect(all[2]).toHaveValue('')
+    expect(all[3]).toHaveValue('4')
+    expect(hidden(container)).toHaveValue('12456')
+    fireEvent.keyDown(all[2], { key: 'Backspace' })
+    expect(all[1]).toHaveFocus()
+    fireEvent.paste(all[1], { clipboardData: { getData: () => '03' } })
+    expect(hidden(container)).toHaveValue('103456')
   })
 })

@@ -53,6 +53,7 @@ export function AuthShell({
   panelText = DEFAULT_PANEL_TEXT,
   children,
 }: AuthShellProps) {
+  const compact = steps && steps.current > 1
   return (
     <div className="flex min-h-dvh flex-col bg-[#0a0a0a] font-sans text-text-premium selection:bg-brand-gold/35 selection:text-text-premium">
       <DocumentBackground color="#0a0a0a" />
@@ -61,7 +62,7 @@ export function AuthShell({
       <div className="grid flex-1 content-start lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:content-stretch">
         <div
           data-testid="auth-panel"
-          className={`${landing.felt} ${landing.rim} px-6 py-7 sm:px-10 lg:px-14 lg:py-16`}
+          className={`${landing.felt} ${landing.rim} px-6 ${compact ? 'py-3 sm:py-7' : 'py-7'} sm:px-10 lg:px-14 lg:py-16`}
         >
           <div className="flex items-center gap-5 lg:sticky lg:top-36 lg:min-h-[calc(100dvh-13rem)] lg:flex-col lg:justify-center lg:gap-0 lg:text-center">
           <div className={styles.fan} aria-hidden="true">
@@ -92,14 +93,14 @@ export function AuthShell({
           </div>
         </div>
 
-        <main id="contenido-principal" className="flex justify-center px-5 pb-20 pt-10 sm:px-8 md:pt-14 lg:items-center lg:px-14 lg:py-16">
+        <main id="contenido-principal" className={`flex justify-center px-5 pb-20 ${compact ? 'pt-5 sm:pt-10' : 'pt-10'} sm:px-8 md:pt-14 lg:items-center lg:px-14 lg:py-16`}>
           <div className={`w-full min-w-0 ${wide ? 'max-w-[38rem]' : 'max-w-[30rem]'}`}>
             {steps && <AuthStepper labels={steps.labels} current={steps.current} />}
             <h1 className="text-balance font-display font-bold leading-[1.05] tracking-[-0.02em] text-text-premium [font-size:clamp(2.25rem,5vw,3.25rem)]">
               {title}
             </h1>
             {lead && <div className="mt-4 text-lg leading-relaxed text-[#d9d3bf]">{lead}</div>}
-            <div className="mt-9">{children}</div>
+            <div className={compact ? 'mt-4 sm:mt-9' : 'mt-9'}>{children}</div>
           </div>
         </main>
       </div>

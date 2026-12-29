@@ -199,7 +199,7 @@ describe('OTP y PIN auth actions', () => {
       nickname: 'ChepeNuevo',
       avatarId: 'as-oros',
     }))).resolves.toEqual({
-      fieldErrors: { phone: ['Este número ya está registrado. Por favor, inicia sesión.'] },
+      fieldErrors: { phone: 'Este número ya está registrado. Por favor, inicia sesión.' },
     })
     expect(supabase.auth.signInWithOtp).not.toHaveBeenCalled()
   })
@@ -319,6 +319,27 @@ describe('OTP y PIN auth actions', () => {
     }
   })
 
+  it.each(['register', 'device-verify', 'recovery', 'login-set-pin'])(
+    'asocia al campo el código SMS incorrecto o vencido en %s', async flow => {
+      const supabase = buildSupabase({
+        auth: {
+          ...buildSupabase().auth,
+          verifyOtp: jest.fn().mockResolvedValue({
+            data: { user: null },
+            error: { code: 'otp_expired', message: 'Token has expired or is invalid' },
+          }),
+        },
+      })
+      ;(createClient as jest.Mock).mockResolvedValue(supabase)
+      await expect(verifyOtp(null, formData({
+        phone: TEST_PHONE_E164,
+        token: '123456',
+        flow,
+      }))).resolves.toEqual({ fieldErrors: { token: expect.stringContaining('El código es incorrecto') } })
+      expect(redirect).not.toHaveBeenCalled()
+    },
+  )
+
   it('verifyOtp rechaza tokens inválidos antes de llamar Supabase', async () => {
     const supabase = buildSupabase()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
@@ -388,7 +409,7 @@ describe('OTP y PIN auth actions', () => {
     expect(supabase.rpc).not.toHaveBeenCalledWith('check_account_eligibility', expect.anything())
   })
 
-  it('verifyOtp devuelve el mensaje crudo cuando Supabase rechaza el token verificado', async () => {
+  it('asocia al código el rechazo por vencimiento aunque el proveedor omita el identificador', async () => {
     const supabase = buildSupabase({
       auth: {
         ...buildSupabase().auth,
@@ -404,7 +425,23 @@ describe('OTP y PIN auth actions', () => {
       phone: TEST_PHONE_E164,
       token: '123456',
       flow: 'login',
-    }))).resolves.toEqual({ error: 'Token has expired or is invalid' })
+    }))).resolves.toEqual({ fieldErrors: { token: expect.stringContaining('El código es incorrecto') } })
+  })
+
+  it('una falla del servicio no culpa al jugador ni muestra detalles internos', async () => {
+    const supabase = buildSupabase()
+    supabase.auth.verifyOtp.mockResolvedValueOnce({
+      data: { user: null },
+      error: { code: 'unexpected_failure', message: 'Service unavailable' },
+    })
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+
+    await expect(verifyOtp(null, formData({
+      phone: TEST_PHONE_E164,
+      token: '123456',
+      flow: 'register',
+    }))).resolves.toEqual({ error: 'No pudimos verificar el código. Intenta de nuevo en unos minutos.' })
+    expect(redirect).not.toHaveBeenCalled()
   })
 
   it('verifyOtp en flujo legacy/default valida sanción, aplica sesión y redirige al dashboard', async () => {

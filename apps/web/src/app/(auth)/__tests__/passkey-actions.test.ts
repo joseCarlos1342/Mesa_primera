@@ -54,7 +54,7 @@ function query(result: QueryResult, updateResult: QueryResult = result) {
     is: jest.fn(() => chain),
     not: jest.fn(() => chain),
     update: jest.fn(() => chain),
-    upsert: jest.fn(() => Promise.resolve(result)),
+    insert: jest.fn(() => Promise.resolve(result)),
     maybeSingle: jest.fn()
       .mockResolvedValueOnce(result)
       .mockResolvedValue(updateResult),
@@ -79,8 +79,12 @@ function adminClientWithFrom(from: jest.Mock) {
     from,
     auth: {
       admin: {
+        getUserById: jest.fn(async (id: string): Promise<{
+          data: { user: { id: string; email?: string; email_confirmed_at?: string } | null }
+          error: { message: string } | null
+        }> => ({ data: { user: { id } }, error: null })),
         updateUserById: jest.fn(async () => ({ data: { user: {} }, error: null })),
-        generateLink: jest.fn(async () => ({ data: { properties: { hashed_token: 'hash-1' } }, error: null })),
+        generateLink: jest.fn(async () => ({ data: { user: { id: 'user-1' }, properties: { hashed_token: 'hash-1' } }, error: null })),
       },
     },
   }
@@ -100,7 +104,8 @@ describe('passkey-actions', () => {
     redisChallengePurpose = 'authentication'
     redisConsume.mockImplementation(async () => JSON.stringify({
       purpose: redisChallengePurpose,
-      challenge: redisChallengePurpose === 'authentication' ? 'challenge-1' : 'challenge-1',
+      userId: 'user-1',
+      challenge: 'challenge-1',
     }))
     enforceRateLimiting.mockResolvedValue({ success: true })
     enforceSessionPolicy.mockResolvedValue(undefined)
@@ -142,6 +147,7 @@ describe('passkey-actions', () => {
     }))
     expect(cookieSet).toHaveBeenCalledWith('webauthn_challenge', expect.not.stringMatching(/^challenge-1$/), expect.objectContaining({ httpOnly: true, maxAge: 120 }))
     expect(redisSetex).toHaveBeenCalledWith(expect.stringMatching(/^webauthn:challenge:/), 120, expect.stringContaining('registration'))
+    expect(JSON.parse(redisSetex.mock.calls[0][2])).toMatchObject({ userId: 'user-1', purpose: 'registration' })
   })
 
   it('consume exactamente la referencia de challenge guardada en la cookie', async () => {
@@ -155,7 +161,7 @@ describe('passkey-actions', () => {
     expect(lastChallengeKey).toBe(`webauthn:challenge:${cookieReference}`)
 
     cookieGet.mockReturnValue({ value: cookieReference })
-    await verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')
+    await verifyPasskeyRegistration({ id: 'credential-1' } as never)
 
     expect(redisConsume).toHaveBeenCalledWith(lastChallengeKey)
   })
@@ -185,15 +191,34 @@ describe('passkey-actions', () => {
   it('verifica registro, consume challenge y guarda credencial confiable', async () => {
     redisChallengePurpose = 'registration'
     createClient.mockResolvedValue(clientWithUser({ id: 'user-1', phone: '3001234567', user_metadata: {} }))
-    const from = jest.fn(() => query({ error: null }))
+    const devices = query({ error: null })
+    const from = jest.fn(() => devices)
     createAdminClient.mockResolvedValue(adminClientWithFrom(from))
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ ok: true, credentialId: 'credential-1' })
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ ok: true, credentialId: 'credential-1' })
     expect(cookieDelete).toHaveBeenCalledWith('webauthn_challenge')
     expect(redisConsume).toHaveBeenCalledWith(expect.stringMatching(/^webauthn:challenge:/))
     expect(verifyRegistrationResponse).toHaveBeenCalledWith(expect.objectContaining({ expectedChallenge: 'challenge-1' }))
+    expect(createAdminClient).toHaveBeenCalledWith({ isolated: true })
     expect(from).toHaveBeenCalledWith('user_devices')
+    expect(devices.insert).toHaveBeenCalledWith(expect.objectContaining({
+      user_id: 'user-1',
+      device_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      public_key: '\\x010203',
+    }))
+  })
+
+  it.each(['otra-cuenta', undefined])('no registra una credencial si el titular del desafío es %s', async userId => {
+    redisConsume.mockResolvedValueOnce(JSON.stringify({ challenge: 'challenge-1', purpose: 'registration', userId }))
+    createClient.mockResolvedValue(clientWithUser({ id: 'user-1' }))
+    const { verifyPasskeyRegistration } = await import('../passkey-actions')
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({
+      error: 'La verificación venció. Intenta de nuevo.',
+    })
+    expect(cookieDelete).toHaveBeenCalledWith('webauthn_challenge')
+    expect(verifyRegistrationResponse).not.toHaveBeenCalled()
+    expect(createAdminClient).not.toHaveBeenCalled()
   })
 
   it('rechaza registro si no hay challenge, falla la verificacion o no hay registrationInfo', async () => {
@@ -203,16 +228,16 @@ describe('passkey-actions', () => {
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
     cookieGet.mockReturnValueOnce(null)
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ error: 'Challenge expirado. Intenta de nuevo.' })
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ error: 'La verificación venció. Intenta de nuevo.' })
 
     cookieGet.mockReturnValueOnce({ value: 'challenge-1' })
     verifyRegistrationResponse.mockRejectedValueOnce(new Error('bad attestation'))
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ error: 'La verificación biométrica falló.' })
-    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Registration verification failed:', 'bad attestation')
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ error: 'La verificación biométrica falló.' })
+    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Falló la verificación de registro.')
 
     cookieGet.mockReturnValueOnce({ value: 'challenge-1' })
     verifyRegistrationResponse.mockResolvedValueOnce({ verified: false })
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ error: 'La verificación biométrica falló.' })
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ error: 'La verificación biométrica falló.' })
   })
 
   it('rechaza un challenge de autenticación cuando se presenta en registro', async () => {
@@ -220,8 +245,8 @@ describe('passkey-actions', () => {
     createClient.mockResolvedValue(clientWithUser({ id: 'user-1', phone: '3001234567', user_metadata: {} }))
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({
-      error: 'Challenge expirado. Intenta de nuevo.',
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({
+      error: 'La verificación venció. Intenta de nuevo.',
     })
     expect(verifyRegistrationResponse).not.toHaveBeenCalled()
   })
@@ -232,8 +257,8 @@ describe('passkey-actions', () => {
     createClient.mockResolvedValue(clientWithUser({ id: 'user-1', phone: '3001234567', user_metadata: {} }))
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({
-      error: 'Challenge expirado. Intenta de nuevo.',
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({
+      error: 'La verificación venció. Intenta de nuevo.',
     })
     expect(verifyRegistrationResponse).not.toHaveBeenCalled()
   })
@@ -241,26 +266,26 @@ describe('passkey-actions', () => {
   it('rechaza el segundo consumo del mismo challenge de registro', async () => {
     redisChallengePurpose = 'registration'
     redisConsume
-      .mockResolvedValueOnce(JSON.stringify({ purpose: 'registration', challenge: 'challenge-1' }))
+      .mockResolvedValueOnce(JSON.stringify({ purpose: 'registration', challenge: 'challenge-1', userId: 'user-1' }))
       .mockResolvedValueOnce(null)
     createClient.mockResolvedValue(clientWithUser({ id: 'user-1', phone: '3001234567', user_metadata: {} }))
     createAdminClient.mockResolvedValue(adminClientWithFrom(jest.fn(() => query({ error: null }))))
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ ok: true, credentialId: 'credential-1' })
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ error: 'Challenge expirado. Intenta de nuevo.' })
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ ok: true, credentialId: 'credential-1' })
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ error: 'La verificación venció. Intenta de nuevo.' })
     expect(verifyRegistrationResponse).toHaveBeenCalledTimes(1)
   })
 
-  it('rechaza registro si falla el upsert de credencial', async () => {
+  it('rechaza registro si falla la inserción de la credencial', async () => {
     redisChallengePurpose = 'registration'
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     createClient.mockResolvedValue(clientWithUser({ id: 'user-1', phone: '3001234567', user_metadata: {} }))
     createAdminClient.mockResolvedValue(adminClientWithFrom(jest.fn(() => query({ error: { message: 'db down' } }))))
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ error: 'No se pudo guardar la credencial.' })
-    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] DB upsert failed:', 'db down')
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ error: 'No se pudo guardar la credencial.' })
+    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Falló el guardado de la credencial.')
   })
 
   it('devuelve passkey no disponible si no hay perfil para el telefono', async () => {
@@ -288,6 +313,7 @@ describe('passkey-actions', () => {
     }))
     expect(cookieSet).toHaveBeenCalledWith('webauthn_challenge', expect.not.stringMatching(/^login-challenge$/), expect.any(Object))
     expect(redisSetex).toHaveBeenCalledWith(expect.stringMatching(/^webauthn:challenge:/), 120, expect.stringContaining('authentication'))
+    expect(JSON.parse(redisSetex.mock.calls[0][2])).toMatchObject({ userId: 'user-1', purpose: 'authentication' })
   })
 
   it('limita la verificación por el titular registrado del dispositivo antes de validar o abrir sesión', async () => {
@@ -321,13 +347,17 @@ describe('passkey-actions', () => {
     await expect(getPasskeyLoginOptions('3001234567')).resolves.toEqual({ available: false })
   })
 
-  it('verifica login biometrico, crea sesion y aplica politica de sesion', async () => {
+  it.each([
+    ['bytea de Postgres', '\\x010203'],
+    ['base64 anterior guardado en bytea', '\\x41514944'],
+    ['base64 directo', 'AQID'],
+  ])('verifica la misma credencial desde %s y aplica la política de sesión', async (_, stored) => {
     const verifyOtp = jest.fn(async () => ({ error: null }))
     createClient.mockResolvedValue(clientWithUser({ id: 'user-1' }, verifyOtp))
     let deviceQuery: Record<string, jest.Mock> | undefined
     const from = jest.fn((table: string) => {
       if (table === 'user_devices') {
-        const chain = query({ data: { user_id: 'user-1', credential_id: 'credential-1', public_key: Buffer.from([1, 2, 3]).toString('base64'), sign_count: 7 }, error: null })
+        const chain = query({ data: { user_id: 'user-1', credential_id: 'credential-1', public_key: stored, sign_count: 7 }, error: null })
         deviceQuery = chain as unknown as Record<string, jest.Mock>
         return chain
       }
@@ -338,14 +368,100 @@ describe('passkey-actions', () => {
     const { verifyPasskeyLogin } = await import('../passkey-actions')
 
     await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ ok: true })
-    expect(verifyAuthenticationResponse).toHaveBeenCalledWith(expect.objectContaining({ expectedChallenge: 'challenge-1' }))
+    expect(verifyAuthenticationResponse).toHaveBeenCalledWith(expect.objectContaining({
+      expectedChallenge: 'challenge-1',
+      requireUserVerification: true,
+      credential: expect.objectContaining({ publicKey: Buffer.from([1, 2, 3]) }),
+    }))
     expect(admin.auth.admin.updateUserById).toHaveBeenCalledWith('user-1', expect.objectContaining({ email_confirm: true }))
     expect(deviceQuery?.update).toHaveBeenCalledWith(expect.objectContaining({ sign_count: 8, last_login_at: expect.any(String) }))
     expect(deviceQuery?.eq).toHaveBeenCalledWith('credential_id', 'credential-1')
+    expect(deviceQuery?.eq).toHaveBeenCalledWith('user_id', 'user-1')
+    expect(deviceQuery?.eq).toHaveBeenCalledWith('is_trusted', true)
     expect(deviceQuery?.eq).toHaveBeenCalledWith('sign_count', 7)
     expect(deviceQuery?.select).toHaveBeenCalledWith('credential_id')
     expect(verifyOtp).toHaveBeenCalledWith({ token_hash: 'hash-1', type: 'magiclink' })
     expect(enforceSessionPolicy).toHaveBeenCalledWith('user-1')
+  })
+
+  it('no inicia sesión ni actualiza la credencial si la columna binaria llega truncada', async () => {
+    const devices = query({ data: { user_id: 'user-1', credential_id: 'credential-1', public_key: '\\x012' } })
+    const from = jest.fn((table: string) => table === 'user_devices' ? devices : query({ data: { id: 'user-1' } }))
+    createAdminClient.mockResolvedValue(adminClientWithFrom(from))
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never))
+      .resolves.toEqual({ error: 'La verificación biométrica falló.' })
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
+    expect(devices.update).not.toHaveBeenCalled()
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
+  })
+
+  function prepareLogin(publicKey = Buffer.from([1, 2, 3]).toString('base64')) {
+    createClient.mockResolvedValue(clientWithUser({ id: 'user-1' }))
+    const admin = adminClientWithFrom(jest.fn((table: string) => query({
+      data: table === 'user_devices'
+        ? { user_id: 'user-1', credential_id: 'credential-1', public_key: publicKey, sign_count: 7 }
+        : { id: 'user-1', phone: '+573001234567' },
+    })))
+    createAdminClient.mockResolvedValue(admin)
+    return admin.auth.admin
+  }
+
+  it('lee BYTEA de PostgREST y conserva el correo confirmado de la cuenta', async () => {
+    const bytes = Buffer.from([1, 2, 3, 4])
+    const admin = prepareLogin('\\x' + Buffer.from(bytes.toString('base64')).toString('hex'))
+    admin.getUserById.mockResolvedValueOnce({
+      data: { user: { id: 'user-1', email: 'jugador@ejemplo.invalid', email_confirmed_at: '2026-01-01' } }, error: null,
+    })
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ ok: true })
+    expect(verifyAuthenticationResponse).toHaveBeenCalledWith(expect.objectContaining({
+      credential: expect.objectContaining({ publicKey: bytes }),
+    }))
+    expect(admin.updateUserById).not.toHaveBeenCalled()
+    expect(admin.generateLink).toHaveBeenCalledWith({ type: 'magiclink', email: 'jugador@ejemplo.invalid' })
+    expect(createAdminClient).toHaveBeenCalledWith({ isolated: true })
+  })
+
+  it.each(['\\x1', '\\x0g', '\\x!!!!', '??', '\\x'])('descarta un dato ilegible (%s)', async value => {
+    const admin = prepareLogin(value)
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never))
+      .resolves.toEqual({ error: 'La verificación biométrica falló.' })
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
+    expect(admin.getUserById).not.toHaveBeenCalled()
+  })
+
+  it('una solicitud de otro titular no valida el acceso aunque cambie el celular del formulario', async () => {
+    const admin = prepareLogin()
+    redisConsume.mockResolvedValueOnce(JSON.stringify({ purpose: 'authentication', challenge: 'otro', userId: 'otra-cuenta' }))
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never))
+      .resolves.toEqual({ error: 'Dispositivo no reconocido.' })
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
+    expect(admin.generateLink).not.toHaveBeenCalled()
+  })
+
+  it.each(['error de consulta', 'otra cuenta', 'correo pendiente'])('evita modificar la cuenta con %s', async reason => {
+    const admin = prepareLogin()
+    admin.getUserById.mockResolvedValueOnce(reason === 'error de consulta'
+      ? { data: { user: null }, error: { message: 'error de consulta' } }
+      : { data: { user: { id: reason === 'otra cuenta' ? 'otro' : 'user-1', email: 'otro@ejemplo.invalid' } }, error: null })
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never))
+      .resolves.toEqual({ error: 'Error al preparar la sesión. Intenta de nuevo.' })
+    expect(admin.updateUserById).not.toHaveBeenCalled()
+    expect(admin.generateLink).not.toHaveBeenCalled()
+  })
+
+  it('descarta el enlace si Auth lo emitió para otra cuenta', async () => {
+    const admin = prepareLogin()
+    admin.generateLink.mockResolvedValueOnce({ data: { user: { id: 'otra' }, properties: { hashed_token: 'otro' } }, error: null })
+    const { verifyPasskeyLogin } = await import('../passkey-actions')
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never))
+      .resolves.toEqual({ error: 'Error al crear sesión. Intenta con SMS.' })
+    expect(createClient).not.toHaveBeenCalled()
+    expect(enforceSessionPolicy).not.toHaveBeenCalled()
   })
 
   it('rechaza login por rate limit, dispositivo desconocido o telefono que no coincide', async () => {
@@ -378,7 +494,7 @@ describe('passkey-actions', () => {
 
     verifyAuthenticationResponse.mockRejectedValueOnce(new Error('bad assertion'))
     await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ error: 'La verificación biométrica falló.' })
-    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Authentication verification failed:', 'bad assertion')
+    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Falló la verificación de acceso.')
 
     verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false })
     await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ error: 'La verificación biométrica falló.' })
@@ -396,13 +512,13 @@ describe('passkey-actions', () => {
     const { verifyPasskeyLogin } = await import('../passkey-actions')
 
     await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ error: 'Error al crear sesión. Intenta con SMS.' })
-    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] generateLink failed:', 'link failed')
+    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Falló la creación del enlace de sesión.')
 
     const verifyOtp = jest.fn(async () => ({ error: { message: 'otp failed' } })) as unknown as ReturnType<typeof clientWithUser>['auth']['verifyOtp']
     createClient.mockResolvedValueOnce(clientWithUser({ id: 'user-1' }, verifyOtp))
     createAdminClient.mockResolvedValueOnce(adminClientWithFrom(from))
     await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ error: 'Error al crear sesión. Intenta con SMS.' })
-    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Token exchange failed:', 'otp failed')
+    expect(consoleError).toHaveBeenCalledWith('[PASSKEY] Falló el inicio de sesión.')
   })
 
   it('falla cerrado si no puede persistir el nuevo sign_count', async () => {
@@ -504,7 +620,7 @@ describe('passkey-actions', () => {
     cookieGet.mockReturnValue(null)
     const { verifyPasskeyLogin } = await import('../passkey-actions')
 
-    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ error: 'Challenge expirado. Intenta de nuevo.' })
+    await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)).resolves.toEqual({ error: 'La verificación venció. Intenta de nuevo.' })
   })
 
   it('usa WEBAUTHN_ORIGINS y WEBAUTHN_RP_ID cuando estan configurados', async () => {
@@ -515,7 +631,7 @@ describe('passkey-actions', () => {
     createAdminClient.mockResolvedValue(adminClientWithFrom(jest.fn(() => query({ error: null }))))
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')
+    await verifyPasskeyRegistration({ id: 'credential-1' } as never)
 
     expect(verifyRegistrationResponse).toHaveBeenCalledWith(expect.objectContaining({
       expectedOrigin: ['https://mesa.test', 'https://staging.mesa.test'],
@@ -551,7 +667,7 @@ describe('passkey-actions', () => {
     createClient.mockResolvedValue(clientWithUser(null))
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')).resolves.toEqual({ error: 'No autenticado' })
+    await expect(verifyPasskeyRegistration({ id: 'credential-1' } as never)).resolves.toEqual({ error: 'No autenticado' })
     expect(verifyRegistrationResponse).not.toHaveBeenCalled()
   })
 
@@ -575,11 +691,10 @@ describe('passkey-actions', () => {
     })
     const { verifyPasskeyRegistration } = await import('../passkey-actions')
 
-    await verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')
+    await verifyPasskeyRegistration({ id: 'credential-1' } as never)
 
-    expect((testChain.upsert as jest.Mock)).toHaveBeenCalledWith(
+    expect((testChain.insert as jest.Mock)).toHaveBeenCalledWith(
       expect.objectContaining({ transports: ['internal'] }),
-      { onConflict: 'user_id,device_id' },
     )
   })
 
@@ -648,9 +763,9 @@ describe('passkey-actions', () => {
     redisConsume.mockRejectedValueOnce(new Error('almacenamiento no disponible'))
     const { verifyPasskeyLogin, verifyPasskeyRegistration } = await import('../passkey-actions')
     const result = operation === 'registro'
-      ? await verifyPasskeyRegistration({ id: 'credential-1' } as never, 'device-1')
+      ? await verifyPasskeyRegistration({ id: 'credential-1' } as never)
       : await verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never)
-    expect(result).toEqual({ error: 'No se pudo verificar el challenge biométrico.' })
+    expect(result).toEqual({ error: 'No se pudo comprobar la solicitud. Intenta de nuevo.' })
     expect(cookieDelete).toHaveBeenCalledWith('webauthn_challenge')
     expect(verifyRegistrationResponse).not.toHaveBeenCalled()
     expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
@@ -661,7 +776,7 @@ describe('passkey-actions', () => {
     redisConsume.mockResolvedValueOnce('{"purpose":')
     const { verifyPasskeyLogin } = await import('../passkey-actions')
     await expect(verifyPasskeyLogin('3001234567', { id: 'credential-1' } as never))
-      .resolves.toEqual({ error: 'Challenge expirado. Intenta de nuevo.' })
+      .resolves.toEqual({ error: 'La verificación venció. Intenta de nuevo.' })
     expect(cookieDelete).toHaveBeenCalledWith('webauthn_challenge')
     expect(verifyAuthenticationResponse).not.toHaveBeenCalled()
   })

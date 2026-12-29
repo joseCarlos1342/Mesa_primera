@@ -255,23 +255,19 @@ export function AppLockProvider({
       markSessionValidated()
       setIsEnabled(true)
 
-      // 2. Try server-side passkey registration in background (for Fast Login)
-      // This doesn't need user gesture — it reuses the credential already created
+      // El registro de acceso rápido es opcional y requiere su propia verificación.
       try {
         const serverResult = await getPasskeyRegistrationOptions()
         if (serverResult.options) {
           const attestation = await startRegistration({ optionsJSON: serverResult.options })
-          const deviceId = localStorage.getItem('mesa_primera_device_id') ?? crypto.randomUUID()
-          localStorage.setItem('mesa_primera_device_id', deviceId)
-          const verification = await verifyPasskeyRegistration(attestation, deviceId)
+          const verification = await verifyPasskeyRegistration(attestation)
           if (verification.ok && verification.credentialId) {
             // Update stored credential to server-verified one
             localStorage.setItem(CREDENTIAL_ID_KEY, verification.credentialId)
           }
         }
-      } catch (e) {
-        // Server passkey registration is optional — app lock already works locally
-        console.warn('[AppLock] Server-side passkey registration skipped:', e)
+      } catch {
+        console.warn('[AppLock] No se completó el registro de acceso rápido.')
       }
 
       result = { ok: true }

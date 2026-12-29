@@ -301,7 +301,7 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   // Verificar si el teléfono ya está registrado antes de enviar OTP
   const { data: phoneExists } = await supabase.rpc('check_phone_exists', { p_phone: phone })
   if (phoneExists) {
-    return { fieldErrors: { phone: ['Este número ya está registrado. Por favor, inicia sesión.'] } }
+    return { fieldErrors: { phone: 'Este número ya está registrado. Por favor, inicia sesión.' } }
   }
 
   const { error } = await supabase.auth.signInWithOtp({
@@ -532,9 +532,10 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
     type: 'sms',
   })
 
-  if (error) {
-    return { error: error.message }
+  if (error?.code === 'otp_expired' || error?.message === 'Token has expired or is invalid') {
+    return { fieldErrors: { token: 'El código es incorrecto o ha vencido. Solicita otro si lo necesitas.' } }
   }
+  if (error) return { error: 'No pudimos verificar el código. Intenta de nuevo en unos minutos.' }
 
   if (!data.user) {
     return { error: 'Error de verificación. Intenta de nuevo.' }
@@ -1079,7 +1080,7 @@ export async function completeGoogleRegistration(prevState: unknown, formData: F
     if (userPhone !== cleanPhone) {
       return {
         fieldErrors: {
-          phone: ['Este número ya está registrado con otra cuenta. Inicia sesión con tu teléfono y vincula Google desde tu perfil.']
+          phone: 'Este número ya está registrado con otra cuenta. Inicia sesión con tu teléfono y vincula Google desde tu perfil.'
         }
       }
     }
