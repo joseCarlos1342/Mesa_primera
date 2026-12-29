@@ -164,6 +164,12 @@ Antes de publicar, ejecuta `pnpm test:e2e:local verify` en cada edición con el 
 
 Cada ejecución escribe en `coverage/e2e/<commit>/<ejecución>/` los nombres, resultados e intentos de los casos. Solo `cierre.json` acredita la finalización del modo seleccionado. Una omisión, un reintento o la caída de un servicio invalida la ejecución. La CI nocturna usa los SHA fijados al inicio para ambas ediciones y mantiene la copia privada del esquema fuera de los PR. Las sesiones, capturas y respuestas del servidor no se publican.
 
+### Permisos de voz con el SDK instalado
+
+Ejecutar `pnpm --filter web exec jest --runInBand --runTestsByPath src/app/api/livekit/__tests__/route.test.ts`. Dos [casos de la ruta de voz](../../apps/web/src/app/api/livekit/__tests__/route.test.ts) firman y verifican la autorización con credenciales aleatorias que solo existen durante la prueba. El permiso dura cinco minutos y corresponde a la sala y al asiento del jugador. Un jugador silenciado puede entrar y tiene deshabilitada la publicación de audio.
+
+Se simulan la sesión, la respuesta del motor y la moderación en Redis. La prueba no usa un micrófono ni conecta con un servidor de audio.
+
 ## Supabase local con el esquema real
 
 Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Usar solo una instancia desechable de `Mesa_primera_local`. Si está activa y aislada, el arranque reinicia su base de datos. Conservar antes cualquier dato necesario.
