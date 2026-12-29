@@ -12,6 +12,10 @@ INSERT INTO auth.users(id,email) SELECT ('76000000-0000-4000-8000-00000000000'||
 INSERT INTO public.profiles(id,username) SELECT id,split_part(email,'@',1) FROM auth.users
   WHERE email LIKE 'ref_%@example.invalid' ORDER BY email;
 UPDATE public.profiles SET role='admin' WHERE username='ref_4';
+-- El clon no ejecuta el alta de Auth. El destinatario empieza con la
+-- billetera vacía que crea handle_new_user, antes de su primer abono.
+INSERT INTO public.wallets(user_id) VALUES ('76000000-0000-4000-8000-000000000002')
+  ON CONFLICT (user_id) DO NOTHING;
 UPDATE public.feature_flags SET enabled=true WHERE key='transfers_enabled';
 INSERT INTO public.deposit_requests(id,user_id,amount_cents)
   VALUES ('80000000-0000-4000-8000-000000000001','76000000-0000-4000-8000-000000000001',5000000);
@@ -58,14 +62,21 @@ DO $$ BEGIN
 END $$;
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims='{"sub":"76000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}';
-DO $$ DECLARE op uuid:=gen_random_uuid(); dest uuid:='76000000-0000-4000-8000-000000000002'; r jsonb;
+DO $$ DECLARE op uuid:=gen_random_uuid(); dest uuid:='76000000-0000-4000-8000-000000000002'; r jsonb; retry jsonb;
 BEGIN
   r:=public.transfer_from_wallet(op,dest,100000);
-  IF r->>'display_reference' IS DISTINCT FROM 'TRF-1'
-    OR public.transfer_from_wallet(op,dest,100000)->>'display_reference' IS DISTINCT FROM 'TRF-1'
-    THEN RAISE EXCEPTION 'Referencia de envío %',r; END IF;
+  retry:=public.transfer_from_wallet(op,dest,100000);
+  IF r->>'display_reference' IS DISTINCT FROM 'TRF-1' OR r->>'idempotent' IS DISTINCT FROM 'false'
+    OR retry->>'display_reference' IS DISTINCT FROM 'TRF-1' OR retry->>'idempotent' IS DISTINCT FROM 'true'
+    THEN RAISE EXCEPTION 'Referencia de envío o reintento incorrectos'; END IF;
 END $$;
 RESET ROLE;
+DO $$ BEGIN
+  IF (SELECT count(*) FROM public.ledger WHERE type='transfer')<>2
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id='76000000-0000-4000-8000-000000000001') IS DISTINCT FROM 4800000
+    OR (SELECT balance_cents FROM public.wallets WHERE user_id='76000000-0000-4000-8000-000000000002') IS DISTINCT FROM 100000
+    THEN RAISE EXCEPTION 'El reintento debe conservar los dos asientos y ambos saldos'; END IF;
+END $$;
 SELECT set_config('test.ids',(SELECT array_agg(id::text)::text FROM public.ledger WHERE type='transfer'),true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE u uuid; codes jsonb;
