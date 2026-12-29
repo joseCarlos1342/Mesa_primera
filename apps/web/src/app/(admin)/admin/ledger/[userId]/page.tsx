@@ -24,7 +24,7 @@ export default async function UserLedgerDetailPage({ params }: { params: Promise
     <div className="space-y-8">
       <PageHeader
         title={<span className="block truncate">{name}</span>}
-        description={<span className="break-all font-mono text-[12px]">ID: {userId}</span>}
+        description={<span className="break-all font-mono text-[12px]">ID: {profile?.display_reference ?? userId}</span>}
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">

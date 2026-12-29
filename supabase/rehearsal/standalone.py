@@ -4,7 +4,7 @@ from pathlib import Path
 from subprocess import run, DEVNULL
 from tempfile import TemporaryDirectory
 
-from rehearse import SUITE, TESTS, pg_bin
+from rehearse import REFERENCE_UPGRADE_TEST, SUITE, TESTS, pg_bin
 
 
 # Un contrato borrado también debe romper el control. Cada alta requiere clasificación.
@@ -55,8 +55,8 @@ def inventory():
     # Los nombres históricos ignorados por Git no deben cambiar la matriz local.
     files = run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.test.sql"], cwd=TESTS,
                 check=True, capture_output=True, text=True).stdout.splitlines()
-    assigned = active | INDEPENDENT | TAP
-    if len(assigned) != len(active) + len(INDEPENDENT) + len(TAP):
+    assigned = active | INDEPENDENT | TAP | {REFERENCE_UPGRADE_TEST}
+    if len(assigned) != len(active) + len(INDEPENDENT) + len(TAP) + 1:
         raise RuntimeError("Una prueba figura en más de una suite")
     if assigned != set(files):
         raise RuntimeError(f"Revisar contratos ausentes o sin clasificar: {sorted(assigned ^ set(files))}")

@@ -2,6 +2,7 @@
 
 import { ensureAdminWithAal2 } from './admin-guard'
 
+import { labels } from "@/lib/tracking";
 import { createClient } from "@/utils/supabase/server";
 import { redis } from "@/utils/redis";
 import { logAdminAction } from "./admin-audit";
@@ -15,6 +16,7 @@ const TOKEN_TTL_SECONDS = 60; // 1 minute — just enough for the client to conn
  */
 export async function generateSupervisionToken(roomId: string): Promise<{
   token: string;
+  display_reference?: string;
 }> {
   const supabase = await createClient();
   const adminId = await ensureAdminWithAal2(supabase);
@@ -24,6 +26,7 @@ export async function generateSupervisionToken(roomId: string): Promise<{
     throw new Error("Identificador de sala no válido.");
   }
 
+  const code = (await labels(supabase, 'room', [roomId])).get(roomId);
   const token = crypto.randomUUID();
   const payload = JSON.stringify({ adminId, roomId });
 
@@ -35,5 +38,5 @@ export async function generateSupervisionToken(roomId: string): Promise<{
     token_ttl: TOKEN_TTL_SECONDS,
   });
 
-  return { token };
+  return { token, ...(code && { display_reference: code }) };
 }

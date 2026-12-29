@@ -65,7 +65,7 @@ type View = {
 function useServerAlerts() {
   const searchParams = useSearchParams();
   const [view, setView] = useState<View>(() => {
-    const query = (searchParams?.get("q") ?? "").slice(0, 160);
+    const query = (searchParams?.get("id") || searchParams?.get("q") || "").slice(0, 160);
     // Las referencias directas de una investigación siguen siendo útiles tras el cierre.
     return { query, severity: "all", category: "all", showResolved: Boolean(query), history: [] };
   });
@@ -254,6 +254,7 @@ export default function ServerLogPage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={config.tone}>{config.label}</Badge>
+                    {alert.display_reference && <span className="font-mono text-[12px] text-adm-fg">{alert.display_reference}</span>}
                     <Badge>{CATEGORY_LABELS[alert.category] || alert.category}</Badge>
                     <span className="font-mono text-[12px] text-adm-fg-subtle">{new Date(alert.created_at).toLocaleString("es-CO")}</span>
                   </div>
@@ -262,8 +263,8 @@ export default function ServerLogPage() {
                   {accounts?.success && <IntegrityLinks accounts={accounts.data} />}
                   {alert.room_id && (
                     <p className="mt-1 break-all font-mono text-[12px] text-adm-fg-subtle">
-                      Sala: {alert.room_id}
-                      {alert.game_id ? ` • Juego: ${alert.game_id.substring(0, 8)}...` : ""}
+                      Sala: {alert.room_reference ?? alert.room_id}
+                      {alert.game_id ? ` • Juego: ${alert.game_reference ?? (alert.game_id.substring(0, 8) + '...')}` : ""}
                     </p>
                   )}
                   {accounts && (

@@ -71,7 +71,7 @@ describe('admin ledger actions', () => {
 
   it('maps ledger entries and profile display names', async () => {
     const entries = [
-      { id: 'l1', reference_id: 'game-1', user: [{ full_name: 'Ana Mesa', username: 'ana' }] },
+      { id: 'l1', game_id: 'game-1', reference_id: 'bet-ref', user: [{ full_name: 'Ana Mesa', username: 'ana' }] },
       { id: 'l2', reference_id: null, user: { full_name: null, username: 'rivera' } },
       { id: 'l3', reference_id: 'ref-3', user: null },
     ]
@@ -81,7 +81,7 @@ describe('admin ledger actions', () => {
     await expect(getLedgerEntries(25)).resolves.toEqual([
       expect.objectContaining({ id: 'l1', game_id: 'game-1', user: { display_name: 'Ana Mesa' } }),
       expect.objectContaining({ id: 'l2', game_id: null, user: { display_name: 'rivera' } }),
-      expect.objectContaining({ id: 'l3', game_id: 'ref-3', user: null }),
+      expect.objectContaining({ id: 'l3', game_id: null, user: null }),
     ])
     expect(ledger.order).toHaveBeenCalledWith('sequence', { ascending: false })
     expect(ledger.limit).toHaveBeenCalledWith(25)
@@ -96,7 +96,7 @@ describe('admin ledger actions', () => {
 
   it('loads one user ledger and profile balance', async () => {
     const userLedger = {
-      limit: jest.fn().mockResolvedValue({ data: [{ id: 'l1', reference_id: 'game-1' }], error: null }),
+      limit: jest.fn().mockResolvedValue({ data: [{ id: 'l1', game_id: 'game-1', reference_id: 'bet-ref' }], error: null }),
     }
     const order = jest.fn().mockReturnValue(userLedger)
     const eq = jest.fn().mockReturnValue({ order })
@@ -471,11 +471,12 @@ describe('admin table actions', () => {
 
 it('limita la consulta al asiento o su referencia', async () => {
   const limit = jest.fn().mockResolvedValue({ data: [{ id: 'l1', user: null }], error: null })
-  const or = jest.fn(() => ({ limit }))
-  const ledger = { select: jest.fn(() => ({ or })) }
+  const query = { or: jest.fn().mockReturnThis(), order: jest.fn().mockReturnThis(), limit }
+  const ledger = { select: jest.fn(() => query) }
   ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery()], ledger: [ledger] }))
   const id = '00000000-0000-4000-8000-000000000010'
   await expect(getLedgerEntries(1, id)).resolves.toMatchObject([{ id: 'l1' }])
-  expect(or).toHaveBeenCalledWith('id.eq.' + id + ',reference_id.eq.' + id)
+  expect(query.or).toHaveBeenCalledWith('id.eq.' + id + ',reference_id.eq.' + id + ',game_id.eq.' + id)
+  expect(query.order).toHaveBeenCalledWith('sequence', { ascending: false })
   expect(limit).toHaveBeenCalledWith(1)
 })

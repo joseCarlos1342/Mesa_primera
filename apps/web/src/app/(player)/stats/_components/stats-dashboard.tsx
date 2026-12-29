@@ -110,7 +110,7 @@ function progressMessage(pct: number) {
 function BonusCard({ bonusStatus, onUpdate }: { bonusStatus: BonusStatus; onUpdate: (bs: BonusStatus) => void }) {
   const [claiming, setClaiming] = useState<number | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
-  const [celebration, setCelebration] = useState<{ name: string; amount: number } | null>(null);
+  const [celebration, setCelebration] = useState<{ name: string; amount: number; reference?: string } | null>(null);
 
   const nextTier = bonusStatus.tiers.find((t) => !t.unlocked);
   const currentRake = bonusStatus.monthly_rake_cents;
@@ -141,7 +141,7 @@ function BonusCard({ bonusStatus, onUpdate }: { bonusStatus: BonusStatus; onUpda
           tiers: bonusStatus.tiers.map((t) => (t.id === tierId ? { ...t, claimed: true } : t)),
         });
         if (claimed) {
-          setCelebration({ name: claimed.name, amount: claimed.bonus_amount_cents });
+          setCelebration({ name: claimed.name, amount: claimed.bonus_amount_cents, reference: result.display_reference });
           fireConfetti();
           setTimeout(() => setCelebration(null), 4000);
         }
@@ -186,6 +186,7 @@ function BonusCard({ bonusStatus, onUpdate }: { bonusStatus: BonusStatus; onUpda
       {celebration && (
         <div role="status" className="mt-5 rounded-lg border border-[#2ecc71]/45 bg-[#0a2c20] px-4 py-3.5">
           <p className="font-display text-[1.375rem] font-bold text-text-premium">¡Bono {celebration.name}!</p>
+          {celebration.reference && <p className="select-text font-mono">{celebration.reference}</p>}
           <p className="mt-0.5 text-lg text-[#d9d3bf]">
             <span className="font-mono font-semibold text-[#5fd38d]">+{formatCOP(celebration.amount)}</span> acreditado a tu saldo.
           </p>

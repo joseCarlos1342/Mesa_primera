@@ -8,6 +8,7 @@ import { DirectionIcon, DirectionToggle, LedgerStatusBadge, SignedAmount } from 
 import { Input, Select } from "@/components/admin/ui/field";
 
 type LedgerEntry = {
+  display_reference?: string;
   id: string;
   user_id: string | null;
   amount_cents: number;
@@ -49,6 +50,7 @@ function ConceptCell({ entry }: { entry: LedgerEntry }) {
 }
 
 function RoomRef({ entry }: { entry: LedgerEntry }) {
+  if (entry.display_reference) return <span className="font-mono" title={entry.id}>{entry.display_reference}</span>;
   const meta = entry.metadata || {};
   if (meta.room_id) {
     return (
@@ -89,6 +91,7 @@ export function UserLedgerTable({ entries }: { entries: LedgerEntry[] }) {
         return (
           (e.description || "").toLowerCase().includes(q) ||
           (e.reference_id || "").toLowerCase().includes(q) ||
+          e.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
           (e.metadata?.table_name || "").toLowerCase().includes(q) ||
           (e.metadata?.room_id || "").toLowerCase().includes(q)
         );

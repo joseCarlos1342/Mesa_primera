@@ -14,7 +14,7 @@ export default async function AdminWithdrawalsPage(props: { searchParams?: Promi
   const result = await getPendingWithdrawals(requestId || undefined)
 
   const title = requestId ? 'Retiros encontrados' : 'Retiros pendientes'
-  const description = 'Haz la transferencia al destino indicado y luego márcala como procesada.'
+  const description = requestId ? 'Consulta el estado y la referencia de la solicitud.' : 'Haz la transferencia al destino indicado y luego márcala como procesada.'
 
   if (result.error) {
     return (
@@ -34,7 +34,7 @@ export default async function AdminWithdrawalsPage(props: { searchParams?: Promi
       <PageHeader
         title={title}
         description={description}
-        actions={withdrawals.length > 0 ? <Badge tone="warning" dot>{withdrawals.length} en cola</Badge> : null}
+        actions={!requestId && withdrawals.length > 0 ? <Badge tone="warning" dot>{withdrawals.length} en cola</Badge> : null}
       />
 
       {withdrawals.length === 0 ? (
@@ -53,10 +53,12 @@ export default async function AdminWithdrawalsPage(props: { searchParams?: Promi
               userName={wit.userName}
               createdAt={wit.created_at}
               requestId={wit.id}
+              reference={wit.display_reference}
               balanceCents={wit.userBalance}
               amountCents={wit.amount}
               amountLabel="Retiro"
               direction="debit"
+              status={wit.status}
               actions={<WithdrawalActions withdrawalId={wit.id} />}
             >
               {wit.bank_info ? (

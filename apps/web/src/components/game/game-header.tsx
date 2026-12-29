@@ -32,7 +32,7 @@ function MenuItem({ icon: Icon, label, onSelect, tone = 'default' }: MenuItemPro
 const iconButton =
   'pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#8b6b2e]/70 bg-[#120806]/85 text-[#fdf0a6] shadow-[0_6px_14px_rgba(0,0,0,0.6)] transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light md:h-12 md:w-12 landscape:h-10 landscape:w-10 md:landscape:h-12 md:landscape:w-12'
 
-export function GameHeader({ onMenuClick }: { onMenuClick?: () => void }) {
+export function GameHeader({ onMenuClick, tableCode, handCode }: { onMenuClick?: () => void; tableCode?: string; handCode?: string }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [showExitConfirm, setShowExitConfirm] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -102,6 +102,11 @@ export function GameHeader({ onMenuClick }: { onMenuClick?: () => void }) {
           )}
         </div>
 
+        {tableCode && (
+          <span className="pointer-events-auto select-text rounded-lg bg-surface-wood px-2 py-1 font-mono text-sm text-text-premium">
+            {tableCode.startsWith('M-') ? 'Mesa ' + tableCode.slice(2) : tableCode}{handCode && ' · Mano ' + handCode.slice(4)}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => window.dispatchEvent(new CustomEvent('open-recharge-modal'))}

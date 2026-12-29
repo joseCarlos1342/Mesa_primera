@@ -99,7 +99,7 @@ describe('support actions', () => {
     expect(rpc).toHaveBeenCalledWith('create_support_issue', {
       p_category: 'deposit_missing',
       p_message: 'El depósito no se acreditó.',
-      p_transaction_reference: 'dep-123',
+      p_transaction_reference: 'DEP-123',
       p_table_reference: null,
       p_occurred_at: '2026-07-12T12:30:00.000Z',
     })

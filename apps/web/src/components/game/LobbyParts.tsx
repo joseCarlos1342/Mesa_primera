@@ -70,6 +70,7 @@ export type TableState = 'free' | 'waiting' | 'full'
 export interface LobbyTableView {
   readonly key: string
   readonly name: string
+  readonly display_reference?: string
   readonly isPlaceholder: boolean
   readonly isCustom: boolean
   readonly occupied: number
@@ -111,6 +112,7 @@ export function LobbyTableCard({ table, busy, disabled, onPlay, onClose }: Lobby
       <div className="flex items-start justify-between gap-3">
         <h3 id={headingId} className="font-display text-[1.875rem] font-bold leading-tight text-text-premium">
           {table.name}
+          {table.display_reference && <span className="ml-2 inline-block font-mono text-base">{table.display_reference}</span>}
         </h3>
         <span className={`mt-1.5 shrink-0 rounded-full border bg-[#0a0a0a]/40 px-2.5 py-0.5 text-sm font-semibold ${look.className}`}>
           {look.label}
@@ -195,6 +197,7 @@ export function toTableView(room: {
   const isCustom = meta.isCustom === true || db?.table_category === 'custom'
   return {
     key: room.roomId,
+    display_reference: db?.display_reference,
     name: String(meta.tableName || db?.name || 'Mesa'),
     isPlaceholder,
     isCustom,

@@ -2,6 +2,7 @@
 
 import { ensureAdminWithAal2 } from './admin-guard'
 import { redis } from '@/utils/redis'
+import { findReference, normalizeReference, tracked } from '@/lib/tracking'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
@@ -69,6 +70,12 @@ export async function getPendingDeposits(requestId?: string) {
     return { error: error instanceof Error ? error.message : 'Acceso denegado' }
   }
 
+  const code = normalizeReference(requestId ?? '')
+  if (code) {
+    const hit = await findReference(supabase, code)
+    if (hit?.kind !== 'deposit') return { deposits: [] }
+    requestId = hit.id
+  }
   const requestsResult = requestId
     ? await supabase
       .from('deposit_requests')
@@ -103,7 +110,8 @@ export async function getPendingDeposits(requestId?: string) {
   const profileMap = new Map(profiles?.map(p => [p.id, p]))
   const walletMap = new Map(wallets?.map(w => [w.user_id, w.balance_cents]))
 
-  const adaptedData = requests.map((d: any) => {
+  const numbered = await tracked(supabase, 'deposit', requests, row => row.id)
+  const adaptedData = numbered.map((d) => {
     const profile = profileMap.get(d.user_id)
     const rawUsername = profile?.username || 'Jugador'
     const cleanUsername = rawUsername.startsWith('@') ? rawUsername.substring(1) : rawUsername

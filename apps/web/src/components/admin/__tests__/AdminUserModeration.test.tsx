@@ -79,7 +79,7 @@ describe('admin user moderation controls', () => {
 
   it('distingue el retiro sin fondos del que agota exactamente el saldo', () => {
     const request = (amountCents: number) => (
-      <RequestCard userName="Ana" createdAt="2026-01-02T00:00:00Z" requestId="retiro" balanceCents={250000}
+      <RequestCard userName="Ana" createdAt="2026-01-02T00:00:00Z" requestId="retiro" status="pending" balanceCents={250000}
         amountCents={amountCents} amountLabel="Retiro" direction="debit" actions={<button>Revisar</button>} />
     )
     const view = render(request(250001))

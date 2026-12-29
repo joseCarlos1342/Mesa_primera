@@ -13,6 +13,7 @@ type MessageData = {
   success: boolean | 'true' // El transporte también puede entregar un acuse inválido.
   requestId?: string
   operationId?: string
+  display_reference?: string
   retryable?: boolean
   userId?: string
   name?: string
@@ -250,20 +251,19 @@ describe('GameTransferModal', () => {
     const onClose = jest.fn()
     render(<GameTransferModal senderId="user-1" isOpen onClose={onClose} room={asRoom(room)} myChips={250000} />)
 
-    await goToAmountStep(room)
-    fireEvent.change(screen.getByLabelText('Monto a enviar'), { target: { value: '1000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    const operationId = await reachReviewAndSend(room)
 
     room.emitMessage('transfer-result', {
       success: true,
-      operationId: (room.send as jest.Mock).mock.calls.find(([type]) => type === 'transfer')![1].operationId,
+      operationId,
+      display_reference: 'TRF-9',
       recipientName: 'Ana',
       amountCents: 100000,
       newBalance: 150000,
     })
 
     expect(await screen.findByText('Transferencia exitosa')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copiar TRF-9' })).toBeVisible()
     expect(screen.getByText(/enviados a/i)).toBeInTheDocument()
     expect(screen.getByText(/Fichas restantes/i)).toBeInTheDocument()
 
@@ -543,7 +543,10 @@ describe('GameTransferModal', () => {
     const op = await reachReviewAndSend(room)
 
     room.emitMessage('transfer-result', { success: true, operationId: 'otra', amountCents: 1 })
+    room.emitMessage('transfer-result', { success: true, display_reference: 'TRF-3', amountCents: 100000 })
+    room.emitMessage('transfer-result', { success: true, operationId: op, display_reference: 'TRF-3', amountCents: 200000 })
     expect(screen.queryByText('Transferencia exitosa')).not.toBeInTheDocument()
+    expect(screen.queryByText('TRF-3')).not.toBeInTheDocument()
 
     room.emitMessage('transfer-result', { success: false, operationId: op, error: 'Error interno', retryable: true })
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))

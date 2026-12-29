@@ -137,6 +137,8 @@ export async function transferToPlayer(operationId: string, recipientId: string,
   return {
     success: true,
     operationId: data.operation_id as string,
+    ...(typeof data.display_reference === 'string' && /^TRF-[1-9]\d*$/.test(data.display_reference)
+      ? { display_reference: data.display_reference } : {}),
     senderBalanceAfter: data.sender_balance_after as number,
     recipientName: data.recipient_name as string,
     amountCents: data.amount_cents as number,

@@ -85,7 +85,7 @@ describe('ConsultasPage', () => {
     expect(visibleLabel).not.toBeNull()
     expect(visibleLabel?.className ?? '').toMatch(/hidden/)
     expect(visibleLabel?.className ?? '').toMatch(/sm:inline/)
-    expect(screen.getByText(/Ingresa un ID de transacción/)).toBeInTheDocument()
+    expect(screen.getByText(/Busca por referencia/)).toBeInTheDocument()
     expect(screen.getByText('ledger')).toBeInTheDocument()
     expect(screen.getByText('replay')).toBeInTheDocument()
     expect(screen.getByText('user')).toBeInTheDocument()
@@ -113,7 +113,7 @@ describe('ConsultasPage', () => {
     expect(screen.getByText('3 coincidencias encontradas')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /ledger movimiento inicial credit ledger-1/i })).toHaveAttribute('href', '/admin/ledger?q=ledger-1')
     expect(screen.getByRole('link', { name: /replay partida auditada seed replay-1/i })).toHaveAttribute('href', '/admin/replays/game-1')
-    expect(screen.getByRole('link', { name: /alert alerta activa critical alert-1/i })).toHaveAttribute('href', '/admin/server-log?q=alert-1')
+    expect(screen.getByRole('link', { name: /alert alerta activa critical alert-1/i })).toHaveAttribute('href', '/admin/server-log?id=alert-1')
     expect(screen.getByRole('link', { name: /abrir investigación/i })).toHaveAttribute('href', expect.stringContaining('/admin/disputes/new?q=abc-123'))
   })
 

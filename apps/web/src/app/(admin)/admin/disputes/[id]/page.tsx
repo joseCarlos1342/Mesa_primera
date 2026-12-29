@@ -57,7 +57,7 @@ export default async function DisputeDetailPage({
   return (
     <div className="space-y-4">
       <PageHeader
-        title={dispute.title}
+        title={[dispute.display_reference, dispute.title].filter(Boolean).join(" · ")}
         actions={<div className="flex gap-1.5"><StatusBadge status={dispute.status} /><PriorityBadge priority={dispute.priority} /></div>}
       />
 
@@ -125,7 +125,7 @@ export default async function DisputeDetailPage({
                   <div className="flex justify-between gap-3"><dt className="text-adm-fg-muted">Monto</dt><dd className="font-mono text-adm-fg">{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format((dispute.compensation_amount_cents ?? 0) / 100)}</dd></div>
                 </dl>
                 {dispute.compensation_reason && <p className="text-adm-fg-muted">{dispute.compensation_reason}</p>}
-                {dispute.compensation_ledger_id && <Link href={`/admin/ledger?q=${encodeURIComponent(dispute.compensation_ledger_id)}`} className="inline-block font-medium text-adm-accent hover:underline">Ver movimiento en ledger</Link>}
+                {dispute.compensation_ledger_id && <Link href={`/admin/ledger?q=${encodeURIComponent(dispute.compensation_ledger_id)}`} className="inline-block font-medium text-adm-accent hover:underline">{dispute.compensation_reference && `${dispute.compensation_reference} · `}Ver movimiento en ledger</Link>}
               </CardBody>
             </Card>
           )}

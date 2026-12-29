@@ -35,7 +35,9 @@ jest.mock('@/hooks/useWakeLock', () => ({
 }))
 
 jest.mock('@/components/game/game-header', () => ({
-  GameHeader: ({ onMenuClick }: { onMenuClick: () => void }) => <button onClick={onMenuClick}>Abrir menu</button>,
+  GameHeader: ({ onMenuClick, tableCode, handCode }: {
+    onMenuClick: () => void; tableCode?: string; handCode?: string
+  }) => <><button onClick={onMenuClick}>Abrir menu</button><span>{tableCode}</span><span>{handCode}</span></>,
 }))
 
 jest.mock('@/components/game/RulesModal', () => ({
@@ -1122,6 +1124,26 @@ describe('GameRoomPage', () => {
     expect(send).not.toHaveBeenCalledWith('abandon')
     expect(sessionStorage.getItem('reconnectionToken_room-123')).toBeNull()
     expect(push).toHaveBeenCalledWith('/lobby')
+  })
+
+  it('recupera la referencia de la sala y descarta la mano anterior al volver a empezar', async () => {
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    emitState({ phase: 'PIQUE' })
+    act(() => {
+      messageHandlers.get('room-config')?.({ references: { room: 'SAL-2', game: 'MAN-37' } })
+    })
+    expect(screen.getByText('SAL-2')).toBeVisible()
+    expect(screen.getByText('MAN-37')).toBeVisible()
+
+    emitState({ phase: 'LOBBY' })
+    emitState({ phase: 'PIQUE' })
+    expect(screen.queryByText('MAN-37')).not.toBeInTheDocument()
+    act(() => {
+      messageHandlers.get('room-references')?.({ room: 'SAL-2', table: 'M-1', game: 'MAN-38' })
+    })
+    expect(screen.getByText('M-1')).toBeVisible()
+    expect(screen.getByText('MAN-38')).toBeVisible()
   })
 
   it('maneja mensajes de pique, banda, error inline y saldo insuficiente', async () => {

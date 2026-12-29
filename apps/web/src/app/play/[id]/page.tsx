@@ -74,6 +74,9 @@ function GameRoomSession() {
   const [receipt, setReceipt] = useState<RecoveryReceipt | null>(null)
   const [recoverySecondsRemaining, setRecoverySecondsRemaining] = useState<number | null>(null)
 
+  type RoomReferences = { room?: string; table?: string; game?: string }
+  const [references, setReferences] = useState<RoomReferences>({})
+
   // Game State
   const [gameState, setGameState] = useState({
     adminPaused: false,
@@ -645,6 +648,7 @@ function GameRoomSession() {
           prevPhaseRef.current = state.phase;
           // Limpiar opción de juego solo al salir de DECLARAR_JUEGO o volver a LOBBY
           // (evita borrar un mensaje privado que llega antes del patch de cambio de fase).
+          if (state.phase === 'LOBBY' && prevPhase !== 'LOBBY') setReferences(prev => ({ ...prev, game: undefined }))
           if ((prevPhase === 'DECLARAR_JUEGO' && state.phase !== 'DECLARAR_JUEGO') || state.phase === 'LOBBY') {
             setValidJuegoOption(null);
           }
@@ -725,7 +729,9 @@ function GameRoomSession() {
         })
 
         // Configuración de la sala (chips deshabilitados, etc.)
-        listen("room-config", (config: { disabledChips?: number[] }) => {
+        listen("room-references", (value: RoomReferences) => setReferences(value))
+        listen("room-config", (config: { disabledChips?: number[]; references?: RoomReferences }) => {
+          if (config.references) setReferences(config.references)
           setDisabledChips(config.disabledChips || []);
         })
 
@@ -927,7 +933,7 @@ function GameRoomSession() {
       )}
 
       {/* HEADER */}
-      <GameHeader onMenuClick={leaveTable} />
+      <GameHeader tableCode={references.table ?? references.room} handCode={phase === 'LOBBY' ? undefined : references.game} onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
       {gameState.adminPaused && (

@@ -3,8 +3,10 @@
 import { useState, useEffect } from 'react';
 import { AlertTriangle, ShieldAlert, Wrench, HelpCircle, CheckCircle2, Send } from 'lucide-react';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
+import { Reference } from '@/components/player/Reference';
 import { Skeleton, TextareaField } from '@/components/player/PlayerUI';
 import { AuthButton } from '@/components/auth/AuthForm';
+import { labels } from '@/lib/tracking';
 import { createClient } from '@/utils/supabase/client';
 
 interface TableHelpModalProps {
@@ -23,14 +25,27 @@ const REASONS = [
 
 type Reason = typeof REASONS[number]['value'];
 
+function HelpReference({ id }: { id: string }) {
+  const [code, setCode] = useState<string>();
+  useEffect(() => {
+    let cancelled = false;
+    void labels(createClient(), 'help', [id]).then(result => {
+      if (!cancelled) setCode(result.get(id));
+    });
+    return () => { cancelled = true; };
+  }, [id]);
+  return code ? <div className="text-center">Caso · <Reference code={code} /></div> : null;
+}
+
 export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpModalProps) {
   const [reason, setReason] = useState<Reason | null>(null);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<{ id?: string } | null>(null);
   const [error, setError] = useState('');
   const [pendingRequest, setPendingRequest] = useState<{ id: string; reason: string; status: string; created_at: string } | null>(null);
   const [loading, setLoading] = useState(true);
+  const requestId = sent?.id ?? pendingRequest?.id;
 
   // Check for existing pending request when modal opens
   useEffect(() => {
@@ -65,7 +80,7 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
       setReason(null);
       setMessage('');
       setSending(false);
-      setSent(false);
+      setSent(null);
       setError('');
     }
   }, [isOpen]);
@@ -75,14 +90,14 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
     setError('');
 
     const supabase = createClient();
-    const { error: insertError } = await supabase
+    const { data, error: insertError } = await supabase
       .from('table_help_requests')
       .insert({
         user_id: userId,
         room_id: roomId,
         reason: selectedReason,
         message: message.trim() || null,
-      });
+      }).select('id').single();
 
     if (insertError) {
       setError('No se pudo enviar la solicitud. Intenta de nuevo.');
@@ -91,7 +106,7 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
     }
 
     setSending(false);
-    setSent(true);
+    setSent({ id: data?.id });
   }
 
   const statusLabel: Record<string, string> = {
@@ -126,6 +141,7 @@ export function TableHelpModal({ isOpen, onClose, roomId, userId }: TableHelpMod
         </div>
       )}
 
+      {!loading && requestId && <HelpReference key={requestId} id={requestId} />}
       {!loading && pendingRequest && !sent && (
         <div role="status" className="rounded-lg border border-[#8b6b2e]/60 bg-[#0a2c20]/70 px-4 py-4">
           <p className="flex items-center gap-2 text-base font-semibold text-brand-gold-light">

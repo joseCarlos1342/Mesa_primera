@@ -26,7 +26,7 @@ describe('TransferModal', () => {
     mockGetAvatarSvg.mockReturnValue(null)
     mockLookupUserByPhone.mockResolvedValue({ user: { id: 'user-2', username: 'AsDelDestino', avatar_url: null, level: 8 } } as never)
     mockTransferToPlayer.mockImplementation(async (operationId, _recipient, amountCents) => ({
-      success: true, operationId, amountCents, senderBalanceAfter: 150000, recipientName: 'Ana',
+      success: true, operationId, display_reference: 'TRF-1', amountCents, senderBalanceAfter: 150000, recipientName: 'Ana',
     }))
   })
 
@@ -181,6 +181,7 @@ describe('TransferModal', () => {
 
     await waitFor(() => {
       expect(mockTransferToPlayer).toHaveBeenCalledWith(expect.stringMatching(UUID), 'user-2', 100000, 'user-1')
+      expect(screen.getByText('TRF-1')).toBeVisible()
       expect(screen.getByText(/transferencia exitosa/i)).toBeInTheDocument()
     })
 
@@ -393,6 +394,21 @@ describe('TransferModal', () => {
     expect(await screen.findByText('Saldo insuficiente')).toBeVisible()
     expect(sessionStorage).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled()
+  })
+
+  it('no muestra el recibo de otra orden y reintenta con la misma clave', async () => {
+    mockTransferToPlayer.mockResolvedValueOnce({
+      success: true, operationId: 'otra', display_reference: 'TRF-7',
+      recipientName: 'AsDelDestino', amountCents: 100000, senderBalanceAfter: 175000,
+    })
+    render(<TransferModal senderId="user-1" isOpen onClose={jest.fn()} currentBalance={275000} />)
+    await reachReview()
+    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
+    const retry = await screen.findByRole('button', { name: /^reintentar$/i })
+    expect(screen.queryByText('TRF-7')).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    expect(await screen.findByText('TRF-1')).toBeVisible()
+    expect(mockTransferToPlayer.mock.calls[1]).toEqual(mockTransferToPlayer.mock.calls[0])
   })
 
   it('genera una operación nueva si se vuelve a cambiar el monto', async () => {

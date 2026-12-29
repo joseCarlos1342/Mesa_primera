@@ -3,6 +3,7 @@
 import { ensureAdminWithAal2 } from './admin-guard'
 import { adminPageRange } from "@/lib/admin-pagination";
 
+import { tracked, type Tracked } from '@/lib/tracking'
 import { createClient } from "@/utils/supabase/server";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
@@ -32,6 +33,7 @@ export type TableFinancials = {
 };
 
 export type LobbyTable = {
+  display_reference?: string;
   id: string;
   name: string;
   game_type: string;
@@ -123,7 +125,8 @@ export async function getTablesList(category?: TableCategory, page?: number) {
   const { data: tables, error } = await query;
 
   if (error) throw error;
-  return (tables || []).map(t => ({
+  const numbered = await tracked(supabase, 'table', tables ?? [], t => t.id);
+  return numbered.map(t => ({
     ...t,
     active_games: Array.isArray(t.games) ? (t.games[0] as any)?.count || 0 : (t.games as any)?.count || 0
   }));
@@ -140,7 +143,7 @@ const roomOverview = z.object({
   })),
 });
 
-export type AdminGameView = z.infer<typeof roomOverview>;
+export type AdminGameView = z.infer<typeof roomOverview> & Tracked;
 
 async function engineRequest(command: Record<string, string>) {
   const supabase = await createClient();
@@ -181,7 +184,7 @@ export async function getActiveGames(options: { requireComplete?: boolean } = {}
   if (!result.ok || !result.rooms) throw new Error("No se recibió la lista de salas.");
   const { rooms, complete } = result;
   if (options.requireComplete && complete !== true) throw new Error("Lista de salas incompleta.");
-  return rooms;
+  return tracked(await createClient(), 'room', rooms, room => room.id);
 }
 
 // La mutación ya fue confirmada. Un fallo posterior de auditoría no debe
@@ -455,6 +458,7 @@ export async function getLobbyTables(): Promise<{ common: LobbyTable[]; custom: 
     tables = (data || []) as LobbyTable[];
   }
 
+  tables = await tracked(supabase, 'table', tables, t => t.id);
   return {
     common: tables.filter(t => t.table_category === 'common'),
     custom: tables.filter(t => t.table_category === 'custom'),

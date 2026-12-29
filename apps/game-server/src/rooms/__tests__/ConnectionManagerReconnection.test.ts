@@ -8,6 +8,7 @@ import { Player } from '../../schemas/GameState';
 import { hasWalletCursor, setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
+import { handleRequestResync } from '../commands/RoomLifecycleCommand';
 import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleSanctionKick } from '../commands/AdminCommand';
 import { SupabaseService } from '../../services/SupabaseService';
 import { onWaitingRoomPlayerRemoved, checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
@@ -450,6 +451,33 @@ describe('ConnectionManager reconexión', () => {
     await expect(handleConnectionJoin(room, joined, { userId: 'user-3', chips: 10_000_000 })).rejects.toThrow(/roster|recuperación/i);
     expect([...data.state.players.keys()]).toEqual(['p1', 'p2']);
     expect(data.clientMap.has('p3')).toBe(false);
+  });
+
+  it('recupera el código de la mano una sola vez al reconectar durante la gracia', async () => {
+    const { room, oldClient, newClient, resolve } = setup();
+    room.references = { room: 'SAL-3', table: 'M-2', game: 'MAN-42' };
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    const configs = vi.mocked(newClient.send).mock.calls.filter(([name]) => name === 'room-config');
+    expect(configs).toEqual([['room-config', expect.objectContaining({ references: room.references })]]);
+  });
+
+  it('omite la mano en espera y excluye al espectador al resincronizar', () => {
+    const { data, room, oldClient } = setup();
+    room.references = { room: 'SAL-3', table: 'M-2', game: 'MAN-42' };
+    data.state.phase = 'LOBBY';
+    data.clientMap.set(oldClient.sessionId, oldClient);
+    Object.assign(data, { sendPrivateCards: vi.fn() });
+    handleRequestResync(room, oldClient);
+    expect(oldClient.send).toHaveBeenCalledWith('room-config', expect.objectContaining({
+      references: { room: 'SAL-3', table: 'M-2', game: undefined },
+    }));
+    vi.mocked(oldClient.send).mockClear();
+    data.state.phase = 'PIQUE';
+    data.spectators.set(oldClient.sessionId, oldClient);
+    handleRequestResync(room, oldClient);
+    expect(oldClient.send).not.toHaveBeenCalled();
   });
 
   it('PIQUE conserva turno y reanuda timer tras reconexión nativa durante gracia', async () => {
