@@ -8,6 +8,18 @@ Solo en `beta1-demo`, el jugador dispone de un envío de prueba en toda la campa
 - **Mesa.** Ambos en la misma sala de espera antes de la cuenta atrás. El servidor resuelve la sesión seleccionada y pasa a `transfer_beta_table` los identificadores privados de reserva y el apodo del destinatario. La base comprueba que corresponde a esa cuenta.
 - **Confirmación.** Las dos RPC usan `beta_transfer_internal`. Se bloquean las cuentas por orden de identificador, se concilian los saldos y se comprueba la campaña. Débito, crédito, saldos y recibo se confirman juntos. El mismo identificador de operación y los mismos datos recuperan el recibo original. Ante incertidumbre en mesa se suspende el reparto hasta confirmar el envío o liberar ambas reservas. Ver [E-020](../game/GAME_SCENARIOS.md) y [seguimiento §33](../product/BETA1_SEGUIMIENTO.md).
 
+La [confirmación de Beta 1](../../supabase/migrations/20261229131407_confirmar_envio_beta1.sql) coteja los asientos, los saldos y la referencia de soporte antes de devolver el éxito. Un fallo revierte la operación sin consumir el envío de la campaña. Los participantes solo pueden consultar el identificador de operación, las cuentas, el importe, el origen y la fecha de los recibos con ambos asientos verificados. El saldo del emisor solo se devuelve al propio emisor.
+
+La [prueba concurrente](../../supabase/tests/20261229131407_confirmar_envio_beta1_races.test.sql) comprueba que otra sesión pueda completar una orden revertida y que los reintentos posteriores devuelvan un solo recibo, con dos movimientos y un aviso.
+
+### Actualización de fichas en Beta 1
+
+Mientras una pantalla está abierta, [la web](../../apps/web/src/components/wallet/wallet-updates.tsx) escucha los cambios de la billetera de la cuenta activa en Supabase Realtime. El aviso solo dispara una lectura con la sesión del jugador. La aplicación comprueba la moneda `DEMO` y el saldo antes de actualizar Mesas. Inicio, Billetera y la pantalla de recarga pendiente comparan `wallets.updated_at` con la revisión que se mostró. Si cambió, el servidor vuelve a cargar saldo, cupos y recibos juntos, incluso cuando dos movimientos dejaron el mismo saldo.
+
+Historial compara el último movimiento demo en orden de `ledger.sequence`. Así puede seguir consultándose tras el cierre sin activar una bienvenida. La aplicación vuelve a comprobar los datos al recuperar la conexión o mostrar la pestaña. Si el canal está caído o la lectura falla, vuelve a comprobar cada ocho segundos mientras la pestaña esté visible. Cerrar sesión o cambiar de cuenta descarta las respuestas pendientes.
+
+Si el jugador usa el cupo en la mesa mientras tiene otra orden abierta en la billetera, la confirmación anterior deja de estar disponible. Una operación en curso conserva la espera de su propio recibo. El [ensayo de dos cuentas](../testing/TESTING.md#envíos-entre-billetera-y-mesa-en-beta-1) comprueba ambos sentidos y el límite compartido.
+
 ## Protocolo de la versión estable
 
 Estado: **implementado y ensayado en local, con el interruptor apagado**. La migración `20261205000000_safe_player_transfers.sql` no está aplicada en Supabase remoto.

@@ -9,10 +9,12 @@ jest.mock('@/app/actions/wallet', () => ({ getWalletData: jest.fn(), claimBetaRe
 const claim = jest.mocked(claimBetaRecharge)
 const receipt = { id: 'a342e298-589a-4fef-b8e4-b81e797cc59d', balanceAfter: 2_700_000_075 }
 const wallet = { currency: 'DEMO', balance_cents: 1_100_000_000 }
+const sync = { userId: 'player', updatedAt: '2026-12-14T12:00:00Z' }
+jest.mock('@/components/wallet/wallet-updates', () => ({ WalletUpdates: () => <span data-testid="sync" /> }))
 const confirmButton = () => screen.getByRole('button', { name: /confirmar recarga/i })
 beforeEach(() => {
   jest.resetAllMocks()
-  jest.mocked(getWalletData).mockResolvedValue({ wallet, transactions: [] })
+  jest.mocked(getWalletData).mockResolvedValue({ wallet, transactions: [], sync })
 })
 
 it('exige confirmación, ignora doble toque y muestra únicamente el saldo confirmado', async () => {
@@ -20,6 +22,7 @@ it('exige confirmación, ignora doble toque y muestra únicamente el saldo confi
   claim.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ receipt }) }))
   render(await RechargePage())
   expect(screen.getByText('16.000.000')).toBeInTheDocument()
+  expect(screen.getByTestId('sync')).toBeInTheDocument()
   expect(screen.getByText(/una sola vez/i)).toBeInTheDocument()
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(claim).not.toHaveBeenCalled()
@@ -52,12 +55,13 @@ it('tras un acuse perdido y un rechazo conserva la referencia y ofrece el histor
 })
 
 it('al volver al enlace muestra el recibo anterior sin consumir otro cupo', async () => {
-  jest.mocked(getWalletData).mockResolvedValueOnce({ wallet, transactions: [{
+  jest.mocked(getWalletData).mockResolvedValueOnce({ wallet, sync, transactions: [{
     id: receipt.id, type: 'demo_recharge', amount_cents: 1_600_000_000, status: 'completed',
     direction: 'credit', created_at: '2026-12-14T12:00:00Z', balance_after_cents: receipt.balanceAfter,
   }] })
   render(await RechargePage())
   expect(screen.getByText(receipt.id)).toBeInTheDocument()
+  expect(screen.queryByTestId('sync')).toBeNull()
   expect(screen.getByText(/ya utilizaste/i)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /confirmar/i })).toBeNull()
   expect(claim).not.toHaveBeenCalled()

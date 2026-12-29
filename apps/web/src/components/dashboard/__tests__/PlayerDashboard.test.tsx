@@ -9,6 +9,10 @@ jest.mock('@/app/actions/wallet', () => ({
   getWalletData: jest.fn(),
 }))
 
+jest.mock('../../wallet/wallet-updates', () => ({
+  WalletUpdates: ({ sync }: { sync: { updatedAt: string } }) => <span>{sync.updatedAt}</span>,
+}))
+
 jest.mock('../../wallet/TransactionModal', () => ({
   TransactionModal: ({ isOpen, transaction, onClose }: { isOpen: boolean; transaction: { id?: string } | null; onClose: () => void }) => (
     <div data-testid="transaction-modal">
@@ -22,6 +26,7 @@ jest.mock('../../wallet/TransactionModal', () => ({
 const mockGetWalletData = getWalletData as jest.MockedFunction<typeof getWalletData>
 
 const initialData = {
+  sync: { userId: 'user-1', updatedAt: 'revisión del inicio' },
   wallet: { balance_cents: 125000 },
   transactions: [
     { id: 'tx-1', type: 'demo_welcome', status: 'completed', amount_cents: 50000, created_at: '2025-01-01T10:00:00.000Z' },
@@ -69,6 +74,7 @@ describe('PlayerDashboard', () => {
     expect(screen.getByText('1.250')).toBeInTheDocument()
     // Datos iniciales válidos: no se repite la petición.
     expect(mockGetWalletData).not.toHaveBeenCalled()
+    expect(screen.getByText('revisión del inicio')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /jugar ahora/i })).toHaveAttribute('href', '/lobby')
     expect(screen.getByRole('link', { name: /recargar fichas demo/i })).toHaveAttribute('href', '/wallet/recharge')
     expect(screen.queryByRole('link', { name: /retirar/i })).not.toBeInTheDocument()

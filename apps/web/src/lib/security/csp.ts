@@ -1,4 +1,5 @@
 import { BETA_SUPABASE_ORIGIN, isLocalSupabase } from './beta-target'
+import { configuredGameServerUrl } from '../game-server-url'
 
 type BuildContentSecurityPolicyOptions = {
   nonce: string
@@ -39,7 +40,8 @@ export function buildContentSecurityPolicy({
   isDevelopment,
   allowTutorial = false,
 }: BuildContentSecurityPolicyOptions) {
-  const gameServerOrigin = normalizeOrigin(process.env.GAME_SERVER_URL, defaultGameServerOrigin)
+  // Colyseus negocia por HTTP antes de abrir el WebSocket.
+  const gameServerOrigin = normalizeOrigin(configuredGameServerUrl(), defaultGameServerOrigin).replace(/^ws/, 'http')
   const socketOrigin = normalizeOrigin(process.env.SOCKET_URL, defaultSocketOrigin)
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const allowLocal = isDevelopment || process.env.MESA_BETA_TARGET === 'local'

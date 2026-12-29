@@ -2,9 +2,10 @@ import { getWalletData } from '@/app/actions/wallet'
 import { betaEndPanel } from '@/components/player/beta-end'
 import { PageHeader } from '@/components/player/PlayerUI'
 import { RechargePanel } from '@/components/wallet/RechargePanel'
+import { WalletUpdates } from '@/components/wallet/wallet-updates'
 
 export default async function RechargePage() {
-  const { wallet, transactions, error } = await getWalletData()
+  const { wallet, transactions, error, sync } = await getWalletData()
   const previous = transactions?.find(tx => tx.type === 'demo_recharge')
   if (error || !wallet) {
     const panel = await betaEndPanel()
@@ -12,6 +13,7 @@ export default async function RechargePage() {
   }
   return (
     <div className="max-w-xl">
+      {sync && !previous && <WalletUpdates sync={sync} />}
       <PageHeader
         title="Recarga gratuita"
         back={{ href: '/wallet', label: 'Billetera' }}

@@ -13,6 +13,8 @@ import { Card } from "@/components/admin/ui/card";
 import { EmptyState } from "@/components/admin/ui/empty-state";
 import { PageHeader } from "@/components/admin/ui/page-header";
 import { SegmentedTabs } from "@/components/admin/ui/segmented-tabs";
+import { AdminPagination } from "@/components/admin/AdminPagination";
+import { ADMIN_PAGE_SIZE, adminPage } from "@/lib/admin-pagination";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -21,7 +23,14 @@ type PageProps = {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }
 
-type UserRow = Awaited<ReturnType<typeof getUsersList>>[number] & { sharesDevice: boolean };
+type UserRow = Awaited<ReturnType<typeof getUsersList>>[number];
+
+function directoryHref(query: string, page: number) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (page > 1) params.set("pagina", String(page));
+  return params.size ? `/admin/users?${params}` : "/admin/users";
+}
 
 function Avatar({ user }: { user: UserRow }) {
   return (
@@ -63,7 +72,7 @@ function Status({ user }: { user: UserRow }) {
       <Badge tone="success" dot>Activo</Badge>
       {user.sharesDevice && (
         <Badge tone="warning">
-          <span className="inline-flex items-center gap-1"><Smartphone className="size-3" aria-hidden /> Multi-cuenta sospechosa</span>
+          <span className="inline-flex items-center gap-1"><Smartphone className="size-3" aria-hidden /> Dispositivo compartido</span>
         </Badge>
       )}
     </div>
@@ -72,12 +81,14 @@ function Status({ user }: { user: UserRow }) {
 
 export default async function AdminUsersPage(props: PageProps) {
   const searchParams = await props.searchParams;
-  const q = typeof searchParams.q === 'string' ? searchParams.q.toLowerCase() : '';
+  const query = typeof searchParams.q === 'string' ? searchParams.q : '';
+  const q = query.toLowerCase();
+  const page = adminPage(searchParams.pagina);
   const header = (
     <PageHeader
       title="Usuarios"
       description="Jugadores, saldos, sanciones y señales de multi-cuenta."
-      actions={<UserSearch />}
+      actions={<UserSearch key={String(q === "fraud")} />}
     >
       <SegmentedTabs
         label="Filtro de usuarios"
@@ -111,18 +122,8 @@ export default async function AdminUsersPage(props: PageProps) {
     );
   }
 
-  // Detección básica de fraude: usuarios que comparten huella de dispositivo
-  const deviceCounts = new Map<string, number>();
-  users.forEach(u => {
-     u.devices?.forEach(d => {
-       if (d.fingerprint) {
-         deviceCounts.set(d.fingerprint, (deviceCounts.get(d.fingerprint) || 0) + 1);
-       }
-     });
-  });
-
   if (q === 'fraud') {
-    users = users.filter(u => u.devices?.some(d => (deviceCounts.get(d.fingerprint) || 0) > 1));
+    users = users.filter(u => u.sharesDevice);
   } else if (q) {
     users = users.filter(u =>
       u.display_name.toLowerCase().includes(q) ||
@@ -132,10 +133,9 @@ export default async function AdminUsersPage(props: PageProps) {
     );
   }
 
-  const rows: UserRow[] = users.map(u => ({
-    ...u,
-    sharesDevice: u.devices?.some(d => (deviceCounts.get(d.fingerprint) || 0) > 1) ?? false,
-  }));
+  // El servidor compara los titulares antes de aplicar el filtro y la paginación.
+  const start = (page - 1) * ADMIN_PAGE_SIZE;
+  const rows = users.slice(start, start + ADMIN_PAGE_SIZE);
 
   const columns: ColumnDef<UserRow>[] = [
     { key: "user", header: "Usuario", render: (user) => <Identity user={user} /> },
@@ -184,7 +184,7 @@ export default async function AdminUsersPage(props: PageProps) {
         columns={columns}
         data={rows}
         keyExtractor={(user) => user.id}
-        emptyMessage={q ? "Ningún usuario coincide" : "No hay usuarios registrados."}
+        emptyMessage={page > 1 ? "No hay usuarios en esta página" : q ? "Ningún usuario coincide" : "No hay usuarios registrados."}
         emptyIcon={<Users />}
         rowClassName={(user) => user.is_banned ? 'bg-adm-danger/5' : ''}
         renderCard={(user) => (
@@ -210,6 +210,10 @@ export default async function AdminUsersPage(props: PageProps) {
             )}
           </div>
         )}
+      />
+      <AdminPagination
+        label="Páginas del directorio" page={page} count={Math.max(0, users.length - start)}
+        href={(target) => directoryHref(query, target)}
       />
     </div>
   );

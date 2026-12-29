@@ -76,6 +76,26 @@ def case_ids(cases):
     return {(c["file"], c["line"], c["title"], c["project"]) for c in cases}
 
 
+def prepare_browser_replay(env, browser_suite):
+    """El recorrido del panel exige una repetición terminada, incluso en un clon vacío."""
+    require(env.get("PGHOST") == "127.0.0.1" and env.get("PGPORT") == "54322"
+            and env.get("PGDATABASE") == "postgres" and not env.get("PGHOSTADDR")
+            and not env.get("PGSERVICE"), "La preparación requiere el clon local")
+
+    def has_replay():
+        check = sp.run(["psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-c",
+                        "select exists(select from public.game_replays r "
+                        "join public.games g on g.id=r.game_id where g.status='finished')"],
+                       env=env, capture_output=True)
+        require(check.returncode == 0 and check.stdout.strip() in (b"t", b"f"),
+                "No se pudo comprobar el inventario de repeticiones del clon")
+        return check.stdout.strip() == b"t"
+
+    if not has_replay():
+        browser_suite("preparar-repeticion", ["qa-etapa3-lote12.spec.ts"], env, 1)
+        require(has_replay(), "ID-36 terminó sin preparar una repetición para el panel")
+
+
 def discover(selector, minimum):
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "lista.json"
@@ -257,6 +277,8 @@ def exercise(work, mode, sha, evidence):
             expected = None
             for number in range(1, 2 if mode == "once" else 11):
                 expected = browser_suite(f"multijugador-{number}", ["--grep", "@multiplayer"], env, 12, expected)
+        if mode == "browser":
+            prepare_browser_replay(env, browser_suite)
         if mode in ("full", "browser", "once"):
             browser_suite("navegador", ["--grep-invert", "@multiplayer"],
                           dict(env, E2E_LOCAL_FIXTURES="player,admin,deal"), 60)

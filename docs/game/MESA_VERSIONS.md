@@ -7,6 +7,18 @@ Este archivo se actualiza con cada fix o mejora del motor de juego. El versionad
 - **MINOR**: corrección o adición de escenarios de juego
 - **PATCH**: corrección de bugs visuales, animaciones o ajustes menores
 
+## v4.13.0-beta.1 · 2026-12-29 · propuesta local, sin publicar
+
+En [E-009](GAME_SCENARIOS.md#e-009-empate-residual--división-de-cada-pozo), la liquidación comprueba el recibo del premio antes de reintentarlo. ID-27 cubre el cambio de titular, una comisión ausente y dos solicitudes concurrentes. La mejora requiere la [migración compartida de premios](../../supabase/migrations/20261229123038_validar_recibo_premio.sql).
+
+## v4.12.0-beta.1 · 2026-12-29 · propuesta local, sin publicar
+
+En [E-013](GAME_SCENARIOS.md#e-013-gracia-de-reconexión-durante-pique), solo la conexión vigente puede actuar o pedir sus cartas. La anterior deja de recibirlas durante la gracia y sus mensajes tardíos no ocupan ni liberan el asiento. Se limita la frecuencia de sincronización por conexión y se devuelve la decisión privada de paso al reconectar.
+
+## v4.11.0-beta.1 · 2026-12-28 · propuesta local, sin publicar
+
+E-019 permite que dos titulares recuperen sus asientos a la vez en una mesa llena aunque pierdan el token corto. El servidor mantiene el aforo del catálogo, los 60 segundos de gracia y el control del dispositivo vigente. Las conexiones temporales no habilitan otras plazas de juego o de supervisión.
+
 ---
 
 ## v4.10.0-beta.1 · 2026-12-15 · propuesta local, sin publicar

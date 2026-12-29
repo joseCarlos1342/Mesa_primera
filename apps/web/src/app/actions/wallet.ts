@@ -4,12 +4,11 @@ import { tracked } from '@/lib/tracking'
 
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-import { BETA_CREDIT_CENTS, betaTransferAmount } from '@/lib/beta-credits'
+import { BETA_CREDIT_CENTS, betaMovementTypes, betaTransferAmount } from '@/lib/beta-credits'
 import { prepareBetaPlayer } from '@/lib/security/beta-campaign'
 import { checkDistributedRateLimit, getClientIp } from '@/utils/redis'
 import { createClient } from '@/utils/supabase/server'
 
-const movementTypes = ['demo_welcome', 'demo_recharge', 'demo_transfer'] as const
 const movement = z.object({
   id: z.uuid(),
   created_at: z.iso.datetime({ offset: true }),
@@ -40,7 +39,7 @@ async function readMovements(supabase: Awaited<ReturnType<typeof createClient>>,
     const query = supabase.from('ledger')
       .select('id,type,amount_cents,direction,balance_after_cents,created_at,sequence')
       .eq('user_id', userId)
-      .in('type', movementTypes)
+      .in('type', betaMovementTypes)
       .order('sequence', { ascending: false })
     if (before !== undefined) query.lt('sequence', before)
     const { data, error } = await query.limit(pageSize)
@@ -80,7 +79,11 @@ export async function getWalletData() {
     if ('error' in movements) return { error: movements.error }
     const current = await readBalance()
     if (current && wallet.updated_at === current.updated_at && wallet.balance_cents === current.balance_cents) {
-      return { wallet: { currency: wallet.currency, balance_cents: wallet.balance_cents }, transactions: movements.transactions }
+      return {
+        wallet: { currency: wallet.currency, balance_cents: wallet.balance_cents },
+        transactions: movements.transactions,
+        sync: { userId, updatedAt: wallet.updated_at },
+      }
     }
     wallet = current
   }
@@ -92,7 +95,11 @@ export async function getWalletHistory() {
   const { data: { user }, error } = await supabase.auth.getUser()
   if (error || !user) return { error: 'Inicia sesión para consultar tus movimientos.' }
   const result = await readMovements(supabase, user.id)
-  return 'error' in result ? { error: result.error } : { transactions: result.transactions }
+  if ('error' in result) return { error: result.error }
+  return {
+    transactions: result.transactions,
+    sync: { userId: user.id, movementId: result.transactions[0]?.id ?? null },
+  }
 }
 
 const rechargeReceipt = z.object({

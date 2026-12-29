@@ -35,7 +35,7 @@ describe('admin small controls', () => {
     window.alert = jest.fn()
     mockUseRouter.mockReturnValue({ replace, refresh } as unknown as ReturnType<typeof useRouter>)
     mockUsePathname.mockReturnValue('/admin/users')
-    mockUseSearchParams.mockReturnValue(new URLSearchParams('page=2&q=ana') as unknown as ReturnType<typeof useSearchParams>)
+    mockUseSearchParams.mockReturnValue(new URLSearchParams('page=2&q=ana&pagina=3') as unknown as ReturnType<typeof useSearchParams>)
     mockDeleteTable.mockResolvedValue({ success: true })
     mockToggleTableActive.mockResolvedValue({ success: true })
   })

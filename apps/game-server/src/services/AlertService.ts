@@ -189,13 +189,13 @@ export class AlertService {
     });
   }
 
-  static collusion(pairs: { player_1: string; player_2: string; count: number }[]) {
-    AlertService.emit({
-      severity: 'warning',
-      category: 'collusion',
-      title: `Sospecha de colusión (${pairs.length} pares)`,
-      message: pairs.map(p => `${p.player_1} ↔ ${p.player_2} (${p.count}x)`).join(', '),
-      metadata: { pairs },
+  static integrityScanFailed(): Promise<void> {
+    const day = new Date().toISOString().slice(0, 10);
+    return AlertService.emitAsync({
+      severity: 'critical',
+      category: 'system',
+      title: 'No se pudo verificar la integridad de las partidas',
+      dedupe_key: `integrity-scan:${day}`,
     });
   }
 }

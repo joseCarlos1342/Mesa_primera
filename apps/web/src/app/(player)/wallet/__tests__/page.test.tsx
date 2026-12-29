@@ -6,6 +6,10 @@ jest.mock('@/app/actions/wallet', () => ({
   getWalletData: jest.fn(),
 }))
 
+jest.mock('@/components/wallet/wallet-updates', () => ({
+  WalletUpdates: ({ sync }: { sync: { updatedAt: string } }) => <span>{sync.updatedAt}</span>,
+}))
+
 jest.mock('@/components/wallet/WalletContent', () => ({
   WalletContent: ({ wallet, transactions }: { wallet: unknown; transactions: unknown[] }) => (
     <div data-testid="wallet-content">
@@ -24,12 +28,14 @@ describe('WalletPage', () => {
   it('renderiza WalletContent con wallet y transacciones', async () => {
     mockGetWalletData.mockResolvedValue({
       wallet: { balance_cents: 50000 },
+      sync: { userId: 'user-1', updatedAt: 'revisión de billetera' },
       transactions: [{ id: 'tx-1' }, { id: 'tx-2' }],
     } as never)
 
     render(await WalletPage())
 
     expect(screen.getByTestId('wallet-content')).toHaveTextContent('Wallet: loaded Transactions: 2')
+    expect(screen.getByText('revisión de billetera')).toBeInTheDocument()
   })
 
   it('renderiza WalletContent con transacciones vacías cuando transactions es undefined', async () => {

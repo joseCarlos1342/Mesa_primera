@@ -122,7 +122,7 @@ B1 utiliza fichas de demostración. Los módulos incluyen las respuestas de bloq
 | [admin-sanctions.ts](../../apps/web/src/app/actions/admin-sanctions.ts) | `createSanction`, `revokeSanction`, `getActiveSanctions`, `checkAccountEligibility`, `checkTableAccess` | [admin-sanctions.test.ts](../../apps/web/src/app/actions/__tests__/admin-sanctions.test.ts) |
 | [admin-search.ts](../../apps/web/src/app/actions/admin-search.ts) | `globalSearch` | [admin-search.test.ts](../../apps/web/src/app/actions/__tests__/admin-search.test.ts) |
 | [admin-security.ts](../../apps/web/src/app/actions/admin-security.ts) | `getAdminSecuritySnapshot`, `requestAdminPasswordReset`, `completeAdminPasswordReset`, `requestAdminEmailChange`, `resetAdminTotpFactor`, `rotateAdminRecoveryCodes`, `revokeOtherAdminSessions`, `signOutAllAdminSessions` | [admin-security.test.ts](../../apps/web/src/app/actions/__tests__/admin-security.test.ts) |
-| [admin-server-alerts.ts](../../apps/web/src/app/actions/admin-server-alerts.ts) | `getServerAlerts`, `resolveAlert`, `getUnresolvedAlertCount` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
+| [admin-server-alerts.ts](../../apps/web/src/app/actions/admin-server-alerts.ts) | `getServerAlerts`, `resolveAlert`, `reviewCollusion`, `getUnresolvedAlertCount` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
 | [admin-settings.ts](../../apps/web/src/app/actions/admin-settings.ts) | `getRulebook`, `updateRulebook` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
 | [admin-supervision.ts](../../apps/web/src/app/actions/admin-supervision.ts) | `generateSupervisionToken` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
 | [admin-tables.ts](../../apps/web/src/app/actions/admin-tables.ts) | `getTablesList`, `getActiveGames`, `setGameStatus`, `kickPlayer`, `createTable`, `createCustomTable`, `updateTable`, `toggleTableActive`, `deleteTable`, `cleanupStaleGames`, `getTableFinancials`, `getLobbyTables` | [admin-ledger-and-tables.test.ts](../../apps/web/src/app/actions/__tests__/admin-ledger-and-tables.test.ts) |
@@ -189,6 +189,8 @@ La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el 
 
 `adjustUserBalance` rechaza los ajustes en B1.
 
+El resumen y el directorio usan [la misma comparación de dispositivos](../../apps/web/src/lib/admin-shared-devices.ts). Se compara la huella de texto o el campo `hash` del registro JSON, sin incluir la fecha de conexión. Una cuenta se marca una vez si comparte un valor no vacío con otro titular. El directorio consulta lotes de hasta 500 perfiles por fecha e identificador. Si cambia el total, falta un lote o se repite un titular, se interrumpe la consulta para evitar señales parciales. El directorio devuelve `sharesDevice` y excluye las huellas y los identificadores de los dispositivos. Si la consulta del resumen falla o recibe menos filas de las que contó la base, el indicador queda sin verificar. La señal orienta la revisión manual y no activa sanciones.
+
 ### `admin-wallet.ts`
 
 `processTransaction` rechaza los pagos y `getPendingDeposits` devuelve una lista vacía. Las rutas de depósitos y retiros responden 404.
@@ -199,14 +201,16 @@ La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el 
 
 | Función exportada | Parámetros | Retorno | Descripción |
 |---|---|---|---|
-| `getTablesList(category?)` | `TableCategory?` | `Promise<Table[]>` | Lista mesas y su conteo de partidas |
+| `getTablesList(category?, page?)` | `TableCategory?`, `number?` | `Promise<Table[]>` | Ordena el catálogo paginado por posición y después por identificador. |
 | `getActiveGames()` | — | `Promise<AdminGameView[]>` | Salas del motor con datos operativos |
 | `createTable(input)` | `{ name, max_players?, game_type?, lobby_slot? }` | `Promise<{ success: true }>` | Crea una mesa común con configuración financiera fija |
 | `createCustomTable(input)` | `{ name, max_players, min_entry_cents, min_pique_cents, disabled_chips, game_type? }` | `Promise<{ success: true }>` | Crea una mesa personalizada y valida sus montos y fichas |
 | `updateTable(tableId, data)` | `string`, campos editables de `tables` | `Promise<{ success: true }>` | Actualiza una mesa; bloquea campos financieros en mesas comunes y valida los de mesas personalizadas |
 | `setGameStatus(target, status)` | sala y partida, estado | Confirmación | Pausa, reanuda o cierra la sala |
 | `kickPlayer(target, playerId)` | sala y partida, sesión | Confirmación | Retira a un jugador conforme a E-010 |
-| `getTableFinancials()` | — | `Promise<TableFinancials[]>` | Agregados financieros por mesa (rake, apuestas, créditos) |
+| `getTableFinancials(page?)` | `number?` | `Promise<TableFinancials[]>` | Ordena por última actividad, con los valores nulos al final y el identificador de mesa para desempatar. |
+
+En `/admin/tables`, los parámetros `catalogo` y `resultados` comienzan en 1 y se conservan por separado. La [paginación](../../apps/web/src/lib/admin-pagination.ts) solicita 21 filas por consulta. La vista muestra 20 y usa la última únicamente para decidir si ofrece **Siguiente**. El motor entrega las salas en vivo por una vía independiente.
 
 **Denominaciones de fichas válidas** (`VALID_CHIP_DENOMS`):
 
@@ -318,9 +322,14 @@ logAdminAction(
 
 | Función exportada | Parámetros | Retorno | Descripción |
 |---|---|---|---|
-| `getServerAlerts(limit?)` | `number = 100` | `Promise<ServerAlert[]>` | Lista alertas del sistema ordenadas por fecha |
-| `resolveAlert(alertId)` | `string` | `Promise<void>` | Marca alerta como resuelta y registra en auditoría |
-| `getUnresolvedAlertCount()` | — | `Promise<number>` | Conteo rápido para el badge del dashboard |
+| `getServerAlerts(input?)` | `AlertFilters` | `Promise<AlertPage>` | Devuelve hasta 50 avisos, categorías, indicador de página siguiente y resumen cuando corresponde |
+| `resolveAlert(alertId)` | `string` | `Promise<string>` | Devuelve la fecha de cierre confirmada por el servidor |
+| `reviewCollusion(alertId, outcome)` | `string`, `ReviewOutcome` | `Promise<ReviewReceipt \| null>` | Devuelve el resultado, la fecha de cierre y el expediente si se abrió. `null` indica una decisión previa diferente |
+| `getUnresolvedAlertCount()` | — | `Promise<number>` | Cuenta los avisos pendientes |
+
+Las acciones exigen administrador con MFA (AAL2). La [consulta de Beta 1](../../supabase/migrations/20261229120846_beta1_revision_alertas.sql) usa `admin_alert_feed` con RLS. El cursor `before` conserva la fecha exacta y el UUID para desempatar. Un enlace con `id` limita la consulta a ese aviso mediante `p_focus_id`. El parámetro `q` busca texto literal o códigos que resuelve `admin_tracking_find`. Las referencias se obtienen por lote. De los metadatos solo se devuelven hasta tres cuentas de un aviso de colusión.
+
+El buscador espera 250 ms desde la última edición. El panel agrupa los cambios de Realtime en intervalos de 300 ms y vuelve a consultar al recuperar la conexión o el foco. Estos intervalos no incluyen la latencia de la consulta.
 
 ---
 
@@ -607,13 +616,18 @@ type ServerAlert = {
   category: string               // 'identity' | 'settlement' | 'discrepancy' | 'collusion' | 'refund' | 'system'
   title: string
   message: string | null
-  metadata: Record<string, any>
+  metadata: { player_1?: string, player_2?: string, player_3?: string }
   room_id: string | null
   game_id: string | null
   player_id: string | null
+  display_reference?: string
+  room_reference?: string
+  game_reference?: string
   resolved: boolean
   resolved_at: string | null
   resolved_by: string | null
+  review_outcome?: "no_evidence" | "insufficient" | "investigation" | null
+  review_case_id?: string | null
   created_at: string
 }
 ```
@@ -754,8 +768,9 @@ Relación de operaciones con las tablas y registros que utilizan. B1 utiliza fic
 | Leer auditoría | `getAuditLog` | — | `admin_audit_log` | — |
 | Enviar broadcast | `sendBroadcast` | `admin_send_broadcast` | `profiles`, `notifications` | `broadcast_sent` |
 | Editar reglamento | `updateRulebook` | `admin_publish_rulebook` | `site_settings` | `rulebook_updated` |
-| Ver alertas del sistema | `getServerAlerts` | — | `server_alerts` | — |
-| Resolver alerta | `resolveAlert` | — | `server_alerts` | `alert_resolved` |
+| Ver alertas del sistema | `getServerAlerts` | `admin_alert_feed` | `server_alerts` | — |
+| Resolver alerta | `resolveAlert` | `admin_resolve_server_alert` | `server_alerts` | `alert_resolved` |
+| Revisar colusión | `reviewCollusion` | `admin_review_collusion` | `server_alerts`, `admin_dispute_cases` | `alert_resolved` y, si se abre investigación, `dispute_created` |
 | Supervisar sala en vivo | `generateSupervisionToken` | — | Redis | `supervision_token_generated` |
 | Aplicar sanción | `createSanction` | — | `user_sanctions` | `sanction_created` |
 | Revocar sanción | `revokeSanction` | — | `user_sanctions` | `sanction_revoked` |
@@ -765,4 +780,4 @@ Relación de operaciones con las tablas y registros que utilizan. B1 utiliza fic
 *Ver también:*
 - [ADMIN.md](ADMIN.md) — Guía funcional completa del administrador.
 - [ADMIN_SECURITY.md](ADMIN_SECURITY.md) — Autenticación, RLS y restricciones de seguridad.
-- [plan_primera.md](../game/plan_primera.md) — Contexto arquitectónico y decisiones de diseño originales.
+- [Plan original de Mesa Primera](../archive/audits/plan_primera_v3.md) · referencia histórica.

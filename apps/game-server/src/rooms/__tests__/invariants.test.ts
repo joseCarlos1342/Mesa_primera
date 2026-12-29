@@ -272,16 +272,24 @@ describe('Reglas de las manos y del reparto', () => {
 
   it('no entrega cartas a un espectador aunque quede una entrada de jugador con esa sesión', () => {
     const client = {sessionId:'s',send:vi.fn()} as unknown as Client
-    const room = {
-      spectators:new Set(['s']), clientMap:new Map(),
-      state:{players:new Map([['s',{cards:'1-O,7-B'}]]),phase:'LOBBY',minPique:1}
-    }
-    handleRequestResync(room as unknown as MesaRoom,client)
+    const room = new MesaRoom()
+    Object.defineProperty(room, 'metadata', {value: {}})
+    room.setState(new GameState())
+    room.state.phase='PIQUE'
+    room.state.players.set('s',Object.assign(new Player(),{id:'s',cards:'1-O,7-B',connected:true}))
+    room.spectators.set('s',client)
+    room.clientMap.set('s',client)
+    handleRequestResync(room,client)
+    expect(client.send).not.toHaveBeenCalled()
+    room.clientMap.delete('s')
+    room.spectators.clear()
+    handleRequestResync(room,client)
     expect(client.send).not.toHaveBeenCalled()
     expect(room.clientMap.size).toBe(0)
-    room.spectators.clear()
-    handleRequestResync(room as unknown as MesaRoom,client)
+    room.clientMap.set('s',client)
+    handleRequestResync(room,client)
     expect(client.send).toHaveBeenCalledWith('private-cards',['1-O','7-B'])
     expect(room.clientMap.get('s')).toBe(client)
+    room.clock.clear()
   })
 })

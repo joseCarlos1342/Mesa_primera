@@ -6,6 +6,10 @@ jest.mock('@/app/actions/wallet', () => ({
   getWalletHistory: jest.fn(),
 }))
 
+jest.mock('@/components/wallet/wallet-updates', () => ({
+  WalletUpdates: ({ sync }: { sync: { movementId: string } }) => <span>{sync.movementId}</span>,
+}))
+
 jest.mock('../HistoryList', () => ({
   HistoryList: ({ transactions }: { transactions: unknown[] }) => (
     <div data-testid="history-list">Movimientos: {transactions.length}</div>
@@ -22,6 +26,7 @@ describe('WalletHistoryPage', () => {
   it('renderiza el historial y el enlace de retorno a la billetera', async () => {
     mockGetWalletHistory.mockResolvedValue({
       transactions: [{ id: 'tx-1' }, { id: 'tx-2' }],
+      sync: { userId: 'user-1', movementId: 'tx-1' },
     } as never)
 
     render(await WalletHistoryPage())
@@ -29,6 +34,7 @@ describe('WalletHistoryPage', () => {
     expect(screen.getByRole('heading', { name: 'Historial' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /billetera/i })).toHaveAttribute('href', '/wallet')
     expect(screen.getByTestId('history-list')).toHaveTextContent('Movimientos: 2')
+    expect(screen.getByText('tx-1')).toBeInTheDocument()
   })
 
   it('usa una lista vacía cuando la acción no devuelve transacciones', async () => {
