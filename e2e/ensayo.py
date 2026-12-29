@@ -61,6 +61,25 @@ def ready(process, address):
     raise SystemExit("No se pudo iniciar el servicio local en " + address)
 
 
+# Solo estas etiquetas fijas pueden salir del clon. Un título libre de Playwright
+# puede contener selectores, usuarios o datos de la sesión.
+PUBLIC_PHASES = {
+    "ID-38/cuentas", "ID-38/asientos", "ID-38/mano", "ID-38/validación", "ID-38/salida",
+    "ID-40/cuentas", "ID-40/asientos", "ID-40/inicio", "ID-40/mano",
+    "ID-40/recarga", "ID-40/reparto", "ID-40/cierre", "ID-40/saldos", "ID-40/salida",
+}
+
+
+def failed_step(attempt):
+    """El paso interrumpido puede tener duración -1 sin incluir un error propio."""
+    for index, step in enumerate(attempt.get("steps", []), 1):
+        child, phase = failed_step(step)
+        if child or step.get("error") or step.get("duration") == -1:
+            title = step.get("title")
+            return index, phase or (title if title in PUBLIC_PHASES else None)
+    return None, None
+
+
 def results(suites):
     for suite in suites:
         for spec in suite.get("specs", []):
@@ -68,11 +87,12 @@ def results(suites):
                 attempts = test["results"]
                 # No exponer mensajes, solicitudes, direcciones privadas ni tokens.
                 failed_attempt = next((a for a in attempts if a["status"] != "passed"), {})
-                location = (failed_attempt.get("error") or {}).get("location") or {}
+                location = ((failed_attempt.get("error") or {}).get("location")
+                            or failed_attempt.get("errorLocation") or {})
+                index, phase = failed_step(failed_attempt)
                 yield {
                     "durationMs": sum(a.get("duration", 0) for a in attempts),
-                    "failedStep": next((i for i, step in enumerate(failed_attempt.get("steps", []), 1)
-                                        if step.get("error")), None),
+                    "failedStep": index, "failurePhase": phase,
                     "failureFile": Path(location.get("file", "")).name,
                     "failureLine": location.get("line"),
                     "file": spec["file"], "line": spec["line"], "title": spec["title"],
@@ -185,7 +205,7 @@ def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None)
     for case in sorted(failed, key=lambda c: c["status"] in ("skipped", "missing"))[:5]:
         print(case["file"], case["line"], case["status"],
               case["failureFile"], case["failureLine"] or "", "paso", case["failedStep"] or "-",
-              case["durationMs"], "ms", flush=True)
+              case["failurePhase"] or "-", case["durationMs"], "ms", flush=True)
     require(complete, "Inventario incompleto, duplicado o distinto en " + name)
     require(ok, "Fallos, omisiones o reintentos en " + name)
     return inventory

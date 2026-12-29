@@ -68,6 +68,8 @@ La programación nocturna de `.github/workflows/db-suites.yml` fija los SHA de `
 
 Para pgTAP se necesita la imagen de Supabase Postgres 17.12.0.006 identificada por el digest de `supabase/rehearsal/tap.py` en Docker local. El comando local exige la imagen disponible sin descargarla. Exportar `MESA_SCHEMA` y `MESA_REMOTE_VERSION` correspondientes a la misma copia de estructura. La prueba prepara un clúster temporal por socket local y un clon por archivo, sin puertos publicados.
 
+En CI, la preparación de pgTAP comprueba la imagen por digest antes de extraer el esquema. Ante `Data limit exceeded` permite dos descargas adicionales tras 30 y 90 segundos. Los demás errores de descarga interrumpen el trabajo de inmediato. Las pruebas SQL se ejecutan una sola vez.
+
 El ensayo y la recuperación necesitan el dump de esquema, que no se versiona. Se guarda comprimido en
 los secrets `MESA_SCHEMA_DUMP_1..3` (gzip+base64 en trozos de 40 KB, por el
 límite de 48 KB por secret de GitHub Actions):
@@ -474,7 +476,13 @@ El ensayo principal con restauración pasó 37 archivos en la rama comercial de 
 
 El 23 de diciembre pasaron 12 pruebas multijugador y 60 de navegador en estable `8eff51b5` y en Beta 1 `dcebfc3d` con cuentas sintéticas y un clon local. El caso de supervisión comprueba que los jugadores reciben cartas privadas y el espectador solo ve información pública.
 
-El 25 de diciembre se completaron diez vueltas de 12 pruebas multijugador y 60 casos adicionales de navegador por edición. También se ejecutaron diez repeticiones de comunidad con Redis. La [primera matriz de Beta 1](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51801663542) agotó el tiempo de ID-40 en la novena vuelta. La siguiente matriz del mismo commit pasó ese escenario y requirió repetir el trabajo SQL por una descarga fallida. Conservar ambos resultados. ID-40 cubre la recarga de la **página** con seis jugadores durante el pique. La acreditación de una recarga de **saldo** requiere su propia prueba.
+El 25 de diciembre pasaron diez vueltas de doce pruebas multijugador y otros 60 casos de navegador por edición. Cada caso se ejecutó una vez por vuelta. Se verificaron aparte diez repeticiones de comunidad con Redis por edición.
+
+La [primera matriz de Beta 1](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51801663542) agotó los 20 minutos de ID-40 en la novena vuelta. En una nueva matriz del mismo commit, el caso tardó entre 158 y 160 segundos en cada vuelta. El informe original no identifica la operación que se bloqueó. Solo se repitió el trabajo SQL de esta segunda matriz por un límite de descarga de PostgreSQL previo a pgTAP. Estos resultados no acreditan tres cierres consecutivos.
+
+En ID-38, el motor da 30 segundos para responder a la validación simultánea. Al agotarse el plazo puede pasar automáticamente por los jugadores que falten. El ensayo observa una invitación y una respuesta por asiento en los cuatro navegadores y comprueba que los cuatro botones estén visibles antes de pulsarlos juntos. Solo cuenta los mensajes del motor. Si falla, consultar la fase en el informe y comprobar si otras matrices competían por memoria en el mismo equipo.
+
+ID-40 comprueba que seis jugadores mantienen sus asientos y la privacidad de sus cartas durante una recarga simultánea con la última apuesta del pique. Tras el empate verifica un único crédito y una comisión por ganador, y compara los premios netos y las comisiones. El empate programado es divisible. La propiedad E-009 de `invariants.test.ts` y las pruebas de `MesaRoom.test.ts` verifican quién recibe los centavos sobrantes. Si se interrumpe un paso, consultar `failurePhase`, `failedStep`, `failureFile` y `failureLine` del informe. Una fase ausente indica que no se pudo identificar. El registro solo admite etiquetas fijas de fase y omite los mensajes privados de Playwright.
 
 **Criterio de aceptación.** Ejecutar `pnpm test:e2e:local verify` desde el árbol limpio del candidato en su edición. Los informes de otra revisión, las ejecuciones parciales y la cobertura por sí sola no acreditan el cierre. No consta una serie certificada para `main` en `c06a35fe` ni para Beta 1 en `50fa1664` en el material revisado.
 

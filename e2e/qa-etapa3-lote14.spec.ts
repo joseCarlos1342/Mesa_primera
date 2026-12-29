@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import {
   assertLocalTargetsOnly,
+  LOCAL_GAME_SERVER_URL,
   limiteDeManos,
   assertPrivateCardsIsolated,
   clickReadyByUI,
@@ -20,6 +21,8 @@ import {
 
 test.use({
   channel: 'chromium',
+  actionTimeout: 15_000,
+  navigationTimeout: 35_000,
   launchOptions: {
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
   },
@@ -50,7 +53,25 @@ interface L14HandResult {
   sawShowdownWait: boolean
 }
 
-async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
+// Contar solo los tipos de mensaje del motor. Nunca conservar el contenido de la mano.
+function observeValidation({ page }: QaPlayer) {
+  const counts = { opened: 0, sent: 0 }
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).port !== new URL(LOCAL_GAME_SERVER_URL).port) return
+    socket.on('framereceived', ({ payload }) => {
+      if (payload.includes('juego-validation-start')) counts.opened++
+    })
+    socket.on('framesent', ({ payload }) => {
+      if (payload.includes('juego-validation-response')) counts.sent++
+    })
+  })
+  return counts
+}
+
+async function playLote14Hand(
+  players: QaPlayer[],
+  validations: ReturnType<typeof observeValidation>[],
+): Promise<L14HandResult> {
   await expect(players[0].page.getByTestId('waiting-room')).toBeHidden({ timeout: 25_000 })
 
   const res: L14HandResult = {
@@ -65,6 +86,11 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
     sawShowdownWait: false,
   }
 
+  const pass = players.map(({ page }) => page.getByRole('button', { name: /^pasar$/i }))
+  const before = validations.map(({ opened, sent }) => ({ opened, sent }))
+  const starts = () => validations.map((v, i) => v.opened - before[i].opened)
+  const responses = () => validations.map((v, i) => v.sent - before[i].sent)
+  const once = players.map(() => 1)
   const discardPlan = [1, 2, 3, 4]
   const replacementOrder: QaPlayer[] = []
   let checkedPrivacyMidHand = false
@@ -76,7 +102,29 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
     const waiting = await Promise.all(
       players.map((p) => p.page.getByTestId('waiting-room').isVisible().catch(() => false)),
     )
-    if (waiting.every(Boolean)) return res
+    if (waiting.every(Boolean)) {
+      if (res.sawSimultaneousValidation || process.env.E2E_SCRIPTED_DEALS === 'local') {
+        await test.step('ID-38/validación', async () => {
+          expect(starts(), 'Una apertura por asiento').toEqual(once)
+          expect(responses(), 'Una respuesta por asiento, sin pases automáticos').toEqual(once)
+        })
+      }
+      return res
+    }
+
+    // El motor cierra la ventana a los 30 s. Atenderla antes de consultar los demás paneles.
+    if (!res.sawSimultaneousValidation && starts().some(Boolean)) {
+      await test.step('ID-38/validación', async () => {
+        await expect.poll(starts).toEqual(once)
+        await Promise.all(pass.map((button) => expect(button).toBeVisible({ timeout: 10_000 })))
+        expect(responses()).toEqual(players.map(() => 0))
+        await Promise.all(pass.map((button) => button.click()))
+        await expect.poll(responses).toEqual(once)
+        await Promise.all(pass.map((button) => expect(button).toBeHidden({ timeout: 10_000 })))
+      }, { timeout: 30_000 })
+      res.sawSimultaneousValidation = true
+      continue
+    }
 
     // Showdown (muestra obligatoria tras declaración válida o showdown disputado).
     const showdownVis = await Promise.all(
@@ -101,6 +149,7 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
             .evaluateAll((els) => els.map((el) => el.getAttribute('alt') ?? ''))
           expect(shownAlts.length).toBe(4)
           const expectedCards = declarantHandsBeforeDeclare.get(declUser) ?? []
+          expect(expectedCards).toHaveLength(4)
           const suitNames: Record<string, string> = { O: 'Oros', C: 'Copas', E: 'Espadas', B: 'Bastos' }
           for (const card of expectedCards) {
             const [val, suit] = card.split('-')
@@ -149,30 +198,6 @@ async function playLote14Hand(players: QaPlayer[]): Promise<L14HandResult> {
         checkedPrivacyMidHand = true
         res.checkedPrivacyMidHand = true
       }
-    }
-
-    // JUEGO_VALIDACION simultánea: cuando cualquiera ve "Pasar", verificar que los 4 lo ven a la vez
-    // y responder de forma concurrente con Promise.all.
-    const valVisible = await Promise.all(
-      players.map((p) => p.page.getByRole('button', { name: /^pasar$/i }).isVisible().catch(() => false)),
-    )
-    if (valVisible.some(Boolean)) {
-      await Promise.all(
-        players.map((p) =>
-          expect(p.page.getByRole('button', { name: /^pasar$/i })).toBeVisible({ timeout: 10_000 }),
-        ),
-      )
-      res.sawSimultaneousValidation = true
-      // Respuesta simultánea de los 4 contextos en JUEGO_VALIDACION.
-      await Promise.all(
-        players.map((p) => p.page.getByRole('button', { name: /^pasar$/i }).click()),
-      )
-      await Promise.all(
-        players.map((p) =>
-          expect(p.page.getByRole('button', { name: /^pasar$/i })).toBeHidden({ timeout: 10_000 }),
-        ),
-      )
-      continue
     }
 
     for (const p of players) {
@@ -313,15 +338,19 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
 
     const tag = `l14_${Date.now().toString(36)}`
     const { name: tableName } = await seedLocalTable(`QA Lote 14 ${tag}`)
-    const players: QaPlayer[] = await createLocalPlayers(browser, 4, tag, 10_000_000)
+    const players = await test.step('ID-38/cuentas', () =>
+      createLocalPlayers(browser, 4, tag, 10_000_000), { timeout: 160_000 })
 
     try {
       const allIds = players.map((p) => p.userId)
       await Promise.all(players.map(p => enableGameDisconnect(p.page)))
-      const roomId = await seatPlayerByUI(players[0], tableName)
-      for (let i = 1; i < players.length; i++) {
-        expect(await seatPlayerByUI(players[i], tableName)).toBe(roomId)
-      }
+      const validations = players.map(observeValidation)
+      await test.step('ID-38/asientos', async () => {
+        const roomId = await seatPlayerByUI(players[0], tableName)
+        for (let i = 1; i < players.length; i++) {
+          expect(await seatPlayerByUI(players[i], tableName)).toBe(roomId)
+        }
+      }, { timeout: 120_000 })
 
       let verifiedValidation = false
       let verifiedMixedDiscard = false
@@ -338,7 +367,8 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
         await Promise.all(players.map((p) => clickReadyByUI(p)))
         await expect(players[0].page.getByTestId('waiting-countdown')).toBeVisible({ timeout: 10_000 })
 
-        const handTrace = await playLote14Hand(players)
+        const handTrace = await test.step('ID-38/mano', () =>
+          playLote14Hand(players, validations), { timeout: 270_000 })
         expect(handTrace.checkedPrivacyMidHand, 'No se completó la verificación de privacidad entre navegadores').toBe(true)
 
         await verifyHandMCI({
@@ -370,7 +400,8 @@ test.describe('Etapa 3 · Lote 14 · ID-38 (Mesa de 4 en Playwright local) @mult
         'No se verificó GUERRA con apuesta → CANTICOS → declaración válida → muestra obligatoria',
       ).toBe(true)
     } finally {
-      await Promise.all(players.map((p) => p.context.close().catch(() => undefined)))
+      await test.step('ID-38/salida', () =>
+        Promise.all(players.map((p) => p.context.close())), { timeout: 30_000 })
     }
   })
 })
