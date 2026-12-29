@@ -28,6 +28,9 @@ const TEST_PHONE_E164 = '+573000000000'
 
 const cookieGet = jest.fn()
 const cookieSet = jest.fn()
+const mockAfter = jest.fn()
+
+jest.mock('next/server', () => ({ after: mockAfter }))
 
 jest.mock('../player-challenges', () => ({
   limitAttempts: jest.fn().mockResolvedValue(null),
@@ -121,7 +124,8 @@ function buildSupabase(overrides: Record<string, unknown> = {}) {
 describe('OTP y PIN auth actions', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    cookieGet.mockReturnValue(undefined)
+    mockAfter.mockReset()
+    cookieGet.mockReset().mockReturnValue(undefined)
     ;(cookies as jest.Mock).mockResolvedValue({ get: cookieGet, set: cookieSet })
     jest.spyOn(console, 'error').mockImplementation(() => undefined)
     jest.spyOn(crypto, 'randomUUID').mockReturnValue('trusted-device-123' as `${string}-${string}-${string}-${string}-${string}`)
@@ -234,6 +238,41 @@ describe('OTP y PIN auth actions', () => {
     await expect(registerPlayer(null, data())).resolves.toEqual({ error: expect.stringContaining('Error al crear el perfil') })
     await expect(registerPlayer(null, data())).resolves.toEqual({ error: expect.stringContaining('No pudimos enviar') })
   })
+
+  it.each(['vigente', 'inválido', 'rechazo', 'tiempo agotado', 'sin tarea', 'sin sesión'])(
+    'difiere la comprobación del dispositivo anterior tras confirmar la sesión (%s)', async mode => {
+      const supabase = buildSupabase()
+      ;(createClient as jest.Mock).mockResolvedValue(supabase)
+      const previous = mode === 'inválido' ? 'malformado' : 'bc9af550-85cc-4896-8d81-a73feff73927'
+      cookieGet.mockReturnValueOnce({ value: previous })
+      if (mode === 'sin sesión') jest.mocked(enforceSessionPolicy).mockRejectedValueOnce(Error(previous))
+      const abortSignal = jest.fn().mockResolvedValue({ error: mode === 'rechazo' ? { code: 'error' } : null })
+      if (mode === 'tiempo agotado') abortSignal.mockRejectedValueOnce(Error(previous))
+      if (mode === 'sin tarea') mockAfter.mockImplementationOnce(() => { throw Error(previous) })
+      const rpc = jest.fn().mockReturnValue({ abortSignal })
+      ;(createAdminClient as jest.Mock).mockResolvedValue({ rpc })
+      const login = verifyOtp(null, formData({
+        phone: TEST_PHONE_E164, token: '654321', flow: 'device-verify',
+      }))
+      if (mode === 'sin sesión') await expect(login).resolves.toHaveProperty('error')
+      else await expect(login).rejects.toThrow('NEXT_REDIRECT')
+      expect(rpc).not.toHaveBeenCalled()
+      if (mode === 'inválido' || mode === 'sin sesión') {
+        expect(mockAfter).not.toHaveBeenCalled()
+      } else {
+        expect(mockAfter).toHaveBeenCalledTimes(1)
+        if (mode !== 'sin tarea') {
+          await mockAfter.mock.calls[0][0]()
+          expect(createAdminClient).toHaveBeenCalledWith({ isolated: true })
+          expect(rpc).toHaveBeenCalledWith('note_previous_device', {
+            p_user_id: 'user-123', p_previous_device: previous,
+          })
+          expect(abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal))
+        }
+      }
+      expect(jest.mocked(console.error).mock.calls.flat().join(' ')).not.toContain(previous)
+    },
+  )
 
   it('verifyOtp en device-verify registra dispositivo confiable y completa sesión', async () => {
     const supabase = buildSupabase()

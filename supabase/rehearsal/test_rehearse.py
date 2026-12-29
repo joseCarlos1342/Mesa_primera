@@ -37,6 +37,17 @@ class DatosDelEnsayo(unittest.TestCase):
 
 
 class SeparacionDeCampana(unittest.TestCase):
+    def test_integridad_de_fichas_solo_en_beta(self):
+        destinos = []
+
+        def registrar(nombre, _sql, db='postgres'):
+            if ('20261229115139_beta1_integridad_partidas.sql' in nombre
+                    or '20261229120846_beta1_revision_alertas.sql' in nombre):
+                destinos.append(db)
+
+        rehearse.apply_migrations(registrar, '20261204000000', stable_db='postgres', beta_db='demo')
+        self.assertEqual(destinos, ['demo', 'demo'])
+
     def test_referencias_se_aplican_solo_al_clon_de_beta(self):
         destinos = []
 

@@ -59,7 +59,7 @@ const users = [
     banned_at: null,
     created_at: '2026-05-25T09:00:00.000Z',
     last_login: '2026-05-25T10:00:00.000Z',
-    devices: [{ id: 'device-1', fingerprint: 'shared-device', is_trusted: true }],
+    sharesDevice: true,
     stats: { games_played: 7, games_won: 3 },
   },
   {
@@ -74,7 +74,7 @@ const users = [
     banned_at: '2026-05-25T09:30:00.000Z',
     created_at: '2026-05-24T09:00:00.000Z',
     last_login: '',
-    devices: [{ id: 'device-2', fingerprint: 'shared-device', is_trusted: false }],
+    sharesDevice: true,
     stats: undefined,
   },
   {
@@ -89,7 +89,7 @@ const users = [
     banned_at: null,
     created_at: '2026-05-23T09:00:00.000Z',
     last_login: '',
-    devices: [],
+    sharesDevice: false,
     stats: { games_played: 0, games_won: 0 },
   },
 ]
@@ -100,10 +100,30 @@ describe('AdminUsersPage', () => {
     mockGetUsersList.mockResolvedValue(users)
   })
 
+  it('pagina después de filtrar, conserva la búsqueda y revisa dispositivos entre páginas', async () => {
+    const records = Array.from({ length: 21 }, (_, i) => ({
+      ...users[0], id: 'ref-' + i, display_name: 'Ana & Luis ' + i,
+      sharesDevice: i === 0 || i === 20,
+    }))
+    mockGetUsersList.mockResolvedValue([users[2], ...records])
+    const q = 'ana & luis'
+    const view = render(await AdminUsersPage({ searchParams: Promise.resolve({ q }) }))
+    expect(screen.getAllByRole('article')).toHaveLength(20)
+    expect(screen.queryByText('Ana & Luis 20')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Siguiente' })).toHaveAttribute('href', '/admin/users?q=ana+%26+luis&pagina=2')
+    view.rerender(await AdminUsersPage({ searchParams: Promise.resolve({ q, pagina: '2' }) }))
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getAllByText('Ana & Luis 20')).toHaveLength(2)
+    expect(screen.getAllByText('Dispositivo compartido')).toHaveLength(3)
+    expect(screen.getByRole('link', { name: 'Anterior' })).toHaveAttribute('href', '/admin/users?q=ana+%26+luis')
+    view.rerender(await AdminUsersPage({ searchParams: Promise.resolve({ pagina: '3' }) }))
+    expect(screen.getByRole('link', { name: 'Primera página' })).toHaveAttribute('href', '/admin/users')
+  })
+
   it('no asocia dispositivos sin huella y distingue una sanción sin motivo', async () => {
     const rows = [
-      { ...users[0]!, username: '', devices: undefined },
-      { ...users[1]!, username: '', devices: [{ id: 'dev', fingerprint: '', is_trusted: false }], ban_reason: null },
+      { ...users[0]!, username: '', sharesDevice: false },
+      { ...users[1]!, username: '', sharesDevice: false, ban_reason: null },
     ]
     mockGetUsersList.mockResolvedValue(rows as unknown as Awaited<ReturnType<typeof getUsersList>>)
     const view = render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
@@ -140,7 +160,7 @@ describe('AdminUsersPage', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'Usuarios' })).toBeInTheDocument()
     expect(screen.getByLabelText('Buscar usuarios')).toBeInTheDocument()
-    expect(screen.getAllByText('Multi-cuenta sospechosa').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Dispositivo compartido')).toHaveLength(3)
     expect(screen.getByRole('link', { name: 'Dispositivo compartido' })).toHaveAttribute('href', '/admin/users?q=fraud')
   })
 

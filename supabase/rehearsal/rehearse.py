@@ -39,6 +39,8 @@ BETA_ONLY = {'20261216195121_beta1_session_device.sql',
              '20261215124930_admin_operaciones_b1.sql', '20261215155113_admin_room_commands_b1.sql',
              '20261215165301_admin_recovery_b1.sql', '20261215231249_admin_recovery_proof_b1.sql',
              '20261216023333_referencias_beta1.sql',
+             '20261229115139_beta1_integridad_partidas.sql',
+             '20261229120846_beta1_revision_alertas.sql',
              '20261229131407_confirmar_envio_beta1.sql'}
 REAL_FIXTURES = {
     'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
@@ -76,6 +78,9 @@ SUITE = [
     ('20261229131407_confirmar_envio_beta1_races.test.sql', 'transfer_write_races'),
     ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
     ('20261216195121_beta1_session_device.test.sql', 'session_device_test'),
+    ('20261229115139_beta1_integridad_partidas_races.test.sql', 'beta_integrity'),
+    ('20261229120846_beta1_revision_alertas.test.sql', 'beta_alert_feed'),
+    ('20261229120846_beta1_revision_alertas_races.test.sql', 'beta_reviews_races'),
     ('20261213000000_profile_privacy.test.sql', 'profile_privacy_test'),
     ('20261213184434_admin_aal2_guards.test.sql', 'aal2_races'),
     ('20261213185901_replay_rpc_only.test.sql', 'replay_rpc_test'),

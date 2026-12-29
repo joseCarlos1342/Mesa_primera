@@ -165,21 +165,13 @@ Visibilidad completa sobre todos los jugadores registrados, herramientas de bús
 
 #### Consultar usuarios
 
-- Listar todos los usuarios con estado de cuenta, saldo, fecha de registro y dispositivos asociados.
-- Buscar por nombre, apodo (`@username`) o número de teléfono.
-- Filtrar cuentas marcadas como fraude potencial: el sistema detecta cuando múltiples cuentas comparten el mismo `device_fingerprint`.
-- Ver estadísticas de partidas: total jugadas y total ganadas.
+- Consultar el estado, el saldo de demostración y las partidas jugadas en páginas de hasta 20 cuentas.
+- Buscar por nombre visible, teléfono, identificador o referencia de jugador. Al modificar la búsqueda, el directorio regresa a la primera página. Al avanzar, conserva el texto.
+- Revisar la señal de dispositivo compartido. La comparación se realiza antes de dividir el directorio en páginas. Esta señal por sí sola no demuestra fraude.
 
-#### Modificar saldo de usuario
+#### Consultar el saldo
 
-El admin puede hacer **ajustes administrativos de saldo** cargando o debitando fichas de una cuenta. Esta operación:
-
-1. Requiere un motivo obligatorio (texto libre).
-2. Llama a la RPC `process_ledger_entry` con `type = 'adjustment'`.
-3. Genera una notificación automática al usuario afectado.
-4. Queda registrada en el log de auditoría con `before_state` y `after_state`.
-
-**No es posible** colocar un saldo en negativo; la RPC rechaza la operación si el balance resultante sería menor a cero.
+Los ajustes manuales están bloqueados en Beta 1. Si el saldo no coincide, revisar el recibo de campaña, conservar la referencia y avisar al responsable del piloto.
 
 #### Banear y desbanear usuarios
 
@@ -259,6 +251,8 @@ Visión operativa de todas las mesas y salas activas, con herramientas para gest
 - **Ver financieros por mesa:** Rake total generado, apuestas totales, créditos y débitos acumulados por mesa.
 
 #### Sobre la configuración del lobby
+
+Las secciones **Resultados por mesa** y **Configuración de mesas** muestran hasta 20 filas cada una. Al avanzar en una se conserva la posición de la otra. Si una página queda vacía, usa **Primera página** para regresar. Las salas en vivo permanecen visibles por separado.
 
 - **Crear nuevas mesas:** El admin puede crear mesas con nombre, tipo de juego, apuesta mínima, capacidad máxima, denominaciones de fichas permitidas y posición en el lobby.
 - **Asignar categoría:** `common` (mesa estándar) o `custom` (personalizada).
@@ -639,7 +633,7 @@ Consola de alertas automáticas generadas por el sistema (no por usuarios). Dete
 | `identity` | Posible suplantación de identidad o múltiples cuentas en un mismo dispositivo |
 | `settlement` | Irregularidades en el cierre de una mano o liquidación de saldos |
 | `discrepancy` | Discrepancias detectadas entre ledger y wallets |
-| `collusion` | Patrones estadísticos que sugieren colusión entre jugadores |
+| `collusion` | Coincidencias entre cuentas en partidas terminadas que requieren revisión |
 | `refund` | Reembolsos automáticos o situaciones que requieren revisión de devoluciones |
 | `system` | Errores de infraestructura, timeouts o caídas del game server |
 
@@ -653,9 +647,14 @@ Consola de alertas automáticas generadas por el sistema (no por usuarios). Dete
 
 ### Qué puede hacer el admin
 
-- Filtrar por categoría y/o severidad.
-- Marcar alertas como resueltas una vez atendidas.
-- Navegar a las entidades relacionadas (game_id, player_id) directamente desde la alerta.
+- Buscar por texto o por el código del aviso, la cuenta, la sala, la mano o la investigación. Los filtros de categoría y gravedad se aplican a todo el historial. Cada página muestra hasta 50 avisos, del más reciente al más antiguo.
+- Pulsar **Mostrar resueltas** para incluir los avisos ya atendidos. El panel vuelve a consultar las alertas cuando hay cambios y al volver a la pestaña.
+- En **Colusión**, dejar la búsqueda vacía y la gravedad en **Todos**. En la primera página, **Revisión de colusión · 30 días** reúne los avisos pendientes y resueltos. Un aviso puede aparecer en varias señales y cuenta una sola vez en el total.
+- En una alerta de colusión de Beta 1, abrir **Movimientos de cuenta 1** y **Movimientos de cuenta 2** para comparar historiales. Si el aviso describe dos envíos consecutivos, también aparece la cuenta 3. Solo se ofrecen enlaces cuando las referencias son válidas y distintas.
+
+Para cerrar un aviso de colusión, pulsar **Revisar aviso** y elegir **Sin indicios**, **Información insuficiente** o **Abrir investigación**. Esta última opción requiere referencias válidas. Al confirmar, **Ver investigación** abre el expediente. Si otra persona ya atendió el aviso, se conserva su decisión. Los cierres anteriores sin resultado aparecen como **Sin clasificar**. Para las demás categorías se puede marcar la alerta como resuelta.
+
+Antes de sacar conclusiones, comprobar cuántas manos tuvieron siete participantes y si el equipo puede ser de uso familiar. Una mesa estable de siete personas puede generar 21 coincidencias de pareja. [Los criterios de detección](../security/mejoras_anti_colusion.md#12-revisión-de-partidas-terminadas-en-beta-1) orientan la revisión. Resolver el aviso conserva los movimientos y los permisos de los jugadores.
 
 ---
 

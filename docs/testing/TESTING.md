@@ -239,6 +239,16 @@ En ambos cortes, `beta_reconcile_ledger()` devolvió `difference_cents = 0` y `i
 
 Los tres recorridos terminaron sin avisos de `Wake Lock error`. En el clon sin proveedor de audio, la ruta de voz respondió HTTP 503. Estos resultados de desarrollo quedan fuera del cierre de tres matrices por commit.
 
+## Rendimiento del panel de administración
+
+El 29 de diciembre de 2026 (UTC) se activó la campaña en un clon vacío y se crearon 1.136 perfiles y 330 mesas de prueba, además de las tres mesas iniciales. En la copia local sobre `50fa1664`, Chromium pasó de Usuarios a Mesas en 675 ms en oscuro y 268 ms en claro, medidos desde que terminó el clic hasta el cambio de URL. Usuarios tenía 1.612 elementos del DOM y Mesas 2.215.
+
+En un segundo recorrido se comprobó que al avanzar en una lista móvil se conserva la página de la otra, que una página vacía permite regresar y que al buscar desde la segunda página del directorio se vuelve a la primera. Tras recibir los resultados se pudo seguir escribiendo sin volver a enfocar el campo. La [prueba del panel](../../e2e/admin-states.spec.ts) pasó en los dos temas y confirmó que el ajuste de saldo sigue ausente.
+
+Estas mediciones corresponden a Chromium local y Next en desarrollo. El directorio de la beta compara las cuentas devueltas por el servidor antes de limitar el renderizado a 20. En Mesas, las dos consultas paginadas acotan también la respuesta de la base de datos. Las pruebas dirigidas quedan fuera de las tres ejecuciones de certificación sobre un commit limpio.
+
+En otro clon de la misma capacidad, siete registros de dispositivo pertenecían a seis cuentas. Tres compartían huella en formatos de texto y JSON con fechas distintas. Una tenía dos registros propios y otras dos solo tenían valores en blanco. En claro y oscuro, el resumen indicó tres cuentas y el directorio mostró exactamente esas tres tanto en escritorio como en móvil. Las respuestas HTML de ambas rutas excluyeron los valores de prueba. El [ensayo del resumen](../../apps/web/src/__tests__/actions/admin-dashboard.test.ts) cubre además la lectura incompleta y el error de consulta.
+
 ## Pantalla activa durante la partida
 
 En las diez vueltas multijugador del 29 de diciembre de 2026 (UTC) sobre `665ec027`, Chromium registró 860 avisos de `Wake Lock error`. Con varias pestañas abiertas el navegador puede rechazar la petición de mantener la pantalla activa.

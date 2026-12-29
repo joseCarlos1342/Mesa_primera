@@ -20,33 +20,37 @@ Este roadmap cubre los cuatro frentes (multi-cuenta, colusión en directo, abuso
 
 ## 1. Estado actual (qué se ha hecho del plan original)
 
-### 1.1 Multi-cuenta por dispositivo compartido (parcialmente hecho)
+### 1.1 Uso de un mismo navegador en dos cuentas
 
-- **Tabla `user_devices`** activa desde Sprint 1, con `fingerprint`, `device_id`, `trusted_until`, `credential_id` (passkey) y columnas para WebAuthn.
-- **`registerDevice` en `anti-fraud.ts`** persiste el fingerprint del navegador al iniciar sesión.
-- **Dashboard KPI "Alertas de Fraude"** (`apps/web/src/app/actions/admin-dashboard.ts:162-180`): cuenta usuarios con `fingerprint` compartido. Es solo un **conteo** — no hay scoring ni vista detallada.
-- **Link del KPI** lleva a `/admin/users?q=fraud` que filtra por multi-cuenta en la lista de usuarios. No es una vista de investigación, solo un filtro del directorio.
+Una vez que Auth verifica al jugador, se registra el dispositivo de confianza y se confirma la sesión. Al sustituir la cookie, la web programa la comprobación del identificador anterior para después de responder al jugador. Un fallo en esa tarea deja constancia técnica y permite continuar el acceso.
 
-**Estado:** detección pasiva post-hoc. El sistema sabe que dos cuentas comparten dispositivo, pero **las deja sentarse juntas en la misma mesa**. Nadie lo impide en tiempo real.
+Solo el servidor puede invocar `note_previous_device`. La base exige que el identificador anterior esté vigente, sea de confianza y corresponda a otro jugador. La tabla privada `integrity_device_pairs` conserva los dos identificadores de cuenta y la fecha de la última coincidencia. El análisis elimina las relaciones de 30 días o más. Los avisos omiten cookies, huellas, teléfonos y direcciones IP.
 
-### 1.2 Colusión por emparejamiento frecuente (parcialmente hecho)
+La coincidencia por navegador requiere al menos una partida cerrada en común para generar una alerta. El filtro de usuarios por huellas compartidas sigue siendo independiente. Un equipo familiar puede producir una coincidencia legítima.
 
-- **Cron anti-colusión** (`apps/game-server/src/cron/antiCollusion.ts`): corre cada 2 horas, ejecuta el RPC `detect_potential_collusion` y genera alertas.
-- **RPC `detect_potential_collusion`** (`supabase/migrations/20260408000001_detect_potential_collusion_rpc.sql`):
-  - Ventana: 7 días.
-  - Threshold: 10 juegos compartidos.
-  - Overlap: >80% (de los juegos del jugador con menos juegos totales).
-  - Devuelve pares `(player_1, player_2, games_together, total_games_p1, total_games_p2, overlap_pct)`.
-- **`AlertService.collusion`** emite alerta `warning` a `server_alerts`.
-- **Auditoría:** cada par detectado se inserta en `admin_audit_log` con acción `SYSTEM_ANTI_COLLUSION_ALERT`.
-- **Tests:** cubierto en `antiCollusion.test.ts`.
+### 1.2 Revisión de partidas terminadas en Beta 1
 
-**Limitaciones críticas:**
+El [proceso del motor](../../apps/game-server/src/cron/antiCollusion.ts) ejecuta `scan_game_integrity` cada dos horas. Hay que aplicar primero la [migración exclusiva de Beta 1](../../supabase/migrations/20261229115139_beta1_integridad_partidas.sql). La función anterior `detect_potential_collusion` conserva su firma y devuelve el conteo en `games_together`.
 
-1. Es **batch post-hoc**, no real-time. Dos jugadores pueden coludir 50 minutos antes de que el cron despierte.
-2. Solo mira **frecuencia**, no patrones financieros. No detecta chip dumping ni soft-play.
-3. El threshold fijo de 10 juegos/80% puede no servir para mesas VIP de bajo volumen.
-4. El alert va a `server_alerts` pero no tiene acción asociada. El admin ve el alert, abre la alerta, y... listo. No hay link directo a las partidas afectadas, no hay bloqueo de los involucrados, no hay marcado de caso.
+Se consideran los últimos siete días hasta el inicio de la consulta. Se usa la fecha de creación cuando falta la de cierre. Cada jugador cuenta una sola vez por partida, aunque figure en `game_participants` y en varios movimientos confirmados. Se excluyen las manos activas, las anuladas y las que tengan una incidencia sin reanudación. Una mano reanudada que después se liquida cuenta de nuevo.
+
+| Señal | Condición |
+|---|---|
+| Frecuencia | Al menos diez partidas en común y más del 80 % de las partidas del jugador con menos actividad. Se compara antes de redondear. |
+| Navegador compartido | Hay una relación vigente entre dos jugadores con al menos una partida en común. |
+| Ganancias en una dirección | En al menos tres manos de dos participantes, el mismo jugador gana y el otro pierde. Ninguna mano comparable invierte el resultado. La ganancia neta no puede superar la pérdida de la contraparte. |
+| Envíos entre los dos | Una transferencia de fichas confirmada aumenta la prioridad si ya existe otra señal. |
+| Tercera cuenta | Después de al menos tres victorias en una dirección con premio confirmado, el ganador envía fichas a otra cuenta que a su vez envía el mismo importe al rival. Los dos envíos deben ocurrir en ese orden dentro de la hora siguiente al último premio y caber en la ganancia neta acumulada. |
+
+Cada envío exige un recibo y dos movimientos `demo_transfer` confirmados con la misma referencia, importe y contrapartes. En el [panel de alertas](../admin/ADMIN.md#16-server-log) se puede consultar el historial de cada cuenta. Varias señales elevan la alerta a crítica. La coincidencia de horarios e importes requiere revisión humana y por sí sola no acredita fraude.
+
+La clave de deduplicación incluye las dos cuentas, el día UTC de la última partida común, las señales y el posible intermediario. La alerta y su auditoría se confirman juntas. El monitor existente recoge los avisos críticos. Si el análisis falla, el motor intenta registrar un aviso técnico con una clave por día UTC. El análisis no cambia saldos, sanciones ni asientos y no consulta cartas.
+
+La [prueba con dos conexiones](../../supabase/tests/20261229115139_beta1_integridad_partidas_races.test.sql) comprueba concurrencia, reversión ante fallo de auditoría, reintentos, fechas, transferencias, acceso y recuperación. Con 12 de 15 manos comunes, una caída bajo revisión mantiene el 80 %. Al sumar una mano reanudada y liquidada, 13 de 16 supera el umbral y se registra una sola advertencia.
+
+Después de la migración de integridad y antes de publicar el panel, aplicar la [migración de revisión de Beta 1](../../supabase/migrations/20261229120846_beta1_revision_alertas.sql). El resumen de los últimos 30 días distingue las coincidencias que se dieron exclusivamente en mesas de siete. También permite revisar por separado los avisos de dispositivo compartido, ganancias en una dirección y transferencias directas o con intermediario. El total cuenta avisos únicos.
+
+El administrador con MFA elige entre cerrar sin indicios, dejar constancia de información insuficiente o abrir una investigación. El cierre, la auditoría y el expediente opcional se confirman juntos. La [prueba concurrente](../../supabase/tests/20261229120846_beta1_revision_alertas_races.test.sql) verifica que los reintentos conservan el mismo resultado y que una decisión distinta no lo sobrescribe. Revisar un aviso no aplica sanciones ni mueve fichas.
 
 ### 1.3 Anti-cheat en game server (hecho, pero solo rate-limiting y logging)
 

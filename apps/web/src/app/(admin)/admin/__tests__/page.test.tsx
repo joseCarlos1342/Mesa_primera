@@ -176,6 +176,15 @@ describe('AdminPage', () => {
     expect(screen.getByRole('img', { name: /rake diario: 2 puntos/i })).toBeInTheDocument()
   })
 
+  it('no declara la bandeja al día si falta comprobar los dispositivos', async () => {
+    mockStats.mockResolvedValueOnce({ ...baseStats, pendingAlerts: 0, pendingSupport: 0, fraudAccountsCount: null })
+    mockMetrics.mockResolvedValueOnce({ ok: true, metrics: { ...metrics, openDisputes: 0, openIssues: 0, openRecoveryIncidents: 0 } })
+    render(await AdminPage({}))
+    expect(screen.getByText('Revisión de dispositivos pendiente')).toBeVisible()
+    expect(screen.queryByText('Todo al día')).toBeNull()
+    expect(screen.queryByRole('link', { name: /dispositivo compartido/i })).toBeNull()
+  })
+
   it('señala fallos de integridad aunque los saldos globales coincidan', async () => {
     mockMetrics.mockResolvedValue({ ok: false, warning: 'Métricas no disponibles' })
     mockStats.mockResolvedValue({

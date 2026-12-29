@@ -1,16 +1,18 @@
 "use client";
 
-import { useState, useEffect, useTransition } from "react";
+import { useState, useEffect, useRef, useCallback, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
-import { getServerAlerts, resolveAlert, type ServerAlert } from "@/app/actions/admin-server-alerts";
+import { getServerAlerts, resolveAlert, reviewCollusion, type AlertCursor, type AlertPage, type ReviewOutcome, type ReviewReceipt, type ServerAlert } from "@/app/actions/admin-server-alerts";
+import { CaseLink, CollusionReview, ReviewSummary } from "@/components/admin/CollusionReview";
 import { createClient } from "@/utils/supabase/client";
-import { AlertTriangle, CheckCircle2, Info, ShieldAlert, Search } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, ShieldAlert, Search, RefreshCw } from "lucide-react";
 import { Badge, type Tone } from "@/components/admin/ui/badge";
-import { Button } from "@/components/admin/ui/button";
+import { Button, ButtonLink } from "@/components/admin/ui/button";
 import { Card } from "@/components/admin/ui/card";
 import { EmptyState, Skeleton } from "@/components/admin/ui/empty-state";
 import { Input, Select } from "@/components/admin/ui/field";
 import { PageHeader } from "@/components/admin/ui/page-header";
+import { z } from "zod";
 import { cn } from "@/lib/utils";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -31,174 +33,185 @@ const CATEGORY_LABELS: Record<string, string> = {
   collusion: "Colusión",
   refund: "Reembolso",
   system: "Sistema",
+  notifications: "Notificaciones",
+  recovery_checkpoint: "Recuperación",
 };
 
-function mergeAlert(row: ServerAlert, extra?: ServerAlert): ServerAlert {
-  if (!extra) return row;
-  return {
-    ...row,
-    ...(!row.resolved && extra.resolved ? {
-      resolved: true, resolved_at: extra.resolved_at, resolved_by: extra.resolved_by,
-    } : {}),
-    display_reference: row.display_reference ?? extra.display_reference,
-    room_reference: row.room_reference ?? extra.room_reference,
-    game_reference: row.game_reference ?? extra.game_reference,
-  };
+const integrityAccounts = z.object({ player_1: z.uuid(), player_2: z.uuid(), player_3: z.uuid().optional() })
+  .transform(({ player_1, player_2, player_3 }) => player_3 ? [player_1, player_2, player_3] : [player_1, player_2])
+  .refine(ids => new Set(ids.map(id => id.toLowerCase())).size === ids.length);
+
+function IntegrityLinks({ accounts }: { accounts: string[] }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {accounts.map((id, index) => (
+        <ButtonLink key={id} size="sm" href={`/admin/ledger/${id}`} prefetch={false}
+          className="h-auto min-h-11 lg:min-h-8 max-w-full shrink whitespace-normal py-1">
+          Movimientos de cuenta {index + 1} · {id.slice(0, 8)}
+        </ButtonLink>
+      ))}
+    </div>
+  );
 }
 
-export default function ServerLogPage() {
-  const searchParams = useSearchParams();
-  const alertId = searchParams?.get("id") || "";
-  const initialSearch = alertId || searchParams?.get("q") || "";
-  return <ServerLog key={JSON.stringify([alertId, initialSearch])} alertId={alertId} initialSearch={initialSearch} />;
-}
+type View = {
+  query: string;
+  severity: ServerAlert["severity"] | "all";
+  category: string;
+  showResolved: boolean;
+  history: AlertCursor[];
+  focusId?: string;
+};
 
-function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch: string }) {
-  const [alerts, setAlerts] = useState<ServerAlert[]>([]);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [resolutionError, setResolutionError] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [severityFilter, setSeverityFilter] = useState<string>("all");
-  const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [showResolved, setShowResolved] = useState(Boolean(alertId));
-  const [searchQuery, setSearchQuery] = useState(initialSearch);
-  const [isPending, startTransition] = useTransition();
+function useServerAlerts(initialQuery: string, focusId?: string) {
+  const [view, setView] = useState<View>({
+    query: initialQuery, focusId, severity: "all", category: "all",
+    showResolved: Boolean(initialQuery), history: [],
+  });
+  const [answer, setAnswer] = useState<{ view: View; page: AlertPage | null }>();
+  const requestPage = useRef<() => void>(null);
+  const refresh = useCallback(() => requestPage.current?.(), []);
 
   useEffect(() => {
     let current = true;
-    const query = alertId ? getServerAlerts(1, alertId) : getServerAlerts(200);
-    void query.then(data => {
-      if (!current) return;
-      setAlerts(live => {
-        const initial = new Map(data.map(row => [row.id, row]));
-        const merged = live.map(row => {
-          const item = mergeAlert(row, initial.get(row.id));
-          initial.delete(row.id);
-          return item;
-        });
-        return [...merged, ...initial.values()].slice(0, 200);
-      });
-    }).catch(() => {
-      if (current) setLoadFailed(true);
-    }).finally(() => {
-      if (current) setLoading(false);
-    });
-    return () => { current = false; };
-  }, [alertId]);
+    let loading = false;
+    let queued = false;
+    let timer: number | undefined;
+    const { history, ...filters } = view;
+    const load = async () => {
+      window.clearTimeout(timer);
+      // Si el servidor tarda más que el intervalo entre lotes, mostrar el
+      // resultado y confirmar los cambios acumulados en una sola consulta.
+      if (loading) {
+        queued = true;
+        return;
+      }
+      loading = true;
+      do {
+        queued = false;
+        try {
+          const page = await getServerAlerts({
+            ...filters, query: filters.focusId ? "" : filters.query, before: history.at(-1),
+          });
+          if (current) setAnswer({ view, page });
+        } catch {
+          if (current) setAnswer({ view, page: null });
+        }
+      } while (current && queued);
+      loading = false;
+    };
+    requestPage.current = load;
+    if (view.query && !view.focusId) timer = window.setTimeout(load, 250);
+    else void load();
+    return () => {
+      current = false;
+      requestPage.current = null;
+      window.clearTimeout(timer);
+    };
+  }, [view]);
 
-  // Realtime subscription
   useEffect(() => {
     let current = true;
+    let timer: number | undefined;
+    // Un barrido puede insertar cientos de registros. Confirmar la página con
+    // los filtros y permisos vigentes, sin copiar metadatos del canal al panel.
+    const invalidate = () => {
+      if (!current || timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, 300);
+    };
     const supabase = createClient();
     const channel = supabase
       .channel("server-alerts-realtime")
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "server_alerts" },
-        (payload: { new: ServerAlert }) => {
-          const row = payload.new;
-          if (!current || (alertId && alertId !== row.id)) return;
-          setAlerts(prev => prev.some(a => a.id === row.id) ? prev : [row, ...prev].slice(0, 200));
-          void getServerAlerts(1, row.id).then(rows => {
-            const enriched = rows.find(a => a.id === row.id);
-            if (!current || !enriched) return;
-            setAlerts(prev => prev.map(a => a.id === row.id ? mergeAlert(a, enriched) : a));
-          }).catch(() => { /* Mantener el aviso original si falla la lectura opcional. */ });
-        }
-      )
-      .subscribe();
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_alerts" }, invalidate)
+      .subscribe((status: string) => { if (status === "SUBSCRIBED") invalidate(); });
+    window.addEventListener("focus", invalidate);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", invalidate);
+      void supabase.removeChannel(channel);
+    };
+  }, [refresh]);
 
-    return () => { current = false; supabase.removeChannel(channel); };
-  }, [alertId]);
+  const page = answer?.view === view ? answer.page : undefined;
+  const filter = (patch: Partial<Omit<View, "history">>) =>
+    setView(prev => ({ ...prev, ...patch, history: [] }));
+  const previous = () => setView(prev => ({ ...prev, history: prev.history.slice(0, -1) }));
+  const edge = page?.more ? page.items.at(-1) : undefined;
+  const next = edge ? () => {
+    const { id, created_at } = edge;
+    setView(prev => ({ ...prev, history: [...prev.history, { id, created_at }] }));
+  } : undefined;
+  return { view, page, categories: answer?.page?.categories ?? [], filter, previous, next, refresh };
+}
 
-  const handleResolve = (alertId: string) => {
+export default function ServerLogPage() {
+  const params = useSearchParams();
+  const focusId = params?.get("id") || undefined;
+  const query = focusId ?? (params?.get("q") ?? "").slice(0, 160);
+  return <ServerLog key={JSON.stringify([focusId, query])} initialQuery={query} focusId={focusId} />;
+}
+
+function ServerLog({ initialQuery, focusId }: { initialQuery: string; focusId?: string }) {
+  const { view, page, categories, filter, previous, next, refresh } = useServerAlerts(initialQuery, focusId);
+  const [resolutionError, setResolutionError] = useState(false);
+  const [review, setReview] = useState<ReviewReceipt | null>();
+  const [isPending, startTransition] = useTransition();
+  const count = page?.items.length ?? 0;
+  const handleResolve = (alertId: string, outcome?: ReviewOutcome) => {
     startTransition(async () => {
       setResolutionError(false);
+      setReview(undefined);
       try {
-        const resolvedAt = await resolveAlert(alertId);
-        setAlerts((prev) =>
-          prev.map((a) => (a.id === alertId ? { ...a, resolved: true, resolved_at: resolvedAt } : a))
-        );
+        if (outcome) setReview(await reviewCollusion(alertId, outcome));
+        else await resolveAlert(alertId);
+        refresh();
       } catch {
         setResolutionError(true);
       }
     });
   };
 
-  const filtered = alerts.filter((a) => {
-    if (!showResolved && a.resolved) return false;
-    if (severityFilter !== "all" && a.severity !== severityFilter) return false;
-    if (categoryFilter !== "all" && a.category !== categoryFilter) return false;
-    if (searchQuery) {
-      const q = searchQuery.trim().toLowerCase();
-      return (
-          a.game_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
-          a.room_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
-          a.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
-          a.title.toLowerCase().includes(q) ||
-          (a.message || "").toLowerCase().includes(q) ||
-          a.category.toLowerCase().includes(q) ||
-          a.id.toLowerCase() === q ||
-          (a.game_id || "").toLowerCase() === q ||
-          (a.player_id || "").toLowerCase() === q
-      );
-    }
-    return true;
-  });
-
-  const categories = [...new Set(alerts.map((a) => a.category))];
-
-  const header = <PageHeader title="Log del servidor" description="Alertas críticas emitidas por el motor de juego en tiempo real." />;
-
-  if (loading) {
-    return (
-      <div>
-        {header}
-        <div className="space-y-3" aria-hidden>
-          {[0, 1, 2].map((key) => <Skeleton key={key} className="h-24 rounded-xl" />)}
-        </div>
-        <p role="status" className="mt-3 text-center text-[13px] text-adm-fg-muted">Cargando alertas del servidor...</p>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-4">
-      {header}
-      {loadFailed && (
-        <p role="alert" className="text-sm text-adm-danger">No se pudo consultar el registro. La lista puede estar incompleta.</p>
+      <PageHeader title="Log del servidor" description="Busca avisos del motor por texto, código, cuenta, sala o partida." />
+      {page === null && (
+        <p role="alert" className="text-sm text-adm-danger">No se pudo consultar el registro. Pulsa Actualizar para reintentar.</p>
       )}
       {resolutionError && (
         <p role="alert" className="text-sm text-adm-danger">No se pudo confirmar la resolución. Vuelve a intentarlo.</p>
       )}
-
-      <div className="flex flex-col gap-2 rounded-xl border border-adm-line bg-adm-surface p-3 lg:flex-row lg:items-center">
+      <div className="flex flex-col gap-2 rounded-xl border border-adm-line bg-adm-surface p-3 lg:flex-row lg:flex-wrap lg:items-center">
         <Input
           leading={<Search />}
           type="search"
           aria-label="Buscar en alertas"
           placeholder="Buscar en alertas..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="lg:w-64"
+          maxLength={160}
+          value={view.query}
+          onChange={(e) => filter({ query: e.target.value, focusId: undefined })}
+          className="min-h-11 lg:min-h-9 lg:w-64"
         />
-        <div role="group" aria-label="Severidad" className="inline-flex w-fit rounded-[6px] border border-adm-line-strong p-0.5">
-          {["all", "critical", "warning", "info"].map((s) => (
+        <div role="group" aria-label="Severidad" className="inline-flex w-fit max-w-full flex-wrap rounded-[6px] border border-adm-line-strong p-0.5">
+          {(["all", "critical", "warning", "info"] as const).map((s) => (
             <button
               key={s}
               type="button"
-              aria-pressed={severityFilter === s}
-              onClick={() => setSeverityFilter(s)}
+              aria-pressed={view.severity === s}
+              onClick={() => filter({ severity: s })}
               className={cn(
-                "inline-flex h-8 items-center rounded-[4px] px-2.5 text-[12px] font-medium transition-colors lg:h-7",
-                severityFilter === s ? "bg-adm-hover text-adm-fg" : "text-adm-fg-muted hover:text-adm-fg",
+                "inline-flex h-11 items-center rounded-[4px] px-2 text-[12px] font-medium transition-colors lg:h-8",
+                view.severity === s ? "bg-adm-hover text-adm-fg" : "text-adm-fg-muted hover:text-adm-fg",
               )}
             >
               {s === "all" ? "Todos" : SEVERITY_CONFIG[s].label}
             </button>
           ))}
         </div>
-        <Select aria-label="Categoría" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="lg:w-52">
+        <Select aria-label="Categoría" value={view.category} onChange={(e) => filter({ category: e.target.value })} className="min-h-11 lg:min-h-9 lg:w-52">
           <option value="all">Todas las categorías</option>
           {categories.map((c) => (
             <option key={c} value={c}>
@@ -206,23 +219,45 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
             </option>
           ))}
         </Select>
-        <Button size="sm" variant={showResolved ? "primary" : "secondary"} aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)} className="w-fit">
-          {showResolved ? "✓ Resueltas visibles" : "Mostrar resueltas"}
-        </Button>
-        <span className="font-mono text-[12px] text-adm-fg-subtle lg:ml-auto">
-          {filtered.length} de {alerts.length}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant={view.showResolved ? "primary" : "secondary"} aria-pressed={view.showResolved} onClick={() => filter({ showResolved: !view.showResolved })} className="min-h-11 lg:min-h-9">
+            {view.showResolved ? "✓ Resueltas visibles" : "Mostrar resueltas"}
+          </Button>
+          <Button icon={<RefreshCw />} onClick={refresh} className="min-h-11 lg:min-h-9">Actualizar</Button>
+        </div>
       </div>
 
-      {filtered.length === 0 ? !loadFailed && (
-        <Card><EmptyState icon={<CheckCircle2 />} title={`Sin alertas${!showResolved ? " pendientes" : ""}`} /></Card>
+      {page?.review_summary && <ReviewSummary data={page.review_summary} />}
+      {review !== undefined && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-adm-fg">
+          {review ? "Revisión guardada." : "El aviso ya se había revisado. Se conserva la decisión anterior."}
+          {review?.case_id && <CaseLink id={review.case_id} />}
+        </div>
+      )}
+      <nav aria-label="Páginas de alertas" className="flex flex-wrap items-center gap-2">
+        <p role="status" className="mr-auto text-[13px] tabular-nums text-adm-fg-muted">
+          {page === undefined && "Cargando alertas del servidor..."}
+          {page && `Página ${view.history.length + 1} · ${count} ${count === 1 ? "alerta" : "alertas"}`}
+        </p>
+        <Button className="min-h-11 lg:min-h-9" disabled={!view.history.length} onClick={previous}>Anterior</Button>
+        <Button className="min-h-11 lg:min-h-9" disabled={!next} onClick={next}>Siguiente</Button>
+      </nav>
+      {page === undefined && (
+        <div className="space-y-3" aria-hidden>
+          {[0, 1, 2].map(key => <Skeleton key={key} className="h-24 rounded-xl" />)}
+        </div>
+      )}
+      {page && (count === 0 ? (
+        <Card><EmptyState icon={<CheckCircle2 />} title={view.history.length
+          ? "No quedan alertas en esta página" : view.showResolved ? "Sin alertas" : "Sin alertas pendientes"} /></Card>
       ) : (
         <Card className="divide-y divide-adm-line">
-          {filtered.map((alert) => {
+          {page.items.map((alert) => {
             const config = SEVERITY_CONFIG[alert.severity] || SEVERITY_CONFIG.info;
             const Icon = config.icon;
+            const accounts = alert.category === "collusion" ? integrityAccounts.safeParse(alert.metadata) : null;
             return (
-              <article key={alert.id} className={cn("flex items-start gap-3 px-4 py-3", alert.resolved && "opacity-60")}>
+              <article key={alert.id} className="flex items-start gap-3 px-4 py-3">
                 <Icon className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT[config.tone])} aria-hidden />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -230,8 +265,11 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
                     <Badge>{CATEGORY_LABELS[alert.category] || alert.category}</Badge>
                     <span className="font-mono text-[12px] text-adm-fg-subtle">{new Date(alert.created_at).toLocaleString("es-CO", { timeZone: "America/Bogota", hourCycle: "h23" })}</span>
                   </div>
-                  <h3 className="mt-1.5 text-[14px] font-medium text-adm-fg">{alert.display_reference && <span className="mr-2 font-mono">{alert.display_reference}</span>}{alert.title}</h3>
-                  {alert.message && <p className="mt-0.5 break-all text-[13px] text-adm-fg-muted">{alert.message}</p>}
+                  <h3 className="mt-1.5 wrap-anywhere text-[14px] font-medium text-adm-fg">
+                    {alert.display_reference && <span className="mr-2 font-mono">{alert.display_reference}</span>}{alert.title}
+                  </h3>
+                  {alert.message && <p className="mt-0.5 wrap-anywhere text-[13px] text-adm-fg-muted">{alert.message}</p>}
+                  {accounts?.success && <IntegrityLinks accounts={accounts.data} />}
                   {(alert.room_id || alert.game_id) && (
                     <p className="mt-1 break-all font-mono text-[12px] text-adm-fg-subtle">
                       {alert.room_id && `Sala: ${alert.room_reference ?? alert.room_id}`}
@@ -239,19 +277,23 @@ function ServerLog({ alertId, initialSearch }: { alertId: string; initialSearch:
                       {alert.game_reference ?? alert.game_id?.slice(0, 8)}
                     </p>
                   )}
+                  {accounts && (
+                    <CollusionReview alert={alert} canInvestigate={accounts.success && (!alert.room_id || Boolean(alert.game_id))}
+                      pending={isPending} onConfirm={handleResolve} />
+                  )}
                 </div>
-                {alert.resolved ? (
+                {!accounts && (alert.resolved ? (
                   <Badge tone="success" dot>Resuelta</Badge>
                 ) : (
-                  <Button size="sm" onClick={() => handleResolve(alert.id)} disabled={isPending}>
+                  <Button size="sm" className="min-h-11 lg:min-h-8" onClick={() => handleResolve(alert.id)} disabled={isPending}>
                     Resolver
                   </Button>
-                )}
+                ))}
               </article>
             );
           })}
         </Card>
-      )}
+      ))}
     </div>
   );
 }

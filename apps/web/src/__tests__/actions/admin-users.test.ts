@@ -41,6 +41,7 @@ describe('Admin Users Server Actions', () => {
       insert: jest.fn().mockResolvedValue({ error: null }),
       single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
       order: jest.fn().mockReturnThis(),
+      range: jest.fn(),
       rpc: jest.fn().mockResolvedValue({
         data: { success: true, ledger_id: 'ledger-123', balance_before: 10000, balance_after: 15000 },
         error: null,
@@ -68,12 +69,12 @@ describe('Admin Users Server Actions', () => {
     });
 
     it('distingue una lista nula de un error de consulta', async () => {
-      mockSupabase.order.mockResolvedValueOnce({ data: null, error: null });
+      mockSupabase.range.mockResolvedValueOnce({ data: null, count: 0, error: null });
       await expect(getUsersList()).resolves.toEqual([]);
     });
 
     it('mantiene las estadísticas parciales separadas por jugador', async () => {
-      mockSupabase.order.mockResolvedValueOnce({ data: [
+      mockSupabase.range.mockResolvedValueOnce({ count: 3, data: [
         { id: 'uno', stats: [], wallets: null },
         { id: 'dos', stats: {}, wallets: {} },
         { id: 'tres', stats: { games_won: 3, games_played: 7 }, wallets: [] },
@@ -87,8 +88,46 @@ describe('Admin Users Server Actions', () => {
       expect(rows.map(row => row.balance_cents)).toEqual([null, null, null]);
     });
 
+    it('compara los titulares de distintos lotes si la base recorta el directorio', async () => {
+      const first = { id: 'uno', devices: [{ fingerprint: 'mismo' }] };
+      const next = { id: 'dos', devices: [{ fingerprint: { hash: 'mismo' } }] };
+      mockSupabase.range
+        .mockResolvedValueOnce({ data: [first], count: 2, error: null })
+        .mockResolvedValueOnce({ data: [next], count: 2, error: null });
+
+      const users = await getUsersList();
+      expect(users.map(u => [u.id, u.sharesDevice])).toEqual([['uno', true], ['dos', true]]);
+      expect(mockSupabase.range).toHaveBeenLastCalledWith(1, expect.any(Number));
+      expect(mockSupabase.order).toHaveBeenCalledWith('id', { ascending: true });
+      expect(JSON.stringify(users)).not.toContain('mismo');
+    });
+
+    it.each([{ batch: [], count: 2 }, { batch: [{ id: 'uno' }], count: 2 }, { batch: [{ id: 'dos' }], count: 3 }])('rechaza un lote incompleto, duplicado o con otro total (%j)', async ({ batch, count }) => {
+      mockSupabase.range
+        .mockResolvedValueOnce({ data: [{ id: 'uno' }], count: 2, error: null })
+        .mockResolvedValueOnce({ data: batch, count, error: null });
+      await expect(getUsersList()).rejects.toThrow('directorio completo');
+      expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    });
+
+    it('solo expone la señal entre titulares distintos aunque cambie la fecha de la huella', async () => {
+      const rows = Array.from({ length: 21 }, (_, i) => ({ id: 'u' + i, devices: [] as { fingerprint: unknown }[] }));
+      rows[0].devices = [{ fingerprint: { hash: 'equipo', last_seen: '2026-01-01' } }];
+      rows[20].devices = [{ fingerprint: { hash: 'equipo', last_seen: '2026-12-28' } }];
+      rows[1].devices = [{ fingerprint: 'solo' }, { fingerprint: { hash: 'solo' } }];
+      rows[2].devices = [{ fingerprint: {} }, { fingerprint: null }, { fingerprint: ' ' }];
+      rows[3].devices = [{ fingerprint: { hash: 10 } }, { fingerprint: ' ' }];
+      rows[4].devices = [{ fingerprint: ['lista'] }, { fingerprint: 'equipo-2' }];
+      rows[5].devices = [{ fingerprint: { hash: 'equipo-2' } }];
+      mockSupabase.range.mockResolvedValue({ data: rows, count: rows.length, error: null });
+      const result = await getUsersList();
+      expect(result.filter(user => user.sharesDevice).map(user => user.id)).toEqual(['u0', 'u4', 'u5', 'u20']);
+      expect(JSON.stringify(result)).not.toMatch(/devices|fingerprint|last_seen|equipo/i);
+    });
+
     it('should return mapped array of users', async () => {
-      mockSupabase.order.mockResolvedValue({
+      mockSupabase.range.mockResolvedValue({
+        count: 1,
         data: [{
           id: 'user-1',
           full_name: 'Player One',
@@ -108,7 +147,8 @@ describe('Admin Users Server Actions', () => {
     });
 
     it('should default stats to 0 if not present', async () => {
-      mockSupabase.order.mockResolvedValue({
+      mockSupabase.range.mockResolvedValue({
+        count: 1,
         data: [{
           id: 'user-2',
           full_name: 'Player Two',
@@ -125,7 +165,8 @@ describe('Admin Users Server Actions', () => {
     });
 
     it('normaliza datos parciales de perfil sin filtrar usuarios validos', async () => {
-      mockSupabase.order.mockResolvedValue({
+      mockSupabase.range.mockResolvedValue({
+        count: 1,
         data: [{
           id: 'abc-def-ghi',
           full_name: null,
@@ -154,7 +195,7 @@ describe('Admin Users Server Actions', () => {
     });
 
     it('propaga errores de consulta sin intentar mapear datos incompletos', async () => {
-      mockSupabase.order.mockResolvedValue({ data: null, error: new Error('query failed') });
+      mockSupabase.range.mockResolvedValue({ data: null, error: new Error('query failed') });
 
       await expect(getUsersList()).rejects.toThrow('query failed');
     });

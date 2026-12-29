@@ -57,6 +57,29 @@ async function rejectSession(supabase: AuthClient, error: string) {
   return { error }
 }
 
+// Usar solo la cookie anterior tras confirmar el dispositivo nuevo y la sesión.
+// El jugador puede entrar sin esperar a que se compruebe la coincidencia.
+async function notePreviousDevice(userId: string, previous: string) {
+  try {
+    const { after } = await import('next/server')
+    after(async () => {
+      try {
+        const { createAdminClient } = await import('@/utils/supabase/server')
+        const admin = await createAdminClient({ isolated: true })
+        const { error } = await admin.rpc('note_previous_device', {
+          p_user_id: userId,
+          p_previous_device: previous,
+        }).abortSignal(AbortSignal.timeout(2500))
+        if (error) throw new Error('Señal sin confirmar')
+      } catch {
+        console.error('[Integridad] No se pudo comprobar el dispositivo anterior.')
+      }
+    })
+  } catch {
+    console.error('[Integridad] No se pudo programar la comprobación del dispositivo anterior.')
+  }
+}
+
 // El dispositivo solo queda marcado si la base acepta la operación.
 async function finishPlayerLogin(supabase: AuthClient, userId: string, trustDevice: boolean) {
   const deviceId = trustDevice ? crypto.randomUUID() : null
@@ -75,10 +98,14 @@ async function finishPlayerLogin(supabase: AuthClient, userId: string, trustDevi
   }
   if (deviceId) {
     const jar = await cookies()
+    const previous = jar.get(DEVICE_COOKIE_NAME)?.value
     jar.set(DEVICE_COOKIE_NAME, deviceId, {
       httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
       path: '/', maxAge: DEVICE_COOKIE_MAX_AGE,
     })
+    if (previous && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(previous)) {
+      await notePreviousDevice(userId, previous)
+    }
   }
   await setAppLockBypassCookie()
   redirect('/dashboard')

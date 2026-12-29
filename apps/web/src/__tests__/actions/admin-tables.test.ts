@@ -82,6 +82,20 @@ describe('Admin Tables Server Actions', () => {
     });
   });
 
+  it('ordena empates por id y pide solo la página con una fila para saber si hay más', async () => {
+    chain.range = jest.fn().mockReturnValue(chain);
+    await getTablesList('common', 3);
+    expect(chain.order).toHaveBeenLastCalledWith('id', { ascending: true });
+    expect(chain.range).toHaveBeenLastCalledWith(40, 60);
+    mockSupabase.rpc.mockReturnValue(chain);
+    await getTableFinancials(2);
+    expect(chain.order).toHaveBeenCalledWith('last_activity', { ascending: false, nullsFirst: false });
+    expect(chain.order).toHaveBeenLastCalledWith('table_id', { ascending: true });
+    expect(chain.range).toHaveBeenLastCalledWith(20, 40);
+    await getTablesList(undefined, -1);
+    expect(chain.range).toHaveBeenLastCalledWith(0, 20);
+  });
+
   // ── getTablesList (extended) ──────────────────────────────
   it('distingue listados nulos de errores y no asigna actividad sin recuento', async () => {
     chain.order.mockResolvedValueOnce({ data: null, error: null })

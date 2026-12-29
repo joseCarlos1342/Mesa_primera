@@ -18,6 +18,7 @@ export function UserSearch() {
     const timer = setTimeout(() => {
       startTransition(() => {
         const params = new URLSearchParams(searchParams.toString());
+        params.delete("pagina");
         if (query) {
           params.set("q", query);
         } else {

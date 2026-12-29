@@ -150,7 +150,10 @@ export default async function AdminPage(props: PageProps) {
     { href: "/admin/consultas", icon: <Search />, title: "Reportes de jugadores", count: metrics?.openIssues ?? 0, detail: "Problemas reportados sin resolver", tone: "warning" as const },
     { href: "/admin/disputes", icon: <Scale />, title: "Investigaciones abiertas", count: metrics?.openDisputes ?? 0, detail: "Casos abiertos o en curso", tone: "warning" as const },
     { href: "/admin/recovery", icon: <RotateCcw />, title: "Incidentes de recovery", count: metrics?.openRecoveryIncidents ?? 0, detail: "Partidas caídas pendientes de cierre", tone: "danger" as const },
-    { href: "/admin/users?q=fraud", icon: <Smartphone />, title: "Cuentas con dispositivo compartido", count: statsData.fraudAccountsCount, detail: "Posible multi-cuenta", tone: "danger" as const },
+    ...(statsData.fraudAccountsCount === null ? [] : [{
+      href: "/admin/users?q=fraud", icon: <Smartphone />, title: "Cuentas con dispositivo compartido",
+      count: statsData.fraudAccountsCount, detail: "Revisar coincidencias", tone: "warning" as const,
+    }]),
   ].sort((a, b) => Number(b.count > 0) - Number(a.count > 0));
   const pendingTotal = attention.reduce((total, row) => total + row.count, 0);
 
@@ -175,6 +178,7 @@ export default async function AdminPage(props: PageProps) {
             id="attention-title"
             title="Requiere atención"
             description={pendingTotal > 0 ? `${formatNumber(pendingTotal)} elementos pendientes`
+              : statsData.fraudAccountsCount === null ? "Revisión de dispositivos pendiente"
               : ledgerIntegrityStatus === "OPERATIVO" ? "Todo al día" : "Revisa el libro mayor en Salud del sistema"}
           />
           <Card className="divide-y divide-adm-line">
