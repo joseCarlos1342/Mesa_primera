@@ -112,10 +112,20 @@ DO $$ BEGIN
   IF public.admin_tracking_find('MAN-1') IS NOT NULL OR public.admin_tracking_find('MAN-1/1') IS NOT NULL
     OR jsonb_array_length(public.admin_tracking_find('TRF-1')->'entries') IS DISTINCT FROM 2 THEN
     RAISE EXCEPTION 'Visibilidad administrativa'; END IF;
+  IF EXISTS(SELECT FROM public.ledger WHERE game_id='77000000-0000-4000-8000-000000000001') THEN
+    RAISE EXCEPTION 'El panel puede localizar asientos de la mano activa por UUID';
+  END IF;
+  IF (SELECT count(*) FROM public.ledger WHERE type='transfer')<>2 THEN
+    RAISE EXCEPTION 'Los asientos de la transferencia deben seguir visibles';
+  END IF;
 END $$;
 RESET ROLE;
 UPDATE public.games SET status='finished' WHERE id='77000000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
 DO $$ BEGIN
+  IF (SELECT count(*) FROM public.ledger WHERE game_id='77000000-0000-4000-8000-000000000001')<>2 THEN
+    RAISE EXCEPTION 'Se perdió el acceso a los asientos al cerrar la mano';
+  END IF;
   IF public.admin_tracking_find('MAN-1/2')->>'id' IS DISTINCT FROM (SELECT id::text FROM public.ledger WHERE reference_id='refund-1')
     OR public.admin_tracking_find('MAN-1/1') IS NULL THEN RAISE EXCEPTION 'Asiento de mano'; END IF;
 END $$;

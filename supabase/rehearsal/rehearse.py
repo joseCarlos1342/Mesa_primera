@@ -27,6 +27,7 @@ TESTS = ROOT / 'supabase/tests'
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261229181208_admin_ledger_finished_games.test.sql', 'admin_ledger_real'),
     ('20261216025709_referencias_dinero_real.test.sql', 'referencias_real'),
     ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'postgres'),
     ('20261119040000_record_recovery_next_turn.test.sql', 'nextturn_test'),

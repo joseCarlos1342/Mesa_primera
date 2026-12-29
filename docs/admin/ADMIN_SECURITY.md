@@ -555,7 +555,7 @@ La migración `20261216025709_referencias_dinero_real.sql` añade una etiqueta p
 
 Cada serie empieza en 1 y puede tener saltos tras una reversión. Al instalar, se numeran los perfiles de jugador por antigüedad, las mesas activas por posición, las manos abiertas por identificador y las solicitudes pendientes por fecha. Los movimientos anteriores conservan sus identificadores. La instalación no modifica saldos ni asientos.
 
-La tabla `tracking_references` tiene RLS y carece de permisos directos para los clientes. La RPC `tracking_labels` limita la consulta a 500 identificadores por lote y aplica los permisos del solicitante. Solo el motor puede registrar una sala. El panel requiere segundo factor para resolver un código y solo puede localizar manos finalizadas. En Consultas, `trf1` y `TRF-1` recuperan los dos asientos. Para buscar el apodo homónimo se usa `@trf1`.
+La tabla `tracking_references` tiene RLS y carece de permisos directos para los clientes. La RPC `tracking_labels` limita la consulta a 500 identificadores por lote y aplica los permisos del solicitante. Solo el motor puede registrar una sala. El panel requiere segundo factor para resolver un código y solo puede localizar manos finalizadas. La política restrictiva `admin_ledger_finished_games` aplica el mismo límite a las consultas directas del panel sobre el ledger, incluso por UUID. En Consultas, `trf1` y `TRF-1` recuperan los dos asientos. Para buscar el apodo homónimo se usa `@trf1`.
 
 ### 11.9 Superficie RPC interna reducida
 
