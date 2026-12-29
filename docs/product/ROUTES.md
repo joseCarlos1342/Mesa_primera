@@ -31,6 +31,10 @@ En `/#video`, «Cómo jugar» abre el [tutorial de la beta](https://youtu.be/NlN
 | `/recovery/verify` | Verificacion OTP de recuperacion | Activa |
 | `/recovery/pin` | Reasignacion de PIN | Activa |
 
+En la creación y recuperación de la clave, cada fila de seis cifras tiene su propio botón «Mostrar» u «Ocultar». Si las filas completas difieren, «Guardar» lleva a la primera cifra distinta de la confirmación. Corregir cualquiera de las filas actualiza el aviso al instante. Al enviar el formulario o dejar la pestaña se vuelven a ocultar los dígitos.
+
+La portada y el registro usan el calendario de la campaña. Si solo se pausaron las altas, el registro ofrece iniciar sesión. Si la campaña terminó, se retiran el formulario inicial y la verificación pendiente por SMS. Quien ya confirmó su celular conserva el paso de creación de clave mientras siga vigente su permiso de un solo uso. El cierre de la campaña impide iniciar partidas y solicitar fichas. Una sesión vigente permite consultar el saldo confirmado de la propia cuenta, sus movimientos y partidas.
+
 En `/register/player` solo se pide código cuando `BETA_REGISTRATION_MODE=invite_only`. El servidor sigue comprobando el modo y el acceso a la campaña. En «Identidad en la mesa» se puede elegir una ilustración o una foto pública JPG, PNG o WebP de hasta 10 MB. La pestaña prepara un recorte cuadrado de hasta 512 px y envía al registro solo una referencia. La foto se guarda en Storage desde la sesión del jugador una vez confirmado el teléfono y creada la clave. Si pasan 15 minutos, se cierra la pestaña o falla la carga, se conserva la identidad de respaldo y se puede cambiar desde Perfil. El motor acepta la imagen únicamente en la ruta pública de avatares del propio jugador en el Supabase configurado.
 
 Si el teléfono ya se verificó pero el registro quedó sin clave, se retoma en `/login/player` con el mismo número. Un nuevo código en `/login/player/verify` permite completar el alta en `/register/player/pin`. Se conserva la cuenta. El límite de un SMS por minuto también se aplica al retomar el registro.

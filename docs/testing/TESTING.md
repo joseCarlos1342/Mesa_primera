@@ -136,7 +136,7 @@ La migración de órdenes de B1 es `20261215155113_admin_room_commands_b1.sql`. 
 
 Para publicar, mantener el acceso cerrado hasta comprobar en conjunto el esquema, la web y el motor de la edición. Conservar los identificadores de las versiones anteriores y la copia verificada. Si falla el corte antes de admitir escrituras, recuperar la copia en un destino aislado y comprobar allí el acceso, los códigos de respaldo, la difusión y las funciones financieras de la edición antes de volver al conjunto anterior. Tras admitir escrituras, cerrar el acceso, conservar los recibos nuevos y conciliar el libro mayor. Reparar hacia adelante o aplicar una migración compensatoria ensayada. Volver solo a la web anterior deja operaciones incompatibles con los nuevos permisos.
 
-El inventario de Playwright contiene 72 pruebas en 20 archivos. En PR se ejecutan 11 casos públicos de portada y acceso al panel, la comunidad con Redis y las seis dimensiones de la mesa. La vista `/play/demo` solo se sirve en desarrollo. El flujo arranca Next en otro puerto y conserva la prueba de producción.
+Consulta el inventario de la rama con `pnpm test:e2e --list`. Para contar solo las pruebas multijugador, añade `--grep @multiplayer`. En PR se ejecutan 11 casos públicos de portada y acceso al panel, la comunidad con Redis y las seis dimensiones de la mesa. La vista `/play/demo` solo se sirve en desarrollo. El flujo arranca Next en otro puerto y conserva la prueba de producción.
 
 ### Navegador con servicios locales
 
@@ -149,6 +149,8 @@ En Linux se necesitan Chromium de Playwright, PostgreSQL cliente, Redis con `red
 | `pnpm test:e2e:local multiplayer` | Diez vueltas con Redis, motor y navegadores independientes. |
 | `pnpm test:e2e:local verify` | Valida los tres últimos ensayos del commit sin arrancar los servicios. |
 | `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. El panel necesita un replay terminado en el clon. |
+| `pnpm test:e2e:local pilot` | Registro de una cuenta de Beta 1, primera mano con tres jugadores y reconexión en Chromium táctil. Requiere un clon nuevo. |
+| `pnpm test:e2e:local pilot-close` | Repite el alta y hace vencer la campaña local tras la primera apuesta. Requiere otro clon desechable y exclusivo de Beta 1. |
 
 El ensayo local usa Next en desarrollo con Turbopack. Con Webpack se observó una recarga del lobby después de recibir la respuesta de la mesa. El servidor web se reinicia en cada vuelta. El motor y Redis se conservan para detectar plazas que queden ocupadas. La compilación de producción sigue usando Webpack.
 
@@ -169,6 +171,53 @@ Cada ejecución escribe en `coverage/e2e/<commit>/<ejecución>/` los nombres, re
 Ejecutar `pnpm --filter web exec jest --runInBand --runTestsByPath src/app/api/livekit/__tests__/route.test.ts`. Dos [casos de la ruta de voz](../../apps/web/src/app/api/livekit/__tests__/route.test.ts) firman y verifican la autorización con credenciales aleatorias que solo existen durante la prueba. El permiso dura cinco minutos y corresponde a la sala y al asiento del jugador. Un jugador silenciado puede entrar y tiene deshabilitada la publicación de audio.
 
 Se simulan la sesión, la respuesta del motor y la moderación en Redis. La prueba no usa un micrófono ni conecta con un servidor de audio.
+
+### Del registro a la primera mano en Beta 1
+
+El [piloto de registro y mesa](../../e2e/registro-mesa.beta.ts) usa un clon desechable exclusivo con la campaña local. El lanzador comprueba que Auth admita altas y que los códigos de prueba y el filtro de registro coincidan con los del repositorio. Rechaza un proveedor de envío por `send_sms` y un clon con intentos o cupo previos. Habilita un solo intento y desactiva el cupo al terminar, incluso si falla la prueba de navegador. Para repetirla se necesita otro clon.
+
+Primero se intenta el alta con el celular de uno de los dos rivales de prueba. El foco debe volver al celular con su aviso visible, sin consumir un SMS ni perder el apodo o las confirmaciones de edad y términos. Al corregir el número desaparece el aviso. Se comprueba el SMS de prueba y se corrige una cifra de la confirmación de la clave antes de guardarla.
+
+La cuenta nueva entra desde «Jugar ahora» y ve la indicación de girar el teléfono antes de ocupar un asiento. Tras la primera apuesta se cierra su pestaña y se abre otra con la misma sesión. En menos de 60 segundos debe recuperar asiento, cartas y turno sin repetir el cobro. El panel muestra la desconexión y el regreso con las cartas ocultas. Al cerrar la mano se comparan los saldos de las tres pantallas con las billeteras y se verifica que cada historial tenga una sola entrada para la partida.
+
+El modo `pilot-close` cambia el fin de la campaña solo en el clon local con una partida en curso y un código de prueba canjeado. Vuelve a la mesa durante la gracia de 60 segundos, termina la mano y contrasta las fichas con la base en Inicio, Billetera, Recarga y Mesas. Comprueba el acceso al historial, la portada de cierre y el registro sin formulario. Al salir verifica que no queden plazas ni se hayan generado más partidas o solicitudes de SMS. El modo `pilot` conserva la campaña activa.
+
+Ambos modos guardan sus resultados en `coverage/piloto/<commit>/<ejecución>/` sin capturas, vídeo ni trazas. Se mantienen separados de la serie de certificación `full`. Usan códigos de prueba y el aviso de voz no disponible. La entrega de SMS, la transmisión de audio y las pruebas con teléfonos físicos se comprueban por separado.
+
+La vista de disponibilidad usa la [consulta privada del calendario](../../supabase/migrations/20261229103340_beta1_campaign_clock.sql). Aplicarla en Beta 1 antes de publicar la web que la consume. La [prueba SQL](../../supabase/tests/20261229103340_beta1_campaign_clock.test.sql) distingue apertura, pausa y cierre, y exige que solo el servidor tenga acceso. Si la consulta falla, la web indica que no pudo confirmar el estado. Las operaciones conservan sus comprobaciones en el servidor y la base.
+
+El 28 de diciembre de 2026 se probó la base `50fa1664` con los cambios locales de registro en dos clones aislados, primero en escritorio y después en Chromium táctil de 390 × 844 y 844 × 390. La ejecución táctil final duró 119,29 s. El paso de desconexión, regreso y comprobación del panel duró 2,76 s. Los tres jugadores descartaron. La cuenta nueva recibió un solo abono de bienvenida y al volver a Inicio vio el saldo de cierre. En cada partida, de 48.000.000 de fichas iniciales quedaron 47.999.500 en las tres billeteras y 500 de comisión. Hubo una sola repetición, ninguna referencia duplicada por jugador y cero asientos al salir. Estas comprobaciones se hicieron antes del commit y no acreditan un despliegue.
+
+El 29 de diciembre de 2026 (UTC) se repitió el piloto táctil con los cambios locales de registro, sala de espera y notificaciones sobre `665ec027`. Pasó en un intento de 129,31 s. La verificación del SMS de prueba y la corrección de la clave, incluido el alta, tomaron 5,78 s. Recuperar la mano en otra pestaña y comprobar el panel tomó 3,76 s. Se mantuvieron las cartas privadas, el turno y los saldos. En la base aislada hubo un solo código de alta canjeado, un abono de bienvenida por cuenta y 47.999.500 fichas entre las tres billeteras tras descontar las 500 de comisión.
+
+El piloto ampliado del mismo día pasó en un intento de 125,26 s en Chromium táctil de 390 × 844. El primer número ya estaba registrado. Se verificó el foco en el celular, el aviso dentro de la pantalla y cero solicitudes de SMS en ese intento. Corregir el celular, verificar el código de prueba y corregir la clave llevó 3,43 s en el entorno local. Al cierre hubo un solo SMS de prueba canjeado, un abono de bienvenida por jugador y ninguna plaza reservada. El cupo de prueba quedó desactivado.
+
+El 29 de diciembre de 2026 se ensayaron ambos modos sobre la base `665ec027` con los cambios locales. Antes de la corrección, Inicio mostraba «Reintentar» al concluir la última mano. La prueba de cierre pasó en 126,93 s, incluida la consulta del recibo de bienvenida, y la prueba con la campaña abierta pasó en 119,47 s. En cada clon se verificaron un único código de prueba canjeado, tres abonos para tres cuentas, una mano terminada, 47.999.500 fichas de saldo conjunto y 500 de comisión. No quedaron referencias duplicadas, plazas reservadas ni cupos activos de SMS. Ambos clones se detuvieron.
+
+### Registro y recuperación del jugador
+
+El 29 de diciembre de 2026 se verificó el formulario de registro de la web de Beta 1 sobre `50fa1664`, con las mejoras de acceso aisladas de los cambios de campaña. Chromium táctil probó anchos de 320, 360, 390, 412, 768 y 1.280 px. El botón de guardar mantuvo su posición al mostrar, borrar y corregir una diferencia. Los controles de visibilidad midieron 44 px de alto y «Guardar mi clave» midió 56 px. No se detectaron envíos de claves distintas ni desplazamiento horizontal. Se usaron credenciales ficticias y vistas emuladas.
+
+Con la web local en marcha, `pnpm test:e2e e2e/player-login.spec.ts --grep "Clave del jugador en móvil"` ejecuta cuatro pruebas a 360 × 800 píxeles. La del SMS comprueba que se puede salir con Tab y volver con Mayús + Tab sin perder los dígitos. Adelanta 61 segundos el reloj del navegador y simula un fallo de red al reenviar. Las de creación y recuperación recorren las dos filas vacías sin provocar avisos. Cuando las claves difieren y se pulsa guardar, verifican el foco en la primera cifra distinta de la confirmación. Después corrigen esa cifra sin desplazar las demás. También corrigen la primera fila con la clave oculta. El aviso se actualiza sin enviar el formulario. La de acceso interrumpe la consulta del celular, muestra la clave y cambia de número. La clave anterior se borra y la siguiente se escribe oculta.
+
+El 29 de diciembre de 2026 (UTC), sobre `50fa1664` con los cambios locales de Beta 1, pasaron las cuatro pruebas en Chromium. También se probó el formulario de clave de forma aislada en Chromium, Firefox y WebKitGTK a 320, 360, 390, 768 y 1.280 píxeles de ancho. Se verificaron el foco tras un intento fallido, la edición de ambas filas, el aviso de coincidencia y el ocultamiento al enviar. La prueba aislada simuló el guardado. Queda comprobar Safari con el teclado del iPhone.
+
+Se repitió la corrección en cada una de las doce casillas del formulario aislado, con una clave ficticia que empezaba por cero. En Chromium y Firefox a 320, 390 y 768 píxeles de ancho pasaron las 72 correcciones. Al borrar la cifra distinta desapareció el aviso, las otras cifras quedaron en su sitio y la coincidencia se anunció al reponerla. Mostrar una fila mantuvo la otra oculta.
+
+Si el proveedor de SMS rechaza un código vencido o incorrecto, el aviso se asocia al campo y desaparece al editarlo. Si falla el servicio, se invita a volver a intentar la verificación sin mostrar el mensaje interno del proveedor.
+
+El [ensayo del formulario de verificación](../../apps/web/src/app/%28auth%29/register/player/verify/__tests__/page.test.tsx) simula el regreso desde la aplicación de mensajes. El contador descuenta el tiempo transcurrido, incluso si el navegador suspendió los temporizadores. Mientras se reenvía el SMS, la verificación queda en pausa. Si falla el reenvío se conserva el código escrito.
+
+Prueba dirigida del 28 de diciembre de 2026 en un clon aislado con cuentas ficticias, Chromium, Auth, PostgreSQL y Redis. Se usaron códigos de prueba de Auth. La entrega de SMS por el operador queda fuera del ensayo.
+
+1. Pegar un celular colombiano con `+57`, corregir los datos y verificar que el formulario conserva los demás campos.
+2. Probar un código incompleto y otro equivocado. El aviso del código desaparece al editarlo. Si falla el reenvío, se conservan los dígitos y la advertencia. Al confirmar un nuevo envío se retira el error de verificación anterior, se vacían las seis casillas y el foco vuelve a la primera. Si vuelve a fallar la verificación, se muestra el nuevo aviso aunque el texto se repita.
+3. Elegir una clave con cero inicial. Cambiar la tercera cifra al repetirla y pulsar **Guardar**. El foco debe ir a la tercera casilla de la confirmación sin enviar la clave. Mostrar cada fila por separado, borrar la cifra distinta y corregirla. Las demás cifras conservan su posición y el aviso de diferencia da paso a «Las claves coinciden» antes de guardar. Las filas se ocultan al enviar o dejar la pestaña.
+4. Salir desde el perfil e ingresar de nuevo en el mismo navegador. Verificar otro dispositivo y recuperar la clave. El recorrido requiere tres SMS de prueba en total, uno por alta, otro por cambio de dispositivo y otro por recuperación. El primer navegador pierde la sesión y la clave anterior deja de servir.
+
+En Beta 1 se conservan la aceptación de los términos y la confirmación de edad tras corregir errores. Al finalizar el recorrido, el libro mayor tenía un solo abono `demo_welcome` por la cuenta y la billetera coincidía con ese importe.
+
+Las pruebas de componente se ejecutan desde la raíz con `pnpm --filter web exec jest --runInBand 'register/player|login/player|recovery/|components/auth|otp-and-pin-actions'`. El recorrido integrado es una comprobación local adicional y no se suma a la certificación de navegador por commit.
 
 ## Supabase local con el esquema real
 

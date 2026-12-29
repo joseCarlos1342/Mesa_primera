@@ -161,8 +161,48 @@ def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None)
     return inventory
 
 
+def pilot_numbers(config):
+    import tomllib
+
+    def auth(path):
+        return tomllib.loads(path.read_text()).get("auth", {})
+
+    actual = auth(config)
+    expected = auth(ROOT / "supabase/config.toml")
+    sms = actual.get("sms", {})
+    numbers = sms.get("test_otp")
+    hook = actual.get("hook", {}).get("before_user_created", {})
+    require(EDITION == "beta1-demo" and actual.get("enabled") is True
+            and actual.get("enable_signup") is True and sms.get("enable_signup") is True
+            and numbers and numbers == expected["sms"]["test_otp"]
+            and hook.get("enabled") is True and hook == expected["hook"]["before_user_created"]
+            and not actual.get("hook", {}).get("send_sms", {}).get("enabled"),
+            "Falta el mapa de códigos del clon o su filtro de altas")
+    return numbers
+
+
+@contextmanager
+def pilot_budget(env):
+    # No sustituir el presupuesto de otro ensayo. Admitir una sola reserva local.
+    def confirm(sql):
+        result = sp.run(["psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-c", sql], env=env, capture_output=True)
+        return result.returncode == 0 and result.stdout.strip() == b"t"
+
+    require(confirm("insert into public.beta_sms_limits(enabled,total_cap,day_cap,phone_cap) "
+                    "select true,1,1,1 where public.beta_campaign_active('local') "
+                    "and not exists (select from public.beta_sms_attempts) on conflict do nothing returning enabled"),
+            "El piloto requiere un clon local sin cupo de SMS ni intentos anteriores")
+    try:
+        yield
+    finally:
+        require(confirm("update public.beta_sms_limits set enabled=false where total_cap=1 "
+                        "and exists (select from public.beta_campaign where target='local') returning not enabled"),
+                "No se pudo cerrar el cupo de prueba")
+
+
 def exercise(work, mode, sha, evidence):
     env = dict(os.environ)
+    numbers = env.pop("E2E_PILOT_SMS", None)
     with ExitStack() as stack:
         def start(name, *command):
             return stack.enter_context(service(*command, env=env, log=work / (name + ".log")))
@@ -205,6 +245,14 @@ def exercise(work, mode, sha, evidence):
                         "Un servicio se detuvo durante la prueba")
                 return cases
 
+        if mode in ("pilot", "pilot-close"):
+            require(numbers and EDITION == "beta1-demo" and env.get("MESA_BETA_TARGET") == "local",
+                    "El piloto requiere Beta 1 local")
+            with pilot_budget(env):
+                closing = mode == "pilot-close"
+                browser_suite("fin-beta" if closing else "piloto", ["--project=piloto"],
+                              dict(env, E2E_LOCAL_FIXTURES="admin", E2E_PILOT_SMS=numbers,
+                                   E2E_PILOT_END="expire" if closing else "keep"), 1)
         if mode in ("full", "multiplayer", "once"):
             expected = None
             for number in range(1, 2 if mode == "once" else 11):
@@ -251,6 +299,8 @@ def launch(mode):
                REPLAY_STORAGE_DIR="/tmp/replays")
     if EDITION == "beta1-demo":
         env["MESA_BETA_TARGET"] = "local"
+    if mode in ("pilot", "pilot-close"):
+        env["E2E_PILOT_SMS"] = json.dumps(pilot_numbers(config))
 
     # Los únicos enlaces de la red aislada son sockets Unix privados hacia el clon.
     with tempfile.TemporaryDirectory(prefix="mesa-") as tmp, ExitStack() as stack:
@@ -266,7 +316,8 @@ def launch(mode):
             require(proxy.poll() is None and link.is_socket(), "No se creó el canal local")
         started = datetime.now(timezone.utc)
         stamp = started.strftime("%Y%m%dT%H%M%SZ")
-        evidence = ROOT / "coverage/e2e" / sha / (stamp + "-" + secrets.token_hex(4))
+        folder = "coverage/piloto" if mode in ("pilot", "pilot-close") else "coverage/e2e"
+        evidence = ROOT / folder / sha / (stamp + "-" + secrets.token_hex(4))
         evidence.mkdir(parents=True, exist_ok=False)
         paths = [evidence, work]
         cmd = ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--dev", "/dev", "--proc", "/proc",
@@ -307,7 +358,7 @@ if __name__ == "__main__":
     os.chdir(ROOT)
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once", "verify"), default="full", nargs="?")
+    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once", "pilot", "pilot-close", "verify"), default="full", nargs="?")
     mode = parser.parse_args().mode
     if mode == "verify":
         verify_candidate()

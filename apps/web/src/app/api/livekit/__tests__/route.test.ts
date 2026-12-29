@@ -98,6 +98,19 @@ describe('POST /api/livekit', () => {
   const requestVoice = (body = JSON.stringify({ room: 'mesa-1' })) =>
     POST(new Request('https://mesa.test/api/livekit', { method: 'POST', body }) as Parameters<typeof POST>[0])
 
+  it('en el clon sin voz responde indisponible sin pedir acceso ni revelar la configuración', async () => {
+    process.env.MESA_BETA_TARGET = 'local'
+    delete process.env.LIVEKIT_URL
+    delete process.env.LIVEKIT_API_KEY
+    delete process.env.LIVEKIT_API_SECRET
+    const response = await requestVoice()
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: 'El servicio de voz no está disponible.' })
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(AccessToken).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
   it.each(['{', 'null', '1', '[]'])('rechaza un cuerpo inválido antes de leer la sesión %#', async raw => {
     const response = await requestVoice(raw)
     expect(response.status).toBe(400)

@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { createClient } from '@/utils/supabase/server'
-import { betaCampaignError, prepareBetaPlayer, reserveBetaSms } from '@/lib/security/beta-campaign'
+import { betaCampaignClock, betaCampaignError, prepareBetaPlayer, reserveBetaSms } from '@/lib/security/beta-campaign'
 
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }))
 jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
@@ -34,6 +34,43 @@ beforeEach(() => {
 afterAll(() => {
   if (originalTarget === undefined) delete process.env.MESA_BETA_TARGET
   else process.env.MESA_BETA_TARGET = originalTarget
+})
+
+it.each(['open', 'paused', 'upcoming'])('obtiene el tiempo de la campaña %s sin enviar datos privados', async phase => {
+  check.mockResolvedValueOnce({ data: { phase, next_ms: 2592000000, extra: true }, error: null })
+  expect(await betaCampaignClock()).toEqual({ phase, nextMs: 2592000000 })
+  expect(serviceRpc).toHaveBeenCalledWith('beta_campaign_clock', { p_target: 'local' })
+  expect(createClient).not.toHaveBeenCalled()
+  expect(claim).not.toHaveBeenCalled()
+})
+
+it('permite la vista previa sin servicio únicamente en local', async () => {
+  const env = jest.replaceProperty(process, 'env', { NODE_ENV: 'test' })
+  try {
+    jest.mocked(createServiceClient).mockImplementation(() => { throw Error('sin configurar') })
+    expect(await betaCampaignClock()).toEqual({ phase: 'preview' })
+    process.env.VERCEL = '1'
+    expect(await betaCampaignClock()).toEqual({ phase: 'unavailable' })
+    delete process.env.VERCEL
+    process.env.MESA_BETA_TARGET = 'beta1-demo'
+    expect(await betaCampaignClock()).toEqual({ phase: 'unavailable' })
+  } finally {
+    env.restore()
+  }
+})
+
+it('solo muestra el cierre si lo confirma la base del destino', async () => {
+  process.env.MESA_BETA_TARGET = 'beta1-demo'
+  check.mockResolvedValueOnce({ data: { phase: 'ended' }, error: null })
+  expect(await betaCampaignClock()).toEqual({ phase: 'ended' })
+  expect(serviceRpc).toHaveBeenCalledWith('beta_campaign_clock', { p_target: 'beta1-demo' })
+  for (const data of [null, { phase: 'invalid' }, { phase: 'open', next_ms: 0 }, { phase: 'paused', next_ms: 0.2 }]) {
+    check.mockResolvedValueOnce({ data, error: null })
+    expect(await betaCampaignClock()).toEqual({ phase: 'unavailable' })
+  }
+  check.mockResolvedValueOnce({ data: { phase: 'ended' }, error: {} }).mockRejectedValueOnce(Error('sin conexión'))
+  expect(await betaCampaignClock()).toEqual({ phase: 'unavailable' })
+  expect(await betaCampaignClock()).toEqual({ phase: 'unavailable' })
 })
 
 it('consulta la campaña sin cookies y recupera la bienvenida con la sesión sin devolver saldo histórico', async () => {

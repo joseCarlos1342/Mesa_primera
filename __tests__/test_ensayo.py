@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from e2e import ensayo
 
@@ -16,6 +16,62 @@ class Evidencia(unittest.TestCase):
         self.work = Path(tmp.name)
         self.target = self.work / "evidence"
         self.target.mkdir()
+
+    def test_el_piloto_solo_usa_destinos_del_mapa_de_prueba(self):
+        config = self.work / "config.toml"
+        original = (ensayo.ROOT / "supabase/config.toml").read_text()
+        config.write_text(original)
+        mapped = ensayo.pilot_numbers(config)
+        self.assertTrue(mapped)
+        for change in ("[auth.sms.test_otp]", "[auth.hook.before_user_created]"):
+            config.write_text(original.replace(change, change.replace("auth.", "otra.")))
+            with self.assertRaises(SystemExit):
+                ensayo.pilot_numbers(config)
+        for invalid in (original.replace(next(iter(mapped)), "ajeno"),
+                        original + "\n[auth.hook.send_sms]\nenabled = true\n",
+                        original.replace("enable_signup = true", "enable_signup = false"),
+                        "[auth]\nenabled = true\n"):
+            config.write_text(invalid)
+            with self.assertRaises(SystemExit):
+                ensayo.pilot_numbers(config)
+        config.write_text(original)
+        with patch.object(ensayo, "EDITION", "main"), self.assertRaises(SystemExit):
+            ensayo.pilot_numbers(config)
+
+    def test_el_piloto_cierra_su_cupo_si_falla_el_navegador(self):
+        with patch.object(ensayo.sp, "run", return_value=ensayo.sp.CompletedProcess([], 0, b"t")) as run:
+            with self.assertRaisesRegex(RuntimeError, "navegador"), ensayo.pilot_budget({}):
+                raise RuntimeError("navegador")
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("enabled=false", run.call_args.args[0][-1])
+            run.reset_mock()
+            run.return_value = ensayo.sp.CompletedProcess([], 0, b"")
+            with self.assertRaises(SystemExit), ensayo.pilot_budget({}):
+                self.fail("No se puede continuar sin cupo propio")
+            self.assertEqual(run.call_count, 1)
+
+    def test_solo_el_piloto_de_cierre_vence_la_campana_local(self):
+        def respuesta(command, **_kwargs):
+            return ensayo.sp.CompletedProcess(command, 0, b"PONG" if command[0] == "redis-cli" else b"t")
+
+        proc = MagicMock()
+        proc.__enter__.return_value.poll.return_value = None
+        env = {"MESA_BETA_TARGET": "local", "E2E_PILOT_SMS": "simulado", "E2E_PILOT_END": "expire"}
+        with (patch.dict(ensayo.os.environ, env, clear=True),
+              patch.object(ensayo, "service", return_value=proc) as services,
+              patch.object(ensayo, "ready"), patch.object(ensayo.sp, "run", side_effect=respuesta),
+              patch.object(ensayo, "run_suite") as suite):
+            for mode, name, state in [("pilot", "piloto", "keep"), ("pilot-close", "fin-beta", "expire")]:
+                ensayo.exercise(self.work, mode, "abc", self.target)
+                self.assertEqual(suite.call_args.args[:2], (name, ["--project=piloto"]))
+                self.assertEqual(suite.call_args.args[2]["E2E_PILOT_END"], state)
+                self.assertEqual(suite.call_args.args[2]["E2E_PILOT_SMS"], "simulado")
+            self.assertEqual(suite.call_count, 2)
+            for start in services.call_args_list:
+                self.assertNotIn("E2E_PILOT_SMS", start.kwargs["env"])
+            with patch.dict(ensayo.os.environ, {"MESA_BETA_TARGET": "beta1-demo"}), self.assertRaises(SystemExit):
+                ensayo.exercise(self.work, "pilot-close", "abc", self.target)
+            self.assertEqual(suite.call_count, 2)
 
     def suite(self, *statuses, minimum=1, expected=None):
         test = {"projectName": "general", "results": [{"status": s} for s in statuses]}

@@ -76,4 +76,15 @@ describe('RecoveryPage', () => {
     expect(phoneInput.className).toContain('border-[#2ecc71]/70')
     expect(screen.getByTestId('field-valid')).toBeInTheDocument()
   })
+
+  it('conserva el número al volver del servidor y permite pegar un celular completo con prefijo', () => {
+    setupActionState([{ fieldErrors: { phone: 'Revisa el número' } }, jest.fn(), false])
+    render(<RecoveryPage />)
+    const phone = screen.getByPlaceholderText('3001234567')
+    fireEvent.paste(phone, { clipboardData: { getData: () => '+57 300 123 4567' } })
+    expect(phone).toHaveValue('3001234567')
+    expect(screen.queryByText('Revisa el número')).toBeNull()
+    phone.closest('form')!.reset()
+    expect(phone).toHaveValue('3001234567')
+  })
 })

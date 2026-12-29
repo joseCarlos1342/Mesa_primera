@@ -10,28 +10,48 @@ type OtpResendControlProps = {
   flow: ResendOtpFlow
   changePhoneHref: string
   initialCooldownSeconds?: number
+  verifying?: boolean
+  onSendingChange?: (sending: boolean) => void
+  onResent?: () => void
 }
 
 export function OtpResendControl({
   flow,
   changePhoneHref,
   initialCooldownSeconds = 60,
+  verifying = false,
+  onSendingChange,
+  onResent,
 }: OtpResendControlProps) {
   const [cooldown, setCooldown] = useState(initialCooldownSeconds)
   const [sending, setSending] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const counting = cooldown > 0
   useEffect(() => {
-    if (cooldown <= 0) return
-    const timer = setTimeout(() => setCooldown((prev) => Math.max(0, prev - 1)), 1000)
-    return () => clearTimeout(timer)
-  }, [cooldown])
+    if (!counting) return
+    // El móvil puede suspender los temporizadores mientras se lee el SMS.
+    const deadline = Date.now() + initialCooldownSeconds * 1000
+    function update() {
+      window.clearTimeout(timer)
+      const remaining = Math.max(0, deadline - Date.now())
+      setCooldown(Math.ceil(remaining / 1000))
+      if (remaining > 0) timer = window.setTimeout(update, Math.min(1000, remaining))
+    }
+    let timer = window.setTimeout(update, 1000)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [counting, initialCooldownSeconds])
 
   const handleResend = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (sending || cooldown > 0) return
+    if (verifying || sending || cooldown > 0) return
     setSending(true)
+    onSendingChange?.(true)
     setNotice(null)
     setError(null)
     try {
@@ -40,12 +60,14 @@ export function OtpResendControl({
         setError(result.error)
         return
       }
+      onResent?.()
       setNotice('Enviamos un nuevo código por SMS.')
       setCooldown(initialCooldownSeconds)
     } catch {
       setError('No pudimos reenviar el código. Inténtalo de nuevo.')
     } finally {
       setSending(false)
+      onSendingChange?.(false)
     }
   }
 
@@ -56,7 +78,7 @@ export function OtpResendControl({
         ¿Problemas con el SMS?{' '}
         <button
           type="submit"
-          disabled={sending || cooldown > 0}
+          disabled={verifying || sending || cooldown > 0}
           className={`${authTextLink} disabled:cursor-not-allowed disabled:opacity-60`}
         >
           {sending

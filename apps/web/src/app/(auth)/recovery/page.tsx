@@ -5,14 +5,16 @@ import { startPinRecovery } from '../auth-actions'
 import Link from 'next/link'
 import { phoneSchema } from '@/lib/validations'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
+import { useFieldErrors } from '@/components/auth/use-field-errors'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { RECOVERY_STEPS } from '@/components/auth/AuthStepper'
-import { AuthAlert, AuthButton, AuthField, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
+import { AuthAlert, AuthButton, AuthField, pasteNationalPhone, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
 
 type RecoveryState = { error?: string; fieldErrors?: Record<string, string> } | null
 
 export default function RecoveryPage() {
   const [state, formAction, isPending] = useActionState(startPinRecovery, null)
+  const [phone, setPhone] = useState('')
   const [phoneError, setPhoneError] = useState<string | null>(null)
   const [phoneTouched, setPhoneTouched] = useState(false)
 
@@ -22,8 +24,15 @@ export default function RecoveryPage() {
   }
 
   const typedState = state as RecoveryState
-  const displayPhoneError = typedState?.fieldErrors?.phone ?? phoneError
+  const { serverErrors, clearFieldErrors } = useFieldErrors(typedState?.fieldErrors)
+  const displayPhoneError = serverErrors.phone ?? phoneError
   const phoneIsValid = phoneTouched && !displayPhoneError
+
+  function updatePhone(digits: string) {
+    setPhone(digits)
+    clearFieldErrors('phone')
+    if (phoneTouched) validatePhone(digits)
+  }
 
   return (
     <AuthShell
@@ -56,11 +65,10 @@ export default function RecoveryPage() {
           placeholder="3001234567"
           prefix="+57"
           mono
-          onChange={e => {
-            const digits = e.target.value.replace(/\D/g, '')
-            e.target.value = digits
-            if (phoneTouched) validatePhone(digits)
-          }}
+          value={phone}
+          disabled={isPending}
+          onChange={e => updatePhone(e.target.value.replace(/\D/g, ''))}
+          onPaste={event => pasteNationalPhone(event, updatePhone)}
           onBlur={e => {
             setPhoneTouched(true)
             validatePhone(e.target.value)

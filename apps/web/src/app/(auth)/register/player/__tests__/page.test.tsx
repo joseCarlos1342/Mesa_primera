@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useActionState } from 'react'
 
+import { InviteMode } from '@/components/auth/invite-only'
 import PlayerRegisterPage from '../page'
 import { registerPlayer } from '../../../auth-actions'
 
@@ -40,6 +41,14 @@ describe('PlayerRegisterPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     setupActionState()
+  })
+
+  it('el aviso de cierre evita pedir datos personales y cargar el captcha', () => {
+    render(<InviteMode enabled={false} notice={<h1>Registro cerrado</h1>}><PlayerRegisterPage /></InviteMode>)
+    expect(screen.getByRole('heading', { name: 'Registro cerrado' })).toBeVisible()
+    expect(screen.queryByLabelText('Nombre real')).toBeNull()
+    expect(screen.queryByTestId('turnstile-widget')).toBeNull()
+    expect(mockUseActionState).not.toHaveBeenCalled()
   })
 
   it('renderiza formulario base, widgets y avatar hidden input inicial', () => {
@@ -142,6 +151,35 @@ describe('PlayerRegisterPage', () => {
     expect(screen.getByText(/este número ya está registrado/i)).toBeInTheDocument()
   })
 
+  it('enfoca el primer dato rechazado según su orden en pantalla sin interrumpir la corrección', () => {
+    const { rerender } = renderPage()
+    const nickname = screen.getByLabelText('Apodo')
+    const phone = screen.getByLabelText('Número de celular')
+    const response = { fieldErrors: { phone: 'Celular en uso', nickname: 'Apodo en uso' } }
+    setupActionState([response, jest.fn(), true])
+    rerender(<PlayerRegisterPage />)
+    expect(nickname).not.toHaveFocus()
+    setupActionState([response, jest.fn(), false])
+    rerender(<PlayerRegisterPage />)
+    expect(nickname).toHaveFocus()
+    expect(nickname).toHaveAccessibleDescription('Apodo en uso')
+    fireEvent.change(nickname, { target: { value: 'OtroJugador' } })
+    expect(nickname).toHaveFocus()
+    expect(screen.queryByText('Apodo en uso')).toBeNull()
+    expect(phone).toHaveAccessibleDescription('Celular en uso')
+    setupActionState([{ fieldErrors: { phone: 'Celular en uso' } }, jest.fn(), false])
+    rerender(<PlayerRegisterPage />)
+    expect(phone).toHaveFocus()
+    expect(nickname).toHaveValue('OtroJugador')
+  })
+
+  it('deja el error general junto al botón de registro en formularios largos', () => {
+    setupActionState([{ error: 'No pudimos completar el registro' }, jest.fn(), false])
+    renderPage()
+    const button = screen.getByRole('button', { name: /reclamar mi lugar/i })
+    expect(button.previousElementSibling).toBe(screen.getByRole('alert'))
+  })
+
   it('actualiza el hidden input cuando se selecciona otro avatar y permite expandir más identidades', () => {
     renderPage()
 
@@ -152,5 +190,77 @@ describe('PlayerRegisterPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /reina de diamantes/i }))
 
     expect(getHiddenAvatarInput()).toHaveValue('reina-diamantes')
+  })
+
+  it('al editar un dato retira solo su error de servidor y conserva los demás', () => {
+    setupActionState([{ fieldErrors: { fullName: 'Revisa tu nombre', nickname: 'Apodo ocupado', phone: 'Celular ocupado' } }, jest.fn(), false])
+    renderPage()
+    fireEvent.change(screen.getByLabelText(/nombre real/i), { target: { value: 'Jose Carlos' } })
+    expect(screen.queryByText('Revisa tu nombre')).toBeNull()
+    expect(screen.getByText('Apodo ocupado')).toBeVisible()
+    fireEvent.change(screen.getByLabelText(/apodo/i), { target: { value: 'JugadorNuevo' } })
+    expect(screen.queryByText('Apodo ocupado')).toBeNull()
+    expect(screen.getByText('Celular ocupado')).toBeVisible()
+    fireEvent.change(screen.getByLabelText(/número de celular/i), { target: { value: '3123456789' } })
+    expect(screen.queryByText('Celular ocupado')).toBeNull()
+  })
+
+  it('corrige los datos antes del envío y permite pegar el celular con prefijo colombiano', () => {
+    const submit = jest.fn()
+    setupActionState([null, submit, false])
+    const { container } = renderPage()
+    const form = container.querySelector('form')!
+    const name = screen.getByLabelText(/nombre real/i)
+    const nickname = screen.getByLabelText(/apodo/i)
+    const phone = screen.getByLabelText(/número de celular/i)
+    fireEvent.change(name, { target: { value: 'Jose Carlos' } })
+    fireEvent.change(nickname, { target: { value: 'A' } })
+    fireEvent.change(phone, { target: { value: '300' } })
+    expect(fireEvent.submit(form)).toBe(false)
+    expect(nickname).toHaveFocus()
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.change(nickname, { target: { value: 'JugadorNuevo' } })
+    expect(fireEvent.submit(form)).toBe(false)
+    expect(phone).toHaveFocus()
+    fireEvent.paste(phone, { clipboardData: { getData: () => '1234' } })
+    expect(phone).toHaveValue('300')
+    expect(fireEvent.paste(phone, { clipboardData: { getData: () => '57 410 123 4567' } })).toBe(false)
+    expect(phone).toHaveValue('4101234567')
+    expect(phone).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.submit(form)
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.paste(phone, { clipboardData: { getData: () => '+57 300 123 4567' } })
+    expect(phone).toHaveValue('3001234567')
+    expect(phone).not.toHaveAttribute('aria-invalid')
+    fireEvent.submit(form)
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
+
+  it('conserva la aceptación y retira el aviso de cada casilla al marcarla', () => {
+    setupActionState([{ fieldErrors: { adult: 'Confirma la edad', terms: 'Faltan los términos' } }, jest.fn(), false])
+    renderPage()
+    const adult = screen.getByRole('checkbox', { name: /18 años/i })
+    const terms = screen.getByRole('checkbox', { name: /acepto/i })
+    fireEvent.click(adult)
+    expect(screen.queryByText('Confirma la edad')).toBeNull()
+    expect(screen.getByText('Faltan los términos')).toBeVisible()
+    fireEvent.click(terms)
+    expect(screen.queryByText('Faltan los términos')).toBeNull()
+    // React restablece de forma nativa el formulario tras resolver la acción.
+    adult.closest('form')!.reset()
+    expect(adult).toBeChecked()
+    expect(terms).toBeChecked()
+    fireEvent.click(terms)
+    adult.closest('form')!.reset()
+    expect(adult).toBeChecked()
+    expect(terms).not.toBeChecked()
+  })
+
+  it('retira el error de invitación al corregir el código', () => {
+    setupActionState([{ fieldErrors: { inviteCode: 'Revisa tu invitación' } }, jest.fn(), false])
+    render(<InviteMode enabled><PlayerRegisterPage /></InviteMode>)
+    expect(screen.getByText('Revisa tu invitación')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('Código de invitación'), { target: { value: 'nuevo' } })
+    expect(screen.queryByText('Revisa tu invitación')).toBeNull()
   })
 })

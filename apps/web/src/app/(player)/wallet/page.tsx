@@ -1,4 +1,5 @@
 import { getWalletData } from '@/app/actions/wallet'
+import { betaEndPanel } from '@/components/player/beta-end'
 import { WalletContent } from '@/components/wallet/WalletContent'
 import { AuthAlert } from '@/components/auth/AuthForm'
 import { PageHeader } from '@/components/player/PlayerUI'
@@ -7,6 +8,8 @@ export default async function WalletPage() {
   const { wallet, transactions, error } = await getWalletData()
 
   if (error || !wallet) {
+    const panel = await betaEndPanel()
+    if (panel) return panel
     return (
       <div className="max-w-xl">
         <PageHeader title="Billetera" />

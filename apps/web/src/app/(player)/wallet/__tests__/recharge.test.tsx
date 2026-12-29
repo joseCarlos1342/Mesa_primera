@@ -2,6 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { getWalletData, claimBetaRecharge } from '@/app/actions/wallet'
 import RechargePage from '../recharge/page'
 
+jest.mock('@/lib/security/beta-campaign', () => ({ betaCampaignClock: async () => ({ phase: 'open', nextMs: 30 }) }))
+jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
+
 jest.mock('@/app/actions/wallet', () => ({ getWalletData: jest.fn(), claimBetaRecharge: jest.fn() }))
 const claim = jest.mocked(claimBetaRecharge)
 const receipt = { id: 'a342e298-589a-4fef-b8e4-b81e797cc59d', balanceAfter: 2_700_000_075 }
