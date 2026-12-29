@@ -425,6 +425,26 @@ describe('Wallet Server Actions', () => {
     expect(result.transactions![0].status).toBe('pending');
   });
 
+  it('muestra una vez cada solicitud aprobada y conserva el código del asiento', async () => {
+    const approved = { status: 'approved', created_at: '2026-06-22T08:00:00Z', amount_cents: 100000 }
+    const rows = {
+      ledger: [
+        { ...approved, id: 'l-1', type: 'deposit', direction: 'credit' },
+        { ...approved, id: 'l-2', type: 'withdrawal', direction: 'debit' },
+      ],
+      deposit_requests: [{ ...approved, id: 'dep' }],
+      withdrawal_requests: [{ ...approved, id: 'ret' }, { ...approved, id: 'pending', status: 'pending' }],
+    }
+    mockSupabase.from.mockImplementation((table: keyof typeof rows) => createQueryBuilder({
+      limit: jest.fn().mockResolvedValue({ data: rows[table] }),
+    }))
+    mockSupabase.rpc = jest.fn().mockResolvedValue({ data: {
+      'l-1': 'DEP-1', 'l-2': 'RET-1', dep: 'DEP-1', ret: 'RET-1', pending: 'RET-2',
+    } })
+    const result = await getWalletHistory()
+    expect(result.transactions?.map(row => row.display_reference)).toEqual(['DEP-1', 'RET-1', 'RET-2'])
+  })
+
   it('getWalletHistory filtra depositos completados del historial', async () => {
     const fromCalls: Record<string, any> = {
       ledger: createQueryBuilder({

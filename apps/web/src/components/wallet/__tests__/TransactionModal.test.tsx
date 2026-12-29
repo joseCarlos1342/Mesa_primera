@@ -44,6 +44,28 @@ describe('TransactionModal', () => {
     mockGetPublicUrl.mockReturnValue({ data: { publicUrl: 'https://public.test/proof.png' } })
   })
 
+  it('copia la referencia del depósito y mantiene privado el identificador interno', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined)
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      const { rerender } = render(<TransactionModal transaction={{ ...baseTx, proof_url: null, display_reference: 'DEP-1' }} isOpen onClose={jest.fn()} />)
+      expect(screen.getByRole('dialog')).not.toHaveTextContent(baseTx.id)
+      fireEvent.click(screen.getByRole('button', { name: 'Copiar DEP-1' }))
+      expect(await screen.findByText('Copiado')).toBeVisible()
+      expect(writeText).toHaveBeenCalledWith('DEP-1')
+      rerender(<TransactionModal transaction={{ ...baseTx, id: 'tx-2', proof_url: null, display_reference: 'DEP-2' }} isOpen onClose={jest.fn()} />)
+      expect(screen.queryByText('Copiado')).not.toBeInTheDocument()
+      writeText.mockRejectedValueOnce(new Error('Permiso denegado'))
+      fireEvent.click(screen.getByRole('button', { name: 'Copiar DEP-2' }))
+      expect(await screen.findByText('Selecciona el código para copiarlo')).toBeVisible()
+      expect(screen.getByText('DEP-2')).toBeVisible()
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+
   it('no renderiza nada si transaction es null', () => {
     const { container } = render(<TransactionModal transaction={null} isOpen={true} onClose={jest.fn()} />)
     expect(container.firstChild).toBeNull()

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { TableHelpModal } from '../TableHelpModal'
 import { createClient } from '@/utils/supabase/client'
@@ -16,8 +16,9 @@ function setupSupabase({
   pendingRequest = null,
   insertError = null,
   selectDeferred = false,
-}: { pendingRequest?: any; insertError?: any; selectDeferred?: boolean } = {}) {
-  insertMock.mockResolvedValue({ error: insertError })
+  rpc = jest.fn(),
+}: { pendingRequest?: any; insertError?: any; selectDeferred?: boolean; rpc?: jest.Mock } = {}) {
+  insertMock.mockReturnValue({ select: () => ({ single: async () => ({ data: { id: 'help-1' }, error: insertError }) }) })
 
   const limitMock = jest.fn().mockImplementation(() =>
     selectDeferred
@@ -39,7 +40,7 @@ function setupSupabase({
     throw new Error(`Unexpected table ${table}`)
   })
 
-  mockCreateClient.mockReturnValue({ from: fromMock } as never)
+  mockCreateClient.mockReturnValue({ from: fromMock, rpc } as never)
 }
 
 describe('TableHelpModal', () => {
@@ -126,8 +127,8 @@ describe('TableHelpModal', () => {
 
   it('crea una nueva solicitud, muestra "Enviando…" y el estado "Solicitud enviada"', async () => {
     setupSupabase()
-    let resolveInsert: (value: { error: null }) => void = () => {}
-    insertMock.mockImplementation(() => new Promise((resolve) => { resolveInsert = resolve }))
+    let resolveInsert: (value: { data: { id: string }; error: null }) => void = () => {}
+    insertMock.mockReturnValue({ select: () => ({ single: () => new Promise((resolve) => { resolveInsert = resolve }) }) })
 
     const onClose = jest.fn()
     render(<TableHelpModal isOpen onClose={onClose} roomId="room-1" userId="user-1" />)
@@ -140,7 +141,7 @@ describe('TableHelpModal', () => {
     // Mientras la inserción está en vuelo, el botón muestra el estado de envío.
     expect(await screen.findByRole('button', { name: 'Enviando…' })).toBeInTheDocument()
 
-    resolveInsert({ error: null })
+    resolveInsert({ data: { id: 'help-1' }, error: null })
 
     await waitFor(() => {
       expect(insertMock).toHaveBeenCalledWith({
@@ -154,6 +155,23 @@ describe('TableHelpModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Volver a la mesa' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('confirma la solicitud una sola vez mientras llega el código del caso', async () => {
+    let deliver = () => {}
+    const rpc = jest.fn(() => new Promise(resolve => {
+      deliver = () => resolve({ data: { 'help-1': 'CAS-9' }, error: null })
+    }))
+    setupSupabase({ rpc })
+    render(<TableHelpModal isOpen onClose={jest.fn()} roomId="room-1" userId="user-1" />)
+    fireEvent.click(await screen.findByRole('button', { name: /problema técnico/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar solicitud' }))
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'help', p_ids: ['help-1'] }))
+    expect(screen.getByText('Solicitud enviada')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Enviar solicitud' })).not.toBeInTheDocument()
+    await act(async () => { deliver() })
+    expect(await screen.findByRole('button', { name: 'Copiar CAS-9' })).toBeVisible()
+    expect(insertMock).toHaveBeenCalledTimes(1)
   })
 
   it('muestra el error dentro del textarea (role=alert) si la inserción falla', async () => {

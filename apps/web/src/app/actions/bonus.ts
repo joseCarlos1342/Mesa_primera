@@ -1,5 +1,6 @@
 "use server";
 
+import { labels } from "@/lib/tracking";
 import { createClient } from "@/utils/supabase/server";
 
 export type BonusTier = {
@@ -48,6 +49,7 @@ export async function claimBonus(
   success?: boolean;
   error?: string;
   claim_id?: string;
+  display_reference?: string;
   bonus_amount_cents?: number;
   balance_after?: number;
 }> {
@@ -70,5 +72,9 @@ export async function claimBonus(
     return { error: data.error };
   }
 
+  if (data?.success && data.claim_id) {
+    const code = (await labels(supabase, 'bonus_claim', [data.claim_id])).get(data.claim_id);
+    if (code) return { ...data, display_reference: code };
+  }
   return data;
 }

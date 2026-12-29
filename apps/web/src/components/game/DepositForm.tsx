@@ -1,5 +1,6 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { useState, useEffect } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import { createDepositRequest } from '@/app/actions/wallet'
@@ -26,6 +27,7 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
   const [copied, setCopied] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  const [reference, setReference] = useState<string>()
   const [sent, setSent] = useState(false)
   const supabase = createClient()
 
@@ -126,6 +128,7 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
       const result = await createDepositRequest(Number(amount), data.path, observations)
       if (result?.error) throw new Error(result.error)
 
+      setReference('display_reference' in result ? result.display_reference : undefined)
       setSent(true)
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'No pudimos enviar la solicitud.')
@@ -141,6 +144,7 @@ export function DepositForm({ initialAmount = '', onSuccess }: DepositFormProps)
           <Check className="h-8 w-8" />
         </span>
         <p className="font-display text-[1.625rem] font-bold text-text-premium">Solicitud enviada</p>
+        {reference && <Reference code={reference} />}
         <p className="mt-2 max-w-[34ch] text-lg leading-relaxed text-[#d9d3bf]">
           Revisaremos el comprobante y el saldo se acreditará pronto. Te avisaremos en Notificaciones.
         </p>

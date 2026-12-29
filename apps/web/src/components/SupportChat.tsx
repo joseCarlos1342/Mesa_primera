@@ -1,4 +1,5 @@
 'use client';
+import { Reference } from '@/components/player/Reference';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { Send, MessageSquare, Clock, CheckCircle2, ChevronLeft, ChevronRight, PlusCircle, Lock, Paperclip, AlertTriangle } from 'lucide-react';
@@ -56,6 +57,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
   const [isOpen, setIsOpen] = useState(embedded);
   const [view, setView] = useState<'list' | 'chat' | 'issue' | 'issues'>(isAdmin || initialTicketId ? 'chat' : 'list');
   const [activeTicketId, setActiveTicketId] = useState<string | null>(initialTicketId || null);
+  const [chatRef, setChatRef] = useState<{id: string; code: string}>();
   const [ticketStatus, setTicketStatus] = useState<SupportTicketStatus | null>(null);
   const [tickets, setTickets] = useState<TicketListItem[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -110,7 +112,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
       if (result.data) {
         setTickets(result.data.map(t => ({
           id: t.id,
-          title: (t.last_message_preview || 'Consulta').slice(0, 30) + ((t.last_message_preview?.length || 0) > 30 ? '...' : ''),
+          title: (t.display_reference ? t.display_reference + ' · ' : '') + (t.last_message_preview || 'Consulta').slice(0, 30) + ((t.last_message_preview?.length || 0) > 30 ? '...' : ''),
           date: new Date(t.created_at).toLocaleDateString(),
           status: t.status,
           lastMessage: t.last_message_preview || undefined,
@@ -147,6 +149,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
       const { getSupportTicket } = await import('@/app/actions/support');
       const result = await getSupportTicket(activeTicketId);
       if (result.data) setTicketStatus(result.data.status);
+      if (result.data?.display_reference) setChatRef({ id: activeTicketId, code: result.data.display_reference });
     }
     fetchStatus();
   }, [activeTicketId]);
@@ -251,7 +254,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
       }
 
       const ticketId = result.data.ticket_id;
-      setSelectedIssue({ id: ticketId, user_id: userId, category: issueCategory, description: issueMessage.trim(), transaction_reference: isFinancialIssue ? issueReference.trim() || null : null, table_reference: issueCategory === 'table_error' ? issueTableReference.trim() || null : null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      setSelectedIssue({ id: ticketId, display_reference: result.data.display_reference, user_id: userId, category: issueCategory, description: issueMessage.trim(), transaction_reference: isFinancialIssue ? issueReference.trim() || null : null, table_reference: issueCategory === 'table_error' ? issueTableReference.trim() || null : null, occurred_at: new Date().toISOString(), status: 'open', resolution_notes: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
       setIssueMessages([{ id: result.data.message_id, ticket_id: ticketId, message: issueMessage.trim(), from_admin: false, created_at: new Date().toISOString() }]);
       setIssueMessage('');
       setIssueReference('');
@@ -299,6 +302,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
       if (messages.length === 0 && !isAdmin && ticketStatus === null) {
         const result = await createSupportTicket(ticketId, trimmed);
         if (result.error) { console.error('Failed to create ticket:', result.error); return; }
+        if (result.data?.display_reference) setChatRef({ id: ticketId, code: result.data.display_reference });
         setTicketStatus('pending');
         emitSocketEvent('support:ticket-created', { ticketId, userId, username: 'Usuario', preview: trimmed.slice(0, 100) });
       } else {
@@ -522,6 +526,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
       headerStart={backButton}
       footer={footer}
     >
+      {view === 'chat' && chatRef && chatRef.id === activeTicketId && !isAdmin && <Reference code={chatRef.code} />}
       {view === 'chat' && !isFinalized && activeTicketId && messages.length > 0 && (
         <div className="flex justify-end pt-3">
           <button
@@ -678,6 +683,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-lg font-semibold text-text-premium">{issueCategoryLabel(selectedIssue.category)}</p>
+                {selectedIssue.display_reference && <Reference code={selectedIssue.display_reference} />}
                 <IssueStatusTag status={selectedIssue.status} />
               </div>
               <p className="rounded-lg border border-[#8b6b2e]/40 bg-[#0a0a0a] p-4 text-lg leading-relaxed text-[#d9d3bf] [overflow-wrap:anywhere]">{selectedIssue.description}</p>
@@ -734,7 +740,7 @@ export function SupportChat({ userId, isAdmin = false, embedded = false, ticketI
                     onClick={() => setSelectedIssue(issue)}
                     className="-mx-2 flex min-h-[4.5rem] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-[#1b0d08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
                   >
-                    <span className="min-w-0 flex-1 text-lg font-semibold text-text-premium">{issueCategoryLabel(issue.category)}</span>
+                    <span className="min-w-0 flex-1 text-lg font-semibold text-text-premium">{issue.display_reference && `${issue.display_reference} · `}{issueCategoryLabel(issue.category)}</span>
                     <IssueStatusTag status={issue.status} />
                     <ChevronRight className="h-5 w-5 shrink-0 text-[#c5a059]" aria-hidden="true" />
                   </button>

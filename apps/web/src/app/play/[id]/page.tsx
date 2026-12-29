@@ -58,6 +58,9 @@ export default function GameRoomPage() {
   const [recovery, setRecovery] = useState<RecoveredRoom | null>(null)
   const [recoverySecondsRemaining, setRecoverySecondsRemaining] = useState<number | null>(null)
 
+  type RoomReferences = { room?: string; table?: string; game?: string }
+  const [references, setReferences] = useState<RoomReferences>({})
+
   // Game State
   const [gameState, setGameState] = useState({
     players: [] as any[],
@@ -483,6 +486,7 @@ export default function GameRoomPage() {
           prevPhaseRef.current = state.phase;
           // Limpiar opción de juego solo al salir de DECLARAR_JUEGO o volver a LOBBY
           // (evita borrar un mensaje privado que llega antes del patch de cambio de fase).
+          if (state.phase === 'LOBBY' && prevPhase !== 'LOBBY') setReferences(prev => ({ ...prev, game: undefined }))
           if ((prevPhase === 'DECLARAR_JUEGO' && state.phase !== 'DECLARAR_JUEGO') || state.phase === 'LOBBY') {
             setValidJuegoOption(null);
           }
@@ -556,7 +560,9 @@ export default function GameRoomPage() {
         })
 
         // Configuración de la sala (chips deshabilitados, etc.)
-        joinedRoom.onMessage("room-config", (config: { disabledChips?: number[] }) => {
+        joinedRoom.onMessage("room-references", (value: RoomReferences) => setReferences(value))
+        joinedRoom.onMessage("room-config", (config: { disabledChips?: number[]; references?: RoomReferences }) => {
+          if (config.references) setReferences(config.references)
           setDisabledChips(config.disabledChips || []);
         })
 
@@ -708,7 +714,7 @@ export default function GameRoomPage() {
       )}
 
       {/* HEADER */}
-      <GameHeader onMenuClick={leaveTable} />
+      <GameHeader tableCode={references.table ?? references.room} handCode={phase === 'LOBBY' ? undefined : references.game} onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
       <main className={`flex-1 flex flex-col items-center justify-center relative z-0 p-0 m-0 ${phase === 'LOBBY' ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden'}`}>
