@@ -27,6 +27,7 @@ TESTS = ROOT / 'supabase/tests'
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261216025709_referencias_dinero_real.test.sql', 'referencias_real'),
     ('20261118030000_pique_remote_equivalent_e2e.test.sql', 'postgres'),
     ('20261119040000_record_recovery_next_turn.test.sql', 'nextturn_test'),
     ('20261121000000_resumed_lease.test.sql', 'nextturn_test'),
@@ -164,6 +165,11 @@ def main() -> None:
 
     pending = sorted(p for p in MIGRATIONS.glob('*.sql') if p.name.split('_')[0] > args.after)
     for path in pending:
+        if not args.data and path.name == '20261216025709_referencias_dinero_real.sql':
+            # La prueba instala la migración sobre una mano ya iniciada, en su propio clon.
+            run('clon referencias_previas', 'CREATE DATABASE referencias_previas TEMPLATE postgres')
+            test = TESTS / '20261216025709_referencias_previas.test.sql'
+            run(test.name, test.read_text(), 'referencias_previas')
         run(f'{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}', path.read_text())
     print(f'   {len(pending)} migraciones aplicadas', flush=True)
 
