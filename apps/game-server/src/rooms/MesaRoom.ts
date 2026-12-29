@@ -134,6 +134,23 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   /** Timer de showdown: al expirar (30s), el servidor avanza automáticamente a LOBBY. */
   public showdownAutoTimer?: any;
   public currentGameId: string = crypto.randomUUID();
+  public references?: { room: string; table?: string; game?: string };
+
+  private async publishReferences(gameId?: string) {
+    try {
+      const refs = await SupabaseService.trackingRoom(this.roomId, this.metadata?.tableName ?? 'Mesa VIP', gameId);
+      if (!refs || this.roomDisposed || (gameId && gameId !== this.currentGameId)) return;
+      if (!gameId && this.references?.game) return;
+      this.references = refs;
+      for (const [sessionId, client] of this.clientMap) {
+        if (this.state.players.has(sessionId) && !this.spectators.has(sessionId)) {
+          client.send('room-references', { ...refs, game: this.state.phase === 'LOBBY' ? undefined : refs.game });
+        }
+      }
+    } catch {
+      // Una etiqueta no confirma ni reintenta un pago o una mano.
+    }
+  }
   public currentTimeline: any[] = [];
   /** Versión monotónica del último checkpoint durable de recuperación. */
   private recoveryCheckpointVersion = 0;
@@ -376,6 +393,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
         this.recoveryCheckpointVersion = context.checkpointVersion;
       }
     }
+
+    void this.publishReferences(this.restoredGameId || undefined);
 
     // ── Subscribe to single-session kick events ──
     setupSessionKickListener(this);
@@ -1344,6 +1363,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
     this.earlyAwardsPublished = false;
     this.apuesta4OriginalManoId = "";
     this.currentGameId = crypto.randomUUID();
+    if (this.references) this.references.game = undefined;
     this.piqueRoundNo = 0;
     this.piqueContributions.clear();
     this.piqueStaked.clear();
@@ -1425,6 +1445,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       .then((created) => {
         if (this.currentGameId !== gameId) return;
         this.recoveryGameSessionReady = created;
+        if (created) void this.publishReferences(gameId);
         if (created && !this.pendingPiqueSettlement) void this.persistRecoveryCheckpoint();
       }).catch(() => { /* Sin confirmación no hay sesión habilitada para pagos. */ });
   }

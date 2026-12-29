@@ -121,6 +121,7 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
     reply({
       success: true,
       operationId,
+      ...(result.display_reference && { display_reference: result.display_reference }),
       recipientName: result.recipientName,
       amountCents,
       newBalance: sender.chips,
@@ -128,6 +129,7 @@ export async function handleTransfer(room: MesaRoom, client: Client, message: Tr
 
     if (recipientSessionId && !result.idempotent) {
       room.clientMap.get(recipientSessionId)?.send("transfer-received", {
+        ...(result.display_reference && { display_reference: result.display_reference }),
         senderName: sender.nickname,
         amountCents,
         newBalance: room.state.players.get(recipientSessionId)?.chips ?? 0,

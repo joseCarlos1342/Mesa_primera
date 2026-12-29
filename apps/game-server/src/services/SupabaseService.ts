@@ -201,6 +201,7 @@ async function getOrCreateTableId(tableName: string): Promise<string> {
 }
 
 export interface TransferFromTableResult {
+  display_reference?: string;
   success: boolean;
   error?: string;
   /** true si es un fallo transitorio: se puede reintentar con el mismo operationId. */
@@ -211,6 +212,19 @@ export interface TransferFromTableResult {
 }
 
 export class SupabaseService {
+  static async trackingRoom(roomId: string, tableName: string, gameId?: string) {
+    if (!supabaseKey) return;
+    const { data, error } = await supabase.rpc('tracking_room', {
+      p_room: roomId, p_table_name: tableName, p_game: gameId ?? null,
+    }).abortSignal(AbortSignal.timeout(4000));
+    if (error || !/^SAL-[1-9]\d*$/.test(data?.room)) return;
+    return {
+      room: String(data.room),
+      table: /^M-[1-9]\d*$/.test(data.table) ? String(data.table) : undefined,
+      game: gameId && /^MAN-[1-9]\d*$/.test(data.game) ? String(data.game) : undefined,
+    };
+  }
+
   /**
    * Indica si el jugador tiene una recarga enviada que el admin aún no resolvió.
    * Devuelve null si no se pudo consultar: la sala no debe tratarlo como "no hay".
@@ -1366,6 +1380,8 @@ export class SupabaseService {
       return {
         success: true,
         idempotent: data.idempotent === true,
+        ...(typeof data.display_reference === 'string' && /^TRF-[1-9]\d*$/.test(data.display_reference)
+          ? { display_reference: data.display_reference } : {}),
         recipientName: typeof data.recipient_name === 'string' ? data.recipient_name : undefined,
         senderBalanceAfter: typeof data.sender_balance_after === 'number' ? data.sender_balance_after : undefined,
       };

@@ -330,6 +330,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     // Re-enviar configuración de la sala al cliente reconectado
     const meta = r.metadata as MesaMetadataLike;
     client.send("room-config", {
+      ...(r.references && { references: { ...r.references, game: r.state.phase === 'LOBBY' ? undefined : r.references.game } }),
       disabledChips: meta?.disabledChips || [],
       minEntry: meta?.minEntry || MIN_BALANCE_CENTS,
       minPique: meta?.minPique || 500_000,
@@ -411,6 +412,7 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
   // Enviar configuración de la sala al cliente (chips deshabilitados, min entry, etc.)
   const meta = r.metadata as MesaMetadataLike;
   client.send("room-config", {
+    ...(r.references && { references: { ...r.references, game: r.state.phase === 'LOBBY' ? undefined : r.references.game } }),
     disabledChips: meta?.disabledChips || [],
     minEntry: meta?.minEntry || MIN_BALANCE_CENTS,
     minPique: meta?.minPique || 500_000,
@@ -553,6 +555,7 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
 
     const meta = r.metadata as MesaMetadataLike;
     reconnectedClient.send("room-config", {
+      ...(r.references && { references: { ...r.references, game: r.state.phase === 'LOBBY' ? undefined : r.references.game } }),
       disabledChips: meta?.disabledChips || [],
       minEntry: meta?.minEntry || MIN_BALANCE_CENTS,
       minPique: meta?.minPique || 500_000,
