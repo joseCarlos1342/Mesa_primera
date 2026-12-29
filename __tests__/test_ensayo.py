@@ -30,6 +30,39 @@ class Evidencia(unittest.TestCase):
         with patch.object(ensayo.sp, "run", return_value=ensayo.sp.CompletedProcess([], 0)):
             return ensayo.run_suite("juego", [], {}, self.work, "abc", self.target, minimum, expected)
 
+    def test_browser_prepara_solo_la_repeticion_que_falta(self):
+        env = {"PGHOST": "127.0.0.1", "PGPORT": "54322", "PGDATABASE": "postgres"}
+        yes = ensayo.sp.CompletedProcess([], 0, b"t\n")
+        no = ensayo.sp.CompletedProcess([], 0, b"f\n")
+        with (patch.object(ensayo.sp, "run", side_effect=[yes, no, yes]) as sql,
+              patch.object(ensayo, "run_suite") as suite):
+            ensayo.prepare_browser_replay(env, suite)
+            suite.assert_not_called()
+            ensayo.prepare_browser_replay(env, suite)
+            suite.assert_called_once_with("preparar-repeticion", ["qa-etapa3-lote12.spec.ts"], env, 1)
+            self.assertEqual(sql.call_count, 3)
+            query = sql.call_args.args[0][-1]
+            self.assertIn("public.game_replays", query)
+            self.assertIn("g.status='finished'", query)
+
+    def test_browser_no_prepara_datos_fuera_del_clon_ni_ante_un_fallo_sql(self):
+        env = {"PGHOST": "127.0.0.1", "PGPORT": "54322", "PGDATABASE": "postgres"}
+        with patch.object(ensayo.sp, "run") as sql, patch.object(ensayo, "run_suite") as suite:
+            for invalid in ({"PGHOST": "db.invalid"}, {"PGPORT": "5500"}, {"PGDATABASE": "otra"},
+                            {"PGHOSTADDR": "192.0.2.1"}, {"PGSERVICE": "otro"}):
+                with self.assertRaises(SystemExit):
+                    ensayo.prepare_browser_replay({**env, **invalid}, suite)
+            sql.assert_not_called()
+            for response in (ensayo.sp.CompletedProcess([], 1, b"f"), ensayo.sp.CompletedProcess([], 0, b"")):
+                sql.return_value = response
+                with self.assertRaises(SystemExit):
+                    ensayo.prepare_browser_replay(env, suite)
+            suite.assert_not_called()
+            sql.return_value = ensayo.sp.CompletedProcess([], 0, b"f")
+            with self.assertRaisesRegex(SystemExit, "ID-36"):
+                ensayo.prepare_browser_replay(env, suite)
+            self.assertEqual(suite.call_count, 1)
+
     def test_detecta_omisiones_reintentos_y_cambios_de_inventario(self):
         for attempts in [[], ["skipped"], ["failed"], ["failed", "passed"], ["passed", "passed"]]:
             with self.subTest(attempts=attempts), self.assertRaises(SystemExit):

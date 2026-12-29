@@ -82,6 +82,12 @@ gh secret set MESA_SCHEMA_DUMP_3 < /tmp/mesa-schema-ac
 Al cambiar la base de referencia de CI, actualizar conjuntamente la copia de estructura y `supabase/rehearsal/remote-version`. Mantener la referencia estable separada de la campaña.
 Los jobs nunca corren en `pull_request`: el código de un PR podría leer esos secrets.
 
+## Permisos de voz con el SDK instalado
+
+Ejecutar `pnpm --filter web exec jest --runInBand --runTestsByPath src/app/api/livekit/__tests__/route.test.ts`. Dos [casos de la ruta de voz](../../apps/web/src/app/api/livekit/__tests__/route.test.ts) firman y verifican la autorización con credenciales aleatorias que solo existen durante la prueba. El permiso dura cinco minutos y corresponde a la sala y al asiento del jugador. Un jugador silenciado puede entrar y tiene deshabilitada la publicación de audio.
+
+Se simulan la sesión, la respuesta del motor y la moderación en Redis. La prueba no usa un micrófono ni conecta con un servidor de audio.
+
 ## E2E de Playwright en CI
 
 Para el panel, usar una cuenta sintética con rol asignado y TOTP verificado. Inyectar `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` y `E2E_ADMIN_TOTP_SECRET` únicamente en el proceso de prueba. No publicar el estado de sesión ni capturas del alta o de los códigos.
@@ -106,7 +112,9 @@ En Linux se necesitan Chromium de Playwright, PostgreSQL cliente, Redis con `red
 | `pnpm test:e2e:local` | Diez vueltas multijugador, seguidas por los demás casos. |
 | `pnpm test:e2e:local multiplayer` | Diez vueltas con Redis, motor y navegadores independientes. |
 | `pnpm test:e2e:local verify` | Valida los tres últimos ensayos del commit sin arrancar los servicios. |
-| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. El panel necesita un replay terminado en el clon. |
+| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. Si hace falta una repetición para el panel, primero se juega ID-36 en el clon. |
+
+El modo `browser` comprueba si el clon local tiene una repetición asociada a una partida terminada. Si falta, ejecuta [ID-36](../../e2e/qa-etapa3-lote12.spec.ts) con tres jugadores de prueba y vuelve a comprobar el resultado en PostgreSQL. Si la consulta falla o sigue sin haber una repetición, el ensayo se detiene. La preparación tiene un informe propio (`preparar-repeticion.json`) y queda fuera del recuento de navegador. Los modos `once` y `full` ya juegan ID-36 en cada vuelta multijugador.
 
 El ensayo local usa Next en desarrollo con Turbopack. Con Webpack se observó una recarga del lobby después de recibir la respuesta de la mesa. El servidor web se reinicia en cada vuelta. El motor y Redis se conservan para detectar plazas que queden ocupadas. La compilación de producción sigue usando Webpack.
 
@@ -134,6 +142,12 @@ bash supabase/rehearsal/local_supabase.sh stop
 ```
 
 El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/mesa-supabase-local`) con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Actualizar la versión y la copia de estructura juntas solo durante un mantenimiento autorizado.
+
+## Pantalla activa durante la partida
+
+En las diez vueltas multijugador del 29 de diciembre de 2026 (UTC) sobre `ada3f015`, Chromium registró 900 avisos de `Wake Lock error`. Con varias pestañas abiertas el navegador puede rechazar la petición de mantener la pantalla activa.
+
+La [prueba de visibilidad](../../apps/web/src/hooks/__tests__/useWakeLock.test.tsx) comprueba que una pestaña oculta no pida el bloqueo, que al volver haya una sola petición y que una respuesta tardía libere el recurso anterior. La denegación opcional se tolera y los errores inesperados se siguen registrando. Pasaron los once casos de Jest del cambio local.
 
 ## E2E de recuperación tras una caída
 
@@ -273,6 +287,14 @@ Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 
 - Si la sesión del panel cambia durante una operación, se ocultan los datos anteriores y se exige volver a abrir la vista. Una respuesta antigua no puede sustituir a la nueva. Las operaciones de recuperación exigen que coincidan el identificador y el estado confirmado del recibo. Un recibo de reembolso incompleto deja la operación pendiente.
 - La reconexión web exige que la reserva guardada corresponda al usuario actual. Una reserva antigua sin titular requiere volver a elegir mesa. En estable, publicar el motor antes de la web para que `lookup-player` devuelva el `requestId` que comprueba el cliente nuevo. El motor admite clientes anteriores.
 - El reintento de una transferencia conserva su referencia al cerrar y abrir el diálogo en la misma sesión de la pestaña. Si se recarga la página tras perder la respuesta, comprobar el historial antes de repetir la operación. La referencia en memoria no sobrevive a la recarga.
+
+### Ensayos de dinero e integridad en la edición comercial
+
+El 29 de diciembre de 2026 (UTC), el primer ensayo en un clon vacío se detuvo en el panel. Había doce partidas terminadas y ninguna repetición. Tras añadir la preparación de ID-36, un nuevo clon sobre `ada3f015` con los cambios locales de integridad, registro y notificaciones completó los 71 casos de navegador en un intento por caso. ID-36 quedó registrado por separado. La vista de detalle de una repetición respondió en móvil, tableta y escritorio con los dos temas.
+
+Al cierre se conciliaron 94 movimientos de 39 billeteras con los saldos inicial y final de cada asiento. Las seis transferencias tuvieron un débito y un crédito del mismo importe. Las dos recargas de prueba, en espera y durante el pique, se correspondieron con sus aprobaciones y abonos. No quedaron diferencias de saldo, referencias repetidas por cuenta ni plazas ocupadas. El incidente creado por la prueba del panel quedó en revisión manual, como se esperaba.
+
+La preparación y el recorrido de navegador finalizaron sin avisos de `Wake Lock error`. La ruta de voz devolvió HTTP 500 en el clon sin credenciales de LiveKit. Los casos anteriores acreditan la interfaz y los movimientos en el clon. La certificación por commit y la prueba de audio en vivo se realizan por separado.
 
 ### Escenarios y evidencias
 
