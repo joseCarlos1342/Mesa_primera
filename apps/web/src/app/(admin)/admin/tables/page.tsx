@@ -40,7 +40,7 @@ function tablesHref(results: number, catalog: number, anchor: "fin-title" | "cfg
   return `/admin/tables${params.size ? "?" + params : ""}#${anchor}`;
 }
 
-export default async function AdminTablesPage({ searchParams }: PageProps = {}) {
+export default async function AdminTablesPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const resultsPage = adminPage(params?.resultados);
   const catalogPage = adminPage(params?.catalogo);

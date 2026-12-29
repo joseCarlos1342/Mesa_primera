@@ -141,7 +141,7 @@ describe('AdminTablesPage', () => {
 
   it('distingue una lista vacía confirmada de una conexión fallida', async () => {
     mockGetActiveGames.mockResolvedValueOnce([])
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByText('Sin partidas en vivo')).toBeVisible()
     expect(screen.queryByText(/No se pudieron consultar/)).toBeNull()
     expect(screen.queryByRole('link', { name: 'Supervisar' })).toBeNull()
@@ -154,14 +154,14 @@ describe('AdminTablesPage', () => {
       gameId: 'g1', id: 'sala-23', name: 'Sala de prueba', status,
       min_bet_cents: 100000, max_players: 7, players: [], table_reference: 'M-23',
     }])
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByText('sincronizando')).toBeVisible()
     expect(screen.getByRole('link', { name: 'Supervisar' })).toHaveAttribute('href', '/admin/spectate/sala-23')
     expect(screen.getByText(/M-23 ·/)).toBeVisible()
   })
 
   it('renderiza salas en vivo, auditoria financiera y configuraciones', async () => {
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     expect(mockGetActiveGames).toHaveBeenCalledTimes(1)
     expect(mockGetTablesList).toHaveBeenCalledTimes(1)
@@ -182,7 +182,7 @@ describe('AdminTablesPage', () => {
     mockGetActiveGames.mockRejectedValueOnce(new Error('rooms down'))
     mockGetTableFinancials.mockRejectedValueOnce(new Error('finance down'))
     mockGetTablesList.mockResolvedValueOnce([])
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByRole('alert')).toHaveTextContent('No se pudieron consultar las salas')
     expect(screen.getByText('No se pudieron cargar los resultados')).toBeInTheDocument()
     expect(screen.getByText('No hay mesas configuradas')).toBeInTheDocument()
@@ -201,7 +201,7 @@ describe('AdminTablesPage', () => {
       },
     ])
 
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     // The status badge should render the status as text
     expect(screen.getByText('Esperando')).toBeInTheDocument()
@@ -224,14 +224,14 @@ describe('AdminTablesPage', () => {
       },
     ])
 
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     expect(screen.getAllByText('Sin actividad').length).toBeGreaterThan(0)
   })
 
   it('separa el error del catálogo y no imprime el error del proveedor', async () => {
     mockGetTablesList.mockRejectedValueOnce('error privado')
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByText('No se pudo cargar el catálogo')).toBeInTheDocument()
     expect(screen.queryByText('error privado')).not.toBeInTheDocument()
   })
@@ -257,7 +257,7 @@ describe('AdminTablesPage', () => {
       },
     ])
 
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     // The fallback path is exercised; assert that the page renders without crashing
     expect(screen.getByRole('heading', { level: 1, name: 'Mesas' })).toBeInTheDocument()
