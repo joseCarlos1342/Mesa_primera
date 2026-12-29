@@ -65,6 +65,10 @@ La experiencia del jugador vive dentro de un layout común con cabecera, navegac
 - Botón `Notificaciones`: abre la lista de avisos con el número sin leer.
 - Botón para activar notificaciones push, solo mientras el permiso del navegador no se ha decidido.
 
+Al abrir la campana, espera a que termine la carga. Si falla, pulsa `Reintentar`. Los avisos recibidos mientras tanto siguen en la lista. Cerrar la campana conserva los avisos sin leer.
+
+`Marcar todas como leídas` actualiza los avisos que confirma el servidor. Los que llegan después siguen sin leer. `Borrar` retira el aviso cuando se confirma la eliminación. Si falla, el aviso sigue disponible para volver a intentarlo. `Abrir` lleva al destino aunque falle el borrado.
+
 `Cerrar sesión` ya no está en la cabecera: vive al final del `Perfil` y pide confirmación.
 
 ### Navegación inferior

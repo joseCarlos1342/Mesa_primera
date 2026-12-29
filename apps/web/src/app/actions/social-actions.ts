@@ -2,6 +2,7 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 /**
  * Fetch Leaderboard Data
@@ -205,14 +206,20 @@ export async function markNotificationAsRead(id: string) {
 }
 
 export async function deleteNotification(id: string) {
+  if (!z.uuid().safeParse(id).success) return { success: false };
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { success: false };
+  const { data, error } = await supabase
     .from("notifications")
     .delete()
-    .eq("id", id);
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .select("id");
 
+  if (error || data?.length !== 1 || data[0].id !== id) return { success: false };
   revalidatePath("/");
-  return { success: !error };
+  return { success: true };
 }
 
 /**
