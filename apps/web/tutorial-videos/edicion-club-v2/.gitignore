@@ -1,0 +1,21 @@
+# Salidas que el montaje crea sobre una copia limpia.
+/edicion/
+/entrega/
+/revision/
+/index.html
+/registro/index.html
+.thumbnails/
+__pycache__/
+
+# Tomas del paquete local. Los guiones y los tiempos quedan en Git.
+capturas/
+/voces/*.mp3
+/registro/voces/
+/registro/*.wav
+/assets/diciembre.wav
+/assets/mesa-sonido.wav
+/assets/mezcla.wav
+
+# preparar.py usa la misma versión de GSAP que la aplicación.
+/assets/gsap.min.js
+/registro/assets/gsap.min.js
