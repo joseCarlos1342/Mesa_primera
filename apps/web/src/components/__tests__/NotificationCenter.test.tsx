@@ -221,6 +221,38 @@ describe('NotificationCenter', () => {
     expect(await screen.findByText(/no tienes notificaciones/i)).toBeInTheDocument()
   })
 
+  it.each(['red', 'consulta'])('permite recuperar una carga fallida de %s sin anunciar una lista vacía', async (failure) => {
+    if (failure === 'red') limitMock.mockRejectedValueOnce(new Error('detalle del proveedor'))
+    else limitMock.mockResolvedValueOnce({ data: null, error: { message: 'detalle del proveedor' } })
+    render(<NotificationCenter userId="user-1" />)
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no pudimos cargar/i)
+    expect(screen.queryByText(/estás al día|no tienes notificaciones|detalle del proveedor/i)).toBeNull()
+    const live = { ...notifications[0], id: 'nuevo', title: 'Durante el corte' }
+    act(() => realtimeHandler!({ new: live }))
+    fireEvent.click(screen.getByRole('button', { name: /reintentar/i }))
+    expect(await screen.findByText('Nueva solicitud')).toBeVisible()
+    expect(screen.getByText('Durante el corte')).toBeVisible()
+    expect(screen.getByText('2 sin leer')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(subscribeMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('descarta la consulta inicial de una cuenta anterior aunque termine más tarde', async () => {
+    let finish!: () => void
+    limitMock.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: notifications })
+    }))
+    const { rerender } = render(<NotificationCenter userId="user-1" />)
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    expect(screen.getByText(/cargando notificaciones/i)).toBeVisible()
+    setupSupabase([])
+    rerender(<NotificationCenter userId="user-2" />)
+    await act(async () => finish())
+    fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
+    expect(screen.getByText(/no tienes notificaciones/i)).toBeVisible()
+  })
+
   it('abre el panel, formatea montos y permite marcar todas como leídas', async () => {
     render(<NotificationCenter userId="user-1" />)
 
@@ -251,6 +283,8 @@ describe('NotificationCenter', () => {
     fireEvent.click(await screen.findByRole('button', { name: /marcar todas como leídas/i }))
 
     await waitFor(() => expect(updateSelectMock).toHaveBeenCalled())
+    expect(await screen.findByRole('alert')).toHaveTextContent(/confirmar la lectura/i)
+    expect(screen.queryByText(/DB offline/)).toBeNull()
     expect(screen.getByText('1')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeEnabled()
   })
@@ -576,5 +610,72 @@ describe('NotificationCenter', () => {
 
     await waitFor(() => expect(mockDeleteNotification).toHaveBeenCalledWith('n1'))
     expect(screen.getByText(/nueva solicitud/i)).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/borrar/i)
+  })
+
+  it('permite volver a borrar después de un corte de red sin ocultar el aviso antes de tiempo', async () => {
+    mockDeleteNotification.mockRejectedValueOnce(new Error('fallo interno'))
+    render(<NotificationCenter userId="user-1" />)
+    fireEvent.click(await screen.findByText('1'))
+    const remove = screen.getByRole('button', { name: /borrar notificación: nueva solicitud/i })
+    fireEvent.click(remove)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/borrar/i)
+    expect(screen.queryByText(/fallo interno/)).toBeNull()
+    expect(remove).toBeEnabled()
+    await act(async () => fireEvent.click(remove))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/nueva solicitud/i)).toBeNull()
+    expect(mockDeleteNotification).toHaveBeenCalledTimes(2)
+  })
+
+  it('conserva las lecturas confirmadas mientras llega la primera página', async () => {
+    let finish!: () => void
+    limitMock.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: notifications })
+    }))
+    const live = { ...notifications[0], id: 'nuevo', title: 'Aviso en vivo', created_at: '2025-01-03T00:00:00Z' }
+    updateResult.data = ['n1', live.id].map(id => ({ id, read_at: '2025-01-03T00:05:00Z' }))
+    render(<NotificationCenter userId="user-1" />)
+    act(() => realtimeHandler!({ new: live }))
+    fireEvent.click(screen.getByText('1'))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /marcar todas/i })))
+    await act(async () => finish())
+    expect(screen.getByText('Nueva solicitud')).toBeVisible()
+    expect(screen.getByText('Todas leídas.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /marcar todas/i })).toBeNull()
+  })
+
+  it('no repone un aviso borrado mientras llegaba la primera página', async () => {
+    let finish!: () => void
+    limitMock.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: notifications })
+    }))
+    render(<NotificationCenter userId="user-1" />)
+    act(() => realtimeHandler!({ new: notifications[0] }))
+    fireEvent.click(screen.getByText('1'))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /borrar notificación/i })))
+    await act(async () => finish())
+    expect(screen.getByText('Billetera actualizada')).toBeVisible()
+    expect(screen.queryByText(/nueva solicitud/i)).toBeNull()
+    expect(screen.getByText('Todas leídas.')).toBeVisible()
+  })
+
+  it('evita el doble envío y descarta la navegación pendiente al cambiar de cuenta', async () => {
+    let finish!: () => void
+    mockDeleteNotification.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ success: true })
+    }))
+    const { rerender } = render(<NotificationCenter userId="user-1" />)
+    fireEvent.click(await screen.findByText('1'))
+    const open = screen.getAllByRole('button', { name: /abrir/i })[0]
+    fireEvent.click(open)
+    expect(open).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /borrar notificación: nueva solicitud/i }))
+    expect(mockDeleteNotification).toHaveBeenCalledTimes(1)
+    setupSupabase([])
+    rerender(<NotificationCenter userId="user-2" />)
+    await act(async () => finish())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(push).not.toHaveBeenCalled()
   })
 })
