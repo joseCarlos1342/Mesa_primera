@@ -85,6 +85,13 @@ class Evidencia(unittest.TestCase):
         self.assertIsNone(case["failedStep"])
         self.assertIsNone(case["failurePhase"])
 
+    def test_distingue_la_validacion_de_cuatro_asientos_sin_publicar_respuestas(self):
+        validation = {"title": "ID-38/validación", "duration": -1}
+        attempt = {"steps": [{"title": "ID-38/mano", "steps": [validation]}]}
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-38/validación"))
+        validation["title"] += " con datos privados"
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-38/mano"))
+
     def test_localiza_el_error_anidado_aunque_el_cierre_posterior_termine_bien(self):
         step = {"title": "ID-40/reparto", "duration": 150, "error": {"message": "dato privado"}}
         attempt = {"status": "failed", "steps": [
