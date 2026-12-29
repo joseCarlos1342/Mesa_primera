@@ -1,5 +1,6 @@
 'use server'
 
+import { tracked, labels } from '@/lib/tracking'
 import { createClient } from '@/utils/supabase/server'
 import { logAdminAction } from './admin-audit'
 import { globalSearch } from './admin-search'
@@ -314,7 +315,12 @@ export async function getDispute(
     .single()
 
   if (error) return { error: 'Investigación no encontrada' }
-  return { data: data as AdminDisputeCase }
+  const [item] = await tracked(supabase, 'dispute', [data as AdminDisputeCase], d => d.id)
+  if (item?.compensation_ledger_id) {
+    const id = item.compensation_ledger_id
+    item.compensation_reference = (await labels(supabase, 'ledger', [id])).get(id)
+  }
+  return { data: item! }
 }
 
 // ─── List Disputes ──────────────────────────────────────────
@@ -352,5 +358,5 @@ export async function listDisputes(
     .limit(Math.min(Math.max(limit, 1), 100))
 
   if (error) return { error: 'No fue posible cargar las investigaciones' }
-  return { data: (data || []) as AdminDisputeCase[] }
+  return { data: await tracked(supabase, 'dispute', (data || []) as AdminDisputeCase[], d => d.id) }
 }

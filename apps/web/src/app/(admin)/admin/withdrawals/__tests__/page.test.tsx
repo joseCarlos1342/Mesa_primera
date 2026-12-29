@@ -23,8 +23,8 @@ describe('AdminWithdrawalsPage', () => {
   it('lista retiros pendientes con datos bancarios y acciones', async () => {
     mockGetPendingWithdrawals.mockResolvedValue({
       withdrawals: [
-        { id: 'wit-12345678', userName: 'ana', userBalance: 7000000, amount: 2500000, bank_info: 'Banco Test 123', created_at: '2026-05-25T10:00:00.000Z' },
-        { id: 'wit-empty', userName: 'beto', userBalance: 1000000, amount: 500000, bank_info: null, created_at: '2026-05-25T11:00:00.000Z' },
+        { status: 'pending', id: 'wit-12345678', userName: 'ana', userBalance: 7000000, amount: 2500000, bank_info: 'Banco Test 123', created_at: '2026-05-25T10:00:00.000Z' },
+        { status: 'pending', id: 'wit-empty', userName: 'beto', userBalance: 1000000, amount: 500000, bank_info: null, created_at: '2026-05-25T11:00:00.000Z' },
       ],
     })
 
@@ -36,6 +36,26 @@ describe('AdminWithdrawalsPage', () => {
     expect(screen.getByText('Banco Test 123')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /procesar/i })).toHaveLength(2)
     expect(screen.getAllByRole('button', { name: /anular/i })).toHaveLength(2)
+  })
+
+  it.each([
+    ['completed', 'Aprobada'],
+    ['failed', 'Rechazada'],
+    ['desconocido', 'Estado sin confirmar'],
+  ])('abre una solicitud %s por referencia sin proyectar ni repetir el movimiento', async (status, etiqueta) => {
+    mockGetPendingWithdrawals.mockResolvedValue({
+      withdrawals: [{
+        id: 'solicitud', display_reference: 'RET-9', status, userName: 'ana',
+        userBalance: 50000, amount: 150000, bank_info: null, created_at: '2026-05-25T10:00:00.000Z',
+      }],
+    })
+    render(await AdminWithdrawalsPage({ searchParams: Promise.resolve({ q: 'RET-9' }) }))
+    expect(mockGetPendingWithdrawals).toHaveBeenCalledWith('RET-9')
+    expect(screen.getByText('RET-9')).toBeVisible()
+    expect(screen.getByText(etiqueta)).toBeVisible()
+    expect(screen.queryByText('Quedaría')).not.toBeInTheDocument()
+    expect(screen.queryByText('Saldo insuficiente')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /aprobar|rechazar|procesar|anular/i })).not.toBeInTheDocument()
   })
 
   it('muestra empty state sin retiros', async () => {

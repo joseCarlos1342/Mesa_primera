@@ -1,11 +1,13 @@
 "use server";
 
+import { tracked } from '@/lib/tracking'
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
 import { BROADCAST_TYPES, type BroadcastInput, type BroadcastResult } from "@/lib/broadcast";
 
 export type BroadcastHistoryRow = {
+  display_reference?: string;
   id: string;
   type: string;
   title: string;
@@ -177,15 +179,16 @@ export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResu
   return { success: true, broadcastId, audienceCount: users.length };
 }
 
-export async function getBroadcastHistory(limit = 50): Promise<BroadcastHistoryRow[]> {
+export async function getBroadcastHistory(limit = 50, id?: string): Promise<BroadcastHistoryRow[]> {
   const supabase = await createClient();
   await ensureAdmin(supabase);
 
-  const { data: broadcasts, error } = await supabase
+  const query = supabase
     .from("broadcast_messages")
     .select("id, admin_id, type, title, body, audience_count, created_at")
     .order("created_at", { ascending: false })
     .limit(limit);
+  const { data: broadcasts, error } = await (id ? query.eq('id', id) : query);
 
   if (error || !broadcasts) return [];
 
@@ -236,5 +239,5 @@ export async function getBroadcastHistory(limit = 50): Promise<BroadcastHistoryR
     };
   });
 
-  return rows;
+  return tracked(supabase, 'broadcast', rows, row => row.id);
 }

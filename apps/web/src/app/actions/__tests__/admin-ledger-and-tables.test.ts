@@ -69,7 +69,7 @@ describe('admin ledger actions', () => {
 
   it('maps ledger entries and profile display names', async () => {
     const entries = [
-      { id: 'l1', reference_id: 'game-1', user: [{ full_name: 'Ana Mesa', username: 'ana' }] },
+      { id: 'l1', game_id: 'game-1', reference_id: 'bet-ref', user: [{ full_name: 'Ana Mesa', username: 'ana' }] },
       { id: 'l2', reference_id: null, user: { full_name: null, username: 'rivera' } },
       { id: 'l3', reference_id: 'ref-3', user: null },
     ]
@@ -79,7 +79,7 @@ describe('admin ledger actions', () => {
     await expect(getLedgerEntries(25)).resolves.toEqual([
       expect.objectContaining({ id: 'l1', game_id: 'game-1', user: { display_name: 'Ana Mesa' } }),
       expect.objectContaining({ id: 'l2', game_id: null, user: { display_name: 'rivera' } }),
-      expect.objectContaining({ id: 'l3', game_id: 'ref-3', user: null }),
+      expect.objectContaining({ id: 'l3', game_id: null, user: null }),
     ])
     expect(ledger.order).toHaveBeenCalledWith('sequence', { ascending: false })
     expect(ledger.limit).toHaveBeenCalledWith(25)
@@ -94,7 +94,7 @@ describe('admin ledger actions', () => {
 
   it('loads one user ledger and profile balance', async () => {
     const userLedger = {
-      limit: jest.fn().mockResolvedValue({ data: [{ id: 'l1', reference_id: 'game-1' }], error: null }),
+      limit: jest.fn().mockResolvedValue({ data: [{ id: 'l1', game_id: 'game-1', reference_id: 'bet-ref' }], error: null }),
     }
     const order = jest.fn().mockReturnValue(userLedger)
     const eq = jest.fn().mockReturnValue({ order })
@@ -129,16 +129,20 @@ describe('admin table actions', () => {
     expect(eq).toHaveBeenCalledWith('table_category', 'common')
   })
 
-  it('enriches active games with profile names and playing/left status', async () => {
-    const gameOrder = jest.fn().mockResolvedValue({ data: [{ id: 'g1', status: 'waiting', started_at: 'now', tables: { id: 't1', name: 'Mesa', max_players: 7, min_bet: 1, created_by: 'admin-123' }, players: [{ id: 'p1', user_id: 'u1', left_at: null }, { id: 'p2', user_id: 'u2', left_at: 'later' }] }], error: null })
+  it.each([false, true])('conserva la referencia y los perfiles de la mesa con relación en lista = %s', async comoLista => {
+    const table = { id: 't1', name: 'Mesa', max_players: 7, min_bet: 1, created_by: 'admin-123' }
+    const rpc = jest.fn().mockResolvedValue({ data: { t1: 'M-7' }, error: null })
+    const gameOrder = jest.fn().mockResolvedValue({ data: [{ id: 'g1', status: 'waiting', started_at: 'now', tables: comoLista ? [table] : table, players: [{ id: 'p1', user_id: 'u1', left_at: null }, { id: 'p2', user_id: 'u2', left_at: 'later' }] }], error: null })
     const gte = jest.fn().mockReturnValue({ order: gameOrder })
     const inFilter = jest.fn().mockReturnValue({ gte })
     const gamesSelect = jest.fn().mockReturnValue({ in: inFilter })
     const profilesIn = jest.fn().mockResolvedValue({ data: [{ id: 'u1', full_name: 'Ana', username: 'ana' }] })
     const profilesSelect = jest.fn().mockReturnValue({ in: profilesIn })
-    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), { select: profilesSelect }], games: [{ select: gamesSelect }] }))
+    ;(createClient as jest.Mock).mockResolvedValue(queuedSupabase({ profiles: [roleQuery(), { select: profilesSelect }], games: [{ select: gamesSelect }] }, rpc))
 
     const result = await getActiveGames()
+    expect(rpc).toHaveBeenCalledWith('tracking_labels', { p_kind: 'table', p_ids: ['t1'] })
+    expect(result[0]).toMatchObject({ table_id: 't1', name: 'Mesa', table_reference: 'M-7' })
     expect(result[0].players).toEqual([
       expect.objectContaining({ id: 'p1', display_name: 'Ana', status: 'playing' }),
       expect.objectContaining({ id: 'p2', display_name: 'Desconocido', status: 'left' }),

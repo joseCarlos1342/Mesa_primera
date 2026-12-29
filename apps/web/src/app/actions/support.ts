@@ -1,5 +1,7 @@
 'use server'
 
+import { tracked, normalizeReference } from '@/lib/tracking'
+
 import { createClient } from '@/utils/supabase/server'
 import { z } from 'zod'
 
@@ -32,6 +34,7 @@ const supportIssueAdjustmentSchema = z.object({
 })
 
 export interface SupportTicket {
+  display_reference?: string
   id: string
   user_id: string
   status: SupportTicketStatus
@@ -86,7 +89,7 @@ async function isCallerAdmin(supabase: Awaited<ReturnType<typeof createClient>>)
   return data === true
 }
 
-export async function createSupportIssue(input: z.input<typeof supportIssueSchema>): Promise<ActionResult<{ ticket_id: string; message_id: string }>> {
+export async function createSupportIssue(input: z.input<typeof supportIssueSchema>): Promise<ActionResult<{ ticket_id: string; message_id: string; display_reference?: string }>> {
   const parsed = supportIssueSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'El reclamo es inválido' }
 
@@ -97,14 +100,14 @@ export async function createSupportIssue(input: z.input<typeof supportIssueSchem
   const { data, error } = await supabase.rpc('create_support_issue', {
     p_category: issue.category,
     p_message: issue.message,
-    p_transaction_reference: issue.transactionReference || null,
-    p_table_reference: issue.tableReference || null,
+    p_transaction_reference: normalizeReference(issue.transactionReference ?? '') ?? (issue.transactionReference || null),
+    p_table_reference: normalizeReference(issue.tableReference ?? '') ?? (issue.tableReference || null),
     p_occurred_at: issue.occurredAt || null,
   }) as { data: { success: boolean; error?: string; ticket_id?: string; message_id?: string } | null; error: { message: string } | null }
 
   if (error) return { error: 'No fue posible registrar el reclamo' }
   if (!data?.success || !data.ticket_id || !data.message_id) return { error: 'No fue posible registrar el reclamo' }
-  return { data: { ticket_id: data.ticket_id, message_id: data.message_id } }
+  return { data: (await tracked(supabase, 'issue', [{ ticket_id: data.ticket_id, message_id: data.message_id }], row => row.ticket_id))[0]! }
 }
 
 export async function resolveSupportIssueAdjustment(input: z.input<typeof supportIssueAdjustmentSchema>): Promise<ActionResult<{ ledger_id: string; balance_after: number }>> {
@@ -129,7 +132,7 @@ export async function resolveSupportIssueAdjustment(input: z.input<typeof suppor
 
 // ─── Create Ticket ──────────────────────────────────────────
 
-export async function createSupportTicket(ticketId: string, message: string): Promise<ActionResult<{ ticket_id: string; message_id: string }>> {
+export async function createSupportTicket(ticketId: string, message: string): Promise<ActionResult<{ ticket_id: string; message_id: string; display_reference?: string }>> {
   const { supabase, user, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase || !user) return { error: authError || 'No autenticado' }
 
@@ -166,7 +169,7 @@ export async function createSupportTicket(ticketId: string, message: string): Pr
 
   if (mError) return { error: 'No fue posible guardar el mensaje' }
 
-  return { data: { ticket_id: ticketId, message_id: msg.id } }
+  return { data: (await tracked(supabase, 'ticket', [{ ticket_id: ticketId, message_id: msg.id }], row => row.ticket_id))[0]! }
 }
 
 // ─── Append Message ─────────────────────────────────────────
@@ -236,7 +239,7 @@ export async function getSupportTicket(ticketId: string): Promise<ActionResult<S
     .single()
 
   if (error) return { error: 'No fue posible cargar el ticket' }
-  return { data: data as SupportTicket }
+  return { data: (await tracked(supabase, 'ticket', [data as SupportTicket], row => row.id))[0]! }
 }
 
 // ─── Get Ticket History (messages + attachments) ────────────
@@ -284,12 +287,12 @@ export async function listUserTickets(): Promise<ActionResult<SupportTicket[]>> 
     .order('updated_at', { ascending: false })
 
   if (error) return { error: 'No fue posible cargar tus tickets' }
-  return { data: (data || []) as SupportTicket[] }
+  return { data: await tracked(supabase, 'ticket', (data || []) as SupportTicket[], row => row.id) }
 }
 
 // ─── List All Tickets (admin) ───────────────────────────────
 
-export async function listAllTickets(filter?: SupportTicketStatus): Promise<ActionResult<Array<SupportTicket & { user: { username: string; full_name: string; avatar_url: string | null } }>>> {
+export async function listAllTickets(filter?: SupportTicketStatus, ticketId?: string): Promise<ActionResult<Array<SupportTicket & { user: { username: string; full_name: string; avatar_url: string | null } }>>> {
   const { supabase, error: authError } = await getAuthenticatedUser()
   if (authError || !supabase) return { error: authError || 'No autenticado' }
   if (!await isCallerAdmin(supabase)) return { error: 'Acceso denegado' }
@@ -302,6 +305,8 @@ export async function listAllTickets(filter?: SupportTicketStatus): Promise<Acti
     .select('*, user:profiles(username, full_name, avatar_url)')
     .order('updated_at', { ascending: false })
 
+  if (ticketId && !z.uuid().safeParse(ticketId).success) return { error: 'El ticket es inválido' }
+  if (ticketId) query = query.eq('id', ticketId)
   if (filter) {
     query = query.eq('status', filter)
   }
@@ -309,7 +314,8 @@ export async function listAllTickets(filter?: SupportTicketStatus): Promise<Acti
   const { data, error } = await query
 
   if (error) return { error: 'No fue posible cargar los tickets' }
-  return { data: data as any }
+  const rows = (data ?? []) as unknown as Array<SupportTicket & { user: { username: string; full_name: string; avatar_url: string | null } }>
+  return { data: await tracked(supabase, 'ticket', rows, row => row.id) }
 }
 
 // ─── Upload Attachment ──────────────────────────────────────

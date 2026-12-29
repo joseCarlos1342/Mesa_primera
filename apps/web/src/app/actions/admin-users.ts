@@ -1,5 +1,6 @@
 "use server";
 
+import { tracked } from '@/lib/tracking'
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
@@ -7,6 +8,7 @@ import { logAdminAction } from "./admin-audit";
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
 
 export type AdminUserView = {
+  display_reference?: string;
   id: string;
   username: string;
   display_name: string;
@@ -69,7 +71,8 @@ export async function getUsersList(): Promise<AdminUserView[]> {
 
   if (error) throw error;
 
-  return (profiles || []).map(p => ({
+  const numbered = await tracked(supabase, 'player', profiles ?? [], row => row.id);
+  return numbered.map(p => ({
     ...p,
     username: p.username || '',
     display_name: p.full_name || p.username || 'Desconocido',

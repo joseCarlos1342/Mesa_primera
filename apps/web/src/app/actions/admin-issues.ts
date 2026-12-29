@@ -1,10 +1,13 @@
 'use server'
 
+import { tracked } from '@/lib/tracking'
+
 import { createClient } from '@/utils/supabase/server'
 
 export type IssueTicketStatus = 'open' | 'investigating' | 'resolved' | 'closed'
 
 export type AdminIssueTicket = {
+  display_reference?: string
   id: string
   user_id: string
   category: string
@@ -44,7 +47,7 @@ export async function listAdminIssueTickets(): Promise<Result<AdminIssueTicket[]
     .limit(100)
 
   if (error) return { error: 'No fue posible cargar las consultas' }
-  return { data: (data || []) as AdminIssueTicket[] }
+  return { data: await tracked(supabase, 'issue', (data || []) as AdminIssueTicket[], row => row.id) }
 }
 
 export async function listAdminArchivedIssueTickets(): Promise<Result<AdminIssueTicket[]>> {
@@ -59,7 +62,7 @@ export async function listAdminArchivedIssueTickets(): Promise<Result<AdminIssue
     .limit(200)
 
   if (error) return { error: 'No fue posible cargar el archivo' }
-  return { data: (data || []) as AdminIssueTicket[] }
+  return { data: await tracked(supabase, 'issue', (data || []) as AdminIssueTicket[], row => row.id) }
 }
 
 export async function countAdminArchivedIssueTickets(): Promise<Result<number>> {
@@ -82,7 +85,7 @@ export async function getAdminIssueTicket(issueId: string): Promise<Result<Admin
     .select('id, user_id, category, description, transaction_reference, table_reference, occurred_at, status, resolution_notes, created_at, updated_at')
     .eq('id', issueId).single()
   if (error || !data) return { error: 'Consulta no encontrada' }
-  return { data: data as AdminIssueTicket }
+  return { data: (await tracked(supabase, 'issue', [data as AdminIssueTicket], row => row.id))[0]! }
 }
 
 export async function listPlayerIssueTickets(): Promise<Result<AdminIssueTicket[]>> {
@@ -93,7 +96,7 @@ export async function listPlayerIssueTickets(): Promise<Result<AdminIssueTicket[
     .select('id, user_id, category, description, transaction_reference, table_reference, occurred_at, status, resolution_notes, created_at, updated_at')
     .eq('user_id', user.id).order('updated_at', { ascending: false }).limit(100)
   if (error) return { error: 'No fue posible cargar tus reclamos' }
-  return { data: (data || []) as AdminIssueTicket[] }
+  return { data: await tracked(supabase, 'issue', (data || []) as AdminIssueTicket[], row => row.id) }
 }
 
 export async function appendIssueTicketMessage(ticketId: string, message: string): Promise<Result<{ message_id: string }>> {

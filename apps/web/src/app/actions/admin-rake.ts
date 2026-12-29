@@ -1,9 +1,11 @@
 "use server";
 
+import { tracked } from "@/lib/tracking";
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 
 export interface RakeEntry {
+  display_reference?: string;
   id: string;
   user_id: string;
   game_id: string | null;
@@ -120,7 +122,7 @@ export async function getAdminRakeData(page: number = 1, pageSize: number = 50) 
   const totalRake7d = rake7d?.reduce((acc, e) => acc + e.amount_cents, 0) || 0;
 
   return {
-    entries,
+    entries: await tracked(supabase, 'ledger', entries, entry => entry.id),
     totalCount: count || 0,
     stats: {
       totalRake,

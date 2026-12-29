@@ -1,5 +1,6 @@
 "use server";
 
+import { tracked, labels } from '@/lib/tracking'
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAction } from "./admin-audit";
@@ -38,6 +39,7 @@ export type AdminGameView = {
   created_by: string;
   name?: string;
   table_id?: string;
+  table_reference?: string;
   players: AdminPlayerView[];
 };
 
@@ -51,6 +53,7 @@ export type AdminPlayerView = {
 };
 
 export type LobbyTable = {
+  display_reference?: string;
   id: string;
   name: string;
   game_type: string;
@@ -151,7 +154,8 @@ export async function getTablesList(category?: TableCategory) {
   const { data: tables, error } = await query;
 
   if (error) throw error;
-  return (tables || []).map(t => ({
+  const numbered = await tracked(supabase, 'table', tables ?? [], t => t.id);
+  return numbered.map(t => ({
     ...t,
     active_games: Array.isArray(t.games) ? (t.games[0] as any)?.count || 0 : (t.games as any)?.count || 0
   }));
@@ -182,7 +186,7 @@ export async function getActiveGames(): Promise<AdminGameView[]> {
   
   if (!games || games.length === 0) return [];
   
-  const userIds = games.flatMap((g) => g.players.map((p: any) => p.user_id));
+  const userIds = games.flatMap(g => g.players.map(p => p.user_id));
   const uniqueUserIds = Array.from(new Set(userIds));
   
   const { data: usersInfo } = await supabase
@@ -192,18 +196,24 @@ export async function getActiveGames(): Promise<AdminGameView[]> {
 
   const userMap = new Map(usersInfo?.map(u => [u.id, u.full_name || u.username]));
 
-  const enrichedGames = games.map((g: any) => ({
+  const rows = games.map(g => ({
+    ...g,
+    table: Array.isArray(g.tables) ? g.tables[0] : g.tables,
+  }));
+  const tableRefs = await labels(supabase, 'table', rows.flatMap(({ table }) => table?.id ? [table.id] : []));
+  const enrichedGames = rows.map(g => ({
     id: g.id,
-    table_id: g.tables?.id,
-    name: g.tables?.name || 'Mesa Desconocida',
+    table_id: g.table?.id,
+    table_reference: g.table?.id ? tableRefs.get(g.table.id) : undefined,
+    name: g.table?.name || 'Mesa Desconocida',
     status: g.status,
-    max_players: g.tables?.max_players || 4,
-    min_bet_cents: Number(g.tables?.min_bet || 0),
+    max_players: g.table?.max_players || 4,
+    min_bet_cents: Number(g.table?.min_bet || 0),
     pique_pot_cents: 0, // Not tracked on this level yet
     main_pot_cents: 0, // Not tracked on this level yet
     started_at: g.started_at,
-    created_by: g.tables?.created_by || '',
-    players: (g.players || []).map((p: any) => ({
+    created_by: g.table?.created_by || '',
+    players: g.players.map(p => ({
       ...p,
       display_name: userMap.get(p.user_id) || "Desconocido",
       status: p.left_at ? 'left' : 'playing',
@@ -497,6 +507,7 @@ export async function getLobbyTables(): Promise<{ common: LobbyTable[]; custom: 
     tables = (data || []) as LobbyTable[];
   }
 
+  tables = await tracked(supabase, 'table', tables, t => t.id);
   return {
     common: tables.filter(t => t.table_category === 'common'),
     custom: tables.filter(t => t.table_category === 'custom'),

@@ -36,8 +36,8 @@ describe('AdminDepositsPage', () => {
   it('lista depositos pendientes con comprobante, observaciones y URLs firmadas', async () => {
     mockGetPendingDeposits.mockResolvedValue({
       deposits: [
-        { id: 'dep-12345678', userName: 'ana', userBalance: 5000000, amount: 1500000, proof_url: 'proofs/dep.jpg', observations: 'Transferencia Bancolombia', created_at: '2026-05-25T10:00:00.000Z' },
-        { id: 'dep-empty', userName: 'beto', userBalance: 0, amount: 500000, proof_url: null, observations: '', created_at: '2026-05-25T11:00:00.000Z' },
+        { status: 'pending', id: 'dep-12345678', userName: 'ana', userBalance: 5000000, amount: 1500000, proof_url: 'proofs/dep.jpg', observations: 'Transferencia Bancolombia', created_at: '2026-05-25T10:00:00.000Z' },
+        { status: 'pending', id: 'dep-empty', userName: 'beto', userBalance: 0, amount: 500000, proof_url: null, observations: '', created_at: '2026-05-25T11:00:00.000Z' },
       ],
     })
 
@@ -51,6 +51,26 @@ describe('AdminDepositsPage', () => {
     expect(screen.getByText('"Transferencia Bancolombia"')).toBeInTheDocument()
     expect(screen.getByText('Sin comprobante')).toBeInTheDocument()
     expect(screen.getByText('Sin comentarios adicionales')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['completed', 'Aprobada'],
+    ['failed', 'Rechazada'],
+    ['desconocido', 'Estado sin confirmar'],
+  ])('abre una solicitud %s por referencia sin proyectar ni repetir el movimiento', async (status, etiqueta) => {
+    mockGetPendingDeposits.mockResolvedValue({
+      deposits: [{
+        id: 'solicitud', display_reference: 'DEP-9', status, userName: 'ana',
+        userBalance: 50000, amount: 150000, proof_url: null, observations: null, created_at: '2026-05-25T10:00:00.000Z',
+      }],
+    })
+    render(await AdminDepositsPage({ searchParams: Promise.resolve({ q: 'DEP-9' }) }))
+    expect(mockGetPendingDeposits).toHaveBeenCalledWith('DEP-9')
+    expect(screen.getByText('DEP-9')).toBeVisible()
+    expect(screen.getByText(etiqueta)).toBeVisible()
+    expect(screen.queryByText('Quedaría')).not.toBeInTheDocument()
+    expect(screen.queryByText('Saldo insuficiente')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /aprobar|rechazar|procesar|anular/i })).not.toBeInTheDocument()
   })
 
   it('muestra empty state y no solicita URLs si no hay depositos', async () => {

@@ -1,5 +1,6 @@
 "use server";
 
+import { labels } from "@/lib/tracking";
 import { createClient } from "@/utils/supabase/server";
 import { redis } from "@/utils/redis";
 import { logAdminAction } from "./admin-audit";
@@ -27,12 +28,14 @@ async function ensureAdmin(supabase: any): Promise<string> {
  */
 export async function generateSupervisionToken(roomId: string): Promise<{
   token: string;
+  display_reference?: string;
 }> {
   const supabase = await createClient();
   const adminId = await ensureAdmin(supabase);
 
   if (!roomId) throw new Error("roomId es obligatorio");
 
+  const code = (await labels(supabase, 'room', [roomId])).get(roomId);
   const token = crypto.randomUUID();
   const payload = JSON.stringify({ adminId, roomId });
 
@@ -42,5 +45,5 @@ export async function generateSupervisionToken(roomId: string): Promise<{
     token_ttl: TOKEN_TTL_SECONDS,
   });
 
-  return { token };
+  return { token, ...(code && { display_reference: code }) };
 }
