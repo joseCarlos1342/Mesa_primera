@@ -178,12 +178,11 @@
   flex-direction: column;
   align-items: center;
   width: 100%;
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .tutorialPhone {
-  /* Móvil: manda el ancho; en pantallas bajas el alto evita un teléfono gigante. */
-  width: min(100%, 20rem, 60dvh);
+  width: min(100%, 20rem, clamp(9rem, calc((100dvh - 23rem) * 0.575), 22rem));
 }
 
 .tutorialPhone[data-orientation='landscape'] {
@@ -193,22 +192,18 @@
 @media (min-width: 48rem) {
   .tutorialPanel {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto auto 1fr auto;
-    align-items: start;
-    min-height: min(35rem, 65dvh);
-    padding: clamp(1.5rem, 4dvh, 3rem) 7%;
-    column-gap: 5%;
-    row-gap: 0.5rem;
+    grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+    justify-items: center;
+    padding: clamp(1rem, 3dvh, 2rem) 3%;
+    gap: 3%;
     border: 1px solid var(--color-brand-gold-dark);
     border-radius: 1rem;
-    background: radial-gradient(ellipse at 76% 53%, #0a2a1f, transparent 65%),
+    background: radial-gradient(ellipse at 24% 53%, #0a2a1f, transparent 65%),
       linear-gradient(20deg, #120806, #0a0a0a 55%);
   }
 
   .tutorialPhone {
-    /* El alto marca el tamaño, con un piso para que el video siga legible. */
-    width: min(100%, max(30dvh, 9rem), 17rem);
+    width: min(100%, max(34dvh, 13rem), 21rem);
   }
 }
 
