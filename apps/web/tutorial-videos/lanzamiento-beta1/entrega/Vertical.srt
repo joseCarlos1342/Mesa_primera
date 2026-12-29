@@ -1,0 +1,135 @@
+1
+00:00:00,210 --> 00:00:03,544
+Luna — ¿Treinta y dos millones de fichas de prueba?
+
+2
+00:00:03,544 --> 00:00:05,060
+Luna — ¿Y cómo las reclamo?
+
+3
+00:00:06,060 --> 00:00:09,392
+Toño — Dieciséis millones al completar su registro y
+
+4
+00:00:09,392 --> 00:00:12,650
+Toño — otros dieciséis con una sola recarga gratis.
+
+5
+00:00:13,290 --> 00:00:16,919
+Toño — En la portada, toque «Crear cuenta gratis».
+
+6
+00:00:16,919 --> 00:00:19,620
+Toño — Escriba nombre, apodo y celular.
+
+7
+00:00:20,190 --> 00:00:23,899
+Luna — Elijo mi avatar, confirmo que soy mayor de edad,
+
+8
+00:00:23,899 --> 00:00:27,530
+Luna — acepto los términos y toco «Reclamar mi lugar».
+
+9
+00:00:28,420 --> 00:00:30,857
+Toño — Confirme el código del mensaje.
+
+10
+00:00:30,857 --> 00:00:33,293
+Toño — Cree una clave de seis dígitos,
+
+11
+00:00:33,293 --> 00:00:34,865
+Toño — repítala y guárdela.
+
+12
+00:00:36,140 --> 00:00:38,708
+Luna — Fuera de la mesa, abro Billetera.
+
+13
+00:00:38,708 --> 00:00:40,498
+Luna — «Recargar fichas demo»,
+
+14
+00:00:40,498 --> 00:00:44,700
+Luna — «Confirmar recarga»… ¡Y ahí están los otros dieciséis!
+
+15
+00:00:45,220 --> 00:00:47,370
+Luna — En «Amigos», toco «Agregar»,
+
+16
+00:00:47,370 --> 00:00:51,210
+Luna — busco a Toño por su apodo y le mando la solicitud.
+
+17
+00:00:54,220 --> 00:00:56,065
+Toño — Ya acepté. ¡Invíteme!
+
+18
+00:00:56,065 --> 00:01:00,195
+Toño — Acordemos la mesa y entremos por «Jugar ahora».
+
+19
+00:01:01,390 --> 00:01:02,799
+Luna — Giro el celular,
+
+20
+00:01:02,799 --> 00:01:06,234
+Luna — toco «Estoy listo» y me dan dos cartas.
+
+21
+00:01:06,234 --> 00:01:08,700
+Luna — ¿Que si voy? ¡Claro que voy!
+
+22
+00:01:10,390 --> 00:01:13,840
+Toño — Puede apostar hasta cien mil fichas por mano.
+
+23
+00:01:14,590 --> 00:01:18,065
+Luna — Cambio esta copa… ¡y me sale el basto!
+
+24
+00:01:19,270 --> 00:01:22,730
+Luna — ¡Una de cada palo! ¡Tengo Primera!
+
+25
+00:01:22,930 --> 00:01:24,820
+Toño — ¡Bien jugado!
+
+26
+00:01:25,640 --> 00:01:27,774
+Toño — Si quiere, añada el juego al
+
+27
+00:01:27,774 --> 00:01:29,985
+Toño — inicio desde Chrome o Safari.
+
+28
+00:01:32,290 --> 00:01:35,259
+Luna — ¿Algo falló? Toque «Contar un problema».
+
+29
+00:01:35,259 --> 00:01:37,559
+Luna — Puede escribir o, desde Inicio,
+
+30
+00:01:37,559 --> 00:01:40,305
+Luna — grabar una nota de hasta dos minutos.
+
+31
+00:01:42,280 --> 00:01:44,478
+Toño — La beta uno ya está abierta.
+
+32
+00:01:44,478 --> 00:01:46,990
+Toño — Las fichas las ponemos nosotros.
+
+33
+00:01:48,150 --> 00:01:50,250
+Luna — La Primera de siempre.
+
+34
+00:01:50,250 --> 00:01:52,160
+Luna — Ahora en su celular.

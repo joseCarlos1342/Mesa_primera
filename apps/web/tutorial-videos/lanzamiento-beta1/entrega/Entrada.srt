@@ -1,0 +1,43 @@
+1
+00:00:00,000 --> 00:00:02,150
+Luna — ¿Cómo entro a la beta?
+
+2
+00:00:02,150 --> 00:00:04,950
+Toño — Abra el navegador y toque la barra.
+
+3
+00:00:04,950 --> 00:00:08,150
+Toño — Escriba la dirección que ve en pantalla.
+
+4
+00:00:08,150 --> 00:00:10,950
+Toño — Toque «Ir» y listo.
+
+5
+00:00:10,950 --> 00:00:12,550
+Luna — ¿Y aquí en el club?
+
+6
+00:00:12,550 --> 00:00:14,650
+Toño — Apunte la cámara al código.
+
+7
+00:00:14,650 --> 00:00:16,950
+Toño — Toque el enlace que aparece.
+
+8
+00:00:16,950 --> 00:00:18,940
+Toño — ¡La espera terminó!
+
+9
+00:00:18,940 --> 00:00:21,980
+Luna — ¿Treinta y dos millones de fichas de prueba?
+
+10
+00:00:21,980 --> 00:00:24,800
+Toño — Dieciséis millones al completar su registro
+
+11
+00:00:24,800 --> 00:00:29,000
+Toño — y otros dieciséis con una sola recarga gratis.

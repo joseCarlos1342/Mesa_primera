@@ -1,0 +1,99 @@
+1
+00:00:00,000 --> 00:00:02,150
+Luna — ¿Cómo entro a la beta?
+
+2
+00:00:02,150 --> 00:00:04,950
+Toño — Abra el navegador y toque la barra.
+
+3
+00:00:04,950 --> 00:00:08,150
+Toño — Escriba la dirección que ve en pantalla.
+
+4
+00:00:08,150 --> 00:00:10,950
+Toño — Toque «Ir» y listo.
+
+5
+00:00:10,950 --> 00:00:12,550
+Luna — ¿Y aquí en el club?
+
+6
+00:00:12,550 --> 00:00:14,650
+Toño — Apunte la cámara al código.
+
+7
+00:00:14,650 --> 00:00:16,950
+Toño — Toque el enlace que aparece.
+
+8
+00:00:16,950 --> 00:00:18,940
+Toño — ¡La espera terminó!
+
+9
+00:00:18,940 --> 00:00:21,980
+Luna — ¿Treinta y dos millones de fichas de prueba?
+
+10
+00:00:21,980 --> 00:00:24,800
+Toño — Dieciséis millones al completar su registro
+
+11
+00:00:24,800 --> 00:00:29,000
+Toño — y otros dieciséis con una sola recarga gratis.
+
+12
+00:00:29,000 --> 00:00:32,430
+Toño — Ahora toque «Crear cuenta gratis».
+
+13
+00:00:32,850 --> 00:00:35,100
+Toño — Escriba su nombre real,
+
+14
+00:00:35,100 --> 00:00:37,470
+Toño — el apodo que verán sus amigos
+
+15
+00:00:37,470 --> 00:00:39,650
+Toño — y su celular.
+
+16
+00:00:39,860 --> 00:00:41,830
+Luna — Elijo mi avatar.
+
+17
+00:00:41,830 --> 00:00:44,860
+Luna — ¿Y si no tengo código de invitación?
+
+18
+00:00:44,860 --> 00:00:46,240
+Toño — Déjelo vacío.
+
+19
+00:00:46,240 --> 00:00:49,060
+Toño — Confirme que tiene 18 años o más.
+
+20
+00:00:49,060 --> 00:00:52,020
+Toño — Lea y acepte los términos de la beta.
+
+21
+00:00:52,020 --> 00:00:54,700
+Luna — Toco «Reclamar mi lugar».
+
+22
+00:00:54,850 --> 00:00:57,320
+Toño — Escriba el código del mensaje de texto
+
+23
+00:00:57,320 --> 00:00:59,760
+Toño — y toque «Confirmar código».
+
+24
+00:00:59,910 --> 00:01:02,040
+Toño — Cree su clave de seis dígitos,
+
+25
+00:01:02,040 --> 00:01:04,880
+Toño — repítala y toque «Guardar mi clave».
