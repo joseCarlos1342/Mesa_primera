@@ -1,3 +1,5 @@
+import { configuredGameServerUrl } from '../game-server-url'
+
 type BuildContentSecurityPolicyOptions = {
   nonce: string
   isDevelopment: boolean
@@ -27,7 +29,8 @@ export function buildContentSecurityPolicy({
   nonce,
   isDevelopment,
 }: BuildContentSecurityPolicyOptions) {
-  const gameServerOrigin = normalizeOrigin(process.env.GAME_SERVER_URL, defaultGameServerOrigin)
+  // Colyseus negocia por HTTP antes de abrir el WebSocket.
+  const gameServerOrigin = normalizeOrigin(configuredGameServerUrl(), defaultGameServerOrigin).replace(/^ws/, 'http')
   const socketOrigin = normalizeOrigin(process.env.SOCKET_URL, defaultSocketOrigin)
   const resolvedSupabaseOrigin = isDevelopment
     ? normalizeOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL, supabaseOrigin)

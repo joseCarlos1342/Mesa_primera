@@ -2,12 +2,6 @@
  * @jest-environment jsdom
  * @jest-environment-options {"url":"https://mesa.test/"}
  */
-type RuntimeWindow = Window & {
-  __MESA_PRIMERA_RUNTIME_ENV__?: {
-    NEXT_PUBLIC_GAME_SERVER_URL?: string
-  }
-}
-
 async function loadClientUrl() {
   const Client = jest.fn((url: string) => ({ url }))
   jest.doMock('@colyseus/sdk', () => ({ Client }))
@@ -24,12 +18,40 @@ describe('colyseus client factory', () => {
     process.env = { ...originalEnv }
     delete process.env.NEXT_PUBLIC_GAME_SERVER_URL
     delete process.env.GAME_SERVER_URL
-    delete (window as RuntimeWindow).__MESA_PRIMERA_RUNTIME_ENV__
+    delete window.__MESA_PRIMERA_RUNTIME_ENV__
   })
 
   afterEach(() => {
     jest.dontMock('@colyseus/sdk')
+    delete window.__MESA_PRIMERA_RUNTIME_ENV__
     process.env = originalEnv
+  })
+
+  it('conecta al motor del documento aunque el paquete se compilara con otra URL', async () => {
+    process.env.NEXT_PUBLIC_GAME_SERVER_URL = 'https://anterior.example'
+    window.__MESA_PRIMERA_RUNTIME_ENV__ = {
+      NEXT_PUBLIC_GAME_SERVER_URL: 'https://actual.example/mesa',
+    }
+
+    const { Client } = await loadClientUrl()
+
+    expect(Client).toHaveBeenCalledTimes(1)
+    expect(Client).toHaveBeenCalledWith('https://actual.example/mesa')
+  })
+
+  it.each(['  ', 'sin-host', 'file:///tmp/mesa', 'https://*.example', 'https://mesa.example#fragmento'])(
+    'conserva el destino compilado si el documento trae una dirección no válida (%s)',
+    async value => {
+      process.env.NEXT_PUBLIC_GAME_SERVER_URL = 'https://compilado.example'
+      window.__MESA_PRIMERA_RUNTIME_ENV__ = { NEXT_PUBLIC_GAME_SERVER_URL: value }
+      expect((await loadClientUrl()).client.url).toBe('https://compilado.example')
+    },
+  )
+
+  it('descarta espacios de ambos extremos de la dirección del documento', async () => {
+    process.env.NEXT_PUBLIC_GAME_SERVER_URL = 'https://compilado.example'
+    window.__MESA_PRIMERA_RUNTIME_ENV__ = { NEXT_PUBLIC_GAME_SERVER_URL: ' https://actual.example ' }
+    expect((await loadClientUrl()).client.url).toBe('https://actual.example')
   })
 
   it('usa NEXT_PUBLIC_GAME_SERVER_URL cuando esta definido en build', async () => {
@@ -42,7 +64,7 @@ describe('colyseus client factory', () => {
   })
 
   it('usa runtime env inyectado antes del fallback por location', async () => {
-    ;(window as RuntimeWindow).__MESA_PRIMERA_RUNTIME_ENV__ = {
+    window.__MESA_PRIMERA_RUNTIME_ENV__ = {
       NEXT_PUBLIC_GAME_SERVER_URL: 'https://runtime.example.com',
     }
 
