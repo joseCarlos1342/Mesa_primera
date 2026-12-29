@@ -53,6 +53,8 @@ En `beta1-demo`, la reserva de plaza y la recarga se ordenan mediante el mismo b
 
 El motor renueva las plazas cada 30 segundos y comprueba su vigencia antes del reparto. Una reserva que pasa dos minutos sin renovación caduca. El jugador conserva sus 60 segundos de gracia de reconexión. Una salida individual tardía con el identificador anterior no libera la nueva reserva. Los mensajes antiguos de depósito y transferencia no inician operaciones. Ver las pruebas SQL `20261214212401_beta1_reserve_seat*` y la prueba de campaña de `recovery-e2e.pg.test.ts`.
 
+Si dos jugadores vuelven a la vez desde pestañas nuevas, el motor comprueba la identidad y el dispositivo de cada uno antes de sustituir su conexión. Colyseus cuenta las reservas como conexiones ocupadas. El margen temporal para el regreso termina al resolverse cada reserva y no aumenta el aforo del catálogo. Las pruebas de [admisión](../../apps/game-server/src/__tests__/beta-server.test.ts) y [mesa llena](../../e2e/carga-mesas.spec.ts) cubren el solapamiento y el rechazo de cuentas ajenas.
+
 ## E-018. Fin de campaña demo
 
 En `beta1-demo`, una campaña ausente, deshabilitada o fuera de plazo impide crear una mano en curso o reabrir una terminada. Una mano que ya estaba en curso puede continuar y liquidarse, incluido el cobro de comisión. Una ampliación conserva los cupos consumidos. Ensayo en `supabase/tests/20261214205130_beta1_demo_economy.test.sql` con un pique de 5.000 fichas, 4.750 netas y 250 de comisión. En la sala, `ConnectionManager` exige una campaña activa para el destino configurado y la bienvenida del jugador antes de admitir un asiento nuevo. Puede recuperar una plaza por identidad verificada durante los 60 segundos de gracia. Si desaparece la plaza mientras se consulta el acceso, debe volver a solicitar la entrada.
@@ -110,6 +112,10 @@ Si todavía se cumple el quórum, un jugador que ya estaba desconectado al comen
 ---
 
 ## E-013: Gracia de reconexión durante PIQUE
+
+**Conexión del asiento.** Un corte conserva el asiento y retira la conexión anterior. La petición de sincronización no cambia el titular. Aunque se reutilice el identificador del asiento, el motor rechaza mensajes y cierres del transporte sustituido. Una decisión que sigue en cola al cambiar la conexión se descarta antes de iniciar el cobro. Si el cobro ya empezó se conserva el procedimiento de confirmación del recibo.
+
+Al regresar, el titular recupera sus cartas y la opción de paso pendiente aunque su primera petición se haya adelantado a la validación. Quien espera la siguiente mano recibe la configuración sin cartas. Las [pruebas de la conexión privada](../../apps/game-server/src/rooms/__tests__/MesaRoomBoundaries.test.ts) comprueban esas condiciones y el [límite de sincronización](../security/mejoras_anti_colusion.md#13-peticiones-de-sincronización-de-la-mesa).
 
 Un jugador desconectado conserva su lugar y no es convertido en pasador por esa desconexión durante la gracia de 60 segundos. Si es su turno, el temporizador se detiene y se reactiva al reconectar. Si vence la gracia, se retira sin agregarlo como pasador ni cobrarle banda por la desconexión; se continúa desde el siguiente asiento. La reapertura también espera al jugador desconectado que deba decidir.
 

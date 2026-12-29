@@ -4331,7 +4331,9 @@ describe('MesaRoom via Colyseus Testing', () => {
         expect(allow).toHaveBeenCalledWith(client, 60);
         expect(room.state.turnPlayerId).toBe(ids[1]);
         expect(room.turnTimer).toBeUndefined();
-        await act(1, 'voy', 400_000);
+        expect(room.clientMap.has(ids[1])).toBe(false);
+        // Simular una orden tardía del transporte retirado durante la gracia.
+        await PlayerActionCommand.handlePlayerAction(room, client, { action: 'voy', amount: 400_000 });
         expect(SupabaseService.recordBet).not.toHaveBeenCalled();
         if (returns) reservation.resolve(client);
         else reservation.reject(new Error('gracia agotada'));
@@ -16500,21 +16502,24 @@ describe('MesaRoom via Colyseus Testing', () => {
         player.isWaiting = false;
       }
 
+      const transport = internalRoom.clientMap.get(ids[0])!;
       let resolveReconnection!: () => void;
-      internalRoom.allowReconnection = vi.fn().mockImplementation(() => new Promise<void>((resolve) => {
-        resolveReconnection = resolve;
+      internalRoom.allowReconnection = vi.fn().mockImplementation(() => new Promise(resolve => {
+        resolveReconnection = () => resolve(transport);
       }));
 
-      const leavePromise = internalRoom.onLeave({ sessionId: ids[0] } as any, 1006);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      const leavePromise = internalRoom.onLeave(transport, 1006);
 
-       expect(internalRoom.allowReconnection).toHaveBeenCalledWith(expect.anything(), 60);
+      expect(internalRoom.allowReconnection).toHaveBeenCalledWith(transport, 60);
+      expect(internalRoom.clientMap.has(ids[0])).toBe(false);
       expect(internalRoom.state.activeManoId).toBe(ids[0]);
       expect(internalRoom.state.turnPlayerId).toBe(ids[0]);
       expect(internalRoom.state.players.has(ids[0])).toBe(true);
 
       resolveReconnection();
       await leavePromise;
+      expect(internalRoom.clientMap.get(ids[0])).toBe(transport);
+      expect(players[0].connected).toBe(true);
       await Promise.all(clients.map((client) => client.leave()));
     });
   });
@@ -16865,9 +16870,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[1].connected = true;
       players[2].connected = true;
 
-      // Fake a connected client for the leaving player
-      const fakeClient = { sessionId: ids[0] };
-      await internalRoom.onLeave(fakeClient as any, CloseCode.CONSENTED);
+      await internalRoom.onLeave(internalRoom.clientMap.get(ids[0])!, CloseCode.CONSENTED);
 
       // Dealer should transfer to ids[1] (next in seatOrder)
       expect(internalRoom.state.dealerId).toBe(ids[1]);
@@ -16884,9 +16887,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[0].connected = true;
       players[1].connected = true;
       players[2].connected = true;
-      // Ensure clientMap has entry so removePlayer works
-      const fakeClient = { sessionId: ids[0] };
-      await internalRoom.onLeave(fakeClient as any, CloseCode.CONSENTED);
+      await internalRoom.onLeave(internalRoom.clientMap.get(ids[0])!, CloseCode.CONSENTED);
 
       // Should use fallback: any connected player != ids[0]
       expect([ids[1], ids[2]]).toContain(internalRoom.state.dealerId);
@@ -16903,8 +16904,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[1].connected = true;
 
       // Player 1 leaves (not the dealer)
-      const fakeClient = { sessionId: ids[1] };
-      await internalRoom.onLeave(fakeClient as any, CloseCode.CONSENTED);
+      await internalRoom.onLeave(internalRoom.clientMap.get(ids[1])!, CloseCode.CONSENTED);
 
       // Dealer should remain unchanged
       expect(internalRoom.state.dealerId).toBe(ids[0]);
@@ -16920,8 +16920,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       players[1].connected = false; // disconnected in seatOrder
       players[2].connected = true; // connected but NOT in seatOrder
 
-      const fakeClient = { sessionId: ids[0] };
-      await internalRoom.onLeave(fakeClient as any, CloseCode.CONSENTED);
+      await internalRoom.onLeave(internalRoom.clientMap.get(ids[0])!, CloseCode.CONSENTED);
 
       // seatOrder loop fails (ids[1] disconnected), fallback finds ids[2]
       expect(internalRoom.state.dealerId).toBe(ids[2]);
@@ -18180,15 +18179,16 @@ describe('MesaRoom via Colyseus Testing', () => {
         tableId: 'resync-7', playerCount: 2
       });
       players[0].cards = '7-O,6-C,5-E,4-B';
-      // Ensure clientMap has the client
-      internalRoom.clientMap.set(ids[0], clients[0] as any);
+      const transport = internalRoom.clientMap.get(ids[0]);
+      expect(transport).toBeDefined();
 
       // Use client.waitForMessage to capture server→client message
       const waitP = clients[0].waitForMessage('private-cards');
       clients[0].send('request-resync');
       const receivedCards = await waitP;
 
-      expect(receivedCards).toBeTruthy();
+      expect(receivedCards).toEqual(['7-O', '6-C', '5-E', '4-B']);
+      expect(internalRoom.clientMap.get(ids[0])).toBe(transport);
     });
 
     it('blocks resync for spectators', async () => {
@@ -19352,7 +19352,7 @@ describe('MesaRoom via Colyseus Testing', () => {
       const ana = await colyseus.connectTo(room, { userId: 'user-a', nickname: 'Ana', avatarUrl: 'ana', chips: 10_000_000 });
 
       const chipsAntes = room.state.players.get(ana.sessionId)!.chips;
-      await internalRoom.onLeave({ sessionId: ana.sessionId } as any, 1006);
+      await internalRoom.onLeave(internalRoom.clientMap.get(ana.sessionId)!, 1006);
 
       expect(internalRoom.recoveryLocked).toBe(true);
       expect(room.state.players.get(ana.sessionId)).toMatchObject({connected:false, supabaseUserId:'user-a', chips:chipsAntes});

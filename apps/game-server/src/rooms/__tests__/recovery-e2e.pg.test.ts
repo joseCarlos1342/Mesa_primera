@@ -2975,6 +2975,11 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
           const own = p.cards.split(',');
           const foreign = allCards.filter(c => !own.includes(c));
           const c = makeClient(p.id);
+          room.clientMap.set(p.id, c);
+          const stale = makeClient(p.id);
+          handleRequestResync(room, stale);
+          expect(stale.send).not.toHaveBeenCalled();
+          expect(room.clientMap.get(p.id)).toBe(c);
           handleRequestResync(room, c);
           const sent = (c.send as ReturnType<typeof vi.fn>).mock.calls;
           expect(sent).toContainEqual(['private-cards', own]);

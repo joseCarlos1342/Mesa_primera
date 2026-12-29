@@ -89,6 +89,35 @@ describe('WaitingRoom', () => {
     expect(screen.getAllByText('Puesto libre')).toHaveLength(1)
   })
 
+  it('espera el asiento propio antes de ofrecer acciones al entrar o reconectar', () => {
+    const room = makeRoom()
+    const props = { ...baseProps, room, requiredPlayers: 2 }
+    const { rerender } = render(<WaitingRoom {...props} players={[]} />)
+    expect(screen.queryByRole('button', { name: /estoy listo/i })).toBeNull()
+
+    for (const players of [
+      makePlayers().slice(1),
+      makePlayers([{ connected: false, isReady: true }]),
+      makePlayers([{ isWaiting: true }]),
+    ]) {
+      rerender(<WaitingRoom {...props} players={players} />)
+      expect(screen.getByText('Confirmando tu asiento…')).toBeVisible()
+      expect(screen.queryByRole('button', { name: /estoy listo|proponer otro pique/i })).toBeNull()
+      rerender(<WaitingRoom {...props} players={players} proposedPique={1_000_000} proposedPiqueBy="p2" />)
+      expect(screen.queryByRole('button', { name: /aceptar|rechazar/i })).toBeNull()
+    }
+
+    expect(room.send).not.toHaveBeenCalled()
+    rerender(<WaitingRoom {...props} players={makePlayers([{}, { isWaiting: true }])} />)
+    expect(screen.getByText(/Falta 1 jugador para empezar/)).toBeVisible()
+    expect(screen.queryByText('Confirmando tu asiento…')).toBeNull()
+    rerender(<WaitingRoom {...props} players={makePlayers()} />)
+    expect(screen.getByText('Listos 1 de 2')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Estoy listo' }))
+    expect(room.send).toHaveBeenCalledTimes(1)
+    expect(room.send).toHaveBeenCalledWith('toggleReady', { isReady: true })
+  })
+
   it('permite marcarse listo y luego deja de estarlo según el estado local', () => {
     const notReadyRoom = makeRoom('p1')
     const { rerender } = render(

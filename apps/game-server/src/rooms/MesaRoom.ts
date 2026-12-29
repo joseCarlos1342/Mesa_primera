@@ -17,7 +17,7 @@ import {
 import { activeDealContains, discardDepartureRequiresReview, lockInterruptedDeal, startDealGeneration } from "./core/DealParticipants";
 import { removeModeratedPlayer, handleAdminKick, handleAdminMute, handleAdminUnmute, handleAdminBan, handleDeleteRoom, handleAdminResolvePlayer, handleSanctionKick } from "./commands/AdminCommand";
 import { handleProposePique, handleVotePique } from "./commands/PiqueVotingCommand";
-import { handleToggleReady, handleAbandon, handleRequestResync } from "./commands/RoomLifecycleCommand";
+import { handleToggleReady, handleAbandon, handleRequestResync, connectedPlayer } from "./commands/RoomLifecycleCommand";
 import { handleDismissShowdown, handleShowMuck, handleDeclararJuego, handleDismissReveal, handleLlevoJuego, handlePasoJuegoResponse, handleJuegoValidationResponse } from "./commands/ShowdownCommand";
 import { handleBetaTransfer, hasUnconfirmedBetaTransfer } from "./commands/BetaTransferCommand";
 import { handlePlayerAction } from "./commands/PlayerActionCommand";
@@ -438,54 +438,58 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       await handleDeleteRoom(this, client, message);
     });
 
+    // Un transporte anterior puede conservar el mismo sessionId tras el regreso.
+    const canPlay = (client: Client) => !this.state.adminPaused && !this.recoveryLocked
+      && !this.financialReviewLocked && !!connectedPlayer(this, client);
+
     this.onMessage("toggleReady", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleToggleReady(this, client, message);
     });
 
     // ── Pique Fijo: Propuesta y Votación Democrática ──
 
     this.onMessage("propose_pique", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleProposePique(this, client, message);
     });
 
     this.onMessage("vote_pique", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleVotePique(this, client, message);
     });
 
     // ── Sala de espera: jugador sin saldo ──
     this.onMessage("broke-choice", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       if (message?.choice === "recharge_submitted") {
-        if (!this.spectators.has(client.sessionId)) client.send("recharge-not-found", { verifiable: true });
+        client.send("recharge-not-found", { verifiable: true });
         return;
       }
       void handleBrokeChoice(this, client, message);
     });
     this.onMessage("spectator-vote", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleSpectatorVote(this, client, message);
     });
     this.onMessage("recharge-wait-vote", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleRechargeWaitVote(this, client, message);
     });
 
     // Abandono explícito: el jugador decidió irse voluntariamente
     this.onMessage("abandon", (client) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleAbandon(this, client);
     });
 
     this.onMessage("action", async (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       await handlePlayerAction(this, client, message);
     });
 
     this.onMessage("dismiss-reveal", (client, message?: { playerId?: string }) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       // Los clientes anteriores no indicaban qué muestra estaban viendo.
       if (message?.playerId !== undefined && message.playerId !== this.state.turnPlayerId) return;
       handleDismissReveal(this, client);
@@ -493,34 +497,34 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
 
     // ── Llevo Juego: jugador que pasó con juego reclama el pique durante DESCARTE ──
     this.onMessage("llevo-juego", (client) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleLlevoJuego(this, client);
     });
 
     // ── Resolución inmediata de Llevo Juego / No Llevo en cualquier fase de apuestas ──
     this.onMessage("paso-juego-response", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handlePasoJuegoResponse(this, client, message);
     });
 
     // ── Respuesta a la re-pregunta de juego tras all-check con juego detectado ──
     this.onMessage("juego-validation-response", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleJuegoValidationResponse(this, client, message);
     });
 
     this.onMessage("dismiss-showdown", (client) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleDismissShowdown(this, client);
     });
 
     this.onMessage("declarar-juego", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleDeclararJuego(this, client, message);
     });
 
     this.onMessage("show-muck", (client, message) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked) return;
+      if (!canPlay(client)) return;
       handleShowMuck(this, client, message);
     });
 
@@ -565,16 +569,18 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
       handleRequestResync(this, client);
     });
 
-    this.onMessage("beta-transfer", (client, message) => handleBetaTransfer(this, client, message));
+    this.onMessage("beta-transfer", (client, message) => {
+      if (connectedPlayer(this, client)) return handleBetaTransfer(this, client, message);
+    });
 
     // Las versiones anteriores aún pueden enviar estos mensajes. No consultar
     // perfiles ni invocar las transferencias de dinero desde la rama demo.
     const disabled = { success: false, error: "Las transferencias de dinero no están disponibles en Beta 1." };
     this.onMessage("lookup-player", (client) => {
-      if (!this.spectators.has(client.sessionId)) client.send("lookup-result", disabled);
+      if (connectedPlayer(this, client)) client.send("lookup-result", disabled);
     });
     this.onMessage("transfer", (client) => {
-      if (this.state.adminPaused || this.recoveryLocked || this.financialReviewLocked || this.spectators.has(client.sessionId)) return;
+      if (!canPlay(client)) return;
       client.send("transfer-result", disabled);
     });
   }
@@ -846,6 +852,8 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   }
 
   async onLeave(client: Client, code?: number) {
+    const current = this.clientMap.get(client.sessionId);
+    if (current && current !== client) return;
     return handleConnectionLeave(this, client, code);
   }
 
@@ -4438,7 +4446,7 @@ export class MesaRoom extends Room<{ state: GameState, metadata: MesaMetadata }>
   public sendPrivateCards(sessionId: string): void {
     const client = this.clientMap.get(sessionId);
     const player = this.state.players.get(sessionId);
-    if (!client || !player || client.sessionId !== sessionId || this.spectators.has(sessionId)) return;
+    if (!client || !player || client.sessionId !== sessionId || !connectedPlayer(this, client) || player.isWaiting) return;
     const cards = player.cards ? player.cards.split(',').filter(Boolean) : [];
     try {
       client.send("private-cards", cards);

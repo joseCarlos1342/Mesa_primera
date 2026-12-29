@@ -509,8 +509,9 @@ describe('ConnectionManager reconexión', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('revalida el roster tras marcar conectado el transporte nativo sin sincronizar saldo durante recuperación', async () => {
+  it.each([false, true])('revalida el roster tras la reconexión nativa sin sincronizar saldo, con fallo de envío %s', async fail => {
     const { data, room, player, oldClient, newClient, resolve } = setup();
+    if (fail) vi.mocked(newClient.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     data.recoveryLocked = true;
     const rosterEvents: boolean[] = [];
     data.noteRecoveryRosterChange.mockImplementation(() => rosterEvents.push(player.connected));
@@ -524,7 +525,7 @@ describe('ConnectionManager reconexión', () => {
     expect(syncPlayerWallet).not.toHaveBeenCalledWith(room, expect.anything());
   });
 
-  it('el último ghost deja al desbloqueo reanudar el turno una sola vez', async () => {
+  it.each([false, true])('el último ghost reanuda el turno una sola vez, con fallo de envío %s', async fail => {
     const { data, room } = setup();
     Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
     data.state.players.set('p1', Object.assign(new Player(), { id: 'p1', connected: false, supabaseUserId: 'user-1' }));
@@ -534,6 +535,7 @@ describe('ConnectionManager reconexión', () => {
       data.startTurnTimer();
     });
     const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    if (fail) vi.mocked(joined.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     await handleConnectionJoin(room, joined, { userId: 'user-1' });
     expect(data.startTurnTimer).toHaveBeenCalledOnce();
   });
@@ -1596,7 +1598,7 @@ describe('Autorización tardía tras sustituir el transporte',()=>{
     const entered=Promise.withResolvers<void>();
     const release=Promise.withResolvers<void>();
     const canRestore=vi.fn().mockImplementationOnce(async()=>{entered.resolve();await release.promise;return false;}).mockResolvedValue(true);
-    Object.assign(room,{sessions:{canRestore,isOpen:()=>true,wasRefused:()=>false,isUnavailable:()=>false}});
+    Object.assign(room,{sessions:{isClosing:()=>false,canRestore,isOpen:()=>true,wasRefused:()=>false,isUnavailable:()=>false}});
     const previous=start();
     await entered.promise;
     await replace();
@@ -1639,7 +1641,7 @@ describe('Reserva de Beta con sesión de dispositivo',()=>{
     const prior=Object.assign(new Player(),{id:'p1',nickname:'Ana',deviceId:'movil',supabaseUserId:'user-1',
       connected:false,cards:'1-O,2-O',chips:6_000_000});
     room.state.players.set('p1',prior);
-    Object.assign(room,{sessions:{}});
+    Object.assign(room,{sessions:{isClosing:()=>false}});
     const client=Object.assign(newClient,{sessionId:'nuevo'});
     trackBetaSeat(room,'user-1','original');
     vi.mocked(SupabaseService.recoverBetaSeat).mockResolvedValueOnce(change!=='denegada');
@@ -1677,7 +1679,7 @@ describe('Sesión de Beta al volver con el token de reconexión',()=>{
     const {room,data,player,oldClient,newClient,resolve}=setup();
     const canRestore=vi.fn().mockResolvedValue(state!=='denegada');
     const isOpen=vi.fn(()=>state==='abierta');
-    Object.assign(room,{sessions:{canRestore,isOpen,wasRefused:()=>false,isUnavailable:()=>false}});
+    Object.assign(room,{sessions:{isClosing:()=>false,canRestore,isOpen,wasRefused:()=>false,isUnavailable:()=>false}});
     const leaving=handleConnectionLeave(room,oldClient,1006);
     await vi.advanceTimersByTimeAsync(50_000);
     resolve(newClient);
