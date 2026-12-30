@@ -209,6 +209,9 @@ describe('NotificationCenter', () => {
     expect(screen.getByText('2')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
     expect(screen.getAllByText('Agregado en vivo')).toHaveLength(1)
+    expect(screen.getByText('Billetera actualizada').compareDocumentPosition(
+      screen.getByText('Nueva solicitud')
+    ) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getAllByText('Nueva solicitud')).toHaveLength(1)
   })
 
@@ -330,6 +333,18 @@ describe('NotificationCenter', () => {
     await waitFor(() => expect(updateSelectMock).toHaveBeenCalled())
     expect(screen.getByText('1')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeEnabled()
+  })
+
+  it('reconoce la lectura de otro dispositivo durante el marcado de todos', async () => {
+    let finish!: (result: typeof updateResult) => void
+    updateSelectMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    render(<NotificationCenter userId="user-1" />)
+    fireEvent.click(await screen.findByText('1'))
+    fireEvent.click(await screen.findByRole('button', { name: /marcar todas como leídas/i }))
+    act(() => updateHandler!({ new: { ...notifications[0], read_at: notifications[1].read_at } }))
+    await act(async () => finish({ data: [], error: null }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: /marcar todas como leídas/i })).toBeNull()
   })
 
   it('mantiene sin leer un aviso que llega mientras el UPDATE está pendiente', async () => {
@@ -493,8 +508,7 @@ describe('NotificationCenter', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
 
-    const goButtons = await screen.findAllByRole('button', { name: /abrir/i })
-    fireEvent.click(goButtons[0])
+    fireEvent.click(await screen.findByRole('button', { name: /abrir.*nueva solicitud/i }))
 
     await waitFor(() => {
       expect(mockDeleteNotification).toHaveBeenCalledWith('n1')
@@ -570,8 +584,7 @@ describe('NotificationCenter', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
 
-    const deleteButtons = await screen.findAllByRole('button', { name: /borrar/i })
-    fireEvent.click(deleteButtons[0])
+    fireEvent.click(await screen.findByRole('button', { name: /borrar.*nueva solicitud/i }))
 
     await waitFor(() => {
       expect(mockDeleteNotification).toHaveBeenCalledWith('n1')
@@ -606,7 +619,7 @@ describe('NotificationCenter', () => {
     await screen.findByText('1')
     fireEvent.click(screen.getByRole('button', { name: /notificaciones/i }))
 
-    fireEvent.click((await screen.findAllByRole('button', { name: /borrar/i }))[0])
+    fireEvent.click(await screen.findByRole('button', { name: /borrar.*nueva solicitud/i }))
 
     await waitFor(() => expect(mockDeleteNotification).toHaveBeenCalledWith('n1'))
     expect(screen.getByText(/nueva solicitud/i)).toBeInTheDocument()

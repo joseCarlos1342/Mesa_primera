@@ -217,7 +217,16 @@ export async function deleteNotification(id: string) {
     .eq("user_id", user.id)
     .select("id");
 
-  if (error || data?.length !== 1 || data[0].id !== id) return { success: false };
+  if (error || !data) return { success: false };
+  if (data.length === 0) {
+    // Una respuesta perdida puede dejar el reintento sin fila que borrar.
+    // Confirmar la ausencia solo dentro del buzón del titular.
+    const remaining = await supabase.from("notifications").select("id")
+      .eq("id", id).eq("user_id", user.id).limit(1);
+    if (remaining.error || remaining.data?.length !== 0) return { success: false };
+  } else if (data.length !== 1 || data[0].id !== id) {
+    return { success: false };
+  }
   revalidatePath("/");
   return { success: true };
 }
