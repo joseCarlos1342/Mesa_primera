@@ -160,6 +160,45 @@ describe('LandingContent', () => {
     expect(within(board).getByText(/ejemplo de chivo/i)).toBeInTheDocument()
   })
 
+  it('restaura la baraja al pasar de escritorio a móvil y deja de observar las manos', () => {
+    const original = window.matchMedia
+    const desktop = { matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn() }
+    window.matchMedia = jest.fn().mockReturnValue(desktop)
+    try {
+      const { unmount } = render(<LandingContent />)
+      const board = screen.getByRole('figure', { name: /baraja española/i })
+      const observer = boardObserver()
+      const chivo = observer.targets.find(target => target.getAttribute('data-board-step') === 'chivo')!
+      act(() => observer.callback([{ isIntersecting: true, target: chivo }]))
+      expect(board).toHaveAttribute('data-step', 'chivo')
+
+      const sync = desktop.addEventListener.mock.calls[0][1]
+      desktop.matches = false
+      act(() => sync())
+      expect(observer.disconnect).toHaveBeenCalled()
+      expect(board).toHaveAttribute('data-step', 'deal')
+      unmount()
+      expect(desktop.removeEventListener).toHaveBeenCalledWith('change', sync)
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
+  it('respeta el movimiento reducido al navegar y avanzar por los tutoriales', () => {
+    const original = window.matchMedia
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn() })
+    try {
+      render(<LandingContent />)
+      fireEvent.click(screen.getAllByRole('button', { name: 'Tutoriales' })[0])
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'instant' })
+      expect(tutorialsSection()).toHaveFocus()
+      fireEvent.click(within(tutorialsSection()).getByRole('button', { name: /tutoriales siguientes/i }))
+      expect(scrollByMock).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }))
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
   it('desconecta el observador del tablero al desmontar', () => {
     const { unmount } = render(<LandingContent />)
     const observer = boardObserver()
