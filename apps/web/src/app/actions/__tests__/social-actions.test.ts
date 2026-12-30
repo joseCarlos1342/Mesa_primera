@@ -484,7 +484,6 @@ describe('social actions', () => {
   })
 
   it.each([
-    [[], null, false],
     [null, new Error('falló el borrado'), false],
     [[{ id: 'otro' }], null, false],
     [[{ id: noticeId }], null, true],
@@ -497,6 +496,22 @@ describe('social actions', () => {
     expect(eq).toHaveBeenCalledWith('id', noticeId)
     expect(eq).toHaveBeenCalledWith('user_id', currentUser.id)
     expect(select).toHaveBeenCalledWith('id')
+    expect(revalidatePath).toHaveBeenCalledTimes(success ? 1 : 0)
+  })
+
+  it.each([
+    [[], null, true],
+    [[{ id: noticeId }], null, false],
+    [null, new Error('sin conexión'), false],
+    [null, null, false],
+  ] as const)('en un reintento verifica la ausencia para el titular %j', async (data, error, success) => {
+    const eq = jest.fn().mockReturnThis()
+    const lookup = { select: jest.fn().mockReturnThis(), eq, limit: jest.fn().mockResolvedValue({ data, error }) }
+    const remove = jest.fn().mockReturnValue({ eq: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue({ data: [] }) })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ notifications: [{ delete: remove }, lookup] }))
+    await expect(deleteNotification(noticeId)).resolves.toEqual({ success })
+    expect(eq).toHaveBeenCalledWith('id', noticeId)
+    expect(eq).toHaveBeenCalledWith('user_id', currentUser.id)
     expect(revalidatePath).toHaveBeenCalledTimes(success ? 1 : 0)
   })
 

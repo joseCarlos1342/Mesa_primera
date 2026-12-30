@@ -21,6 +21,10 @@ interface AppNotification {
   data?: { senderId?: string; chatWith?: string } | null;
 }
 
+function newestFirst(a: AppNotification, b: AppNotification) {
+  return Date.parse(b.created_at) - Date.parse(a.created_at);
+}
+
 export function NotificationCenter({ userId }: NotificationCenterProps) {
   return <NotificationInbox key={userId} userId={userId} />;
 }
@@ -31,6 +35,7 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const active = useRef(false);
+  const pendingReads = useRef(new Set<string>());
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const loading = useRef<{ removed: Set<string>; reads: Map<string, string> } | null>(null);
   const unreadCount = notifications.filter((notification) => !notification.read_at).length;
@@ -57,7 +62,7 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
           const existing = byId.get(row.id);
           byId.set(row.id, { ...row, read_at: existing?.read_at ?? page.reads.get(row.id) ?? row.read_at });
         }
-        return [...byId.values()];
+        return [...byId.values()].sort(newestFirst);
       });
       setLoadState('ready');
     } catch {
@@ -87,7 +92,7 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
         (payload: { new: AppNotification }) => {
           if (!subscribed) return;
           const newNotif = payload.new;
-          setNotifications(prev => prev.some(n => n.id === newNotif.id) ? prev : [newNotif, ...prev]);
+          setNotifications(prev => prev.some(n => n.id === newNotif.id) ? prev : [newNotif, ...prev].sort(newestFirst));
           
           // Play sound
           try {
@@ -107,6 +112,7 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
         },
         ({ new: row }: { new: Pick<AppNotification, 'id' | 'read_at'> }) => {
           if (!subscribed || !row.read_at) return;
+          pendingReads.current.delete(row.id);
           loading.current?.reads.set(row.id, row.read_at);
           setNotifications(prev => prev.map(n =>
             n.id === row.id && !n.read_at ? { ...n, read_at: row.read_at } : n
@@ -126,9 +132,8 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
   const markAllRead = async () => {
     // El botón solo existe con avisos pendientes y se desactiva durante el envío.
     // Corte del servidor: incluye avisos antiguos fuera de la página, no los posteriores.
-    const cutoff = notifications.reduce((latest, n) =>
-      Date.parse(n.created_at) > Date.parse(latest) ? n.created_at : latest,
-      notifications[0].created_at);
+    const cutoff = notifications[0].created_at;
+    pendingReads.current = new Set(notifications.filter(n => !n.read_at).map(n => n.id));
     const unconfirmed = 'No pudimos confirmar la lectura de todos los avisos. Inténtalo de nuevo.';
     setBusy(true);
     setNotice('');
@@ -148,15 +153,19 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
       const confirmed = new Map(rows.map(row => [row.id, row.read_at]));
       // La consulta inicial puede incluir avisos que aún no estaban en pantalla.
       for (const { id, read_at } of rows) {
-        if (read_at) loading.current?.reads.set(id, read_at);
+        if (read_at) {
+          pendingReads.current.delete(id);
+          loading.current?.reads.set(id, read_at);
+        }
       }
-      if (notifications.some(n => !n.read_at && !confirmed.get(n.id))) setNotice(unconfirmed);
+      if (pendingReads.current.size) setNotice(unconfirmed);
       setNotifications(prev => prev.map(n => (
         confirmed.has(n.id) ? { ...n, read_at: n.read_at ?? confirmed.get(n.id) ?? null } : n
       )));
     } catch {
       setNotice(unconfirmed);
     } finally {
+      pendingReads.current.clear();
       setBusy(false);
     }
   };
@@ -343,6 +352,7 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
                       {hasDestination(n.type) && (
                         <button
                           type="button"
+                          aria-label={`Abrir notificación: ${n.title}`}
                           onClick={() => handleNavigate(n)}
                           disabled={busy}
                           className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#8b6b2e]/80 px-4 text-base font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
