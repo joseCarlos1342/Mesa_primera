@@ -663,15 +663,29 @@ export async function handleConnectionLeave(room: MesaRoom, client: Client, code
 }
 
 function resumeDecisionAfterReconnect(room: MesaRoom, player: Player, client: Client): void {
-  if (room.recoveryLocked || room.financialReviewLocked || player.isWaiting || player.isFolded) return;
+  const canResume = () => !room.recoveryLocked && !room.financialReviewLocked && !player.isWaiting && !player.isFolded;
+  if (!canResume()) return;
   const phase = room.state.phase;
   // Un resync anterior a la validación del transporte aún veía el asiento desconectado.
-  try {
+  const sendDecision = () => {
+    if (connectedPlayer(room, client) !== player) return;
     sendPendingPasoChoice(room, player, client);
     if (phase === 'DECLARAR_JUEGO' && !player.hasActed) sendDeclarationOption(client, player);
+  };
+  try {
+    sendDecision();
   } catch {
-    // La próxima resincronización repetirá la pregunta. El reloj debe continuar.
-    console.warn('[MesaRoom] No se pudo reenviar la decisión al reconectar.');
+    // Si las cartas ya llegaron, el cliente puede no pedir otro resync.
+    // Repetir solo el mensaje pendiente, nunca el turno ni sus efectos.
+    const gameId = room.currentGameId;
+    room.clock.setTimeout(() => {
+      if (room.currentGameId !== gameId || room.state.phase !== phase || !canResume()) return;
+      try {
+        sendDecision();
+      } catch {
+        console.warn('[MesaRoom] No se pudo reenviar la decisión al reconectar.');
+      }
+    }, 250);
   }
   if (!room.state.turnPlayerId && phase === 'DECLARAR_JUEGO' && room.needsLateralDeclarationRoster()) {
     room.advanceTurnDeclarar(room.state.activeManoId);
