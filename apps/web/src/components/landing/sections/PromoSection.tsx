@@ -2,19 +2,20 @@ import { BetaLimits } from '@/components/beta-limits'
 
 export function PromoSection() {
   return (
-    <section id="promo" aria-labelledby="promo-title" className="scroll-mt-20 bg-surface-wood px-5 py-14 sm:px-8 md:py-20 lg:px-14">
-      <div className="mx-auto grid max-w-[90rem] gap-8 lg:grid-cols-[5fr_7fr] lg:gap-20">
+    <section id="promo" aria-labelledby="promo-title" className="scroll-mt-16 bg-surface-wood px-5 pb-14 pt-6 sm:px-8 md:scroll-mt-20 md:py-16 lg:px-14">
+      <div className="mx-auto grid max-w-[90rem] gap-4 lg:grid-cols-[5fr_7fr] lg:gap-x-20">
         <div>
-          <h2 id="promo-title" className="text-balance font-display text-4xl font-bold leading-tight text-text-premium md:text-5xl">
-            Tus fichas en la <span className="whitespace-nowrap italic text-brand-gold-light">Beta 1</span>
+          <h2 id="promo-title" className="font-display text-4xl font-bold leading-tight tracking-[-0.02em] text-text-premium md:text-5xl">
+            Límites de la <span className="whitespace-nowrap italic text-brand-gold-light">Beta 1</span>
           </h2>
-          <p className="mt-4 max-w-[40ch] text-lg leading-relaxed text-text-body-warm">
-            Estos límites te ayudan a practicar más manos. Si algo falla o te resulta confuso,
-            toca «Contar un problema». Puedes escribir o grabar una nota de hasta dos minutos desde Inicio o el lobby.
-          </p>
-          <p className="mt-4 text-base text-text-muted-warm">Solo para mayores de 18 años.</p>
+          <p className="mt-3 text-base font-semibold text-text-premium">Solo para mayores de 18 años.</p>
         </div>
-        <BetaLimits />
+        <div className="lg:row-span-2">
+          <BetaLimits collapsible />
+        </div>
+        <p className="max-w-[42ch] text-base leading-relaxed text-text-body-warm">
+          Si algo falla, toca «Contar un problema» en Inicio o en el lobby. Puedes escribir o grabar una nota de hasta dos minutos.
+        </p>
       </div>
     </section>
   )

@@ -59,6 +59,27 @@
   opacity: 0.6;
 }
 
+/* En teléfonos bajos se compactan los espacios y el título, sin reducir la lectura. */
+@media (max-width: 25rem) and (max-height: 42.5rem) {
+  .hero {
+    margin-top: -8px;
+  }
+
+  .hero h1 {
+    font-size: clamp(2rem, 10.5vw, 2.25rem);
+  }
+
+  .hero > p:first-of-type,
+  .hero > a,
+  .hero + div {
+    margin-top: 10px;
+  }
+
+  .board > div {
+    row-gap: 4px;
+  }
+}
+
 /* ── Carta ─────────────────────────────────────────────────── */
 
 .card {
@@ -161,15 +182,17 @@
 
 /* ── Carril de tutoriales ──────────────────────────────────── */
 
-.rail {
-  scroll-snap-type: x mandatory;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(197 160 89 / 0.35) transparent;
-  overscroll-behavior-x: contain;
-}
+@media (min-width: 48rem) {
+  .rail {
+    scroll-snap-type: x mandatory;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(197 160 89 / 0.35) transparent;
+    overscroll-behavior-x: contain;
+  }
 
-.rail > * {
-  scroll-snap-align: start;
+  .rail > * {
+    scroll-snap-align: start;
+  }
 }
 
 /* Un solo reproductor: cambia de composición sin perder el instante del video. */

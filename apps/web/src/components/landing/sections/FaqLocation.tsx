@@ -57,7 +57,7 @@ function LazyLocationMap() {
 
 export function FaqSection() {
   return (
-    <section id="faq" aria-labelledby="faq-title" className="bg-[#0a0a0a] px-5 py-24 sm:px-8 md:py-32 lg:px-14">
+    <section id="faq" tabIndex={-1} aria-labelledby="faq-title" className="bg-[#0a0a0a] px-5 pb-14 pt-20 sm:px-8 md:py-24 lg:px-14">
       <div className="mx-auto grid max-w-[90rem] gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-20">
         <div>
           <h2
@@ -89,14 +89,14 @@ export function FaqSection() {
 
 export function LocationSection() {
   return (
-    <section id="ubicacion" aria-labelledby="ubicacion-title" className={`${styles.wood} px-5 py-24 sm:px-8 md:py-32 lg:px-14`}>
+    <section id="ubicacion" tabIndex={-1} aria-labelledby="ubicacion-title" className={`${styles.wood} px-5 pb-14 pt-20 sm:px-8 md:py-24 lg:px-14`}>
       <div className="mx-auto grid max-w-[90rem] gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-center lg:gap-20">
         <div>
           <h2
             id="ubicacion-title"
             className="font-display text-4xl font-bold leading-tight tracking-[-0.02em] text-text-premium md:text-5xl"
           >
-            Cómo <span className="italic text-brand-gold-light">llegarnos</span>
+            Cómo <span className="italic text-brand-gold-light">llegar al club</span>
           </h2>
           <p className="mt-4 max-w-[36ch] text-lg leading-relaxed text-[#d9d3bf]">
             Visítanos en nuestro establecimiento en Neiva, Huila.

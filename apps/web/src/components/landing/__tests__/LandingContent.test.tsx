@@ -71,7 +71,7 @@ function navRegisterLink(): HTMLElement | null {
 }
 
 function tutorialsSection(): HTMLElement {
-  return screen.getByRole('heading', { name: /cómo usar la plataforma/i, level: 2 }).closest('section') as HTMLElement
+  return screen.getByRole('heading', { name: /^tutoriales$/i, level: 2 }).closest('section') as HTMLElement
 }
 
 describe('LandingContent', () => {
@@ -116,6 +116,8 @@ describe('LandingContent', () => {
     const board = screen.getByRole('figure', { name: /baraja española de 28 cartas/i })
     expect(board).toHaveAttribute('data-step', 'deal')
     expect(board.querySelectorAll('[data-card]')).toHaveLength(28)
+    expect(within(board).getByText('Carta')).toBeInTheDocument()
+    expect(within(board).getByText('Puntos')).toBeInTheDocument()
     expect(within(board).getByText('Baraja completa repartida sobre la mesa.')).toBeInTheDocument()
   })
 
@@ -181,6 +183,20 @@ describe('LandingContent', () => {
     expect(observer.disconnect).toHaveBeenCalled()
   })
 
+  it('oculta el registro fijo mientras se ve el botón del cierre', () => {
+    render(<LandingContent />)
+    const observer = heroCtaObserver()
+    const cierre = screen.getByRole('region', { name: /siéntate a la mesa/i })
+    const enlace = within(cierre).getByRole('link', { name: /crear cuenta gratis/i })
+    expect(observer.targets).toContain(enlace)
+    act(() => observer.callback([{ isIntersecting: false, target: document.getElementById('hero-cta')! }]))
+    expect(navRegisterLink()).not.toBeNull()
+    act(() => observer.callback([{ isIntersecting: true, target: enlace }]))
+    expect(navRegisterLink()).toBeNull()
+    act(() => observer.callback([{ isIntersecting: false, target: enlace }]))
+    expect(navRegisterLink()).not.toBeNull()
+  })
+
   it('sin IntersectionObserver el nav muestra "Crear cuenta" siempre', () => {
     Object.defineProperty(window, 'IntersectionObserver', { writable: true, configurable: true, value: undefined })
     render(<LandingNav />)
@@ -194,11 +210,17 @@ describe('LandingContent', () => {
     expect(screen.getByRole('figure', { name: /baraja española/i })).toHaveAttribute('data-step', 'deal')
   })
 
-  it('lleva al tutorial de instalación desde el aviso de app', () => {
+  it('abre la guía desde la portada sin desplazar la página y devuelve el foco al cerrar', async () => {
     render(<LandingContent />)
 
-    fireEvent.click(screen.getAllByRole('button', { name: /disponible como app/i })[0])
-    expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+    const aviso = screen.getAllByRole('button', { name: /disponible como app/i })[0]
+    fireEvent.click(aviso)
+    const dialogo = screen.getByRole('dialog', { name: /cómo instalar la app/i })
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(within(dialogo).getByRole('button', { name: 'Cerrar guía' }))
+    })
+    expect(aviso).toHaveFocus()
   })
 
   it('abre, navega y cierra el menú móvil', () => {
@@ -239,36 +261,37 @@ describe('LandingContent', () => {
 
   it('marca la sección activa al desplazarse', () => {
     render(<LandingContent />)
-    const offsets: Record<string, number> = {
-      inicio: 0,
-      'como-se-gana': 800,
-      empezar: 3000,
-      club: 4000,
-      tutoriales: 5000,
-      faq: 6000,
-      ubicacion: 7000,
-    }
-    for (const [id, offsetTop] of Object.entries(offsets)) {
-      Object.defineProperty(document.getElementById(id)!, 'offsetTop', { configurable: true, value: offsetTop })
-    }
-    Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: 4100 })
-
-    act(() => {
-      window.dispatchEvent(new Event('scroll'))
+    const sections = document.querySelectorAll<HTMLElement>('#contenido-principal section[id]')
+    sections.forEach((section, index) => {
+      Object.defineProperty(section, 'offsetTop', { configurable: true, value: index * 1000 })
     })
+    function scrollToSection(id: string) {
+      const top = document.getElementById(id)!.offsetTop
+      Object.defineProperty(window, 'scrollY', { writable: true, configurable: true, value: top - 80 })
+      fireEvent.scroll(window)
+    }
 
+    scrollToSection('club')
     expect(screen.getAllByRole('button', { name: 'El club' })[0]).toHaveAttribute('aria-current', 'true')
     fireEvent.click(screen.getByRole('button', { name: /abrir menú/i }))
     const menu = within(document.getElementById('menu-movil')!)
     expect(menu.getByRole('button', { name: 'El club' })).toHaveClass('text-brand-gold-light')
     expect(menu.getByRole('button', { name: 'Tutoriales' })).not.toHaveClass('text-brand-gold-light')
+
+    scrollToSection('promo')
+    expect(document.querySelector('nav [aria-current]')).toBeNull()
+    scrollToSection('tutoriales')
+    expect(screen.getAllByRole('button', { name: 'Tutoriales' })[0]).toHaveAttribute('aria-current', 'true')
+    scrollToSection('cierre')
+    expect(document.querySelector('nav [aria-current]')).toBeNull()
   })
 
   it('presenta los tres pasos y los enlaces de confianza', () => {
     render(<LandingContent />)
 
-    expect(screen.getByRole('heading', { name: /en tres pasos, a la mesa/i, level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /empieza en tres pasos/i, level: 2 })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /regístrate/i, level: 3 })).toBeInTheDocument()
+    expect(document.querySelector('#empezar a[href="/register/player"]')).toBeNull()
     expect(document.getElementById('empezar')).toHaveTextContent('16.000.000 fichas')
     expect(document.getElementById('inicio')).toHaveTextContent(/beta 1 gratuita/i)
     expect(screen.getByRole('link', { name: /ver límites de la beta/i })).toHaveAttribute('href', '#promo')
@@ -280,6 +303,7 @@ describe('LandingContent', () => {
     render(<LandingContent />)
 
     const club = screen.getByRole('heading', { name: /el club en neiva/i, level: 2 }).closest('section') as HTMLElement
+    expect(club).not.toHaveTextContent(/seguridad de tus fondos/i)
     expect(within(club).getByText(/juego de primera/i)).toBeInTheDocument()
     expect(within(club).getByText(/partidas de dominó/i)).toBeInTheDocument()
     expect(within(club).getByRole('link', { name: /cra\. 7 #06-87/i })).toHaveAttribute('href', '#ubicacion')
@@ -321,7 +345,7 @@ describe('LandingContent', () => {
 
   it.each([[true, '9x16'], [false, '16x9']] as const)('elige un solo vídeo de la beta al pulsar reproducir, móvil %s', (mobile, format) => {
     const original = window.matchMedia
-    window.matchMedia = jest.fn().mockReturnValue({ matches: mobile })
+    window.matchMedia = jest.fn().mockReturnValue({ matches: mobile, addEventListener: jest.fn(), removeEventListener: jest.fn() })
     try {
       render(<LandingContent />)
       expect(document.querySelector('video')).toBeNull()
@@ -333,6 +357,18 @@ describe('LandingContent', () => {
       expect(video).toHaveAttribute('playsinline')
       expect(video.querySelector('track')).toHaveAttribute('src', '/noprecache/beta1/' + format + '.es.vtt')
     } finally { window.matchMedia = original }
+  })
+
+  it('permite consultar los cuatro límites de la beta por separado', () => {
+    render(<LandingContent />)
+    const section = screen.getByRole('region', { name: /límites de la beta 1/i })
+    const limites = section.querySelectorAll('details')
+    expect(limites).toHaveLength(4)
+    expect(section).toHaveTextContent('18 años')
+    fireEvent.click(limites[1].querySelector('summary')!)
+    expect(limites[1].open).toBe(true)
+    expect(limites[0].open).toBe(false)
+    expect(limites[1]).toHaveTextContent('20.000')
   })
 
   it('explica el cupo de la mano, las operaciones únicas y el cierre antes de jugar', () => {
@@ -361,6 +397,7 @@ describe('LandingContent', () => {
     expect(within(section).getByText('0:52 · 8 pasos')).toBeInTheDocument()
     expect(within(section).getAllByText('Celular vertical')).toHaveLength(7)
     expect(within(section).getByText('Mesa horizontal')).toBeInTheDocument()
+    expect(within(section).getAllByTestId('tutorial-card')[0]).toHaveAccessibleName('Abrir tutorial: Cómo registrarte')
     expect(document.getElementById('instalar-app')).toHaveAttribute('aria-label', 'Abrir tutorial: Cómo instalar la app')
 
     fireEvent.click(within(section).getByRole('button', { name: /tutoriales siguientes/i }))
@@ -535,7 +572,7 @@ describe('LandingContent', () => {
   it('renderiza ubicación y enlaces externos de Google Maps', () => {
     render(<LandingContent />)
 
-    expect(screen.getByRole('heading', { name: /cómo llegarnos/i, level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /cómo llegar al club/i, level: 2 })).toBeInTheDocument()
     expect(screen.getAllByText(/cra\. 7 #06-87, neiva, huila/i).length).toBeGreaterThanOrEqual(3)
     expect(screen.getByRole('link', { name: /ver en google maps/i })).toHaveAttribute('href', expect.stringContaining('maps.google.com/maps?q='))
     expect(screen.getByRole('link', { name: /cómo llegar/i })).toHaveAttribute('href', expect.stringContaining('maps.google.com/maps/dir/'))

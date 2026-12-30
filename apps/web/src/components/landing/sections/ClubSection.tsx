@@ -47,9 +47,9 @@ interface ClubSectionProps {
 
 export function ClubSection({ address, photos = CLUB_PHOTOS }: ClubSectionProps) {
   return (
-    <section id="club" aria-labelledby="club-title" className={`${styles.wood} px-5 py-24 sm:px-8 md:py-32 lg:px-14`}>
+    <section id="club" tabIndex={-1} aria-labelledby="club-title" className={`${styles.wood} px-5 pb-14 pt-20 sm:px-8 md:py-24 lg:px-14`}>
       <div className="mx-auto max-w-[90rem]">
-        <div className="grid gap-14 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:gap-20">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:gap-20">
           <div>
             <h2
               id="club-title"
@@ -57,37 +57,29 @@ export function ClubSection({ address, photos = CLUB_PHOTOS }: ClubSectionProps)
             >
               El club en <span className="italic text-brand-gold-light">Neiva</span>
             </h2>
-            <div className="mt-8 max-w-[62ch] space-y-5 text-lg leading-relaxed text-[#d9d3bf]">
-              <p>
-                Somos un club de entretenimiento con tradición en el juego de cartas
-                <strong className="font-semibold text-text-premium"> Primera</strong> y dominó. Conocido también como
-                <strong className="font-semibold text-text-premium"> Primera Riverada Dario</strong> o la mesa de Primera de
-                Neiva, con años de experiencia reuniendo jugadores, ahora también ofrecemos partidas online en tiempo real
-                para que disfrutes desde cualquier lugar.
-              </p>
-              <p>
-                Nuestro compromiso es el <strong className="font-semibold text-text-premium">fair play</strong>, la
-                seguridad de tus fondos y una comunidad de jugadores respetuosa.
-              </p>
-            </div>
             <a
               href="#ubicacion"
-              className="mt-8 inline-flex min-h-11 items-center gap-2 text-base font-semibold text-brand-gold-light underline decoration-brand-gold/50 underline-offset-4 hover:decoration-brand-gold"
+              className="mt-3 inline-flex min-h-11 items-center gap-2 text-lg font-semibold text-brand-gold-light underline underline-offset-4 hover:text-text-premium"
             >
-              <MapPin className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <MapPin className="size-5 shrink-0" aria-hidden="true" />
               {address}
             </a>
+            <p className="mt-4 max-w-[52ch] text-lg leading-relaxed text-text-body-warm">
+              En <strong className="font-semibold text-text-premium">Primera Riverada los 4 Ases</strong> nos
+              reunimos para jugar Primera, dominó y parqués.
+              Visítanos en Neiva o juega a la Primera desde tu celular con las reglas del club.
+            </p>
           </div>
 
           <div>
-            <h3 className="text-sm font-bold uppercase tracking-[0.1em] text-[#c5a059]">En el establecimiento</h3>
+            <h3 className="text-xl font-semibold text-text-premium">Qué encontrarás en el club</h3>
             <ul className="mt-5 list-none p-0">
               {SERVICES.map((service) => (
-                <li key={service.label} className="flex gap-4 border-t border-[#8b6b2e]/45 py-5 last:border-b">
+                <li key={service.label} className="flex gap-4 border-t border-border-brass/50 py-4 last:border-b">
                   <service.icon className="mt-0.5 h-6 w-6 shrink-0 text-brand-gold" strokeWidth={1.6} aria-hidden="true" />
                   <div>
                     <p className="text-xl font-bold text-text-premium">{service.label}</p>
-                    <p className="mt-1 text-base text-[#bdb7a6]">{service.desc}</p>
+                    <p className="mt-1 text-base text-text-muted-warm">{service.desc}</p>
                   </div>
                 </li>
               ))}
