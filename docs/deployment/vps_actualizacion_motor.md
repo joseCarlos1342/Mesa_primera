@@ -2,7 +2,9 @@
 
 ## Beta 1
 
-**Decisión del 2026-12-15 · pendiente de aplicar en los proveedores.** Una sola web pública en `primerariveradalos4ases.com`, proyecto `mesa-primera-web` y VPS actual. Durante 720 horas solo se sirve `beta1-demo`. El proyecto vacío `mesa-primera-beta1` se conserva sin tráfico. El dominio `www` redirige al principal. La versión comercial tendrá su propia base de datos. Los recursos de la tabla permiten conservar la instalación estable detenida y preparar una reversión. Las secciones desde «Instalación estable» corresponden a `main`.
+El [parte de operación](README.md#estado-de-la-campaña) del 17 de diciembre de 2026 registra el cambio a la beta. La web pasó de `a1e07aa` a `daf4afce`. El motor de referencia y el puente se prepararon en `a1e07aa`. Comprobar las tres revisiones, la salud y la ocupación antes de cualquier relevo. Evitar sustituciones con una mano activa o una reserva en gracia.
+
+La preparación inicial se conserva para reproducir el procedimiento. Con la campaña iniciada, usar las comprobaciones de pausa y reversión. Mantener desactivados los automatismos de la instalación comercial.
 
 | Recurso | `beta1-demo` | `main` |
 |---|---|---|
@@ -15,6 +17,8 @@
 | Puertos del host en loopback | `2667` para juego y `2668` para Socket.IO | `2567` y `2568` |
 
 ### Antes del primer cambio
+
+> Referencia del corte inicial. La decisión de apertura y la validación posterior figuran en el [seguimiento](../product/BETA1_SEGUIMIENTO.md#próximos-bloques-y-criterio-de-apertura).
 
 - El flujo estable y su temporizador pueden seguir activos hasta verificar lo contrario. Bloquear publicaciones desde `main` y `dev` antes de fusionar. Comprobar permisos, condiciones del plan de alojamiento y una ventana de mantenimiento con el propietario.
 - Someter cada cambio remoto a aprobación separada. Una imagen en GHCR no implica que se haya desplegado. Registrar por separado la aprobación de web, motor, base y cambio de tráfico.
@@ -55,7 +59,9 @@ Antes de ejecutar un cambio, anotar el ID del despliegue web, el SHA y digest de
 
 ### Prueba privada de Vercel
 
-**Estado de §64.7.** En `mesa-primera-web` se configuró `beta1-demo` como rama de producción con la asignación automática de dominios desactivada. Permanecen desactivadas las vistas previas y se conserva la orden general de omitir compilaciones. La [promoción manual](https://vercel.com/docs/deployments/promoting-a-deployment) queda pendiente. Los dominios de cliente conservan la portada anterior. Las direcciones de la revisión preparada requieren autenticación de Vercel.
+Durante la preparación privada de §64.7 se configuró `beta1-demo` como rama de producción y se desactivó la asignación automática de dominios. Las pruebas se hicieron con protección de acceso.
+
+**Publicación inicial del 17 de diciembre de 2026 (§67.1).** En `mesa-primera-web` se promovió manualmente la revisión `a1e07aa` de `beta1-demo`. El dominio raíz y www apuntaron inicialmente a esa revisión con las altas cerradas. Ese mismo día se habilitó el acceso anticipado y la web pasó a `daf4afce`. El [seguimiento de la beta](../product/BETA1_SEGUIMIENTO.md) recoge ambos cambios en §§67.7 y 67.8. Para futuros relevos comprobar las asignaciones y conservar la referencia anterior antes de la [promoción manual](https://vercel.com/docs/deployments/promoting-a-deployment).
 
 Para repetir la validación con autorización, verificar la protección y los dominios antes y después. Pedir una compilación desde la integración nativa de GitHub con rama y SHA completos. La excepción a la orden de omitir compilaciones debe limitarse a esa solicitud y al SHA aprobado. Confirmar que no se asigna ningún dominio de cliente. Probar sin sesión y después con [Vercel CLI autenticado](https://vercel.com/docs/cli/curl) contra la URL concreta. Verificar arranque, portada, acceso y redirección de las rutas restringidas. Una prueba auxiliar precompilada por CLI puede registrar los metadatos del commit sin que las variables de sistema lleguen a la función. Nunca completar a mano las variables de identidad de Git ni promover un artefacto de diagnóstico.
 
@@ -80,7 +86,7 @@ El directorio privado `$HOME/.mesa-beta1-<SHA>` tiene modo 700. Los siete archiv
 | `runtime.template` | `/etc/mesa-beta1/runtime.env` | Completar la clave del motor de Supabase. Comprobar el origen web y el secreto compartido exclusivamente con el servidor web. |
 | `bridge.template` y `redis.acl` | `/etc/mesa-beta1/bridge.env` y ACL de Redis | El proceso de coordinación comparte la clave de firma con la web. Redis recibe los hashes de dos contraseñas distintas. Aplicar los permisos por proceso del apartado siguiente. |
 | `deploy.template` y `images.template` | `/etc/mesa-beta1/deploy.env` e `images.conf` | Fijar los digests verificados y dejar las credenciales de GHCR vacías en modo local. Comprobar que motor y servicio de coordinación proceden de la misma revisión. |
-| `Caddyfile.beta1` | Sitio adicional `motor-beta.<zona>` | Proponer DNS directo al VPS, verificar la IP de cliente y TLS. Revisar el [resultado de Caddy adapt](https://caddyserver.com/docs/command-line#caddy-adapt) y validar la configuración conjunta antes de recargar. Conservar los sitios existentes. |
+| `Caddyfile.beta1` | Sitio adicional `motor-beta.<zona>` | Validar la configuración conjunta con `caddy adapt --validate`. Conservar el bloque `route` que evalúa los bloqueos antes del reenvío. Probar 403 sin clave en rutas internas y repeticiones, 404 en el monitor, 200 en salud y la negociación de Socket.IO. Confirmar DNS, IP de cliente y TLS y conservar los demás sitios. |
 
 La generación local no crea recursos. La coordinación de §64.7 se verificó desde una función real de Vercel, con Access, túnel exclusivo y DNS con proxy. Dejar apagados voz, push y alertas externas hasta verificar sus destinos independientes. Mantener bloqueada la apertura hasta confirmar respaldo, recuperación, pruebas conjuntas y reversión.
 
@@ -92,7 +98,7 @@ La generación local no crea recursos. La coordinación de §64.7 se verificó d
 
 **Sesión única (§65.8).** Para activar la corrección hay que aplicar primero la migración `20261216195121_beta1_session_device.sql` durante el corte autorizado y usar la imagen de la misma revisión de `beta1-demo`. La reserva de `775e7b5` aún depende del aviso de Redis. Publicar una imagen en GHCR no instala el motor ni actualiza el puente.
 
-**Motor en espera (§64.11).** La carpeta de root `/etc/mesa-beta1/preparacion-775e7b5` tiene modo 700. Contiene el instalador, el actualizador, el ejemplo de despliegue y las dos unidades de la revisión aprobada, además de `deploy.template`, `runtime.template` y `Caddyfile.beta1`. Los dos scripts tienen modo 700 y los demás archivos 600. La plantilla de ejecución contiene secretos. No mostrarla ni copiarla al repositorio. El origen de campaña es el dominio raíz. La clave de Supabase y las credenciales de GHCR siguen en blanco. Se comprobó el modo local de la plantilla. El instalador no se ejecutó. Conservar la reserva de `9328543` solo para consulta y reversión del relevo.
+**Reserva del motor anterior al arranque (§66.2).** La carpeta de root `/etc/mesa-beta1/preparacion-a1e07aa` tiene modo 700. Contiene el instalador, el actualizador, el ejemplo de despliegue y las dos unidades de la revisión aprobada, además de `deploy.template`, `runtime.template` y `Caddyfile.beta1`. Los dos scripts tienen modo 700 y los demás archivos 600. La plantilla de ejecución contiene secretos. No mostrarla ni copiarla al repositorio. El origen de campaña es el dominio raíz. La clave de Supabase y las credenciales de GHCR siguen en blanco. Se comprobó el modo local de la plantilla. El instalador no se ejecutó. Conservar la reserva de `775e7b5` para la reversión del último relevo privado.
 
 Comprobar el SHA, el digest y la coincidencia con la web y el puente antes de utilizar esta reserva. Si cambia la revisión, preparar una nueva. Se verificaron los scripts con `bash -n`, el sitio aislado con `caddy adapt` y copias temporales con `systemd-analyze verify`, ajustando solo el destino de ejecución en la copia de la unidad. Falta verificar las unidades instaladas y la configuración conjunta de Caddy en el paso 6. Mantener el motor sin DNS hasta autorizar el cambio de tráfico.
 
@@ -101,7 +107,7 @@ Comprobar el SHA, el digest y la coincidencia con la web y el puente antes de ut
 | Imagen | Digest SHA-256 | Usuario verificado localmente |
 |---|---|---|
 | `redis:8.12.2-alpine` | `784c64a831a6005c2f37c2a3442beb9713360aa91f4c8c89e85af2a0e8428c1d` | Redis 999, grupo 1000 |
-| `mesa-game-server-beta1-demo` de [`775e7b5`](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49885599793) | `5ddd098952eb1062729d5b47b469c3bb8964e61dd18ff19f169232b3f6b21bca` | node 1000, solo el proceso del puente |
+| `mesa-game-server-beta1-demo` de [`a1e07aa`](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/49955404072) | `3557b414d7aa98f461c1bb5b90cf97181ece574d9ac20669f4c75fc9bc8092ae` | node 1000, solo el proceso del puente |
 | `cloudflare/cloudflared:2026.12.0` | `a6be94f4f1c8099e26560097c16155037e23764ac60c1bfb1274a1bf3a01a096` | 65532, grupo 65532 |
 
 Reservar `/etc/mesa-beta1/images.conf.pending` para esos dos digests, con `BRIDGE_DIGEST` vacío. Para revertir solo esta reserva con autorización, verificar que sigue intacta, que el destino está libre y que no hay servicios de beta activos. Ejecutar `sudo mv -T -n /etc/mesa-beta1/images.conf.pending /etc/mesa-beta1.images.conf.inactivo` y verificar que permanece restringida a root. Hacerlo antes de aplicar la reversión de los tres archivos originales.
@@ -112,7 +118,7 @@ Para el paso 5, cotejar el manifiesto con la revisión aprobada. El archivo acti
 
 **Relevo privado del puente antes del corte.** Registrar la revisión anterior y conservar una copia restringida de su manifiesto con nombre único. Verificar la nueva imagen por digest, canal y SHA. Preparar la nueva carpeta de motor sin instalarla y mantener la anterior. Sustituir únicamente la referencia del puente en el manifiesto activo. Recrear solo ese servicio con `sudo docker compose --env-file /etc/mesa-beta1/images.conf -f /etc/mesa-beta1/compose.beta1.yml up -d --no-deps --pull never bridge`. Verificar continuidad de Redis, conector y motor estable, peticiones firmadas desde la web y rechazo de repeticiones. Comprobar la revisión del despliegue privado y conservar los dominios anteriores.
 
-**Reversión de ese relevo.** Antes del cambio, comprobar que `/etc/mesa-beta1/images-9328543.conf` es la copia exacta del manifiesto anterior, propiedad de root con modo 600, y que la imagen anterior está en el VPS. Para restaurar solo este relevo si falla, comprobar que el archivo activo sigue siendo el de la operación y ejecutar `sudo install -o root -g root -m 600 /etc/mesa-beta1/images-9328543.conf /etc/mesa-beta1/images.conf`. Repetir el comando de Compose anterior solo para el puente y verificar la versión recuperada. Mantener las carpetas de preparación fuera de ejecución. Si se necesita apartar la nueva, aplicar el procedimiento de §64.8 con su propio SHA y un destino libre. Nunca restaurar el manifiesto de una revisión ajena al relevo. La operación de §64.11 dejó activa la revisión `775e7b5` y se comprobó la reserva del manifiesto de `9328543`. Para otra operación, registrar un nombre nuevo y el digest vigente antes de proceder.
+**Reversión del relevo privado de a1e07aa (§66.2).** Este procedimiento corresponde al puente previo al arranque del motor. Para una campaña activa, seguir la [reversión de la beta](#reversión-de-la-beta). Comprobar que `/etc/mesa-beta1/images-775e7b5.conf` es la copia exacta del manifiesto anterior, propiedad de root con modo 600, y que la imagen anterior está en el VPS. Para restaurar solo este relevo si falla, comprobar que el archivo activo sigue siendo el de la operación y ejecutar `sudo install -o root -g root -m 600 /etc/mesa-beta1/images-775e7b5.conf /etc/mesa-beta1/images.conf`. Repetir el comando de Compose anterior solo para el puente y verificar la versión recuperada. Mantener las carpetas de preparación fuera de ejecución. Si se necesita apartar la nueva, aplicar el procedimiento de §64.8 con su propio SHA y un destino libre. Nunca restaurar el manifiesto de una revisión ajena al relevo. La huella SHA-256 del manifiesto de `775e7b5` es `229f5f6575966cc863c5d67cb058a38b948b38182c27f2a661b20801fec64413`. La de `a1e07aa` es `04b518a8306f58aee666d81210a73ead90d01624e1a34cee024746a151755657`. Para otra operación, registrar un nombre nuevo y el digest vigente antes de proceder.
 
 En modo local, dejar vacíos `GHCR_USERNAME` y `GHCR_TOKEN`. El actualizador resuelve el ID por digest y coteja canal y revisión antes de sustituir el motor. La falta de imagen detiene la operación. El arranque y la reversión usan `--pull=never`. Los archivos antiguos sin selector y el modo explícito `IMAGE_SOURCE=ghcr` mantienen la descarga autenticada por etiqueta y requieren credenciales de lectura propias de la beta. El instalador conserva los archivos existentes. Verificar el selector al actualizar.
 
@@ -189,14 +195,7 @@ Para dejar apagado un servicio opcional, retirar todas sus variables específica
 
 ## Instalación estable
 
-> Estado (2026-12-13): **VPS activo y en operación** (host compartido con el
-> servicio web de préstamos `loan-web.service`, aislado de Docker y `/etc/mesa`).
-> Mesa Primera corre mediante `mesa-backend` (imagen `ghcr.io/josecarlos1342/mesa-game-server:main`,
-> desplegada con `/usr/local/bin/mesa-deploy` + `mesa-deploy.timer`) y `mesa-redis`
-> en la red privada `mesa-internal` detrás de Caddy TLS. Usuarios operativos SSH
-> separados: `mesaops` (Mesa Primera, fuera del grupo `docker`) y `prestamosops`
-> (préstamos, con `sudo` acotado a `loan-web.service` y Caddy). No registrar IP,
-> host key ni credenciales en este documento.
+> **Instalación comercial.** La configuración de referencia del 13 de diciembre quedó detenida al pasar a Beta 1 según el [parte del 17 de diciembre](README.md#estado-de-la-campaña). Este procedimiento no autoriza reactivar el motor estable. Confirmar el entorno y el impacto en los demás servicios del host antes de intervenir. No guardar credenciales ni datos del host en Git.
 
 Esta guía separa el **bootstrap inicial**, que requiere la consola del proveedor,
 de la operación diaria con un usuario dedicado. El objetivo es exponer únicamente

@@ -9,6 +9,12 @@ jest.mock('@/app/actions/wallet', () => ({
   getWalletData: jest.fn(),
 }))
 
+jest.mock('../../wallet/wallet-updates', () => ({
+  WalletUpdates: ({ sync, onBalanceChange }: { sync: { updatedAt: string }; onBalanceChange?: () => void }) => (
+    <button type="button" onClick={onBalanceChange}>{sync.updatedAt}</button>
+  ),
+}))
+
 jest.mock('../../wallet/TransactionModal', () => ({
   TransactionModal: ({ isOpen, transaction, onClose }: { isOpen: boolean; transaction: { id?: string } | null; onClose: () => void }) => (
     <div data-testid="transaction-modal">
@@ -22,6 +28,7 @@ jest.mock('../../wallet/TransactionModal', () => ({
 const mockGetWalletData = getWalletData as jest.MockedFunction<typeof getWalletData>
 
 const initialData = {
+  sync: { userId: 'user-1', updatedAt: 'revisión del inicio' },
   wallet: { balance_cents: 125000 },
   transactions: [
     { id: 'tx-1', type: 'demo_welcome', status: 'completed', amount_cents: 50000, created_at: '2025-01-01T10:00:00.000Z' },
@@ -69,6 +76,7 @@ describe('PlayerDashboard', () => {
     expect(screen.getByText('1.250')).toBeInTheDocument()
     // Datos iniciales válidos: no se repite la petición.
     expect(mockGetWalletData).not.toHaveBeenCalled()
+    expect(screen.getByText('revisión del inicio')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /jugar ahora/i })).toHaveAttribute('href', '/lobby')
     expect(screen.getByRole('link', { name: /recargar fichas demo/i })).toHaveAttribute('href', '/wallet/recharge')
     expect(screen.queryByRole('link', { name: /retirar/i })).not.toBeInTheDocument()
@@ -132,6 +140,29 @@ describe('PlayerDashboard', () => {
       expect(mockGetWalletData).toHaveBeenCalledTimes(1)
       expect(screen.getByText('Bienvenida a Beta 1')).toBeInTheDocument()
     })
+  })
+
+  it('vuelve a consultar saldo y recibos tras recuperarse de un fallo inicial', async () => {
+    mockGetWalletData.mockRejectedValueOnce(new Error('sin red')).mockResolvedValueOnce(initialData as never)
+      .mockResolvedValueOnce({
+        wallet: { balance_cents: 150000 },
+        transactions: [
+          { id: 'tx-5', type: 'refund', status: 'completed', amount_cents: 25000, created_at: '2025-01-05T10:00:00.000Z' },
+          ...initialData.transactions,
+        ],
+        sync: { ...initialData.sync, updatedAt: 'revisión posterior' },
+      } as never)
+    render(<PlayerDashboard />)
+    fireEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
+    const refresh = await screen.findByText(initialData.sync.updatedAt)
+    expect(screen.getByText('1.250')).toBeVisible()
+    expect(screen.queryByText('Reembolso')).toBeNull()
+    fireEvent.click(refresh)
+    expect(await screen.findByText('revisión posterior')).toBeInTheDocument()
+    expect(screen.getByText('1.500')).toBeVisible()
+    fireEvent.click(screen.getByText('Reembolso'))
+    expect(screen.getByTestId('transaction-modal')).toHaveTextContent('tx:tx-5')
+    expect(mockGetWalletData).toHaveBeenCalledTimes(3)
   })
 
   it('trata el cero real con lista vacía como éxito', () => {

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { useActionState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import RecoveryVerifyPage from '../page'
@@ -66,5 +66,22 @@ describe('RecoveryVerifyPage', () => {
     render(<RecoveryVerifyPage />)
 
     expect(screen.getByRole('button', { name: /verificando/i })).toBeDisabled()
+  })
+
+  it('al corregir el código retira su aviso, conserva el de sesión y valida antes del envío', () => {
+    const submit = jest.fn()
+    mockUseActionState.mockReturnValue([
+      { fieldErrors: { token: 'SMS rechazado' }, error: 'Revisa la sesión' }, submit, false,
+    ])
+    const { container } = render(<RecoveryVerifyPage />)
+    const digits = screen.getAllByLabelText(/dígito \d de 6/i)
+    expect(screen.getByText('SMS rechazado')).toBeVisible()
+    fireEvent.change(digits[0], { target: { value: '05' } })
+    expect(screen.queryByText('SMS rechazado')).toBeNull()
+    expect(screen.getByText('Revisa la sesión')).toBeVisible()
+    fireEvent.submit(container.querySelector('form')!)
+    expect(digits[2]).toHaveFocus()
+    expect(screen.getByText(/exactamente 6 dígitos/i)).toBeVisible()
+    expect(submit).not.toHaveBeenCalled()
   })
 })

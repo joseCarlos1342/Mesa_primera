@@ -34,12 +34,20 @@ BEGIN
     g,i.t,kind,ref,NULL,NULL,'{}'::jsonb);
 EXCEPTION WHEN SQLSTATE '55000' THEN RETURN jsonb_build_object('blocked',true);
 END $$;
+-- La firma anterior liquida toda la mano. Comprobarla en una transacción
+-- separada para no mezclar su pago con los premios individuales del control.
+BEGIN;
+SET LOCAL ROLE service_role;
+DO $$ BEGIN
+  IF fence_test.write_move('old_award','compat')->>'success' IS DISTINCT FROM 'true'
+    THEN RAISE EXCEPTION 'La firma antigua no opera en una mesa sin incidente'; END IF;
+END $$;
+ROLLBACK;
 -- Control positivo con rake: un test que bloqueara siempre no podría pasar.
 SET ROLE service_role;
 DO $$ BEGIN
   IF fence_test.write_move('bet','prev-bet')->>'success' IS DISTINCT FROM 'true'
     OR fence_test.write_move('award','prev-award')->>'success' IS DISTINCT FROM 'true'
-    OR fence_test.write_move('old_award','compat')->>'success' IS DISTINCT FROM 'true'
     OR fence_test.write_move('refund','prev-refund')->>'success' IS DISTINCT FROM 'true'
     THEN RAISE EXCEPTION 'Mesa sin incidente no opera'; END IF;
 END $$;

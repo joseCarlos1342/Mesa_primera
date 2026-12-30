@@ -11,6 +11,7 @@
     "types": ["node"],
     "typeRoots": ["../apps/web/node_modules/@types"],
     "paths": {
+      "@colyseus/sdk": ["../apps/web/node_modules/@colyseus/sdk"],
       "@playwright/test": ["../apps/web/node_modules/@playwright/test"]
     }
   },

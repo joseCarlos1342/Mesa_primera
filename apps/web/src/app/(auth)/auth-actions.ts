@@ -57,6 +57,29 @@ async function rejectSession(supabase: AuthClient, error: string) {
   return { error }
 }
 
+// Usar solo la cookie anterior tras confirmar el dispositivo nuevo y la sesión.
+// El jugador puede entrar sin esperar a que se compruebe la coincidencia.
+async function notePreviousDevice(userId: string, previous: string) {
+  try {
+    const { after } = await import('next/server')
+    after(async () => {
+      try {
+        const { createAdminClient } = await import('@/utils/supabase/server')
+        const admin = await createAdminClient({ isolated: true })
+        const { error } = await admin.rpc('note_previous_device', {
+          p_user_id: userId,
+          p_previous_device: previous,
+        }).abortSignal(AbortSignal.timeout(2500))
+        if (error) throw new Error('Señal sin confirmar')
+      } catch {
+        console.error('[Integridad] No se pudo comprobar el dispositivo anterior.')
+      }
+    })
+  } catch {
+    console.error('[Integridad] No se pudo programar la comprobación del dispositivo anterior.')
+  }
+}
+
 // El dispositivo solo queda marcado si la base acepta la operación.
 async function finishPlayerLogin(supabase: AuthClient, userId: string, trustDevice: boolean) {
   const deviceId = trustDevice ? crypto.randomUUID() : null
@@ -75,10 +98,14 @@ async function finishPlayerLogin(supabase: AuthClient, userId: string, trustDevi
   }
   if (deviceId) {
     const jar = await cookies()
+    const previous = jar.get(DEVICE_COOKIE_NAME)?.value
     jar.set(DEVICE_COOKIE_NAME, deviceId, {
       httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
       path: '/', maxAge: DEVICE_COOKIE_MAX_AGE,
     })
+    if (previous && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(previous)) {
+      await notePreviousDevice(userId, previous)
+    }
   }
   await setAppLockBypassCookie()
   redirect('/dashboard')
@@ -191,7 +218,11 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   if (limitError) return { error: limitError }
 
   const betaAccess = checkBetaRegistrationAccess(formData.get('inviteCode') as string | null)
-  if (!betaAccess.allowed) return { error: betaAccess.error }
+  if (!betaAccess.allowed) {
+    return getBetaRegistrationMode() === 'invite_only'
+      ? { fieldErrors: { inviteCode: betaAccess.error } }
+      : { error: betaAccess.error }
+  }
 
   const rawPhone = (formData.get('phone') as string ?? '').trim()
   const fullName = (formData.get('fullName') as string ?? '').trim()
@@ -371,7 +402,10 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
     token: token.data,
     type: 'sms',
   })
-  if (error) return { error: 'El código es incorrecto o ha vencido. Solicita otro si lo necesitas.' }
+  if (error?.code === 'otp_expired' || error?.message === 'Token has expired or is invalid') {
+    return { fieldErrors: { token: 'El código es incorrecto o ha vencido. Solicita otro si lo necesitas.' } }
+  }
+  if (error) return { error: 'No pudimos verificar el código. Intenta de nuevo en unos minutos.' }
   if (!data.user) return { error: 'Error de verificación. Intenta de nuevo.' }
   if (!(await challenge.consume())) return rejectSession(supabase, expired)
 

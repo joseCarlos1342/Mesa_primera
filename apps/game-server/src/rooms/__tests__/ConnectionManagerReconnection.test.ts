@@ -509,8 +509,9 @@ describe('ConnectionManager reconexión', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('revalida el roster tras marcar conectado el transporte nativo sin sincronizar saldo durante recuperación', async () => {
+  it.each([false, true])('revalida el roster tras la reconexión nativa sin sincronizar saldo, con fallo de envío %s', async fail => {
     const { data, room, player, oldClient, newClient, resolve } = setup();
+    if (fail) vi.mocked(newClient.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     data.recoveryLocked = true;
     const rosterEvents: boolean[] = [];
     data.noteRecoveryRosterChange.mockImplementation(() => rosterEvents.push(player.connected));
@@ -524,7 +525,7 @@ describe('ConnectionManager reconexión', () => {
     expect(syncPlayerWallet).not.toHaveBeenCalledWith(room, expect.anything());
   });
 
-  it('el último ghost deja al desbloqueo reanudar el turno una sola vez', async () => {
+  it.each([false, true])('el último ghost reanuda el turno una sola vez, con fallo de envío %s', async fail => {
     const { data, room } = setup();
     Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
     data.state.players.set('p1', Object.assign(new Player(), { id: 'p1', connected: false, supabaseUserId: 'user-1' }));
@@ -534,6 +535,7 @@ describe('ConnectionManager reconexión', () => {
       data.startTurnTimer();
     });
     const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    if (fail) vi.mocked(joined.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     await handleConnectionJoin(room, joined, { userId: 'user-1' });
     expect(data.startTurnTimer).toHaveBeenCalledOnce();
   });
@@ -545,6 +547,67 @@ describe('ConnectionManager reconexión', () => {
     await expect(handleConnectionJoin(room, joined, { userId: 'user-3', chips: 10_000_000 })).rejects.toThrow(/roster|recuperación/i);
     expect([...data.state.players.keys()]).toEqual(['p1', 'p2']);
     expect(data.clientMap.has('p3')).toBe(false);
+  });
+
+  it('no envía el estado si el transporte cambió antes de publicar la configuración', async () => {
+    const { data, room, oldClient, newClient, resolve } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    data.updateLobbyMetadata.mockImplementation(() => { data.clientMap.delete(newClient.sessionId); });
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).not.toHaveBeenCalledWith('room-config', expect.anything());
+  });
+
+  it('una expiración tardía conserva el asiento que ya volvió a conectarse', async () => {
+    const { data, room, player, oldClient, reject } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    player.connected = true;
+    reject(new Error('fin de gracia'));
+    await leaving;
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.state.players.get('p1')).toBe(player);
+  });
+
+  it.each([
+    ['disponible', 2], ['otro fallo', 2], ['declaración', 2], ['ya declaró', 1],
+    ['otro transporte', 1], ['otra partida', 1],
+    ['otra fase', 1], ['en revisión', 1], ['ya respondió', 1], ['espectador', 1],
+  ] as const)('reintenta una sola vez la decisión tras reconectar sin reiniciar el reloj (%s)', async (caso, intentos) => {
+    const { data, room, player, oldClient, newClient, resolve } = setup();
+    const declara = caso === 'declaración' || caso === 'ya declaró';
+    const message = declara ? 'declarar-juego-option' : 'paso-juego-choice';
+    Object.assign(data.state, { phase: declara ? 'DECLARAR_JUEGO' : 'APUESTA_4_CARTAS', turnPlayerId: 'p1' });
+    Object.assign(player, { cards: '1-O,2-C,3-B,4-E', hasActed: !declara });
+    Object.assign(room, { pendingPasoJuegoPlayerId: declara ? '' : 'p1', isLateDecisionPhase: declara });
+    const schedule = vi.fn((_callback: () => void, _delay: number) => ({ clear: vi.fn() }));
+    Object.assign(room, { clock: { setTimeout: schedule } });
+    let enviados = 0;
+    vi.mocked(newClient.send).mockImplementation(name => {
+      if (name !== message) return;
+      enviados++;
+      if (enviados === 1 || caso === 'otro fallo') {
+        throw new Error('transporte no disponible');
+      }
+    });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(enviados).toBe(1);
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 250);
+
+    if (caso === 'otro transporte') data.clientMap.set('p1', oldClient);
+    if (caso === 'otra partida') room.currentGameId = 'nueva';
+    if (caso === 'otra fase') data.state.phase = 'DESCARTE';
+    if (caso === 'en revisión') room.financialReviewLocked = true;
+    if (caso === 'ya respondió') room.pendingPasoJuegoPlayerId = '';
+    if (caso === 'ya declaró') Object.assign(player, { hasActed: true });
+    if (caso === 'espectador') data.spectators.set('p1', newClient);
+    schedule.mock.calls[0][0]();
+    expect(enviados).toBe(intentos);
+    expect(schedule).toHaveBeenCalledOnce();
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+    expect(data.removePlayer).not.toHaveBeenCalled();
   });
 
   it('PIQUE conserva turno y reanuda timer tras reconexión nativa durante gracia', async () => {
@@ -1596,7 +1659,7 @@ describe('Autorización tardía tras sustituir el transporte',()=>{
     const entered=Promise.withResolvers<void>();
     const release=Promise.withResolvers<void>();
     const canRestore=vi.fn().mockImplementationOnce(async()=>{entered.resolve();await release.promise;return false;}).mockResolvedValue(true);
-    Object.assign(room,{sessions:{canRestore,isOpen:()=>true,wasRefused:()=>false,isUnavailable:()=>false}});
+    Object.assign(room,{sessions:{isClosing:()=>false,canRestore,isOpen:()=>true,wasRefused:()=>false,isUnavailable:()=>false}});
     const previous=start();
     await entered.promise;
     await replace();
@@ -1639,7 +1702,7 @@ describe('Reserva de Beta con sesión de dispositivo',()=>{
     const prior=Object.assign(new Player(),{id:'p1',nickname:'Ana',deviceId:'movil',supabaseUserId:'user-1',
       connected:false,cards:'1-O,2-O',chips:6_000_000});
     room.state.players.set('p1',prior);
-    Object.assign(room,{sessions:{}});
+    Object.assign(room,{sessions:{isClosing:()=>false}});
     const client=Object.assign(newClient,{sessionId:'nuevo'});
     trackBetaSeat(room,'user-1','original');
     vi.mocked(SupabaseService.recoverBetaSeat).mockResolvedValueOnce(change!=='denegada');
@@ -1677,7 +1740,7 @@ describe('Sesión de Beta al volver con el token de reconexión',()=>{
     const {room,data,player,oldClient,newClient,resolve}=setup();
     const canRestore=vi.fn().mockResolvedValue(state!=='denegada');
     const isOpen=vi.fn(()=>state==='abierta');
-    Object.assign(room,{sessions:{canRestore,isOpen,wasRefused:()=>false,isUnavailable:()=>false}});
+    Object.assign(room,{sessions:{isClosing:()=>false,canRestore,isOpen,wasRefused:()=>false,isUnavailable:()=>false}});
     const leaving=handleConnectionLeave(room,oldClient,1006);
     await vi.advanceTimersByTimeAsync(50_000);
     resolve(newClient);

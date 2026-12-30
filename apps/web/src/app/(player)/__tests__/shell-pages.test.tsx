@@ -2,15 +2,20 @@ import { render, screen } from '@testing-library/react'
 import DashboardPage from '../dashboard/page'
 import LobbyPage, { dynamic, revalidate } from '../lobby/page'
 import WalletPage from '../wallet/page'
+import RechargePage from '../wallet/recharge/page'
 import LeaderboardPage from '../leaderboard/page'
 import { getWalletData } from '@/app/actions/wallet'
 import { getMyStats } from '@/app/actions/stats'
 import { getLobbyTables } from '@/app/actions/admin-tables'
 import { getLeaderboard } from '@/app/actions/social-actions'
 
-import { prepareBetaPlayer } from '@/lib/security/beta-campaign'
+import { betaCampaignClock, prepareBetaPlayer } from '@/lib/security/beta-campaign'
+import { createClient } from '@/utils/supabase/server'
+
+jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
 
 jest.mock('@/lib/security/beta-campaign', () => ({
+  betaCampaignClock: jest.fn().mockResolvedValue({ phase: 'paused', nextMs: 100 }),
   prepareBetaPlayer: jest.fn().mockResolvedValue({ userId: 'player' }),
 }))
 
@@ -87,10 +92,67 @@ describe('player shell pages', () => {
     expect(screen.getByTestId('player-dashboard')).toHaveTextContent('sin datos')
   })
 
-  it('el inicio indica al usuario cuándo la campaña está cerrada', async () => {
+  it('el inicio indica al usuario cuándo la campaña está en pausa', async () => {
     mockGetWalletData.mockResolvedValue({ error: 'Beta 1 en pausa', betaAccessDenied: true })
     render(await DashboardPage())
     expect(screen.getByTestId('player-dashboard')).toHaveTextContent('Beta 1 en pausa')
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  function closingSession() {
+    jest.mocked(betaCampaignClock).mockResolvedValueOnce({ phase: 'ended' })
+    mockGetWalletData.mockResolvedValue({ error: 'Inactiva', betaAccessDenied: true })
+    const session = {
+      auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'player' } } }) },
+      from: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({ data: { currency: 'DEMO', balance_cents: 1599500000 } }),
+    }
+    jest.mocked(createClient).mockResolvedValueOnce(session as unknown as Awaited<ReturnType<typeof createClient>>)
+    return session
+  }
+
+  it.each([DashboardPage, LobbyPage, WalletPage, RechargePage])('al cierre %p solo consulta el saldo propio', async Page => {
+    const session = closingSession()
+    if (Page === LobbyPage) jest.mocked(prepareBetaPlayer).mockResolvedValueOnce({ error: 'Inactiva' })
+    render(await Page())
+    expect(session.from).toHaveBeenCalledWith('wallets')
+    expect(session.eq).toHaveBeenCalledWith('user_id', 'player')
+    expect(screen.getByRole('heading', { level: 1, name: 'La Beta 1 terminó' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Tus fichas demo' })).toHaveTextContent('15.995.000')
+    expect(screen.getByRole('link', { name: 'Ver mis partidas' })).toHaveAttribute('href', '/replays')
+    expect(screen.getByRole('link', { name: 'Ver mis movimientos' })).toHaveAttribute('href', '/wallet/history')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(mockGetLobbyTables).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { data: null }, { data: { currency: 'COP', balance_cents: 120 } },
+    { data: { currency: 'DEMO', balance_cents: -3 } }, { data: { currency: 'DEMO', balance_cents: 0.5 } },
+    { error: {}, data: { currency: 'DEMO', balance_cents: 45 } },
+  ])('no sustituye un saldo dudoso por cero al cerrar (%j)', async response => {
+    closingSession().maybeSingle.mockResolvedValueOnce(response)
+    render(await DashboardPage())
+    expect(screen.getByRole('region')).toHaveTextContent(/—.*no pudimos confirmar/i)
+  })
+
+  it('acepta un saldo confirmado de cero', async () => {
+    closingSession().maybeSingle.mockResolvedValueOnce({ data: { currency: 'DEMO', balance_cents: 0 } })
+    render(await DashboardPage())
+    expect(screen.getByRole('region')).toHaveTextContent('Tus fichas demo0')
+  })
+
+  it('sin sesión o sin conexión no consulta las fichas de otra persona', async () => {
+    const session = closingSession()
+    session.auth.getUser.mockResolvedValueOnce({ data: { user: null } })
+    const { unmount } = render(await DashboardPage())
+    expect(session.from).not.toHaveBeenCalled()
+    expect(screen.getByRole('region')).toHaveTextContent(/no pudimos confirmar/i)
+    unmount()
+    closingSession().auth.getUser.mockRejectedValueOnce(new Error('sin conexión'))
+    render(await DashboardPage())
+    expect(screen.getByRole('region')).toHaveTextContent(/no pudimos confirmar/i)
   })
 
   it('dashboard tolera que getMyStats falle', async () => {

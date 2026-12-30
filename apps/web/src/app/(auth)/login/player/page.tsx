@@ -7,10 +7,26 @@ import Link from 'next/link'
 import { phoneSchema, pinSchema } from '@/lib/validations'
 import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
+import { usePinVisibility } from '@/components/auth/use-pin-visibility'
+import { useFieldErrors } from '@/components/auth/use-field-errors'
 import { AuthShell, BetaWelcome } from '@/components/auth/AuthShell'
-import { AuthAlert, AuthButton, AuthField, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
+import { AuthAlert, AuthButton, AuthField, pasteNationalPhone, AuthFooter, authTextLink } from '@/components/auth/AuthForm'
 
 type LoginState = { error?: string; fieldErrors?: Record<string, string> } | null
+
+// Cada vía conserva sus propios avisos. Una respuesta nueva puede traer
+// el mismo mensaje y debe volver a mostrarse si falla el siguiente intento.
+function useLoginFeedback(response: LoginState) {
+  const [edited, setEdited] = useState<LoginState>(null)
+  const { serverErrors, clearFieldErrors } = useFieldErrors(response?.fieldErrors)
+
+  function edit(...fields: string[]) {
+    setEdited(response)
+    clearFieldErrors(...fields)
+  }
+
+  return { error: edited === response ? null : response?.error, serverErrors, edit }
+}
 
 function PlayerLoginContent() {
   const [pinState, pinFormAction, isPinPending] = useActionState(loginWithPin, null)
@@ -20,7 +36,7 @@ function PlayerLoginContent() {
   const [phoneTouched, setPhoneTouched] = useState(false)
   const [pinTouched, setPinTouched] = useState(false)
   const [phoneValue, setPhoneValue] = useState('')
-  const currentPhone = useRef('')
+  const lookup = useRef(0)
   const [pinValue, setPinValue] = useState('')
   const [hasPin, setHasPin] = useState<boolean | null>(null)
   const [isCheckingPin, startCheckingPin] = useTransition()
@@ -33,6 +49,7 @@ function PlayerLoginContent() {
   }, [wasKicked])
 
   const isPending = isPinPending || isOtpPending
+  const visibility = usePinVisibility('login-pin', 'clave', isPending)
 
   function validatePhone(value: string) {
     const result = phoneSchema.safeParse(value.trim())
@@ -45,6 +62,23 @@ function PlayerLoginContent() {
     setPinError(result.success ? null : result.error.issues[0].message)
   }
 
+  const pinFeedback = useLoginFeedback(pinState)
+  const otpFeedback = useLoginFeedback(otpState)
+  const feedback = hasPin === false ? otpFeedback : pinFeedback
+
+  function updatePhone(digits: string) {
+    if (digits === phoneValue) return
+    lookup.current++
+    feedback.edit('phone', 'pin')
+    setHasPin(null)
+    setPinValue('')
+    setPinTouched(false)
+    setPinError(null)
+    visibility.hide()
+    setPhoneValue(digits)
+    if (phoneTouched) validatePhone(digits)
+  }
+
   async function handlePhoneBlur(value: string) {
     setPhoneTouched(true)
     const isValid = validatePhone(value)
@@ -53,17 +87,17 @@ function PlayerLoginContent() {
       // Check if user has a PIN configured. `null` significa "desconocido"
       // (p.ej. RPC caído): la UI trata ese caso como si tuviera PIN para no
       // mostrar el mensaje engañoso "tu cuenta no tiene clave".
+      const request = ++lookup.current
       startCheckingPin(async () => {
-        const result = await checkPhoneHasPin(value)
-        if (currentPhone.current === value) setHasPin(result)
+        const result = await checkPhoneHasPin(value).catch(() => null)
+        if (lookup.current === request) setHasPin(result)
       })
     }
   }
 
-  // Combine local + server errors
-  const state = (hasPin === false ? otpState : pinState) as LoginState
-  const displayPhoneError = state?.fieldErrors?.phone ?? phoneError
-  const displayPinError = state?.fieldErrors?.pin ?? pinError
+  const { serverErrors } = feedback
+  const displayPhoneError = serverErrors.phone ?? phoneError
+  const displayPinError = serverErrors.pin ?? pinError
   const phoneIsValid = phoneTouched && !displayPhoneError
   const pinIsValid = pinTouched && !displayPinError
 
@@ -82,7 +116,7 @@ function PlayerLoginContent() {
         {wasKicked && (
           <AuthAlert tone="notice">Se ha iniciado sesión en otro dispositivo. Tu sesión anterior ha expirado.</AuthAlert>
         )}
-        {state?.error && <AuthAlert>{state.error}</AuthAlert>}
+        {feedback.error && <AuthAlert>{feedback.error}</AuthAlert>}
       </div>
 
       <form action={hasPin === false ? otpFormAction : pinFormAction} className="mt-2 space-y-7">
@@ -97,14 +131,10 @@ function PlayerLoginContent() {
           placeholder="3001234567"
           prefix="+57"
           mono
+          disabled={isPending}
           value={phoneValue}
-          onChange={e => {
-            const digits = e.target.value.replace(/\D/g, '')
-            currentPhone.current = digits
-            setHasPin(null)
-            setPhoneValue(digits)
-            if (phoneTouched) validatePhone(digits)
-          }}
+          onChange={e => updatePhone(e.target.value.replace(/\D/g, ''))}
+          onPaste={event => pasteNationalPhone(event, updatePhone)}
           onBlur={e => handlePhoneBlur(e.target.value)}
           error={displayPhoneError}
           valid={phoneIsValid && !isCheckingPin}
@@ -116,19 +146,24 @@ function PlayerLoginContent() {
           <AuthField
             name="pin"
             label="Tu clave de 6 dígitos"
-            type="password"
+            id="login-pin"
+            labelAside={visibility.toggle}
+            type={visibility.type}
             inputMode="numeric"
             autoComplete="current-password"
             maxLength={6}
             required
             mono
+            disabled={isPending}
             value={pinValue}
             onChange={event => {
               const digits = event.target.value.replace(/\D/g, '').slice(0, 6)
+              feedback.edit('pin')
               setPinValue(digits)
               if (pinTouched) validatePin(digits)
             }}
             onBlur={() => {
+              if (!pinValue) return
               setPinTouched(true)
               validatePin(pinValue)
             }}

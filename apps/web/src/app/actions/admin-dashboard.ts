@@ -5,6 +5,7 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { hasAal2 } from "./admin-guard";
+import { sharedDeviceUsers } from "@/lib/admin-shared-devices";
 
 const count = z.int().nonnegative();
 const reviewCounts = z.strictObject({
@@ -40,7 +41,7 @@ export type AdminDashboardStats = {
   activeUsers: number | null;
   totalLedgerBalance: number | null;
   totalUsersBalance: number | null;
-  fraudAccountsCount: number;
+  fraudAccountsCount: number | null;
   activeGames: number | null;
   occupiedSeats: number | null;
   activeGamesSource: "motor" | "estimacion" | "sin_datos";
@@ -146,31 +147,19 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     .select('*', { count: 'exact', head: true })
     .in('status', ['pending', 'attending']);
 
-  // Fraud Detection Count (Users sharing fingerprints)
-  const { data: allDevices } = await supabase
+  const { data: allDevices, error: deviceError, count: deviceCount } = await supabase
     .from("user_devices")
-    .select("fingerprint, user_id");
-  
-  const fingerprintMap = new Map<string, Set<string>>();
-  allDevices?.forEach(d => {
-    if (d.fingerprint) {
-      if (!fingerprintMap.has(d.fingerprint)) fingerprintMap.set(d.fingerprint, new Set());
-      fingerprintMap.get(d.fingerprint)!.add(d.user_id);
-    }
-  });
-
-  const fraudUserIds = new Set<string>();
-  fingerprintMap.forEach(users => {
-    if (users.size > 1) {
-      users.forEach(uid => fraudUserIds.add(uid));
-    }
-  });
+    .select("fingerprint, user_id", { count: "exact" });
+  const fraudAccountsCount = deviceError || !Array.isArray(allDevices)
+    || deviceCount !== allDevices.length
+    ? null : sharedDeviceUsers(allDevices).size;
+  if (fraudAccountsCount === null) warnings.push("No se pudieron comprobar los dispositivos compartidos.");
 
   return {
     activeUsers,
     totalLedgerBalance,
     totalUsersBalance,
-    fraudAccountsCount: fraudUserIds.size,
+    fraudAccountsCount,
     activeGames,
     occupiedSeats,
     activeGamesSource,

@@ -65,6 +65,51 @@ it('lee el cupo utilizado en mesa desde los movimientos propios de la billetera'
   expect(screen.queryByRole('button', { name: 'Enviar fichas' })).not.toBeInTheDocument()
 })
 
+it('retira la confirmación abierta si la otra pestaña ya utilizó el cupo en mesa', async () => {
+  const props = { balance: wallet.balance_cents, className: '' }
+  const view = render(<TransferModal {...props} />)
+  fireEvent.click(button('Enviar fichas'))
+  input('Alias exacto del jugador', 'Beto')
+  input('Cantidad de fichas', '12000')
+  fireEvent.click(button('Revisar envío'))
+  await screen.findByRole('button', { name: 'Confirmar envío' })
+  view.rerender(<TransferModal {...props} used />)
+  expect(screen.getByRole('alert')).toHaveTextContent(/historial/i)
+  expect(screen.queryByText(/Enviarás/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Confirmar envío' })).toBeNull()
+  fireEvent.click(button('Listo'))
+  expect(mockSend).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('respeta el recibo propio si el saldo se sincroniza antes de volver la respuesta', async () => {
+  const receipt = Promise.withResolvers<unknown>()
+  mockSend.mockReturnValueOnce(receipt.promise)
+  const props = { balance: wallet.balance_cents, className: '' }
+  const view = render(<TransferModal {...props} />)
+  fireEvent.click(button('Enviar fichas'))
+  input('Alias exacto del jugador', 'Beto')
+  input('Cantidad de fichas', '12000')
+  fireEvent.click(button('Revisar envío'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirmar envío' }))
+  view.rerender(<TransferModal {...props} used />)
+  expect(screen.queryByRole('alert')).toBeNull()
+  await act(async () => { receipt.resolve({
+    success: true, operationId: mockSend.mock.calls[0][0], amountCents: 1_200_000, senderBalanceAfter: 8_800_000,
+  }) })
+  expect(screen.getByText('Envío confirmado')).toBeVisible()
+  expect(screen.getByText(/Saldo al confirmar/)).toHaveTextContent('88.000 fichas')
+  expect(mockSend).toHaveBeenCalledTimes(1)
+})
+
+it('retira el aviso de cantidad al corregir el valor sin volver a enviar', () => {
+  open('51000')
+  expect(screen.getByRole('alert')).toHaveTextContent(/50.000/)
+  input('Cantidad de fichas', '50000')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(mockLookup).not.toHaveBeenCalled()
+})
+
 it.each(['0', '500', '1500', '51000', '1e3', '-1000', '1.000'])('rechaza %s antes de buscar', (amount) => {
   open(amount)
   expect(screen.getByRole('alert')).toHaveTextContent(/1.000/)
@@ -77,6 +122,7 @@ it('rechaza un alias inválido y permite corregirlo', async () => {
   expect(screen.getByRole('alert')).toHaveTextContent(/alias/i)
   expect(mockLookup).not.toHaveBeenCalled()
   input('Alias exacto del jugador', 'Beto')
+  expect(screen.queryByRole('alert')).toBeNull()
   mockLookup.mockResolvedValueOnce({ error: 'Jugador no disponible' })
   fireEvent.click(button('Revisar envío'))
   expect(await screen.findByRole('alert')).toHaveTextContent('Jugador no disponible')

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es-CO">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Los 4 Ases · Revisión de la Beta 1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071c15;color:#f3edd7;font:17px/1.4 system-ui,sans-serif}
+main{width:min(1540px,96%);margin:28px auto}
+header,nav,.status{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin:0 0 23px}
+h1{font:600 clamp(30px,3vw,50px)/1 Georgia,serif;margin:.22em 0}
+h1 em,small,strong{color:#f0d78c}small{font-weight:650;letter-spacing:2px}
+button,a{cursor:pointer;color:#f3edd7;font:inherit;border:1px solid #79947987;border-radius:10px;padding:10px 16px;background:#123628;text-decoration:none}
+button:hover,a:hover{border-color:#f0d78c}button[aria-pressed=true]{color:#120806;background:#f0d78c;border-color:#f0d78c}
+button:focus-visible,a:focus-visible{outline-offset:4px;outline:3px solid #f0d78c}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 305px;gap:24px}
+.screen{background:#03100c;border:1px solid #8b6b2e;border-radius:18px;display:flex;justify-content:center;align-items:center;overflow:hidden}
+video{display:block;width:100%;max-height:72vh;min-height:310px}
+aside{display:grid;align-content:start;gap:5px}
+aside button{display:flex;gap:14px;text-align:left;background:transparent;border-color:transparent;padding:9px 12px}
+aside button.current{color:#f0d78c;background:#204332}
+time{font-size:16px;color:#ecce7f;font-variant-numeric:tabular-nums}
+.status{margin-top:18px} .status label{margin-right:auto}
+input{accent-color:#e2b044;width:19px;height:19px;vertical-align:middle}
+p{color:#d9d3bf;max-width:900px}
+@media(max-width:940px){.grid{grid-template-columns:1fr}aside{grid-template-columns:repeat(auto-fit,minmax(255px,1fr))} button,a{padding:9px}video{min-height:0}main{margin:13px auto}nav{gap:5px;font-size:15px}}
+</style>
+<main>
+<header>
+<div><small>LOS 4 ASES · BETA 1</small><h1>¿Se apunta a una <em>de Primera?</em></h1></div>
+<nav aria-label="Formato y audio">
+<button id="tv" aria-pressed="true">Televisor</button>
+<button id="mov" aria-pressed="false">Celular</button>
+<button id="voz" aria-pressed="true">Voces de ensayo</button>
+</nav>
+</header>
+<div class="grid">
+<div>
+<div class="screen"><video id="player" controls playsinline loop preload="metadata" aria-label="Anuncio con subtítulos integrados"></video></div>
+<div class="status"><label><input id="bucle" type="checkbox" checked> Repetir en bucle</label>
+<a id="abrir" href="mesa-beta1-16x9-ensayo.mp4">Abrir MP4</a>
+<a id="ligero" href="whatsapp-ensayo.mp4">Copia para WhatsApp</a>
+<a href="Guion.md">Guion</a><a href="Publicacion.md">Textos para redes</a></div>
+<p id="estado"><strong>Corte de revisión.</strong> Las voces son sintéticas y provisionales. El QR muestra las condiciones de la demo. Todavía falta el enlace de registro.</p>
+</div>
+<aside id="escenas" aria-label="Saltar a una escena"></aside>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const v=$('player')
+const chapters=[[0,'La invitación'],[7,'Bienvenida'],[18,'Duración'],[26,'Billetera'],[39,'Entrar a una mesa'],[49,'La mano'],[59,'Límite de apuestas'],[73,'Marcar un problema'],[82,'Grabar audio'],[93,'Ejemplo de reporte'],[100,'Enviar y confirmar'],[111,'Cierre']]
+let vertical=false,ensayo=true
+async function reproducir(){
+  try{await v.play()}
+  catch(error){
+    // Cambiar de fuente o pausar puede cancelar un arranque todavía pendiente.
+    if(error.name!=='AbortError')throw error
+  }
+}
+function loadCut(){
+  const t=v.currentTime,activo=!v.paused
+  const nombre='mesa-beta1-'+(vertical?'9x16':'16x9')
+  $('tv').setAttribute('aria-pressed',!vertical)
+  $('mov').setAttribute('aria-pressed',vertical)
+  $('voz').setAttribute('aria-pressed',ensayo)
+  v.poster=nombre+'-poster.jpg'
+  v.src=nombre+(ensayo?'-ensayo':'')+'.mp4'
+  $('abrir').href=v.src
+  $('ligero').href=ensayo?'whatsapp-ensayo.mp4':'whatsapp.mp4'
+  v.onloadedmetadata=()=>{v.currentTime=t;if(activo)reproducir()}
+}
+$('tv').onclick=()=>{vertical=false;loadCut()}
+$('mov').onclick=()=>{vertical=true;loadCut()}
+$('voz').onclick=()=>{ensayo=!ensayo;loadCut()}
+$('bucle').onchange=e=>{v.loop=e.target.checked}
+for(const [start,name] of chapters){
+  const btn=document.createElement('button')
+  const time=document.createElement('time')
+  time.textContent=new Date(start*1000).toISOString().slice(14,19)
+  btn.append(time,name)
+  btn.onclick=()=>{v.currentTime=start;reproducir()}
+  $('escenas').append(btn)
+}
+v.ontimeupdate=()=>Array.from($('escenas').children).forEach((btn,i)=>{
+  btn.classList.toggle('current',v.currentTime>=chapters[i][0]&&v.currentTime<(chapters[i+1]?.[0]??120))
+})
+loadCut()
+</script>
+</html>

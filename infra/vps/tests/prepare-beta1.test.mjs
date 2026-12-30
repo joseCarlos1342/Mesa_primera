@@ -38,6 +38,18 @@ test('solo genera nombres de la beta, revisión íntegra y alta cerrada', () => 
   assert.equal(parseEnv(kit['images.template']).BRIDGE_DIGEST, '')
 })
 
+test('Caddy bloquea el monitor y las rutas privadas antes de reenviar al motor', () => {
+  const site = build()['Caddyfile.beta1']
+  const route = site.match(/^    route \{\n([\s\S]*?)^    \}$/m)?.[1]
+  assert.ok(route, 'route conserva el orden de los bloqueos frente a handle')
+  assert.match(route, /@monitor path \/colyseus\*/)
+  assert.match(route, /@sinClave \{\s+path \/api\/internal \/api\/internal\/\* \/api\/replays \/api\/replays\/\*\s+not header X-Internal-Secret \*\s+\}/)
+  assert.match(route, /handle \/socket\.io\/\* \{\s+reverse_proxy 127\.0\.0\.1:2668\s+\}\s+handle \{\s+reverse_proxy 127\.0\.0\.1:2667\s+\}/)
+  for (const rule of ['respond @monitor 404', 'respond @sinClave 403']) {
+    assert.ok(route.includes(rule) && route.indexOf(rule) < route.indexOf('handle '))
+  }
+})
+
 test('los cuatro secretos internos son nuevos y quedan en su ámbito', () => {
   const kit = build()
   const web = parseEnv(kit['vercel.template'])

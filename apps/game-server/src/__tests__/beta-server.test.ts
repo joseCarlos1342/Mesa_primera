@@ -540,6 +540,97 @@ describe('Beta 1: sesión única', () => {
     }
   });
 
+  it('recupera dos plazas simultáneas por identidad sin dejar entrar a un quinto jugador', async () => {
+    const sdk = new GameClient(base);
+    const input = { ...options, chips: 8_000_000 };
+    const ids = [options.userId, 'p2', 'p3', 'p4'];
+    const devices = new Map(ids.map(id => [id, 'actual']));
+    vi.mocked(SupabaseService.getPlayerDevices).mockResolvedValue(devices);
+    const first = await sdk.create('mesa', input);
+    const room = matchMaker.getLocalRoomById(first.roomId) as BetaMesaRoom;
+    const clients = [first];
+    const connect = async (userId: string, returnOnly: boolean) => {
+      const next = await sdk.joinById(first.roomId, { ...input, userId, returnOnly });
+      next.reconnection.enabled = false;
+      next.onMessage('*', () => {});
+      clients.push(next);
+      return next;
+    };
+    const checked = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<Map<string, string>>();
+    try {
+      first.reconnection.enabled = false;
+      first.onMessage('*', () => {});
+      for (const id of ids.slice(1)) await connect(id, false);
+      const dropped = clients.splice(0, 2);
+      await Promise.all(dropped.map(c => c.leave(false)));
+      await vi.waitFor(() => {
+        for (const c of dropped) expect(room.state.players.get(c.sessionId)?.connected).toBe(false);
+      });
+      await expect(connect('p5', false)).rejects.toThrow('Mesa completa');
+      // Retener la primera verificación para que ambos transportes se solapen.
+      vi.mocked(SupabaseService.getPlayerDevices).mockImplementationOnce(() => {
+        checked.resolve();
+        return resume.promise;
+      });
+      const returning = connect(ids[0], true);
+      await checked.promise;
+      const second = connect(ids[1], true).finally(() => resume.resolve(devices));
+      const results = await Promise.allSettled([returning, second]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+      expect(room.state.maxPlayers).toBe(4);
+      expect(room.state.players.size).toBe(4);
+      for (const c of dropped) expect(room.state.players.has(c.sessionId)).toBe(false);
+      const players = Array.from(room.state.players.values());
+      expect(players.map(p => p.supabaseUserId).sort()).toEqual(ids);
+      expect(players.every(p => p.connected && p.chips === input.chips)).toBe(true);
+      await vi.waitFor(() => expect(room.maxClients).toBe(5));
+    } finally {
+      resume.resolve(devices);
+      await Promise.allSettled(clients.map(c => c.leave()));
+    }
+  });
+
+  it('no cuenta dos veces al espectador mientras se confirma el último asiento', async () => {
+    const { room } = await seat();
+    const client = (sessionId: string) => ({ sessionId, send: vi.fn(), leave: vi.fn() }) as unknown as Client;
+    const join = (userId: string) => room.onJoin(client(userId), { ...options, userId, deviceId: 'actual', chips: 8_000_000 });
+    await join('p2');
+    await join('p3');
+    const admin = client('supervisor');
+    let last!: Promise<void>;
+    vi.mocked(admin.send).mockImplementation(name => {
+      if (name === 'spectator:joined') last = join('p4');
+    });
+    await room.onJoin(admin, { spectator: true, supervisionToken: 'test' });
+    await last;
+    expect(room.state.players.size).toBe(4);
+    expect(room.spectators.size).toBe(1);
+    expect(admin.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+  });
+
+  it('la supervisión no consume los transportes de reserva aunque se validen dos solicitudes a la vez', async () => {
+    const { room } = await seat();
+    const client = (sessionId: string) => ({ sessionId, send: vi.fn(), leave: vi.fn() }) as unknown as Client;
+    for (const userId of ['p2', 'p3', 'p4']) {
+      await room.onJoin(client(userId), { ...options, userId, deviceId: 'actual', chips: 8_000_000 });
+    }
+    const check = Promise.withResolvers<{ valid: boolean }>();
+    vi.mocked(SupabaseService.validateSupervisionToken).mockReturnValueOnce(check.promise);
+    const watch = (c: Client) => room.onJoin(c, { spectator: true, supervisionToken: 'test' });
+    const first = watch(client('s1'));
+    const spectator = client('s2');
+    await expect(watch(spectator)).rejects.toThrow('Mesa completa');
+    expect(spectator.send).not.toHaveBeenCalled();
+    check.resolve({ valid: false });
+    await expect(first).rejects.toThrow('Token de supervisión');
+    await watch(spectator);
+    await expect(watch(client('s3'))).rejects.toThrow('Mesa completa');
+    expect(room.spectators.size).toBe(1);
+    expect(room.state.players.size).toBe(4);
+    expect(spectator.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+  });
+
   it('cuenta las plazas en gracia y las altas simultáneas antes de consultar la base', async () => {
     const { room, player } = await seat();
     player.connected = false;

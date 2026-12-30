@@ -1,5 +1,6 @@
 // Desde la raíz: pnpm --filter game-server exec tsx ../web/scripts/check-beta-redis.mjs
 // Usa el tsx del motor y clientes reales. No carga archivos de entorno ni reutiliza Redis.
+// --bridge añade HTTPS y ACL. --load incluye el puente y simula 21 jugadores.
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { spawn, execFileSync } from 'node:child_process'
@@ -10,8 +11,10 @@ import { createServer as createHttpsServer, request } from 'node:https'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import process, { env } from 'node:process'
 import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const host = '127.0.0.1'
 const probe = createServer().listen(0, host)
@@ -21,7 +24,8 @@ await new Promise(resolve => probe.close(resolve))
 
 // Directorio vacío para que tampoco pueda leer una copia RDB preexistente.
 const dir = await mkdtemp(join(tmpdir(), 'mesa-beta-redis-'))
-const useBridge = process.argv.includes('--bridge')
+const load = process.argv.includes('--load')
+const useBridge = load || process.argv.includes('--bridge')
 const bridgePassword = randomBytes(32).toString('hex')
 const password = randomBytes(32).toString('hex')
 const server = spawn('redis-server', ['-'], {
@@ -35,7 +39,7 @@ const stop = () => server.kill('SIGTERM')
 process.once('SIGINT', stop)
 process.once('SIGTERM', stop)
 process.once('exit', stop)
-const timeout = setTimeout(stop, 15_000)
+const timeout = setTimeout(stop, load ? 45_000 : 15_000)
 
 async function ready() {
   await started
@@ -92,6 +96,106 @@ async function exercise() {
     game.disconnect()
     globalThis.redis?.disconnect()
   }
+}
+
+// Se mide el viaje HTTPS completo hasta recibir el cuerpo en loopback. No se
+// guardan identificadores, cabeceras, valores de Redis ni cuerpos de petición.
+async function measure(fase, jugadores, solicitudes, exercise) {
+  const localFetch = globalThis.fetch
+  const elapsed = []
+  const http = { 200: 0, 429: 0, 503: 0 }
+  globalThis.fetch = async (...args) => {
+    const start = performance.now()
+    const response = await localFetch(...args)
+    elapsed.push(performance.now() - start)
+    http[response.status] = (http[response.status] ?? 0) + 1
+    return response
+  }
+  try {
+    await exercise()
+    assert.equal(elapsed.length, solicitudes, 'Cantidad inesperada de llamadas al puente')
+    assert.equal(http[200] + http[429] + http[503], solicitudes, 'Respuesta HTTP inesperada')
+    elapsed.sort((a, b) => a - b)
+    const percentile = p => Number(elapsed[Math.ceil(p * solicitudes) - 1].toFixed(2))
+    process.stdout.write(JSON.stringify({
+      fase, jugadores, solicitudes, http, p50Ms: percentile(0.5), p95Ms: percentile(0.95), maxMs: percentile(1),
+    }) + '\n')
+    return http
+  } finally {
+    globalThis.fetch = localFetch
+  }
+}
+
+async function exerciseLoad(web, game, restricted, checkRateLimit) {
+  // Tres mesas de siete. El puente tiene una ventana fija de 200 solicitudes
+  // por segundo. Separar las fases para no mezclar sus cuotas.
+  const players = Array.from({ length: 21 }, (_, i) => {
+    const id = randomUUID()
+    const room = Math.floor(i / 7)
+    return {
+      id, phone: '+570' + String(i).padStart(9, '0'),
+      sms: 'beta_sms:register:' + id, pin: 'beta_pin:register:' + id,
+      mute: 'voice-muted:mesa-' + room + ':' + id,
+      other: 'voice-muted:mesa-' + ((room + 1) % 3) + ':' + id,
+      counter: 'auth:carga:' + id, confirmed: 0,
+    }
+  })
+  const nextWindow = () => delay(1010 - Date.now() % 1000)
+  const n = players.length
+  await nextWindow()
+  const normal = await measure('flujo', n, n * 10, async () => {
+    await Promise.all(players.map(async p => {
+      assert.equal(await web.setex(p.sms, 600, p.phone), 'OK')
+      assert.equal(await web.get(p.sms), p.phone)
+      assert.equal(await web.expire(p.sms, 600), true)
+      assert.equal(await web.consume(p.sms), p.phone)
+      assert.equal(await web.setex(p.pin, 600, p.id), 'OK')
+      await game.setex(p.mute, 60, '1')
+    }))
+    await nextWindow()
+    await Promise.all(players.map(async p => {
+      assert.equal(await web.consume(p.pin), p.id)
+      assert.equal(await web.consume(p.pin), null)
+      assert.equal(await web.get(p.mute), '1')
+      assert.equal(await web.get(p.other), null)
+      await game.del(p.mute)
+      assert.equal(await web.get(p.mute), null)
+    }))
+  })
+  assert.equal(normal[200], n * 10)
+
+  // Cada confirmación debe corresponder a un incremento, incluso al perder
+  // la conexión del puente. El cliente del motor sigue conectado al mismo Redis.
+  async function counters(phase, attempts) {
+    await nextWindow()
+    const second = Math.floor(Date.now() / 1000)
+    let accepted = 0
+    const http = await measure(phase, n, n * attempts, async () => {
+      await Promise.all(players.map(async p => {
+        for (let i = 0; i < attempts; i++) {
+          if ((await checkRateLimit(p.counter, 20, 60)).success) {
+            p.confirmed++
+            accepted++
+          }
+        }
+        assert.equal(Number(await game.get(p.counter)), p.confirmed, 'El contador difiere de las confirmaciones')
+      }))
+    })
+    assert.equal(http[200], accepted)
+    // Si la ráfaga cruza de segundo la cuota se renueva en mitad del ensayo.
+    if (phase === 'rafaga' && Math.floor(Date.now() / 1000) === second) {
+      assert.equal(http[429], n * attempts - 200)
+    }
+    return http
+  }
+  const peak = await counters('rafaga', 10)
+  assert.equal(peak[503], 0)
+  const disconnected = once(restricted, 'end', { signal: AbortSignal.timeout(3000) })
+  restricted.disconnect()
+  await disconnected
+  assert.equal((await counters('desconexion', 1))[503], n)
+  await restricted.connect()
+  assert.equal((await counters('vuelta', 1))[200], n)
 }
 
 // Adaptador de prueba para loopback. La CA efímera solo se admite en esta
@@ -185,6 +289,7 @@ async function exerciseBridge() {
     env.MESA_BETA_ACCESS_SECRET = 'incorrecta'.repeat(5)
     await assert.rejects(web.get(sms),/Conexión privada/)
     env.MESA_BETA_ACCESS_SECRET = access
+    if (load) await exerciseLoad(web, game, restricted, checkRateLimit)
     restricted.disconnect()
     await assert.rejects(checkDistributedRateLimit('auth:ensayo',2,60),/Conexión privada/)
     assert.equal((await checkRateLimit('auth:ensayo',2,60)).success,false)

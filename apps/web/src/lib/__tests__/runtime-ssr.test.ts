@@ -41,6 +41,15 @@ describe('entornos de ejecución de la mesa', () => {
     await import('../colyseus')
     expect(Client).toHaveBeenCalledWith(expected)
   })
+
+  it('usa el motor del servidor al renderizar con una dirección pública anterior', async () => {
+    process.env.GAME_SERVER_URL = 'https://actual.example'
+    process.env.NEXT_PUBLIC_GAME_SERVER_URL = 'https://anterior.example'
+    const Client = jest.fn()
+    jest.doMock('@colyseus/sdk', () => ({ Client }))
+    await import('../colyseus')
+    expect(Client).toHaveBeenCalledWith('https://actual.example')
+  })
 })
 
 it('resuelve localhost en HTTP mediante la interfaz de bucle local', async () => {

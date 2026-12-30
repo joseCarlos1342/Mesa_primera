@@ -1,5 +1,6 @@
 import { useContext } from 'react'
-import { InviteOnly } from '@/components/auth/invite-only'
+import { InviteOnly, RegistrationNotice } from '@/components/auth/invite-only'
+import { betaCampaignClock } from '@/lib/security/beta-campaign'
 import { render, screen, within } from '@testing-library/react'
 import AuthLayout from '../(auth)/layout'
 import * as login from '../(auth)/login/player/layout'
@@ -13,13 +14,21 @@ import LegalLayout from '../(legal)/layout'
 import PlayLayout from '../play/layout'
 import { LOCAL_LOCATION } from '@/components/landing/landingLocation'
 
+jest.mock('@/lib/security/beta-campaign', () => ({
+  betaCampaignClock: jest.fn().mockResolvedValue({ phase: 'preview' }),
+}))
+jest.mock('@/components/landing/beta-refresh', () => ({
+  BetaRefresh: ({ nextMs }: { nextMs: number }) => <span data-testid="reloj">{nextMs}</span>,
+}))
+
 describe('Páginas públicas y pasos privados', () => {
   it.each([
     ['login/player', login],
     ['register/player', register],
-  ] as const)('la ruta de navegación de %s coincide con el enlace canónico', (path, page) => {
+  ] as const)('la ruta de navegación de %s coincide con el enlace canónico', async (path, page) => {
     const Layout = page.default
-    const { container } = render(<AuthLayout><Layout><main>Acceso</main></Layout></AuthLayout>)
+    const content = await Layout({ children: <main>Acceso</main> })
+    const { container } = render(<AuthLayout>{content}</AuthLayout>)
     expect(screen.getByRole('main')).toHaveTextContent('Acceso')
     const canonical = 'https://primerariveradalos4ases.com/' + path
     expect(page.metadata.alternates?.canonical).toBe(canonical)
@@ -71,16 +80,35 @@ describe('Acceso a la campaña', () => {
   afterEach(() => jest.restoreAllMocks())
 
   function Formulario() {
-    return useContext(InviteOnly) ? <input aria-label="Invitación" /> : null
+    const inviteOnly = useContext(InviteOnly)
+    return useContext(RegistrationNotice) ?? (inviteOnly ? <input aria-label="Invitación" /> : null)
   }
+
+  it('con registro cerrado y campaña activa permite volver a ingresar sin solicitar una cuenta', async () => {
+    jest.replaceProperty(process, 'env', { NODE_ENV: 'test', BETA_REGISTRATION_MODE: 'closed' })
+    jest.mocked(betaCampaignClock).mockResolvedValueOnce({ phase: 'open', nextMs: 200 })
+    render(await register.default({ children: <Formulario /> }))
+    expect(screen.getByRole('heading', { name: 'El registro está en pausa' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login/player')
+    expect(screen.getAllByTestId('reloj')).toHaveLength(1)
+  })
+
+  it('el cierre sustituye el alta inicial y conserva el paso de clave', async () => {
+    jest.mocked(betaCampaignClock).mockResolvedValueOnce({ phase: 'ended' })
+    render(await register.default({ children: <><Formulario /><p>Clave pendiente</p></> }))
+    expect(screen.getByRole('heading', { name: 'La Beta 1 terminó' })).toBeVisible()
+    expect(screen.getByText('Clave pendiente')).toBeVisible()
+    expect(screen.queryByTestId('reloj')).toBeNull()
+  })
 
   it.each([
     ['invite_only', true],
     ['open', false],
-  ] as const)('propaga el requisito de invitación en modo %s', (mode, required) => {
+  ] as const)('propaga el requisito de invitación en modo %s', async (mode, required) => {
     jest.replaceProperty(process, 'env', { NODE_ENV: 'test', BETA_REGISTRATION_MODE: mode })
-    const Layout = register.default
-    render(<Layout><Formulario /></Layout>)
+    jest.mocked(betaCampaignClock).mockResolvedValueOnce({ phase: 'open', nextMs: 451 })
+    render(await register.default({ children: <Formulario /> }))
+    expect(screen.getByTestId('reloj')).toHaveTextContent('451')
     expect(Boolean(screen.queryByRole('textbox', { name: 'Invitación' }))).toBe(required)
   })
 })

@@ -28,7 +28,8 @@ TESTS = ROOT / 'supabase/tests'
 
 # Los contratos históricos que exigen depósitos, ajustes o transferencias
 # reales se ensayan sobre el último esquema que permite esas operaciones.
-BETA_ONLY = {'20261216195121_beta1_session_device.sql',
+BETA_ONLY = {'20261229103340_beta1_campaign_clock.sql',
+             '20261216195121_beta1_session_device.sql',
              '20261216024310_beta1_sms_admission.sql', '20261216030326_beta1_sms_budget.sql',
              '20261214205130_beta1_demo_economy.sql', '20261214212401_beta1_reserve_seat.sql',
              '20261214231006_beta1_demo_transfer.sql', '20261214234803_beta1_hand_limit.sql',
@@ -38,7 +39,10 @@ BETA_ONLY = {'20261216195121_beta1_session_device.sql',
              '20261215041003_beta1_settlement_review.sql',
              '20261215124930_admin_operaciones_b1.sql', '20261215155113_admin_room_commands_b1.sql',
              '20261215165301_admin_recovery_b1.sql', '20261215231249_admin_recovery_proof_b1.sql',
-             '20261216023333_referencias_beta1.sql'}
+             '20261216023333_referencias_beta1.sql',
+             '20261229115139_beta1_integridad_partidas.sql',
+             '20261229120846_beta1_revision_alertas.sql',
+             '20261229131407_confirmar_envio_beta1.sql'}
 REAL_FIXTURES = {
     'pique_test', 'nextturn_test', 'ledger_fence_test', 'hand_cancel_test',
     'hand_cancel_races', 'hand_cancel_pique', 'ledger_append_only',
@@ -48,6 +52,7 @@ REAL_FIXTURES = {
 # Pruebas que se ejecutan tras las migraciones: (archivo, base). Las de una misma
 # base comparten estado y se ejecutan en este orden.
 SUITE = [
+    ('20261229103340_beta1_campaign_clock.test.sql', 'beta_clock'),
     ('20261216023333_referencias_beta1.test.sql', 'referencias'),
     ('20261215231249_admin_recovery_proof_b1.test.sql', 'recovery_proof'),
     ('20261215155113_admin_room_commands_b1_races.test.sql', 'room_commands'),
@@ -62,6 +67,8 @@ SUITE = [
     ('20261203000000_apply_recovered_replacements.test.sql', 'nextturn_test'),
     ('20261203000000_recovered_replacements_oracle.test.sql', 'replacements_oracle'),
     ('20261122000000_fence_game_ledger.test.sql', 'ledger_fence_test'),
+    ('20261229123038_validar_recibo_premio.test.sql', 'pot_receipts_test'),
+    ('20261229123038_validar_recibo_premio_races.test.sql', 'pot_receipts_races'),
     ('20261201000000_restore_admin_aggregate_rpcs.test.sql', 'admin_rpcs_test'),
     ('20261201010000_cancel_active_hand.test.sql', 'hand_cancel_test'),
     ('20261201010001_cancel_active_hand_races.test.sql', 'hand_cancel_races'),
@@ -69,8 +76,15 @@ SUITE = [
     ('20261204000000_ledger_append_only_trigger.test.sql', 'ledger_append_only'),
     ('20261205000000_safe_player_transfers.test.sql', 'transfers_test'),
     ('20261205000001_safe_player_transfers_races.test.sql', 'transfers_races'),
+    ('20261229131030_proteger_recibos_transferencias.test.sql', 'transfer_privacy'),
+    ('20261229131327_validar_asientos_envio.test.sql', 'transfer_proofs'),
+    ('20261229131407_confirmar_envio_beta1.test.sql', 'transfer_write'),
+    ('20261229131407_confirmar_envio_beta1_races.test.sql', 'transfer_write_races'),
     ('20261206000000_fix_integrity_rpc_grants.test.sql', 'integrity_rpcs_test'),
     ('20261216195121_beta1_session_device.test.sql', 'session_device_test'),
+    ('20261229115139_beta1_integridad_partidas_races.test.sql', 'beta_integrity'),
+    ('20261229120846_beta1_revision_alertas.test.sql', 'beta_alert_feed'),
+    ('20261229120846_beta1_revision_alertas_races.test.sql', 'beta_reviews_races'),
     ('20261213000000_profile_privacy.test.sql', 'profile_privacy_test'),
     ('20261213184434_admin_aal2_guards.test.sql', 'aal2_races'),
     ('20261213185901_replay_rpc_only.test.sql', 'replay_rpc_test'),

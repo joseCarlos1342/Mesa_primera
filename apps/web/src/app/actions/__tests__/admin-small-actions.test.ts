@@ -1,4 +1,4 @@
-import { getServerAlerts, getUnresolvedAlertCount, resolveAlert } from '../admin-server-alerts'
+import { getServerAlerts, getUnresolvedAlertCount, resolveAlert, reviewCollusion } from '../admin-server-alerts'
 import { getRulebook, updateRulebook } from '../admin-settings'
 import { generateSupervisionToken } from '../admin-supervision'
 import { createClient } from '@/utils/supabase/server'
@@ -64,65 +64,84 @@ describe('admin server alert actions', () => {
     expect(db.from).not.toHaveBeenCalledWith('server_alerts')
   })
 
-  it('proyecta referencias de una alerta por id sin inventar sala', async () => {
-    const id = '71000000-0000-4000-8100-000000000010'
-    const eq = jest.fn().mockResolvedValue({ data: [{ id, room_id: null, game_id: 'g1' }], error: null })
-    const query = { select: () => ({ order: () => ({ limit: () => ({ eq }) }) }) }
-    const rpc = jest.fn().mockResolvedValueOnce({ data: { [id]: 'ALE-1' } }).mockResolvedValueOnce({ data: { g1: 'MAN-1' } })
-    const db = { ...queuedSupabase({ profiles: [roleQuery()], server_alerts: [query] }), rpc }
+  it('consulta en la base con filtros, un cursor preciso y sin enviar metadatos ajenos', async () => {
+    const cursor = { id: '31000000-0000-4000-8000-000000000001', created_at: '2026-12-21T10:00:00.123456+00:00' }
+    const alert = {
+      ...cursor, severity: 'warning', category: 'system', title: 'Consulta', message: null,
+      metadata: {}, room_id: 'sala', game_id: null, player_id: null, resolved: false,
+      resolved_at: null, resolved_by: null,
+    }
+    const rpc = jest.fn().mockResolvedValue({ error: null, data: {
+      items: [{ ...alert, metadata: { interno: 'omitido' } }], categories: ['system'], more: false,
+    } })
+    const db = { ...queuedSupabase({ profiles: [roleQuery()] }), rpc }
     ;(createClient as jest.Mock).mockResolvedValue(db)
-    await expect(getServerAlerts(1, id)).resolves.toEqual([{
-      id, room_id: null, game_id: 'g1', display_reference: 'ALE-1', game_reference: 'MAN-1', room_reference: undefined,
-    }])
-    expect(eq).toHaveBeenCalledWith('id', id)
-    expect(rpc).toHaveBeenCalledTimes(2)
+    await expect(getServerAlerts({ query: '  sala  ', category: 'system', severity: 'warning', showResolved: true, before: cursor }))
+      .resolves.toEqual({ items: [alert], categories: ['system'], more: false })
+    expect(rpc).toHaveBeenCalledWith('admin_alert_feed', {
+      p_query: 'sala', p_severity: 'warning', p_category: 'system', p_resolved: true,
+      p_before_at: cursor.created_at, p_before_id: cursor.id, p_focus_id: null,
+    })
+    expect(db.from).not.toHaveBeenCalledWith('server_alerts')
   })
 
-  it('lista alertas del servidor para admins con límite explícito', async () => {
-    const alerts = [
-      {
-        id: 'alert-1',
-        severity: 'critical',
-        category: 'room',
-        title: 'Room stalled',
-        message: null,
-        metadata: {},
-        room_id: 'room-1',
-        game_id: null,
-        player_id: null,
-        resolved: false,
-        resolved_at: null,
-        resolved_by: null,
-        created_at: '2026-01-01T00:00:00.000Z',
-      },
-    ]
-    const limit = jest.fn().mockResolvedValue({ data: alerts, error: null })
-    const order = jest.fn().mockReturnValue({ limit })
-    const select = jest.fn().mockReturnValue({ order })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      server_alerts: [{ select }],
-    })
-    ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(getServerAlerts(25)).resolves.toEqual(alerts)
-    expect(supabase.from).toHaveBeenCalledWith('server_alerts')
-    expect(order).toHaveBeenCalledWith('created_at', { ascending: false })
-    expect(limit).toHaveBeenCalledWith(25)
+  it('conserva la tercera cuenta de la alerta sin propagar otros datos de la transferencia', async () => {
+    const alert = {
+      id: '31000000-0000-4000-8000-000000000001', created_at: '2026-12-21T10:00:00.123456+00:00',
+      severity: 'critical', category: 'collusion', title: 'Revisar tres cuentas', message: null,
+      metadata: { player_1: 'primera', player_2: 'segunda', player_3: 'tercera' },
+      room_id: null, game_id: null, player_id: null, resolved: false, resolved_at: null, resolved_by: null,
+    }
+    const rpc = jest.fn().mockResolvedValue({ error: null, data: {
+      items: [{ ...alert, metadata: { ...alert.metadata, operation_id: 'privado' } }], categories: ['collusion'], more: false,
+    } })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }), rpc })
+    await expect(getServerAlerts({ query: 'tercera' })).resolves.toEqual({ items: [alert], categories: ['collusion'], more: false })
   })
 
-  it('devuelve lista vacia cuando no hay alertas del servidor', async () => {
-    const limit = jest.fn().mockResolvedValue({ data: null, error: null })
-    const order = jest.fn().mockReturnValue({ limit })
-    const select = jest.fn().mockReturnValue({ order })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      server_alerts: [{ select }],
+  it('en la primera consulta solo pide pendientes sin limitar el historial por fecha', async () => {
+    const data = { items: [], categories: [], more: false }
+    const rpc = jest.fn().mockResolvedValue({ data, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }), rpc })
+    await expect(getServerAlerts()).resolves.toEqual(data)
+    expect(rpc).toHaveBeenCalledWith('admin_alert_feed', {
+      p_query: '', p_severity: 'all', p_category: 'all', p_resolved: false,
+      p_before_at: null, p_before_id: null, p_focus_id: null,
     })
-    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+  })
 
-    await expect(getServerAlerts()).resolves.toEqual([])
-    expect(limit).toHaveBeenCalledWith(100)
+  it('conserva los códigos verificados y exige un identificador exacto al abrir desde Consultas', async () => {
+    const id = '31000000-0000-4000-8000-000000000001'
+    const item = {
+      id, created_at: '2026-12-21T10:00:00.123456+00:00', category: 'system', severity: 'info',
+      title: 'Historial', message: null, metadata: {}, resolved: true, resolved_by: null, resolved_at: null,
+      room_id: 'sala', game_id: 'mano', player_id: null,
+      display_reference: 'ALE-27', room_reference: 'SAL-12', game_reference: 'MAN-49',
+    }
+    const data = { items: [item], categories: ['system'], more: false }
+    const rpc = jest.fn().mockResolvedValue({ data, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }), rpc })
+    await expect(getServerAlerts({ focusId: 'no válido' })).rejects.toThrow()
+    expect(rpc).not.toHaveBeenCalled()
+    await expect(getServerAlerts({ focusId: id, showResolved: true })).resolves.toEqual(data)
+    expect(rpc).toHaveBeenCalledWith('admin_alert_feed', expect.objectContaining({ p_focus_id: id, p_resolved: true }))
+  })
+
+  it('rechaza filtros no válidos y cursores parciales antes de consultar la base', async () => {
+    const rpc = jest.fn()
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery(),roleQuery()] }), rpc })
+    await expect(getServerAlerts({ query: 'a'.repeat(161) })).rejects.toThrow()
+    await expect(getServerAlerts({ before: { id: 'abc', created_at: 'mañana' } })).rejects.toThrow()
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('distingue una respuesta inválida y un error de una lista vacía', async () => {
+    const rpc = jest.fn()
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: { items: [], categories: [], more: false }, error: { message: 'Denegado' } })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery(), roleQuery()] }), rpc })
+    await expect(getServerAlerts()).rejects.toThrow()
+    await expect(getServerAlerts()).rejects.toEqual({ message: 'Denegado' })
   })
 
   it('rechaza consultas de alertas sin usuario autenticado', async () => {
@@ -140,19 +159,6 @@ describe('admin server alert actions', () => {
     expect(supabase.from).not.toHaveBeenCalledWith('server_alerts')
   })
 
-  it('propaga errores al listar alertas del servidor', async () => {
-    const limit = jest.fn().mockResolvedValue({ data: null, error: { message: 'Alertas no disponibles' } })
-    const order = jest.fn().mockReturnValue({ limit })
-    const select = jest.fn().mockReturnValue({ order })
-    const supabase = queuedSupabase({
-      profiles: [roleQuery('admin')],
-      server_alerts: [{ select }],
-    })
-    ;(createClient as jest.Mock).mockResolvedValue(supabase)
-
-    await expect(getServerAlerts()).rejects.toEqual({ message: 'Alertas no disponibles' })
-  })
-
   it('resuelve y audita la alerta en la misma transacción y devuelve la fecha confirmada', async () => {
     const rpc = jest.fn().mockResolvedValue({ error: null, data: '2026-12-15T02:15:18Z' })
     const supabase = { ...queuedSupabase({ profiles: [roleQuery('admin')] }), rpc }
@@ -168,6 +174,52 @@ describe('admin server alert actions', () => {
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
     await expect(resolveAlert('71000000-0000-4000-8100-000000000010')).rejects.toThrow(/confirmar/)
     expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  const alertId = '71000000-0000-4000-8100-000000000010'
+  const caseId = '81000000-0000-4000-8100-000000000012'
+  const receipt = { outcome: 'investigation', case_id: caseId, resolved_at: '2026-12-29T02:15:18.123456+00:00' }
+
+  it('solo envía el aviso y la decisión y exige un recibo confirmado', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: { ...receipt, internal: 'privado' }, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }), rpc })
+    await expect(reviewCollusion(alertId, 'investigation')).resolves.toEqual(receipt)
+    expect(rpc.mock.calls).toEqual([['admin_review_collusion', { p_alert_id: alertId, p_outcome: 'investigation' }]])
+    expect(logAdminAction).not.toHaveBeenCalled()
+  })
+
+  it('rechaza entradas inválidas antes de consultar y exige segundo factor', async () => {
+    const auth = buildAuth()
+    auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: 'aal1' } })
+    const rpc = jest.fn()
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }, auth), rpc })
+    await expect(reviewCollusion('invalido', 'insufficient')).rejects.toThrow()
+    // @ts-expect-error simula una llamada externa sin el tipo del formulario
+    await expect(reviewCollusion(alertId, 'suspend')).rejects.toThrow()
+    expect(createClient).not.toHaveBeenCalled()
+    await expect(reviewCollusion(alertId, 'no_evidence')).rejects.toThrow(/multifactor/)
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('distingue una resolución concurrente de un cierre sin investigación', async () => {
+    const closed = { ...receipt, outcome: 'insufficient', case_id: null }
+    const rpc = jest.fn().mockResolvedValueOnce({ data: null, error: { code: 'P0409' } })
+      .mockResolvedValueOnce({ data: closed, error: null })
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery(), roleQuery()] }), rpc })
+    await expect(reviewCollusion(alertId, 'no_evidence')).resolves.toBeNull()
+    await expect(reviewCollusion(alertId, 'insufficient')).resolves.toEqual(closed)
+  })
+
+  it.each([
+    { data: receipt, error: { message: 'interno' } },
+    { data: { ...receipt, resolved_at: null } },
+    { data: { ...receipt, outcome: 'insufficient' } },
+    { data: { ...receipt, case_id: null } },
+    { data: { ...receipt, case_id: '../otro' } },
+  ])('no confirma una investigación con error o recibo incoherente %#', async result => {
+    const rpc = jest.fn().mockResolvedValue(result)
+    ;(createClient as jest.Mock).mockResolvedValue({ ...queuedSupabase({ profiles: [roleQuery()] }), rpc })
+    await expect(reviewCollusion(alertId, 'investigation')).rejects.toThrow(/confirmar/)
   })
 
   it('cuenta cero alertas sin resolver cuando Supabase devuelve count null', async () => {

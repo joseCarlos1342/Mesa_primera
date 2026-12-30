@@ -7,19 +7,18 @@
 
 **Motor multijugador en tiempo real para la Primera tradicional con baraja española**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/joseCarlos1342/Mesa_primera/main.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/joseCarlos1342/Mesa_primera/actions/workflows/main.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/joseCarlos1342/Mesa_primera/main.yml?branch=beta1-demo&style=for-the-badge&label=CI)](https://github.com/joseCarlos1342/Mesa_primera/actions/workflows/main.yml)
 ![Node](https://img.shields.io/badge/Node.js-24_LTS-3c873a?style=for-the-badge&logo=node.js&logoColor=white)
 ![pnpm](https://img.shields.io/badge/pnpm-11-f69220?style=for-the-badge&logo=pnpm&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178c6?style=for-the-badge&logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16.4-black?style=for-the-badge&logo=next.js&logoColor=white)
 ![Colyseus](https://img.shields.io/badge/Colyseus-0.18-6c5ce7?style=for-the-badge)
 ![Supabase](https://img.shields.io/badge/Supabase-Postgres_+_RLS-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-3.931-success?style=for-the-badge)
 
 [Visión general](#visión-general) ·
 [Arquitectura](#arquitectura) ·
 [Cómo funciona una mano](#cómo-funciona-una-mano) ·
-[Dinero y seguridad](#dinero-y-seguridad) ·
+[Fichas y seguridad](#fichas-y-seguridad) ·
 [Puesta en marcha](#puesta-en-marcha) ·
 [Calidad](#calidad) ·
 [Estado](#estado-del-proyecto)
@@ -30,7 +29,7 @@
 
 ## Visión general
 
-Mesa de Primera lleva a la web el juego de cartas colombiano **Primera** para el club *Primera Riverada los 4 Ases* (Neiva): mesas en tiempo real, dinero real con trazabilidad completa y un panel de administración que no puede ver las manos en juego.
+Mesa de Primera lleva a la web el juego de cartas colombiano **Primera** para el club *Primera Riverada los 4 Ases* (Neiva). El motor gestiona las mesas en tiempo real y el panel administrativo protege la privacidad de las manos activas. La campaña Beta 1 usa fichas de prueba. La operación con dinero real requiere una publicación comercial independiente.
 
 <table>
 <tr>
@@ -63,7 +62,7 @@ El asiento se recupera por identidad, sin jugadores fantasma ni cobros por la de
 <td valign="top">
 
 **Recuperación tras caída**<br/>
-Checkpoints versionados, un único sucesor con *fencing* y repartos idempotentes.
+El motor guarda puntos de control. La reanudación automática sigue bloqueada hasta validar la conciliación.
 
 </td>
 <td valign="top">
@@ -76,7 +75,7 @@ PWA con botones grandes, alto contraste y pocos niveles de navegación.
 </table>
 
 <div align="center">
-<img src="apps/web/public/tutorials/first-game-poster.jpg" alt="Mano real en la mesa de la PWA, del tutorial de primera partida" width="720" />
+<img src="apps/web/public/noprecache/guias-beta1/first-game-poster.jpg" alt="Mano real en la mesa de la PWA, del tutorial de primera partida" width="720" />
 <br/><sub>Fotograma del tutorial «Cómo jugar tu primera partida», grabado sobre la app real</sub>
 </div>
 
@@ -153,9 +152,9 @@ stateDiagram-v2
 - **Jerarquía de manos:** Segunda > Chivo > Primera > Puntos. La Mano activa suma +1 y un empate residual divide el pozo.
 - **Barajado:** Fisher-Yates con `crypto.randomBytes`. El estado del RNG queda en el replay de cada mano.
 - **Reconexión:** el asiento se conserva 60 s y se recupera por identidad, nunca solo por dispositivo. Mientras tanto el jugador no se convierte en pasador ni se le cobra banda.
-- **Sala de espera:** quien se queda sin saldo tiene 60 s para recargar (mínimo $10.000, en múltiplos de $1.000) o mirar la mesa, si los demás lo aprueban por unanimidad.
+- **Sala de espera.** Antes de la cuenta atrás puedes enviar fichas una sola vez a otra persona de la misma sala. Para usar la [recarga gratuita](docs/product/player/README.md#3-billetera), termina la mano y sal de la mesa.
 
-## Dinero y seguridad
+## Fichas y seguridad
 
 ```mermaid
 sequenceDiagram
@@ -173,9 +172,9 @@ sequenceDiagram
   DB-->>M: premio bruto y comisión, en una transacción
 ```
 
-- **Ledger inmutable:** `ledger` y los registros de liquidación son de solo inserción, protegidos con triggers. Las operaciones se identifican por referencia y un reintento nunca duplica un movimiento.
+- **Ledger inmutable.** Los asientos se conservan y cualquier corrección se registra como un movimiento compensatorio. Las operaciones se identifican por referencia y un reintento nunca duplica un movimiento.
 - **Fail-closed:** si la base no confirma una operación, la mesa se bloquea para revisión manual y no toca las fichas.
-- **Cancelación de mano (E-010):** al expulsar a un jugador en plena mano, una sola transacción devuelve los aportes pendientes. La banda no se devuelve y un pique ya pagado se respeta. Si un pozo se pagó a medias, se remite a revisión manual.
+- **Cancelación de mano (E-010):** al expulsar a un jugador en plena mano, una sola transacción devuelve los aportes pendientes. La banda no se devuelve y un pique ya pagado se respeta. Si el pozo principal ya se pagó o la liquidación quedó incompleta, el caso pasa a revisión manual.
 - **Recuperación tras caída:** checkpoints versionados, un único sucesor con *fencing* y descarte y reparto de reemplazos idempotentes en una sala privada. La reanudación con dinero sigue desactivada hasta completar su validación de extremo a extremo.
 - **Administración:** MFA (AAL2) exigida también dentro de la base en las RPC sensibles, creación auditada de mesas y conciliación antes de cualquier cierre o reembolso.
 
@@ -218,12 +217,7 @@ La rama `beta1-demo` arranca con `MESA_BETA_TARGET=local`. Para preparar la demo
 
 ## Calidad
 
-| Suite | Herramienta | Resultado actual |
-| :--- | :--- | :--- |
-| Web | Jest 30 | 2.551 pruebas · 99,5 % líneas · 93 % ramas |
-| Motor | Vitest 5 | 1.380 pruebas · 93 % líneas · 84 % ramas |
-| Base de datos | PostgreSQL 18 + dblink | Permisos, carreras entre conexiones e idempotencia |
-| E2E | Playwright | 62 escenarios de interfaz |
+La [guía de pruebas](docs/testing/TESTING.md) registra la cobertura de Jest y Vitest por versión, los ensayos de PostgreSQL y las matrices de Playwright. La certificación de cada entrega requiere tres ejecuciones completas consecutivas sobre el mismo commit.
 
 ```bash
 pnpm --filter web test:coverage
@@ -234,19 +228,15 @@ pnpm --filter game-server exec tsc --noEmit -p tsconfig.json
 pnpm test:e2e
 ```
 
-Durante Beta 1, `dev` integra correcciones y `main` recibe las que superan la revisión. Solo `beta1-demo` puede atender jugadores. Configurar la [publicación controlada](docs/deployment/README.md) antes de integrar. Validar lint, tipos, cobertura, compilación y pruebas de navegador en cada entrega. Los hooks locales ejecutan las suites y validan el mensaje. Usar [Supabase local](docs/testing/TESTING.md) para desarrollar y reproducir fallos. El proyecto en línea está reservado a la campaña.
-
 ## Estado del proyecto
 
-| Área | Estado |
-| :--- | :--- |
-| Web y registro | Portada pública previa. Apertura de Beta 1 pendiente de validación. |
-| Motor de juego, ledger y panel admin | Implementados y probados; aún no abiertos a jugadores reales |
-| Recuperación tras caída | En revisión manual; reanudación con dinero desactivada |
-| Transferencias entre jugadores | Desactivadas |
+**28 de diciembre de 2026 · Beta 1.** La campaña usa fichas de prueba. Los depósitos y retiros están deshabilitados. Durante la campaña, `dev` integra correcciones y solo `beta1-demo` puede atender jugadores. Usar [Supabase local](docs/testing/TESTING.md) para las pruebas de desarrollo.
+
+El parte del 17 de diciembre registró el acceso anticipado a Beta 1. Falta documentar el piloto con tres personas y la ampliación a 21 puestos. Consultar [avances, pendientes y evidencias](docs/README.md) para distinguir las versiones integradas de las verificadas en destino.
 
 ## Documentación
 
+- [Estado por edición y próximos pasos](docs/README.md)
 - [Guía del jugador](docs/product/player/README.md)
 - [Guía del administrador](docs/admin/README.md)
 - [Escenarios del juego](docs/game/GAME_SCENARIOS.md)

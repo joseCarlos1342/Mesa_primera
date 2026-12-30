@@ -1,0 +1,63 @@
+1
+00:00:00,000 --> 00:00:01,540
+Luna — ¡Toño, mire!
+
+2
+00:00:01,540 --> 00:00:03,560
+Luna — Ya tengo dieciséis millones,
+
+3
+00:00:03,560 --> 00:00:05,480
+Luna — ¡y ni he jugado!
+
+4
+00:00:05,700 --> 00:00:07,670
+Toño — Son fichas de prueba.
+
+5
+00:00:07,760 --> 00:00:11,600
+Toño — La beta está prevista para treinta días en total.
+
+6
+00:00:11,900 --> 00:00:13,160
+Toño — Si está jugando,
+
+7
+00:00:13,160 --> 00:00:15,920
+Toño — termine la mano y salga de la mesa.
+
+8
+00:00:15,990 --> 00:00:17,210
+Luna — Voy a Billetera,
+
+9
+00:00:17,210 --> 00:00:19,480
+Luna — toco «Recargar fichas demo»…
+
+10
+00:00:19,480 --> 00:00:21,760
+Luna — ¡Otros dieciséis millones!
+
+11
+00:00:21,900 --> 00:00:24,010
+Toño — Toque «Confirmar recarga».
+
+12
+00:00:24,010 --> 00:00:27,000
+Toño — Es gratis, una sola vez en toda la beta.
+
+13
+00:00:27,020 --> 00:00:28,180
+Luna — ¡Ahora sí!
+
+14
+00:00:28,180 --> 00:00:31,040
+Luna — ¡Treinta y dos millones de fichas de prueba!
+
+15
+00:00:31,220 --> 00:00:34,380
+Toño — También puede enviar hasta cincuenta mil fichas,
+
+16
+00:00:34,380 --> 00:00:37,000
+Toño — una vez en toda la beta.

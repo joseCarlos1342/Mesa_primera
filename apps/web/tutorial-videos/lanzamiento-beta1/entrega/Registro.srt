@@ -1,0 +1,55 @@
+1
+00:00:00,000 --> 00:00:03,430
+Toño — Ahora toque «Crear cuenta gratis».
+
+2
+00:00:03,850 --> 00:00:06,100
+Toño — Escriba su nombre real,
+
+3
+00:00:06,100 --> 00:00:08,470
+Toño — el apodo que verán sus amigos
+
+4
+00:00:08,470 --> 00:00:10,650
+Toño — y su celular.
+
+5
+00:00:10,860 --> 00:00:12,830
+Luna — Elijo mi avatar.
+
+6
+00:00:12,830 --> 00:00:15,860
+Luna — ¿Y si no tengo código de invitación?
+
+7
+00:00:15,860 --> 00:00:17,240
+Toño — Déjelo vacío.
+
+8
+00:00:17,240 --> 00:00:20,060
+Toño — Confirme que tiene 18 años o más.
+
+9
+00:00:20,060 --> 00:00:23,020
+Toño — Lea y acepte los términos de la beta.
+
+10
+00:00:23,020 --> 00:00:25,700
+Luna — Toco «Reclamar mi lugar».
+
+11
+00:00:25,850 --> 00:00:28,320
+Toño — Escriba el código del mensaje de texto
+
+12
+00:00:28,320 --> 00:00:30,760
+Toño — y toque «Confirmar código».
+
+13
+00:00:30,910 --> 00:00:33,040
+Toño — Cree su clave de seis dígitos,
+
+14
+00:00:33,040 --> 00:00:35,880
+Toño — repítala y toque «Guardar mi clave».

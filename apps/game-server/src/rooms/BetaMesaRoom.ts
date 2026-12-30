@@ -59,6 +59,7 @@ const openTables = new Set<string>();
 export class BetaMesaRoom extends MesaRoom {
   private admissionClosed = false;
   private readonly joining = new Set<string>();
+  private readonly joiningSpectators = new Set<string>();
   override readonly sessions: BetaSessionGuard = new BetaSessionGuard(this, reapplyVoiceMute);
 
   override async onAuth(client: Client, options: Record<string, unknown>) {
@@ -74,15 +75,26 @@ export class BetaMesaRoom extends MesaRoom {
   }
 
   override async onJoin(client: Client, options: Record<string, unknown>) {
-    if (options?.spectator === true) return super.onJoin(client, options);
-    const id = options?.userId;
-    if (typeof id !== 'string' || !id || this.joining.has(id)) throw new Error('Ingreso no disponible');
     // El token corto puede haberse consumido aunque la plaza siga en gracia.
     // Reservar antes del primer await y contar cada identidad una sola vez.
     const occupied = new Set(this.joining);
     for (const player of this.state.players.values()) occupied.add(player.supabaseUserId);
+    // Los transportes temporales solo sustituyen conexiones de titulares.
+    const observers = new Set([...this.joiningSpectators, ...this.spectators.keys()]);
+    const full = occupied.size + observers.size >= this.state.maxPlayers + 1;
+    if (options?.spectator === true) {
+      if (full) throw new Error('Mesa completa');
+      this.joiningSpectators.add(client.sessionId);
+      try {
+        return await super.onJoin(client, options);
+      } finally {
+        this.joiningSpectators.delete(client.sessionId);
+      }
+    }
+    const id = options?.userId;
+    if (typeof id !== 'string' || !id || this.joining.has(id)) throw new Error('Ingreso no disponible');
     if (options.returnOnly === true && !occupied.has(id)) throw new Error('No hay una reserva vigente para tu cuenta.');
-    if (!occupied.has(id) && occupied.size >= this.state.maxPlayers) throw new Error('Mesa completa');
+    if (!occupied.has(id) && (full || occupied.size >= this.state.maxPlayers)) throw new Error('Mesa completa');
     this.joining.add(id);
     try {
       await super.onJoin(client, options);
@@ -112,9 +124,8 @@ export class BetaMesaRoom extends MesaRoom {
       this.references = await SupabaseService.trackingRoom(this.roomId, config.id, game);
       if (isDraining() || this.admissionClosed) throw new Error(invalidTable);
       await super.onCreate(config);
-      // Colyseus cuenta la reserva de reconexión como un cliente y bloquea
-      // joinById antes de onAuth. Un transporte adicional permite identificar
-      // al titular. Las plazas de juego siguen limitadas por state.maxPlayers.
+      // Conservar un transporte de supervisión o sustitución en caliente.
+      // ConnectionManager añade temporalmente los de las reservas en gracia.
       this.maxClients = config.maxPlayers + 1;
       this.sessionHeartbeat = this.clock.setInterval(() => void this.sessions.reconcile(), 10_000);
       recordRoomEvent(this, 'room_created');

@@ -122,7 +122,7 @@ B1 utiliza fichas de demostración. Los módulos incluyen las respuestas de bloq
 | [admin-sanctions.ts](../../apps/web/src/app/actions/admin-sanctions.ts) | `createSanction`, `revokeSanction`, `getActiveSanctions`, `checkAccountEligibility`, `checkTableAccess` | [admin-sanctions.test.ts](../../apps/web/src/app/actions/__tests__/admin-sanctions.test.ts) |
 | [admin-search.ts](../../apps/web/src/app/actions/admin-search.ts) | `globalSearch` | [admin-search.test.ts](../../apps/web/src/app/actions/__tests__/admin-search.test.ts) |
 | [admin-security.ts](../../apps/web/src/app/actions/admin-security.ts) | `getAdminSecuritySnapshot`, `requestAdminPasswordReset`, `completeAdminPasswordReset`, `requestAdminEmailChange`, `resetAdminTotpFactor`, `rotateAdminRecoveryCodes`, `revokeOtherAdminSessions`, `signOutAllAdminSessions` | [admin-security.test.ts](../../apps/web/src/app/actions/__tests__/admin-security.test.ts) |
-| [admin-server-alerts.ts](../../apps/web/src/app/actions/admin-server-alerts.ts) | `getServerAlerts`, `resolveAlert`, `getUnresolvedAlertCount` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
+| [admin-server-alerts.ts](../../apps/web/src/app/actions/admin-server-alerts.ts) | `getServerAlerts`, `resolveAlert`, `reviewCollusion`, `getUnresolvedAlertCount` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
 | [admin-settings.ts](../../apps/web/src/app/actions/admin-settings.ts) | `getRulebook`, `updateRulebook` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
 | [admin-supervision.ts](../../apps/web/src/app/actions/admin-supervision.ts) | `generateSupervisionToken` | [admin-small-actions.test.ts](../../apps/web/src/app/actions/__tests__/admin-small-actions.test.ts) |
 | [admin-tables.ts](../../apps/web/src/app/actions/admin-tables.ts) | `getTablesList`, `getActiveGames`, `setGameStatus`, `kickPlayer`, `createTable`, `createCustomTable`, `updateTable`, `toggleTableActive`, `deleteTable`, `cleanupStaleGames`, `getTableFinancials`, `getLobbyTables` | [admin-ledger-and-tables.test.ts](../../apps/web/src/app/actions/__tests__/admin-ledger-and-tables.test.ts) |
@@ -172,14 +172,14 @@ También intervienen los siguientes puntos de entrada.
 | `getAdminRecoveryIncidentPage(filters?)` | estado, causa, búsqueda, fechas y cursor opcionales | `Promise<RecoveryIncidentPage>` | Consulta terminal paginada con cursor estable y disponibilidad de replay |
 | `getAdminRecoveryRefunds(gameId)` | UUID de juego | `Promise<AdminRecoveryRefund[]>` | Detalle terminal de refunds con enlaces al ledger, sin `operation_id` ni metadata privada |
 | `reconcileRecoveryRefund({ refundId, reason })` | UUID de refund y motivo operativo | resultado con refund y ledger | Delega la reconciliación idempotente a la RPC; no acepta monto, jugador ni `operation_id` del cliente |
-| `closeRecoveryIncident({ incidentId, reason, confirmed })` | UUID, motivo y confirmación | resultado idempotente | Cierra solo un `manual_review` reconocido, con juego finalizado y todos los refunds completados |
+| `closeRecoveryIncident({ incidentId, reason, confirmed })` | UUID, motivo y confirmación | Respuesta idempotente de un cierre previo o error | Los cierres nuevos están bloqueados |
 | `getAdminRecoveryIncidentExport(filters?)` | filtros terminales | resumen CSV | Fuente de `GET /api/admin/recovery/export`; el Route Handler aplica escape anti-fórmulas y cabeceras de descarga seguras |
 
 La RPC `list_admin_recovery_incidents_v2` solo acepta filtros parametrizados, limita la página en servidor y ordena por `detected_at DESC, game_id DESC`. Conserva Admin Blindness: devuelve únicamente metadata terminal, conteos agregados de refunds y si existe replay; no expone checkpoints, roster ni datos por jugador.
 
 La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el refund, exige incidente terminal y juego finalizado, reutiliza el `operation_id` existente y valida cualquier crédito previo antes de crear uno. Al completarse, enlaza el ledger, marca el refund y registra `recovery_refund_reconciled` en auditoría dentro de la misma transacción.
 
-`close_game_recovery_incident(incidentId, reason)` adquiere el bloqueo del incidente y registra `recovery_incident_closed`. Es irreversible: no cambia refunds ni crea créditos; exige reconocimiento previo y evidencia de ledger para cada refund completado. La alerta de `manual_review` usa `server_alerts.dedupe_key` y solo se emite después de una transición real.
+La [migración de contención](../../supabase/migrations/20261108040000_contener_cierre_recovery.sql) permite a `close_game_recovery_incident` devolver `already_closed` para un incidente terminal ya cerrado. Bloquea todo cierre nuevo, incluso con reconocimiento y devoluciones enlazadas al ledger. Se necesita evidencia financiera verificable y auditada. Conservar el incidente en revisión. La llamada no crea créditos ni modifica devoluciones.
 
 ---
 
@@ -188,6 +188,8 @@ La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el 
 `getUsersList` devuelve perfiles, saldo, dispositivos y estadísticas. `toggleBanStatus` llama a `set_player_ban`.
 
 `adjustUserBalance` rechaza los ajustes en B1.
+
+El resumen y el directorio usan [la misma comparación de dispositivos](../../apps/web/src/lib/admin-shared-devices.ts). Se compara la huella de texto o el campo `hash` del registro JSON, sin incluir la fecha de conexión. Una cuenta se marca una vez si comparte un valor no vacío con otro titular. El directorio consulta lotes de hasta 500 perfiles por fecha e identificador. Si cambia el total, falta un lote o se repite un titular, se interrumpe la consulta para evitar señales parciales. El directorio devuelve `sharesDevice` y excluye las huellas y los identificadores de los dispositivos. Si la consulta del resumen falla o recibe menos filas de las que contó la base, el indicador queda sin verificar. La señal orienta la revisión manual y no activa sanciones.
 
 ### `admin-wallet.ts`
 
@@ -199,14 +201,16 @@ La RPC financiera `reconcile_game_recovery_refund(refundId, reason)` bloquea el 
 
 | Función exportada | Parámetros | Retorno | Descripción |
 |---|---|---|---|
-| `getTablesList(category?)` | `TableCategory?` | `Promise<Table[]>` | Lista mesas y su conteo de partidas |
+| `getTablesList(category?, page?)` | `TableCategory?`, `number?` | `Promise<Table[]>` | Ordena el catálogo paginado por posición y después por identificador. |
 | `getActiveGames()` | — | `Promise<AdminGameView[]>` | Salas del motor con datos operativos |
 | `createTable(input)` | `{ name, max_players?, game_type?, lobby_slot? }` | `Promise<{ success: true }>` | Crea una mesa común con configuración financiera fija |
 | `createCustomTable(input)` | `{ name, max_players, min_entry_cents, min_pique_cents, disabled_chips, game_type? }` | `Promise<{ success: true }>` | Crea una mesa personalizada y valida sus montos y fichas |
 | `updateTable(tableId, data)` | `string`, campos editables de `tables` | `Promise<{ success: true }>` | Actualiza una mesa; bloquea campos financieros en mesas comunes y valida los de mesas personalizadas |
 | `setGameStatus(target, status)` | sala y partida, estado | Confirmación | Pausa, reanuda o cierra la sala |
 | `kickPlayer(target, playerId)` | sala y partida, sesión | Confirmación | Retira a un jugador conforme a E-010 |
-| `getTableFinancials()` | — | `Promise<TableFinancials[]>` | Agregados financieros por mesa (rake, apuestas, créditos) |
+| `getTableFinancials(page?)` | `number?` | `Promise<TableFinancials[]>` | Ordena por última actividad, con los valores nulos al final y el identificador de mesa para desempatar. |
+
+En `/admin/tables`, los parámetros `catalogo` y `resultados` comienzan en 1 y se conservan por separado. La [paginación](../../apps/web/src/lib/admin-pagination.ts) solicita 21 filas por consulta. La vista muestra 20 y usa la última únicamente para decidir si ofrece **Siguiente**. El motor entrega las salas en vivo por una vía independiente.
 
 **Denominaciones de fichas válidas** (`VALID_CHIP_DENOMS`):
 
@@ -257,9 +261,9 @@ const VALID_CHIP_DENOMS = [100000, 200000, 500000, 1000000, 2000000, 5000000] as
 | `createDispute(input)` | título, descripción, tipo, prioridad, fuente, sujetos y referencias opcionales | `Promise<ActionResult<{ id: string }>>` | Crea la investigación mediante `create_admin_investigation`; si recibe `source_query`, resuelve la evidencia de nuevo en el servidor y la base de datos la normaliza |
 | `startDispute(disputeId)` | `string` | `Promise<ActionResult<...>>` | Ejecuta `start_admin_investigation`; toma el admin desde `auth.uid()`, lo asigna y cambia `open` a `investigating` |
 | `resolveDispute(disputeId, resolution)` | `string`, `{ outcome, notes }` | `Promise<ActionResult<...>>` | Cierra desde `investigating` con `no_action`, `warning` o `sanction` |
-| `proposeDisputeCompensation(disputeId, input)` | `string`, `{ userId, amountCents, reason }` | `Promise<ActionResult<...>>` | Registra una compensación propuesta sin tocar el ledger |
-| `cancelDisputeCompensation(disputeId, reason)` | `string`, `string` | `Promise<ActionResult<...>>` | Cancela una propuesta pendiente, conserva un evento auditado y permite proponer una corrección |
-| `approveDisputeCompensation(disputeId)` | `string` | `Promise<ActionResult<...>>` | Confirma la compensación, acredita el ledger de forma atómica/idempotente y resuelve con `compensation` |
+| `proposeDisputeCompensation(disputeId, input)` | `string`, `{ userId, amountCents, reason }` | `Promise<ActionResult<...>>` | Devuelve el error de compensación deshabilitada |
+| `cancelDisputeCompensation(disputeId, reason)` | `string`, `string` | `Promise<ActionResult<...>>` | Devuelve el error de compensación deshabilitada |
+| `approveDisputeCompensation(disputeId)` | `string` | `Promise<ActionResult<...>>` | Devuelve el error de compensación deshabilitada |
 | `dismissDispute(disputeId, reason)` | `string`, `string` | `Promise<ActionResult<...>>` | Cambia `investigating` a `dismissed` con resultado `no_action` |
 | `listDisputes(filters?)` | estado, prioridad, tipo y límite opcionales | `Promise<ActionResult<AdminDisputeCase[]>>` | Filtra por `status`, `priority` e `investigation_type` |
 
@@ -318,9 +322,14 @@ logAdminAction(
 
 | Función exportada | Parámetros | Retorno | Descripción |
 |---|---|---|---|
-| `getServerAlerts(limit?)` | `number = 100` | `Promise<ServerAlert[]>` | Lista alertas del sistema ordenadas por fecha |
-| `resolveAlert(alertId)` | `string` | `Promise<void>` | Marca alerta como resuelta y registra en auditoría |
-| `getUnresolvedAlertCount()` | — | `Promise<number>` | Conteo rápido para el badge del dashboard |
+| `getServerAlerts(input?)` | `AlertFilters` | `Promise<AlertPage>` | Devuelve hasta 50 avisos, categorías, indicador de página siguiente y resumen cuando corresponde |
+| `resolveAlert(alertId)` | `string` | `Promise<string>` | Devuelve la fecha de cierre confirmada por el servidor |
+| `reviewCollusion(alertId, outcome)` | `string`, `ReviewOutcome` | `Promise<ReviewReceipt \| null>` | Devuelve el resultado, la fecha de cierre y el expediente si se abrió. `null` indica una decisión previa diferente |
+| `getUnresolvedAlertCount()` | — | `Promise<number>` | Cuenta los avisos pendientes |
+
+Las acciones exigen administrador con MFA (AAL2). La [consulta de Beta 1](../../supabase/migrations/20261229120846_beta1_revision_alertas.sql) usa `admin_alert_feed` con RLS. El cursor `before` conserva la fecha exacta y el UUID para desempatar. Un enlace con `id` limita la consulta a ese aviso mediante `p_focus_id`. El parámetro `q` busca texto literal o códigos que resuelve `admin_tracking_find`. Las referencias se obtienen por lote. De los metadatos solo se devuelven hasta tres cuentas de un aviso de colusión.
+
+El buscador espera 250 ms desde la última edición. El panel agrupa los cambios de Realtime en intervalos de 300 ms y vuelve a consultar al recuperar la conexión o el foco. Estos intervalos no incluyen la latencia de la consulta.
 
 ---
 
@@ -389,18 +398,7 @@ process_ledger_entry(
 
 ### `process_admin_transaction()`
 
-Procesa solicitudes de depósito o retiro en un solo paso atómico.
-
-```sql
-process_admin_transaction(
-  p_request_id UUID,     -- ID de deposit_requests o withdrawal_requests
-  p_status     TEXT      -- 'completed' | 'failed'
-) RETURNS JSONB
-```
-
-El RPC detecta automáticamente si el `p_request_id` corresponde a un depósito o a un retiro, y llama a `process_ledger_entry` internamente con el `type` y `direction` correctos.
-
----
+En Beta 1, `admin-wallet.ts` rechaza la operación antes de llamar a la RPC. Las rutas de caja responden 404. Ver las [restricciones económicas de la demo](ADMIN_SECURITY.md#restricciones-exclusivas-de-beta-1).
 
 ### RPCs de investigaciones internas
 
@@ -410,15 +408,9 @@ El RPC detecta automáticamente si el `p_request_id` corresponde a un depósito 
 | `start_admin_investigation` | Transición única `open` → `investigating`; asigna `auth.uid()` sin UUID aportado por el cliente |
 | `resolve_admin_investigation` | Transición `investigating` → `resolved` con `no_action`, `warning` o `sanction` |
 | `dismiss_admin_investigation` | Transición `investigating` → `dismissed` con justificación |
-| `propose_admin_investigation_compensation` | Guarda propuesta, beneficiario vinculado, monto, motivo y `operation_id`; no acredita saldo |
-| `cancel_admin_investigation_compensation` | Cancela una propuesta pendiente con motivo, registra `compensation_cancelled` y libera el expediente para una propuesta corregida |
-| `approve_admin_investigation_compensation` | Bajo bloqueo del expediente, valida íntegramente el movimiento idempotente si ya existe o llama a `process_ledger_entry`; acredita una sola vez y resuelve con `compensation` |
+| RPC de compensación | Las acciones de campaña rechazan las propuestas, confirmaciones y cancelaciones antes de invocar estas RPC. |
 
-La idempotencia financiera se apoya en `compensation_operation_id` y en un índice único sobre el `operation_id` guardado en el metadata del ledger. Si encuentra un movimiento previo, la aprobación compara beneficiario, monto, dirección `credit`, tipo `adjustment`, referencia de investigación, `game_id`, estado `completed` y metadata de clase, operación e investigación. Cualquier diferencia aborta el flujo. La aprobación, el enlace al movimiento y el cierre se realizan en la misma RPC.
-
-En la etapa de un solo admin, propuesta y confirmación no implementan separación de funciones: son dos pasos explícitos para revisar datos antes de una mutación financiera irreversible.
-
----
+Las investigaciones siguen disponibles para documentar y resolver reportes. No se pueden ordenar ajustes de dinero en esta edición.
 
 ### `award_pot()`
 
@@ -607,13 +599,18 @@ type ServerAlert = {
   category: string               // 'identity' | 'settlement' | 'discrepancy' | 'collusion' | 'refund' | 'system'
   title: string
   message: string | null
-  metadata: Record<string, any>
+  metadata: { player_1?: string, player_2?: string, player_3?: string }
   room_id: string | null
   game_id: string | null
   player_id: string | null
+  display_reference?: string
+  room_reference?: string
+  game_reference?: string
   resolved: boolean
   resolved_at: string | null
   resolved_by: string | null
+  review_outcome?: "no_evidence" | "insufficient" | "investigation" | null
+  review_case_id?: string | null
   created_at: string
 }
 ```
@@ -653,7 +650,7 @@ type AuditLogEntry = {
 | `UserLedgerTable` | Client/Server | Tabla del historial de ledger de un usuario específico |
 | `UserSearch` | Client | Input de búsqueda + filtros para la lista de usuarios |
 | `UserBanControl` | Client | Toggle ban/unban con confirmación y campo de motivo; llama a `toggleBanStatus` |
-| `UserBalanceControl` | Client | Formulario de ajuste de saldo con validación de monto y motivo; llama a `adjustUserBalance` |
+| `UserBalanceControl` | Client | Ajuste de saldo deshabilitado en la demo |
 | `TableControls` | Client | Botones de pausa/reanudación de sala; llama a `setGameStatus` |
 | `PlayerControls` | Client | Botón de expulsión con confirmación; llama a `kickPlayer` |
 | `CreateTableModal` | Client | Modal de formulario para crear mesas; valida denominaciones |
@@ -729,7 +726,7 @@ Relación de operaciones con las tablas y registros que utilizan. B1 utiliza fic
 |---|---|---|---|---|
 | Ver KPIs del dashboard | `getAdminDashboardStats` | `get_total_users_balance`, `get_ledger_net_balance`, `get_vault_status` | `deposit_requests`, `withdrawal_requests`, `wallets`, `ledger` | — |
 | Listar usuarios | `getUsersList` | — | `profiles`, `wallets`, `user_devices`, `player_stats` | — |
-| Ajustar saldo | `adjustUserBalance` | `admin_adjust_user_balance` | `ledger`, `wallets`, `notifications` | `balance_adjusted` |
+| Ajustar saldo | Bloqueado en Beta 1 | Sin ejecución | Sin movimiento | — |
 | Banear usuario | `toggleBanStatus` | `set_player_ban` | `profiles` | `user_banned` / `user_unbanned` |
 | Ver ledger global | `getLedgerEntries` | — | `ledger` | — |
 | Ver ledger por usuario | `getUserLedger` | — | `ledger` | — |
@@ -739,23 +736,24 @@ Relación de operaciones con las tablas y registros que utilizan. B1 utiliza fic
 | Crear mesa personalizada | `createCustomTable` | `admin_create_table` | `tables` | `table_created` |
 | Pausar, reanudar o cerrar | `setGameStatus` | — | Motor de salas | `game_status_changed` |
 | Expulsar jugador | `kickPlayer` | — | Motor de salas | `player_kicked` |
-| Aprobar depósito | `processTransaction('completed')` | `process_admin_transaction` | `deposit_requests`, `ledger`, `wallets` | `transaction_approved` |
-| Rechazar depósito | `processTransaction('failed')` | `process_admin_transaction` | `deposit_requests` | `transaction_rejected` |
-| Aprobar retiro | `processTransaction('completed')` | `process_admin_transaction` | `withdrawal_requests`, `ledger`, `wallets` | `transaction_approved` |
-| Rechazar retiro | `processTransaction('failed')` | `process_admin_transaction` | `withdrawal_requests` | `transaction_rejected` |
+| Aprobar depósito | Deshabilitado en Beta 1 | Sin ejecución | Sin movimiento | — |
+| Rechazar depósito | Deshabilitado en Beta 1 | Sin ejecución | Sin movimiento | — |
+| Aprobar retiro | Deshabilitado en Beta 1 | Sin ejecución | Sin movimiento | — |
+| Rechazar retiro | Deshabilitado en Beta 1 | Sin ejecución | Sin movimiento | — |
 | Ver rake | `getAdminRakeData` | — | `ledger` | — |
 | Búsqueda global | `globalSearch` | — | `ledger`, `deposit_requests`, `withdrawal_requests`, `game_replays`, `support_tickets`, `server_alerts`, `profiles`, `admin_dispute_cases` | — |
 | Crear investigación | `createDispute` | `create_admin_investigation` | `admin_dispute_cases`, `admin_dispute_case_events` | `dispute_created` |
 | Iniciar investigación | `startDispute` | `start_admin_investigation` | `admin_dispute_cases`, `admin_dispute_case_events` | `dispute_started` |
 | Resolver investigación | `resolveDispute` | `resolve_admin_investigation` | `admin_dispute_cases`, `admin_dispute_case_events` | `dispute_resolved` |
-| Proponer compensación | `proposeDisputeCompensation` | `propose_admin_investigation_compensation` | `admin_dispute_cases`, `admin_dispute_case_events` | `dispute_compensation_proposed` |
+| Proponer compensación | Bloqueado en Beta 1 | Sin ejecución | Sin movimiento | — |
 | Cancelar propuesta | `cancelDisputeCompensation` | `cancel_admin_investigation_compensation` | `admin_dispute_cases`, `admin_dispute_case_events` | `dispute_compensation_cancelled` |
-| Confirmar compensación | `approveDisputeCompensation` | `approve_admin_investigation_compensation` | `admin_dispute_cases`, `admin_dispute_case_events`, `ledger`, `wallets` | `dispute_compensation_approved` |
+| Confirmar compensación | Bloqueado en Beta 1 | Sin ejecución | Sin movimiento | — |
 | Leer auditoría | `getAuditLog` | — | `admin_audit_log` | — |
 | Enviar broadcast | `sendBroadcast` | `admin_send_broadcast` | `profiles`, `notifications` | `broadcast_sent` |
 | Editar reglamento | `updateRulebook` | `admin_publish_rulebook` | `site_settings` | `rulebook_updated` |
-| Ver alertas del sistema | `getServerAlerts` | — | `server_alerts` | — |
-| Resolver alerta | `resolveAlert` | — | `server_alerts` | `alert_resolved` |
+| Ver alertas del sistema | `getServerAlerts` | `admin_alert_feed` | `server_alerts` | — |
+| Resolver alerta | `resolveAlert` | `admin_resolve_server_alert` | `server_alerts` | `alert_resolved` |
+| Revisar colusión | `reviewCollusion` | `admin_review_collusion` | `server_alerts`, `admin_dispute_cases` | `alert_resolved` y, si se abre investigación, `dispute_created` |
 | Supervisar sala en vivo | `generateSupervisionToken` | — | Redis | `supervision_token_generated` |
 | Aplicar sanción | `createSanction` | — | `user_sanctions` | `sanction_created` |
 | Revocar sanción | `revokeSanction` | — | `user_sanctions` | `sanction_revoked` |
@@ -765,4 +763,4 @@ Relación de operaciones con las tablas y registros que utilizan. B1 utiliza fic
 *Ver también:*
 - [ADMIN.md](ADMIN.md) — Guía funcional completa del administrador.
 - [ADMIN_SECURITY.md](ADMIN_SECURITY.md) — Autenticación, RLS y restricciones de seguridad.
-- [plan_primera.md](../game/plan_primera.md) — Contexto arquitectónico y decisiones de diseño originales.
+- [Plan original de Mesa Primera](../archive/audits/plan_primera_v3.md) · referencia histórica.

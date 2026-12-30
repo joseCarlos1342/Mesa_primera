@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from e2e import ensayo
 
@@ -16,6 +16,62 @@ class Evidencia(unittest.TestCase):
         self.work = Path(tmp.name)
         self.target = self.work / "evidence"
         self.target.mkdir()
+
+    def test_el_piloto_solo_usa_destinos_del_mapa_de_prueba(self):
+        config = self.work / "config.toml"
+        original = (ensayo.ROOT / "supabase/config.toml").read_text()
+        config.write_text(original)
+        mapped = ensayo.pilot_numbers(config)
+        self.assertTrue(mapped)
+        for change in ("[auth.sms.test_otp]", "[auth.hook.before_user_created]"):
+            config.write_text(original.replace(change, change.replace("auth.", "otra.")))
+            with self.assertRaises(SystemExit):
+                ensayo.pilot_numbers(config)
+        for invalid in (original.replace(next(iter(mapped)), "ajeno"),
+                        original + "\n[auth.hook.send_sms]\nenabled = true\n",
+                        original.replace("enable_signup = true", "enable_signup = false"),
+                        "[auth]\nenabled = true\n"):
+            config.write_text(invalid)
+            with self.assertRaises(SystemExit):
+                ensayo.pilot_numbers(config)
+        config.write_text(original)
+        with patch.object(ensayo, "EDITION", "main"), self.assertRaises(SystemExit):
+            ensayo.pilot_numbers(config)
+
+    def test_el_piloto_cierra_su_cupo_si_falla_el_navegador(self):
+        with patch.object(ensayo.sp, "run", return_value=ensayo.sp.CompletedProcess([], 0, b"t")) as run:
+            with self.assertRaisesRegex(RuntimeError, "navegador"), ensayo.pilot_budget({}):
+                raise RuntimeError("navegador")
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("enabled=false", run.call_args.args[0][-1])
+            run.reset_mock()
+            run.return_value = ensayo.sp.CompletedProcess([], 0, b"")
+            with self.assertRaises(SystemExit), ensayo.pilot_budget({}):
+                self.fail("No se puede continuar sin cupo propio")
+            self.assertEqual(run.call_count, 1)
+
+    def test_solo_el_piloto_de_cierre_vence_la_campana_local(self):
+        def respuesta(command, **_kwargs):
+            return ensayo.sp.CompletedProcess(command, 0, b"PONG" if command[0] == "redis-cli" else b"t")
+
+        proc = MagicMock()
+        proc.__enter__.return_value.poll.return_value = None
+        env = {"MESA_BETA_TARGET": "local", "E2E_PILOT_SMS": "simulado", "E2E_PILOT_END": "expire"}
+        with (patch.dict(ensayo.os.environ, env, clear=True),
+              patch.object(ensayo, "service", return_value=proc) as services,
+              patch.object(ensayo, "ready"), patch.object(ensayo.sp, "run", side_effect=respuesta),
+              patch.object(ensayo, "run_suite") as suite):
+            for mode, name, state in [("pilot", "piloto", "keep"), ("pilot-close", "fin-beta", "expire")]:
+                ensayo.exercise(self.work, mode, "abc", self.target)
+                self.assertEqual(suite.call_args.args[:2], (name, ["--project=piloto"]))
+                self.assertEqual(suite.call_args.args[2]["E2E_PILOT_END"], state)
+                self.assertEqual(suite.call_args.args[2]["E2E_PILOT_SMS"], "simulado")
+            self.assertEqual(suite.call_count, 2)
+            for start in services.call_args_list:
+                self.assertNotIn("E2E_PILOT_SMS", start.kwargs["env"])
+            with patch.dict(ensayo.os.environ, {"MESA_BETA_TARGET": "beta1-demo"}), self.assertRaises(SystemExit):
+                ensayo.exercise(self.work, "pilot-close", "abc", self.target)
+            self.assertEqual(suite.call_count, 2)
 
     def suite(self, *statuses, minimum=1, expected=None):
         test = {"projectName": "general", "results": [{"status": s} for s in statuses]}
@@ -29,6 +85,39 @@ class Evidencia(unittest.TestCase):
         (self.work / "juego.json").write_text(json.dumps(report))
         with patch.object(ensayo.sp, "run", return_value=ensayo.sp.CompletedProcess([], 0)):
             return ensayo.run_suite("juego", [], {}, self.work, "abc", self.target, minimum, expected)
+
+    def test_browser_prepara_solo_la_repeticion_que_falta(self):
+        env = {"PGHOST": "127.0.0.1", "PGPORT": "54322", "PGDATABASE": "postgres"}
+        yes = ensayo.sp.CompletedProcess([], 0, b"t\n")
+        no = ensayo.sp.CompletedProcess([], 0, b"f\n")
+        with (patch.object(ensayo.sp, "run", side_effect=[yes, no, yes]) as sql,
+              patch.object(ensayo, "run_suite") as suite):
+            ensayo.prepare_browser_replay(env, suite)
+            suite.assert_not_called()
+            ensayo.prepare_browser_replay(env, suite)
+            suite.assert_called_once_with("preparar-repeticion", ["qa-etapa3-lote12.spec.ts"], env, 1)
+            self.assertEqual(sql.call_count, 3)
+            query = sql.call_args.args[0][-1]
+            self.assertIn("public.game_replays", query)
+            self.assertIn("g.status='finished'", query)
+
+    def test_browser_no_prepara_datos_fuera_del_clon_ni_ante_un_fallo_sql(self):
+        env = {"PGHOST": "127.0.0.1", "PGPORT": "54322", "PGDATABASE": "postgres"}
+        with patch.object(ensayo.sp, "run") as sql, patch.object(ensayo, "run_suite") as suite:
+            for invalid in ({"PGHOST": "db.invalid"}, {"PGPORT": "5500"}, {"PGDATABASE": "otra"},
+                            {"PGHOSTADDR": "192.0.2.1"}, {"PGSERVICE": "otro"}):
+                with self.assertRaises(SystemExit):
+                    ensayo.prepare_browser_replay({**env, **invalid}, suite)
+            sql.assert_not_called()
+            for response in (ensayo.sp.CompletedProcess([], 1, b"f"), ensayo.sp.CompletedProcess([], 0, b"")):
+                sql.return_value = response
+                with self.assertRaises(SystemExit):
+                    ensayo.prepare_browser_replay(env, suite)
+            suite.assert_not_called()
+            sql.return_value = ensayo.sp.CompletedProcess([], 0, b"f")
+            with self.assertRaisesRegex(SystemExit, "ID-36"):
+                ensayo.prepare_browser_replay(env, suite)
+            self.assertEqual(suite.call_count, 1)
 
     def test_detecta_omisiones_reintentos_y_cambios_de_inventario(self):
         for attempts in [[], ["skipped"], ["failed"], ["failed", "passed"], ["passed", "passed"]]:
@@ -63,6 +152,42 @@ class Evidencia(unittest.TestCase):
         case = json.loads(text)["cases"][0]
         self.assertEqual((case["durationMs"], case["failedStep"]), (3050, 2))
         self.assertEqual((case["failureFile"], case["failureLine"]), ("ayuda.ts", 4))
+
+    def test_ubica_el_paso_interrumpido_sin_exponer_el_contenido(self):
+        # Playwright no incluye error.location cuando vence el tiempo total.
+        steps = [{"title": "terminado", "duration": 55},
+                 {"title": "ID-40/mano", "duration": -1, "steps": [
+                     {"title": "ID-40/recarga", "duration": -1, "steps": [
+                         {"title": "ID-40/recarga dato privado", "duration": -1}]}]}]
+        attempt = {"status": "timedOut", "duration": 1201343, "steps": steps,
+                   "error": {"message": "dato privado"}}
+        spec = {"file": "mesa.spec.ts", "line": 7, "title": "empate",
+                "tests": [{"projectName": "general", "results": [attempt]}]}
+        attempt["errorLocation"] = {"file": "/dato privado/mesa.spec.ts", "line": 19}
+        case, = ensayo.results([{"specs": [spec]}])
+        self.assertEqual((case["failureFile"], case["failureLine"]), ("mesa.spec.ts", 19))
+        self.assertEqual(case["failedStep"], 2)
+        self.assertEqual(case["failurePhase"], "ID-40/recarga")
+        self.assertNotIn("dato privado", json.dumps(case))
+        attempt["status"] = "passed"
+        case, = ensayo.results([{"specs": [spec]}])
+        self.assertIsNone(case["failedStep"])
+        self.assertIsNone(case["failurePhase"])
+
+    def test_distingue_la_validacion_de_cuatro_asientos_sin_publicar_respuestas(self):
+        validation = {"title": "ID-38/validación", "duration": -1}
+        attempt = {"steps": [{"title": "ID-38/mano", "steps": [validation]}]}
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-38/validación"))
+        validation["title"] += " con datos privados"
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-38/mano"))
+
+    def test_localiza_el_error_anidado_aunque_el_cierre_posterior_termine_bien(self):
+        step = {"title": "ID-40/reparto", "duration": 150, "error": {"message": "dato privado"}}
+        attempt = {"status": "failed", "steps": [
+            {"title": "ID-40/mano", "steps": [step]}, {"title": "ID-40/salida", "duration": 40}]}
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-40/reparto"))
+        step["title"] = "dato privado"
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-40/mano"))
 
     def test_conserva_el_inventario_de_la_primera_vuelta(self):
         expected = {("mesa.spec.ts", 12, "reserva", "general")}

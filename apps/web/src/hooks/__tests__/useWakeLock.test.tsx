@@ -6,6 +6,11 @@ describe('useWakeLock', () => {
   const originalWakeLock = (navigator as Navigator & { wakeLock?: unknown }).wakeLock
   const originalVisibilityState = document.visibilityState
 
+  function visibility(value: DocumentVisibilityState) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
   afterEach(() => {
     Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: originalWakeLock })
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: originalVisibilityState })
@@ -30,15 +35,76 @@ describe('useWakeLock', () => {
     expect(release).toHaveBeenCalledTimes(1)
   })
 
-  it('libera cada bloqueo una sola vez al sustituirlo y salir', async () => {
+  it('evita solicitudes en segundo plano, duplicadas o con otra respuesta pendiente', async () => {
+    const release = jest.fn().mockResolvedValue(undefined)
+    const request = jest.fn().mockResolvedValue({ release, released: false })
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } })
+    visibility('hidden')
+    const { unmount } = renderHook(() => useWakeLock())
+    expect(request).not.toHaveBeenCalled()
+    visibility('visible')
+    visibility('visible')
+    await Promise.resolve()
+    visibility('visible')
+    expect(request).toHaveBeenCalledTimes(1)
+    visibility('hidden')
+    expect(release).toHaveBeenCalledTimes(1)
+    unmount()
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('descarta la respuesta que llega cuando la mesa ya está oculta', async () => {
+    const release = jest.fn().mockResolvedValue(undefined)
+    const request = jest.fn().mockResolvedValue({ release })
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } })
+    const { unmount } = renderHook(() => useWakeLock())
+    visibility('hidden')
+    await Promise.resolve()
+    expect(release).toHaveBeenCalledTimes(1)
+    unmount()
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('si se deniega el permiso opcional, espera a volver a la mesa para intentarlo de nuevo', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const release = jest.fn().mockResolvedValue(undefined)
+    const request = jest.fn().mockRejectedValueOnce(new DOMException('Denegado', 'NotAllowedError'))
+      .mockResolvedValueOnce({ release })
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } })
+    const { unmount } = renderHook(() => useWakeLock())
+    await Promise.resolve()
+    visibility('visible')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(warn).not.toHaveBeenCalled()
+    visibility('hidden')
+    visibility('visible')
+    await Promise.resolve()
+    expect(request).toHaveBeenCalledTimes(2)
+    unmount()
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('no intenta liberar de nuevo un bloqueo que ya retiró el navegador', async () => {
+    const release = jest.fn()
+    const request = jest.fn().mockResolvedValue({ release, released: true })
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } })
+    const { unmount } = renderHook(() => useWakeLock())
+    await Promise.resolve()
+    visibility('hidden')
+    unmount()
+    expect(release).not.toHaveBeenCalled()
+  })
+
+  it('libera cada bloqueo una sola vez al ocultar la mesa y salir', async () => {
     const first = jest.fn().mockResolvedValue(undefined)
     const second = jest.fn().mockResolvedValue(undefined)
     const request = jest.fn().mockResolvedValueOnce({ release: first }).mockResolvedValueOnce({ release: second })
     Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } })
     const { unmount } = renderHook(() => useWakeLock())
     await Promise.resolve()
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
-    document.dispatchEvent(new Event('visibilitychange'))
+    visibility('hidden')
+    expect(first).toHaveBeenCalledTimes(1)
+    visibility('visible')
     await Promise.resolve()
     expect(first).toHaveBeenCalledTimes(1)
     expect(second).not.toHaveBeenCalled()
@@ -68,11 +134,9 @@ describe('useWakeLock', () => {
     const request = jest.fn().mockReturnValueOnce(pending).mockResolvedValueOnce({ release: current })
     Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } })
     const { unmount } = renderHook(() => useWakeLock())
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
-    document.dispatchEvent(new Event('visibilitychange'))
+    visibility('hidden')
     expect(request).toHaveBeenCalledTimes(1)
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
-    document.dispatchEvent(new Event('visibilitychange'))
+    visibility('visible')
     await Promise.resolve()
     resolveFirst({ release: previous })
     await pending
@@ -97,8 +161,8 @@ describe('useWakeLock', () => {
     await Promise.resolve()
     expect(request).toHaveBeenCalledWith('screen')
 
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
-    document.dispatchEvent(new Event('visibilitychange'))
+    visibility('hidden')
+    visibility('visible')
     await Promise.resolve()
     expect(request).toHaveBeenCalledTimes(2)
 
@@ -107,7 +171,7 @@ describe('useWakeLock', () => {
     expect(release).toHaveBeenCalled()
   })
 
-  it('tolera ausencia de wakeLock o errores al solicitarlo', async () => {
+  it('informa de errores inesperados al solicitar el bloqueo de pantalla', async () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
     Object.defineProperty(navigator, 'wakeLock', {
       configurable: true,

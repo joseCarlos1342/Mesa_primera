@@ -24,6 +24,7 @@ describe('Admin Dashboard Server Actions', () => {
     jest.mocked(getActiveGames).mockResolvedValue([]);
 
     mockSupabase = {
+      data: [],
       auth: {
         mfa: { getAuthenticatorAssuranceLevel: jest.fn().mockResolvedValue({ data: { currentLevel: 'aal2' } }) },
         getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'admin-id' } } }),
@@ -32,7 +33,7 @@ describe('Admin Dashboard Server Actions', () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
-      count: jest.fn().mockResolvedValue({ count: 10, error: null }),
+      count: 0,
       neq: jest.fn().mockReturnThis(),
       gte: jest.fn().mockReturnThis(),
       in: jest.fn().mockReturnThis(),
@@ -239,7 +240,9 @@ describe('Admin Dashboard Server Actions', () => {
             return { count: configuredCount ?? 0, error: null };
           }
 
-          if (table === 'user_devices') return { data: tables.deviceRows ?? [], error: null };
+          if (table === 'user_devices') return {
+            data: tables.deviceRows ?? [], error: tables.deviceError ?? null, count: 'deviceCount' in tables ? tables.deviceCount : (tables.deviceRows ?? []).length,
+          };
 
           return { data: tables[table] ?? [], error: null };
         };
@@ -292,6 +295,34 @@ describe('Admin Dashboard Server Actions', () => {
     expect(client.from).not.toHaveBeenCalledWith('ledger');
     expect(result.warnings).toContainEqual(expect.stringMatching(/conciliación/i));
     expect(JSON.stringify(result)).not.toContain('error interno');
+  });
+
+  it.each([
+    { deviceError: { message: 'detalle interno' } },
+    { deviceCount: null, deviceRows: [] },
+    { deviceCount: 3, deviceRows: [{ fingerprint: 'equipo', user_id: 'uno' }] },
+  ])('una lectura fallida o parcial no confirma cero coincidencias (%#)', async tables => {
+    setupDashboardClient({ tables });
+    const result = await getAdminDashboardStats();
+    expect(result.fraudAccountsCount).toBeNull();
+    expect(result.warnings).toContainEqual(expect.stringMatching(/dispositivos compartidos/i));
+    expect(JSON.stringify(result)).not.toContain('detalle interno');
+  });
+
+  it('cuenta cada titular una vez y omite coincidencias vacías o repetidas de la misma cuenta', async () => {
+    setupDashboardClient({ tables: { deviceRows: [
+      { fingerprint: { hash: 'grupo', last_seen: 'ayer' }, user_id: 'uno' },
+      { fingerprint: { hash: 'grupo', last_seen: 'hoy' }, user_id: 'dos' },
+      { fingerprint: 'grupo', user_id: 'tres' },
+      { fingerprint: 'otro', user_id: 'dos' },
+      { fingerprint: 'otro', user_id: 'tres' },
+      { fingerprint: 'solo', user_id: 'cuatro' },
+      { fingerprint: 'solo', user_id: 'cuatro' },
+      { fingerprint: ' ', user_id: 'cinco' },
+      { fingerprint: ' ', user_id: 'seis' },
+      { fingerprint: 'solo', user_id: '' },
+    ] } });
+    expect((await getAdminDashboardStats()).fraudAccountsCount).toBe(3);
   });
 
   it('señala diferencias de menos de una ficha y detecta dispositivos compartidos', async () => {

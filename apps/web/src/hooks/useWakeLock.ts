@@ -4,10 +4,14 @@ import { useEffect } from 'react'
 
 export function useWakeLock() {
   useEffect(() => {
+    if (!navigator.wakeLock) return
+
     let active: WakeLockSentinel | undefined
     let revision = 0
+    let visible = false
 
     async function release(lock: WakeLockSentinel) {
+      if (lock.released) return
       try {
         await lock.release()
       } catch (error) {
@@ -15,8 +19,21 @@ export function useWakeLock() {
       }
     }
 
-    const requestWakeLock = async () => {
-      if (!navigator.wakeLock) return
+    function stop() {
+      revision++
+      visible = false
+      if (active) void release(active)
+      active = undefined
+    }
+
+    const syncVisibility = async () => {
+      if (document.visibilityState !== 'visible') {
+        stop()
+        return
+      }
+      // Una sola petición por estancia en primer plano, incluso si está pendiente.
+      if (visible) return
+      visible = true
       const current = ++revision
       try {
         const lock = await navigator.wakeLock.request('screen')
@@ -24,22 +41,19 @@ export function useWakeLock() {
           void release(lock)
           return
         }
-        if (active) void release(active)
         active = lock
       } catch (error) {
+        // El sistema puede denegar este permiso opcional por ahorro de batería.
+        if (error instanceof DOMException && error.name === 'NotAllowedError') return
         console.warn('Wake Lock error:', error)
       }
     }
 
-    void requestWakeLock()
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void requestWakeLock()
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange)
+    void syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
     return () => {
-      revision++
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-      if (active) void release(active)
+      document.removeEventListener('visibilitychange', syncVisibility)
+      stop()
     }
   }, [])
 }

@@ -7,6 +7,7 @@ import { getWalletData } from '@/app/actions/wallet'
 import type { PlayerStats } from '@/app/actions/stats'
 import landing from '@/components/landing/landing.module.css'
 import { TransactionModal } from '../wallet/TransactionModal'
+import { WalletUpdates } from '../wallet/wallet-updates'
 import { CommunityPanel } from '../player/community'
 import { BalancePanel } from '../player/BalancePanel'
 import { BugReport } from '../player/bug-report'
@@ -15,6 +16,7 @@ import { TransactionRow, type PlayerTransaction } from '../player/transactions'
 import { BetaGuide } from './beta-guide'
 
 interface WalletSnapshot {
+  readonly sync?: { userId: string; updatedAt: string }
   readonly wallet: { readonly balance_cents?: number | null } | null
   readonly transactions: readonly PlayerTransaction[]
 }
@@ -31,14 +33,14 @@ type WalletState =
   | { readonly status: 'ready'; readonly snapshot: WalletSnapshot }
 
 /** Solo un saldo numérico y finito es un dato válido; el cero confirmado sí lo es. */
-function normalizeSnapshot(value: unknown): WalletSnapshot | null {
+function normalizeSnapshot(value: WalletSnapshot | null | undefined): WalletSnapshot | null {
   if (!value || typeof value !== 'object') return null
-  const candidate = value as { wallet?: { balance_cents?: unknown } | null; transactions?: unknown }
-  const balance = candidate.wallet?.balance_cents
+  const balance = value.wallet?.balance_cents
   if (typeof balance !== 'number' || !Number.isFinite(balance)) return null
   return {
+    sync: value.sync,
     wallet: { balance_cents: balance },
-    transactions: Array.isArray(candidate.transactions) ? (candidate.transactions as PlayerTransaction[]) : [],
+    transactions: Array.isArray(value.transactions) ? value.transactions : [],
   }
 }
 
@@ -136,6 +138,7 @@ export function PlayerDashboard({ initialData, initialAccessError, stats }: Play
               </>
             )}
           >
+            {snapshot.sync && <WalletUpdates sync={snapshot.sync} onBalanceChange={normalizeSnapshot(initialData) ? undefined : load} />}
             {balanceActions}
           </BalancePanel>
         ) : (

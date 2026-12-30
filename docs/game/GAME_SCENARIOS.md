@@ -6,6 +6,10 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 
 ## Índice de Escenarios
 
+En esta rama E-018 cubre el fin de campaña y E-019 a E-021 describen las fichas de prueba. El E-018 de `main` trata la confirmación de Saldos. Identificar siempre la edición en los informes.
+
+El estado de cada escenario resume las pruebas del motor. Las versiones indican dónde se documentó el cambio. Consultar el [parte de publicación](../deployment/README.md#estado-de-la-campaña) antes de atribuirlo al entorno público. Después de la campaña local de 41 familias siguen pendientes las pruebas integradas de E-008 y E-010 a E-013.
+
 | ID | Fase | Escenario | Estado | Versión |
 |----|------|-----------|--------|---------|
 | E-001 | APUESTA_4_CARTAS | Paso sin juego → fold inmediato | ✅ Correcto | 0.7.0 |
@@ -15,15 +19,16 @@ Documento vivo que registra cada escenario de comportamiento del motor de juego 
 | E-005 | APUESTA_4_CARTAS | Cruzado — Mano reingresa tras apuesta de otro | ✅ Correcto | 0.7.0 |
 | E-006 | APUESTA_4_CARTAS | Excepción 7 jugadores — cartas de Mano barajadas | ✅ Correcto | 0.7.0 |
 | E-007 | APUESTA_4_CARTAS | Animación de recogida de cartas al naipe | ✅ Correcto | 0.7.1 |
-| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Sin publicar |
+| E-008 | Recovery | Recuperación tras caída del servidor | Revisión manual; reanudación automática no habilitada | Por verificar en destino |
 | E-009 | SHOWDOWN | Empate residual → división independiente de cada pozo | ✅ Correcto | 4.0.0 |
-| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Sin publicar |
+| E-010 | Mano activa | Expulsión administrativa y cancelación de mano | Cancelación con devolución, también tras pagar el pique; pozo principal pagado → revisión manual | Por verificar en destino |
 | E-011 | PIQUE | Banda y rotación de Mano del próximo chico | Liquidación local con checkpoint previo; falta staging | 4.1.0 candidata |
-| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Sin publicar |
-| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Sin publicar |
-| E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Sin publicar |
-| E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Sin publicar |
-| E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Sin publicar |
+| E-012 | COMPLETAR_DESCARTE | Reemplazos durante desconexión y bloqueo | ⚠️ Avance local; revisión durable pendiente | Por verificar en destino |
+| E-013 | PIQUE | Desconexión, gracia y retiro sin banda | ⚠️ Avance local; validación integral pendiente | Por verificar en destino |
+| E-014 | Transferencias comerciales | Referencia de la versión estable | En la demo se aplica E-020 | Solo `main` |
+| E-015 | LOBBY / STARTING | Saldo y participantes válidos al iniciar el chico | Regresiones automatizadas locales | Por verificar en destino |
+| E-016 | PIQUE | Precio confirmado, reapertura y segunda botada | Regresiones automatizadas locales | Por verificar en destino |
+| E-017 | APUESTA_4_CARTAS / JUEGO_VALIDACION | Aporte real, canto manual y liquidación confirmada | Candidato local | Por verificar en destino |
 | E-018 | Apertura de mano en Beta 1 | Confirmación antes del reparto y cierre sin interrumpir liquidaciones | Validado en local, solo demo | 4.9.0-beta.1 |
 | E-019 | Entrada y recarga en Beta 1 | Saldo confirmado al reservar una plaza | Validado en local, solo demo | 4.5.0-beta.1 |
 | E-020 | LOBBY de Beta 1 | Envío de fichas con cupo compartido | Validado en local, solo demo | 4.6.0-beta.1 |
@@ -52,6 +57,8 @@ El reparto espera a que termine la operación. Si se pierde el acuse, el motor v
 En `beta1-demo`, la reserva de plaza y la recarga se ordenan mediante el mismo bloqueo por jugador en PostgreSQL. Si la recarga entra primero, la mesa recibe el saldo ya acreditado y la secuencia del último movimiento. Si entra primero la reserva, se rechaza la recarga sin gastar el cupo. Un saldo sin conciliar, una mano pendiente de recuperación o una reserva vigente en otra mesa impiden la entrada.
 
 El motor renueva las plazas cada 30 segundos y comprueba su vigencia antes del reparto. Una reserva que pasa dos minutos sin renovación caduca. El jugador conserva sus 60 segundos de gracia de reconexión. Una salida individual tardía con el identificador anterior no libera la nueva reserva. Los mensajes antiguos de depósito y transferencia no inician operaciones. Ver las pruebas SQL `20261214212401_beta1_reserve_seat*` y la prueba de campaña de `recovery-e2e.pg.test.ts`.
+
+Si dos jugadores vuelven a la vez desde pestañas nuevas, el motor comprueba la identidad y el dispositivo de cada uno antes de sustituir su conexión. Colyseus cuenta las reservas como conexiones ocupadas. El margen temporal para el regreso termina al resolverse cada reserva y no aumenta el aforo del catálogo. Las pruebas de [admisión](../../apps/game-server/src/__tests__/beta-server.test.ts) y [mesa llena](../../e2e/carga-mesas.spec.ts) cubren el solapamiento y el rechazo de cuentas ajenas.
 
 ## E-018. Fin de campaña demo
 
@@ -99,17 +106,13 @@ Si todavía se cumple el quórum, un jugador que ya estaba desconectado al comen
 
 ## E-014: Transferencias desde la mesa
 
-**Regla**: un jugador solo transfiere desde la mesa fuera de una mano activa: en la sala de espera sin cuenta atrás, o cuando está en espera de la próxima partida. En cualquier otro momento la mesa responde «Podrás transferir cuando termine la mano». Mínimo $1.000 en múltiplos de $1.000, máximo $500.000; los límites diarios ($1.000.000 y 10 transferencias) los aplica la base.
-
-**Motor**: `TransferCommand` valida, permite una transferencia en vuelo por usuario y llama a `transfer_from_table` con el `operationId` del cliente. No toca `player.chips`: `WalletSync` aplica el débito y el crédito leyendo el ledger (`transfer` es ya un movimiento externo), y el aviso `wallet_credit` actualiza al receptor en cualquier mesa. Mientras haya una transferencia en vuelo, la cuenta atrás no arranca la partida.
-
-**Estado**: implementado con el interruptor `transfers_enabled` apagado (`20261205000000`). Diseño en `docs/finance/transferencias-protocolo.md`.
-
-**Pruebas**: `TransferCommand.test.ts`, `WalletSync.test.ts`, `MesaRoom.test.ts` (`transfer handler`, regla de mano activa, cuenta atrás en espera), `SorteoStartingLeave.test.ts`; SQL `20261205000000_safe_player_transfers.test.sql` y `_races`.
-
----
+El [protocolo comercial](../finance/transferencias-protocolo.md#protocolo-de-la-versión-estable) pertenece a `main`. Beta 1 usa el envío único de E-020. Exige que las dos personas compartan la sala de espera antes de la cuenta atrás. El envío por Billetera requiere que ambas estén fuera de mesa y consume el mismo cupo.
 
 ## E-013: Gracia de reconexión durante PIQUE
+
+**Conexión del asiento.** Un corte conserva el asiento y retira la conexión anterior. La petición de sincronización no cambia el titular. Aunque se reutilice el identificador del asiento, el motor rechaza mensajes y cierres del transporte sustituido. Una decisión que sigue en cola al cambiar la conexión se descarta antes de iniciar el cobro. Si el cobro ya empezó se conserva el procedimiento de confirmación del recibo.
+
+Al regresar, el titular recupera sus cartas y la opción de paso pendiente aunque su primera petición se haya adelantado a la validación. Quien espera la siguiente mano recibe la configuración sin cartas. Las [pruebas de la conexión privada](../../apps/game-server/src/rooms/__tests__/MesaRoomBoundaries.test.ts) comprueban esas condiciones y el [límite de sincronización](../security/mejoras_anti_colusion.md#13-peticiones-de-sincronización-de-la-mesa).
 
 Un jugador desconectado conserva su lugar y no es convertido en pasador por esa desconexión durante la gracia de 60 segundos. Si es su turno, el temporizador se detiene y se reactiva al reconectar. Si vence la gracia, se retira sin agregarlo como pasador ni cobrarle banda por la desconexión; se continúa desde el siguiente asiento. La reapertura también espera al jugador desconectado que deba decidir.
 
@@ -306,6 +309,12 @@ Antes de los premios se exige un checkpoint privado no reanudable con el plan de
 **Aportes de retirados, protección candidata:** un retirado financia los niveles que cubrió, pero no puede ganarlos. Si su salida en cuatro cartas, validación, revelación de pique/fondo o durante un showdown con el principal pendiente borraría el aporte, se conserva el asiento para revisión. Con 100/300/300/300 y el cuarto retirado, se conservan los niveles de 400 y 600. Antes de un premio, devolución de exceso o cierre, si el bruto no coincide con los aportes conocidos más el pique integrado trazado, la mano queda en revisión: no se paga ni se devuelve un importe dudoso y no se inventa la elegibilidad de un asiento perdido. Ver «ID-22» en `PotManager.test.ts` y `MesaRoom.test.ts`.
 
 **Niveles sin elegibles o pique sin resolver:** no se adjudica solo una parte ni se entrega el lateral al único activo que no lo cubrió. La mesa conserva la mano y los importes en revisión antes de iniciar la liquidación. Un pique que sigue separado en el showdown final no se entrega al ganador del último lateral. La resolución separada del pique reclamado sigue siendo la del showdown intermedio (E-003). Ver «ID-23» en `MesaRoom.test.ts`.
+
+**Reintento del premio (ID-27).** Cada pago de un pozo tiene su propia referencia. Los ganadores de un empate reciben referencias distintas. Al repetir una referencia con el mismo titular y los mismos datos, [la función de liquidación del motor](../../supabase/migrations/20261229123038_validar_recibo_premio.sql) devuelve el recibo original y conserva el saldo actual, incluso si hubo otros movimientos. Una comisión de cero solo requiere el abono del premio. Después del cierre solo se puede recuperar el recibo de un pago ya confirmado.
+
+Si cambia el ganador de una misma referencia en la partida, falta parte del recibo o la comisión figura antes del abono, el servidor conserva el pozo y las fichas de la mesa para revisión. Se emite una alerta de liquidación. Si falla la escritura de un premio nuevo, se revierte esa operación completa. Los pagos ya confirmados de otros pozos siguen vigentes.
+
+Las [pruebas de recibos](../../supabase/tests/20261229123038_validar_recibo_premio.test.sql) y la [prueba con dos conexiones](../../supabase/tests/20261229123038_validar_recibo_premio_races.test.sql) verifican saldos, orden, reintentos y reversión. El [escenario ID-27 con PostgreSQL](../../apps/game-server/src/rooms/__tests__/recovery-e2e.pg.test.ts) comprueba el bloqueo del cierre y la alerta de la mesa.
 
 **Comisión por pozo:** se cobra el 5 % sobre lo ganado, es decir, el bruto del pozo menos lo que aportaron sus ganadores (su apuesta se recupera sin comisión). Se calcula una sola vez por pozo, se redondea hacia arriba al peso de 100 centavos y solo después se reparte el neto y la comisión entre los ganadores. El centavo sobrante va a los primeros asientos elegibles, no al orden de respuesta ni de inserción. El plan completo se valida antes de mostrar, mover fichas o pedir la RPC: si algún ganador quedaría con menos de un centavo de neto, o la suma por usuario excede el máximo del ledger, se bloquea para revisión sin pagar una parte. Un pozo de cero se cierra sin emitir un premio cero. Decisión del dueño del producto (2026-12-07); aplica también al pique. Ver «ID-24» en `MesaRoom.test.ts` y `PotManager.test.ts`.
 

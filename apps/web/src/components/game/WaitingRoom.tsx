@@ -86,10 +86,11 @@ export function WaitingRoom({
 }: WaitingRoomProps) {
   const me = players.find((p) => p.id === room?.sessionId)
   const myLobbyStatus = (me?.lobbyStatus || '') as LobbyStatus
-  // Quien está sin saldo mira la mesa pero no cuenta para empezar.
-  const activePlayers = players.filter((p) => !p.lobbyStatus)
+  // Al reconectar puede llegar la sala antes de que el motor confirme el asiento.
+  const activePlayers = players.filter((p) => !p.lobbyStatus && p.connected !== false && !p.isWaiting)
+  const mySeat = me && activePlayers.includes(me) ? me : null
   const recipients = activePlayers
-    .filter(p => p.id !== me?.id && p.connected !== false && !p.isWaiting)
+    .filter(p => p.id !== me?.id)
     .map(p => ({ id: p.id, username: p.nickname }))
   const readyCount = activePlayers.filter((p) => p.isReady).length
   const enoughPlayers = activePlayers.length >= requiredPlayers
@@ -124,8 +125,8 @@ export function WaitingRoom({
                 Sala de espera
               </h2>
             </div>
-            {room && me && !me.isWaiting && me.connected !== false && !myLobbyStatus && countdown === -1 && (
-              <TransferModal balance={me.chips} table={{ room, recipients, minEntry }}
+            {room && mySeat && countdown === -1 && (
+              <TransferModal balance={mySeat.chips} table={{ room, recipients, minEntry }}
                 className={`${smallButton} gap-2 [@media(max-height:480px)]:px-2 [@media(max-width:760px)]:[&_svg]:hidden [@media(max-width:760px)]:text-sm [@media(max-height:350px)]:min-h-[44px] border-brand-gold-dark text-text-premium hover:border-brand-gold`} />
             )}
           </div>
@@ -154,7 +155,7 @@ export function WaitingRoom({
                   <span className="font-mono tabular-nums text-[#f08a7e]">{piqueVotesAgainst}</span> · de{' '}
                   <span className="font-mono tabular-nums">{piqueVotersTotal}</span>
                 </p>
-                {room && room.sessionId !== proposedPiqueBy && !hasVotedPique && (
+                {room && mySeat && room.sessionId !== proposedPiqueBy && !hasVotedPique && (
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -176,7 +177,7 @@ export function WaitingRoom({
                   <p className="mt-1 text-sm font-semibold text-[#7fe0a6]">Voto registrado</p>
                 )}
               </div>
-            ) : room && !showPiqueOptions ? (
+            ) : room && mySeat && !showPiqueOptions ? (
               <button
                 type="button"
                 onClick={() => onTogglePiqueOptions(true)}
@@ -184,7 +185,7 @@ export function WaitingRoom({
               >
                 Proponer otro pique
               </button>
-            ) : room && showPiqueOptions ? (
+            ) : room && mySeat && showPiqueOptions ? (
               <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Nuevo pique">
                 {PIQUE_OPTIONS.map((amount) => (
                   <button
@@ -206,7 +207,12 @@ export function WaitingRoom({
 
           {room && (
             <div className="mt-auto shrink-0 space-y-2 [@media(max-height:480px)]:space-y-1">
-              {myLobbyStatus ? (
+              {!mySeat && !myLobbyStatus ? (
+                <p role="status" className="flex min-h-14 items-center justify-center gap-2 text-lg text-text-premium">
+                  <Loader2 aria-hidden="true" className="size-5 motion-safe:animate-spin" />
+                  Confirmando tu asiento…
+                </p>
+              ) : myLobbyStatus ? (
                 <BrokeSelfPanel room={room} status={myLobbyStatus} message={insufficientBalance?.message} lobby={lobby} onLeave={onLeave} />
               ) : (
               <>
@@ -269,8 +275,8 @@ export function WaitingRoom({
             <h3 id="waiting-players" className="text-lg [@media(max-width:700px)]:text-base font-semibold leading-tight text-text-premium">
               Jugadores <span className="font-mono text-base tabular-nums text-brand-gold-light">{players.length}<span className="text-text-muted-warm">/{maxPlayers}</span></span>
             </h3>
-            {communityUserId && room?.roomId && me && me.connected !== false && !me.isWaiting &&
-              countdown === -1 && !myLobbyStatus && players.length < (room.state?.maxPlayers ?? maxPlayers) &&
+            {communityUserId && room?.roomId && mySeat &&
+              countdown === -1 && players.length < (room.state?.maxPlayers ?? maxPlayers) &&
               <WaitingInvites userId={communityUserId} roomId={room.roomId} />}
           </div>
           <ul className="divide-y divide-[#8b6b2e]/30 border-y border-[#8b6b2e]/30 landscape:overflow-y-auto">

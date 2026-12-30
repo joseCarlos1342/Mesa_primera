@@ -1,6 +1,6 @@
 # Guía del Administrador — Mesa Primera
 
-> Revisión funcional local del 15 de diciembre de 2026
+> **Beta 1.** Solo hay fichas demo. Las rutas de caja real están deshabilitadas. Los reportes de campaña se reciben en `/admin/consultas?beta=1`.
 > **Audiencia:** Equipos técnicos externos, auditores, operadores y colaboradores que necesiten entender el alcance completo del perfil administrativo dentro de Mesa Primera.
 > **Complementos:** [README.md](README.md) · [ADMIN_SECURITY.md](ADMIN_SECURITY.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
@@ -134,18 +134,15 @@ Vista consolidada del estado operativo y financiero de la plataforma. Es el punt
 | **Rake total** | Acumulado de comisiones cobradas por la casa (5%) |
 | **Volumen 24h** | Monto total transaccionado en las últimas 24 horas |
 | **Mesas activas** | Número de salas con al menos un jugador en el servidor de juego |
-| **Depósitos pendientes** | Solicitudes de depósito esperando revisión |
-| **Retiros pendientes** | Solicitudes de retiro esperando aprobación |
 | **Tickets de soporte** | Mensajes sin respuesta del admin |
 | **Alertas pendientes** | Solicitudes de ayuda en vivo sin atender |
-| **Estado del vault** | Cobertura financiera del sistema (OPERATIVO / ALERTA / CRÍTICO) |
-| **Cuentas con fraude detectado** | Usuarios marcados por el sistema anti-fraude |
+| **Alertas de fraude** | Señales que requieren revisión antes de sancionar |
 
 ### Advertencias automáticas
 
 Si el servidor de juego no responde, el dashboard activa un fallback desde la base de datos para estimar partidas activas, y muestra un banner de advertencia explicando que los datos pueden estar desactualizados.
 
-Si la diferencia entre el ledger neto y el balance total de wallets supera cierto umbral, el estado de integridad cambia a `ALERTA` o `CRÍTICO` con el valor exacto de la discrepancia.
+Si la revisión está incompleta o hay diferencias entre el ledger y las billeteras, conservar el aviso y escalar la incidencia.
 
 ### Auto-refresh
 
@@ -165,21 +162,13 @@ Visibilidad completa sobre todos los jugadores registrados, herramientas de bús
 
 #### Consultar usuarios
 
-- Listar todos los usuarios con estado de cuenta, saldo, fecha de registro y dispositivos asociados.
-- Buscar por nombre, apodo (`@username`) o número de teléfono.
-- Filtrar cuentas marcadas como fraude potencial: el sistema detecta cuando múltiples cuentas comparten el mismo `device_fingerprint`.
-- Ver estadísticas de partidas: total jugadas y total ganadas.
+- Consultar el estado, el saldo de demostración y las partidas jugadas en páginas de hasta 20 cuentas.
+- Buscar por nombre visible, teléfono, identificador o referencia de jugador. Al modificar la búsqueda, el directorio regresa a la primera página. Al avanzar, conserva el texto.
+- Revisar la señal de dispositivo compartido. La comparación se realiza antes de dividir el directorio en páginas. Esta señal por sí sola no demuestra fraude.
 
-#### Modificar saldo de usuario
+#### Consultar el saldo
 
-El admin puede hacer **ajustes administrativos de saldo** cargando o debitando fichas de una cuenta. Esta operación:
-
-1. Requiere un motivo obligatorio (texto libre).
-2. Llama a la RPC `process_ledger_entry` con `type = 'adjustment'`.
-3. Genera una notificación automática al usuario afectado.
-4. Queda registrada en el log de auditoría con `before_state` y `after_state`.
-
-**No es posible** colocar un saldo en negativo; la RPC rechaza la operación si el balance resultante sería menor a cero.
+Los ajustes manuales están bloqueados en Beta 1. Si el saldo no coincide, revisar el recibo de campaña, conservar la referencia y avisar al responsable del piloto.
 
 #### Banear y desbanear usuarios
 
@@ -208,29 +197,23 @@ Registro histórico, **inmutable** y completo de todas las transacciones financi
 ### Qué puede hacer el admin
 
 - **Vista global:** Ver las transacciones más recientes con filtro por tipo.
-- **Vista por usuario:** Navegar a `/admin/ledger/[userId]` para ver el historial completo de un jugador específico, incluyendo cada movimiento: depósitos, retiros, apuestas, ganancias, rake y ajustes.
-- **Filtrar** por tipo de transacción: `deposit`, `withdrawal`, `bet`, `win`, `rake`, `refund`, `adjustment`, `bonus`.
-- **Resumen de balances:** Ver el balance actual de cada usuario calculado directamente desde el ledger.
-- **Refresco en tiempo real:** El componente `LedgerRealtimeRefresh` actualiza la vista automáticamente al detectar nuevas entradas.
+- **Vista por usuario.** En `/admin/ledger/[userId]` se puede contrastar la referencia que comunica el jugador con el historial de movimientos permitidos.
+- **Conciliación.** Si la revisión está incompleta o hay diferencias, escalar el caso antes de continuar.
 
 ### Tipos de transacción
 
-| Tipo | Dirección | Quién lo genera |
-|---|---|---|
-| `deposit` | Crédito | Admin (aprobación de solicitud) |
-| `withdrawal` | Débito | Admin (aprobación de solicitud) |
-| `bet` | Débito | Game Server (durante la partida) |
-| `win` | Crédito | Game Server (al cerrar la mano) |
-| `rake` | Débito | Game Server (comisión del 5%) |
-| `refund` | Crédito | Admin (disputas resueltas) |
-| `adjustment` | Crédito o débito | Admin (ajuste manual con motivo) |
-| `bonus` | Crédito | Sistema de bonificación automático |
+| Tipo | Movimiento en Beta 1 |
+|---|---|
+| `demo_welcome` | Abono de bienvenida una vez por cuenta |
+| `demo_recharge` | Recarga gratuita confirmada por el jugador |
+| `demo_transfer` | Débito y crédito del envío único |
+| `bet`, `win`, `rake` y `refund` | Apuestas, premios, comisión y devoluciones de la campaña |
 
 ### Garantías del sistema
 
-- **INSERT-only:** Ninguna fila del ledger puede modificarse ni eliminarse. Las políticas RLS bloquean `UPDATE` y `DELETE` para todos los roles.
-- **Atomicidad:** Toda inserción pasa por la RPC `process_ledger_entry`, que actualiza ledger y wallet en una única transacción.
-- **Saldo calculado:** El balance actual de un usuario es `balance_after_cents` de la última entrada del ledger, no una suma en tiempo real.
+- **Historial inmutable.** Conservar todos los asientos. Corregir un error confirmado con un asiento inverso referenciado. Las políticas RLS por sí solas no restringen todos los contextos privilegiados.
+- **Atomicidad.** Las RPC financieras registran el movimiento y actualizan el saldo derivado de `wallets.balance_cents` en la misma transacción. La referencia de operación evita duplicar el movimiento al reintentar.
+- **Conciliación.** Comparar los movimientos confirmados con el saldo de la billetera. Si la base no confirma una operación, el motor conserva las fichas anteriores y deriva los casos inciertos a revisión.
 
 ### Qué no puede hacer el admin
 
@@ -260,6 +243,8 @@ Visión operativa de todas las mesas y salas activas, con herramientas para gest
 
 #### Sobre la configuración del lobby
 
+Las secciones **Resultados por mesa** y **Configuración de mesas** muestran hasta 20 filas cada una. Al avanzar en una se conserva la posición de la otra. Si una página queda vacía, usa **Primera página** para regresar. Las salas en vivo permanecen visibles por separado.
+
 - **Crear nuevas mesas:** El admin puede crear mesas con nombre, tipo de juego, apuesta mínima, capacidad máxima, denominaciones de fichas permitidas y posición en el lobby.
 - **Asignar categoría:** `common` (mesa estándar) o `custom` (personalizada).
 - Editar la configuración, activar, desactivar o eliminar una mesa libre. Las mesas comunes mantienen importes fijos.
@@ -280,7 +265,7 @@ Las mesas de categoría `custom` conservan los presets como atajos para saldo m�
 El historial lista solo incidentes `cancelled_crash`, `manual_review` o `closed` cuyas partidas ya terminaron. Permite buscar por sala o juego, filtrar por estado, causa y fechas, recorrer resultados mediante páginas estables, exportar el resumen filtrado y abrir el detalle terminal de refunds. Cuando una grabación histórica existe, el admin puede abrir su auditoría/replay; una caída no garantiza que haya replay disponible.
 
 > [!IMPORTANT]
-> Este módulo no muestra checkpoints, roster, cartas ni estados de recuperación activos. La conciliación reutiliza la operación idempotente original; el cierre exige reconocimiento, refunds completados con ledger vinculado y motivo operativo auditado.
+> Este módulo mantiene ocultos los puntos de control, los jugadores de una mano en curso y las cartas. La conciliación reutiliza la operación idempotente original. El [cierre de incidentes nuevos](ADMIN_TECHNICAL.md#admin-recoveryts) sigue bloqueado incluso con devoluciones conciliadas.
 
 #### Limitaciones explícitas de la vista
 
@@ -295,80 +280,11 @@ Las denominaciones válidas para configurar en una mesa están limitadas al conj
 
 ## 7. Depósitos
 
-**Ruta:** `/admin/deposits`
-
-### Objetivo
-
-Cola de aprobación para las solicitudes de depósito enviadas por los jugadores. El admin revisa, valida y aprueba o rechaza cada recarga manualmente.
-
-### Flujo completo
-
-```
-1. Jugador sube comprobante de transferencia       →  Formulario en /wallet/deposit
-2. Se crea registro en deposit_requests (pending)   →  Alerta en dashboard
-3. Admin abre /admin/deposits                       →  Lista de solicitudes pendientes
-4. Admin revisa comprobante (URL de Storage)        →  Visualización del archivo firmado
-5a. Aprobación → RPC process_admin_transaction      →  Acredita monto en ledger + wallet
-5b. Rechazo → Registro con motivo                  →  Estado cambia a 'failed', ledger no se toca
-6. Auditoría → logAdminAction                      →  Registro inmutable de la decisión
-```
-
-### Datos visibles al admin por solicitud
-
-- Nombre/apodo del usuario.
-- Monto solicitado (en centavos, presentado con formato COP).
-- Saldo actual del usuario antes de procesar.
-- Comprobante adjunto (imagen desde Supabase Storage con URL firmada).
-- Fecha y hora de la solicitud.
-
-### Qué puede hacer el admin
-
-- **Aprobar:** Llama a `process_admin_transaction(requestId, 'completed')`. La RPC acredita el monto en el ledger con tipo `deposit` y dirección `credit`, actualiza el wallet y cierra la solicitud.
-- **Rechazar:** Llama a `process_admin_transaction(requestId, 'failed')`. El ledger no se modifica. La solicitud queda marcada como `failed`.
-
-### Qué no puede hacer el admin
-
-- No puede editar el monto solicitado; debe aprobar o rechazar el monto original.
-- No puede aprobar una solicitud ya procesada; la RPC valida el estado `pending` antes de operar.
-- No puede revertir una aprobación ya ejecutada (el ledger es inmutable).
-
----
+`/admin/deposits` devuelve 404. El servidor rechaza pagos incluso desde una versión anterior de la interfaz. La [recarga de fichas](../product/player/README.md#3-billetera) se confirma fuera de la mesa y solo una vez por campaña.
 
 ## 8. Retiros
 
-**Ruta:** `/admin/withdrawals`
-
-### Objetivo
-
-Cola de aprobación para las solicitudes de retiro enviadas por los jugadores. El proceso es similar al de depósitos, con validaciones adicionales sobre la cuenta de destino.
-
-### Flujo completo
-
-```
-1. Jugador completa el formulario en /wallet/withdraw   →  withdrawal_requests (pending)
-2. Admin abre /admin/withdrawals                        →  Lista de solicitudes pendientes
-3. Admin verifica datos del jugador y cuenta destino    →  Nombre, monto, banco
-4a. Aprobación → process_admin_transaction              →  Debita monto en ledger
-4b. Rechazo → motivo obligatorio                       →  Estado: failed
-5. Auditoría → logAdminAction                          →  Registro en audit log
-```
-
-### Validación de nombre
-
-Cada solicitud incluye el campo `destination_holder_name` (nombre del titular de la cuenta destino) que debe coincidir con el nombre registrado del jugador en `profiles.display_name`. El campo `name_match_verified` indica si la verificación fue satisfactoria.
-
-### Qué puede hacer el admin
-
-- **Aprobar:** La RPC debita el monto del wallet y registra el movimiento en el ledger como `withdrawal` con dirección `debit`.
-- **Rechazar:** Solo cambia el estado de la solicitud a `failed`. El saldo del jugador no se toca.
-
-### Qué no puede hacer el admin
-
-- No puede ejecutar el retiro real en el sistema bancario externo desde esta interfaz; la aprobación dentro del sistema habilita el pago, pero la transferencia bancaria es un proceso externo manual o automatizado.
-- No puede modificar el monto ni la cuenta de destino; debe rechazar y pedir al jugador que vuelva a solicitar.
-- No puede revertir una aprobación ya procesada.
-
----
+`/admin/withdrawals` devuelve 404. El operador puede revisar el historial de la campaña y atender reportes. No se procesan retiros de dinero.
 
 ## 9. Ganancias (Rake)
 
@@ -460,11 +376,8 @@ La URL legacy se conserva, pero el módulo ya no representa tickets de soporte n
 
 - **Iniciar:** Un único admin inicia el expediente. El servidor toma su identidad de la sesión, asigna el caso y cambia el estado a `investigating`; la UI no solicita un UUID de admin.
 - **Resolver:** Desde `investigating`, registra notas y uno de los resultados `no_action`, `warning` o `sanction`.
-- **Compensar:** Propone beneficiario, monto y motivo. Puede cancelar una propuesta pendiente con un motivo auditado y crear otra corregida. La confirmación posterior ejecuta una RPC atómica e idempotente, verifica todos los atributos del movimiento coincidente, acredita una única entrada en el ledger y resuelve el caso con resultado `compensation`.
+- Las compensaciones están deshabilitadas en la campaña.
 - **Desestimar:** Desde `investigating`, cierra el expediente como `dismissed` con resultado `no_action` y una justificación.
-
-> [!IMPORTANT]
-> Mientras opera un solo admin, separar **propuesta** y **confirmación** es una barrera deliberada contra errores y dobles clics, no una separación de funciones entre dos personas.
 
 ### Qué no puede hacer el admin
 
@@ -639,7 +552,7 @@ Consola de alertas automáticas generadas por el sistema (no por usuarios). Dete
 | `identity` | Posible suplantación de identidad o múltiples cuentas en un mismo dispositivo |
 | `settlement` | Irregularidades en el cierre de una mano o liquidación de saldos |
 | `discrepancy` | Discrepancias detectadas entre ledger y wallets |
-| `collusion` | Patrones estadísticos que sugieren colusión entre jugadores |
+| `collusion` | Coincidencias entre cuentas en partidas terminadas que requieren revisión |
 | `refund` | Reembolsos automáticos o situaciones que requieren revisión de devoluciones |
 | `system` | Errores de infraestructura, timeouts o caídas del game server |
 
@@ -653,9 +566,14 @@ Consola de alertas automáticas generadas por el sistema (no por usuarios). Dete
 
 ### Qué puede hacer el admin
 
-- Filtrar por categoría y/o severidad.
-- Marcar alertas como resueltas una vez atendidas.
-- Navegar a las entidades relacionadas (game_id, player_id) directamente desde la alerta.
+- Buscar por texto o por el código del aviso, la cuenta, la sala, la mano o la investigación. Los filtros de categoría y gravedad se aplican a todo el historial. Cada página muestra hasta 50 avisos, del más reciente al más antiguo.
+- Pulsar **Mostrar resueltas** para incluir los avisos ya atendidos. El panel vuelve a consultar las alertas cuando hay cambios y al volver a la pestaña.
+- En **Colusión**, dejar la búsqueda vacía y la gravedad en **Todos**. En la primera página, **Revisión de colusión · 30 días** reúne los avisos pendientes y resueltos. Un aviso puede aparecer en varias señales y cuenta una sola vez en el total.
+- En una alerta de colusión de Beta 1, abrir **Movimientos de cuenta 1** y **Movimientos de cuenta 2** para comparar historiales. Si el aviso describe dos envíos consecutivos, también aparece la cuenta 3. Solo se ofrecen enlaces cuando las referencias son válidas y distintas.
+
+Para cerrar un aviso de colusión, pulsar **Revisar aviso** y elegir **Sin indicios**, **Información insuficiente** o **Abrir investigación**. Esta última opción requiere referencias válidas. Al confirmar, **Ver investigación** abre el expediente. Si otra persona ya atendió el aviso, se conserva su decisión. Los cierres anteriores sin resultado aparecen como **Sin clasificar**. Para las demás categorías se puede marcar la alerta como resuelta.
+
+Antes de sacar conclusiones, comprobar cuántas manos tuvieron siete participantes y si el equipo puede ser de uso familiar. Una mesa estable de siete personas puede generar 21 coincidencias de pareja. [Los criterios de detección](../security/mejoras_anti_colusion.md#12-revisión-de-partidas-terminadas-en-beta-1) orientan la revisión. Resolver el aviso conserva los movimientos y los permisos de los jugadores.
 
 ---
 
@@ -743,14 +661,14 @@ El acceso a la sala genera un token de supervisión mediante `generateSupervisio
 | Facultad | Puede | No puede |
 |---|---|---|
 | **Autenticación** | Email + contraseña + TOTP | SMS OTP, OAuth para panel admin |
-| **Usuarios** | Ver, buscar, banear, ajustar saldo | Ver contraseñas, modificar email/teléfono |
+| **Usuarios** | Ver, buscar y aplicar sanciones | Ver contraseñas, modificar email/teléfono |
 | **Ledger** | Ver todo, filtrar, exportar por usuario | Editar, eliminar o insertar directamente |
 | **Mesas** | Crear, pausar, expulsar jugadores | Ver cartas o acciones activas |
-| **Depósitos** | Aprobar o rechazar con motivo | Editar montos, revertir aprobaciones |
-| **Retiros** | Aprobar o rechazar | Ejecutar transferencias bancarias externas |
+| **Depósitos** | Módulo inhabilitado | Procesar operaciones de dinero real |
+| **Retiros** | Módulo inhabilitado | Procesar operaciones de dinero real |
 | **Rake** | Ver estadísticas y detalle paginado | Cambiar porcentaje (fijado en game server) |
 | **Búsqueda** | UUID, seed, username en todas las entidades | | 
-| **Investigaciones** | Crear manualmente o desde búsqueda; iniciar, resolver, compensar o desestimar | Eliminar, alterar evidencia, vincular partidas activas o reabrir casos |
+| **Investigaciones** | Crear manualmente o desde búsqueda; iniciar, resolver o desestimar | Eliminar, alterar evidencia, vincular partidas activas o reabrir casos |
 | **Auditoría** | Ver y filtrar el log completo | Editar o eliminar entradas |
 | **Broadcast** | Enviar a todos los jugadores | Envío selectivo, envío programado |
 | **Soporte** | Ver, responder, cerrar tickets | Iniciar conversación sin ticket del jugador |

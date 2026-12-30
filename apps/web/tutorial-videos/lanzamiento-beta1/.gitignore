@@ -1,0 +1,39 @@
+# Salidas locales de revisión y mezcla. Conservar el guion y los recursos editables.
+revision/
+entrega/*.mp4
+assets/diciembre.wav
+assets/mesa-sonido.wav
+assets/mezcla.wav
+assets/dialogo.wav
+
+# Tomas y mezcla locales de ElevenLabs
+voces/
+
+# Fuentes audiovisuales y capturas locales del registro
+registro/voces/
+registro/capturas/
+registro/*.wav
+
+# Capturas y pistas de los dos abonos
+abonos/capturas/
+abonos/voces/
+abonos/*.wav
+
+# Pistas y capturas de amigos y cierre
+amigos/capturas/
+amigos/voces/
+amigos/*.wav
+campana/capturas/
+campana/voces/
+campana/*.wav
+
+# Paquetes, enlaces de distribución y copias para compartir. Se conservan
+# los subtítulos y las portadas que usa la segunda edición del montaje.
+/entrega/Drive/
+/entrega/*.zip
+/entrega/*.pdf
+/entrega/Textos-*.txt
+/Propuesta.pdf
+
+# Copia local de la dependencia instalada en apps/web.
+/assets/gsap.min.js

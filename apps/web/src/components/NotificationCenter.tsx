@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect, useRef } from 'react';
 import { Bell, CheckCheck, ChevronRight, Info, MessageCircle, UserPlus, Gamepad2, Trash2, Wallet } from 'lucide-react';
 import { PlayerSheet } from '@/components/player/PlayerSheet';
 import { createClient } from '@/utils/supabase/client';
@@ -18,48 +18,70 @@ interface AppNotification {
   body: string;
   created_at: string;
   read_at: string | null;
-  data?: any;
+  data?: { senderId?: string; chatWith?: string } | null;
+}
+
+function newestFirst(a: AppNotification, b: AppNotification) {
+  return Date.parse(b.created_at) - Date.parse(a.created_at);
 }
 
 export function NotificationCenter({ userId }: NotificationCenterProps) {
+  return <NotificationInbox key={userId} userId={userId} />;
+}
+
+function NotificationInbox({ userId }: NotificationCenterProps) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const [isMarkingAll, setIsMarkingAll] = useState(false);
-  const [isDeleting, setIsDeleting] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const active = useRef(false);
+  const pendingReads = useRef(new Set<string>());
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const loading = useRef<{ removed: Set<string>; reads: Map<string, string> } | null>(null);
   const unreadCount = notifications.filter((notification) => !notification.read_at).length;
   const supabase = createClient();
   const router = useRouter();
 
-  useEffect(() => {
-    setNotifications([]);
-    if (!userId) return;
-    let active = true;
-    let initialReads: Map<string, string> | null = new Map();
-
-    // 1. Fetch initial notifications
-    const fetchNotifications = async () => {
-      const { data } = await supabase
+  const fetchNotifications = useCallback(async () => {
+    const page = { removed: new Set<string>(), reads: new Map<string, string>() };
+    loading.current = page;
+    try {
+      const { data, error } = await supabase
         .from('notifications')
         .select('*')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(20);
 
-      const received = initialReads;
-      initialReads = null;
-      if (active && data) {
-        setNotifications(current => {
-          const byId = new Map(current.map(n => [n.id, n]));
-          for (const row of data as AppNotification[]) {
-            const existing = byId.get(row.id);
-            byId.set(row.id, { ...row, read_at: existing?.read_at ?? received?.get(row.id) ?? row.read_at });
-          }
-          return [...byId.values()];
-        });
+      if (error || !data) throw new Error();
+      if (loading.current !== page) return;
+      // La página puede confirmar una lectura antes que el evento de otro dispositivo.
+      const rows = data as AppNotification[];
+      for (const row of rows) {
+        if (row.read_at) pendingReads.current.delete(row.id);
       }
-    };
+      setNotifications(current => {
+        const byId = new Map(current.map(n => [n.id, n]));
+        for (const row of rows) {
+          if (page.removed.has(row.id)) continue;
+          const existing = byId.get(row.id);
+          byId.set(row.id, { ...row, read_at: existing?.read_at ?? page.reads.get(row.id) ?? row.read_at });
+        }
+        return [...byId.values()].sort(newestFirst);
+      });
+      setLoadState('ready');
+    } catch {
+      if (loading.current === page) setLoadState('error');
+    } finally {
+      if (loading.current === page) loading.current = null;
+    }
+  }, [supabase, userId]);
 
-    fetchNotifications();
+  useEffect(() => {
+    if (!userId) return;
+    active.current = true;
+    let subscribed = true;
+    void fetchNotifications();
 
     // 2. Subscribe to new notifications
     const channel = supabase
@@ -73,9 +95,9 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
           filter: `user_id=eq.${userId}`,
         },
         (payload: { new: AppNotification }) => {
-          if (!active) return;
+          if (!subscribed) return;
           const newNotif = payload.new;
-          setNotifications(prev => prev.some(n => n.id === newNotif.id) ? prev : [newNotif, ...prev]);
+          setNotifications(prev => prev.some(n => n.id === newNotif.id) ? prev : [newNotif, ...prev].sort(newestFirst));
           
           // Play sound
           try {
@@ -94,8 +116,9 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
           filter: `user_id=eq.${userId}`,
         },
         ({ new: row }: { new: Pick<AppNotification, 'id' | 'read_at'> }) => {
-          if (!active || !row.read_at) return;
-          initialReads?.set(row.id, row.read_at);
+          if (!subscribed || !row.read_at) return;
+          pendingReads.current.delete(row.id);
+          loading.current?.reads.set(row.id, row.read_at);
           setNotifications(prev => prev.map(n =>
             n.id === row.id && !n.read_at ? { ...n, read_at: row.read_at } : n
           ));
@@ -104,18 +127,21 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
       .subscribe();
 
     return () => {
-      active = false;
+      subscribed = false;
+      active.current = false;
+      loading.current = null;
       supabase.removeChannel(channel);
     };
-  }, [userId, supabase]);
+  }, [userId, supabase, fetchNotifications]);
 
   const markAllRead = async () => {
     // El botón solo existe con avisos pendientes y se desactiva durante el envío.
     // Corte del servidor: incluye avisos antiguos fuera de la página, no los posteriores.
-    const cutoff = notifications.reduce((latest, n) =>
-      Date.parse(n.created_at) > Date.parse(latest) ? n.created_at : latest,
-      notifications[0].created_at);
-    setIsMarkingAll(true);
+    const cutoff = notifications[0].created_at;
+    pendingReads.current = new Set(notifications.filter(n => !n.read_at).map(n => n.id));
+    const unconfirmed = 'No pudimos confirmar la lectura de todos los avisos. Inténtalo de nuevo.';
+    setBusy(true);
+    setNotice('');
     try {
       const { data, error } = await supabase
         .from('notifications')
@@ -125,39 +151,50 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
         .lte('created_at', cutoff)
         .select('id, read_at');
 
-      if (error) return;
+      if (error) return setNotice(unconfirmed);
 
       // Solo se reflejan las filas que la base confirmó; el resto sigue sin leer.
       const rows = (data ?? []) as Array<{ id: string; read_at: string | null }>;
       const confirmed = new Map(rows.map(row => [row.id, row.read_at]));
-      if (confirmed.size === 0) return;
+      // La consulta inicial puede incluir avisos que aún no estaban en pantalla.
+      for (const { id, read_at } of rows) {
+        if (read_at) {
+          pendingReads.current.delete(id);
+          loading.current?.reads.set(id, read_at);
+        }
+      }
+      if (pendingReads.current.size) setNotice(unconfirmed);
       setNotifications(prev => prev.map(n => (
         confirmed.has(n.id) ? { ...n, read_at: n.read_at ?? confirmed.get(n.id) ?? null } : n
       )));
     } catch {
-      // Red caída o respuesta inesperada: no se marca nada y el botón queda para reintentar.
+      setNotice(unconfirmed);
     } finally {
-      setIsMarkingAll(false);
+      pendingReads.current.clear();
+      setBusy(false);
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    setIsDeleting(id);
-    const res = await deleteNotification(id);
-    if (res.success) {
-      setNotifications(prev => prev.filter(n => n.id !== id));
+  const remove = async (id: string) => {
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await deleteNotification(id);
+      if (!result.success) throw new Error();
+      // Una respuesta inicial más antigua no debe devolver el aviso a la lista.
+      loading.current?.removed.add(id);
+      setNotifications(prev => prev.filter(item => item.id !== id));
+    } catch {
+      setNotice('No pudimos borrar el aviso. Inténtalo de nuevo.');
+    } finally {
+      setBusy(false);
     }
-    setIsDeleting(null);
   };
 
   const handleNavigate = async (n: AppNotification) => {
-    // Always delete after clicking "Ir" as requested by user
-    const res = await deleteNotification(n.id);
-    if (res.success) {
-      setNotifications(prev => prev.filter(item => item.id !== n.id));
-    }
-
+    await remove(n.id);
+    // Abrir sigue disponible aunque falle el borrado, solo en la cuenta original.
+    if (!active.current) return;
     setIsOpen(false);
 
     // Navigation logic
@@ -242,7 +279,9 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
         onClose={() => setIsOpen(false)}
         title="Notificaciones"
         description={
-          unreadCount > 0 ? `${unreadCount} sin leer` : notifications.length > 0 ? 'Todas leídas.' : 'Estás al día.'
+          unreadCount > 0 ? `${unreadCount} sin leer`
+            : loadState !== 'ready' ? undefined
+            : notifications.length > 0 ? 'Todas leídas.' : 'Estás al día.'
         }
         closeLabel="Cerrar notificaciones"
         footer={
@@ -250,7 +289,7 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
             <button
               type="button"
               onClick={markAllRead}
-              disabled={isMarkingAll}
+              disabled={busy}
               className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border border-[#8b6b2e]/80 text-lg font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:opacity-50"
             >
               <CheckCheck className="h-5 w-5" aria-hidden="true" />
@@ -259,7 +298,28 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
           ) : undefined
         }
       >
-        {notifications.length === 0 ? (
+        {loadState === 'loading' && (
+          <p role="status" className="py-4 text-base text-body-warm">Cargando notificaciones…</p>
+        )}
+        {loadState === 'error' && (
+          <div className="mb-3 space-y-2">
+            <p role="alert" className="text-base text-text-premium">No pudimos cargar las notificaciones.</p>
+            <button type="button" className="min-h-11 rounded-lg px-3 text-base font-semibold text-brand-gold-light underline"
+              onClick={() => {
+                setLoadState('loading');
+                void fetchNotifications();
+              }}
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
+        {notice && (
+          <p role="alert" className="mb-3 border-l-4 border-danger pl-3 text-base font-semibold text-text-premium">
+            {notice}
+          </p>
+        )}
+        {notifications.length === 0 && loadState === 'ready' ? (
           <div className="flex flex-col items-center py-10 text-center">
             <span aria-hidden="true" className="mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-[#8b6b2e]/60 bg-[#0a0a0a] text-brand-gold-light">
               <Bell className="h-6 w-6" />
@@ -297,7 +357,9 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
                       {hasDestination(n.type) && (
                         <button
                           type="button"
+                          aria-label={`Abrir notificación: ${n.title}`}
                           onClick={() => handleNavigate(n)}
+                          disabled={busy}
                           className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#8b6b2e]/80 px-4 text-base font-semibold text-text-premium transition-colors hover:border-brand-gold hover:text-brand-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
                         >
                           Abrir
@@ -306,8 +368,8 @@ export function NotificationCenter({ userId }: NotificationCenterProps) {
                       )}
                       <button
                         type="button"
-                        onClick={(e) => handleDelete(e, n.id)}
-                        disabled={isDeleting === n.id}
+                        onClick={() => remove(n.id)}
+                        disabled={busy}
                         aria-label={`Borrar notificación: ${n.title}`}
                         className="ml-auto inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#f08a7e] transition-colors hover:bg-[#2a0f0c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light disabled:opacity-50"
                       >

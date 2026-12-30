@@ -2,6 +2,14 @@ import type { ReactNode } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import PlayerLayout, { metadata } from '../(player)/layout'
 import { createClient } from '@/utils/supabase/server'
+import { betaCampaignClock } from '@/lib/security/beta-campaign'
+
+jest.mock('@/lib/security/beta-campaign', () => ({
+  betaCampaignClock: jest.fn().mockResolvedValue({ phase: 'preview' }),
+}))
+jest.mock('@/components/landing/beta-refresh', () => ({
+  BetaRefresh: ({ nextMs }: { nextMs: number }) => <span data-testid="reloj">{nextMs}</span>,
+}))
 
 jest.mock('@/utils/supabase/server', () => ({ createClient: jest.fn() }))
 jest.mock('next/navigation', () => ({ usePathname: () => '/dashboard' }))
@@ -63,7 +71,9 @@ describe('Identidad del jugador en el layout', () => {
   })
 
   it('vincula las suscripciones y la consulta al mismo jugador sin mostrar su nombre legal o su correo', async () => {
+    jest.mocked(betaCampaignClock).mockResolvedValueOnce({ phase: 'open', nextMs: 2560 })
     const { db, container } = await mount(session)
+    expect(screen.getByTestId('reloj')).toHaveTextContent('2560')
     expect(db.from).toHaveBeenCalledWith('profiles')
     expect(db.eq).toHaveBeenCalledWith('id', session.id)
     expect(screen.getByRole('main')).toHaveTextContent('Mi cuenta')

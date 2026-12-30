@@ -98,6 +98,42 @@ describe('AdminTablesPage', () => {
     ])
   })
 
+  it('pagina resultados y catálogo por separado, sin recortar las salas en vivo', async () => {
+    const [table] = await mockGetTablesList()
+    const [total] = await mockGetTableFinancials()
+    mockGetTablesList.mockResolvedValueOnce(Array.from({ length: 21 }, (_, i) => ({ ...table, id: 't-' + i, name: 'Catálogo ' + i })))
+    mockGetTableFinancials.mockResolvedValueOnce(Array.from({ length: 21 }, (_, i) => ({ ...total, table_id: 'f-' + i, table_name: 'Resultado ' + i })))
+    render(await AdminTablesPage({ searchParams: Promise.resolve({ resultados: '2', catalogo: '3' }) }))
+    expect(mockGetTablesList).toHaveBeenLastCalledWith(undefined, 3)
+    expect(mockGetTableFinancials).toHaveBeenLastCalledWith(2)
+    expect(screen.getByText('2 salas activas')).toBeVisible()
+    expect(screen.getAllByText('Resultado 19')).toHaveLength(2)
+    expect(screen.getAllByText('Catálogo 19')).toHaveLength(2)
+    expect(screen.queryByText('Resultado 20')).toBeNull()
+    expect(screen.queryByText('Catálogo 20')).toBeNull()
+    const links = screen.getAllByRole('link').map(link => link.getAttribute('href'))
+    expect(links).toEqual(expect.arrayContaining([
+      '/admin/tables?catalogo=3#fin-title', '/admin/tables?resultados=3&catalogo=3#fin-title',
+      '/admin/tables?resultados=2&catalogo=2#cfg-title', '/admin/tables?resultados=2&catalogo=4#cfg-title',
+    ]))
+  })
+
+  it('normaliza filtros inválidos, permite volver de una página vacía y separa errores de consulta', async () => {
+    const view = render(await AdminTablesPage({ searchParams: Promise.resolve({ resultados: ['2'], catalogo: '1e4' }) }))
+    expect(mockGetTablesList).toHaveBeenLastCalledWith(undefined, 1)
+    expect(mockGetTableFinancials).toHaveBeenLastCalledWith(1)
+    expect(screen.queryByText('Siguiente')).toBeNull()
+    mockGetTablesList.mockResolvedValueOnce([])
+    mockGetTableFinancials.mockResolvedValueOnce([])
+    view.rerender(await AdminTablesPage({ searchParams: Promise.resolve({ resultados: '5', catalogo: '2' }) }))
+    expect(screen.getAllByRole('link', { name: 'Primera página' })).toHaveLength(2)
+    expect(screen.queryByText('No hay mesas configuradas')).toBeNull()
+    expect(screen.queryByText('Aún no hay resultados')).toBeNull()
+    view.rerender(await AdminTablesPage({ searchParams: Promise.resolve({ catalogo: '2' }) }))
+    expect(screen.getByRole('link', { name: 'Anterior' })).toHaveAttribute('href', '/admin/tables#cfg-title')
+    expect(screen.queryByText('Siguiente')).toBeNull()
+  })
+
   it('fuerza render dinamico sin cache', () => {
     expect(dynamic).toBe('force-dynamic')
     expect(revalidate).toBe(0)
@@ -105,7 +141,7 @@ describe('AdminTablesPage', () => {
 
   it('distingue una lista vacía confirmada de una conexión fallida', async () => {
     mockGetActiveGames.mockResolvedValueOnce([])
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByText('Sin partidas en vivo')).toBeVisible()
     expect(screen.queryByText(/No se pudieron consultar/)).toBeNull()
     expect(screen.queryByRole('link', { name: 'Supervisar' })).toBeNull()
@@ -118,14 +154,14 @@ describe('AdminTablesPage', () => {
       gameId: 'g1', id: 'sala-23', name: 'Sala de prueba', status,
       min_bet_cents: 100000, max_players: 7, players: [], table_reference: 'M-23',
     }])
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByText('sincronizando')).toBeVisible()
     expect(screen.getByRole('link', { name: 'Supervisar' })).toHaveAttribute('href', '/admin/spectate/sala-23')
     expect(screen.getByText(/M-23 ·/)).toBeVisible()
   })
 
   it('renderiza salas en vivo, auditoria financiera y configuraciones', async () => {
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     expect(mockGetActiveGames).toHaveBeenCalledTimes(1)
     expect(mockGetTablesList).toHaveBeenCalledTimes(1)
@@ -136,7 +172,7 @@ describe('AdminTablesPage', () => {
     expect(screen.getByText('Pausada')).toBeInTheDocument()
     expect(screen.getByText('Ana')).toBeInTheDocument()
     expect(screen.getByText('Mesa libre, esperando jugadores.')).toBeInTheDocument()
-    expect(screen.getByText('1 mesas en el local')).toBeInTheDocument()
+    expect(screen.getByText('1 mesa en el local')).toBeInTheDocument()
     expect(screen.getAllByText('Mesa comun')).toHaveLength(4)
     expect(screen.getByText(/M-72 · 7 jugadores/)).toBeVisible()
     expect(screen.getByRole('button', { name: /Eliminar table-1 sm/ })).toBeInTheDocument()
@@ -146,7 +182,7 @@ describe('AdminTablesPage', () => {
     mockGetActiveGames.mockRejectedValueOnce(new Error('rooms down'))
     mockGetTableFinancials.mockRejectedValueOnce(new Error('finance down'))
     mockGetTablesList.mockResolvedValueOnce([])
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByRole('alert')).toHaveTextContent('No se pudieron consultar las salas')
     expect(screen.getByText('No se pudieron cargar los resultados')).toBeInTheDocument()
     expect(screen.getByText('No hay mesas configuradas')).toBeInTheDocument()
@@ -165,7 +201,7 @@ describe('AdminTablesPage', () => {
       },
     ])
 
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     // The status badge should render the status as text
     expect(screen.getByText('Esperando')).toBeInTheDocument()
@@ -188,14 +224,14 @@ describe('AdminTablesPage', () => {
       },
     ])
 
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     expect(screen.getAllByText('Sin actividad').length).toBeGreaterThan(0)
   })
 
   it('separa el error del catálogo y no imprime el error del proveedor', async () => {
     mockGetTablesList.mockRejectedValueOnce('error privado')
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
     expect(screen.getByText('No se pudo cargar el catálogo')).toBeInTheDocument()
     expect(screen.queryByText('error privado')).not.toBeInTheDocument()
   })
@@ -221,7 +257,7 @@ describe('AdminTablesPage', () => {
       },
     ])
 
-    render(await AdminTablesPage())
+    render(await AdminTablesPage({}))
 
     // The fallback path is exercised; assert that the page renders without crashing
     expect(screen.getByRole('heading', { level: 1, name: 'Mesas' })).toBeInTheDocument()

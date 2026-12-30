@@ -4,11 +4,20 @@ Documento base para onboarding, operación diaria, soporte interno y futuros vid
 
 **Complementos:** [ADMIN.md](ADMIN.md) · [ADMIN_SECURITY.md](ADMIN_SECURITY.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
+**Beta 1.** Solo hay fichas demo. Las rutas de caja real están deshabilitadas. Los reportes de campaña se reciben en `/admin/consultas?beta=1`.
+
+## Piloto con jugadores
+
+1. Comprobar el segundo factor y que **Resumen** muestre datos del motor. Si aparece una estimación histórica, registrar que falta el dato en vivo.
+2. En **Mesas**, separar las tres mesas configuradas de las salas ocupadas. Comparar el recuento con las personas que se sentaron y con las que recuperan su plaza durante los 60 segundos de gracia.
+3. Con cuentas de prueba, comprobar pausa y reanudación. En un ensayo controlado probar la expulsión y el cierre, el resultado de la orden y la conciliación. Ver [E-010](../game/GAME_SCENARIOS.md). Una respuesta incierta requiere revisar la auditoría antes de reintentar.
+4. Confirmar que la supervisión no revela cartas, apuestas ni estado privado de la mano. Probar voz y recepción del reporte con equipos físicos. Registrar fecha y versiones sin adjuntar información del jugador.
+
 ## Alcance
 
 - Acceso privilegiado y MFA.
 - Panel principal y lectura del estado operativo.
-- Operación financiera: depósitos, retiros, ledger y rake.
+- Fichas de prueba, historial y conciliación.
 - Gestión de usuarios, fraude y sanciones.
 - Supervisión de mesas, alertas y espectado.
 - Soporte, broadcast, reglamento y evidencia histórica.
@@ -19,8 +28,8 @@ Documento base para onboarding, operación diaria, soporte interno y futuros vid
 1. Ingresar con correo y contraseña.
 2. Completar configuración o verificación TOTP.
 3. Entrar al dashboard y leer salud operativa.
-4. Atender caja: depósitos y retiros pendientes.
-5. Revisar usuarios, fraude y ajustes de saldo.
+4. Revisar la conciliación de las fichas de la campaña.
+5. Revisar cuentas, señales de fraude e incidencias de saldo.
 6. Supervisar mesas activas y alertas en vivo.
 7. Atender reclamos en consultas, gestionar investigaciones internas y enviar comunicaciones masivas.
 8. Auditar replays, logs y trazabilidad.
@@ -135,42 +144,18 @@ El dashboard actual expone indicadores como:
 - Ganancias o rake.
 - Mesas en curso.
 - Alertas de fraude.
-- Estado de bóveda.
 - Estado del libro mayor.
 
 ### Tarjetas de estado clave
 
-#### Bóveda
+#### Libro mayor
 
-Resume cobertura financiera del sistema y compara:
-
-- Depósitos.
-- Retiros.
-- Bóveda neta.
-
-Estados visibles:
-
-- `OPERATIVO`.
-- `ALERTA`.
-- `CRÍTICO`.
-- `DESCONOCIDO`.
-
-#### Libro Mayor
-
-Compara:
-
-- Neto del ledger.
-- Suma de wallets.
-- Diferencia entre ambos.
-
-El estado ayuda a detectar drift financiero sin tener que abrir el ledger manualmente.
+Comprobar el estado de la revisión, sus recuentos y los saldos agregados cuando finalice. Una comprobación incompleta requiere seguimiento aunque no aparezca una diferencia de saldo. Revisar el aviso operativo y el origen de los datos antes de ampliar el piloto.
 
 ### Accesos rápidos del dashboard
 
 El dashboard funciona también como hub de navegación hacia:
 
-- `/admin/deposits`
-- `/admin/withdrawals`
 - `/admin/users`
 - `/admin/ledger`
 - `/admin/support`
@@ -192,74 +177,15 @@ El dashboard es la primera parada cuando el admin:
 
 ## 5. Caja y tesorería
 
-La operación financiera diaria se concentra en cuatro áreas:
-
-- Depósitos.
-- Retiros.
-- Ledger.
-- Ganancias o rake.
+Comprobar las fichas de bienvenida, la recarga gratuita y el envío único en el historial. Verificar el [protocolo de la demo](../finance/transferencias-protocolo.md) y la conciliación antes de responder a un reclamo. Los importes de la campaña carecen de valor monetario.
 
 ## 6. Depósitos pendientes
 
-### Ruta
-
-- `/admin/deposits`
-
-### Qué ve el admin
-
-Cada solicitud muestra:
-
-- Usuario.
-- Fecha y hora.
-- Saldo actual del jugador.
-- Monto del depósito.
-- Comprobante de pago.
-- Observaciones del jugador.
-
-### Acciones disponibles
-
-- `Aprobar`.
-- `Rechazar`.
-
-### Cómo se usa bien
-
-Antes de aprobar, el admin debería validar:
-
-- Que el comprobante exista y sea legible.
-- Que el monto coincida con la solicitud.
-- Que el usuario correcto reciba la acreditación.
-- Que no haya una observación del jugador que cambie el contexto.
-
-### Señal visual importante
-
-Si no hay trabajo pendiente, la pantalla queda vacía con el estado `Bandeja de entrada limpia`.
+La ruta `/admin/deposits` devuelve 404 en Beta 1. La recarga gratuita se confirma desde la billetera del jugador sin comprobante ni aprobación administrativa.
 
 ## 7. Retiros pendientes
 
-### Ruta
-
-- `/admin/withdrawals`
-
-### Qué ve el admin
-
-Cada retiro expone:
-
-- Usuario.
-- Fecha y hora.
-- Saldo actual.
-- Monto solicitado.
-- Destino de transferencia o datos bancarios.
-
-### Acciones disponibles
-
-- Aprobar.
-- Rechazar.
-
-### Qué validar antes de aprobar
-
-- Que el saldo del usuario cubra el retiro.
-- Que el destino bancario tenga sentido y esté completo.
-- Que no exista contexto de fraude, disputa o sanción que justifique frenar la salida.
+La ruta `/admin/withdrawals` devuelve 404 en Beta 1. Las fichas de la campaña no se canjean ni se trasladan al proyecto comercial.
 
 ## 8. Libro mayor
 
@@ -299,7 +225,7 @@ El ledger no es editable desde la operación normal. Se consulta, se audita y se
 
 ### Para qué sirve
 
-Centraliza la lectura económica del negocio por partidas y comisiones.
+Muestra la actividad de partidas y comisiones en fichas de prueba.
 
 ### Qué ve el admin
 
@@ -339,7 +265,7 @@ El módulo de usuarios muestra:
 ### Herramientas disponibles
 
 - Búsqueda.
-- Ajuste de saldo.
+- Consulta de saldo.
 - Ban o desban.
 
 ### Detección de fraude visible
@@ -349,9 +275,9 @@ La UI marca cuentas con dispositivos compartidos como sospecha de multi-cuenta. 
 ### Cuándo abrir este módulo
 
 - Para revisar identidad operativa del jugador.
-- Para corregir saldo vía ajuste administrativo.
+- Para contrastar el saldo con los movimientos de la cuenta.
 - Para banear o levantar una restricción.
-- Para investigar comportamiento sospechoso antes de aprobar retiros o resolver una investigación interna.
+- Para investigar comportamiento sospechoso antes de resolver una investigación interna.
 
 ## 11. Consultas e investigaciones internas
 
@@ -378,7 +304,7 @@ La UI marca cuentas con dispositivos compartidos como sospecha de multi-cuenta. 
 
 El admin puede crear el expediente manualmente o desde una búsqueda. En este segundo flujo, el servidor repite la consulta y la base de datos verifica la existencia y el carácter histórico de las referencias, reconstruye sus etiquetas y guarda el snapshot inmutable; la URL no transporta evidencia confiable. Las partidas vinculadas deben estar terminadas, y una alerta con `room_id` se rechaza si no puede asociarse a una partida histórica demostrable.
 
-El flujo operativo es `open` → `investigating` → `resolved` o `dismissed`. Al iniciar, el admin autenticado queda asignado automáticamente, sin introducir un UUID. El cierre admite `no_action`, `warning`, `sanction` o `compensation`. Una propuesta de compensación puede cancelarse con motivo auditado y sustituirse por otra corregida. La confirmación usa una RPC atómica e idempotente, valida todos los atributos del movimiento y deja una única entrada trazable en el ledger. En la etapa de un solo admin, propuesta y confirmación son una barrera de seguridad contra errores, no separación de funciones.
+El investigador inicia el expediente, deja constancia del análisis y lo resuelve o desestima. Las compensaciones económicas están bloqueadas durante la campaña.
 
 El listado se puede filtrar por estado, prioridad y tipo: integridad del juego, colusión, fraude, abuso de bonos o conducta.
 
@@ -446,7 +372,7 @@ También existe un bloque de gestión para la configuración del local, donde el
 - trabajar con categorías comunes o personalizadas,
 - eliminar configuraciones cuando corresponda.
 
-En una mesa personalizada los presets agilizan la configuración habitual. Para un evento o mesa VIP, los campos `Otro saldo mínimo (COP)` y `Otro pique mínimo (COP)` permiten escribir un monto en pesos colombianos enteros; por ejemplo, `750000` equivale a `$750.000 COP`. Ambos montos deben ser múltiplos de `$1.000`, y la entrada no puede ser menor que el pique.
+Al revisar una mesa, comprobar la entrada, el pique y el límite acumulado de 100.000 fichas por persona y mano. El piloto autorizado contempla tres mesas de siete puestos.
 
 ### Historial de recuperación terminal
 
@@ -458,7 +384,9 @@ La ruta `/admin/recovery` permite investigar incidentes de recuperación que ya 
 - abrir la auditoría y replay solo cuando este existe.
 - abrir el detalle terminal de refunds y su ledger asociado;
 - conciliar refunds pendientes con confirmación, motivo e idempotencia;
-- reconocer un `manual_review`, cerrarlo cuando los refunds tienen evidencia ledger y exportar el resultado filtrado a CSV.
+- reconocer un `manual_review` y exportar el resultado filtrado a CSV.
+
+**El cierre de incidentes nuevos está bloqueado.** Aunque se hayan conciliado las devoluciones, conservar el caso en revisión y escalarlo con su referencia. La [RPC de cierre](ADMIN_TECHNICAL.md#admin-recoveryts) solo devuelve un cierre anterior al repetir la misma operación.
 
 Los contadores corresponden al resultado filtrado y los refunds de la página actual. Un crash puede no tener replay; ese estado se informa explícitamente. Las acciones operativas solo aceptan incidentes terminales y aplican controles de autorización, auditoría, idempotencia y rate limit.
 
@@ -667,26 +595,14 @@ Si hay un problema en vivo, el admin puede supervisar y decidir, pero no romper 
 ### Apertura de turno
 
 1. Abrir `/admin`.
-2. Revisar bóveda y libro mayor.
-3. Confirmar si hay depósitos o retiros pendientes.
+2. Revisar el libro mayor y el estado de la conciliación.
+3. Comprobar los reportes pendientes de la campaña.
 4. Verificar alertas activas.
 5. Confirmar si hay tickets de soporte sin respuesta.
 
-### Flujo de depósito
+### Incidencia con fichas
 
-1. Ir a `/admin/deposits`.
-2. Revisar comprobante y monto.
-3. Confirmar coherencia con usuario y contexto.
-4. Aprobar o rechazar.
-5. Si algo no cuadra, revisar `/admin/users` o `/admin/ledger/[userId]`.
-
-### Flujo de retiro
-
-1. Ir a `/admin/withdrawals`.
-2. Revisar monto, saldo y destino bancario.
-3. Confirmar que no exista señal de fraude o sanción pendiente.
-4. Aprobar o rechazar.
-5. Si hay dudas, cruzar con `/admin/users`, `/admin/ledger` o `/admin/disputes`.
+Pedir la referencia visible del movimiento. Revisar el recibo, el cupo consumido y la conciliación de la campaña. Si hay una diferencia de saldo, conservar la evidencia privada y escalarla de inmediato.
 
 ### Flujo de incidente en mesa
 
@@ -709,7 +625,7 @@ Si hay un problema en vivo, el admin puede supervisar y decidir, pero no romper 
 
 1. Acceso admin y MFA.
 2. Dashboard y lectura de salud operativa.
-3. Depósitos y retiros.
+3. Fichas, recibos y conciliación.
 4. Ledger y ganancias.
 5. Usuarios, fraude y sanciones.
 6. Mesas en vivo y alertas.

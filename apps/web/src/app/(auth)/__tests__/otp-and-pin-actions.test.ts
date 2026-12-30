@@ -28,6 +28,9 @@ const TEST_PHONE_E164 = '+573000000000'
 
 const cookieGet = jest.fn()
 const cookieSet = jest.fn()
+const mockAfter = jest.fn()
+
+jest.mock('next/server', () => ({ after: mockAfter }))
 
 jest.mock('../player-challenges', () => ({
   limitAttempts: jest.fn().mockResolvedValue(null),
@@ -121,7 +124,8 @@ function buildSupabase(overrides: Record<string, unknown> = {}) {
 describe('OTP y PIN auth actions', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    cookieGet.mockReturnValue(undefined)
+    mockAfter.mockReset()
+    cookieGet.mockReset().mockReturnValue(undefined)
     ;(cookies as jest.Mock).mockResolvedValue({ get: cookieGet, set: cookieSet })
     jest.spyOn(console, 'error').mockImplementation(() => undefined)
     jest.spyOn(crypto, 'randomUUID').mockReturnValue('trusted-device-123' as `${string}-${string}-${string}-${string}-${string}`)
@@ -158,11 +162,12 @@ describe('OTP y PIN auth actions', () => {
     expect(redirect).toHaveBeenCalledWith('/register/player/pin')
   })
 
-  it('bloquea el alta y reenvío de alta si la campaña está pausada', async () => {
+  it('bloquea el alta, la verificación pendiente y el reenvío de alta al cerrar la campaña', async () => {
     const data = formData({ phone: TEST_PHONE_LOCAL, fullName: 'Jose Carlos', nickname: 'ChepeNuevo', avatarId: 'as-oros' })
     const error = 'La Beta 1 está cerrada.'
-    jest.mocked(betaCampaignError).mockResolvedValueOnce(error).mockResolvedValueOnce(error)
+    jest.mocked(betaCampaignError).mockResolvedValueOnce(error).mockResolvedValueOnce(error).mockResolvedValueOnce(error)
     await expect(registerPlayer(null, data)).resolves.toEqual({ error })
+    await expect(verifyOtp(null, formData({ token: '123456', flow: 'register' }))).resolves.toEqual({ error })
     await expect(resendOtp('register', data)).resolves.toEqual({ error })
     expect(createClient).not.toHaveBeenCalled()
   })
@@ -235,6 +240,41 @@ describe('OTP y PIN auth actions', () => {
     await expect(registerPlayer(null, data())).resolves.toEqual({ error: expect.stringContaining('No pudimos enviar') })
   })
 
+  it.each(['vigente', 'inválido', 'rechazo', 'tiempo agotado', 'sin tarea', 'sin sesión'])(
+    'difiere la comprobación del dispositivo anterior tras confirmar la sesión (%s)', async mode => {
+      const supabase = buildSupabase()
+      ;(createClient as jest.Mock).mockResolvedValue(supabase)
+      const previous = mode === 'inválido' ? 'malformado' : 'bc9af550-85cc-4896-8d81-a73feff73927'
+      cookieGet.mockReturnValueOnce({ value: previous })
+      if (mode === 'sin sesión') jest.mocked(enforceSessionPolicy).mockRejectedValueOnce(Error(previous))
+      const abortSignal = jest.fn().mockResolvedValue({ error: mode === 'rechazo' ? { code: 'error' } : null })
+      if (mode === 'tiempo agotado') abortSignal.mockRejectedValueOnce(Error(previous))
+      if (mode === 'sin tarea') mockAfter.mockImplementationOnce(() => { throw Error(previous) })
+      const rpc = jest.fn().mockReturnValue({ abortSignal })
+      ;(createAdminClient as jest.Mock).mockResolvedValue({ rpc })
+      const login = verifyOtp(null, formData({
+        phone: TEST_PHONE_E164, token: '654321', flow: 'device-verify',
+      }))
+      if (mode === 'sin sesión') await expect(login).resolves.toHaveProperty('error')
+      else await expect(login).rejects.toThrow('NEXT_REDIRECT')
+      expect(rpc).not.toHaveBeenCalled()
+      if (mode === 'inválido' || mode === 'sin sesión') {
+        expect(mockAfter).not.toHaveBeenCalled()
+      } else {
+        expect(mockAfter).toHaveBeenCalledTimes(1)
+        if (mode !== 'sin tarea') {
+          await mockAfter.mock.calls[0][0]()
+          expect(createAdminClient).toHaveBeenCalledWith({ isolated: true })
+          expect(rpc).toHaveBeenCalledWith('note_previous_device', {
+            p_user_id: 'user-123', p_previous_device: previous,
+          })
+          expect(abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal))
+        }
+      }
+      expect(jest.mocked(console.error).mock.calls.flat().join(' ')).not.toContain(previous)
+    },
+  )
+
   it('verifyOtp en device-verify registra dispositivo confiable y completa sesión', async () => {
     const supabase = buildSupabase()
     ;(createClient as jest.Mock).mockResolvedValue(supabase)
@@ -261,6 +301,27 @@ describe('OTP y PIN auth actions', () => {
     }))
     expect(redirect).toHaveBeenCalledWith('/dashboard')
   })
+
+  it.each(['register', 'device-verify', 'recovery', 'login-set-pin'])(
+    'asocia al campo el código SMS incorrecto o vencido en %s', async flow => {
+      const supabase = buildSupabase({
+        auth: {
+          ...buildSupabase().auth,
+          verifyOtp: jest.fn().mockResolvedValue({
+            data: { user: null },
+            error: { code: 'otp_expired', message: 'Token has expired or is invalid' },
+          }),
+        },
+      })
+      ;(createClient as jest.Mock).mockResolvedValue(supabase)
+      await expect(verifyOtp(null, formData({
+        phone: TEST_PHONE_E164,
+        token: '123456',
+        flow,
+      }))).resolves.toEqual({ fieldErrors: { token: expect.stringContaining('El código es incorrecto') } })
+      expect(redirect).not.toHaveBeenCalled()
+    },
+  )
 
   it('verifyOtp rechaza tokens inválidos antes de llamar Supabase', async () => {
     const supabase = buildSupabase()
@@ -328,7 +389,7 @@ describe('OTP y PIN auth actions', () => {
     expect(supabase.rpc).toHaveBeenCalledWith('check_account_eligibility', { p_user_id: 'user-123' })
   })
 
-  it('verifyOtp oculta el error del proveedor cuando Supabase rechaza el token verificado', async () => {
+  it('asocia al código el rechazo por vencimiento aunque el proveedor omita el identificador', async () => {
     const supabase = buildSupabase({
       auth: {
         ...buildSupabase().auth,
@@ -344,7 +405,23 @@ describe('OTP y PIN auth actions', () => {
       phone: TEST_PHONE_E164,
       token: '123456',
       flow: 'device-verify',
-    }))).resolves.toEqual({ error: expect.stringContaining('El código es incorrecto') })
+    }))).resolves.toEqual({ fieldErrors: { token: expect.stringContaining('El código es incorrecto') } })
+  })
+
+  it('una falla del servicio no culpa al jugador ni muestra detalles internos', async () => {
+    const supabase = buildSupabase()
+    supabase.auth.verifyOtp.mockResolvedValueOnce({
+      data: { user: null },
+      error: { code: 'unexpected_failure', message: 'Service unavailable' },
+    })
+    ;(createClient as jest.Mock).mockResolvedValue(supabase)
+
+    await expect(verifyOtp(null, formData({
+      phone: TEST_PHONE_E164,
+      token: '123456',
+      flow: 'register',
+    }))).resolves.toEqual({ error: 'No pudimos verificar el código. Intenta de nuevo en unos minutos.' })
+    expect(redirect).not.toHaveBeenCalled()
   })
 
   it('verifyOtp en dispositivo nuevo valida sanción, aplica sesión y redirige al dashboard', async () => {
@@ -992,6 +1069,17 @@ describe('OTP y PIN auth actions', () => {
 
     expect(supabase.auth.signOut).toHaveBeenCalled()
     expect(redirect).toHaveBeenCalledWith('/login/admin')
+  })
+
+  it('asocia los errores de invitación al campo si la beta requiere código', async () => {
+    const env = jest.replaceProperty(process, 'env', { ...process.env, BETA_REGISTRATION_MODE: 'invite_only' })
+    try {
+      await expect(registerPlayer(null, new FormData())).resolves.toEqual({
+        fieldErrors: { inviteCode: expect.stringContaining('invitación') },
+      })
+    } finally {
+      env.restore()
+    }
   })
 
   it('bloquea registerPlayer y el reenvío cuando BETA_REGISTRATION_MODE=closed (AUTH-01)', async () => {

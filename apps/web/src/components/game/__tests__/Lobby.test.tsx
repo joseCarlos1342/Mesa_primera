@@ -3,6 +3,11 @@ import { useRouter } from 'next/navigation'
 
 import { Lobby } from '../Lobby'
 
+const mockWatch = jest.fn()
+jest.mock('@/components/wallet/wallet-updates', () => ({
+  useLobbyBalance: (...args: unknown[]) => mockWatch(...args),
+}))
+
 const configuredTables = {
   common: [{ id: '1', name: 'Mesa #1', game_type: 'primera_28', max_players: 7, table_category: 'common' as const, lobby_slot: 1, min_entry_cents: 5000000, min_pique_cents: 500000, disabled_chips: [], sort_order: 1 }],
   custom: [],
@@ -167,6 +172,19 @@ describe('Lobby', () => {
     expect(singleMock).toHaveBeenCalledTimes(reads)
     expect(localStorage.getItem('nickname')).toBeNull()
     expect(leaveMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('actualiza la ficha de entrada al recibir un envío sin reabrir el vestíbulo', async () => {
+    render(<Lobby lobbyTables={configuredTables} />)
+    expect(await screen.findByText('65.000')).toBeVisible()
+    const [id, update] = mockWatch.mock.calls.at(-1)!
+    expect(id).toBe('user-1')
+    act(() => update(8_100_000))
+    expect(screen.getByText('81.000')).toBeVisible()
+    expect(joinOrCreateMock).toHaveBeenCalledTimes(1)
+    act(() => onAuthStateChange.mock.calls.at(-1)![0]('SIGNED_OUT', null))
+    act(() => update(10_000_000))
+    expect(screen.queryByText('100.000')).toBeNull()
   })
 
   it('si el perfil no está disponible bloquea la entrada sin leer el saldo', async () => {
@@ -907,6 +925,12 @@ describe('Lobby', () => {
       expect(screen.queryByTestId('deposit-modal')).not.toBeInTheDocument()
       expect(createMock).not.toHaveBeenCalled()
     })
+    const update = mockWatch.mock.calls.at(-1)![1]
+    act(() => update(4_900_000))
+    expect(screen.getByRole('alert')).toHaveTextContent(/necesitas al menos/i)
+    act(() => update(5_000_000))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(createMock).not.toHaveBeenCalled()
   })
 
   it.each([

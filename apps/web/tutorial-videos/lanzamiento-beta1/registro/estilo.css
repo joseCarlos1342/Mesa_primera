@@ -1,0 +1,17 @@
+#guia{left:118px;top:262px;width:951px}
+#progreso{display:flex;align-items:center;justify-content:space-between;gap:25px;font:700 36px S;color:#c1c8b9;letter-spacing:1px}
+#progreso span{display:flex;align-items:center;gap:16px;flex:1}
+#progreso span:before{content:attr(data-num);width:62px;height:62px;display:grid;place-items:center;border-radius:50%;border:2px solid #aa995e;font:750 36px S;color:#ebd8a0;background:#0d2a20}
+#progreso span:after{content:'';flex:1;height:2px;background:#9c8b5a;margin-left:8px}
+#progreso span:last-child{flex:0 0 auto}
+#progreso span.activo{color:#fff5dd}
+#progreso span.activo:before{background:#efc469;border-color:#ffecb0;color:#180e05;box-shadow:0 0 26px #e8af3444}
+#progreso span.hecho:before{content:'✓';background:#105840;color:#ecdb9a}
+#detalle h1{font:800 95px/1.12 A;letter-spacing:-2px;margin:52px 0 7px;color:#fff4d6;text-shadow:0 5px 8px #0005;white-space:nowrap}
+#consejo{font:600 47px/1.23 S;color:#f8d585;white-space:nowrap}
+#muestra{margin-top:39px;position:relative;border-radius:28px;width:864px;height:228px;box-shadow:0 15px 36px #0006,0 0 0 2px #e0af63,0 0 0 8px #100d08;overflow:hidden;background:#0b0a09}
+#lupa{position:absolute;width:856px;height:220px;inset:4px}
+#pagina #form{position:absolute;top:115px;left:0;width:520px;height:984.47px}
+#foco{position:absolute;border-radius:15px;box-shadow:0 0 0 4px #ffd973,0 0 23px #ffcd4a99,0 0 0 2000px #0003}
+#pagina{overflow:hidden}
+#sub{font-size:47px}

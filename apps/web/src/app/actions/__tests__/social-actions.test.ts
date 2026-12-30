@@ -470,12 +470,49 @@ describe('social actions', () => {
     await expect(markNotificationAsRead('n1')).resolves.toEqual({ success: true })
     expect(update).toHaveBeenCalledWith({ read_at: expect.any(String) })
     expect(revalidatePath).toHaveBeenCalledWith('/')
+  })
 
-    const deleteEq = jest.fn().mockResolvedValue({ error: new Error('delete notification failed') })
-    const deleteFn = jest.fn().mockReturnValue({ eq: deleteEq })
-    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ notifications: [{ delete: deleteFn }] }))
+  const noticeId = '2aa376ea-95dc-4772-a280-bb777fcded18'
+
+  it('rechaza identificadores inválidos y sesiones ausentes antes de borrar', async () => {
     await expect(deleteNotification('n1')).resolves.toEqual({ success: false })
-    expect(revalidatePath).toHaveBeenCalledWith('/')
+    expect(createClient).not.toHaveBeenCalled()
+    const client = queuedSupabase({}, null)
+    ;(createClient as jest.Mock).mockResolvedValueOnce(client)
+    await expect(deleteNotification(noticeId)).resolves.toEqual({ success: false })
+    expect(client.from).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [null, new Error('falló el borrado'), false],
+    [[{ id: 'otro' }], null, false],
+    [[{ id: noticeId }], null, true],
+  ] as const)('solo confirma el borrado de la fila del titular %j', async (data, error, success) => {
+    const eq = jest.fn().mockReturnThis()
+    const select = jest.fn().mockResolvedValue({ data, error })
+    const remove = jest.fn().mockReturnValue({ eq, select })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ notifications: [{ delete: remove }] }))
+    await expect(deleteNotification(noticeId)).resolves.toEqual({ success })
+    expect(eq).toHaveBeenCalledWith('id', noticeId)
+    expect(eq).toHaveBeenCalledWith('user_id', currentUser.id)
+    expect(select).toHaveBeenCalledWith('id')
+    expect(revalidatePath).toHaveBeenCalledTimes(success ? 1 : 0)
+  })
+
+  it.each([
+    [[], null, true],
+    [[{ id: noticeId }], null, false],
+    [null, new Error('sin conexión'), false],
+    [null, null, false],
+  ] as const)('en un reintento verifica la ausencia para el titular %j', async (data, error, success) => {
+    const eq = jest.fn().mockReturnThis()
+    const lookup = { select: jest.fn().mockReturnThis(), eq, limit: jest.fn().mockResolvedValue({ data, error }) }
+    const remove = jest.fn().mockReturnValue({ eq: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue({ data: [] }) })
+    ;(createClient as jest.Mock).mockResolvedValueOnce(queuedSupabase({ notifications: [{ delete: remove }, lookup] }))
+    await expect(deleteNotification(noticeId)).resolves.toEqual({ success })
+    expect(eq).toHaveBeenCalledWith('id', noticeId)
+    expect(eq).toHaveBeenCalledWith('user_id', currentUser.id)
+    expect(revalidatePath).toHaveBeenCalledTimes(success ? 1 : 0)
   })
 
   it('no confirma lectura sin sesión ni con cero filas afectadas', async () => {

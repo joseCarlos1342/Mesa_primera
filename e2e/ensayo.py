@@ -51,6 +51,25 @@ def ready(process, address):
     raise SystemExit("No se pudo iniciar el servicio local en " + address)
 
 
+# Solo estas etiquetas fijas pueden salir del clon. Un título libre de Playwright
+# puede contener selectores, usuarios o datos de la sesión.
+PUBLIC_PHASES = {
+    "ID-38/cuentas", "ID-38/asientos", "ID-38/mano", "ID-38/validación", "ID-38/salida",
+    "ID-40/cuentas", "ID-40/asientos", "ID-40/inicio", "ID-40/mano",
+    "ID-40/recarga", "ID-40/reparto", "ID-40/cierre", "ID-40/saldos", "ID-40/salida",
+}
+
+
+def failed_step(attempt):
+    """El paso interrumpido puede tener duración -1 sin incluir un error propio."""
+    for index, step in enumerate(attempt.get("steps", []), 1):
+        child, phase = failed_step(step)
+        if child or step.get("error") or step.get("duration") == -1:
+            title = step.get("title")
+            return index, phase or (title if title in PUBLIC_PHASES else None)
+    return None, None
+
+
 def results(suites):
     for suite in suites:
         for spec in suite.get("specs", []):
@@ -58,11 +77,12 @@ def results(suites):
                 attempts = test["results"]
                 # No exponer mensajes, solicitudes, direcciones privadas ni tokens.
                 failed_attempt = next((a for a in attempts if a["status"] != "passed"), {})
-                location = (failed_attempt.get("error") or {}).get("location") or {}
+                location = ((failed_attempt.get("error") or {}).get("location")
+                            or failed_attempt.get("errorLocation") or {})
+                index, phase = failed_step(failed_attempt)
                 yield {
                     "durationMs": sum(a.get("duration", 0) for a in attempts),
-                    "failedStep": next((i for i, step in enumerate(failed_attempt.get("steps", []), 1)
-                                        if step.get("error")), None),
+                    "failedStep": index, "failurePhase": phase,
                     "failureFile": Path(location.get("file", "")).name,
                     "failureLine": location.get("line"),
                     "file": spec["file"], "line": spec["line"], "title": spec["title"],
@@ -74,6 +94,26 @@ def results(suites):
 
 def case_ids(cases):
     return {(c["file"], c["line"], c["title"], c["project"]) for c in cases}
+
+
+def prepare_browser_replay(env, browser_suite):
+    """El recorrido del panel exige una repetición terminada, incluso en un clon vacío."""
+    require(env.get("PGHOST") == "127.0.0.1" and env.get("PGPORT") == "54322"
+            and env.get("PGDATABASE") == "postgres" and not env.get("PGHOSTADDR")
+            and not env.get("PGSERVICE"), "La preparación requiere el clon local")
+
+    def has_replay():
+        check = sp.run(["psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-c",
+                        "select exists(select from public.game_replays r "
+                        "join public.games g on g.id=r.game_id where g.status='finished')"],
+                       env=env, capture_output=True)
+        require(check.returncode == 0 and check.stdout.strip() in (b"t", b"f"),
+                "No se pudo comprobar el inventario de repeticiones del clon")
+        return check.stdout.strip() == b"t"
+
+    if not has_replay():
+        browser_suite("preparar-repeticion", ["qa-etapa3-lote12.spec.ts"], env, 1)
+        require(has_replay(), "ID-36 terminó sin preparar una repetición para el panel")
 
 
 def discover(selector, minimum):
@@ -155,14 +195,54 @@ def run_suite(name, selectors, env, work, sha, evidence, minimum, expected=None)
     for case in sorted(failed, key=lambda c: c["status"] in ("skipped", "missing"))[:5]:
         print(case["file"], case["line"], case["status"],
               case["failureFile"], case["failureLine"] or "", "paso", case["failedStep"] or "-",
-              case["durationMs"], "ms", flush=True)
+              case["failurePhase"] or "-", case["durationMs"], "ms", flush=True)
     require(complete, "Inventario incompleto, duplicado o distinto en " + name)
     require(ok, "Fallos, omisiones o reintentos en " + name)
     return inventory
 
 
+def pilot_numbers(config):
+    import tomllib
+
+    def auth(path):
+        return tomllib.loads(path.read_text()).get("auth", {})
+
+    actual = auth(config)
+    expected = auth(ROOT / "supabase/config.toml")
+    sms = actual.get("sms", {})
+    numbers = sms.get("test_otp")
+    hook = actual.get("hook", {}).get("before_user_created", {})
+    require(EDITION == "beta1-demo" and actual.get("enabled") is True
+            and actual.get("enable_signup") is True and sms.get("enable_signup") is True
+            and numbers and numbers == expected["sms"]["test_otp"]
+            and hook.get("enabled") is True and hook == expected["hook"]["before_user_created"]
+            and not actual.get("hook", {}).get("send_sms", {}).get("enabled"),
+            "Falta el mapa de códigos del clon o su filtro de altas")
+    return numbers
+
+
+@contextmanager
+def pilot_budget(env):
+    # No sustituir el presupuesto de otro ensayo. Admitir una sola reserva local.
+    def confirm(sql):
+        result = sp.run(["psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-c", sql], env=env, capture_output=True)
+        return result.returncode == 0 and result.stdout.strip() == b"t"
+
+    require(confirm("insert into public.beta_sms_limits(enabled,total_cap,day_cap,phone_cap) "
+                    "select true,1,1,1 where public.beta_campaign_active('local') "
+                    "and not exists (select from public.beta_sms_attempts) on conflict do nothing returning enabled"),
+            "El piloto requiere un clon local sin cupo de SMS ni intentos anteriores")
+    try:
+        yield
+    finally:
+        require(confirm("update public.beta_sms_limits set enabled=false where total_cap=1 "
+                        "and exists (select from public.beta_campaign where target='local') returning not enabled"),
+                "No se pudo cerrar el cupo de prueba")
+
+
 def exercise(work, mode, sha, evidence):
     env = dict(os.environ)
+    numbers = env.pop("E2E_PILOT_SMS", None)
     with ExitStack() as stack:
         def start(name, *command):
             return stack.enter_context(service(*command, env=env, log=work / (name + ".log")))
@@ -205,10 +285,20 @@ def exercise(work, mode, sha, evidence):
                         "Un servicio se detuvo durante la prueba")
                 return cases
 
+        if mode in ("pilot", "pilot-close"):
+            require(numbers and EDITION == "beta1-demo" and env.get("MESA_BETA_TARGET") == "local",
+                    "El piloto requiere Beta 1 local")
+            with pilot_budget(env):
+                closing = mode == "pilot-close"
+                browser_suite("fin-beta" if closing else "piloto", ["--project=piloto"],
+                              dict(env, E2E_LOCAL_FIXTURES="admin", E2E_PILOT_SMS=numbers,
+                                   E2E_PILOT_END="expire" if closing else "keep"), 1)
         if mode in ("full", "multiplayer", "once"):
             expected = None
             for number in range(1, 2 if mode == "once" else 11):
                 expected = browser_suite(f"multijugador-{number}", ["--grep", "@multiplayer"], env, 12, expected)
+        if mode == "browser":
+            prepare_browser_replay(env, browser_suite)
         if mode in ("full", "browser", "once"):
             browser_suite("navegador", ["--grep-invert", "@multiplayer"],
                           dict(env, E2E_LOCAL_FIXTURES="player,admin,deal"), 60)
@@ -251,6 +341,8 @@ def launch(mode):
                REPLAY_STORAGE_DIR="/tmp/replays")
     if EDITION == "beta1-demo":
         env["MESA_BETA_TARGET"] = "local"
+    if mode in ("pilot", "pilot-close"):
+        env["E2E_PILOT_SMS"] = json.dumps(pilot_numbers(config))
 
     # Los únicos enlaces de la red aislada son sockets Unix privados hacia el clon.
     with tempfile.TemporaryDirectory(prefix="mesa-") as tmp, ExitStack() as stack:
@@ -266,7 +358,8 @@ def launch(mode):
             require(proxy.poll() is None and link.is_socket(), "No se creó el canal local")
         started = datetime.now(timezone.utc)
         stamp = started.strftime("%Y%m%dT%H%M%SZ")
-        evidence = ROOT / "coverage/e2e" / sha / (stamp + "-" + secrets.token_hex(4))
+        folder = "coverage/piloto" if mode in ("pilot", "pilot-close") else "coverage/e2e"
+        evidence = ROOT / folder / sha / (stamp + "-" + secrets.token_hex(4))
         evidence.mkdir(parents=True, exist_ok=False)
         paths = [evidence, work]
         cmd = ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--dev", "/dev", "--proc", "/proc",
@@ -307,7 +400,7 @@ if __name__ == "__main__":
     os.chdir(ROOT)
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once", "verify"), default="full", nargs="?")
+    parser.add_argument("mode", choices=("full", "browser", "multiplayer", "once", "pilot", "pilot-close", "verify"), default="full", nargs="?")
     mode = parser.parse_args().mode
     if mode == "verify":
         verify_candidate()

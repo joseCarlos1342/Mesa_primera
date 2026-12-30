@@ -1,15 +1,19 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { redis } from './redis';
 import { AlertService } from './AlertService';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
-let supabase: any = null;
+let supabase: SupabaseClient | undefined;
 if (supabaseKey) {
-  supabase = createClient(supabaseUrl, supabaseKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  try {
+    supabase = createClient(supabaseUrl, supabaseKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+  } catch {
+    console.error('[AntiCheat] No se pudo iniciar el registro de señales.');
+  }
 }
 
 // ── Constants ────────────────────────────────────────────
@@ -32,13 +36,13 @@ export type SignalType =
 export interface AntiCheatSignal {
   signal_type: SignalType;
   severity: 'info' | 'warning' | 'critical';
-  room_id: string;
+  room_id?: string;
   game_id?: string;
   player_id: string;
   session_id: string;
   message_type: string;
   phase?: string;
-  evidence?: Record<string, any>;
+  evidence?: Record<string, unknown>;
 }
 
 interface RateLimitResult {
@@ -58,6 +62,48 @@ interface ProcessMessageParams {
 // ── Service ──────────────────────────────────────────────
 
 export class AntiCheatService {
+  private static readonly resyncs = new WeakMap<object, {
+    accepted: number[];
+    reported?: number;
+    warned?: number;
+  }>();
+
+  // Una conexión pertenece a un solo proceso. Verificar en el mismo turno de
+  // ejecución evita un cambio de transporte entre la autorización y las cartas.
+  static allowResync(connection: object, playerId: string, now = performance.now()): boolean {
+    let window = this.resyncs.get(connection);
+    if (!window) {
+      window = { accepted: [] };
+      this.resyncs.set(connection, window);
+    }
+    const times = window.accepted;
+    while (times.length && times[0] <= now - 60_000) times.shift();
+    const full = times.length >= MAX_MESSAGES_PER_MINUTE;
+    if (!full && (times.length < MAX_BURST_PER_5SEC || times[times.length - MAX_BURST_PER_5SEC] <= now - 5_000)) {
+      times.push(now);
+      return true;
+    }
+
+    // No guardar el identificador de conexión, la sala, la fase ni la mano.
+    if (playerId && (window.reported === undefined || now - window.reported >= 60_000)) {
+      window.reported = now;
+      this.recordSignal({
+        signal_type: 'resync_abuse', severity: 'warning', message_type: 'request-resync',
+        player_id: playerId, session_id: 'omitida', evidence: { reason: full ? 'rate_limit' : 'burst' },
+      });
+    }
+    if (full && playerId && (window.warned === undefined || now - window.warned >= 60_000)) {
+      window.warned = now;
+      void AlertService.emitAsync({
+        severity: 'warning', category: 'anti_cheat', player_id: playerId,
+        title: 'Solicitudes frecuentes de sincronización',
+        message: 'La cuenta superó 30 solicitudes en un minuto. Revisar posibles problemas de conexión.',
+        dedupe_key: `resync:${playerId}:${Math.floor(Date.now() / 60_000)}`,
+      }).catch(() => console.error('[AntiCheat] No se pudo registrar el aviso de sincronización.'));
+    }
+    return false;
+  }
+
   /**
    * Check rate limits for a session+message combination.
    * Uses Redis sliding counters. Falls back to allowed if Redis is down.
@@ -89,8 +135,8 @@ export class AntiCheatService {
       }
 
       return { allowed: true };
-    } catch (err) {
-      console.error('[AntiCheat] Redis error in checkRateLimit.');
+    } catch {
+      console.error('[AntiCheat] No se pudo verificar el límite en Redis.');
       return { allowed: true }; // Fail open — don't block gameplay
     }
   }
@@ -103,24 +149,7 @@ export class AntiCheatService {
   static recordSignal(signal: AntiCheatSignal): void {
     console.warn(JSON.stringify({ event: 'anti_cheat', signal: signal.signal_type, level: signal.severity }));
 
-    if (supabase) {
-      supabase
-        .from('anti_cheat_events')
-        .insert({
-          signal_type: signal.signal_type,
-          severity: signal.severity,
-          room_id: signal.room_id,
-          game_id: signal.game_id || null,
-          player_id: signal.player_id,
-          session_id: signal.session_id,
-          message_type: signal.message_type,
-          phase: signal.phase || null,
-          evidence: signal.evidence || {},
-        })
-        .then(({ error }: { error: any }) => {
-          if (error) console.error('[AntiCheat] Failed to persist signal.');
-        });
-    }
+    if (supabase) void this.persist(supabase, signal);
 
     // Escalate critical signals to the admin alert pipeline
     if (signal.severity === 'critical') {
@@ -134,6 +163,19 @@ export class AntiCheatService {
         player_id: signal.player_id,
         metadata: { ...signal.evidence, signal_type: signal.signal_type, session_id: signal.session_id },
       });
+    }
+  }
+
+  private static async persist(db: SupabaseClient, signal: AntiCheatSignal): Promise<void> {
+    try {
+      const { error } = await db.from('anti_cheat_events').insert({
+        signal_type: signal.signal_type, severity: signal.severity, player_id: signal.player_id,
+        room_id: signal.room_id ?? null, game_id: signal.game_id || null, session_id: signal.session_id,
+        message_type: signal.message_type, phase: signal.phase || null, evidence: signal.evidence || {},
+      });
+      if (error) throw error;
+    } catch {
+      console.error('[AntiCheat] No se pudo guardar la señal.');
     }
   }
 
@@ -201,8 +243,8 @@ export class AntiCheatService {
     playerId: string;
     messageType: string;
     phase?: string;
-    clientValue: any;
-    serverValue: any;
+    clientValue: unknown;
+    serverValue: unknown;
   }): void {
     AntiCheatService.recordSignal({
       signal_type: 'server_override',

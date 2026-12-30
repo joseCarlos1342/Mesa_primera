@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Client } from 'colyseus'
 import { ClientState, Deferred, Room, SchemaSerializer } from 'colyseus'
 import * as actions from '../commands/PlayerActionCommand'
+import { handlePasoJuegoResponse } from '../commands/ShowdownCommand'
 import { registerDeal } from '../core/DealParticipants'
 import { MesaRoom } from '../MesaRoom'
 import { GameState, Player } from '../../schemas/GameState'
@@ -121,6 +122,234 @@ it('un transporte desconocido no recibe cartas ni se registra por pedir resincro
   send('request-resync',stranger)
   expect(room.clientMap.has('fuera')).toBe(false)
   expect(stranger.send).not.toHaveBeenCalled()
+})
+
+describe('Titular de la conexión privada', () => {
+  it('si el asiento desaparece en la cola no cobra ni cambia el turno', async () => {
+    const current = room.clientMap.get('a')!
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'a'
+    const action = send('action', current, {action:'voy', amount:100})
+    room.state.players.delete('a')
+    await action
+    expect(db.recordBet).not.toHaveBeenCalled()
+    expect(room.currentTimeline).toHaveLength(0)
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(actors[0].chips).toBe(1200)
+  })
+
+  it('el comando interno de paso no registra una respuesta si ya no existe el jugador', () => {
+    const current = room.clientMap.get('a')!
+    room.state.phase = 'APUESTA_4_CARTAS'
+    room.pendingPasoJuegoPhase = 'APUESTA_4_CARTAS'
+    room.pendingPasoJuegoPlayerId = 'a'
+    room.state.players.delete('a')
+    handlePasoJuegoResponse(room, current, {llevaJuego:false})
+    expect(room.currentTimeline).toHaveLength(0)
+    expect(room.pendingPasoJuegoPlayerId).toBe('a')
+    expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+  })
+
+  it('conserva al titular si falla el primer envío tras confirmar su regreso', async () => {
+    const old = room.clientMap.get('a')!
+    const next = client('a')
+    const reservation = new Deferred<Client>()
+    vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'b'
+    actors[0].cards = '1-O,2-O'
+    vi.mocked(next.send).mockImplementationOnce(() => { throw Error('envío interrumpido') })
+    const leaving = room.onLeave(old, 1006)
+    reservation.resolve(next)
+    await leaving
+    expect(next.send).toHaveBeenCalledTimes(1)
+    expect(room.state.players.get('a')).toBe(actors[0])
+    expect(actors[0].connected).toBe(true)
+    expect(room.clientMap.get('a')).toBe(next)
+    send('request-resync', next)
+    expect(next.send).toHaveBeenNthCalledWith(2, 'private-cards', ['1-O','2-O'])
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(old.send).not.toHaveBeenCalled()
+  })
+
+  it('descarta búsquedas y transferencias del transporte anterior y responde a la conexión vigente', async () => {
+    const stale = client('a')
+    const current = room.clientMap.get('a')!
+    room.state.phase = 'LOBBY'
+    for (const type of ['lookup-player', 'transfer', 'beta-transfer']) {
+      await send(type, stale, {})
+      expect(stale.send).not.toHaveBeenCalled()
+      await send(type, current, {})
+      expect(current.send).toHaveBeenCalled()
+      vi.mocked(current.send).mockClear()
+    }
+    expect(room.transfersInFlight).toBe(0)
+    expect(actors[0].chips).toBe(1200)
+  })
+
+  it('al revocar la sesión se interrumpen las cartas y la decisión que todavía está en cola', async () => {
+    const connection = room.clientMap.get('a')!
+    const closing = vi.fn().mockReturnValue(false)
+    Object.assign(room, {sessions:{isClosing:closing}})
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = room.state.activeManoId = 'a'
+    actors[0].cards = '1-O,2-O'
+    const order = send('action', connection, {action:'voy', amount:100})
+    closing.mockReturnValue(true)
+    send('request-resync', connection)
+    room.sendPrivateCards('a')
+    await order
+    expect(db.recordBet).not.toHaveBeenCalled()
+    expect(connection.send).not.toHaveBeenCalled()
+  })
+
+  it('reenvía la opción privada de paso si la primera petición llegó antes de validar', async () => {
+    const prior = room.clientMap.get('a')!
+    const restored = client('a')
+    const reservation = new Deferred<Client>()
+    vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    vi.spyOn(room, 'startTurnTimer').mockImplementation(() => {})
+    room.state.phase = 'APUESTA_4_CARTAS'
+    room.state.turnPlayerId = room.pendingPasoJuegoPlayerId = 'a'
+    actors[0].cards = '1-O,2-O,3-O,4-O'
+    const leaving = room.onLeave(prior, 1006)
+    send('request-resync', restored)
+    expect(restored.send).not.toHaveBeenCalled()
+    reservation.resolve(restored)
+    await leaving
+    const option = {hasJuego:true, handType:expect.any(String)}
+    expect(restored.send).toHaveBeenCalledWith('paso-juego-choice', option)
+    expect(prior.send).not.toHaveBeenCalled()
+    vi.mocked(restored.send).mockClear()
+    send('request-resync', restored)
+    expect(restored.send).toHaveBeenCalledWith('paso-juego-choice', option)
+    expect(admin.send).not.toHaveBeenCalled()
+    expect(room.startTurnTimer).toHaveBeenCalledTimes(1)
+  })
+
+  it('al regresar en espera no recibe cartas anteriores ni decisiones privadas', async () => {
+    const old = room.clientMap.get('a')!
+    const next = client('a')
+    const reservation = new Deferred<Client>()
+    vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    Object.assign(actors[0], {isWaiting:true, cards:'1-O,2-O,3-O,4-O'})
+    room.state.phase = 'GUERRA'
+    room.state.turnPlayerId = 'b'
+    const leaving = room.onLeave(old, 1006)
+    reservation.resolve(next)
+    await leaving
+    expect(next.send).toHaveBeenCalledExactlyOnceWith('room-config', expect.any(Object))
+  })
+
+  it('acota las peticiones de cartas sin agotar el cupo de otro titular ni el del regreso', () => {
+    vi.useFakeTimers()
+    const first = room.clientMap.get('a')!
+    const other = room.clientMap.get('b')!
+    room.state.phase = 'PIQUE'
+    actors[0].cards = '1-O,2-O'
+    actors[1].cards = '1-C,2-C'
+    for (let i=0; i<50; i++) send('request-resync', first)
+    const deals = () => vi.mocked(first.send).mock.calls.filter(([name]) => name === 'private-cards')
+    expect(deals()).toHaveLength(10)
+    send('request-resync', other)
+    expect(other.send).toHaveBeenCalledWith('private-cards', ['1-C','2-C'])
+    vi.advanceTimersByTime(5000)
+    send('request-resync', first)
+    expect(deals()).toHaveLength(11)
+    const next = client('a')
+    room.clientMap.set('a', next)
+    send('request-resync', next)
+    expect(next.send).toHaveBeenCalledWith('private-cards', ['1-O','2-O'])
+    expect(admin.send).not.toHaveBeenCalled()
+  })
+
+  it('ignora el transporte anterior incluso si Colyseus conserva el identificador del asiento', async () => {
+    const old = room.clientMap.get('a')!
+    const current = client('a')
+    const player = actors[0]
+    player.cards = '2-O,3-O'
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = player.id
+    room.clientMap.set(player.id, current)
+    send('request-resync', old)
+    expect(old.send).not.toHaveBeenCalled()
+    expect(room.clientMap.get('a')).toBe(current)
+    const allow = vi.spyOn(room, 'allowReconnection')
+    await room.onLeave(old, 4000)
+    expect(allow).not.toHaveBeenCalled()
+    expect(player.connected).toBe(true)
+    expect(room.state.players.get('a')).toBe(player)
+    send('request-resync', current)
+    expect(current.send).toHaveBeenCalledWith('private-cards', ['2-O', '3-O'])
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(admin.send).not.toHaveBeenCalled()
+  })
+
+  it('durante los 60 s de gracia solo devuelve las cartas al confirmar el regreso', async () => {
+    const old = room.clientMap.get('a')!
+    const next = client('a')
+    const reservation = new Deferred<Client>()
+    const reconnect = vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'b'
+    actors[0].cards = '1-O,2-O'
+    const leaving = room.onLeave(old, 1006)
+    expect(reconnect).toHaveBeenCalledWith(old, 60)
+    send('request-resync', next)
+    send('request-resync', old)
+    room.sendPrivateCards('a')
+    expect(old.send).not.toHaveBeenCalled()
+    expect(next.send).not.toHaveBeenCalled()
+    expect(room.clientMap.has('a')).toBe(false)
+    reservation.resolve(next)
+    await leaving
+    expect(room.clientMap.get('a')).toBe(next)
+    expect(next.send).toHaveBeenCalledWith('private-cards', ['1-O', '2-O'])
+    expect(next.send).toHaveBeenCalledWith('room-config', expect.any(Object))
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(db.recordBet).not.toHaveBeenCalled()
+  })
+
+  it('un asiento en espera solo recibe la configuración aunque queden cartas de la mano anterior', () => {
+    const waiting = room.clientMap.get('a')!
+    Object.assign(actors[0], {isWaiting:true, cards:'1-O,2-O,3-O,4-O'})
+    room.state.phase = 'DECLARAR_JUEGO'
+    room.pendingPasoJuegoPlayerId = 'a'
+    send('request-resync', waiting)
+    expect(waiting.send).toHaveBeenCalledExactlyOnceWith('room-config', expect.any(Object))
+  })
+
+  it('los mensajes tardíos no cambian la preparación ni expulsan al titular que volvió', () => {
+    const current = room.clientMap.get('a')!
+    const stale = client('a')
+    room.state.phase = 'LOBBY'
+    const remove = vi.spyOn(room,'removePlayer').mockImplementation(() => {})
+    const countdown = vi.spyOn(room,'checkStartCountdown').mockImplementation(() => {})
+    send('toggleReady', stale, {isReady:false})
+    send('abandon', stale)
+    expect(actors[0].isReady).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
+    expect(countdown).not.toHaveBeenCalled()
+    send('toggleReady', current, {isReady:false})
+    expect(actors[0].isReady).toBe(false)
+    expect(countdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('descarta la decisión en cola si el transporte cambió antes de iniciar el cobro', async () => {
+    const old = room.clientMap.get('a')!
+    const queue = deferred<void>()
+    room.actionQueue = queue.promise
+    Object.assign(room.state, {phase:'PIQUE', turnPlayerId:'a', activeManoId:'a', minPique:100})
+    db.recordBet.mockResolvedValue({success:false})
+    const pending = send('action', old, {action:'voy', amount:100})
+    room.clientMap.set('a',client('a'))
+    queue.resolve()
+    await pending
+    expect(db.recordBet).not.toHaveBeenCalled()
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(actors[0].chips).toBe(1200)
+    expect(room.currentTimeline).toEqual([])
+  })
 })
 
 it('la resincronización de Beta incluye la mesa pero omite la referencia de partida en el lobby', () => {

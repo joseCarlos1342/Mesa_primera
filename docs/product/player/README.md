@@ -1,58 +1,14 @@
-# Guía del Jugador
+# Guía del jugador · Beta 1
 
-Base documental para tutoriales, soporte y futuros videos del recorrido del jugador en Mesa Primera. Esta guía describe la interfaz actual desde el registro hasta la entrada a la mesa, y prioriza los flujos confirmados en la aplicación sobre supuestos de producto.
-
-## Alcance
-
-- Registro y acceso del jugador.
-- Navegación principal de la app.
-- Billetera: recarga, retiro, transferencias e historial.
-- Soporte general y asistencia dentro de la mesa.
-- Reglas básicas visibles hoy en la interfaz.
-- Lobby, requisitos de entrada y acciones disponibles durante la partida.
-
-## Mapa rápido del recorrido
-
-1. Crear cuenta o iniciar sesión.
-2. Configurar seguridad opcional.
-3. Revisar saldo y navegación principal.
-4. Cargar dinero si hace falta.
-5. Entrar al lobby y elegir mesa.
-6. Cumplir requisitos de entrada.
-7. Marcarse como listo y comenzar.
-8. Usar herramientas de mesa: audio, reglas, transferencias, recarga y llamada al admin.
+**Beta 1.** La campaña da fichas sin valor en dinero. La recarga y el envío de prueba tienen cupos independientes. Consulta el [seguimiento del piloto](../BETA1_SEGUIMIENTO.md#próximos-bloques-y-criterio-de-apertura). Consulta las [rutas disponibles](../ROUTES.md) y el [estado de la edición](../../README.md) antes de preparar instrucciones de soporte.
 
 ## 1. Registro y acceso
 
-### Registro del jugador
+1. En «Crear cuenta gratis», introduce tu nombre, apodo y número de celular colombiano. Elige una imagen, confirma la mayoría de edad y acepta los términos. Si el registro funciona por invitación, introduce el código.
+2. Confirma el SMS y guarda una clave de seis dígitos. Si ya verificaste el teléfono y te faltó crear la clave, retoma el acceso con el mismo número en `/login/player`.
+3. Entra con celular y clave. La aplicación puede pedir otro SMS para verificar un dispositivo nuevo. Para recuperar la clave, usa «Recupérala aquí». El desbloqueo local con huella o rostro es opcional y requiere un equipo compatible.
 
-La pantalla de registro del jugador solicita hoy estos datos:
-
-- Nombre completo.
-- Apodo o nombre visible en mesa.
-- Número de celular con prefijo Colombia `+57`.
-- Avatar.
-- Alternativa de alta con Google.
-
-La intención del flujo es que el jugador quede listo para entrar rápido a la experiencia principal sin pasar por formularios extensos.
-
-### Primer inicio de sesion
-
-La pantalla de acceso del jugador contempla varias formas de entrada, según el estado de la cuenta:
-
-- Celular + PIN de 6 digitos.
-- Celular + OTP cuando la cuenta todavia no usa PIN.
-- Google Sign-In.
-- Inicio biometrico con passkey si el dispositivo ya fue registrado antes.
-
-### Biometria y bloqueo de app
-
-Después del registro existe una pantalla opcional para activar biometría. Además, desde Perfil el jugador puede gestionar:
-
-- Biometria o passkey.
-- Bloqueo de la app.
-- Datos básicos del perfil.
-- Cambio de teléfono con verificación OTP.
+La beta usa registro telefónico. El acceso con Google está deshabilitado.
 
 ## 2. Inicio y navegación principal
 
@@ -65,6 +21,10 @@ La experiencia del jugador vive dentro de un layout común con cabecera, navegac
 - Botón `Notificaciones`: abre la lista de avisos con el número sin leer.
 - Botón para activar notificaciones push, solo mientras el permiso del navegador no se ha decidido.
 
+Al abrir la campana, espera a que termine la carga. Si falla, pulsa `Reintentar`. Los avisos recibidos mientras tanto siguen en la lista. Cerrar la campana conserva los avisos sin leer.
+
+`Marcar todas como leídas` actualiza los avisos que confirma el servidor. Los que llegan después siguen sin leer. `Borrar` retira el aviso cuando se confirma la eliminación. Si falla, el aviso sigue disponible para volver a intentarlo. `Abrir` lleva al destino aunque falle el borrado.
+
 `Cerrar sesión` ya no está en la cabecera: vive al final del `Perfil` y pide confirmación.
 
 ### Navegación inferior
@@ -73,7 +33,7 @@ Las secciones visibles hoy son:
 
 - `Inicio` (`/dashboard`).
 - `Mesas` (`/lobby`).
-- `Billetera` (`/wallet`, también marcada en depósito, retiro e historial).
+- `Billetera` (`/wallet`, también marcada en recarga e historial).
 - `Amigos` (`/friends`).
 - `Perfil` (`/profile`, también marcada en `Estadísticas`).
 
@@ -81,129 +41,32 @@ La barra se oculta dentro de la mesa de juego (`/play/...`).
 
 ### Qué ve el jugador en Inicio
 
-El dashboard principal concentra las acciones de mayor uso:
-
-- Saldo actual sobre el paño verde.
-- Botón principal `Jugar ahora` (lleva a `Mesas`).
-- Botones `Cargar saldo` y `Retirar`.
-- `Tu juego`: partidas, ganadas y racha, con enlace a `Estadísticas`.
-- `Últimos movimientos` (tres) con enlace `Ver todo` al historial.
-
-La home debe entenderse como el centro operativo del jugador, no solo como una portada.
+Inicio reúne el saldo en fichas, el acceso a las mesas y la guía de bienvenida. Puedes consultar e instalar la aplicación más adelante. El acceso a una mesa nueva depende del estado de la campaña y de la plaza disponible.
 
 ## 3. Billetera
 
-La billetera es uno de los recorridos más importantes porque condiciona el acceso a las mesas.
+| Operación | Regla de Beta 1 |
+|---|---|
+| Bienvenida | 16.000.000 de fichas de prueba una sola vez al completar el alta. |
+| Recarga | Otras 16.000.000 de fichas gratis una sola vez durante la campaña. Puedes guardarla para después. |
+| Envío | Un solo envío por jugador entre 1.000 y 50.000 fichas, de mil en mil. Recibir fichas conserva tu cupo de envío. |
+| Apuesta | Hasta 100.000 fichas acumuladas por persona y mano, incluidos el pique, la banda y las subidas. |
 
-### Qué ofrece la billetera
+### Recargar fichas
 
-- Visualización del saldo.
-- Acción principal `Cargar saldo`.
-- Acceso a `Retirar`.
-- Acceso a `Transferir` (hoja en 4 pasos: buscar por celular, confirmar jugador, monto y revisión).
-- `Carga rápida` con montos fijos y `Otro monto`.
-- Entrada a `Historial` (con filtros `Todos`, `Cargas`, `Retiros`, `Transferencias`, `Otros`, agrupado por mes).
-- Detalle de cada movimiento en una hoja inferior (fecha, canal, saldo después, referencia y comprobante).
+Termina la mano, sal de la mesa y abre **Billetera → Recargar fichas demo**. Elige «Confirmar recarga» o «Guardar para después». Consulta el recibo y el nuevo saldo en el historial. La recarga se confirma sin comprobante ni aprobación administrativa. Los depósitos y retiros de dinero están deshabilitados.
 
-### Recargar saldo
+### Enviar fichas
 
-La UI actual permite recargar de dos formas:
-
-- Packs rápidos de `$50.000`, `$100.000`, `$200.000` y `$500.000`.
-- Monto manual.
-
-En el formulario de recarga actual, la app muestra estas condiciones operativas:
-
-- Destino de transferencia actual: Nequi `3125822841`.
-- Monto mínimo: `$10.000 COP`.
-- Monto máximo: `$50.000.000 COP`.
-- Comprobante obligatorio.
-- Formatos admitidos: JPG, PNG, WebP y GIF.
-- Peso máximo del archivo: `5 MB`.
-- Campo opcional de nota.
-
-Cuando el envío sale bien, el mensaje de producto deja claro que la solicitud fue enviada y que la acreditación no es instantánea: se acredita después de validación.
-
-### Retirar saldo
-
-La pantalla de retiro pide monto y la cuenta donde se recibe el dinero (entidad, número y titular). Si la solicitud falla, el error se muestra en la misma pantalla. La interfaz expone hoy estas reglas al jugador:
-
-- Tiempo estimado: `1 a 12 horas hábiles`.
-- La cuenta o alias debe coincidir con el titular.
-- No se procesan retiros a terceros.
-
-Este flujo debe explicarse siempre como un proceso de solicitud, no como una salida inmediata de fondos.
-
-### Transferir saldo
-
-La transferencia existe en dos contextos:
-
-- Desde la billetera.
-- Desde la mesa de juego.
-
-Reglas visibles hoy:
-
-- Monto mínimo: `$1.000`.
-- No puede exceder el saldo disponible.
-- Requiere confirmación final.
-- Se presenta como una acción irreversible.
-
-### Historial y estados
-
-El historial expone movimientos como:
-
-- Carga de saldo.
-- Retiro.
-- Reembolso.
-- Transferencia enviada.
-- Transferencia recibida.
-- Ajustes.
-
-Los estados visibles para el jugador son:
-
-- `Completado` (no se muestra etiqueta en la lista; solo en el detalle).
-- `En revisión`.
-- `Rechazado`.
+Con ambos jugadores fuera de la mesa, usa «Enviar fichas» en Billetera y busca el apodo exacto. También puedes elegir al destinatario en la misma sala de espera antes de la cuenta regresiva. Los dos canales comparten el cupo. Conserva al menos 50.000 fichas o la entrada mínima de la mesa si es superior. Revisa apodo e importe antes de confirmar el envío irreversible. Si tienes dudas, consulta el recibo.
 
 ## 4. Soporte y ayuda
 
-Mesa Primera distingue dos tipos de ayuda y conviene separarlos en la documentación audiovisual.
-
-### Soporte general
-
-En la cabecera del jugador existe el botón `Soporte`; también se abre desde `Perfil` → `Ayuda` → `Hablar con soporte`. En móvil ocupa la pantalla completa y en escritorio es un panel lateral.
-
-Desde allí el jugador puede:
-
-- Abrir tickets.
-- Ver historial de tickets.
-- Seguir conversaciones en tiempo real.
-- Adjuntar archivos.
-- Cerrar tickets.
-- `Reportar un problema` (carga no acreditada, transferencia no recibida, retiro no recibido, error en mesa u otro) y seguirlo en `Mis reclamos`.
-
-Estados del ticket hoy:
-
-- `pending`.
-- `attended`.
-- `finalized`.
-
+Con «Contar un problema» puedes enviar texto o una nota de voz de hasta dos minutos. Durante una partida puedes marcar el problema para después. Conserva la referencia para hacer seguimiento. Evita compartir códigos de verificación, claves o cartas de una mano activa.
 
 ### Llamar al admin dentro de la mesa
 
-Dentro de la mesa existe un flujo separado para incidentes en vivo. Se abre desde el menú superior de la mesa con la opción `Llamar al Admin`.
-
-Motivos disponibles hoy:
-
-- `Disputa en la Mesa`.
-- `Juego Desleal`.
-- `Problema Técnico`.
-- `Otro Motivo`.
-
-Regla editorial útil para tutoriales:
-
-- `Soporte` = dudas generales de cuenta, billetera o atención.
-- `Llamar al Admin` = incidente puntual mientras la partida está abierta.
+Para pedir asistencia inmediata abre el menú y selecciona «Llamar al admin». El panel permite al operador atender la incidencia sin mostrarle las cartas de la mano en curso.
 
 ## 5. Reglas básicas visibles en la experiencia actual
 
@@ -240,13 +103,19 @@ La Mano recibe `+1` solo para el desempate. Si el empate continúa, se divide el
 
 La sección `Estadísticas` se abre desde `Inicio` y desde `Perfil`. Tiene dos pestañas: `Mis números` (partidas, porcentaje de victorias, racha, manos especiales Segunda/Chivo/Primera con sus cartas y `Bono del mes`) y `Ranking` (categorías `Partidas`, `Rachas`, `Especiales`, con la fila del jugador marcada como `Tú`).
 
+### Comunidad e invitaciones
+
+Desde Inicio o Mesas, «Busco mesa» muestra tu apodo y avatar a otros jugadores. Puedes invitar a alguien desde la sala de espera. La invitación vence a los 60 segundos. Al aceptarla, el servidor comprueba si queda plaza y si el saldo permite entrar.
+
+El chat global ofrece voz al mantener pulsado el botón para hablar. Al entrar en la mesa, el chat global se cierra y se usa el audio de la mesa. Consulta los [detalles de comunidad](../ROUTES.md#comunidad-de-jugadores).
+
 ### Amigos
 
 La sección `Amigos` sirve para:
 
 - Ver contactos con su estado en texto (`En línea`, `En partida`, `Desconectado`).
 - Gestionar solicitudes (`Aceptar` / `Rechazar`).
-- Agregar nuevos amigos con el botón `Agregar` (búsqueda por nombre, apodo o celular).
+- Buscar por apodo en `Jugadores` o tocar el avatar de otro jugador en la mesa para enviar o aceptar una solicitud.
 - Enviar `Mensaje` (chat a pantalla completa en móvil) e `Invitar` a jugar.
 - Cambiar el apodo de un amigo.
 - Eliminar un amigo, con confirmación.
@@ -282,9 +151,8 @@ El acceso al lobby nace desde la pestaña `Mesas` o desde `Inicio` con el botón
 ### Qué ofrece el lobby
 
 - Estado real de la conexión con el servidor de juego: punto verde `Mesas en línea` con los contadores de mesas, mesas en juego y jugadores; dorado `Conectando con las mesas…`; rojo `Sin conexión con las mesas` con botón `Reintentar` (también reintenta solo cada 8 segundos). Sin conexión, los botones de las mesas quedan deshabilitados.
-- Saldo con `Cargar saldo` (abre la misma hoja de carga de la Billetera sin salir del lobby) y acceso a `Repeticiones`.
+- Saldo en fichas y acceso a repeticiones. Para recargar, usa la billetera fuera de la mesa.
 - `Mesas del club` y, si existen, `Otras mesas` (personalizadas o abiertas por el admin).
-- Para el admin: `Nueva mesa`, `Mesa personalizada` y `Cerrar` en cada mesa abierta, con confirmación.
 
 ### Qué ve el jugador en cada mesa
 
@@ -296,8 +164,8 @@ Cada mesa se muestra sobre paño con:
 
 Valores de referencia confirmados para la configuración común por defecto:
 
-- Entrada mínima común: `$50.000`.
-- Pique mínimo común: `$5.000`.
+- Entrada mínima común: `50.000 fichas`.
+- Pique mínimo común: `5.000 fichas`.
 - Capacidad máxima: `7 jugadores`.
 
 Nota importante:
@@ -308,7 +176,7 @@ Los valores exactos pueden cambiar si la mesa fue creada con configuración pers
 
 ### Saldo mínimo
 
-La app valida el saldo antes de dejar entrar. Si no alcanza la entrada de la mesa (en la configuración común, `$50.000`), aparece el aviso `Necesitas al menos $X de saldo para entrar a <mesa>…` y se abre la hoja de `Cargar saldo`. Si el servidor rechaza la entrada (por ejemplo, por una sanción), el lobby muestra su motivo.
+Comprueba la entrada mínima en la tarjeta. Si te faltan fichas, puedes consultar en Billetera si aún conservas la recarga de la campaña. La mesa vuelve a validar el saldo al reservar el asiento.
 
 ### Jugadores mínimos para iniciar
 
@@ -336,7 +204,7 @@ Una vez dentro de la ruta de juego, el jugador entra primero a la `Sala de esper
 - Lista de jugadores con avatar, saldo y estado escrito: `Listo` o `No listo`, más `Puesto libre` hasta completar el mínimo.
 - Botón `Estoy listo` (o `Ya no estoy listo` si ya se marcó).
 - Mensajes de estado: `Falta 1 jugador para empezar…`, `Listos X de Y…` y la cuenta regresiva `La partida empieza en N`.
-- Aviso de saldo insuficiente con `Cargar saldo`.
+- Aviso si el saldo es insuficiente para jugar.
 
 ### Permisos y orientación
 
@@ -348,16 +216,9 @@ La experiencia de mesa añade dos condiciones importantes:
 
 ### Requisitos técnicos de la puerta de entrada
 
-Antes de entrar a la mesa, la app comprueba el entorno y bloquea si algo obligatorio falta:
+La mesa comprueba la conexión segura, la compatibilidad del navegador, WebSocket y el almacenamiento. Si algo impide entrar, abre el enlace en el navegador del sistema y revisa el aviso. Puedes volver a la lista de mesas.
 
-- `Conexión segura`: la página debe abrirse por HTTPS.
-- `Navegador compatible`: se bloquean los navegadores in-app (Instagram, Facebook, TikTok, WhatsApp…). El mensaje indica abrir el juego en el navegador del sistema.
-- `App instalada`: se recomienda instalar la PWA. En iPhone/iPad es obligatoria, porque los avisos push solo existen dentro de la app instalada. La guía explica `Compartir → Añadir a pantalla de inicio` (iOS) o el menú `Instalar app` (Android).
-- `Conexión en tiempo real` (WebSocket), `Chat de voz` (WebRTC + micrófono), `Audio`, `Avisos de turno` (permiso de notificaciones), `Notificaciones push` y `Almacenamiento`: si el navegador no los soporta, se bloquea.
-- `Micrófono`: se solicita con `Permitir micrófono y avisos`. Si el jugador lo niega, el aviso indica habilitarlo en los ajustes del navegador.
-- `Dispositivo suficiente`: mínimo 2 núcleos, 2 GB de memoria y 256 MB de heap disponible. Cuando el navegador no expone ese dato (Safari), no se bloquea.
-
-El botón `Volver a las mesas` sale de la mesa si el dispositivo no puede cumplir los requisitos.
+La instalación, el chat de voz, el micrófono, el audio y los avisos de turno son opcionales. Puedes jugar con los permisos denegados. En iPhone o iPad, instalar la aplicación permite recibir avisos compatibles. La comprobación de recursos del equipo es orientativa.
 
 ## 10. Acciones disponibles durante la partida
 
@@ -365,27 +226,7 @@ El encabezado de mesa concentra las acciones rápidas del jugador.
 
 ### Menú de mesa
 
-Opciones visibles hoy:
-
-Se abre con el botón `Opciones de la mesa` (arriba a la izquierda, en sala de espera y en partida):
-
-- `Audio de jugadores`.
-- `Reglas del juego`.
-- `Llamar al admin`.
-- `Transferir saldo`.
-- `Cargar saldo`.
-- `Pantalla completa`.
-- `Abandonar partida`.
-
-### Acceso rápido a recarga
-
-En la esquina superior derecha existe un botón de carrito que abre la recarga sin salir de la mesa.
-
-### Audio de jugadores
-
-Todas las opciones del menú (`Audio de jugadores`, `Reglas del juego`, `Llamar al admin`, `Transferir saldo`, `Cargar saldo`) se abren en la misma hoja de la app, ajustada para caber en el teléfono en horizontal. `Reglas del juego` muestra las fases, la jerarquía con las cartas reales y un enlace al reglamento completo; `Llamar al admin` pide el motivo y una descripción opcional; `Transferir saldo` sigue los mismos 4 pasos que la Billetera.
-
-La mesa incorpora chat de voz. Desde `Audio de jugadores` cada jugador puede silenciar a otros solo para sí. Si el micrófono no está disponible, el aviso aparece junto al botón del micrófono (no como alerta del navegador).
+En «Opciones de la mesa» puedes ajustar el volumen de otros jugadores, consultar las reglas, llamar al administrador, contar un problema y salir. La opción de enviar fichas requiere que ambos estén en la misma sala de espera antes de la cuenta atrás. Si deniegas el micrófono, puedes seguir jugando.
 
 ### Abandonar la partida
 
@@ -395,40 +236,19 @@ La salida de mesa pide confirmación (`¿Abandonar la mesa?` → `Sí, salir`) y
 
 Todas las confirmaciones del jugador (cerrar sesión, abandonar la mesa, eliminar amigo, cerrar mesa en el lobby) usan la misma hoja de la app: sube desde abajo en móvil y aparece centrada en pantallas grandes, con `Cancelar` y la acción en rojo. La app ya no usa ventanas nativas del navegador (`alert` / `confirm`) en la zona del jugador. Si otra persona inicia sesión con la misma cuenta, la mesa se cierra y el login muestra el aviso de sesión iniciada en otro dispositivo.
 
-## 11. Reconexion y continuidad
+## 11. Reconexión y continuidad
 
-La experiencia actual opera con una ventana de reconexión de `60 segundos`.
+Si pierdes la red, dispones de **60 segundos** de gracia para recuperar el asiento. Una caída del servidor requiere un procedimiento de [revisión independiente](../../game/GAME_SCENARIOS.md#índice-de-escenarios).
 
 Si el jugador pierde conexión:
 
 - La app intenta preservar la sesión de la mesa.
-- Puede regresar usando el mismo enlace o la misma sesion.
-- Si no vuelve a tiempo, la sala aplica el flujo de expiracion correspondiente y el jugador pierde proteccion de reconexion.
+- Puede regresar usando el mismo enlace o la misma sesión.
+- Si no vuelve a tiempo, la sala aplica el flujo de expiración correspondiente y termina la reserva del asiento.
 
-## 12. Datos operativos confirmados hoy
+## 12. Tutoriales
 
-Resumen corto para tutoriales, soporte y material audiovisual:
-
-- Registro con nombre, apodo, celular `+57`, avatar y opción Google.
-- Login con PIN, OTP, Google o biometria si ya fue configurada.
-- Saldo mínimo común para entrar a mesa: `$50.000`.
-- Pique mínimo común por defecto: `$5.000`.
-- Capacidad máxima por mesa: `7 jugadores`.
-- Inicio de primera partida con `3` listos; luego con `2`.
-- Recarga manual entre `$10.000` y `$50.000.000`.
-- Transferencia mínima visible: `$1.000`.
-- Reconexión disponible durante `60 segundos`.
-
-## 13. Orden sugerido para futuros videos
-
-1. Registro y primer acceso.
-2. Cómo funciona Inicio y la navegación inferior.
-3. Cómo recargar saldo correctamente.
-4. Cómo retirar y entender los tiempos de procesamiento.
-5. Cómo usar soporte y cuándo llamar al admin.
-6. Cómo leer el lobby y elegir mesa.
-7. Qué necesita un jugador para entrar y arrancar una partida.
-8. Qué acciones tiene disponibles dentro de la mesa.
+La portada incluye nueve guías narradas. Cubren registro, inicio de sesión, instalación, amigos, recarga, envío de fichas, primera partida, opciones de la mesa y reportes. Consulta el [catálogo de la beta](../../../apps/web/src/components/landing/tutorialCatalog.ts).
 
 ## Regla de mantenimiento de esta guía
 

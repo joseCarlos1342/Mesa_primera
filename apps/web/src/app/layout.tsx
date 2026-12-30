@@ -7,6 +7,7 @@ import { VercelAnalytics } from '@/components/VercelAnalytics';
 import { ClientErrorSuppressor } from "@/components/ClientErrorSuppressor";
 import { PWAIconUpdateNotice } from "@/components/PWAIconUpdateNotice";
 import { ICON_VERSION } from "@/lib/pwa/icon-version";
+import { configuredGameServerUrl } from "@/lib/game-server-url";
 import "./globals.css";
 
 const alegreya = localFont({
@@ -126,7 +127,7 @@ export default async function RootLayout({
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL ?? "",
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: publishableKey,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: legacyAnonKey,
-    NEXT_PUBLIC_GAME_SERVER_URL: process.env.NEXT_PUBLIC_GAME_SERVER_URL ?? process.env.GAME_SERVER_URL ?? "",
+    NEXT_PUBLIC_GAME_SERVER_URL: configuredGameServerUrl(),
     NEXT_PUBLIC_SOCKET_URL: process.env.NEXT_PUBLIC_SOCKET_URL ?? process.env.SOCKET_URL ?? "",
     NEXT_PUBLIC_TURNSTILE_SITE_KEY: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "",
     NEXT_PUBLIC_ONESIGNAL_APP_ID: process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID ?? "",

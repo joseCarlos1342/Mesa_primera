@@ -1,12 +1,10 @@
-# Mejoras Futuras: Sistema Anti-Trampas Avanzado para Mesa Primera
+# Prevención de colusión y abuso
 
-> Este es el roadmap maestro para todas las medidas anti-trampas de la plataforma: multi-cuenta, colusión, chip dumping, ban real-time y score de riesgo. Recopila lo que ya se ha hecho, lo que falta del plan original (`mejoras_anti_colusion.md` ya implementado parcialmente) y nuevas medidas resultado de revisar el código actual.
+Ver el [estado de las medidas](README.md) para distinguir lo implementado de lo propuesto. La detección de coincidencias, los avisos y las investigaciones ya tienen soporte en el código. Las fases y estimaciones siguientes sirven para priorizar futuras entregas. Ninguna señal aislada justifica una sanción automática.
 
-El sistema actual tiene fragmentos dispersos de anti-trampas, pero no hay un motor coherente: la colusión se chequea con un cron cada 2 horas, el `AntiCheatService` solo hace rate-limiting y registro post-hoc, el "fraude" del dashboard solo es multi-cuenta por fingerprint, y nada bloquea a un jugador sospechoso de seguir jugando. Este documento es el plan para consolidar todo en un sistema accionable.
+## 0. Partidas y riesgos
 
-## 0. Mesa Primera: cómo juega y dónde se puede hacer trampa
-
-Mesa Primera es un juego de cartas con apuestas (Primera), dominó, parqués y más. En Primera los jugadores apuestan fichas en rondas con un pote. Las formas de trampa más relevantes:
+En Primera los participantes apuestan fichas durante la mano. Los principales riesgos incluyen el uso de varias cuentas, la coordinación entre jugadores y los movimientos de saldo indebidos.
 
 - **Multi-cuenta stalking:** un mismo humano crea varias cuentas para sentarse en la misma mesa e impulsar pote sin riesgo.
 - **Colusión en mesa:** dos jugadores (no necesariamente multi-cuenta) intercambian señas de cartas o coordinan folds para miel-brillar a un tercero y repartirse ganancias.
@@ -20,53 +18,49 @@ Este roadmap cubre los cuatro frentes (multi-cuenta, colusión en directo, abuso
 
 ## 1. Estado actual (qué se ha hecho del plan original)
 
-### 1.1 Multi-cuenta por dispositivo compartido (parcialmente hecho)
+### 1.1 Uso de un mismo navegador en dos cuentas
 
-- **Tabla `user_devices`** activa desde Sprint 1, con `fingerprint`, `device_id`, `trusted_until`, `credential_id` (passkey) y columnas para WebAuthn.
-- **`registerDevice` en `anti-fraud.ts`** persiste el fingerprint del navegador al iniciar sesión.
-- **Dashboard KPI "Alertas de Fraude"** (`apps/web/src/app/actions/admin-dashboard.ts:162-180`): cuenta usuarios con `fingerprint` compartido. Es solo un **conteo** — no hay scoring ni vista detallada.
-- **Link del KPI** lleva a `/admin/users?q=fraud` que filtra por multi-cuenta en la lista de usuarios. No es una vista de investigación, solo un filtro del directorio.
+Una vez que Auth verifica al jugador, se registra el dispositivo de confianza y se confirma la sesión. Al sustituir la cookie, la web programa la comprobación del identificador anterior para después de responder al jugador. Un fallo en esa tarea deja constancia técnica y permite continuar el acceso.
 
-**Estado:** detección pasiva post-hoc. El sistema sabe que dos cuentas comparten dispositivo, pero **las deja sentarse juntas en la misma mesa**. Nadie lo impide en tiempo real.
+Solo el servidor puede invocar `note_previous_device`. La base exige que el identificador anterior esté vigente, sea de confianza y corresponda a otro jugador. La tabla privada `integrity_device_pairs` conserva los dos identificadores de cuenta y la fecha de la última coincidencia. El análisis elimina las relaciones de 30 días o más. Los avisos omiten cookies, huellas, teléfonos y direcciones IP.
 
-### 1.2 Colusión por emparejamiento frecuente (parcialmente hecho)
+La coincidencia por navegador requiere al menos una partida cerrada en común para generar una alerta. El filtro de usuarios por huellas compartidas sigue siendo independiente. Un equipo familiar puede producir una coincidencia legítima.
 
-- **Cron anti-colusión** (`apps/game-server/src/cron/antiCollusion.ts`): corre cada 2 horas, ejecuta el RPC `detect_potential_collusion` y genera alertas.
-- **RPC `detect_potential_collusion`** (`supabase/migrations/20260408000001_detect_potential_collusion_rpc.sql`):
-  - Ventana: 7 días.
-  - Threshold: 10 juegos compartidos.
-  - Overlap: >80% (de los juegos del jugador con menos juegos totales).
-  - Devuelve pares `(player_1, player_2, games_together, total_games_p1, total_games_p2, overlap_pct)`.
-- **`AlertService.collusion`** emite alerta `warning` a `server_alerts`.
-- **Auditoría:** cada par detectado se inserta en `admin_audit_log` con acción `SYSTEM_ANTI_COLLUSION_ALERT`.
-- **Tests:** cubierto en `antiCollusion.test.ts`.
+### 1.2 Revisión de partidas terminadas en Beta 1
 
-**Limitaciones críticas:**
+El [proceso del motor](../../apps/game-server/src/cron/antiCollusion.ts) ejecuta `scan_game_integrity` cada dos horas. Hay que aplicar primero la [migración exclusiva de Beta 1](../../supabase/migrations/20261229115139_beta1_integridad_partidas.sql). La función anterior `detect_potential_collusion` conserva su firma y devuelve el conteo en `games_together`.
 
-1. Es **batch post-hoc**, no real-time. Dos jugadores pueden coludir 50 minutos antes de que el cron despierte.
-2. Solo mira **frecuencia**, no patrones financieros. No detecta chip dumping ni soft-play.
-3. El threshold fijo de 10 juegos/80% puede no servir para mesas VIP de bajo volumen.
-4. El alert va a `server_alerts` pero no tiene acción asociada. El admin ve el alert, abre la alerta, y... listo. No hay link directo a las partidas afectadas, no hay bloqueo de los involucrados, no hay marcado de caso.
+Se consideran los últimos siete días hasta el inicio de la consulta. Se usa la fecha de creación cuando falta la de cierre. Cada jugador cuenta una sola vez por partida, aunque figure en `game_participants` y en varios movimientos confirmados. Se excluyen las manos activas, las anuladas y las que tengan una incidencia sin reanudación. Una mano reanudada que después se liquida cuenta de nuevo.
 
-### 1.3 Anti-cheat en game server (hecho, pero solo rate-limiting y logging)
+| Señal | Condición |
+|---|---|
+| Frecuencia | Al menos diez partidas en común y más del 80 % de las partidas del jugador con menos actividad. Se compara antes de redondear. |
+| Navegador compartido | Hay una relación vigente entre dos jugadores con al menos una partida en común. |
+| Ganancias en una dirección | En al menos tres manos de dos participantes, el mismo jugador gana y el otro pierde. Ninguna mano comparable invierte el resultado. La ganancia neta no puede superar la pérdida de la contraparte. |
+| Envíos entre los dos | Una transferencia de fichas confirmada aumenta la prioridad si ya existe otra señal. |
+| Tercera cuenta | Después de al menos tres victorias en una dirección con premio confirmado, el ganador envía fichas a otra cuenta que a su vez envía el mismo importe al rival. Los dos envíos deben ocurrir en ese orden dentro de la hora siguiente al último premio y caber en la ganancia neta acumulada. |
 
-- **`AntiCheatService`** en `apps/game-server/src/services/AntiCheatService.ts`:
-  - **Rate limit por sesión WebSocket** (Redis): 30 mensajes/minuto, 10 burst/5s por tipo.
-  - **Señales** que persiste en `anti_cheat_events`:
-    - `rate_limit` y `burst` (warning) — excede velocidad.
-    - `out_of_turn` (warning) — intenta actuar fuera de turno.
-    - `invalid_payload` — payload ilegal.
-    - `server_override` (warning) — cliente mintió y el server forzó la verdad (ej. cliente dice "no tengo primera", server resuelve "sí tienes primera").
-    - `resync_abuse` — abusa de la petición de resincronización.
-  - **Escalado a `AlertService`** solo cuando la severidad es `critical`. Hoy ninguna señal se marca como `critical`.
-  - **Fails open**: si Redis cae, permite el mensaje para no bloquear gameplay.
+Cada envío exige un recibo y dos movimientos `demo_transfer` confirmados con la misma referencia, importe y contrapartes. En el [panel de alertas](../admin/ADMIN.md#16-server-log) se puede consultar el historial de cada cuenta. Varias señales elevan la alerta a crítica. La coincidencia de horarios e importes requiere revisión humana y por sí sola no acredita fraude.
 
-**Limitaciones:**
+La clave de deduplicación incluye las dos cuentas, el día UTC de la última partida común, las señales y el posible intermediario. La alerta y su auditoría se confirman juntas. El monitor existente recoge los avisos críticos. Si el análisis falla, el motor intenta registrar un aviso técnico con una clave por día UTC. El análisis no cambia saldos, sanciones ni asientos y no consulta cartas.
 
-1. **Persiste señales, pero no toma acciones.** Si un jugador dispara 30 `server_override` en 20 minutos, el sistema lo loguea pero no lo kickea ni banea.
-2. **No hay umbral de strike acumulativo.** No existe "3 strikes = ban temporal" ni nada similar.
-3. **No hay alertas `critical` activas.** Todas las señales críticas requieren código nuevo en `MesaRoom` que llame a `recordSignal` con `severity: 'critical'`.
-4. **No hay prevención.** Es puramente telemetría.
+La [prueba con dos conexiones](../../supabase/tests/20261229115139_beta1_integridad_partidas_races.test.sql) comprueba concurrencia, reversión ante fallo de auditoría, reintentos, fechas, transferencias, acceso y recuperación. Con 12 de 15 manos comunes, una caída bajo revisión mantiene el 80 %. Al sumar una mano reanudada y liquidada, 13 de 16 supera el umbral y se registra una sola advertencia.
+
+Después de la migración de integridad y antes de publicar el panel, aplicar la [migración de revisión de Beta 1](../../supabase/migrations/20261229120846_beta1_revision_alertas.sql). El resumen de los últimos 30 días distingue las coincidencias que se dieron exclusivamente en mesas de siete. También permite revisar por separado los avisos de dispositivo compartido, ganancias en una dirección y transferencias directas o con intermediario. El total cuenta avisos únicos.
+
+El administrador con MFA elige entre cerrar sin indicios, dejar constancia de información insuficiente o abrir una investigación. El cierre, la auditoría y el expediente opcional se confirman juntos. La [prueba concurrente](../../supabase/tests/20261229120846_beta1_revision_alertas_races.test.sql) verifica que los reintentos conservan el mismo resultado y que una decisión distinta no lo sobrescribe. Revisar un aviso no aplica sanciones ni mueve fichas.
+
+### 1.3 Peticiones de sincronización de la mesa
+
+En la versión local, [RoomLifecycleCommand](../../apps/game-server/src/rooms/commands/RoomLifecycleCommand.ts) comprueba que quien pide sincronizar sea la conexión vigente de un asiento conectado. Solo los jugadores que participan en la mano reciben sus cartas. Una cuenta que espera la siguiente mano recibe la configuración. La supervisión administrativa queda fuera de este canal.
+
+[AntiCheatService](../../apps/game-server/src/services/AntiCheatService.ts) admite hasta diez peticiones de `request-resync` en cinco segundos y treinta en un minuto por conexión. Las ventanas son móviles. Solo cuentan las peticiones aceptadas. El motor conserva hasta treinta instantes por conexión en memoria y decide antes de reenviar la mano, sin esperar a Redis ni a la base. La reconexión validada dispone de su propio cupo. Una ráfaga de peticiones descartadas no prolonga la espera.
+
+- El primer exceso registra una señal `resync_abuse` en `anti_cheat_events`. Se registra como máximo una por minuto y conexión. El motivo distingue una ráfaga de un exceso por minuto.
+- Al exceder el máximo por minuto, el motor solicita además un aviso de categoría `anti_cheat` y gravedad `warning`. El registro deduplica los avisos de la cuenta en el mismo minuto UTC. Revisar la conectividad del jugador antes de atribuir intenciones.
+- La señal y el aviso identifican la cuenta. Se omiten sala, partida, fase, cartas y datos del transporte. La columna obligatoria `session_id` recibe el texto `omitida`. Un fallo de escritura puede dejar el exceso sin registro. El límite sigue activo y las acciones de juego conservan su turno.
+
+Las [pruebas del servicio](../../apps/game-server/src/services/__tests__/AntiCheatService.test.ts) cubren los bordes de ambas ventanas y los fallos de registro. El contador genérico de mensajes en Redis existe como auxiliar. Los topes anteriores solo se aplican a la petición de sincronización. No hay sanciones automáticas por estos avisos.
 
 ### 1.4 Rate limiting web (hecho, pero simple)
 
@@ -127,7 +121,7 @@ El plan original pedía **bloqueos pre-juego**:
 
 ---
 
-## 3. Lo que NO estaba en el plan original y vamos a añadir
+## 3. Propuestas adicionales
 
 Estos son frentes nuevos que surgieron al auditar el código:
 
