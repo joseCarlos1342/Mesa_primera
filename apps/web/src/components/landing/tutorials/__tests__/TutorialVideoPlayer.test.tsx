@@ -42,7 +42,7 @@ describe('TutorialVideoPlayer', () => {
     const { container } = render(<TutorialVideoPlayer tutorial={recording('first-game')} onClose={jest.fn()} />)
     setTime(container.querySelector('video')!, 3)
     await screen.findByText('Toca Jugar ahora')
-    expect(screen.getByRole('status')).toHaveTextContent('Paso 1 de 11')
+    expect(screen.getByRole('status')).toHaveTextContent('Instrucción 1 de 11')
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
   })
 
@@ -86,7 +86,7 @@ describe('TutorialVideoPlayer', () => {
     expect(screen.getByRole('button', { name: 'Anterior' })).toBeDisabled()
     setTime(video, 3)
     expect(screen.getByRole('status')).toHaveTextContent('Toca Jugar ahora')
-    expect(screen.getByRole('status')).toHaveTextContent('Paso 1 de 11')
+    expect(screen.getByRole('status')).toHaveTextContent('Instrucción 1 de 11')
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
     expect(video.currentTime).toBeCloseTo(4.583)
     expect(screen.getByRole('status')).toHaveTextContent('La entrada mínima')
@@ -112,13 +112,13 @@ describe('TutorialVideoPlayer', () => {
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('tutorial-screen').className).toContain('aspect-[884/420]')
     await screen.findByText('Sala de espera')
-    expect(screen.getByRole('status')).toHaveTextContent('Paso 4 de 11')
+    expect(screen.getByRole('status')).toHaveTextContent('Instrucción 4 de 11')
     fireEvent.click(screen.getByRole('button', { name: 'Anterior' }))
     const first = container.querySelector('video')!
     fireEvent.loadedMetadata(first)
     expect(first.currentTime).toBeCloseTo(12.333)
     expect(screen.getByRole('button', { name: /Parte 1/ })).toHaveAttribute('aria-pressed', 'true')
-    await screen.findByText(/Paso 3 de 11/)
+    await screen.findByText(/Instrucción 3 de 11/)
   })
 
   it('permite ir directo a iPhone y Android sin depender de la descarga del VTT', async () => {
@@ -154,9 +154,9 @@ describe('TutorialVideoPlayer', () => {
     fireEvent.loadedMetadata(video)
     expect(video.currentTime).toBe(6)
     fireEvent.seeked(video)
-    expect(screen.getByRole('status')).toHaveTextContent('Paso 5 de 11')
+    expect(screen.getByRole('status')).toHaveTextContent('Instrucción 5 de 11')
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
-    await screen.findByText(/Paso 5 de 11/)
+    await screen.findByText(/Instrucción 5 de 11/)
   })
 
   it('permite pausar y elegir otro paso desde la lista escrita', () => {

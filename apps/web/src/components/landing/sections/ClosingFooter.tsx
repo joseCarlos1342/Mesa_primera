@@ -1,6 +1,6 @@
 import Image from 'next/image'
 import Link from 'next/link'
-import { ArrowRight, Mail, MapPin } from 'lucide-react'
+import { Mail, MapPin } from 'lucide-react'
 import { PlayingCard } from '../PlayingCard'
 import { FOUR_ACES, cardId } from '../primeraHands'
 import styles from '../landing.module.css'
@@ -13,7 +13,7 @@ const SOCIAL = {
 
 export function ClosingTable() {
   return (
-    <section aria-labelledby="cierre-title" className={`${styles.felt} ${styles.rim} px-5 py-24 sm:px-8 md:py-32`}>
+    <section id="cierre" aria-labelledby="cierre-title" className={`${styles.felt} ${styles.rim} px-5 py-24 sm:px-8 md:py-32`}>
       <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
         <div className={styles.fan} aria-hidden="true">
           {FOUR_ACES.map((card) => (
@@ -30,11 +30,11 @@ export function ClosingTable() {
           Tu cuenta te espera con las mismas reglas que se juegan en el club.
         </p>
         <Link
+          data-landing-register
           href="/register/player"
-          className="group mt-9 inline-flex min-h-[3.25rem] items-center gap-2.5 rounded-lg bg-brand-gold px-8 text-lg font-bold text-[#0a0a0a] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.7)] transition-colors duration-200 hover:bg-brand-gold-light active:bg-brand-gold-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a2c20]"
+          className="mt-8 inline-flex min-h-14 w-full items-center justify-center rounded-lg bg-brand-gold px-6 text-lg font-bold text-text-on-primary sm:w-auto shadow-[0_8px_22px_-8px_rgba(0,0,0,0.7)] transition-colors duration-200 hover:bg-brand-gold-light active:bg-brand-gold-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a2c20]"
         >
           Crear cuenta gratis
-          <ArrowRight className="h-5 w-5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
         </Link>
       </div>
     </section>

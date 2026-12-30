@@ -1,13 +1,14 @@
 'use client'
 
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LOCAL_LOCATION } from '@/components/landing/landingLocation'
 import { LandingNav } from './LandingNav'
 import { DeckBoard } from './sections/DeckBoard'
 import { StartSteps } from './sections/StartSteps'
 import { ClubSection } from './sections/ClubSection'
 import { PromoSection } from './sections/PromoSection'
-import { TutorialsSection } from './sections/TutorialsSection'
+import type { TutorialKey } from './tutorialCatalog'
+import { TutorialsSection, TutorialDialog } from './sections/TutorialsSection'
 import { FaqSection, LocationSection } from './sections/FaqLocation'
 import { ClosingTable, LandingFooter } from './sections/ClosingFooter'
 
@@ -27,24 +28,36 @@ export function LandingContent() {
     }
   }, [])
 
-  const showInstallTutorial = useCallback(() => {
-    document.getElementById('instalar-app')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const [tutorial, setTutorial] = useState<TutorialKey | null>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+
+  function openTutorial(key: TutorialKey, button: HTMLButtonElement) {
+    trigger.current = button
+    setTutorial(key)
+  }
+
+  const closeTutorial = useCallback(() => {
+    setTutorial(null)
+    queueMicrotask(() => trigger.current?.focus({ preventScroll: true }))
   }, [])
 
   return (
     <div className="landing-layout relative min-h-screen overflow-x-clip bg-[#0a0a0a] font-sans text-text-premium selection:bg-brand-gold/35 selection:text-text-premium">
       <LandingNav />
-      <main id="contenido-principal">
-        <DeckBoard onInstallHint={showInstallTutorial} />
+      <main id="contenido-principal" tabIndex={-1}>
+        <DeckBoard onInstallHint={button => openTutorial('install', button)} />
         <StartSteps />
         <ClubSection address={LOCAL_LOCATION.address} />
         <PromoSection />
-        <TutorialsSection />
+        <TutorialsSection onOpen={openTutorial} />
         <FaqSection />
         <LocationSection />
         <ClosingTable />
       </main>
       <LandingFooter address={LOCAL_LOCATION.address} />
+      {tutorial && (
+        <TutorialDialog key={tutorial} tutorial={tutorial} onSelect={setTutorial} onClose={closeTutorial} />
+      )}
     </div>
   )
 }

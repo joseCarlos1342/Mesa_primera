@@ -76,9 +76,10 @@ export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPl
     return () => { active = false }
   }, [segment.captions])
 
+  // El video sigue montado incluso en caso de error. Los controles de reproducción
+  // leen su referencia de forma síncrona al recibir el evento.
   // En pantalla completa el navegador controla la reproducción y los subtítulos.
   async function expand() {
-    // El botón y el vídeo se montan juntos. Capturar el nodo antes del await.
     const video = videoRef.current!
     const restore = () => {
       if (document.fullscreenElement === video) return
@@ -192,10 +193,10 @@ export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPl
         <div className="flex w-full min-w-0 max-w-xl flex-col gap-2 md:gap-4">
           <div id="tutorial-caption" role="status" aria-live="polite" className="text-center md:text-left">
             <p className="font-semibold text-brand-gold-light">
-              Paso {step + 1} de {steps.length}
+              Instrucción {step + 1} de {steps.length}
               {segments.length > 1 && (vertical ? ' · Celular vertical' : ' · Mesa horizontal')}
             </p>
-            <p data-testid="tutorial-caption-text" className="mt-1 min-h-[4.5rem] text-lg font-semibold leading-6 text-text-premium md:min-h-28 md:text-2xl md:leading-8">
+            <p data-testid="tutorial-caption-text" className="mt-1 min-h-12 min-[360px]:min-h-[4.5rem] text-lg font-semibold leading-6 text-text-premium md:min-h-28 md:text-2xl md:leading-8">
               {caption ?? steps[step].text}
             </p>
           </div>
@@ -225,7 +226,7 @@ export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPl
                 )}
               </div>
               <div className="flex gap-2">
-                <button type="button" ref={playRef} className={`${primary} text-sm sm:text-base flex-1`} onClick={togglePlay}>
+                <button type="button" ref={playRef} className={`${primary} flex-1 text-sm max-[360px]:gap-1 max-[360px]:px-1 sm:text-base`} onClick={togglePlay}>
                   {playing ? <Pause size={18} aria-hidden="true" /> : <Play size={18} aria-hidden="true" />}
                   {playing ? 'Pausar' : ended ? 'Ver de nuevo' : muted ? 'Reproducir' : 'Reproducir con voz'}
                 </button>
@@ -236,7 +237,7 @@ export function TutorialVideoPlayer({ tutorial, onClose, next }: TutorialVideoPl
                   }}>
                   {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
                 </button>
-                <button type="button" className={`${control} min-w-16 tabular-nums`} onClick={changeSpeed}
+                <button type="button" className={`${control} min-w-11 tabular-nums min-[360px]:min-w-16`} onClick={changeSpeed}
                   aria-label={`Cambiar velocidad, actual ${rate}×`}>{String(rate).replace('.', ',')}×</button>
               </div>
               <div role="group" aria-label="Navegar por pasos" className="grid grid-cols-3 gap-1 text-sm sm:text-base">
