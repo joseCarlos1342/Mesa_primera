@@ -220,7 +220,7 @@ END $$;
 CREATE FUNCTION public.guard_recovery_finish() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
-  IF EXISTS (SELECT FROM public.game_recovery_incidents i JOIN public.game_recovery_authority a USING(game_id)
+  IF EXISTS (SELECT FROM public.game_recovery_incidents i LEFT JOIN public.game_recovery_authority a USING(game_id)
       WHERE i.game_id=NEW.id AND i.status IN ('recovery_pending','resumed')
         AND a.writer IS DISTINCT FROM pg_current_xact_id()) THEN
     RAISE EXCEPTION 'Cierre sin permiso de recuperación' USING ERRCODE='55000';

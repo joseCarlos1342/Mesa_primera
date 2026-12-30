@@ -10,8 +10,25 @@ END $$;
 -- Solo la auditoría de sistema utiliza la lista interna de discrepancias.
 CREATE FUNCTION public.commercial_ledger_report()
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  WITH entries AS MATERIALIZED (
-    SELECT id,user_id,game_id,counterpart_id,approved_by,type,direction,status,reference_id,created_at,sequence,
+  -- El recibo anterior a los premios brutos era un único crédito neto.
+  -- Reconstruir el pozo solo cuando coincide con el contrato de award_pot
+  -- histórico. La comisión implícita no cambia el saldo de la cuenta.
+  WITH historical AS (
+    SELECT l.id,g.id AS original_game,v.fee
+    FROM public.ledger l
+    JOIN public.games g ON g.id=CASE WHEN l.reference_id ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+      THEN l.reference_id::uuid END
+    CROSS JOIN LATERAL (SELECT CASE WHEN l.metadata->>'rake_cents' ~ '^[0-9]{1,19}$'
+      THEN (l.metadata->>'rake_cents')::numeric END AS fee) v
+    WHERE l.type='win' AND l.direction='credit' AND l.status='completed'
+      AND (l.game_id=g.id OR l.game_id IS NULL) AND l.amount_cents>0
+      AND l.balance_after_cents>=l.amount_cents AND v.fee<=9223372036854775807
+      AND l.metadata=jsonb_build_object('game_id',g.id,'rake_cents',v.fee,'gross_pot',l.amount_cents+v.fee)
+      AND NOT EXISTS (SELECT FROM public.ledger other WHERE other.id<>l.id
+        AND (other.reference_id=l.reference_id OR (other.game_id=g.id AND other.type IN ('win','rake'))))
+  ), entries AS MATERIALIZED (
+    SELECT l.id,user_id,coalesce(game_id,h.original_game) AS game_id,h.fee AS historical_fee,
+      counterpart_id,approved_by,type,direction,status,reference_id,created_at,sequence,
       amount_cents AS amount,balance_before_cents,balance_after_cents,
       CASE WHEN status='completed' THEN CASE direction WHEN 'credit' THEN amount_cents::numeric
         WHEN 'debit' THEN -amount_cents::numeric ELSE 0 END ELSE 0 END AS delta,
@@ -19,12 +36,12 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
       lead(sequence) OVER movement IS NULL AS is_last,
       count(*) OVER (PARTITION BY user_id,reference_id) AS occurrences,
       CASE WHEN type IN ('win','rake') THEN metadata END AS receipt
-    FROM public.ledger
+    FROM public.ledger l LEFT JOIN historical h ON h.id=l.id
     WINDOW movement AS (PARTITION BY user_id ORDER BY sequence)
   ), balances AS (
     SELECT user_id,count(*) AS movements,sum(delta) AS net,
       max(balance_after_cents) FILTER (WHERE is_last) AS last_balance,
-      sum(amount) FILTER (WHERE type='rake' AND direction='debit' AND status='completed') AS rake,
+      sum(CASE WHEN type='rake' AND direction='debit' AND status='completed' THEN amount ELSE coalesce(historical_fee,0) END) AS rake,
       sum(amount) FILTER (WHERE type='bet' AND direction='debit' AND status='completed'
         AND created_at>statement_timestamp()-interval '24 hours' AND created_at<=statement_timestamp()) AS bets,
       -- Las referencias opcionales de cobros históricos pueden ser nulas.
@@ -110,7 +127,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   ), contributions AS (
     SELECT game_id,user_id,sum(CASE WHEN type='bet' THEN amount ELSE 0 END) AS bets,
       sum(CASE WHEN type='refund' THEN amount ELSE 0 END) AS refunds,
-      sum(CASE WHEN type='win' THEN amount ELSE 0 END) AS gross
+      sum(CASE WHEN type='win' THEN amount+coalesce(historical_fee,0) ELSE 0 END) AS gross
     FROM entries WHERE type IN ('bet','refund','win','rake') GROUP BY game_id,user_id
   ), bad_games AS (
     -- El premio es bruto. Restar otra vez la comisión ocultaría una liquidación incompleta.
@@ -125,6 +142,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     FROM (SELECT * FROM entries WHERE type='win') w FULL JOIN (SELECT * FROM entries WHERE type='rake') f
       ON w.user_id=f.user_id AND w.game_id=f.game_id AND f.reference_id='rake-'||(w.receipt->>'settlement_operation_id')
     WHERE (w.id IS NOT NULL AND CASE
+      WHEN w.historical_fee IS NOT NULL THEN f.id IS NULL
       WHEN w.receipt->>'reason' IN ('banda_payout','banda_pending_payout') THEN f.id IS NULL
       ELSE w.reference_id='pot-win-'||(w.receipt->>'settlement_operation_id')
         AND w.receipt->'payout_gross'=to_jsonb(w.amount)

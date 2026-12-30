@@ -94,6 +94,41 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- El formato antiguo abonaba el neto y guardaba la comisión en el recibo.
+-- Algunas versiones solo guardaron el identificador en la referencia.
+BEGIN;
+DO $$
+DECLARE i integer; g uuid; r jsonb;
+BEGIN
+  FOR i IN 3..5 LOOP
+    g:=qa.uid(i);
+    INSERT INTO public.games(id,table_id,status) VALUES(g,qa.uid(1),'in_progress');
+    PERFORM public.process_ledger_entry(qa.uid(1204),10000,'bet','debit',g,NULL,NULL,'apuesta-'||g);
+    PERFORM public.process_ledger_entry(qa.uid(1204),CASE WHEN i=4 THEN 10000 ELSE 9500 END,'win','credit',g,
+      NULL,NULL,g::text,NULL,NULL,jsonb_build_object('game_id',g,'rake_cents',CASE WHEN i=4 THEN 0 ELSE 500 END,'gross_pot',CASE WHEN i=5 THEN 9999 ELSE 10000 END));
+    UPDATE public.games SET status='finished' WHERE id=g;
+    r:=public.commercial_ledger_report();
+    IF (r->>'invalid_games')::int IS DISTINCT FROM (CASE WHEN i=5 THEN 1 ELSE 0 END)
+      OR (r->>'rake_cents')::int IS DISTINCT FROM 5500
+      OR NOT r @> '{"invalid_entries":0,"invalid_accounts":0,"difference_cents":0}' THEN
+      RAISE EXCEPTION 'Conciliación incorrecta del recibo histórico %: %',i,r;
+    END IF;
+  END LOOP;
+END $$;
+-- Solo la vista reproduce los identificadores nulos. Las escrituras actuales
+-- exigen una partida válida, incluso en el clon de pruebas.
+ALTER TABLE public.ledger RENAME TO ledger_fixture;
+CREATE VIEW public.ledger AS
+  SELECT id,user_id,CASE WHEN type='win' AND game_id=qa.uid(3) THEN NULL ELSE game_id END AS game_id,
+    type,direction,amount_cents,status,sequence,created_at,metadata,counterpart_id,approved_by,
+    reference_id,balance_before_cents,balance_after_cents FROM public.ledger_fixture;
+DO $$ BEGIN
+  IF NOT public.commercial_ledger_report() @> '{"invalid_entries":0,"invalid_games":1,"rake_cents":5500}' THEN
+    RAISE EXCEPTION 'Se perdió el premio histórico sin game_id';
+  END IF;
+END $$;
+ROLLBACK;
+
 -- Alterar solo la lectura del clon. El dinero se movió únicamente mediante RPC.
 BEGIN;
 ALTER TABLE public.wallets RENAME TO wallets_fixture;

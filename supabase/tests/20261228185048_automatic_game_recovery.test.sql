@@ -68,6 +68,20 @@ BEGIN
   IF response->>'error' IS DISTINCT FROM 'recovery_fenced' THEN RAISE EXCEPTION 'Cierre sin roster'; END IF;
 END $$;
 RESET ROLE;
+-- Las capturas previas al protocolo 2 no tienen sello de autoridad.
+-- La ausencia de ese sello nunca autoriza a cerrar una mano pendiente.
+SAVEPOINT sin_autoridad;
+DELETE FROM public.game_recovery_authority WHERE game_id=(SELECT g FROM ids);
+DO $$
+BEGIN
+  BEGIN
+    UPDATE public.games SET status='finished' WHERE id=(SELECT g FROM ids);
+    RAISE EXCEPTION 'Cierre sin autoridad de recuperación';
+  EXCEPTION WHEN SQLSTATE '55000' THEN
+    IF SQLERRM <> 'Cierre sin permiso de recuperación' THEN RAISE; END IF;
+  END;
+END $$;
+ROLLBACK TO sin_autoridad;
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE i record; u uuid;
