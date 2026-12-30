@@ -55,9 +55,14 @@ function NotificationInbox({ userId }: NotificationCenterProps) {
 
       if (error || !data) throw new Error();
       if (loading.current !== page) return;
+      // La página puede confirmar una lectura antes que el evento de otro dispositivo.
+      const rows = data as AppNotification[];
+      for (const row of rows) {
+        if (row.read_at) pendingReads.current.delete(row.id);
+      }
       setNotifications(current => {
         const byId = new Map(current.map(n => [n.id, n]));
-        for (const row of data as AppNotification[]) {
+        for (const row of rows) {
           if (page.removed.has(row.id)) continue;
           const existing = byId.get(row.id);
           byId.set(row.id, { ...row, read_at: existing?.read_at ?? page.reads.get(row.id) ?? row.read_at });

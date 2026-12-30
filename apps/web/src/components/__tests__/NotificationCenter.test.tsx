@@ -335,6 +335,23 @@ describe('NotificationCenter', () => {
     expect(screen.getByRole('button', { name: /marcar todas como leídas/i })).toBeEnabled()
   })
 
+  it('acepta la lectura de la primera página mientras se marcan los avisos en vivo', async () => {
+    let load!: () => void
+    let finish!: (result: typeof updateResult) => void
+    limitMock.mockImplementationOnce(() => new Promise(resolve => {
+      load = () => resolve({ data: [{ ...notifications[0], read_at: notifications[1].read_at }] })
+    }))
+    updateSelectMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    render(<NotificationCenter userId="user-1" />)
+    act(() => realtimeHandler!({ new: notifications[0] }))
+    fireEvent.click(screen.getByText('1'))
+    fireEvent.click(screen.getByRole('button', { name: /marcar todas/i }))
+    await act(async () => load())
+    await act(async () => finish({ data: [], error: null }))
+    expect(screen.getByText('Todas leídas.')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('reconoce la lectura de otro dispositivo durante el marcado de todos', async () => {
     let finish!: (result: typeof updateResult) => void
     updateSelectMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
