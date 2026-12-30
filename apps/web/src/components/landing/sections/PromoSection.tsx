@@ -17,21 +17,24 @@ const PROMO = {
  */
 export function PromoSection() {
   return (
-    <section id="promo" aria-labelledby="promo-title" className="bg-[#0a0a0a] py-24 md:py-32">
-      <div className="mx-auto max-w-[90rem] px-5 sm:px-8 lg:px-14">
+    <section id="promo" aria-labelledby="promo-title" className="bg-text-on-primary pb-14 pt-20 md:py-24">
+      <div className="mx-auto grid max-w-[90rem] gap-5 px-5 sm:px-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:items-center lg:gap-12 lg:px-14">
         <div className="max-w-[54ch]">
           <h2
             id="promo-title"
-            className="font-display text-4xl font-bold leading-tight tracking-[-0.02em] text-text-premium md:text-5xl"
+            className="text-balance font-display text-4xl font-bold leading-tight tracking-[-0.02em] text-text-premium md:text-5xl"
           >
             Así se juega en <span className="italic text-brand-gold-light">Mesa Primera</span>
           </h2>
-          <p className="mt-4 text-lg leading-relaxed text-[#d9d3bf]">
-            Recorre la plataforma paso a paso: cómo ingresar, recargar por Nequi, elegir una mesa, jugar una mano de Primera Riverada y solicitar retiros.
+          <p className="mt-3 text-base text-text-body-warm lg:text-lg">
+            Mira cómo recargar por Nequi, elegir una mesa, jugar una mano y solicitar retiros.
+          </p>
+          <p className="mt-3 text-base font-semibold text-text-premium">
+            Exclusivo para mayores de 18 años. Juega responsablemente.
           </p>
         </div>
 
-        <div className="mt-12 overflow-hidden rounded-2xl border border-[#8b6b2e]/45 bg-[#120806]">
+        <div className="mx-auto w-full overflow-hidden rounded-2xl border border-border-brass/50 bg-surface-wood max-md:max-w-[clamp(11.5rem,calc((100svh_-_21.5rem)*9/16),24rem)]">
           <video
             data-testid="promo-video-landscape"
             className="hidden aspect-video w-full md:block"
@@ -60,10 +63,6 @@ export function PromoSection() {
             Tu navegador no puede reproducir este video.
           </video>
         </div>
-
-        <p className="mt-4 text-base text-[#bdb7a6]">
-          Exclusivo para mayores de 18 años. Juega responsablemente.
-        </p>
       </div>
     </section>
   )
