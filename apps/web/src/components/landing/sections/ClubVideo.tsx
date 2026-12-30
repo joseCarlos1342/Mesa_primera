@@ -39,7 +39,7 @@ export function ClubVideo() {
         <div id="club-player" className="min-w-0">
           {selected === 'tutorial' ? <Tutorial /> : <Presentation />}
           <div className="mt-4 flex flex-wrap items-center justify-center gap-x-6 gap-y-1">
-            <Link href="/register/player" className="inline-flex min-h-12 items-center rounded-lg bg-brand-gold px-5 font-bold text-text-on-primary hover:bg-brand-gold-light">Quiero jugar</Link>
+            <Link data-landing-register href="/register/player" className="inline-flex min-h-12 items-center rounded-lg bg-brand-gold px-5 font-bold text-text-on-primary hover:bg-brand-gold-light">Quiero jugar</Link>
             {selected === 'tutorial' && (
               <a href={'https://youtu.be/' + youtubeId} target="_blank" rel="noopener noreferrer"
                 className="inline-flex min-h-12 items-center gap-1 font-semibold text-brand-gold-light underline underline-offset-4">
