@@ -136,7 +136,7 @@ export async function getAuditLog(filters: AuditLogFilters | number = 200): Prom
     }
   }
 
-  const numbered = await tracked(supabase, 'audit', (entries ?? []) as AuditLogEntry[], e => e.id)
+  const numbered = await tracked(supabase, 'audit', entries as AuditLogEntry[], e => e.id)
   return numbered.map((en) => {
     const pInfo = en.admin_id ? adminMap[en.admin_id] ?? null : null
     return {

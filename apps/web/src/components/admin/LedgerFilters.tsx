@@ -244,18 +244,18 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
         caption="Transacciones recientes"
         header={
           <div className="flex flex-col gap-2 border-b border-adm-line p-3 md:flex-row md:items-center">
-            <Input
-              leading={<Search />}
-              type="search"
-              onKeyDown={event => {
-                if (event.key === 'Enter') window.location.assign('/admin/ledger?q=' + encodeURIComponent(searchQuery.trim()))
-              }}
-              aria-label="Buscar movimiento"
-              placeholder="Buscar..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="md:w-56"
-            />
+            <form action="/admin/ledger" method="get" className="contents">
+              <Input
+                leading={<Search />}
+                type="search"
+                name="q"
+                aria-label="Buscar movimiento"
+                placeholder="Buscar..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="md:w-56"
+              />
+            </form>
             <div className="flex flex-wrap items-center gap-2">
               <Select aria-label="Tipo de movimiento" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="w-auto">
                 <option value="all">Todos los tipos</option>

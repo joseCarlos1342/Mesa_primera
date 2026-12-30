@@ -57,7 +57,7 @@ const replay: ReplayDetail = {
 const ledger: ReplayLedgerEntry[] = [
   { id: 'entry-1', user_id: 'u1', type: 'win', direction: 'credit', amount_cents: 200000, balance_after_cents: 6000000, description: null, metadata: {}, created_at: '2026-05-25T10:01:00.000Z' },
   { id: 'entry-2', user_id: 'u2', type: 'bet', direction: 'debit', amount_cents: 100000, balance_after_cents: 4900000, description: null, metadata: {}, created_at: '2026-05-25T10:02:00.000Z' },
-  { id: 'entry-3', user_id: 'vault', type: 'rake', direction: 'credit', amount_cents: 50000, balance_after_cents: 50000, description: null, metadata: {}, created_at: '2026-05-25T10:03:00.000Z' },
+  { id: 'entry-3', display_reference: 'MAN-2/3', user_id: 'vault', type: 'rake', direction: 'credit', amount_cents: 50000, balance_after_cents: 50000, description: null, metadata: {}, created_at: '2026-05-25T10:03:00.000Z' },
   { id: 'entry-4', user_id: 'unknown-user-123456', type: 'refund', direction: 'debit', amount_cents: 25000, balance_after_cents: 25000, description: null, metadata: {}, created_at: '2026-05-25T10:04:00.000Z' },
 ]
 
@@ -88,7 +88,7 @@ describe('AdminReplayDetailPage', () => {
     expect(screen.getAllByText('bet')).toHaveLength(2)
     expect(screen.getAllByText('rake')).toHaveLength(2)
     expect(screen.getAllByText('refund')).toHaveLength(2)
-    expect(screen.getAllByText('vault')).toHaveLength(2)
+    expect(screen.getAllByText('MAN-2/3 · vault')).toHaveLength(2)
     expect(screen.getAllByText('unknown-')).toHaveLength(2)
   })
 

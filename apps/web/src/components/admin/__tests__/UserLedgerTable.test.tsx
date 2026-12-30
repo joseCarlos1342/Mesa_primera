@@ -145,3 +145,9 @@ describe('UserLedgerTable', () => {
     expect(screen.getAllByText(/deposit-refe/).length).toBeGreaterThan(0)
   })
 })
+
+it('también busca por código de operación', () => {
+  render(<UserLedgerTable entries={[{ ...entries[0]!, display_reference: 'DEP-8' }, entries[1]!]} />)
+  fireEvent.change(screen.getByPlaceholderText('Buscar en descripción...'), { target: { value: 'dep8' } })
+  expect(screen.getByText('Historial (1 de 2)')).toBeInTheDocument()
+})

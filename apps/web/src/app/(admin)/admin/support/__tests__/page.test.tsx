@@ -1,6 +1,9 @@
 import { render, screen } from '@testing-library/react'
+import { listAllTickets } from '@/app/actions/support'
 import AdminSupportPage from '../page'
 import { createClient } from '@/utils/supabase/server'
+
+jest.mock('@/app/actions/support', () => ({ listAllTickets: jest.fn() }))
 
 jest.mock('@/utils/supabase/server', () => ({
   createClient: jest.fn(),
@@ -38,6 +41,18 @@ function createSupabaseMock({
 describe('AdminSupportPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+  })
+
+  it.each([
+    [{ data: [{ id: 'ticket-2' }] }, 'ticket-2,ticket-1'],
+    [{ data: [] }, 'ticket-1'],
+    [{ error: 'No disponible' }, 'ticket-1'],
+  ] as const)('resuelve un enlace fuera de la página inicial %j', async (result, expected) => {
+    mockCreateClient.mockResolvedValue(createSupabaseMock() as unknown as Awaited<ReturnType<typeof createClient>>)
+    jest.mocked(listAllTickets).mockResolvedValueOnce(result as never)
+    render(await AdminSupportPage({ searchParams: Promise.resolve({ ticket: 'ticket-2' }) }))
+    expect(listAllTickets).toHaveBeenCalledWith(undefined, 'ticket-2')
+    expect(screen.getByTestId('support-conversation-list')).toHaveAttribute('data-tickets', expected)
   })
 
   it('mantiene la selección por enlace sin duplicar el ticket presente', async () => {

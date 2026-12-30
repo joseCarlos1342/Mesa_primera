@@ -55,11 +55,24 @@ describe('ConsultasPage', () => {
     const rows = [
       ['dispute', 'disputes/abc%2F1'],
       ['replay', 'replays/abc%2F1'],
+      ['game', 'ledger?q=abc%2F1'],
+      ['incident', 'recovery?q=abc%2F1'],
+      ['incident', 'recovery?q=mano%2F1', 'mano/1'],
+      ['issue', 'consultas/abc%2F1'],
+      ['help', 'alerts?request=abc%2F1'],
+      ['table', 'tables#table-abc%2F1'],
+      ['room', 'tables#table-mesa%2F1', 'mesa/1'],
+      ['room', 'alerts'],
+      ['audit', 'audit?id=abc%2F1'],
+      ['broadcast', 'broadcast/history?id=abc%2F1'],
+      ['sanction', 'users?q=abc%2F1'],
+      ['sanction', 'users?q=usr%2F1', 'usr/1'],
     ] as const
     mockGlobalSearch.mockResolvedValueOnce({ data: {
       query: 'abc', detected: { raw: 'abc', type: 'uuid', normalized: 'abc' },
       searched_at: '2026-05-25T10:00:00.000Z',
-      matches: rows.map(([entity], i) => ({
+      matches: rows.map(([entity, , target_id], i) => ({
+        target_id,
         entity, id: 'abc/1', label: 'Resultado ' + i, detail: '2026-99-99T00:00:00Z',
       })),
     } })

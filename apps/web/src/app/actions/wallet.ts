@@ -30,8 +30,8 @@ export async function getWalletData() {
   }
 
   const result = await readActivity(supabase, user.id, 20)
-  if (result.error) return { error: result.error }
-  return { wallet, transactions: result.transactions?.slice(0, 20) ?? [] }
+  if ('error' in result) return { error: result.error }
+  return { wallet, transactions: result.transactions.slice(0, 20) }
 }
 
 export async function getWalletHistory() {

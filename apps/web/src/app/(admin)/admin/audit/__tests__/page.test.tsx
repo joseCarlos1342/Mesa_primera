@@ -9,6 +9,7 @@ jest.mock('@/app/actions/admin-audit', () => ({
 }))
 
 type AuditEntry = {
+  display_reference?: string
   id: string
   created_at: string
   admin_id: string | null
@@ -57,12 +58,14 @@ describe('AdminAuditPage', () => {
 
   it('distingue una cancelación confirmada de una orden rechazada', async () => {
     mockGetAuditLog.mockResolvedValue([{
-      id: 'partial', created_at: '2026-12-15T12:00:00Z', admin_id: 'actor', actor_kind: 'admin',
+      id: 'partial', display_reference: 'AUD-2', created_at: '2026-12-15T12:00:00Z', admin_id: 'actor', actor_kind: 'admin',
       actor_label: null, action: 'room_command_unconfirmed', target_type: 'room', target_id: 'mesa',
       details: { action: 'close', gameId: 'mano', roomId: 'mesa', commandId: 'orden-2', outcome: 'hand_cancelled' },
       context: 'tables', before_state: null, after_state: null, ip_address: null,
     }])
-    render(await AdminAuditPage({}))
+    render(await AdminAuditPage({ searchParams: Promise.resolve({ id: 'partial' }) }))
+    expect(mockGetAuditLog).toHaveBeenCalledWith(expect.objectContaining({ id: 'partial', limit: 1 }))
+    expect(screen.getAllByText(/AUD-2 ·/)).toHaveLength(2)
     expect(screen.getByTestId('audit-card-partial')).toHaveTextContent('Mano cancelada')
     expect(screen.queryByText('Orden rechazada')).not.toBeInTheDocument()
   })

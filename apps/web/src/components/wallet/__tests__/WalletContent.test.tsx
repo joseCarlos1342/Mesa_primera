@@ -216,4 +216,22 @@ describe('WalletContent', () => {
     const monies = screen.getAllByTestId('money')
     expect(monies.some((m) => m.textContent === '\u2212$0')).toBe(true)
   })
+  it('revalida en el siguiente intervalo si recupera el canal con una consulta pendiente', async () => {
+    jest.useFakeTimers()
+    const pending = Promise.withResolvers<{ data: { balance_cents: number } }>()
+    mockTable.maybeSingle.mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ data: { balance_cents: wallet.balance_cents } })
+    const { unmount } = render(<WalletContent wallet={wallet} transactions={[]} />)
+    const status = mockChannel.subscribe.mock.calls[0][0]
+    await act(async () => {
+      status('SUBSCRIBED')
+      status('CHANNEL_ERROR')
+      status('SUBSCRIBED')
+    })
+    expect(mockTable.maybeSingle).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve({ data: { balance_cents: wallet.balance_cents } }))
+    await act(async () => { await jest.advanceTimersByTimeAsync(8000) })
+    expect(mockTable.maybeSingle).toHaveBeenCalledTimes(2)
+    unmount()
+  })
 })

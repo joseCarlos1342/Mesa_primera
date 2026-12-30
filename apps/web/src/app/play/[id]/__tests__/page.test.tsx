@@ -1261,6 +1261,20 @@ describe('GameRoomPage', () => {
     expect(mockJoinById).not.toHaveBeenCalled()
   })
 
+  it('descarta la confirmación de una plaza si la sesión terminó durante la consulta', async () => {
+    const pending = Promise.withResolvers<{ data: boolean }>()
+    const supabase = makeSupabase(4_500_000)
+    supabase.rpc.mockReturnValueOnce(pending.promise)
+    mockCreateClient.mockReturnValue(supabase as unknown as ReturnType<typeof createClient>)
+    render(<GameRoomPage />)
+    await flushJoinDelay()
+    expect(supabase.rpc).toHaveBeenCalledWith('has_my_recent_table_seat', { p_room_id: 'room-123' })
+    act(() => onAuthStateChange.mock.calls[0][0]('SIGNED_OUT', null))
+    await act(async () => pending.resolve({ data: true }))
+    expect(screen.getByRole('alert')).toHaveTextContent('La sesión cambió')
+    expect(mockJoinById).not.toHaveBeenCalled()
+  })
+
   it('sin token y por debajo del mínimo solo intenta recuperar la plaza propia durante la gracia', async () => {
     const supabase = makeSupabase(4_500_000)
     supabase.rpc.mockResolvedValueOnce({ data: true })

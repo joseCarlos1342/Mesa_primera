@@ -51,7 +51,7 @@ const mockGetUsersList = getUsersList as jest.MockedFunction<typeof getUsersList
 
 const users: AdminUserView[] = [
   {
-    id: 'user-11111111',
+    id: 'user-11111111', display_reference: 'J-1',
     display_name: 'Ana Mesa',
     username: 'ana',
     phone: '300123',
@@ -131,6 +131,7 @@ describe('AdminUsersPage', () => {
     render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
 
     expect(screen.getByRole('heading', { level: 1, name: 'Usuarios' })).toBeInTheDocument()
+    expect(screen.getAllByText('J-1 · 300123').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Buscar usuarios')).toBeInTheDocument()
     expect(screen.getAllByText('Uso compartido')).toHaveLength(4)
     expect(screen.queryByText(/sospechosa/i)).toBeNull()

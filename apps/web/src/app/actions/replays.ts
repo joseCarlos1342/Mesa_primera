@@ -179,7 +179,7 @@ export async function getPlayerReplaysForRoom(roomId: string, filtersInput: Repl
   }
 
   const [games, rooms] = await Promise.all([
-    tracked(supabase, 'game', (data || []) as PlayerReplay[], row => row.game_id),
+    tracked(supabase, 'game', data as PlayerReplay[], row => row.game_id),
     labels(supabase, 'room', [roomId]),
   ]);
   return { ok: true, rows: games.map(row => ({ ...row, room_reference: rooms.get(roomId) })) };

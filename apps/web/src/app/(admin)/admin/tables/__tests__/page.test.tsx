@@ -63,7 +63,7 @@ describe('AdminTablesPage', () => {
     ])
     mockGetTablesList.mockResolvedValue([
       {
-        id: 'table-1',
+        id: 'table-1', display_reference: 'M-3',
         name: 'Mesa comun',
         game_type: 'primera',
         max_players: 7,
@@ -100,7 +100,7 @@ describe('AdminTablesPage', () => {
   it('pagina resultados y catálogo por separado, sin recortar las salas en vivo', async () => {
     const [table] = await mockGetTablesList()
     const [total] = await mockGetTableFinancials()
-    mockGetTablesList.mockResolvedValueOnce(Array.from({ length: 21 }, (_, i) => ({ ...table, id: 't-' + i, name: 'Catálogo ' + i })))
+    mockGetTablesList.mockResolvedValueOnce(Array.from({ length: 21 }, (_, i) => ({ ...table, display_reference: undefined, id: 't-' + i, name: 'Catálogo ' + i })))
     mockGetTableFinancials.mockResolvedValueOnce(Array.from({ length: 21 }, (_, i) => ({ ...total, table_id: 'f-' + i, table_name: 'Resultado ' + i })))
     render(await AdminTablesPage({ searchParams: Promise.resolve({ resultados: '2', catalogo: '3' }) }))
     expect(mockGetTablesList).toHaveBeenLastCalledWith(undefined, 3)
@@ -171,7 +171,8 @@ describe('AdminTablesPage', () => {
     expect(screen.getByText('Ana')).toBeInTheDocument()
     expect(screen.getByText('Mesa libre, esperando jugadores.')).toBeInTheDocument()
     expect(screen.getByText('1 mesa en el local')).toBeInTheDocument()
-    expect(screen.getAllByText('Mesa comun')).toHaveLength(4)
+    expect(screen.getAllByText(/Mesa comun/)).toHaveLength(4)
+    expect(screen.getByText('M-3 · Mesa comun')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Eliminar table-1 sm/ })).toBeInTheDocument()
   })
 

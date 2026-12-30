@@ -25,11 +25,18 @@ describe('BroadcastHistoryPage', () => {
     ['2026-05-24T12:00:00Z', 'hace 1d'],
   ])('muestra la antigüedad correcta del envío de %s', async (created_at, expected) => {
     mockGetBroadcastHistory.mockResolvedValue([{
-      id: 'envio-1', type: 'promo', created_at, title: 'Bono', body: 'Ver reglas',
+      id: 'envio-1', display_reference: 'DIF-2', type: 'promo', created_at, title: 'Bono', body: 'Ver reglas',
       audience_count: 1, read_count: 1, push_sent_count: 1, push_failed_count: 0,
     }])
-    render(<BroadcastHistoryPage />)
-    expect(await screen.findByText(expected)).toBeVisible()
+    window.history.replaceState(null, '', '?id=envio-1')
+    try {
+      render(<BroadcastHistoryPage />)
+      expect(await screen.findByText(expected)).toBeVisible()
+      expect(mockGetBroadcastHistory).toHaveBeenCalledWith(1, 'envio-1')
+      expect(screen.getByText('DIF-2 · Bono')).toBeVisible()
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('muestra loading y luego historial con estadisticas de envio', async () => {

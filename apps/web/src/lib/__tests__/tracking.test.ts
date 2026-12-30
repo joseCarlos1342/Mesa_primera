@@ -1,4 +1,4 @@
-import { labels, normalizeReference, tracked } from '../tracking'
+import { findReference, labels, normalizeReference, tracked } from '../tracking'
 
 it('consulta hasta 500 referencias únicas por lote y conserva el orden original', async () => {
   const rows = Array.from({ length: 501 }, (_, i) => ({ id: String(i + 1) }))
@@ -29,4 +29,11 @@ it('solo acepta sufijo de asiento para manos y reconoce las operaciones reales',
   for (const input of ['J-0', 'DEP01', 'TRF-2/1', 'MAN-1/0', 'BIE-1', 'REC-1']) {
     expect(normalizeReference(input)).toBeNull()
   }
+})
+
+it('distingue un error del buscador de una referencia inexistente', async () => {
+  const rpc = jest.fn().mockResolvedValueOnce({ data: null, error: { message: 'sin conexión' } })
+    .mockResolvedValueOnce({ data: null, error: null })
+  await expect(findReference({ rpc }, 'J-8')).rejects.toThrow('No se pudo localizar la referencia')
+  await expect(findReference({ rpc }, 'J-8')).resolves.toBeNull()
 })
