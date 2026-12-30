@@ -162,9 +162,10 @@ function ServerLog({ initialQuery, focusId }: { initialQuery: string; focusId?: 
   const [isPending, startTransition] = useTransition();
   const count = page?.items.length ?? 0;
   const handleResolve = (alertId: string, outcome?: ReviewOutcome) => {
+    // Al reintentar, retirar el resultado anterior antes de esperar la nueva respuesta.
+    setResolutionError(false);
+    setReview(undefined);
     startTransition(async () => {
-      setResolutionError(false);
-      setReview(undefined);
       try {
         if (outcome) setReview(await reviewCollusion(alertId, outcome));
         else await resolveAlert(alertId);

@@ -350,7 +350,9 @@ describe('ServerLogPage', () => {
 
   it('pide elegir y confirmar, permite cancelar y conserva la selección si falla la revisión', async () => {
     rows = [alerts[0]!]
+    const retry = Promise.withResolvers<void>()
     mockReview.mockRejectedValueOnce(new Error('dato interno')).mockImplementationOnce(async (_id, outcome) => {
+      await retry.promise
       rows = [{ ...alerts[0]!, resolved: true, review_outcome: outcome }]
       return { outcome, case_id: null, resolved_at: '2026-12-29T00:01:00Z' }
     })
@@ -375,6 +377,12 @@ describe('ServerLogPage', () => {
     expect(choice).toBeChecked()
     await waitFor(() => expect(confirm()).toBeEnabled())
     fireEvent.click(confirm())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('Revisión guardada.')).toBeNull()
+    expect(screen.getByText('Patron sospechoso')).toBeVisible()
+
+    await act(async () => retry.resolve())
+    expect(await screen.findByText('Revisión guardada.')).toBeVisible()
     await screen.findByText('Sin alertas pendientes')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(mockReview.mock.calls).toEqual([['alert-critical', 'insufficient'], ['alert-critical', 'insufficient']])
