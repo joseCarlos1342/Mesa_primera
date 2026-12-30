@@ -10,7 +10,7 @@ import { LiveKitModerationService } from '../../services/LiveKitModerationServic
 
 const db = vi.hoisted(() => ({
   validateSupervisionToken:vi.fn(),checkTableAccess:vi.fn(),upsertTableSeats:vi.fn(),renewTableSeats:vi.fn(),getExternalWalletMovements:vi.fn(),
-  saveReplay:vi.fn(), updatePlayerStats:vi.fn(),
+  trackingRoom:vi.fn(), saveReplay:vi.fn(), updatePlayerStats:vi.fn(),
   finishRoomCommand:vi.fn(), finishGameSession:vi.fn(), validateRecoveryIdentity:vi.fn(),
   settlePiqueRestart:vi.fn(), awardPot:vi.fn(), refundPlayer:vi.fn(), recordBet:vi.fn(), releaseTableSeats:vi.fn(),
   validateGameRecoveryClaim:vi.fn(), renewVerifiedGame:vi.fn(), resumeVerifiedGame:vi.fn(),
@@ -2111,7 +2111,9 @@ describe('Inicio de mano y confirmaciones atrasadas',()=>{
     const ack=deferred<boolean>()
     db.createGameSession.mockReturnValueOnce(ack.promise)
     room.state.isFirstGame=first
+    room.references={room:'SAL-8',game:'MAN-1'}
     room.startNewGame()
+    expect(room.references.game).toBeUndefined()
     if(first) clock.mock.calls.find(([,delay])=>delay===5000)![0]()
     expect(room.state.phase).toBe('BARAJANDO')
     const deal=clock.mock.calls.find(([,delay])=>delay===12000)![0]()
@@ -4800,5 +4802,39 @@ describe('Final de una mano recuperada',()=>{
     actors[0].connected=true
     send('request-resync',c)
     expect(c.send).toHaveBeenCalledWith('paso-juego-choice',{hasJuego:true,handType:expect.any(String)})
+  })
+})
+
+describe('Publicación de referencias de la mesa', () => {
+  const refs={room:'SAL-8',table:'M-3',game:'MAN-2'}
+  it.each(['LOBBY','PIQUE'] as const)('solo identifica a jugadores vigentes en %s',async phase=>{
+    room.state.phase=phase
+    const absent=client('ausente')
+    room.clientMap.set(absent.sessionId,absent)
+    room.spectators.set('b',room.clientMap.get('b')!)
+    db.trackingRoom.mockResolvedValueOnce({...refs})
+    await room['publishReferences'](room.currentGameId)
+    expect(room.clientMap.get('a')!.send).toHaveBeenCalledWith('room-references',{
+      ...refs,game:phase==='LOBBY'?undefined:refs.game,
+    })
+    expect(room.clientMap.get('b')!.send).not.toHaveBeenCalled()
+    expect(absent.send).not.toHaveBeenCalled()
+  })
+  it.each(['otra mano','sala cerrada','respuesta del vestíbulo'])('descarta la consulta tardía de %s',async reason=>{
+    db.trackingRoom.mockResolvedValueOnce({room:'SAL-1'})
+    room.references=refs
+    const pending=room['publishReferences'](reason==='respuesta del vestíbulo'?undefined:room.currentGameId)
+    if(reason==='otra mano') room.currentGameId='otra'
+    if(reason==='sala cerrada') Object.assign(room,{roomDisposed:true})
+    await pending
+    expect(room.references).toBe(refs)
+    expect(room.clientMap.get('a')!.send).not.toHaveBeenCalled()
+  })
+  it('usa el nombre predeterminado y conserva la etiqueta de sala sin mano',async ()=>{
+    vi.spyOn(room,'metadata','get').mockReturnValue(undefined)
+    db.trackingRoom.mockResolvedValueOnce({room:refs.room})
+    await room['publishReferences']()
+    expect(db.trackingRoom).toHaveBeenCalledWith('mesa','Mesa VIP',undefined)
+    expect(room.references).toEqual({room:refs.room})
   })
 })

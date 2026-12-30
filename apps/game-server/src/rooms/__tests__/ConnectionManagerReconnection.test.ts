@@ -463,6 +463,48 @@ describe('ConnectionManager reconexión', () => {
     expect(configs).toEqual([['room-config', expect.objectContaining({ references: room.references })]]);
   });
 
+  it.each(['LOBBY', 'PIQUE'])('envía al nuevo jugador la referencia vigente en %s', async phase => {
+    const { room, data, newClient } = setup();
+    data.state.phase = phase;
+    room.references = { room: 'SAL-3', table: 'M-2', game: 'MAN-42' };
+    const client = { ...newClient, sessionId: 'p3' } as Client;
+    await handleConnectionJoin(room, client, { userId: 'user-3', chips: 10_000_000 });
+    expect(client.send).toHaveBeenCalledWith('room-config', expect.objectContaining({
+      references: { ...room.references, game: phase === 'LOBBY' ? undefined : 'MAN-42' },
+    }));
+  });
+
+  it('la reconexión en espera descarta la mano anterior', async () => {
+    const { data, room, newClient, oldClient, resolve } = setup();
+    data.state.phase = 'LOBBY';
+    room.references = { room: 'SAL-3', game: 'MAN-42' };
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).toHaveBeenCalledWith('room-config', expect.objectContaining({
+      references: { room: 'SAL-3', game: undefined },
+    }));
+  });
+
+  it('no envía el estado si el transporte cambió antes de publicar la configuración', async () => {
+    const { data, room, oldClient, newClient, resolve } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    data.updateLobbyMetadata.mockImplementation(() => { data.clientMap.delete(newClient.sessionId); });
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).not.toHaveBeenCalledWith('room-config', expect.anything());
+  });
+
+  it('una expiración tardía conserva el asiento que ya volvió a conectarse', async () => {
+    const { data, room, player, oldClient, reject } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    player.connected = true;
+    reject(new Error('fin de gracia'));
+    await leaving;
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.state.players.get('p1')).toBe(player);
+  });
+
   it('omite la mano en espera y excluye al espectador al resincronizar', () => {
     const { data, room, oldClient } = setup();
     room.references = { room: 'SAL-3', table: 'M-2', game: 'MAN-42' };
@@ -475,9 +517,28 @@ describe('ConnectionManager reconexión', () => {
     }));
     vi.mocked(oldClient.send).mockClear();
     data.state.phase = 'PIQUE';
+    handleRequestResync(room, oldClient);
+    expect(oldClient.send).toHaveBeenCalledWith('room-config', expect.objectContaining({ references: room.references }));
+    vi.mocked(oldClient.send).mockClear();
     data.spectators.set(oldClient.sessionId, oldClient);
     handleRequestResync(room, oldClient);
     expect(oldClient.send).not.toHaveBeenCalled();
+  });
+
+  it('reanuda el turno aunque falle el envío de la decisión de paso', async () => {
+    const { data, room, player, oldClient, newClient, resolve } = setup();
+    Object.assign(data.state, { phase: 'APUESTA_4_CARTAS', turnPlayerId: 'p1' });
+    Object.assign(player, { cards: '1-O,2-C,3-B,4-E', hasActed: true });
+    room.pendingPasoJuegoPlayerId = 'p1';
+    vi.mocked(newClient.send).mockImplementation(name => {
+      if (name === 'paso-juego-choice') throw new Error('transporte cerrado');
+    });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).toHaveBeenCalledWith('paso-juego-choice', expect.anything());
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+    expect(data.removePlayer).not.toHaveBeenCalled();
   });
 
   it('PIQUE conserva turno y reanuda timer tras reconexión nativa durante gracia', async () => {

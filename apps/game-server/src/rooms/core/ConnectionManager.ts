@@ -373,11 +373,10 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     }
     sendReconnectState(r, newPlayer, client, 'replacement');
 
-    if (newPlayer.supabaseUserId) {
-      void registerTableSeat(r, newPlayer.supabaseUserId);
-      // Recargas aprobadas mientras estaba fuera: se aplican aunque haya mano en curso.
-      if (!r.recoveryLocked && !r.financialReviewLocked) void syncPlayerWallet(r, newPlayer.supabaseUserId);
-    }
+    // La sustitución solo se admite por coincidencia con una identidad verificada.
+    void registerTableSeat(r, newPlayer.supabaseUserId);
+    // Las recargas aprobadas durante la ausencia se aplican incluso con una mano en curso.
+    if (!r.recoveryLocked && !r.financialReviewLocked) void syncPlayerWallet(r, newPlayer.supabaseUserId);
 
     r.updateLobbyMetadata();
     if (recoveringSeat || r.recoveryLocked) {
@@ -667,8 +666,13 @@ function resumeDecisionAfterReconnect(room: MesaRoom, player: Player, client: Cl
   if (room.recoveryLocked || room.financialReviewLocked || player.isWaiting || player.isFolded) return;
   const phase = room.state.phase;
   // Un resync anterior a la validación del transporte aún veía el asiento desconectado.
-  sendPendingPasoChoice(room, player, client);
-  if (phase === 'DECLARAR_JUEGO' && !player.hasActed) sendDeclarationOption(client, player);
+  try {
+    sendPendingPasoChoice(room, player, client);
+    if (phase === 'DECLARAR_JUEGO' && !player.hasActed) sendDeclarationOption(client, player);
+  } catch {
+    // La próxima resincronización repetirá la pregunta. El reloj debe continuar.
+    console.warn('[MesaRoom] No se pudo reenviar la decisión al reconectar.');
+  }
   if (!room.state.turnPlayerId && phase === 'DECLARAR_JUEGO' && room.needsLateralDeclarationRoster()) {
     room.advanceTurnDeclarar(room.state.activeManoId);
     return;

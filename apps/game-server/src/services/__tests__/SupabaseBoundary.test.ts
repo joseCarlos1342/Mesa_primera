@@ -202,6 +202,10 @@ describe('Conexión no disponible', () => {
     expect(from).not.toHaveBeenCalled();
   });
 
+  it('no consulta referencias sin credenciales del servidor', async () => {
+    await expect(db.trackingRoom('sala', 'mesa')).resolves.toBeUndefined();
+  });
+
   it.each([
     ['apuesta sin fase', () => db.recordBet('p1', 100, 'g')],
     ['premio sin exigir recibo', () => db.awardPot('p1', 95, 5, 'g')],
@@ -663,5 +667,26 @@ describe('Partidas verificadas tras el reinicio', () => {
       }
     }
     expect(from).not.toHaveBeenCalled();
+  });
+});
+
+describe('Referencias públicas de sala', () => {
+  const refs = { room: 'SAL-8', table: 'M-3', game: 'MAN-2' };
+  it.each([
+    { data: refs, game: 'mano', expected: refs },
+    { data: refs, game: undefined, expected: { ...refs, game: undefined } },
+    { data: { room: refs.room, table: 'M-0', game: 'privado' }, game: 'mano',
+      expected: { room: refs.room, table: undefined, game: undefined } },
+    { data: { room: 'SAL-0' }, game: 'mano', expected: undefined },
+    { data: null, game: undefined, expected: undefined },
+  ])('valida las etiquetas antes de publicarlas para $data', async ({ data, game, expected }) => {
+    const signal = timed(data);
+    await expect(db.trackingRoom('sala', 'mesa', game)).resolves.toStrictEqual(expected);
+    expect(rpc).toHaveBeenCalledWith('tracking_room', { p_room: 'sala', p_table_name: 'mesa', p_game: game ?? null });
+    expect(signal).toHaveBeenCalledWith(expect.any(AbortSignal));
+  });
+  it('rechaza datos acompañados por un error', async () => {
+    timed(refs, new Error('interrumpido'));
+    await expect(db.trackingRoom('sala', 'mesa', 'mano')).resolves.toBeUndefined();
   });
 });
