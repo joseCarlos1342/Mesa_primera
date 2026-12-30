@@ -59,7 +59,7 @@ const openTables = new Set<string>();
 export class BetaMesaRoom extends MesaRoom {
   private admissionClosed = false;
   private readonly joining = new Set<string>();
-  private joiningSpectators = 0;
+  private readonly joiningSpectators = new Set<string>();
   override readonly sessions: BetaSessionGuard = new BetaSessionGuard(this, reapplyVoiceMute);
 
   override async onAuth(client: Client, options: Record<string, unknown>) {
@@ -80,14 +80,15 @@ export class BetaMesaRoom extends MesaRoom {
     const occupied = new Set(this.joining);
     for (const player of this.state.players.values()) occupied.add(player.supabaseUserId);
     // Los transportes temporales solo sustituyen conexiones de titulares.
-    const full = occupied.size + this.spectators.size + this.joiningSpectators >= this.state.maxPlayers + 1;
+    const observers = new Set([...this.joiningSpectators, ...this.spectators.keys()]);
+    const full = occupied.size + observers.size >= this.state.maxPlayers + 1;
     if (options?.spectator === true) {
       if (full) throw new Error('Mesa completa');
-      this.joiningSpectators++;
+      this.joiningSpectators.add(client.sessionId);
       try {
         return await super.onJoin(client, options);
       } finally {
-        this.joiningSpectators--;
+        this.joiningSpectators.delete(client.sessionId);
       }
     }
     const id = options?.userId;

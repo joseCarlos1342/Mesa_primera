@@ -441,10 +441,9 @@ export async function handleConnectionJoin(room: MesaRoom, client: Client, optio
     sendReconnectState(r, newPlayer, client, 'replacement');
     recordRoomEvent(room, 'reconnect_success');
 
-    if (newPlayer.supabaseUserId) {
-      // Revisar movimientos posteriores al cursor sin duplicar los de la reserva.
-      if (!r.recoveryLocked && !r.financialReviewLocked) void syncPlayerWallet(r, newPlayer.supabaseUserId);
-    }
+    // La sustitución ya comprobó la identidad del titular. Leer solo los
+    // movimientos posteriores al cursor para no duplicar los de la reserva.
+    if (!r.recoveryLocked && !r.financialReviewLocked) void syncPlayerWallet(r, newPlayer.supabaseUserId);
 
     r.updateLobbyMetadata();
     if (recoveringSeat || r.recoveryLocked) {
@@ -770,8 +769,13 @@ function resumeDecisionAfterReconnect(room: MesaRoom, player: Player, client: Cl
   if (room.recoveryLocked || room.financialReviewLocked || player.isWaiting || player.isFolded) return;
   const phase = room.state.phase;
   // Un resync anterior a la validación del transporte aún veía el asiento desconectado.
-  sendPendingPasoChoice(room, player, client);
-  if (phase === 'DECLARAR_JUEGO' && !player.hasActed) sendDeclarationOption(client, player);
+  try {
+    sendPendingPasoChoice(room, player, client);
+    if (phase === 'DECLARAR_JUEGO' && !player.hasActed) sendDeclarationOption(client, player);
+  } catch {
+    // La próxima resincronización repetirá la pregunta. El reloj debe continuar.
+    console.warn('[MesaRoom] No se pudo reenviar la decisión al reconectar.');
+  }
   if (!room.state.turnPlayerId && phase === 'DECLARAR_JUEGO' && room.needsLateralDeclarationRoster()) {
     room.advanceTurnDeclarar(room.state.activeManoId);
     return;

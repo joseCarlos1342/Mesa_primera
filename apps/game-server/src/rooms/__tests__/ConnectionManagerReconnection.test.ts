@@ -549,6 +549,41 @@ describe('ConnectionManager reconexión', () => {
     expect(data.clientMap.has('p3')).toBe(false);
   });
 
+  it('no envía el estado si el transporte cambió antes de publicar la configuración', async () => {
+    const { data, room, oldClient, newClient, resolve } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    data.updateLobbyMetadata.mockImplementation(() => { data.clientMap.delete(newClient.sessionId); });
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).not.toHaveBeenCalledWith('room-config', expect.anything());
+  });
+
+  it('una expiración tardía conserva el asiento que ya volvió a conectarse', async () => {
+    const { data, room, player, oldClient, reject } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    player.connected = true;
+    reject(new Error('fin de gracia'));
+    await leaving;
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.state.players.get('p1')).toBe(player);
+  });
+
+  it('reanuda el turno aunque falle el envío de la decisión de paso', async () => {
+    const { data, room, player, oldClient, newClient, resolve } = setup();
+    Object.assign(data.state, { phase: 'APUESTA_4_CARTAS', turnPlayerId: 'p1' });
+    Object.assign(player, { cards: '1-O,2-C,3-B,4-E', hasActed: true });
+    room.pendingPasoJuegoPlayerId = 'p1';
+    vi.mocked(newClient.send).mockImplementation(name => {
+      if (name === 'paso-juego-choice') throw new Error('transporte cerrado');
+    });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).toHaveBeenCalledWith('paso-juego-choice', expect.anything());
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+    expect(data.removePlayer).not.toHaveBeenCalled();
+  });
+
   it('PIQUE conserva turno y reanuda timer tras reconexión nativa durante gracia', async () => {
     const { data, room, oldClient, newClient, resolve } = setup();
     Object.assign(data.state, { turnPlayerId: 'p1' });

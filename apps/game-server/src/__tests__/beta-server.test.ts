@@ -591,6 +591,24 @@ describe('Beta 1: sesión única', () => {
     }
   });
 
+  it('no cuenta dos veces al espectador mientras se confirma el último asiento', async () => {
+    const { room } = await seat();
+    const client = (sessionId: string) => ({ sessionId, send: vi.fn(), leave: vi.fn() }) as unknown as Client;
+    const join = (userId: string) => room.onJoin(client(userId), { ...options, userId, deviceId: 'actual', chips: 8_000_000 });
+    await join('p2');
+    await join('p3');
+    const admin = client('supervisor');
+    let last!: Promise<void>;
+    vi.mocked(admin.send).mockImplementation(name => {
+      if (name === 'spectator:joined') last = join('p4');
+    });
+    await room.onJoin(admin, { spectator: true, supervisionToken: 'test' });
+    await last;
+    expect(room.state.players.size).toBe(4);
+    expect(room.spectators.size).toBe(1);
+    expect(admin.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
+  });
+
   it('la supervisión no consume los transportes de reserva aunque se validen dos solicitudes a la vez', async () => {
     const { room } = await seat();
     const client = (sessionId: string) => ({ sessionId, send: vi.fn(), leave: vi.fn() }) as unknown as Client;
