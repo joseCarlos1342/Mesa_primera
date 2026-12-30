@@ -568,18 +568,44 @@ describe('ConnectionManager reconexión', () => {
     expect(data.state.players.get('p1')).toBe(player);
   });
 
-  it('reanuda el turno aunque falle el envío de la decisión de paso', async () => {
+  it.each([
+    ['disponible', 2], ['otro fallo', 2], ['declaración', 2], ['ya declaró', 1],
+    ['otro transporte', 1], ['otra partida', 1],
+    ['otra fase', 1], ['en revisión', 1], ['ya respondió', 1], ['espectador', 1],
+  ] as const)('reintenta una sola vez la decisión tras reconectar sin reiniciar el reloj (%s)', async (caso, intentos) => {
     const { data, room, player, oldClient, newClient, resolve } = setup();
-    Object.assign(data.state, { phase: 'APUESTA_4_CARTAS', turnPlayerId: 'p1' });
-    Object.assign(player, { cards: '1-O,2-C,3-B,4-E', hasActed: true });
-    room.pendingPasoJuegoPlayerId = 'p1';
+    const declara = caso === 'declaración' || caso === 'ya declaró';
+    const message = declara ? 'declarar-juego-option' : 'paso-juego-choice';
+    Object.assign(data.state, { phase: declara ? 'DECLARAR_JUEGO' : 'APUESTA_4_CARTAS', turnPlayerId: 'p1' });
+    Object.assign(player, { cards: '1-O,2-C,3-B,4-E', hasActed: !declara });
+    Object.assign(room, { pendingPasoJuegoPlayerId: declara ? '' : 'p1', isLateDecisionPhase: declara });
+    const schedule = vi.fn((_callback: () => void, _delay: number) => ({ clear: vi.fn() }));
+    Object.assign(room, { clock: { setTimeout: schedule } });
+    let enviados = 0;
     vi.mocked(newClient.send).mockImplementation(name => {
-      if (name === 'paso-juego-choice') throw new Error('transporte cerrado');
+      if (name !== message) return;
+      enviados++;
+      if (enviados === 1 || caso === 'otro fallo') {
+        throw new Error('transporte no disponible');
+      }
     });
     const leaving = handleConnectionLeave(room, oldClient, 1006);
     resolve(newClient);
     await leaving;
-    expect(newClient.send).toHaveBeenCalledWith('paso-juego-choice', expect.anything());
+    expect(enviados).toBe(1);
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 250);
+
+    if (caso === 'otro transporte') data.clientMap.set('p1', oldClient);
+    if (caso === 'otra partida') room.currentGameId = 'nueva';
+    if (caso === 'otra fase') data.state.phase = 'DESCARTE';
+    if (caso === 'en revisión') room.financialReviewLocked = true;
+    if (caso === 'ya respondió') room.pendingPasoJuegoPlayerId = '';
+    if (caso === 'ya declaró') Object.assign(player, { hasActed: true });
+    if (caso === 'espectador') data.spectators.set('p1', newClient);
+    schedule.mock.calls[0][0]();
+    expect(enviados).toBe(intentos);
+    expect(schedule).toHaveBeenCalledOnce();
     expect(data.startTurnTimer).toHaveBeenCalledOnce();
     expect(data.removePlayer).not.toHaveBeenCalled();
   });
