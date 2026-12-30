@@ -96,6 +96,22 @@ test('la portada muestra la baraja completa y abre la instalación sin perder la
   expect(await page.evaluate(() => window.scrollY)).toBe(y)
 })
 
+test('la guía de instalación devuelve el foco al cambiar entre escritorio y celular', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/', { waitUntil: 'networkidle' })
+  const aviso = page.getByRole('button', { name: /disponible como app/i })
+  for (const width of [390, 1280]) {
+    await aviso.press('Enter')
+    await expect(page.getByRole('dialog', { name: /cómo instalar/i })).toBeVisible()
+    await page.setViewportSize({ width, height: 800 })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(aviso).toBeFocused()
+    await expect(aviso).toBeInViewport()
+  }
+})
+
 test('los títulos quedan debajo de la barra y los tutoriales se recorren hacia abajo', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ reducedMotion: 'reduce' })

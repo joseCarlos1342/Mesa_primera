@@ -137,6 +137,7 @@ function InstallHint({ onClick, className }: { onClick: (button: HTMLButtonEleme
   return (
     <button
       type="button"
+      data-install-hint=""
       onClick={event => onClick(event.currentTarget)}
       className={`group w-full max-w-sm items-center gap-4 rounded-sm border-t border-border-brass/50 pt-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${className}`}
     >

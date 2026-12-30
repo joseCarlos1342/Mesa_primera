@@ -262,6 +262,15 @@ describe('LandingContent', () => {
     expect(aviso).toHaveFocus()
   })
 
+  it('devuelve el foco al acceso de instalación visible si cambia el ancho', async () => {
+    render(<LandingContent />)
+    const [desktop, mobile] = screen.getAllByRole('button', { name: /disponible como app/i })
+    fireEvent.click(desktop)
+    desktop.style.display = 'none'
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(mobile).toHaveFocus()
+  })
+
   it('abre, navega y cierra el menú móvil', () => {
     render(<LandingContent />)
 

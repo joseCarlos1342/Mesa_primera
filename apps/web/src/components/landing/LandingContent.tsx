@@ -39,7 +39,16 @@ export function LandingContent() {
 
   const closeTutorial = useCallback(() => {
     setTutorial(null)
-    queueMicrotask(() => trigger.current?.focus({ preventScroll: true }))
+    const button = trigger.current
+    queueMicrotask(() => {
+      // Al girar el teléfono puede quedar visible el otro acceso de instalación.
+      if (button?.hasAttribute('data-install-hint') && getComputedStyle(button).display === 'none') {
+        const hints = document.querySelectorAll<HTMLButtonElement>('[data-install-hint]')
+        Array.from(hints).find(hint => getComputedStyle(hint).display !== 'none')?.focus()
+      } else {
+        button?.focus({ preventScroll: true })
+      }
+    })
   }, [])
 
   return (
