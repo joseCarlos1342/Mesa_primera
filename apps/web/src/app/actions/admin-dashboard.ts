@@ -151,7 +151,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     .from("user_devices")
     .select("fingerprint, user_id", { count: "exact" });
   const fraudAccountsCount = deviceError || !Array.isArray(allDevices)
-    || (typeof deviceCount === "number" && deviceCount !== allDevices.length)
+    || deviceCount !== allDevices.length
     ? null : sharedDeviceUsers(allDevices).size;
   if (fraudAccountsCount === null) warnings.push("No se pudieron comprobar los dispositivos compartidos.");
 

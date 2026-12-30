@@ -33,7 +33,7 @@ describe('Admin Dashboard Server Actions', () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null }),
-      count: jest.fn().mockResolvedValue({ count: 10, error: null }),
+      count: 0,
       neq: jest.fn().mockReturnThis(),
       gte: jest.fn().mockReturnThis(),
       in: jest.fn().mockReturnThis(),
@@ -241,7 +241,7 @@ describe('Admin Dashboard Server Actions', () => {
           }
 
           if (table === 'user_devices') return {
-            data: tables.deviceRows ?? [], error: tables.deviceError ?? null, count: tables.deviceCount ?? null,
+            data: tables.deviceRows ?? [], error: tables.deviceError ?? null, count: 'deviceCount' in tables ? tables.deviceCount : (tables.deviceRows ?? []).length,
           };
 
           return { data: tables[table] ?? [], error: null };
@@ -299,6 +299,7 @@ describe('Admin Dashboard Server Actions', () => {
 
   it.each([
     { deviceError: { message: 'detalle interno' } },
+    { deviceCount: null, deviceRows: [] },
     { deviceCount: 3, deviceRows: [{ fingerprint: 'equipo', user_id: 'uno' }] },
   ])('una lectura fallida o parcial no confirma cero coincidencias (%#)', async tables => {
     setupDashboardClient({ tables });

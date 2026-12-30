@@ -102,6 +102,24 @@ describe('Admin Users Server Actions', () => {
       expect(JSON.stringify(users)).not.toContain('mismo');
     });
 
+    it.each([
+      { count: null, data: [] },
+      { count: 0, data: [{ id: 'uno' }] },
+      { count: 1, data: [] },
+    ])('rechaza un total ausente o incompatible con la primera página (%j)', async batch => {
+      mockSupabase.range.mockResolvedValueOnce({ ...batch, error: null });
+      await expect(getUsersList()).rejects.toThrow('directorio completo');
+      expect(mockSupabase.range).toHaveBeenCalledTimes(1);
+      expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    });
+
+    it('propaga el error de la segunda página sin publicar un directorio parcial', async () => {
+      mockSupabase.range.mockResolvedValueOnce({ data: [{ id: 'uno' }], count: 2, error: null })
+        .mockResolvedValueOnce({ error: new Error('segunda página no disponible') });
+      await expect(getUsersList()).rejects.toThrow('segunda página no disponible');
+      expect(mockSupabase.rpc).not.toHaveBeenCalled();
+    });
+
     it.each([{ batch: [], count: 2 }, { batch: [{ id: 'uno' }], count: 2 }, { batch: [{ id: 'dos' }], count: 3 }])('rechaza un lote incompleto, duplicado o con otro total (%j)', async ({ batch, count }) => {
       mockSupabase.range
         .mockResolvedValueOnce({ data: [{ id: 'uno' }], count: 2, error: null })
