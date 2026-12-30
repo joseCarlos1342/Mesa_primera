@@ -32,6 +32,8 @@
         "GOOGLE_CLIENT_SECRET",
         "TURNSTILE_SECRET_KEY",
         "PUBLIC_DEV_HOST",
+        "MESA_BETA_WEB_ORIGIN",
+        "MESA_QR_DESTINO",
         "PLAYER_REGISTRATION_MODE"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],

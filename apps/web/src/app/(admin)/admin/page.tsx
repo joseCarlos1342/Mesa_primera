@@ -111,9 +111,12 @@ export default async function AdminPage(props: PageProps) {
 
   const vaultTone: AdminStatusTone =
     statsData.vaultStatus === "OPERATIVO" ? "success" : statsData.vaultStatus === "ALERTA" ? "warning" : statsData.vaultStatus === "DESCONOCIDO" ? "neutral" : "danger";
+  const volume = metrics?.current.volume ?? statsData.volume24h;
+  const totalRake = statsData.totalRake ?? metrics?.totalRake;
+  const ledgerOk = statsData.ledgerIntegrityStatus === "OPERATIVO";
   const ledgerUnknown = statsData.ledgerIntegrityStatus === "DESCONOCIDO";
   const ledgerTone: AdminStatusTone =
-    statsData.ledgerIntegrityStatus === "OPERATIVO" ? "success" : statsData.ledgerIntegrityStatus === "ALERTA" ? "warning" : ledgerUnknown ? "neutral" : "danger";
+    ledgerOk ? "success" : statsData.ledgerIntegrityStatus === "ALERTA" ? "warning" : ledgerUnknown ? "neutral" : "danger";
   const statusLabel = (status: string) => status.charAt(0) + status.slice(1).toLowerCase();
 
   const series = metrics?.series ?? [];
@@ -145,9 +148,9 @@ export default async function AdminPage(props: PageProps) {
     { href: "/admin/consultas", icon: <Search />, title: "Reportes de jugadores", count: metrics?.openIssues ?? 0, detail: "Problemas reportados sin resolver", tone: "warning" as const },
     { href: "/admin/disputes", icon: <Scale />, title: "Investigaciones abiertas", count: metrics?.openDisputes ?? 0, detail: "Casos abiertos o en curso", tone: "warning" as const },
     { href: "/admin/recovery", icon: <RotateCcw />, title: "Incidentes de recovery", count: metrics?.openRecoveryIncidents ?? 0, detail: "Partidas caídas pendientes de cierre", tone: "danger" as const },
-    { href: "/admin/users?q=fraud", icon: <Smartphone />, title: "Cuentas con dispositivo compartido", count: statsData.fraudAccountsCount, detail: "Posible multi-cuenta", tone: "danger" as const },
-  ].sort((a, b) => Number(b.count > 0) - Number(a.count > 0));
-  const pendingTotal = attention.reduce((total, row) => total + row.count, 0);
+    { href: "/admin/users?device=shared", icon: <Smartphone />, title: "Cuentas con dispositivo compartido", count: statsData.fraudAccountsCount, detail: "Últimos 30 días · Revisión manual", tone: "warning" as const },
+  ].sort((a, b) => Number(Boolean(b.count)) - Number(Boolean(a.count)));
+  const pendingTotal = attention.reduce((total, row) => total + (row.count ?? 0), 0);
 
   return (
     <div className="space-y-8 lg:space-y-10">
@@ -169,7 +172,9 @@ export default async function AdminPage(props: PageProps) {
           <SectionHeading
             id="attention-title"
             title="Requiere atención"
-            description={pendingTotal > 0 ? `${formatNumber(pendingTotal)} elementos pendientes` : ledgerUnknown ? "Revisa la conciliación del libro mayor" : "Todo al día"}
+            description={pendingTotal > 0 ? `${formatNumber(pendingTotal)} elementos pendientes`
+              : !ledgerOk ? "Revisa la conciliación del libro mayor"
+              : statsData.fraudAccountsCount === null ? "Falta verificar el uso de dispositivos" : "Todo al día"}
           />
           <Card className="divide-y divide-adm-line">
             {attention.map((row) => (
@@ -202,15 +207,16 @@ export default async function AdminPage(props: PageProps) {
               label="Libro mayor"
               tone={ledgerTone}
               title={statusLabel(statsData.ledgerIntegrityStatus)}
-              detail={ledgerUnknown ? "Conciliación no disponible" : statsData.ledgerIntegrityDiff === 0 ? "Sin diferencias" : `Diferencia ${formatCurrency(statsData.ledgerIntegrityDiff)}`}
+              detail={ledgerUnknown ? "Conciliación no disponible" : ledgerOk ? "Sin diferencias"
+                : statsData.ledgerIntegrityDiff === 0 ? "Movimientos por revisar" : `Diferencia ${formatCurrency(statsData.ledgerIntegrityDiff)}`}
               tooltip={ledgerUnknown ? "No se pudieron confirmar los totales." :
                 <StatusDetail
                   rows={[
                     ["Ledger neto", formatCurrency(statsData.totalLedgerBalance)],
                     ["Saldo en wallets", formatCurrency(statsData.totalUsersBalance)],
-                    ["Diferencia", formatCurrency(statsData.ledgerIntegrityDiff), statsData.ledgerIntegrityDiff === 0 ? "text-adm-success" : "text-adm-danger"],
+                    ["Diferencia", formatCurrency(statsData.ledgerIntegrityDiff), ledgerOk ? "text-adm-success" : "text-adm-danger"],
                   ]}
-                  footer={<p className="pt-1 text-[12px]">Operativo con diferencia 0; alerta hasta $1; crítico por encima.</p>}
+                  footer={<p className="pt-1 text-[12px]">Un saldo neto de cero puede ocultar diferencias entre cuentas. También se verifican los asientos, las solicitudes de recarga y retiro, las transferencias y los premios.</p>}
                 />
               }
             />
@@ -254,10 +260,10 @@ export default async function AdminPage(props: PageProps) {
       <section aria-labelledby="trend-title">
         <SectionHeading id="trend-title" title="Tendencias" description={`Comparado con los ${period} días anteriores`} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
-          <KpiTile label="Rake" value={formatCompactCurrency(metrics?.current.rake ?? 0)} {...trend("rake")} seriesTone="accent" href="/admin/ganancias" />
-          <KpiTile label="Volumen apostado" value={formatCompactCurrency(metrics?.current.volume ?? statsData.volume24h)} {...trend("volume")} hint={metrics ? undefined : "últimas 24 h"} />
-          <KpiTile label="Partidas jugadas" value={formatNumber(metrics?.current.games ?? 0)} {...trend("games")} href="/admin/replays" />
-          <KpiTile label="Registros nuevos" value={formatNumber(metrics?.current.signups ?? 0)} {...trend("signups")} href="/admin/users" />
+          <KpiTile label="Rake" value={metrics ? formatCompactCurrency(metrics.current.rake) : "—"} {...trend("rake")} seriesTone="accent" href="/admin/ganancias" />
+          <KpiTile label="Volumen apostado" value={volume === null ? "—" : formatCompactCurrency(volume)} {...trend("volume")} hint={metrics ? undefined : "últimas 24 h"} />
+          <KpiTile label="Partidas jugadas" value={metrics ? formatNumber(metrics.current.games) : "—"} {...trend("games")} href="/admin/replays" />
+          <KpiTile label="Registros nuevos" value={metrics ? formatNumber(metrics.current.signups) : "—"} {...trend("signups")} href="/admin/users" />
         </div>
 
         <div className="mt-4 grid gap-4 lg:grid-cols-3">
@@ -285,7 +291,7 @@ export default async function AdminPage(props: PageProps) {
               value={formatAge(metrics?.oldestPendingWithdrawalAt) ?? "—"}
               tone={ageTone(metrics?.oldestPendingWithdrawalAt)}
             />
-            <MetricRow label="Rake histórico" value={formatCompactCurrency(metrics?.totalRake ?? statsData.totalRake)} />
+            <MetricRow label="Rake histórico" value={totalRake === undefined ? "—" : formatCompactCurrency(totalRake)} />
           </Card>
         </div>
       </section>

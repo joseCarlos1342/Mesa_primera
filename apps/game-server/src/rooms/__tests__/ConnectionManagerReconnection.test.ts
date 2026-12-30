@@ -8,6 +8,7 @@ import { Player } from '../../schemas/GameState';
 import { hasWalletCursor, setWalletCursor, syncPlayerWallet } from '../core/WalletSync';
 import { redis } from '../../services/redis';
 import { LiveKitModerationService } from '../../services/LiveKitModerationService';
+import { handleRequestResync } from '../commands/RoomLifecycleCommand';
 import { handleAdminKick, handleAdminMute, handleAdminUnmute, handleSanctionKick } from '../commands/AdminCommand';
 import { SupabaseService } from '../../services/SupabaseService';
 import { onWaitingRoomPlayerRemoved, checkPendingRecharges, collectBandaDebts, createWaitingRoomState, handleBrokeChoice, handleRechargeWaitVote, handleSpectatorVote, markBrokePlayers, onPlayerChipsChanged } from '../core/WaitingRoom';
@@ -29,7 +30,8 @@ function setup() {
   const newClient = { sessionId: 'p1', send: vi.fn(), leave: vi.fn() } as unknown as Client;
   const data = {
     roomId: 'room-1', spectators: new Map(), spectatorAdminIds: new Map(), waitingRoom: createWaitingRoomState(),
-    state: { players: new Map([['p1', player], ['p2', other]]), phase: 'PIQUE', dealerId: 'p1', activeManoId: 'p1' },
+    maxClients: 7,
+    state: { maxPlayers: 7, players: new Map([['p1', player], ['p2', other]]), phase: 'PIQUE', dealerId: 'p1', activeManoId: 'p1' },
     recoveryLocked: false, financialReviewLocked: false, seatOrder: ['p1', 'p2'], clientMap: new Map(), metadata: {}, mutedPlayerIds: new Set(),
     updateLobbyMetadata: vi.fn(), checkStartCountdown: vi.fn(), resetRoomState: vi.fn(),
     clearTurnTimer: vi.fn(), startTurnTimer: vi.fn(),
@@ -411,8 +413,9 @@ describe('ConnectionManager reconexión', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('revalida el roster tras marcar conectado el transporte nativo sin sincronizar saldo durante recuperación', async () => {
+  it.each([false, true])('revalida el roster tras la reconexión nativa sin sincronizar saldo, con fallo de envío %s', async fail => {
     const { data, room, player, oldClient, newClient, resolve } = setup();
+    if (fail) vi.mocked(newClient.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     data.recoveryLocked = true;
     const rosterEvents: boolean[] = [];
     data.noteRecoveryRosterChange.mockImplementation(() => rosterEvents.push(player.connected));
@@ -426,7 +429,7 @@ describe('ConnectionManager reconexión', () => {
     expect(syncPlayerWallet).not.toHaveBeenCalledWith(room, expect.anything());
   });
 
-  it('el último ghost deja al desbloqueo reanudar el turno una sola vez', async () => {
+  it.each([false, true])('el último ghost reanuda el turno una sola vez, con fallo de envío %s', async fail => {
     const { data, room } = setup();
     Object.assign(data, { recoveryLocked: true, recoveryRosterUserIds: ['user-1'] });
     data.state.players.set('p1', Object.assign(new Player(), { id: 'p1', connected: false, supabaseUserId: 'user-1' }));
@@ -436,6 +439,7 @@ describe('ConnectionManager reconexión', () => {
       data.startTurnTimer();
     });
     const joined = { sessionId: 'p3', send: vi.fn(), leave: vi.fn() } as unknown as Client;
+    if (fail) vi.mocked(joined.send).mockImplementationOnce(() => { throw new Error('Sin transporte'); });
     await handleConnectionJoin(room, joined, { userId: 'user-1' });
     expect(data.startTurnTimer).toHaveBeenCalledOnce();
   });
@@ -447,6 +451,120 @@ describe('ConnectionManager reconexión', () => {
     await expect(handleConnectionJoin(room, joined, { userId: 'user-3', chips: 10_000_000 })).rejects.toThrow(/roster|recuperación/i);
     expect([...data.state.players.keys()]).toEqual(['p1', 'p2']);
     expect(data.clientMap.has('p3')).toBe(false);
+  });
+
+  it('recupera el código de la mano una sola vez al reconectar durante la gracia', async () => {
+    const { room, oldClient, newClient, resolve } = setup();
+    room.references = { room: 'SAL-3', table: 'M-2', game: 'MAN-42' };
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    const configs = vi.mocked(newClient.send).mock.calls.filter(([name]) => name === 'room-config');
+    expect(configs).toEqual([['room-config', expect.objectContaining({ references: room.references })]]);
+  });
+
+  it.each(['LOBBY', 'PIQUE'])('envía al nuevo jugador la referencia vigente en %s', async phase => {
+    const { room, data, newClient } = setup();
+    data.state.phase = phase;
+    room.references = { room: 'SAL-3', table: 'M-2', game: 'MAN-42' };
+    const client = { ...newClient, sessionId: 'p3' } as Client;
+    await handleConnectionJoin(room, client, { userId: 'user-3', chips: 10_000_000 });
+    expect(client.send).toHaveBeenCalledWith('room-config', expect.objectContaining({
+      references: { ...room.references, game: phase === 'LOBBY' ? undefined : 'MAN-42' },
+    }));
+  });
+
+  it('la reconexión en espera descarta la mano anterior', async () => {
+    const { data, room, newClient, oldClient, resolve } = setup();
+    data.state.phase = 'LOBBY';
+    room.references = { room: 'SAL-3', game: 'MAN-42' };
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).toHaveBeenCalledWith('room-config', expect.objectContaining({
+      references: { room: 'SAL-3', game: undefined },
+    }));
+  });
+
+  it('no envía el estado si el transporte cambió antes de publicar la configuración', async () => {
+    const { data, room, oldClient, newClient, resolve } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    data.updateLobbyMetadata.mockImplementation(() => { data.clientMap.delete(newClient.sessionId); });
+    resolve(newClient);
+    await leaving;
+    expect(newClient.send).not.toHaveBeenCalledWith('room-config', expect.anything());
+  });
+
+  it('una expiración tardía conserva el asiento que ya volvió a conectarse', async () => {
+    const { data, room, player, oldClient, reject } = setup();
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    player.connected = true;
+    reject(new Error('fin de gracia'));
+    await leaving;
+    expect(data.removePlayer).not.toHaveBeenCalled();
+    expect(data.state.players.get('p1')).toBe(player);
+  });
+
+  it('omite la mano en espera y excluye al espectador al resincronizar', () => {
+    const { data, room, oldClient } = setup();
+    room.references = { room: 'SAL-3', table: 'M-2', game: 'MAN-42' };
+    data.state.phase = 'LOBBY';
+    data.clientMap.set(oldClient.sessionId, oldClient);
+    Object.assign(data, { sendPrivateCards: vi.fn() });
+    handleRequestResync(room, oldClient);
+    expect(oldClient.send).toHaveBeenCalledWith('room-config', expect.objectContaining({
+      references: { room: 'SAL-3', table: 'M-2', game: undefined },
+    }));
+    vi.mocked(oldClient.send).mockClear();
+    data.state.phase = 'PIQUE';
+    handleRequestResync(room, oldClient);
+    expect(oldClient.send).toHaveBeenCalledWith('room-config', expect.objectContaining({ references: room.references }));
+    vi.mocked(oldClient.send).mockClear();
+    data.spectators.set(oldClient.sessionId, oldClient);
+    handleRequestResync(room, oldClient);
+    expect(oldClient.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['disponible', 2], ['otro fallo', 2], ['declaración', 2], ['ya declaró', 1],
+    ['otro transporte', 1], ['otra partida', 1],
+    ['otra fase', 1], ['en revisión', 1], ['ya respondió', 1], ['espectador', 1],
+  ] as const)('reintenta una sola vez la decisión tras reconectar sin reiniciar el reloj (%s)', async (caso, intentos) => {
+    const { data, room, player, oldClient, newClient, resolve } = setup();
+    const declara = caso === 'declaración' || caso === 'ya declaró';
+    const message = declara ? 'declarar-juego-option' : 'paso-juego-choice';
+    Object.assign(data.state, { phase: declara ? 'DECLARAR_JUEGO' : 'APUESTA_4_CARTAS', turnPlayerId: 'p1' });
+    Object.assign(player, { cards: '1-O,2-C,3-B,4-E', hasActed: !declara });
+    Object.assign(room, { pendingPasoJuegoPlayerId: declara ? '' : 'p1', isLateDecisionPhase: declara });
+    const schedule = vi.fn((_callback: () => void, _delay: number) => ({ clear: vi.fn() }));
+    Object.assign(room, { clock: { setTimeout: schedule } });
+    let enviados = 0;
+    vi.mocked(newClient.send).mockImplementation(name => {
+      if (name !== message) return;
+      enviados++;
+      if (enviados === 1 || caso === 'otro fallo') {
+        throw new Error('transporte no disponible');
+      }
+    });
+    const leaving = handleConnectionLeave(room, oldClient, 1006);
+    resolve(newClient);
+    await leaving;
+    expect(enviados).toBe(1);
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 250);
+
+    if (caso === 'otro transporte') data.clientMap.set('p1', oldClient);
+    if (caso === 'otra partida') room.currentGameId = 'nueva';
+    if (caso === 'otra fase') data.state.phase = 'DESCARTE';
+    if (caso === 'en revisión') room.financialReviewLocked = true;
+    if (caso === 'ya respondió') room.pendingPasoJuegoPlayerId = '';
+    if (caso === 'ya declaró') Object.assign(player, { hasActed: true });
+    if (caso === 'espectador') data.spectators.set('p1', newClient);
+    schedule.mock.calls[0][0]();
+    expect(enviados).toBe(intentos);
+    expect(schedule).toHaveBeenCalledOnce();
+    expect(data.startTurnTimer).toHaveBeenCalledOnce();
+    expect(data.removePlayer).not.toHaveBeenCalled();
   });
 
   it('PIQUE conserva turno y reanuda timer tras reconexión nativa durante gracia', async () => {
@@ -772,6 +890,7 @@ describe('ConnectionManager reconexión', () => {
       expect(player.connected).toBe(false);
       expect(sdk.hasReservedSeat('p1', token)).toBe(true);
       expect(sdk.hasReservedSeat('p1', 'ajeno')).toBe(false);
+      expect(room.maxClients).toBe(8);
 
       await vi.advanceTimersByTimeAsync(elapsed);
       const canRejoin = elapsed < 60_000;
@@ -780,6 +899,7 @@ describe('ConnectionManager reconexión', () => {
       // Simular la llegada del transporte solo si Colyseus aún valida el token.
       if (canRejoin) reserve.mock.results[0].value.resolve(newClient);
       await leaving;
+      expect(room.maxClients).toBe(7);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(sdk.checkReconnectionToken(token)).toBeUndefined();
       expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(false);
@@ -830,12 +950,16 @@ describe('ConnectionManager reconexión', () => {
     expect(data.removePlayer).not.toHaveBeenCalled();
   });
 
-  it('permite cancelar la reserva pendiente sin ejecutar el cleanup de expiración', async () => {
+  it.each([false, true])('cancela la reserva sin ejecutar el cierre por expiración (sala cerrada=%s)', async disposed => {
     const { data, room, oldClient, pending } = setup();
     const leaving = handleConnectionLeave(room, oldClient, 1006);
+    expect(room.maxClients).toBe(8);
+    Object.assign(room, { isDisposedForJoin: disposed });
     expect(cancelPendingPlayerReconnection(room, 'p1')).toBe(true);
     await leaving;
 
+    // Una sala ya desechada no debe volver a publicar cambios en el lobby.
+    expect(room.maxClients).toBe(disposed ? 8 : 7);
     expect(pending.reject).toHaveBeenCalledOnce();
     expect(data.transferMano).not.toHaveBeenCalled();
     expect(data.removePlayer).not.toHaveBeenCalled();
@@ -944,6 +1068,32 @@ describe('ConnectionManager reconexión', () => {
     expect(pending.potWinners[0].winnerId).toBe('p3');
     expect(pending.activePlayers[0]).toBe(data.state.players.get('p3'));
     expect(history).toEqual([{ player: 'p1', event: 'paso', sidePots: [{ winnerId: 'p1', payout: 100 }] }]);
+  });
+
+  it('una reserva solo admite a su titular con las siete plazas ocupadas', async () => {
+    const { room, oldClient, pending, resolve, newClient } = setup();
+    for (let i = 3; i <= 7; i++) {
+      const id = 'p' + i;
+      room.state.players.set(id, Object.assign(new Player(), { id, connected: true, supabaseUserId: 'user-' + i }));
+    }
+    const lost = handleConnectionLeave(room, oldClient, 1006);
+    const extra = { sessionId: 'extra', send: vi.fn() } as unknown as Client;
+    try {
+      expect(room.maxClients).toBe(8);
+      expect(room.allowReconnection).toHaveBeenCalledWith(oldClient, 60);
+      await expect(handleConnectionJoin(room, extra, { userId: 'user-8', chips: 6_000_000 })).rejects.toThrow('Mesa llena');
+      vi.mocked(SupabaseService.validateSupervisionToken).mockResolvedValueOnce({ valid: true, adminId: 'admin' });
+      await expect(handleConnectionJoin(room, extra, { spectator: true })).rejects.toThrow('Mesa llena');
+      expect(extra.send).not.toHaveBeenCalled();
+      expect(room.state.players.size).toBe(7);
+      expect(room.spectators.size).toBe(0);
+      expect(pending.reject).not.toHaveBeenCalled();
+    } finally {
+      resolve(newClient);
+      await lost;
+    }
+    expect(room.maxClients).toBe(7);
+    expect(room.state.players.get(oldClient.sessionId)?.connected).toBe(true);
   });
 
   it('al restaurar por identidad cancela la reserva nativa anterior', async () => {
@@ -1161,13 +1311,16 @@ describe('Transporte, moderación y titularidad durante la reserva', () => {
     data.allowReconnection.mockReturnValueOnce(Object.assign(wait.promise,{reject:vi.fn()}));
     const firstLeave=handleConnectionLeave(room,oldClient,1006);
     const secondLeave=handleConnectionLeave(room,second,1006);
+    expect(room.maxClients).toBe(9);
     wait.resolve(newClient);
     await firstLeave;
+    expect(room.maxClients).toBe(8);
     expect(data.clientMap.get('p1')).toBe(newClient);
     expect(data.resetRoomState).not.toHaveBeenCalled();
     expect(cancelPendingPlayerReconnection(room,'p1')).toBe(false);
     resolve(second);
     await secondLeave;
+    expect(room.maxClients).toBe(7);
     expect(data.clientMap.get('p2')).toBe(second);
     expect(second.send).not.toHaveBeenCalledWith('private-cards',expect.anything());
     expect(data.removePlayer).not.toHaveBeenCalled();

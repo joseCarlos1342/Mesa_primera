@@ -189,3 +189,24 @@ describe('Ledger filters', () => {
     expect(screen.getAllByText('Desconocido').length).toBeGreaterThan(0)
   })
 })
+
+it('localiza al titular por su código sin separador', () => {
+  render(<LedgerUsersFilter users={[{ ...users[0]!, display_reference: 'J-83' }, users[1]!]} />)
+  fireEvent.change(screen.getByPlaceholderText('Buscar jugador...'), { target: { value: 'j83' } })
+  expect(screen.getByText('(1)')).toBeInTheDocument()
+  expect(screen.queryByText('Beto Mesa')).toBeNull()
+})
+
+it.each(['mano-8', 'man9', 'MAN-9/2'])('localiza el asiento por %s', query => {
+  render(<LedgerTransactionsFilter entries={[
+    { ...entries[0]!, game_id: 'mano-8', display_reference: 'MAN-9/2' }, entries[1]!,
+  ]} />)
+  const input = screen.getByPlaceholderText('Buscar...')
+  fireEvent.change(input, { target: { value: query } })
+  const form = input.closest('form')!
+  expect(form).toHaveAttribute('action', '/admin/ledger')
+  expect(form.method).toBe('get')
+  expect(new FormData(form).get('q')).toBe(query)
+  expect(screen.getByText('Transacciones (1)')).toBeInTheDocument()
+  expect(screen.getAllByText('Ana Rivera').length).toBeGreaterThan(0)
+})

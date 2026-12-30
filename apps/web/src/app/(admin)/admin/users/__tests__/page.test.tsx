@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import AdminUsersPage, { dynamic, revalidate } from '../page'
-import { getUsersList } from '@/app/actions/admin-users'
+import { getUsersList, type AdminUserView } from '@/app/actions/admin-users'
 
 jest.mock('@/app/actions/admin-broadcast', () => ({ sendPlayerNotice: jest.fn() }))
 
@@ -49,9 +49,9 @@ jest.mock('@/components/admin/ResponsiveDataView', () => ({
 
 const mockGetUsersList = getUsersList as jest.MockedFunction<typeof getUsersList>
 
-const users = [
+const users: AdminUserView[] = [
   {
-    id: 'user-11111111',
+    id: 'user-11111111', display_reference: 'J-1',
     display_name: 'Ana Mesa',
     username: 'ana',
     phone: '300123',
@@ -59,11 +59,9 @@ const users = [
     balance_cents: 150000,
     is_banned: false,
     ban_reason: null,
-    banned_at: null,
     created_at: '2026-05-25T09:00:00.000Z',
-    last_login: '2026-05-25T10:00:00.000Z',
-    devices: [{ id: 'device-1', fingerprint: 'shared-device', is_trusted: true }],
-    stats: { games_played: 7, games_won: 3 },
+    sharesDevice: true,
+    games_played: 7,
   },
   {
     id: 'user-22222222',
@@ -74,11 +72,9 @@ const users = [
     balance_cents: 0,
     is_banned: true,
     ban_reason: 'Fraude',
-    banned_at: '2026-05-25T09:30:00.000Z',
     created_at: '2026-05-24T09:00:00.000Z',
-    last_login: '',
-    devices: [{ id: 'device-2', fingerprint: 'shared-device', is_trusted: false }],
-    stats: undefined,
+    sharesDevice: true,
+    games_played: 0,
   },
   {
     id: 'admin-33333333',
@@ -89,30 +85,31 @@ const users = [
     balance_cents: 999000,
     is_banned: false,
     ban_reason: null,
-    banned_at: null,
     created_at: '2026-05-23T09:00:00.000Z',
-    last_login: '',
-    devices: [],
-    stats: { games_played: 0, games_won: 0 },
+    sharesDevice: false,
+    games_played: 0,
   },
 ]
 
 describe('AdminUsersPage', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    mockGetUsersList.mockResolvedValue(users)
+    mockGetUsersList.mockResolvedValue({ items: users, more: false })
   })
 
-  it('no asocia dispositivos sin huella y distingue una sanción sin motivo', async () => {
+  it('distingue un saldo ausente de cero y una sanción sin motivo', async () => {
     const rows = [
-      { ...users[0]!, username: '', devices: undefined },
-      { ...users[1]!, username: '', devices: [{ id: 'dev', fingerprint: '', is_trusted: false }], ban_reason: null },
+      { ...users[0]!, username: '', sharesDevice: false, balance_cents: null, created_at: null },
+      { ...users[1]!, username: '', sharesDevice: false, ban_reason: null },
     ]
-    mockGetUsersList.mockResolvedValue(rows as unknown as Awaited<ReturnType<typeof getUsersList>>)
+    mockGetUsersList.mockResolvedValueOnce({ items: rows, more: false })
     const view = render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
     expect(screen.getAllByRole('button', { name: 'Mensaje para Ana Mesa' })).toHaveLength(2)
     expect(screen.getAllByText('Sancionado')).toHaveLength(2)
     expect(screen.queryByText('"Fraude"')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ajustar Ana Mesa/ })).toBeNull()
+    expect(screen.getAllByText('Sin saldo verificado')).toHaveLength(2)
+    mockGetUsersList.mockResolvedValueOnce({ items: [], more: false })
     view.rerender(await AdminUsersPage({ searchParams: Promise.resolve({ q: 'fraud' }) }))
     expect(screen.getByText('Ningún usuario coincide')).toBeVisible()
   })
@@ -121,7 +118,7 @@ describe('AdminUsersPage', () => {
     mockGetUsersList.mockRejectedValueOnce(null)
     render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
     expect(screen.getByText('No se pudo cargar el directorio')).toBeVisible()
-    expect(screen.getByText('Error desconocido')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Volver al directorio' })).toHaveAttribute('href', '/admin/users')
     expect(screen.queryByText('Ningún usuario coincide')).not.toBeInTheDocument()
   })
 
@@ -130,13 +127,15 @@ describe('AdminUsersPage', () => {
     expect(revalidate).toBe(0)
   })
 
-  it('renderiza directorio, fraude por dispositivo compartido y controles de moderacion', async () => {
+  it('renderiza directorio, señal de dispositivo compartido y controles de moderacion', async () => {
     render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
 
     expect(screen.getByRole('heading', { level: 1, name: 'Usuarios' })).toBeInTheDocument()
+    expect(screen.getAllByText('J-1 · 300123').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Buscar usuarios')).toBeInTheDocument()
-    expect(screen.getAllByText('Multi-cuenta sospechosa').length).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: 'Dispositivo compartido' })).toHaveAttribute('href', '/admin/users?q=fraud')
+    expect(screen.getAllByText('Uso compartido')).toHaveLength(4)
+    expect(screen.queryByText(/sospechosa/i)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Dispositivo compartido' })).toHaveAttribute('href', '/admin/users?device=shared')
   })
 
   it('el titulo permite wrap para no desbordar el viewport en mobile', async () => {
@@ -161,17 +160,39 @@ describe('AdminUsersPage', () => {
   })
 
   it('filtra por busqueda textual y muestra empty state', async () => {
+    mockGetUsersList.mockResolvedValueOnce({ items: [], more: false })
     render(await AdminUsersPage({ searchParams: Promise.resolve({ q: 'no-existe' }) }))
 
     expect(screen.getByText('Ningún usuario coincide')).toBeInTheDocument()
   })
 
-  it('filtra posibles fraudes por huella compartida', async () => {
+  it('mantiene los enlaces anteriores sin tratar la señal como prueba de fraude', async () => {
+    mockGetUsersList.mockResolvedValueOnce({ items: users.slice(0, 2), more: false })
     render(await AdminUsersPage({ searchParams: Promise.resolve({ q: 'fraud' }) }))
 
+    expect(mockGetUsersList).toHaveBeenCalledWith({ query: '', sharedOnly: true })
+    expect(screen.getByText(/últimos 30 días/i)).toBeVisible()
     expect(screen.getAllByText('Ana Mesa')).toHaveLength(2)
     expect(screen.getAllByText('Beto Bloqueado')).toHaveLength(2)
     expect(screen.queryByText('Admin Uno')).not.toBeInTheDocument()
+  })
+
+  it.each(['2026-05-18T10:00:00.123456+00:00', null])('conserva búsqueda y filtro al paginar con fecha %s', async stamp => {
+    const id = '89000000-0000-4000-8000-000000000002'
+    const search = { q: 'Ana & Beto', device: 'shared' }
+    mockGetUsersList.mockResolvedValueOnce({ items: [{ ...users[0]!, id, created_at: stamp }], more: true })
+    const view = render(await AdminUsersPage({ searchParams: Promise.resolve(search) }))
+    const next = new URL(screen.getByRole('link', { name: 'Siguiente' }).getAttribute('href')!, 'https://example.invalid')
+    expect(next.searchParams.get('q')).toBe(search.q)
+    expect(next.searchParams.get('device')).toBe('shared')
+    expect(next.searchParams.get('at')).toBe(stamp)
+    expect(next.searchParams.get('before')).toBe(id)
+    view.rerender(await AdminUsersPage({ searchParams: Promise.resolve(Object.fromEntries(next.searchParams)) }))
+    expect(mockGetUsersList).toHaveBeenLastCalledWith({
+      query: search.q, sharedOnly: true, before: { id, created_at: stamp },
+    })
+    expect(screen.getByRole('link', { name: 'Primera página' }).getAttribute('href')).not.toContain('before')
+    expect(screen.queryByRole('link', { name: 'Siguiente' })).toBeNull()
   })
 
   it('explica que hace falta 2FA en lugar de romper la página', async () => {
@@ -187,6 +208,6 @@ describe('AdminUsersPage', () => {
     render(await AdminUsersPage({ searchParams: Promise.resolve({}) }))
 
     expect(screen.getByText('No se pudo cargar el directorio')).toBeInTheDocument()
-    expect(screen.getByText('timeout')).toBeInTheDocument()
+    expect(screen.queryByText('timeout')).not.toBeInTheDocument()
   })
 })

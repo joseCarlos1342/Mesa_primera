@@ -2,6 +2,7 @@
 
 import { ensureAdminWithAal2 } from './admin-guard'
 
+import { tracked } from '@/lib/tracking'
 import { createClient } from "@/utils/supabase/server";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
@@ -29,6 +30,7 @@ export async function sendPlayerNotice(playerId: string, body: string) {
 }
 
 export type BroadcastHistoryRow = {
+  display_reference?: string;
   id: string;
   type: string;
   title: string;
@@ -107,11 +109,14 @@ export async function sendBroadcast(data: BroadcastInput): Promise<BroadcastResu
   return { success: true, broadcastId, audienceCount };
 }
 
-export async function getBroadcastHistory(limit = 50): Promise<BroadcastHistoryRow[]> {
+export async function getBroadcastHistory(limit = 50, id?: string): Promise<BroadcastHistoryRow[]> {
   const supabase = await createClient();
   await ensureAdminWithAal2(supabase);
 
-  const { data, error } = await supabase.rpc("admin_broadcast_history", { p_limit: limit });
+  if (id !== undefined && !z.uuid().safeParse(id).success) return [];
+  const { data, error } = await supabase.rpc("admin_broadcast_history", {
+    p_limit: limit, ...(id && { p_id: id }),
+  });
   if (error) throw error;
-  return data ?? [];
+  return tracked(supabase, 'broadcast', (data ?? []) as BroadcastHistoryRow[], row => row.id);
 }

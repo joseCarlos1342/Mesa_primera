@@ -1,5 +1,6 @@
 'use server'
 
+import { labels, tracked } from '@/lib/tracking'
 import { createClient } from '@/utils/supabase/server'
 import { depositAmountSchema, observationsSchema } from '@/lib/validations'
 
@@ -28,37 +29,57 @@ export async function getWalletData() {
     return { wallet: newWallet, transactions: [] }
   }
 
-  // 2. Get Realized Ledger Entries (bóveda: depósitos, retiros, reembolsos, ajustes, transferencias, bonos)
+  const result = await readActivity(supabase, user.id, 20)
+  if ('error' in result) return { error: result.error }
+  return { wallet, transactions: result.transactions.slice(0, 20) }
+}
+
+export async function getWalletHistory() {
+  const supabase = await createClient()
+  const { data: { user }, error: authError } = await supabase.auth.getUser()
+  if (authError || !user) return { error: 'No authenticated' }
+
+  return readActivity(supabase, user.id, 100)
+}
+
+async function readActivity(supabase: Awaited<ReturnType<typeof createClient>>, userId: string, limit: 20 | 100) {
+  // Solo movimientos de la billetera, sin exponer apuestas ni información de la mano.
   const { data: ledger, error: ledgerError } = await supabase
     .from('ledger')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .in('type', ['deposit', 'withdrawal', 'refund', 'adjustment', 'admin_adjustment', 'transfer', 'bonus'])
     .order('sequence', { ascending: false })
-    .limit(20)
+    .limit(limit)
 
   // 3. Get Pending/Rejected Deposit Requests
   const { data: depositRequests, error: depositError } = await supabase
     .from('deposit_requests')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .order('created_at', { ascending: false })
-    .limit(10)
+    .limit(limit / 2)
 
   // 4. Get Withdrawal Requests
   const { data: withdrawalRequests, error: withdrawalError } = await supabase
     .from('withdrawal_requests')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .order('created_at', { ascending: false })
-    .limit(10)
+    .limit(limit / 2)
 
   // 5. Merge and Normalize Activity (solo bóveda para el jugador)
   const activityError = ledgerError || depositError || withdrawalError
   if (activityError) return { error: activityError.message }
 
-  const activities: any[] = [
-    ...(ledger || []).map(tx => ({
+  const [entries, deposits, withdrawals] = await Promise.all([
+    tracked(supabase, 'ledger', ledger ?? [], row => row.id),
+    tracked(supabase, 'deposit', depositRequests ?? [], row => row.id),
+    tracked(supabase, 'withdrawal', withdrawalRequests ?? [], row => row.id),
+  ])
+  const activities = [
+    ...entries.map(tx => ({
+      display_reference: tx.display_reference,
       id: tx.id,
       type: tx.type,
       amount_cents: tx.amount_cents,
@@ -68,7 +89,8 @@ export async function getWalletData() {
       created_at: tx.created_at,
       description: tx.description || null
     })),
-    ...(depositRequests || []).filter(dr => dr.status !== 'completed' && dr.status !== 'approved').map(dr => ({
+    ...deposits.filter(dr => !['completed', 'approved'].includes(dr.status)).map(dr => ({
+      display_reference: dr.display_reference,
       id: dr.id,
       type: 'deposit',
       amount_cents: dr.amount_cents,
@@ -77,7 +99,8 @@ export async function getWalletData() {
       proof_url: dr.proof_url,
       observations: dr.observations
     })),
-    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed' && wr.status !== 'approved').map(wr => ({
+    ...withdrawals.filter(wr => !['completed', 'approved'].includes(wr.status)).map(wr => ({
+      display_reference: wr.display_reference,
       id: wr.id,
       type: 'withdrawal',
       amount_cents: wr.amount_cents,
@@ -86,69 +109,6 @@ export async function getWalletData() {
       observations: wr.observations
     }))
   ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-
-  return { wallet, transactions: activities.slice(0, 20) }
-}
-
-export async function getWalletHistory() {
-  const supabase = await createClient()
-  const { data: { user }, error: authError } = await supabase.auth.getUser()
-  if (authError || !user) return { error: 'No authenticated' }
-
-  const { data: ledger, error: ledgerError } = await supabase
-    .from('ledger')
-    .select('*')
-    .eq('user_id', user.id)
-    .in('type', ['deposit', 'withdrawal', 'refund', 'adjustment', 'admin_adjustment', 'transfer', 'bonus'])
-    .order('sequence', { ascending: false })
-    .limit(100)
-
-  const { data: depositRequests, error: depositError } = await supabase
-    .from('deposit_requests')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(50)
-
-  const { data: withdrawalRequests, error: withdrawalError } = await supabase
-    .from('withdrawal_requests')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(50)
-
-  const activityError = ledgerError || depositError || withdrawalError
-  if (activityError) return { error: activityError.message }
-
-  const activities: any[] = [
-    ...(ledger || []).map(tx => ({
-      id: tx.id,
-      type: tx.type,
-      amount_cents: tx.amount_cents,
-      direction: tx.direction,
-      balance_after_cents: tx.balance_after_cents,
-      status: 'completed',
-      created_at: tx.created_at,
-      description: tx.description || null
-    })),
-    ...(depositRequests || []).filter(dr => dr.status !== 'completed' && dr.status !== 'approved').map(dr => ({
-      id: dr.id,
-      type: 'deposit',
-      amount_cents: dr.amount_cents,
-      status: dr.status,
-      created_at: dr.created_at,
-      proof_url: dr.proof_url,
-      observations: dr.observations
-    })),
-    ...(withdrawalRequests || []).filter(wr => wr.status !== 'completed' && wr.status !== 'approved').map(wr => ({
-      id: wr.id,
-      type: 'withdrawal',
-      amount_cents: wr.amount_cents,
-      status: wr.status,
-      created_at: wr.created_at,
-      observations: wr.observations
-    }))
-  ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 
   return { transactions: activities }
 }
@@ -181,9 +141,11 @@ export async function createDepositRequest(amount: number, proofUrl: string, obs
 
   if (lookupError || !wallet) return { error: 'Wallet not found' }
 
+  const id = crypto.randomUUID()
   const { error } = await supabase
     .from('deposit_requests')
     .insert({
+      id,
       user_id: user.id,
       amount_cents: amountParsed.data * 100,
       status: 'pending',
@@ -193,5 +155,6 @@ export async function createDepositRequest(amount: number, proofUrl: string, obs
 
   if (error) return { error: error.message }
 
-  return { success: true, proofUrl }
+  const code = (await labels(supabase, 'deposit', [id])).get(id)
+  return { success: true, proofUrl, ...(code && { display_reference: code }) }
 }

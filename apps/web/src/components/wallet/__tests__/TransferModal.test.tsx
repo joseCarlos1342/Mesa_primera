@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { TransferModal } from '../TransferModal'
-import { lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
+import { getTransferReceipt, lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
 import { getAvatarSvg } from '@/utils/avatars'
 
 jest.mock('@/app/actions/transfer', () => ({
+  getTransferReceipt: jest.fn(),
   lookupUserByPhone: jest.fn(),
   transferToPlayer: jest.fn(),
 }))
@@ -20,12 +21,34 @@ const mockGetAvatarSvg = getAvatarSvg as jest.MockedFunction<typeof getAvatarSvg
 
 describe('TransferModal', () => {
   beforeEach(() => {
+    sessionStorage.clear()
     jest.clearAllMocks()
     mockGetAvatarSvg.mockReturnValue(null)
     mockLookupUserByPhone.mockResolvedValue({ user: { id: 'user-2', username: 'AsDelDestino', avatar_url: null, level: 8 } } as never)
     mockTransferToPlayer.mockImplementation(async (operationId, _recipient, amountCents) => ({
-      success: true, operationId, amountCents, senderBalanceAfter: 150000, recipientName: 'Ana',
+      success: true, operationId, display_reference: 'TRF-1', amountCents, senderBalanceAfter: 150000, recipientName: 'Ana',
     }))
+  })
+
+  it('exige múltiplos de mil y respeta el tope por envío incluso al pulsar Enter', async () => {
+    render(<TransferModal senderId="user-1" isOpen onClose={jest.fn()} currentBalance={60000000} />)
+    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar' }))
+    const input = screen.getByLabelText('Monto a enviar')
+    const next = screen.getByRole('button', { name: 'Continuar' })
+    fireEvent.change(input, { target: { value: '1500' } })
+    expect(screen.getByText('Usa múltiplos de $1.000')).toBeVisible()
+    expect(next).toBeDisabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: '501000' } })
+    expect(screen.getByText('Máximo por envío: $500.000')).toBeVisible()
+    expect(next).toBeDisabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: '500000' } })
+    expect(next).toBeEnabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByText(/Revisar y confirmar/)).toBeVisible()
   })
 
   it('no renderiza nada cuando isOpen es false', () => {
@@ -158,6 +181,7 @@ describe('TransferModal', () => {
 
     await waitFor(() => {
       expect(mockTransferToPlayer).toHaveBeenCalledWith(expect.stringMatching(UUID), 'user-2', 100000, 'user-1')
+      expect(screen.getByText('TRF-1')).toBeVisible()
       expect(screen.getByText(/transferencia exitosa/i)).toBeInTheDocument()
     })
 
@@ -268,6 +292,123 @@ describe('TransferModal', () => {
     const [first, second] = mockTransferToPlayer.mock.calls
     expect(first[0]).toMatch(UUID)
     expect(second[0]).toBe(first[0])
+  })
+
+  it.each(['Demasiados intentos', 'No autenticado'])('mantiene la orden pendiente si el reintento no llega a la base (%s)', async error => {
+    mockTransferToPlayer.mockRejectedValueOnce(new Error('Sin respuesta')).mockResolvedValueOnce({ error })
+    const view = (isOpen: boolean, currentBalance: number) =>
+      <TransferModal senderId="user-1" isOpen={isOpen} onClose={jest.fn()} currentBalance={currentBalance} />
+    const { rerender } = render(view(true, 100000))
+    await reachReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByText(error)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+    rerender(view(false, 0))
+    rerender(view(true, 0))
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByText(/transferencia exitosa/i)).toBeVisible()
+    const [first, second, third] = mockTransferToPlayer.mock.calls
+    expect([second, third]).toEqual([first, first])
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+    rerender(view(false, 0))
+    rerender(view(true, 0))
+    expect(screen.getByLabelText('Celular del jugador')).toHaveValue('')
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('tras recargar consulta el envío del titular sin guardar los datos del destinatario ni reenviar', async () => {
+    mockTransferToPlayer.mockRejectedValueOnce(new Error('Sin respuesta'))
+    const onClose = jest.fn()
+    const view = (senderId = 'user-1') =>
+      <TransferModal senderId={senderId} isOpen onClose={onClose} currentBalance={100000} />
+    const first = render(view())
+    await reachReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    await screen.findByRole('button', { name: 'Reintentar' })
+    const op = mockTransferToPlayer.mock.calls[0][0]
+    first.unmount()
+    expect(Object.values(sessionStorage)).toEqual([op])
+    const other = render(view('user-3'))
+    expect(screen.getByPlaceholderText('3001234567')).toBeVisible()
+    other.unmount()
+    render(view())
+    const dialog = screen.getByRole('dialog', { name: 'Revisa tu envío anterior' })
+    expect(dialog).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(screen.getByRole('button', { name: 'Consultar recibo' })).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(screen.getByRole('button', { name: 'Cerrar transferencia' })).toHaveFocus()
+    expect(screen.queryByPlaceholderText('3001234567')).toBeNull()
+    const receipt = jest.mocked(getTransferReceipt)
+    receipt.mockResolvedValueOnce(null).mockResolvedValueOnce(100000)
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar recibo' }))
+    expect(await screen.findByText(/Revisa los movimientos/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar recibo' }))
+    expect(await screen.findByText('Envío confirmado')).toBeVisible()
+    expect(receipt.mock.calls).toEqual([['user-1', op], ['user-1', op]])
+    expect(mockTransferToPlayer).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('conserva el reintento en memoria si el navegador bloquea el almacenamiento de la pestaña', async () => {
+    const blocked = jest.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('Bloqueado') })
+    try {
+      mockTransferToPlayer.mockRejectedValueOnce(new Error('Sin respuesta'))
+      render(<TransferModal senderId="user-1" isOpen onClose={jest.fn()} currentBalance={100000} />)
+      await reachReview()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }))
+      expect(await screen.findByText('Transferencia exitosa')).toBeVisible()
+    } finally {
+      blocked.mockRestore()
+    }
+  })
+
+  it('un navegador que bloquea el borrado de la referencia permite cerrar el recibo', async () => {
+    const onClose = jest.fn()
+    const blocked = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('Bloqueado') })
+    try {
+      render(<TransferModal senderId="user-1" isOpen onClose={onClose} currentBalance={100000} />)
+      await reachReview()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+      expect(await screen.findByText('Transferencia exitosa')).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(mockTransferToPlayer).toHaveBeenCalledTimes(1)
+    } finally {
+      blocked.mockRestore()
+    }
+  })
+
+  it('permite modificar el importe si la base confirma el rechazo al reintentar', async () => {
+    mockTransferToPlayer.mockRejectedValueOnce(new Error('Sin respuesta'))
+      .mockResolvedValueOnce({ error: 'Saldo insuficiente', retryable: false })
+    render(<TransferModal senderId="user-1" isOpen onClose={jest.fn()} currentBalance={100000} />)
+    await reachReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByText('Saldo insuficiente')).toBeVisible()
+    expect(sessionStorage).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled()
+  })
+
+  it('no muestra el recibo de otra orden y reintenta con la misma clave', async () => {
+    mockTransferToPlayer.mockResolvedValueOnce({
+      success: true, operationId: 'otra', display_reference: 'TRF-7',
+      recipientName: 'AsDelDestino', amountCents: 100000, senderBalanceAfter: 175000,
+    })
+    render(<TransferModal senderId="user-1" isOpen onClose={jest.fn()} currentBalance={275000} />)
+    await reachReview()
+    fireEvent.click(screen.getByRole('button', { name: /^confirmar$/i }))
+    const retry = await screen.findByRole('button', { name: /^reintentar$/i })
+    expect(screen.queryByText('TRF-7')).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    expect(await screen.findByText('TRF-1')).toBeVisible()
+    expect(mockTransferToPlayer.mock.calls[1]).toEqual(mockTransferToPlayer.mock.calls[0])
   })
 
   it('genera una operación nueva si se vuelve a cambiar el monto', async () => {

@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 
 type UserWithBalance = {
   id: string;
+  display_reference?: string;
   display_name: string;
   username: string | null;
   balance: number;
@@ -23,6 +24,8 @@ type UserWithBalance = {
 
 type LedgerEntry = {
   id: string;
+  display_reference?: string;
+  game_id?: string | null;
   user_id: string | null;
   amount_cents: number;
   direction: "credit" | "debit";
@@ -111,6 +114,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
     const q = search.toLowerCase();
     return users.filter(
       (u) =>
+        u.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
         u.display_name.toLowerCase().includes(q) ||
         (u.username || "").toLowerCase().includes(q) ||
         u.id.toLowerCase().startsWith(q)
@@ -150,7 +154,7 @@ export function LedgerUsersFilter({ users }: { users: UserWithBalance[] }) {
             render: (user) => (
               <div className="min-w-0">
                 <p className="truncate font-medium text-adm-fg">{user.display_name}</p>
-                <p className="font-mono text-[12px] text-adm-fg-subtle">{user.id.substring(0, 8)}</p>
+                <p className="font-mono text-[12px] text-adm-fg-subtle">{user.display_reference ?? user.id.substring(0, 8)}</p>
               </div>
             ),
           },
@@ -213,7 +217,9 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
           (e.user?.display_name || "").toLowerCase().includes(q) ||
           (e.description || "").toLowerCase().includes(q) ||
           (e.user_id || "").toLowerCase().startsWith(q) ||
-          e.id.toLowerCase() === q ||
+          e.id.toLowerCase() === q || e.game_id?.toLowerCase() === q ||
+          e.display_reference?.toLowerCase().replace("-", "").split("/")[0] === q.replace("-", "") ||
+          e.display_reference?.toLowerCase().replace("-", "") === q.replace("-", "") ||
           (e.reference_id || "").toLowerCase() === q
         );
       }
@@ -238,15 +244,18 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
         caption="Transacciones recientes"
         header={
           <div className="flex flex-col gap-2 border-b border-adm-line p-3 md:flex-row md:items-center">
-            <Input
-              leading={<Search />}
-              type="search"
-              aria-label="Buscar movimiento"
-              placeholder="Buscar..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="md:w-56"
-            />
+            <form action="/admin/ledger" method="get" className="contents">
+              <Input
+                leading={<Search />}
+                type="search"
+                name="q"
+                aria-label="Buscar movimiento"
+                placeholder="Buscar..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="md:w-56"
+              />
+            </form>
             <div className="flex flex-wrap items-center gap-2">
               <Select aria-label="Tipo de movimiento" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="w-auto">
                 <option value="all">Todos los tipos</option>
@@ -268,7 +277,7 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
             render: (entry) => (
               <div className="flex items-center gap-2">
                 <DirectionIcon direction={entry.direction} />
-                <span className="font-medium text-adm-fg">{ledgerTypeLabel(entry.type)}</span>
+                <span className="font-medium text-adm-fg">{ledgerTypeLabel(entry.type)} {entry.display_reference && <code title={entry.id}>{entry.display_reference}</code>}</span>
                 <LedgerStatusBadge status={entry.status} />
               </div>
             ),
@@ -285,7 +294,7 @@ export function LedgerTransactionsFilter({ entries, initialSearch = "" }: { entr
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2">
                 <DirectionIcon direction={entry.direction} />
-                <span className="truncate font-medium text-adm-fg">{ledgerTypeLabel(entry.type)}</span>
+                <span className="truncate font-medium text-adm-fg">{ledgerTypeLabel(entry.type)} {entry.display_reference && <code title={entry.id}>{entry.display_reference}</code>}</span>
                 <LedgerStatusBadge status={entry.status} />
               </div>
               <SignedAmount cents={entry.amount_cents} direction={entry.direction} />

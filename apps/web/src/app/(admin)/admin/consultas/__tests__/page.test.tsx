@@ -55,11 +55,24 @@ describe('ConsultasPage', () => {
     const rows = [
       ['dispute', 'disputes/abc%2F1'],
       ['replay', 'replays/abc%2F1'],
+      ['game', 'ledger?q=abc%2F1'],
+      ['incident', 'recovery?q=abc%2F1'],
+      ['incident', 'recovery?q=mano%2F1', 'mano/1'],
+      ['issue', 'consultas/abc%2F1'],
+      ['help', 'alerts?request=abc%2F1'],
+      ['table', 'tables#table-abc%2F1'],
+      ['room', 'tables#table-mesa%2F1', 'mesa/1'],
+      ['room', 'alerts'],
+      ['audit', 'audit?id=abc%2F1'],
+      ['broadcast', 'broadcast/history?id=abc%2F1'],
+      ['sanction', 'users?q=abc%2F1'],
+      ['sanction', 'users?q=usr%2F1', 'usr/1'],
     ] as const
     mockGlobalSearch.mockResolvedValueOnce({ data: {
       query: 'abc', detected: { raw: 'abc', type: 'uuid', normalized: 'abc' },
       searched_at: '2026-05-25T10:00:00.000Z',
-      matches: rows.map(([entity], i) => ({
+      matches: rows.map(([entity, , target_id], i) => ({
+        target_id,
         entity, id: 'abc/1', label: 'Resultado ' + i, detail: '2026-99-99T00:00:00Z',
       })),
     } })
@@ -85,7 +98,7 @@ describe('ConsultasPage', () => {
     expect(visibleLabel).not.toBeNull()
     expect(visibleLabel?.className ?? '').toMatch(/hidden/)
     expect(visibleLabel?.className ?? '').toMatch(/sm:inline/)
-    expect(screen.getByText(/Ingresa un ID de transacción/)).toBeInTheDocument()
+    expect(screen.getByText(/Busca por referencia/)).toBeInTheDocument()
     expect(screen.getByText('ledger')).toBeInTheDocument()
     expect(screen.getByText('replay')).toBeInTheDocument()
     expect(screen.getByText('user')).toBeInTheDocument()
@@ -113,7 +126,7 @@ describe('ConsultasPage', () => {
     expect(screen.getByText('3 coincidencias encontradas')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /ledger movimiento inicial credit ledger-1/i })).toHaveAttribute('href', '/admin/ledger?q=ledger-1')
     expect(screen.getByRole('link', { name: /replay partida auditada seed replay-1/i })).toHaveAttribute('href', '/admin/replays/game-1')
-    expect(screen.getByRole('link', { name: /alert alerta activa critical alert-1/i })).toHaveAttribute('href', '/admin/server-log?q=alert-1')
+    expect(screen.getByRole('link', { name: /alert alerta activa critical alert-1/i })).toHaveAttribute('href', '/admin/server-log?id=alert-1')
     expect(screen.getByRole('link', { name: /abrir investigación/i })).toHaveAttribute('href', expect.stringContaining('/admin/disputes/new?q=abc-123'))
   })
 

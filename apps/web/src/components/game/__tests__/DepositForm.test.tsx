@@ -117,6 +117,7 @@ describe('DepositForm', () => {
   it('avisa a la mesa al registrar el comprobante y reserva Listo para cerrar la confirmación', async () => {
     const onSubmitted = jest.fn()
     const onSuccess = jest.fn()
+    mockCreateDepositRequest.mockResolvedValueOnce({ success: true, display_reference: 'DEP-3' } as never)
     render(<DepositForm initialAmount="10000" onSubmitted={onSubmitted} onSuccess={onSuccess} />)
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
@@ -130,6 +131,7 @@ describe('DepositForm', () => {
     })
 
     expect(await screen.findByText('Solicitud enviada')).toBeInTheDocument()
+    expect(screen.getByText('DEP-3')).toBeInTheDocument()
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
     expect(onSubmitted).toHaveBeenCalledTimes(1)
     expect(onSuccess).not.toHaveBeenCalled()

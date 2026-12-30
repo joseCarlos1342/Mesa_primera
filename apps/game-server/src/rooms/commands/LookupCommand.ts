@@ -25,11 +25,19 @@ export async function handleLookupPlayer(
     return;
   }
 
+  // Solo el asiento autenticado identifica al emisor, también al cambiar de transporte.
+  const senderId = room.state.players.get(client.sessionId)?.supabaseUserId;
+  if (!senderId) {
+    client.send('lookup-result', { ...reference, success: false, error: 'Jugador no válido' });
+    return;
+  }
   let result: Awaited<ReturnType<typeof SupabaseService.lookupUserByPhone>>;
   try {
-    result = await SupabaseService.lookupUserByPhone(phone);
+    result = await SupabaseService.lookupUserByPhone(phone, senderId);
   } catch {
     result = { success: false, error: 'Error al buscar usuario' };
   }
-  if (active()) client.send('lookup-result', { ...result, ...reference });
+  if (active() && room.state.players.get(client.sessionId)?.supabaseUserId === senderId) {
+    client.send('lookup-result', { ...result, ...reference });
+  }
 }

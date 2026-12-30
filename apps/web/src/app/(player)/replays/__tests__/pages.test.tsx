@@ -276,7 +276,7 @@ describe('player replay pages', () => {
       ok: true,
       rows: [{
         ...roomGameReplay,
-        game_id: 'game-neutro',
+        game_id: 'game-neutro', display_reference: 'MAN-4',
         is_winner: false,
         players: null,
         net_result: 0,
@@ -285,7 +285,7 @@ describe('player replay pages', () => {
 
     render(await MesaDetailPage({ params: Promise.resolve({ roomId: 'room-x' }) }))
 
-    expect(screen.getByText('Perdiste')).toBeInTheDocument()
+    expect(screen.getByText('MAN-4 · Perdiste')).toBeInTheDocument()
     // net_result 0 → Money sin dirección (neutro).
     expect(screen.getAllByText('$0').length).toBeGreaterThanOrEqual(1)
   })

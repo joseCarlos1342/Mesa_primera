@@ -2,11 +2,72 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+import signal
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from e2e import ensayo
+
+
+class ReinicioLocal(unittest.TestCase):
+    def setUp(self):
+        self.game = Mock(pid=1401)
+        self.game.poll.return_value = None
+        self.log = Mock()
+        self.groups = patch.object(ensayo.os, "getpgid", return_value=self.game.pid)
+        self.signals = patch.object(ensayo.os, "killpg")
+        self.group = self.groups.start()
+        self.send = self.signals.start()
+        self.addCleanup(self.groups.stop)
+        self.addCleanup(self.signals.stop)
+
+    def test_rechaza_un_proceso_ajeno_terminado_o_un_modo_desconocido(self):
+        for mode, group, code in [("recovery", 1402, None), ("restart", 1401, 0), ("otro", 1401, None)]:
+            self.game.poll.return_value = code
+            self.group.return_value = group
+            with self.subTest(mode=mode), self.assertRaises(SystemExit):
+                ensayo.interrupt_engine(self.game, mode, self.log)
+        self.send.assert_not_called()
+
+    def test_caida_exige_confirmacion_de_la_senal(self):
+        self.game.wait.return_value = -signal.SIGKILL
+        ensayo.interrupt_engine(self.game, "recovery", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGKILL)
+        self.game.wait.return_value = 0
+        with self.assertRaises(SystemExit):
+            ensayo.interrupt_engine(self.game, "recovery", self.log)
+
+    def test_vencimiento_con_ausente_exige_una_caida_real(self):
+        self.game.wait.return_value = -signal.SIGKILL
+        ensayo.interrupt_engine(self.game, "refund", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGKILL)
+        self.game.wait.return_value = 0
+        with self.assertRaises(SystemExit):
+            ensayo.interrupt_engine(self.game, "refund", self.log)
+
+    def test_mesa_llena_ejecuta_siete_sesiones_y_una_caida_real(self):
+        self.game.wait.return_value = -signal.SIGKILL
+        ensayo.interrupt_engine(self.game, "recovery-seven", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGKILL)
+        prior = {"E2E_RECOVERY_ABSENCE": "1", "E2E_RECOVERY_PLAYERS": "3"}
+        seven = ensayo.recovery_settings(prior, "recovery-seven")
+        self.assertEqual(seven, {"E2E_RECOVERY_ABSENCE": "0", "E2E_RECOVERY_PLAYERS": "7"})
+        for mode in ["restart", "recovery", "refund"]:
+            standard = ensayo.recovery_settings(seven, mode)
+            self.assertEqual(standard["E2E_RECOVERY_PLAYERS"], "3")
+            self.assertEqual(standard["E2E_RECOVERY_ABSENCE"], "1" if mode == "refund" else "0")
+        self.assertEqual(seven["E2E_RECOVERY_PLAYERS"], "7")
+
+    def test_el_fin_del_lanzador_no_confirma_el_cierre_de_las_salas(self):
+        self.game.wait.return_value = -signal.SIGTERM
+        self.log.read_bytes.return_value = "[shutdown] Saliendo con código 0\n".encode()
+        ensayo.interrupt_engine(self.game, "restart", self.log)
+        self.send.assert_called_once_with(self.game.pid, signal.SIGTERM)
+        for output in ("", "[shutdown] Saliendo con código 1\n"):
+            self.log.read_bytes.return_value = output.encode()
+            with self.subTest(output=output), patch.object(ensayo.time, "monotonic", side_effect=[1, 40]), self.assertRaises(SystemExit):
+                ensayo.interrupt_engine(self.game, "restart", self.log)
 
 
 class Evidencia(unittest.TestCase):
@@ -29,6 +90,39 @@ class Evidencia(unittest.TestCase):
         (self.work / "juego.json").write_text(json.dumps(report))
         with patch.object(ensayo.sp, "run", return_value=ensayo.sp.CompletedProcess([], 0)):
             return ensayo.run_suite("juego", [], {}, self.work, "abc", self.target, minimum, expected)
+
+    def test_browser_prepara_solo_la_repeticion_que_falta(self):
+        env = {"PGHOST": "127.0.0.1", "PGPORT": "54322", "PGDATABASE": "postgres"}
+        yes = ensayo.sp.CompletedProcess([], 0, b"t\n")
+        no = ensayo.sp.CompletedProcess([], 0, b"f\n")
+        with (patch.object(ensayo.sp, "run", side_effect=[yes, no, yes]) as sql,
+              patch.object(ensayo, "run_suite") as suite):
+            ensayo.prepare_browser_replay(env, suite)
+            suite.assert_not_called()
+            ensayo.prepare_browser_replay(env, suite)
+            suite.assert_called_once_with("preparar-repeticion", ["qa-etapa3-lote12.spec.ts"], env, 1)
+            self.assertEqual(sql.call_count, 3)
+            query = sql.call_args.args[0][-1]
+            self.assertIn("public.game_replays", query)
+            self.assertIn("g.status='finished'", query)
+
+    def test_browser_no_prepara_datos_fuera_del_clon_ni_ante_un_fallo_sql(self):
+        env = {"PGHOST": "127.0.0.1", "PGPORT": "54322", "PGDATABASE": "postgres"}
+        with patch.object(ensayo.sp, "run") as sql, patch.object(ensayo, "run_suite") as suite:
+            for invalid in ({"PGHOST": "db.invalid"}, {"PGPORT": "5500"}, {"PGDATABASE": "otra"},
+                            {"PGHOSTADDR": "192.0.2.1"}, {"PGSERVICE": "otro"}):
+                with self.assertRaises(SystemExit):
+                    ensayo.prepare_browser_replay({**env, **invalid}, suite)
+            sql.assert_not_called()
+            for response in (ensayo.sp.CompletedProcess([], 1, b"f"), ensayo.sp.CompletedProcess([], 0, b"")):
+                sql.return_value = response
+                with self.assertRaises(SystemExit):
+                    ensayo.prepare_browser_replay(env, suite)
+            suite.assert_not_called()
+            sql.return_value = ensayo.sp.CompletedProcess([], 0, b"f")
+            with self.assertRaisesRegex(SystemExit, "ID-36"):
+                ensayo.prepare_browser_replay(env, suite)
+            self.assertEqual(suite.call_count, 1)
 
     def test_detecta_omisiones_reintentos_y_cambios_de_inventario(self):
         for attempts in [[], ["skipped"], ["failed"], ["failed", "passed"], ["passed", "passed"]]:
@@ -63,6 +157,42 @@ class Evidencia(unittest.TestCase):
         case = json.loads(text)["cases"][0]
         self.assertEqual((case["durationMs"], case["failedStep"]), (3050, 2))
         self.assertEqual((case["failureFile"], case["failureLine"]), ("ayuda.ts", 4))
+
+    def test_ubica_el_paso_interrumpido_sin_exponer_el_contenido(self):
+        # Playwright no incluye error.location cuando vence el tiempo total.
+        steps = [{"title": "terminado", "duration": 55},
+                 {"title": "ID-40/mano", "duration": -1, "steps": [
+                     {"title": "ID-40/recarga", "duration": -1, "steps": [
+                         {"title": "ID-40/recarga dato privado", "duration": -1}]}]}]
+        attempt = {"status": "timedOut", "duration": 1201343, "steps": steps,
+                   "error": {"message": "dato privado"}}
+        spec = {"file": "mesa.spec.ts", "line": 7, "title": "empate",
+                "tests": [{"projectName": "general", "results": [attempt]}]}
+        attempt["errorLocation"] = {"file": "/dato privado/mesa.spec.ts", "line": 19}
+        case, = ensayo.results([{"specs": [spec]}])
+        self.assertEqual((case["failureFile"], case["failureLine"]), ("mesa.spec.ts", 19))
+        self.assertEqual(case["failedStep"], 2)
+        self.assertEqual(case["failurePhase"], "ID-40/recarga")
+        self.assertNotIn("dato privado", json.dumps(case))
+        attempt["status"] = "passed"
+        case, = ensayo.results([{"specs": [spec]}])
+        self.assertIsNone(case["failedStep"])
+        self.assertIsNone(case["failurePhase"])
+
+    def test_distingue_la_validacion_de_cuatro_asientos_sin_publicar_respuestas(self):
+        validation = {"title": "ID-38/validación", "duration": -1}
+        attempt = {"steps": [{"title": "ID-38/mano", "steps": [validation]}]}
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-38/validación"))
+        validation["title"] += " con datos privados"
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-38/mano"))
+
+    def test_localiza_el_error_anidado_aunque_el_cierre_posterior_termine_bien(self):
+        step = {"title": "ID-40/reparto", "duration": 150, "error": {"message": "dato privado"}}
+        attempt = {"status": "failed", "steps": [
+            {"title": "ID-40/mano", "steps": [step]}, {"title": "ID-40/salida", "duration": 40}]}
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-40/reparto"))
+        step["title"] = "dato privado"
+        self.assertEqual(ensayo.failed_step(attempt), (1, "ID-40/mano"))
 
     def test_conserva_el_inventario_de_la_primera_vuelta(self):
         expected = {("mesa.spec.ts", 12, "reserva", "general")}

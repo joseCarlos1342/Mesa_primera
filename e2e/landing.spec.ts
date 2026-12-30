@@ -96,6 +96,22 @@ test('la portada muestra la baraja completa y abre la instalación sin perder la
   expect(await page.evaluate(() => window.scrollY)).toBe(y)
 })
 
+test('la guía de instalación devuelve el foco al cambiar entre escritorio y celular', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/', { waitUntil: 'networkidle' })
+  const aviso = page.getByRole('button', { name: /disponible como app/i })
+  for (const width of [390, 1280]) {
+    await aviso.press('Enter')
+    await expect(page.getByRole('dialog', { name: /cómo instalar/i })).toBeVisible()
+    await page.setViewportSize({ width, height: 800 })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(aviso).toBeFocused()
+    await expect(aviso).toBeInViewport()
+  }
+})
+
 test('los títulos quedan debajo de la barra y los tutoriales se recorren hacia abajo', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -133,14 +149,14 @@ test('la tableta conserva el menú y el registro no se duplica en el cierre', as
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
 })
 
-test('en un celular pequeño se ven los subtítulos y el video con controles', async ({ page }) => {
+test('en un celular pequeño se ven los subtítulos y el botón de reproducción', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   await page.goto('/')
   await page.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }).click()
   const guia = page.getByRole('dialog')
   await expect(guia.getByTestId('tutorial-caption-text')).toHaveText(/\S/)
   await expect(guia.getByTestId('tutorial-caption-text')).toBeInViewport({ ratio: 1 })
-  await expect(guia.locator('video[controls]')).toBeInViewport({ ratio: 1 })
+  await expect(guia.getByRole('button', { name: 'Reproducir con voz' })).toBeInViewport({ ratio: 1 })
 })
 
 test('al ir al video de la estable se ven los controles y el aviso de edad', async ({ page }) => {

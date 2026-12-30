@@ -1,0 +1,1339 @@
+{
+  "register-1": [
+    {
+      "paso": "Abra el registro",
+      "toma": "register-1-01-Juan",
+      "locucion": "¿Es su primera vez en Los Cuatro Ases?",
+      "imagen": "portada",
+      "foco": null,
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.27
+    },
+    {
+      "paso": "",
+      "toma": "register-1-02-Juan",
+      "locucion": "Venga, que yo le enseño.",
+      "imagen": "portada",
+      "foco": null,
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.24
+    },
+    {
+      "paso": "",
+      "toma": "register-1-03-Juan",
+      "locucion": "En la portada, toque «Crear cuenta gratis».",
+      "imagen": "portada",
+      "foco": "crear",
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Complete sus datos",
+      "toma": "register-1-04-Juan",
+      "locucion": "Escriba su nombre real.",
+      "imagen": "fullName",
+      "foco": "fullName",
+      "desplazar": 315,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "register-1-05-Juan",
+      "locucion": "Elija un apodo sin espacios, para que sus amigos lo encuentren.",
+      "imagen": "nickname",
+      "foco": "nickname",
+      "desplazar": 434,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "register-1-06-Juan",
+      "locucion": "Escriba los diez dígitos de su celular.",
+      "imagen": "phone",
+      "foco": "phone",
+      "desplazar": 580,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Elija su imagen",
+      "toma": "register-1-07-Juan",
+      "locucion": "Escoja la imagen que lo represente en la mesa.",
+      "imagen": "avatar",
+      "foco": "avatar",
+      "desplazar": 790,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Revise y reclame su lugar",
+      "toma": "register-1-08-Juan",
+      "locucion": "Toque «Reclamar mi lugar».",
+      "imagen": "avatar",
+      "foco": "registro",
+      "desplazar": 979,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Verifique el código del SMS",
+      "toma": "register-1-09-Juan",
+      "locucion": "En el mensaje de texto encontrará un código.",
+      "imagen": "codigo",
+      "foco": [
+        20,
+        497,
+        372,
+        64
+      ],
+      "desplazar": 182,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "register-1-10-Juan",
+      "locucion": "Escríbalo y toque «Confirmar código».",
+      "imagen": "sms",
+      "foco": "confirmar",
+      "desplazar": 205,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Guarde su clave de seis dígitos",
+      "toma": "register-1-11-Juan",
+      "locucion": "Ahora invente una clave de seis dígitos.",
+      "imagen": "pin",
+      "foco": [
+        20,
+        554,
+        372,
+        64
+      ],
+      "desplazar": 265,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "register-1-12-Juan",
+      "locucion": "Repítala, y toque «Guardar mi clave».",
+      "imagen": "repetir",
+      "foco": "guardar",
+      "desplazar": 297,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Huella opcional",
+      "toma": "register-1-13-Juan",
+      "locucion": "¡Listo!",
+      "imagen": "huella",
+      "foco": [
+        20,
+        594,
+        372,
+        56
+      ],
+      "desplazar": 159,
+      "toque": true,
+      "pausa": 4.4,
+      "subtitulo": "¡Listo! Si aparece la opción de huella, puede tocar «Ahora no, gracias»."
+    },
+    {
+      "paso": "Llegue a Inicio",
+      "toma": "register-1-14-Juan",
+      "locucion": "Ya está en Inicio,",
+      "imagen": "bienvenida",
+      "foco": null,
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 1.15,
+      "subtitulo": "Ya está en Inicio."
+    }
+  ],
+  "login-1": [
+    {
+      "paso": "Abra el inicio de sesión",
+      "toma": "login-1-01-Lina",
+      "locucion": "¿Ya tiene cuenta? En la portada, toque «Iniciar sesión».",
+      "imagen": "portada",
+      "foco": "entrar",
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Escriba su celular",
+      "toma": "login-1-02-Lina",
+      "locucion": "Escriba los diez dígitos de su celular, sin el más cincuenta y siete.",
+      "imagen": "telefono",
+      "foco": "celular",
+      "desplazar": 245,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Ingrese su clave",
+      "toma": "login-1-03-Lina",
+      "locucion": "Ingrese su clave de seis dígitos",
+      "imagen": "acceso",
+      "foco": [
+        20,
+        541,
+        372,
+        64
+      ],
+      "desplazar": 292,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "login-1-04-Lina",
+      "locucion": "y toque «Entrar a jugar».",
+      "imagen": "acceso",
+      "foco": "acceso",
+      "desplazar": 315,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Verifique el dispositivo si se lo piden",
+      "toma": "login-1-05-Lina",
+      "locucion": "Si le piden verificar el dispositivo, escriba el código del mensaje de texto.",
+      "imagen": "nuevo",
+      "foco": [
+        20,
+        397,
+        372,
+        64
+      ],
+      "desplazar": 175,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "login-1-06-Lina",
+      "locucion": "No lo comparta con nadie.",
+      "imagen": "nuevo",
+      "foco": "codigoLogin",
+      "desplazar": 175,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Si olvidó su clave",
+      "toma": "login-1-07-Lina",
+      "locucion": "¿Olvidó su clave? Toque «Recupérala aquí» y siga las instrucciones.",
+      "imagen": "login",
+      "foco": "recuperar",
+      "desplazar": 365,
+      "toque": true,
+      "pausa": 0.62
+    }
+  ],
+  "friends-1": [
+    {
+      "paso": "Abra Amigos",
+      "toma": "friends-1-01-Lina",
+      "locucion": "¿Jugamos con amigos? En Inicio, toque «Amigos».",
+      "imagen": "inicio",
+      "foco": [
+        247,
+        640,
+        82,
+        74
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Busque por apodo",
+      "toma": "friends-1-02-Lina",
+      "locucion": "Toque «Agregar».",
+      "imagen": "a/amigos",
+      "foco": [
+        246,
+        28,
+        150,
+        54
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "friends-1-03-Lina",
+      "locucion": "Escriba el apodo de su amigo y toque la lupa.",
+      "imagen": "a/apodo8",
+      "foco": [
+        327,
+        604,
+        63,
+        63
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Envíe la solicitud",
+      "toma": "friends-1-04-Lina",
+      "locucion": "Cuando lo encuentre, toque «Agregar» junto a su nombre.",
+      "imagen": "a/resultado",
+      "foco": [
+        269,
+        618,
+        120,
+        54
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Así acepta su amigo",
+      "toma": "friends-1-05-Lina",
+      "locucion": "Mire lo que ve su amigo.",
+      "imagen": "a/avisado",
+      "foco": [
+        208,
+        215,
+        182,
+        54
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "friends-1-06-Lina",
+      "locucion": "En «Solicitudes», toca «Aceptar».",
+      "imagen": "a/aceptar",
+      "foco": [
+        211,
+        401,
+        186,
+        54
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Invite a su amigo",
+      "toma": "friends-1-07-Lina",
+      "locucion": "Ahora, desde su lista de amigos, toque «Invitar».",
+      "imagen": "a/lista",
+      "foco": [
+        179,
+        419,
+        154,
+        54
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Acuerden la mesa por mensaje",
+      "toma": "friends-1-08-Lina",
+      "locucion": "Por «Mensaje» pueden acordar en qué mesa se van a encontrar.",
+      "imagen": "a/lista",
+      "foco": [
+        16,
+        419,
+        154,
+        54
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "friends-1-09-Lina",
+      "locucion": "Por ejemplo, en Los Ases.",
+      "imagen": "a/respuesta",
+      "foco": [
+        32,
+        128,
+        343,
+        155
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Entren a la misma mesa",
+      "toma": "friends-1-10-Lina",
+      "locucion": "Cada uno toca «Jugar ahora»",
+      "imagen": "inicio",
+      "foco": [
+        43,
+        172,
+        326,
+        63
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "friends-1-11-Lina",
+      "locucion": "y elige la misma mesa.",
+      "imagen": "mesas",
+      "foco": [
+        43,
+        372,
+        326,
+        65
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    }
+  ],
+  "game-menu-1": [
+    {
+      "paso": "Abra el menú de la mesa",
+      "toma": "game-menu-1-01-Juan",
+      "locucion": "En la mesa, toque las tres rayitas de la esquina superior izquierda.",
+      "imagen": "espera",
+      "foco": [
+        24,
+        8,
+        48,
+        48
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Ajuste el audio",
+      "toma": "game-menu-1-02-Juan",
+      "locucion": "En «Audio de jugadores» puede ajustar el volumen de las voces.",
+      "imagen": "menu",
+      "foco": [
+        26,
+        123,
+        286,
+        52
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Consulte las reglas",
+      "toma": "game-menu-1-03-Juan",
+      "locucion": "¿Tiene una duda sobre una jugada? Abra «Reglas del juego».",
+      "imagen": "menu",
+      "foco": [
+        26,
+        177,
+        286,
+        52
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Pida ayuda",
+      "toma": "game-menu-1-04-Juan",
+      "locucion": "Si necesita ayuda, toque «Llamar al admin».",
+      "imagen": "menu",
+      "foco": [
+        26,
+        231,
+        286,
+        52
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Salga de la mesa",
+      "toma": "game-menu-1-05-Juan",
+      "locucion": "Cuando termine la mano, abra el menú y toque «Abandonar partida».",
+      "imagen": "menuFin",
+      "foco": [
+        26,
+        342,
+        286,
+        56
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "game-menu-1-06-Juan",
+      "locucion": "Revise el aviso antes de confirmar.",
+      "imagen": "salida",
+      "foco": [
+        449,
+        243,
+        250,
+        50
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    }
+  ],
+  "install-1": [
+    {
+      "paso": "Abra la página en su celular",
+      "toma": "install-1-01-Lina",
+      "locucion": "Puede jugar desde el navegador.",
+      "imagen": "portada",
+      "foco": null,
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.28
+    },
+    {
+      "paso": "",
+      "toma": "install-1-02-Lina",
+      "locucion": "Si prefiere entrar con un solo toque, instale Los Cuatro Ases.",
+      "imagen": "icono",
+      "foco": null,
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Android · Menú de Chrome",
+      "toma": "install-1-03-Lina",
+      "locucion": "¿Usa Android? Abra la página en Chrome y toque los tres puntos.",
+      "imagen": "chrome",
+      "foco": [
+        354,
+        6,
+        46,
+        49
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Android · Añada la app",
+      "toma": "install-1-04-Lina",
+      "locucion": "Elija «Añadir a la pantalla de inicio».",
+      "imagen": "android",
+      "foco": [
+        57,
+        360,
+        335,
+        60
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "install-1-05-Lina",
+      "locucion": "Toque «Instalar» y confirme.",
+      "imagen": "instala",
+      "foco": [
+        228,
+        435,
+        136,
+        56
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Otra opción en Android",
+      "toma": "install-1-06-Lina",
+      "locucion": "Si le aparece «Instalar app» en la página, también puede tocarlo.",
+      "imagen": "instalar",
+      "foco": "instalar",
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "iPhone · Compartir en Safari",
+      "toma": "install-1-07-Lina",
+      "locucion": "¿Tiene un iPhone? Abra la página en Safari y toque «Compartir».",
+      "imagen": "safari",
+      "foco": [
+        177,
+        651,
+        58,
+        53
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "iPhone · Añada la app",
+      "toma": "install-1-08-Lina",
+      "locucion": "Deslice hacia arriba y elija «Añadir a pantalla de inicio».",
+      "imagen": "compartir",
+      "foco": [
+        20,
+        482,
+        372,
+        68
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "install-1-09-Lina",
+      "locucion": "Si aparece «Abrir como app web», actívelo.",
+      "imagen": "agregar",
+      "foco": [
+        40,
+        376,
+        332,
+        44
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "",
+      "toma": "install-1-10-Lina",
+      "locucion": "Toque «Agregar».",
+      "imagen": "agregar",
+      "foco": [
+        232,
+        435,
+        128,
+        56
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    },
+    {
+      "paso": "Busque el ícono en su celular",
+      "toma": "install-1-11-Lina",
+      "locucion": "Busque el ícono de Cuatro Ases en su celular. ¡Y listo!",
+      "imagen": "icono",
+      "foco": [
+        134,
+        231,
+        144,
+        212
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.62
+    }
+  ],
+  "first-game-1": [
+    {
+      "paso": "Abra las mesas",
+      "toma": "first-game-1-01-Juan",
+      "locucion": "¿Listos para la primera mano? En Inicio, toque «Jugar ahora».",
+      "imagen": "inicio",
+      "foco": [
+        43,
+        172,
+        326,
+        63
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Revise la entrada mínima",
+      "toma": "first-game-1-02-Juan",
+      "locucion": "Busque Los Ases.",
+      "imagen": "mesas",
+      "foco": [
+        37,
+        195,
+        330,
+        60
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.27
+    },
+    {
+      "paso": "",
+      "toma": "first-game-1-03-Juan",
+      "locucion": "La entrada mínima es el saldo que necesita para sentarse.",
+      "imagen": "mesas",
+      "foco": [
+        37,
+        255,
+        115,
+        94
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.25
+    },
+    {
+      "paso": "",
+      "toma": "first-game-1-04-Juan",
+      "locucion": "No se lo descuentan.",
+      "imagen": "mesas",
+      "foco": [
+        37,
+        255,
+        115,
+        94
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Revise el pique y entre",
+      "toma": "first-game-1-05-Lina",
+      "locucion": "Y el pique es la primera apuesta. Aquí arranca en cinco mil.",
+      "imagen": "mesas",
+      "foco": [
+        144,
+        255,
+        94,
+        90
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-1-06-Juan",
+      "locucion": "Toque «Entrar».",
+      "imagen": "mesas",
+      "foco": [
+        43,
+        372,
+        326,
+        65
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    }
+  ],
+  "first-game-2": [
+    {
+      "paso": "Gire el celular y avise",
+      "toma": "first-game-2-01-Juan",
+      "locucion": "Gire el celular y toque «Estoy listo».",
+      "imagen": "espera",
+      "foco": [
+        26,
+        320,
+        366,
+        56
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-02-Juan",
+      "locucion": "Vamos a jugar con Luna y Cata.",
+      "imagen": "listos",
+      "foco": [
+        399,
+        78,
+        466,
+        208
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.2
+    },
+    {
+      "paso": "El primer oro empieza",
+      "toma": "first-game-2-03-Juan",
+      "locucion": "Para saber quién empieza, se reparte una carta por jugador",
+      "imagen": "sorteo2",
+      "foco": [
+        114,
+        89,
+        407,
+        292
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.1
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-04-Juan",
+      "locucion": "hasta que sale el primer oro.",
+      "imagen": "sorteo3",
+      "foco": [
+        615,
+        97,
+        156,
+        287
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.15
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-05-Lina",
+      "locucion": "¡Le salió el primer oro, Toño! Usted empieza.",
+      "imagen": "sorteo3",
+      "foco": [
+        615,
+        97,
+        156,
+        287
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Decida si va o pasa",
+      "toma": "first-game-2-06-Juan",
+      "locucion": "A cada uno le dan dos cartas.",
+      "imagen": "pique",
+      "foco": [
+        440,
+        268,
+        140,
+        145
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-07-Juan",
+      "locucion": "Pongo cinco mil. ¿Va o pasa?",
+      "imagen": "pique",
+      "foco": [
+        536,
+        148,
+        154,
+        74
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-08-Juan",
+      "locucion": "Si va, iguala el pique.",
+      "imagen": "pique",
+      "foco": [
+        661,
+        363,
+        110,
+        51
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.22
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-09-Juan",
+      "locucion": "Si pasa en esta ronda, espera a la próxima mano.",
+      "imagen": "pique",
+      "foco": [
+        776,
+        363,
+        102,
+        51
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-10-Lina",
+      "locucion": "¡Voy!",
+      "imagen": "pique",
+      "foco": [
+        661,
+        363,
+        110,
+        51
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Iguale o suba la apuesta",
+      "toma": "first-game-2-11-Juan",
+      "locucion": "Cata pasa. Luna y yo seguimos con cuatro cartas.",
+      "imagen": "cuatro",
+      "foco": [
+        406,
+        268,
+        216,
+        145
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-12-Juan",
+      "locucion": "Con cuatro cartas, «Ir» iguala la apuesta.",
+      "imagen": "cuatro",
+      "foco": [
+        671,
+        362,
+        110,
+        51
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-13-Juan",
+      "locucion": "Para subir, elija la ficha,",
+      "imagen": "cuatro",
+      "foco": [
+        176,
+        276,
+        54,
+        52
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-14-Juan",
+      "locucion": "toque «más»",
+      "imagen": "ficha",
+      "foco": [
+        173,
+        221,
+        51,
+        51
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-15-Juan",
+      "locucion": "y confirme.",
+      "imagen": "subir",
+      "foco": [
+        660,
+        363,
+        118,
+        51
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-16-Juan",
+      "locucion": "Luna subió a diez mil. Yo igualo.",
+      "imagen": "bajada",
+      "foco": [
+        179,
+        146,
+        171,
+        76
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Bajada · Cambie una carta",
+      "toma": "first-game-2-17-Juan",
+      "locucion": "Ahora viene la Bajada.",
+      "imagen": "bajada",
+      "foco": [
+        412,
+        167,
+        323,
+        37
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-18-Juan",
+      "locucion": "Toque la carta que quiere cambiar y confirme el descarte.",
+      "imagen": "bajada",
+      "foco": [
+        510,
+        268,
+        214,
+        145
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-19-Lina",
+      "locucion": "Dos copas… Me falta un basto.",
+      "imagen": "bajada",
+      "foco": [
+        510,
+        268,
+        214,
+        145
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-20-Lina",
+      "locucion": "Marco el cuatro",
+      "imagen": "bajada",
+      "foco": [
+        620,
+        268,
+        100,
+        145
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-21-Lina",
+      "locucion": "y toco «Botar uno».",
+      "imagen": "botar",
+      "foco": [
+        769,
+        361,
+        112,
+        55
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-22-Lina",
+      "locucion": "¡El siete de bastos!",
+      "imagen": "guerra",
+      "foco": [
+        574,
+        268,
+        104,
+        145
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Guerra · Decida en su turno",
+      "toma": "first-game-2-23-Juan",
+      "locucion": "En Guerra, como no hay apuesta pendiente, podemos pasar los dos.",
+      "imagen": "guerra",
+      "foco": [
+        776,
+        363,
+        102,
+        50
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Declare su juego",
+      "toma": "first-game-2-24-Juan",
+      "locucion": "Llegó la hora de declarar el juego.",
+      "imagen": "cantar",
+      "foco": [
+        741,
+        362,
+        140,
+        55
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-25-Lina",
+      "locucion": "Una carta de cada palo… ¡Tengo Primera!",
+      "imagen": "cantar",
+      "foco": [
+        741,
+        362,
+        140,
+        55
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.45
+    },
+    {
+      "paso": "Revise el resultado",
+      "toma": "first-game-2-26-Juan",
+      "locucion": "Cada palo es diferente. ¡Sesenta y cuatro puntos!",
+      "imagen": "revelar",
+      "foco": [
+        87,
+        103,
+        348,
+        222
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 0.45
+    },
+    {
+      "paso": "",
+      "toma": "first-game-2-27-Juan",
+      "locucion": "¡Esa mano es suya, Luna!",
+      "imagen": "revelar",
+      "foco": [
+        87,
+        103,
+        348,
+        222
+      ],
+      "desplazar": 0,
+      "toque": false,
+      "pausa": 1.15
+    }
+  ],
+  "wallet-1": [
+    {
+      "paso": "Desde Inicio",
+      "toma": "wallet-1-01-Lina",
+      "locucion": "Toque «Cargar saldo».",
+      "imagen": "inicio",
+      "foco": [
+        43,
+        248,
+        156,
+        65
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 1.4
+    },
+    {
+      "paso": "Verifique el número en la app",
+      "toma": "wallet-1-02-Lina",
+      "locucion": "Envíe por Nequi.",
+      "imagen": "deposito",
+      "foco": [
+        19,
+        242,
+        374,
+        219
+      ],
+      "desplazar": 61,
+      "toque": false,
+      "pausa": 2.65,
+      "subtitulo": "Envíe por Nequi. Use el número que aparece en su aplicación."
+    },
+    {
+      "paso": "Escriba el monto que envió",
+      "toma": "wallet-1-03-Lina",
+      "locucion": "Ponga la cantidad sin puntos.",
+      "imagen": "valor",
+      "foco": [
+        16,
+        621,
+        380,
+        70
+      ],
+      "desplazar": 336,
+      "toque": false,
+      "pausa": 1.65
+    },
+    {
+      "paso": "Adjunte la captura de pago",
+      "toma": "wallet-1-04-Lina",
+      "locucion": "Suba el comprobante.",
+      "imagen": "valor",
+      "foco": [
+        16,
+        791,
+        380,
+        201
+      ],
+      "desplazar": 567,
+      "toque": true,
+      "pausa": 1.52
+    },
+    {
+      "paso": "Revise el aviso",
+      "toma": "wallet-1-05-Juan",
+      "locucion": "Revise el aviso antes de confirmar.",
+      "imagen": "comprobante",
+      "foco": [
+        16,
+        1372,
+        380,
+        48
+      ],
+      "desplazar": 719,
+      "toque": false,
+      "pausa": 1.22
+    },
+    {
+      "paso": "Confirme y espere la revisión",
+      "toma": "wallet-1-06-Lina",
+      "locucion": "Confirme el depósito.",
+      "imagen": "comprobante",
+      "foco": [
+        16,
+        1288,
+        380,
+        63
+      ],
+      "desplazar": 719,
+      "toque": true,
+      "pausa": 2.2,
+      "subtitulo": "Confirme el depósito. El saldo se acredita al revisar el pago."
+    }
+  ],
+  "withdraw-1": [
+    {
+      "paso": "Abra la billetera",
+      "toma": "withdraw-1-01-Juan",
+      "locucion": "En Inicio, abra «Billetera».",
+      "imagen": "inicio",
+      "foco": [
+        165,
+        640,
+        82,
+        74
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 0.98
+    },
+    {
+      "paso": "Elija Retirar",
+      "toma": "withdraw-1-02-Lina",
+      "locucion": "Toque «Retirar».",
+      "imagen": "billetera",
+      "foco": [
+        43,
+        400,
+        156,
+        63
+      ],
+      "desplazar": 0,
+      "toque": true,
+      "pausa": 1.24
+    },
+    {
+      "paso": "Indique el monto",
+      "toma": "withdraw-1-03-Lina",
+      "locucion": "Ponga la cantidad sin puntos.",
+      "imagen": "retiro",
+      "foco": [
+        16,
+        273,
+        380,
+        67
+      ],
+      "desplazar": 22,
+      "toque": false,
+      "pausa": 1.52
+    },
+    {
+      "paso": "Indique entidad, número y titular",
+      "toma": "withdraw-1-04-Lina",
+      "locucion": "Use su propia cuenta.",
+      "imagen": "retiro",
+      "foco": [
+        16,
+        440,
+        380,
+        132
+      ],
+      "desplazar": 133,
+      "toque": false,
+      "pausa": 1.9
+    },
+    {
+      "paso": "Lea las condiciones",
+      "toma": "withdraw-1-05-Juan",
+      "locucion": "Revise el aviso antes de confirmar.",
+      "imagen": "retiro",
+      "foco": [
+        16,
+        745,
+        380,
+        310
+      ],
+      "desplazar": 379,
+      "toque": false,
+      "pausa": 1.58
+    },
+    {
+      "paso": "Confirme la solicitud",
+      "toma": "withdraw-1-06-Lina",
+      "locucion": "Confirme el retiro.",
+      "imagen": "retiro",
+      "foco": [
+        16,
+        642,
+        380,
+        66
+      ],
+      "desplazar": 359,
+      "toque": true,
+      "pausa": 1.74
+    }
+  ]
+}

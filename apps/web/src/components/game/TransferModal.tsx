@@ -1,15 +1,18 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { useState, useEffect, useRef } from 'react'
 import { Search, ArrowRightLeft, Check, ArrowLeft } from 'lucide-react'
+import { MIN_TRANSFER_CENTS, transferAmountError } from '@/lib/transfer-amount'
 import { formatAmount } from '@/utils/format'
 import type { Room } from '@colyseus/sdk'
 import { AuthAlert, AuthButton, AuthField } from '@/components/auth/AuthForm'
-import { PlayerSheet } from '@/components/player/PlayerSheet'
+import { forgetTransfer, rememberTransfer, TransferSheet } from '@/components/player/TransferSheet'
 import { PlayerAvatar } from '@/components/player/PlayerAvatar'
 import { Money } from '@/components/player/PlayerUI'
 
 interface GameTransferModalProps {
+  senderId: string
   isOpen: boolean
   onClose: () => void
   room: Room | null
@@ -25,14 +28,14 @@ interface RecipientInfo {
   level: number
 }
 
-export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransferModalProps) {
+export function GameTransferModal({ isOpen, onClose, room, myChips, senderId }: GameTransferModalProps) {
   const [step, setStep] = useState<Step>('search')
   const [phone, setPhone] = useState('')
   const [recipient, setRecipient] = useState<RecipientInfo | null>(null)
   const [amountInput, setAmountInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ recipientName?: string; amountCents: number; newBalance?: number } | null>(null)
+  const [result, setResult] = useState<{ recipientName?: string; amountCents: number; display_reference?: string; newBalance?: number } | null>(null)
   // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
   const operationIdRef = useRef<string | null>(null)
   const lookupId = useRef<string | null>(null)
@@ -40,7 +43,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [retryable, setRetryable] = useState(false)
 
-  const amountCents = Math.round(parseFloat(amountInput || '0') * 100)
+  const amountCents = Number(amountInput) * 100
 
   function reset() {
     setStep('search')
@@ -89,20 +92,29 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
   useEffect(() => {
     if (!room || !isOpen) return
 
-    const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; newBalance?: number; error?: string; retryable?: boolean }) => {
+    const handleResult = (data: { success: boolean; operationId?: string; recipientName?: string; amountCents?: number; display_reference?: string; newBalance?: number; error?: string; retryable?: boolean }) => {
       // Una respuesta de otra operación (p. ej. de un intento ya abandonado) no aplica aquí.
       const amount = sentAmount.current
-      if (!amount || data.operationId !== operationIdRef.current) return
+      if (!amount || !data || data.operationId !== operationIdRef.current || typeof data.success !== 'boolean') return
       if (data.success) {
-        if (data.amountCents !== amount) return
+        if (data.error != null || data.amountCents !== amount ||
+          (data.newBalance !== undefined && (!Number.isSafeInteger(data.newBalance) || data.newBalance < 0))) return
+        forgetTransfer(senderId, data.operationId)
         sentAmount.current = null
         setRetryable(false)
         setError('')
-        setResult({ amountCents: amount, recipientName: data.recipientName, newBalance: data.newBalance })
+        setResult({
+          amountCents: amount, recipientName: data.recipientName, newBalance: data.newBalance,
+          display_reference: typeof data.display_reference === 'string' && /^TRF-[1-9]\d*$/.test(data.display_reference)
+            ? data.display_reference : undefined,
+        })
         setStep('result')
       } else {
         setError(data.error || 'Error en la transferencia')
-        setRetryable(data.retryable === true)
+        // Una mano en curso puede aplazar la consulta del recibo anterior.
+        const pending = data.retryable ?? retryable
+        setRetryable(pending)
+        if (!pending) forgetTransfer(senderId, data.operationId)
       }
       clearReplyTimer()
       setLoading(false)
@@ -133,21 +145,26 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
       offTransfer()
       offLookup()
     }
-  }, [room, isOpen])
+  }, [room, isOpen, senderId, retryable])
 
-  async function handleSearch() {
+  function handleSearch() {
     if (loading || !phone.trim() || !room) return
     setLoading(true)
     setError('')
 
     lookupId.current = crypto.randomUUID()
-    replyTimerRef.current = setTimeout(() => {
+    const lookupFailed = () => {
+      clearReplyTimer()
       lookupId.current = null
       setLoading(false)
       setError('No recibimos respuesta de la mesa.')
-    }, REPLY_TIMEOUT_MS)
-    room.send('lookup-player', { phone: phone.trim(), requestId: lookupId.current })
-    // Result arrives via room.onMessage('lookup-result')
+    }
+    replyTimerRef.current = setTimeout(lookupFailed, REPLY_TIMEOUT_MS)
+    try {
+      room.send('lookup-player', { phone: phone.trim(), requestId: lookupId.current })
+    } catch {
+      lookupFailed()
+    }
   }
 
   function handleTransfer() {
@@ -162,14 +179,19 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
 
     // Mismo operationId en cada reintento: la base nunca cobra dos veces.
     sentAmount.current = amountCents
-    room.send('transfer', { operationId, recipientUserId: recipient.id, amountCents })
-    clearReplyTimer()
-    replyTimerRef.current = setTimeout(() => {
+    const unconfirmed = () => {
+      clearReplyTimer()
       setLoading(false)
       setRetryable(true)
-      setError('No recibimos respuesta de la mesa. Toca «Reintentar»: no se cobra dos veces.')
-    }, REPLY_TIMEOUT_MS)
-    // El resultado llega por room.onMessage('transfer-result')
+      setError('No recibimos respuesta de la mesa. Toca «Reintentar» para consultar la misma operación.')
+    }
+    replyTimerRef.current = setTimeout(unconfirmed, REPLY_TIMEOUT_MS)
+    rememberTransfer(senderId, operationId)
+    try {
+      room.send('transfer', { operationId, recipientUserId: recipient.id, amountCents })
+    } catch {
+      unconfirmed()
+    }
   }
 
   function maskPhone(p: string) {
@@ -181,9 +203,9 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
 
   const stepNumber = STEP_NUMBER[step]
   const canGoBack = step !== 'search' && step !== 'result'
-  const amountTooLow = amountCents > 0 && amountCents < MIN_TRANSFER_CENTS
+  const amountError = transferAmountError(amountCents)
   const amountTooHigh = amountCents > myChips
-  const amountValid = amountCents >= MIN_TRANSFER_CENTS && !amountTooHigh
+  const amountValid = amountCents >= MIN_TRANSFER_CENTS && !amountError && !amountTooHigh
 
   const goBack = () => {
     if (step === 'confirm-recipient') setStep('search')
@@ -225,7 +247,9 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
     )
 
   return (
-    <PlayerSheet
+    <TransferSheet
+      senderId={senderId}
+      checkPrevious={step === 'search'}
       open={isOpen}
       onClose={handleClose}
       title="Transferir saldo"
@@ -295,15 +319,19 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
               onChange={(e) => { setAmountInput(e.target.value.replace(/\D/g, '')); setError(''); }}
               onKeyDown={(e) => e.key === 'Enter' && amountValid && goToReview()}
               placeholder="0"
-              error={amountTooLow ? 'Monto mínimo: $1.000' : amountTooHigh ? 'Excede tus fichas disponibles' : null}
-              hint="Mínimo $1.000, en pesos y sin puntos."
+              error={amountError ?? (amountTooHigh ? 'Excede tus fichas disponibles' : null)}
+              hint="De $1.000 a $500.000, en múltiplos de $1.000. Escribe sin puntos."
             />
           </>
         )}
 
         {step === 'confirm-transfer' && recipient && (
           <>
-            <p className="text-lg leading-relaxed text-[#d9d3bf]">Revisa los datos. Una transferencia enviada no se puede deshacer.</p>
+            <p role="status" className="text-lg leading-relaxed text-[#d9d3bf]">
+              {loading ? 'Esperando confirmación del envío…' : retryable
+                ? 'Tu envío sigue sin confirmar. Al reintentar usaremos la misma referencia para evitar un cobro doble.'
+                : 'Revisa los datos. Una transferencia enviada no se puede deshacer.'}
+            </p>
             <dl className="divide-y divide-[#8b6b2e]/30 border-y border-[#8b6b2e]/30">
               <div className="flex items-baseline justify-between gap-4 py-3.5">
                 <dt className="text-base text-[#bdb7a6]">Para</dt>
@@ -327,6 +355,7 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
             <p className="mt-1 text-lg text-[#d9d3bf]">
               enviados a <strong className="font-semibold text-text-premium">{result.recipientName}</strong>
             </p>
+            {result.display_reference && <Reference code={result.display_reference} />}
             {result.newBalance !== undefined && (
               <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
                 Fichas restantes: <Money cents={result.newBalance} className="font-semibold" />
@@ -337,11 +366,10 @@ export function GameTransferModal({ isOpen, onClose, room, myChips }: GameTransf
 
         {error && <AuthAlert>{error}</AuthAlert>}
       </div>
-    </PlayerSheet>
+    </TransferSheet>
   )
 }
 
-const MIN_TRANSFER_CENTS = 100000
 const REPLY_TIMEOUT_MS = 15_000
 
 const STEP_TEXT: Record<Step, string> = {

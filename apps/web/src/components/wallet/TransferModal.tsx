@@ -1,11 +1,13 @@
 'use client'
 
+import { Reference } from '@/components/player/Reference'
 import { useState } from 'react'
 import { ArrowLeft, ArrowRightLeft, Check, Search } from 'lucide-react'
 import { lookupUserByPhone, transferToPlayer } from '@/app/actions/transfer'
+import { MIN_TRANSFER_CENTS, transferAmountError } from '@/lib/transfer-amount'
 import { formatAmount } from '@/utils/format'
 import { AuthAlert, AuthButton, AuthField } from '@/components/auth/AuthForm'
-import { PlayerSheet } from '@/components/player/PlayerSheet'
+import { forgetTransfer, rememberTransfer, TransferSheet, withTimeout } from '@/components/player/TransferSheet'
 import { PlayerAvatar } from '@/components/player/PlayerAvatar'
 import { Money } from '@/components/player/PlayerUI'
 
@@ -35,16 +37,6 @@ const STEP_TEXT: Record<Step, string> = {
 
 const STEP_NUMBER: Partial<Record<Step, number>> = { search: 1, 'confirm-recipient': 2, amount: 3, 'confirm-transfer': 4 }
 
-const MIN_TRANSFER_CENTS = 100000
-
-async function withTimeout<T>(request: Promise<T>) {
-  let timer: ReturnType<typeof setTimeout>
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Sin respuesta')), 15_000)
-  })
-  return Promise.race([request, deadline]).finally(() => clearTimeout(timer))
-}
-
 export function TransferModal({ isOpen, onClose, currentBalance, senderId }: TransferModalProps) {
   const [step, setStep] = useState<Step>('search')
   const [phone, setPhone] = useState('')
@@ -52,15 +44,15 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
   const [amountInput, setAmountInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{ success: boolean; operationId?: string; newBalance?: number } | null>(null)
+  const [result, setResult] = useState<{ success: boolean; operationId?: string; display_reference?: string; newBalance?: number } | null>(null)
   // Clave de idempotencia: se crea al llegar a «Revisar y confirmar» y se reutiliza en cada reintento.
   const [operationId, setOperationId] = useState<string | null>(null)
   const [retryable, setRetryable] = useState(false)
 
-  const amountCents = Math.round(parseFloat(amountInput || '0') * 100)
-  const amountTooLow = amountCents > 0 && amountCents < MIN_TRANSFER_CENTS
+  const amountCents = Number(amountInput) * 100
+  const amountError = transferAmountError(amountCents)
   const amountTooHigh = amountCents > currentBalance
-  const amountValid = amountCents >= MIN_TRANSFER_CENTS && !amountTooHigh
+  const amountValid = amountCents >= MIN_TRANSFER_CENTS && !amountError && !amountTooHigh
 
   function reset() {
     setStep('search')
@@ -129,6 +121,7 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
     setError('')
 
     let res: Awaited<ReturnType<typeof transferToPlayer>>
+    rememberTransfer(senderId, operationId)
     try {
       res = await withTimeout(transferToPlayer(operationId, recipient.id, amountCents, senderId))
     } catch {
@@ -137,12 +130,14 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
 
     if (res.error) {
       setError(res.error)
-      setRetryable('retryable' in res && res.retryable === true)
+      // Si el intento se detuvo antes de consultar el recibo, la orden anterior sigue pendiente.
+      const pending = res.retryable ?? retryable
+      setRetryable(pending)
+      if (!pending) forgetTransfer(senderId, operationId)
       setLoading(false)
       return
     }
-
-    if (res.success !== true || res.operationId !== operationId || res.amountCents !== amountCents ||
+    if (!('success' in res) || res.success !== true || res.operationId !== operationId || res.amountCents !== amountCents ||
         !Number.isSafeInteger(res.senderBalanceAfter) || res.senderBalanceAfter < 0) {
       setError('No pudimos confirmar la transferencia. Inténtalo de nuevo.')
       setRetryable(true)
@@ -150,7 +145,9 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
       return
     }
 
-    setResult({ success: true, operationId: res.operationId, newBalance: res.senderBalanceAfter })
+    forgetTransfer(senderId, operationId)
+    setRetryable(false)
+    setResult({ success: true, operationId: res.operationId, display_reference: res.display_reference, newBalance: res.senderBalanceAfter })
     setStep('result')
     setLoading(false)
   }
@@ -205,7 +202,9 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
     )
 
   return (
-    <PlayerSheet
+    <TransferSheet
+      senderId={senderId}
+      checkPrevious={step === 'search'}
       open={isOpen}
       onClose={handleClose}
       title="Transferir saldo"
@@ -282,15 +281,19 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
               }}
               onKeyDown={(e) => e.key === 'Enter' && amountValid && goToReview()}
               placeholder="0"
-              error={amountTooLow ? 'Monto mínimo: $1.000' : amountTooHigh ? 'Excede tu saldo disponible' : null}
-              hint="Mínimo $1.000, en pesos y sin puntos."
+              error={amountError ?? (amountTooHigh ? 'Excede tu saldo disponible' : null)}
+              hint="De $1.000 a $500.000, en múltiplos de $1.000. Escribe sin puntos."
             />
           </>
         )}
 
         {step === 'confirm-transfer' && recipient && (
           <>
-            <p className="text-lg leading-relaxed text-[#d9d3bf]">Revisa los datos. Una transferencia enviada no se puede deshacer.</p>
+            <p role="status" className="text-lg leading-relaxed text-[#d9d3bf]">
+              {loading ? 'Esperando confirmación del envío…' : retryable
+                ? 'Tu envío sigue sin confirmar. Al reintentar usaremos la misma referencia para evitar un cobro doble.'
+                : 'Revisa los datos. Una transferencia enviada no se puede deshacer.'}
+            </p>
             <dl className="divide-y divide-[#8b6b2e]/30 border-y border-[#8b6b2e]/30">
               <SummaryRow label="Para">{recipient.username}</SummaryRow>
               <SummaryRow label="Celular">
@@ -313,6 +316,7 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
             <p className="mt-1 text-lg text-[#d9d3bf]">
               enviados a <strong className="font-semibold text-text-premium">{recipient?.username}</strong>
             </p>
+            {result.display_reference && <Reference code={result.display_reference} />}
             {result.newBalance !== undefined && (
               <p className="mt-5 border-t border-[#8b6b2e]/35 pt-4 text-lg text-[#d9d3bf]">
                 Tu nuevo saldo: <Money cents={result.newBalance} className="font-semibold" />
@@ -323,7 +327,7 @@ export function TransferModal({ isOpen, onClose, currentBalance, senderId }: Tra
 
         {error && <AuthAlert>{error}</AuthAlert>}
       </div>
-    </PlayerSheet>
+    </TransferSheet>
   )
 }
 

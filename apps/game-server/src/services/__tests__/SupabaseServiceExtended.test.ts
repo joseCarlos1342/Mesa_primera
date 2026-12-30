@@ -512,21 +512,14 @@ describe('SupabaseService — Extended Coverage', () => {
       mockReplayFileSave.mockReturnValue(true);
       mockReplayGetMonthDir.mockReturnValue('2026-04');
 
-      // Mock supabase for games upsert + game_replays insert
-      const mockUpsert = vi.fn().mockResolvedValue({ error: null });
       const mockInsert = vi.fn().mockResolvedValue({ error: null });
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
 
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            single: mockSelectSingle,
-          };
-        }
         if (table === 'games') {
-          return { upsert: mockUpsert };
+          return {
+            update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'game' }, error: null }),
+          };
         }
         if (table === 'game_replays') {
           return { insert: mockInsert };
@@ -551,10 +544,12 @@ describe('SupabaseService — Extended Coverage', () => {
     it('logs CRITICAL when filesystem save fails', async () => {
       mockReplayFileSave.mockReturnValue(false);
 
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
+        if (table === 'games') {
+          return {
+            update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'game' }, error: null }),
+          };
         }
         return { upsert: vi.fn().mockResolvedValue({ error: null }), insert: vi.fn().mockResolvedValue({ error: null }) };
       });
@@ -570,13 +565,12 @@ describe('SupabaseService — Extended Coverage', () => {
       mockReplayFileSave.mockReturnValue(true);
       mockReplayGetMonthDir.mockReturnValue('2026-04');
 
-      const mockSelectSingle = vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null });
       mockFrom.mockImplementation((table: string) => {
-        if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
-        }
         if (table === 'games') {
-          return { upsert: vi.fn().mockResolvedValue({ error: null }) };
+          return {
+            update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'game' }, error: null }),
+          };
         }
         if (table === 'game_replays') {
           return { insert: vi.fn().mockResolvedValue({ error: { message: 'duplicate replay' } }) };
@@ -603,7 +597,7 @@ describe('SupabaseService — Extended Coverage', () => {
 
       mockFrom.mockImplementation((table: string) => {
         if (table === 'tables') {
-          return { select: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), single: mockSelectSingle };
+          return { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: mockSelectSingle };
         }
         if (table === 'games') {
           return { upsert: mockUpsert };
@@ -626,8 +620,8 @@ describe('SupabaseService — Extended Coverage', () => {
         if (table === 'tables') {
           return {
             select: vi.fn().mockReturnThis(),
-            limit: vi.fn().mockReturnThis(),
-            single: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
+            eq: vi.fn().mockReturnThis(),
+            maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
           };
         }
         if (table === 'games') {
@@ -654,7 +648,7 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      const result = await SupabaseService.lookupUserByPhone('+573001234567');
+      const result = await SupabaseService.lookupUserByPhone('+573001234567', 'sender-1');
 
       expect(result.success).toBe(true);
       expect(result.userId).toBe('user-2');
@@ -668,9 +662,10 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      await SupabaseService.lookupUserByPhone('3001234567');
+      await SupabaseService.lookupUserByPhone('3001234567', 'sender-1');
 
-      expect(mockRpc).toHaveBeenCalledWith('lookup_user_by_phone', {
+      expect(mockRpc).toHaveBeenCalledWith('lookup_table_recipient', {
+        p_sender_id: 'sender-1',
         p_phone: '+573001234567',
       });
     });
@@ -681,9 +676,10 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      await SupabaseService.lookupUserByPhone('573001234567');
+      await SupabaseService.lookupUserByPhone('573001234567', 'sender-1');
 
-      expect(mockRpc).toHaveBeenCalledWith('lookup_user_by_phone', {
+      expect(mockRpc).toHaveBeenCalledWith('lookup_table_recipient', {
+        p_sender_id: 'sender-1',
         p_phone: '+573001234567',
       });
     });
@@ -694,7 +690,7 @@ describe('SupabaseService — Extended Coverage', () => {
         error: null,
       });
 
-      const result = await SupabaseService.lookupUserByPhone('3009999999');
+      const result = await SupabaseService.lookupUserByPhone('3009999999', 'sender-1');
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('No encontrado');
@@ -706,15 +702,16 @@ describe('SupabaseService — Extended Coverage', () => {
         error: { message: 'function not found' },
       });
 
-      const result = await SupabaseService.lookupUserByPhone('3001234567');
+      const result = await SupabaseService.lookupUserByPhone('3001234567', 'sender-1');
 
+      expect(result.error).toBe('Error al buscar usuario');
       expect(result.success).toBe(false);
     });
 
     it('returns error when RPC data is null (unexpected)', async () => {
       mockRpc.mockResolvedValue({ data: null, error: null });
 
-      const result = await SupabaseService.lookupUserByPhone('3001234567');
+      const result = await SupabaseService.lookupUserByPhone('3001234567', 'sender-1');
 
       expect(result.success).toBe(false);
     });
@@ -724,8 +721,8 @@ describe('SupabaseService — Extended Coverage', () => {
     it('creates a game session with in_progress status', async () => {
       const tableQuery = {
         select: vi.fn().mockReturnThis(),
-        limit: vi.fn().mockReturnThis(),
-        single: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
+        eq: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'table-1' }, error: null }),
       };
       const gameQuery = {
         upsert: vi.fn().mockResolvedValue({ error: null }),
@@ -780,7 +777,7 @@ describe('SupabaseService — Extended Coverage', () => {
     it('transferFromTable llama a transfer_from_table y devuelve el recibo', async () => {
       mockRpc.mockResolvedValue({
         data: {
-          success: true, idempotent: false, recipient_name: 'Ana', sender_balance_after: 90000,
+          success: true, idempotent: false, recipient_name: 'Ana', sender_balance_after: 90000, display_reference: 'TRF-8',
           operation_id: 'op-1', recipient_id: 'recipient-1', amount_cents: 100000,
         },
         error: null,
@@ -788,7 +785,7 @@ describe('SupabaseService — Extended Coverage', () => {
       const input = { operationId: 'op-1', senderId: 'sender-1', roomId: 'room-1', recipientId: 'recipient-1', amountCents: 100000 };
 
       await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({
-        success: true, idempotent: false, recipientName: 'Ana', senderBalanceAfter: 90000,
+        success: true, idempotent: false, recipientName: 'Ana', senderBalanceAfter: 90000, display_reference: 'TRF-8',
       });
       expect(mockRpc).toHaveBeenCalledWith('transfer_from_table', {
         p_operation_id: 'op-1', p_sender_id: 'sender-1', p_room_id: 'room-1', p_recipient_id: 'recipient-1', p_amount_cents: 100000,
@@ -801,6 +798,11 @@ describe('SupabaseService — Extended Coverage', () => {
 
       mockRpc.mockResolvedValueOnce({ data: { error: 'Saldo insuficiente' }, error: null });
       await expect(SupabaseService.transferFromTable(input)).resolves.toEqual({ success: false, error: 'Saldo insuficiente', retryable: false });
+
+      for (const data of [{ success: true, error: 'Saldo insuficiente' }, { error: '   ' }]) {
+        mockRpc.mockResolvedValueOnce({ data, error: null });
+        await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
+      }
 
       mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'timeout' } });
       await expect(SupabaseService.transferFromTable(input)).resolves.toEqual(retry);
@@ -828,7 +830,7 @@ describe('SupabaseService — Extended Coverage', () => {
       const input = { operationId: 'OP-1', senderId: 's', roomId: 'r', recipientId: 'B', amountCents: 100000 };
       const receipt = {
         success: true, idempotent: true, operation_id: 'op-1', recipient_id: 'b',
-        amount_cents: 100000, sender_balance_after: 0, recipient_name: null,
+        amount_cents: 100000, sender_balance_after: 0, recipient_name: null, display_reference: 'TRF-0',
       };
       mockRpc.mockResolvedValueOnce({ data: { ...receipt, ...change }, error: null });
 

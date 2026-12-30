@@ -16,6 +16,7 @@ jest.mock('next/link', () => ({
 }))
 
 type HelpRequest = {
+  display_reference?: string
   id: string
   user_id: string
   room_id: string
@@ -45,11 +46,13 @@ let helpError: Error | null = null
 let holdProfileLookups = false
 let pendingProfileLookups: Array<(profile: { id: string; username: string } | null) => void> = []
 
+const filterId = jest.fn()
 function makeHelpQuery() {
   const query: Record<string, unknown> = {
     select: jest.fn(() => query),
     order: jest.fn(() => query),
     limit: jest.fn(() => query),
+    eq: filterId,
     in: jest.fn(() => query),
     then: (resolve: (value: { data: HelpRequest[] }) => void) => {
       if (holdHelpLoads) {
@@ -152,6 +155,18 @@ describe('AdminAlertsPage', () => {
 
   afterEach(() => {
     jest.restoreAllMocks()
+  })
+
+  it('abre la solicitud indicada por el enlace y muestra su código', async () => {
+    window.history.replaceState(null, '', '?request=req-pending')
+    try {
+      helpRequests = [{ ...baseRequests[0]!, display_reference: 'CAS-5' }]
+      render(<AdminAlertsPage />)
+      expect(await screen.findByText('CAS-5 · ana')).toBeInTheDocument()
+      expect(filterId).toHaveBeenCalledWith('id', 'req-pending')
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('una denegación de lectura no se presenta como ausencia de alertas', async () => {

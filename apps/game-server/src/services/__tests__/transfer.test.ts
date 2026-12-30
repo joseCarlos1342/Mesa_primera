@@ -39,7 +39,7 @@ describe('SupabaseService.transferFromTable sin configuración', () => {
     const result = await SupabaseService.transferFromTable({
       operationId: 'op', senderId: 'a', roomId: 'r', recipientId: 'b', amountCents: 100000,
     })
-    expect(result).toEqual({ success: false, error: 'Supabase no configurado', retryable: false })
+    expect(result).toEqual({ success: false, error: 'No pudimos confirmar la transferencia. Inténtalo de nuevo.', retryable: true })
     expect(rpcMock).not.toHaveBeenCalled()
   })
 })

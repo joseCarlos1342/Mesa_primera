@@ -1,4 +1,4 @@
-# Guia de Testing
+# Pruebas y certificación
 
 ## Entorno de desarrollo durante Beta 1
 
@@ -13,6 +13,10 @@ python3 -B supabase/rehearsal/rehearse.py --schema "$MESA_SCHEMA" --after "$MESA
 ```
 
 El ensayo anterior arranca PostgreSQL aislado. Para pruebas de Auth y Storage utilizar el lanzador Docker solo con el proyecto local libre. Las ramas comparten puertos y nombre de proyecto. Evitar el reinicio del clon de otro trabajo.
+
+## Qué queda por certificar
+
+**Revisión del 28 de diciembre de 2026.** La bitácora local del 13 de diciembre cerró las 41 familias de escenarios con grupos de dos a siete jugadores. El [informe del 25 de diciembre](#medición-de-github-actions-del-25-de-diciembre-de-2026) mide la cobertura por commit. Faltan las [tres ejecuciones completas consecutivas](#evidencia-de-navegador-y-cierre) de cada candidato y las comprobaciones de campo del [piloto](../README.md#beta-1). El cambio comercial de recargas `c06a35fe` es posterior a esa medición.
 
 ## Stack Real
 
@@ -32,7 +36,7 @@ pnpm --filter game-server test
 pnpm --filter web test:coverage
 pnpm --filter game-server test:coverage
 
-pnpm exec playwright test
+pnpm test:e2e
 
 pnpm --filter web lint
 pnpm --filter web exec tsc --noEmit -p tsconfig.json
@@ -64,6 +68,8 @@ La programación nocturna de `.github/workflows/db-suites.yml` fija los SHA de `
 
 Para pgTAP se necesita la imagen de Supabase Postgres 17.12.0.006 identificada por el digest de `supabase/rehearsal/tap.py` en Docker local. El comando local exige la imagen disponible sin descargarla. Exportar `MESA_SCHEMA` y `MESA_REMOTE_VERSION` correspondientes a la misma copia de estructura. La prueba prepara un clúster temporal por socket local y un clon por archivo, sin puertos publicados.
 
+En CI, la preparación de pgTAP comprueba la imagen por digest antes de extraer el esquema. Ante `Data limit exceeded` permite dos descargas adicionales tras 30 y 90 segundos. Los demás errores de descarga interrumpen el trabajo de inmediato. Las pruebas SQL se ejecutan una sola vez.
+
 El ensayo y la recuperación necesitan el dump de esquema, que no se versiona. Se guarda comprimido en
 los secrets `MESA_SCHEMA_DUMP_1..3` (gzip+base64 en trozos de 40 KB, por el
 límite de 48 KB por secret de GitHub Actions):
@@ -78,6 +84,12 @@ gh secret set MESA_SCHEMA_DUMP_3 < /tmp/mesa-schema-ac
 Al cambiar la base de referencia de CI, actualizar conjuntamente la copia de estructura y `supabase/rehearsal/remote-version`. Mantener la referencia estable separada de la campaña.
 Los jobs nunca corren en `pull_request`: el código de un PR podría leer esos secrets.
 
+## Permisos de voz con el SDK instalado
+
+Ejecutar `pnpm --filter web exec jest --runInBand --runTestsByPath src/app/api/livekit/__tests__/route.test.ts`. Dos [casos de la ruta de voz](../../apps/web/src/app/api/livekit/__tests__/route.test.ts) firman y verifican la autorización con credenciales aleatorias que solo existen durante la prueba. El permiso dura cinco minutos y corresponde a la sala y al asiento del jugador. Un jugador silenciado puede entrar y tiene deshabilitada la publicación de audio.
+
+Se simulan la sesión, la respuesta del motor y la moderación en Redis. La prueba no usa un micrófono ni conecta con un servidor de audio.
+
 ## E2E de Playwright en CI
 
 Para el panel, usar una cuenta sintética con rol asignado y TOTP verificado. Inyectar `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` y `E2E_ADMIN_TOTP_SECRET` únicamente en el proceso de prueba. No publicar el estado de sesión ni capturas del alta o de los códigos.
@@ -90,7 +102,7 @@ La migración de órdenes de estable es `20261215155114_admin_room_commands_esta
 
 Para publicar, mantener el acceso cerrado hasta comprobar en conjunto el esquema, la web y el motor de la edición. Conservar los identificadores de las versiones anteriores y la copia verificada. Si falla el corte antes de admitir escrituras, recuperar la copia en un destino aislado y comprobar allí el acceso, los códigos de respaldo, la difusión y las funciones financieras de la edición antes de volver al conjunto anterior. Tras admitir escrituras, cerrar el acceso, conservar los recibos nuevos y conciliar el libro mayor. Reparar hacia adelante o aplicar una migración compensatoria ensayada. Volver solo a la web anterior deja operaciones incompatibles con los nuevos permisos.
 
-El inventario de Playwright contiene 72 pruebas en 20 archivos. En PR se ejecutan 11 casos públicos de portada y acceso al panel, la comunidad con Redis y las seis dimensiones de la mesa. La vista `/play/demo` solo se sirve en desarrollo. El flujo arranca Next en otro puerto y conserva la prueba de producción.
+Consulta el inventario de la rama con `pnpm test:e2e --list`. Para contar solo las pruebas multijugador, añade `--grep @multiplayer`. En PR se ejecutan 11 casos públicos de portada y acceso al panel, la comunidad con Redis y las seis dimensiones de la mesa. La vista `/play/demo` solo se sirve en desarrollo. El flujo arranca Next en otro puerto y conserva la prueba de producción.
 
 ### Navegador con servicios locales
 
@@ -102,7 +114,11 @@ En Linux se necesitan Chromium de Playwright, PostgreSQL cliente, Redis con `red
 | `pnpm test:e2e:local` | Diez vueltas multijugador, seguidas por los demás casos. |
 | `pnpm test:e2e:local multiplayer` | Diez vueltas con Redis, motor y navegadores independientes. |
 | `pnpm test:e2e:local verify` | Valida los tres últimos ensayos del commit sin arrancar los servicios. |
-| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. El panel necesita un replay terminado en el clon. |
+| `pnpm test:e2e:local browser` | Casos sin la etiqueta multijugador. Si hace falta una repetición para el panel, primero se juega ID-36 en el clon. |
+
+El modo `browser` comprueba si el clon local tiene una repetición asociada a una partida terminada. Si falta, ejecuta [ID-36](../../e2e/qa-etapa3-lote12.spec.ts) con tres jugadores de prueba y vuelve a comprobar el resultado en PostgreSQL. Si la consulta falla o sigue sin haber una repetición, el ensayo se detiene. La preparación tiene un informe propio (`preparar-repeticion.json`) y queda fuera del recuento de navegador. Los modos `once` y `full` ya juegan ID-36 en cada vuelta multijugador.
+
+La [prueba de integridad del panel](../../e2e/admin-integridad.spec.ts) requiere las migraciones de [detección](../../supabase/migrations/20261228213124_game_integrity.sql), [consulta](../../supabase/migrations/20261229011030_admin_alert_feed.sql), [directorio](../../supabase/migrations/20261229051314_admin_shared_device_directory.sql) y [revisión](../../supabase/migrations/20261229055336_collusion_reviews.sql) en el clon desechable. Crea diez manos cerradas con las mismas siete cuentas de prueba. Dos comparten un dispositivo. Ejecuta dos barridos y añade 250 avisos posteriores. Con segundo factor, al buscar la segunda cuenta deben aparecer seis parejas con el contexto de mesa llena y una sola alerta crítica. Comprueba dos páginas sin solapamiento, la apertura del expediente, el enlace de vuelta a la alerta, el recuento en mesas completas y una única resolución auditada con los siete saldos intactos. La agrupación de eventos y la reconexión del canal se prueban con un cliente simulado en Jest.
 
 El ensayo local usa Next en desarrollo con Turbopack. Con Webpack se observó una recarga del lobby después de recibir la respuesta de la mesa. El servidor web se reinicia en cada vuelta. El motor y Redis se conservan para detectar plazas que queden ocupadas. La compilación de producción sigue usando Webpack.
 
@@ -118,6 +134,27 @@ Antes de publicar, ejecuta `pnpm test:e2e:local verify` en cada edición con el 
 
 Cada ejecución escribe en `coverage/e2e/<commit>/<ejecución>/` los nombres, resultados e intentos de los casos. Solo `cierre.json` acredita la finalización del modo seleccionado. Una omisión, un reintento o la caída de un servicio invalida la ejecución. La CI nocturna usa los SHA fijados al inicio para ambas ediciones y mantiene la copia privada del esquema fuera de los PR. Las sesiones, capturas y respuestas del servidor no se publican.
 
+### Registro y recuperación del jugador
+
+Con la web local en marcha, `pnpm test:e2e e2e/player-login.spec.ts --grep "Clave del jugador en móvil"` ejecuta cuatro pruebas a 360 × 800 píxeles. La del SMS comprueba que se puede salir con Tab y volver con Mayús + Tab sin perder los dígitos. Adelanta 61 segundos el reloj del navegador y simula un fallo de red al reenviar. Las de creación y recuperación recorren las dos filas vacías sin provocar avisos. Cuando las claves difieren y se pulsa guardar, verifican el foco en la primera cifra distinta de la confirmación. Después corrigen esa cifra sin desplazar las demás. También corrigen la primera fila con la clave oculta. El aviso se actualiza sin enviar el formulario. La de acceso interrumpe la consulta del celular, muestra la clave y cambia de número. La clave anterior se borra y la siguiente se escribe oculta.
+
+Si el proveedor de SMS rechaza un código vencido o incorrecto, el aviso se asocia al campo y desaparece al editarlo. Si falla el servicio, se invita a volver a intentar la verificación sin mostrar el mensaje interno del proveedor.
+
+El [ensayo del formulario de verificación](../../apps/web/src/app/%28auth%29/register/player/verify/__tests__/page.test.tsx) simula el regreso desde la aplicación de mensajes. El contador descuenta el tiempo transcurrido, incluso si el navegador suspendió los temporizadores. Mientras se reenvía el SMS, la verificación queda en pausa. Si falla el reenvío se conserva el código escrito.
+
+Prueba dirigida del 28 de diciembre de 2026 en un clon aislado con cuentas ficticias, Chromium, Auth, PostgreSQL y Redis. Se usaron códigos de prueba de Auth. La entrega de SMS por el operador queda fuera del ensayo.
+
+1. Pegar un celular colombiano con `+57`, corregir los datos y verificar que el formulario conserva los demás campos.
+2. Probar un código incompleto y otro equivocado. El aviso del código desaparece al editarlo. Si falla el reenvío, se conservan los dígitos y la advertencia. Al confirmar un nuevo envío se retira el error de verificación anterior, se vacían las seis casillas y el foco vuelve a la primera. Si vuelve a fallar la verificación, se muestra el nuevo aviso aunque el texto se repita.
+3. Elegir una clave con cero inicial. Cambiar la tercera cifra al repetirla y pulsar **Guardar**. El foco debe ir a la tercera casilla de la confirmación sin enviar la clave. Mostrar cada fila por separado, borrar la cifra distinta y corregirla. Las demás cifras conservan su posición y el aviso de diferencia da paso a «Las claves coinciden» antes de guardar. Las filas se ocultan al enviar o dejar la pestaña.
+4. Salir desde el perfil e ingresar de nuevo en el mismo navegador. Verificar otro dispositivo y recuperar la clave. El recorrido requiere tres SMS de prueba en total, uno por alta, otro por cambio de dispositivo y otro por recuperación. El primer navegador pierde la sesión y la clave anterior deja de servir.
+
+En estable se comprobó el paso opcional de huella en un navegador sin sensor y con un autenticador virtual de WebAuthn. El primero no conserva ese paso en el historial. Con el segundo se puede activar la credencial, volver a entrar sin SMS adicional y seguir usando la clave. También se repitió el acceso con una credencial sintética en el formato anterior (texto base64 almacenado en la columna binaria). El recorrido comercial terminó sin abonos de demostración. La prueba no usa biometría física.
+
+El 28 de diciembre también se verificó el acceso con una cuenta de solo celular y otra con correo confirmado. Ambas entraron con el formato binario y con el anterior, y conservaron la clave original. El correo confirmado se mantuvo intacto. Las [pruebas de las acciones](../../apps/web/src/app/%28auth%29/__tests__/passkey-actions.test.ts) comprueban que la solicitud es de un solo uso y pertenece a la cuenta que la inició.
+
+Las pruebas de componente se ejecutan desde la raíz con `pnpm --filter web exec jest --runInBand 'register/player|login/player|recovery/|components/auth|otp-and-pin-actions|passkey-actions'`. El recorrido integrado es una comprobación local adicional y no se suma a la certificación de navegador por commit.
+
 ## Supabase local con el esquema real
 
 Las migraciones antiguas no reconstruyen el esquema desde cero (por ejemplo, `20260402000000` usa `wallets.balance_cents`, que ninguna migración crea). Para tener Auth, REST y Storage locales con el esquema de producción:
@@ -131,10 +168,25 @@ bash supabase/rehearsal/local_supabase.sh stop
 
 El script arma un proyecto aparte en `MESA_SB_WORKDIR` (por defecto `~/.cache/mesa-supabase-local`) con el dump como migración base y solo las migraciones posteriores a `supabase/rehearsal/remote-version`. No toca `supabase/migrations` ni el remoto. Actualizar la versión y la copia de estructura juntas solo durante un mantenimiento autorizado.
 
+## Rendimiento del panel de administración
+
+En el ensayo comercial del 29 de diciembre de 2026 (UTC), `ada3f015` completó diez vueltas de doce pruebas multijugador. La fase de navegador se interrumpió después de 32 casos aprobados, un fallo al abrir Mesas y 27 casos sin ejecutar. El servidor respondió en 941 ms. Al reproducir el fallo en el mismo clon, Chromium tenía 80.893 elementos del DOM en Usuarios. Desde que terminó el clic hasta el cambio de URL transcurrieron 31.229 ms en oscuro y más de 45 s en claro.
+
+Con los cambios locales del directorio y de Mesas, en otro clon con 1.136 perfiles sintéticos y 330 mesas antes de abrir el panel, el mismo intervalo fue de 540 ms en oscuro y 274 ms en claro. Se midieron 3.908 elementos del DOM en Usuarios y 2.230 en Mesas. La segunda comprobación también cubrió los enlaces de paginación en móvil, el regreso desde una página vacía y el foco del buscador. La [prueba del panel](../../e2e/admin-states.spec.ts) pasó después en los dos temas con el límite habitual de diez segundos.
+
+Son mediciones locales dirigidas en Chromium y Next en desarrollo. La matriz inicial quedó fallida. Para certificar otro commit se requieren sus propias tres ejecuciones completas y consecutivas.
+
+## Pantalla activa durante la partida
+
+En las diez vueltas multijugador del 29 de diciembre de 2026 (UTC) sobre `ada3f015`, Chromium registró 900 avisos de `Wake Lock error`. Con varias pestañas abiertas el navegador puede rechazar la petición de mantener la pantalla activa.
+
+La [prueba de visibilidad](../../apps/web/src/hooks/__tests__/useWakeLock.test.tsx) comprueba que una pestaña oculta no pida el bloqueo, que al volver haya una sola petición y que una respuesta tardía libere el recurso anterior. La denegación opcional se tolera y los errores inesperados se siguen registrando. Pasaron los once casos de Jest del cambio local.
+
 ## E2E de recuperación tras una caída
 
-Prueba local, sin red, de la recuperación de una mano con dinero real con
-PostgreSQL real, el motor Colyseus real y tres clientes WebSocket:
+Ensayo con saldos sintéticos, PostgreSQL local, Colyseus y hasta siete jugadores por WebSocket.
+
+El caso de mesa llena en `GUERRA_JUEGO` desconecta al primer titular mientras regresan los otros seis. El primero vuelve por identidad sin el token original. Se verifica que cada jugador reciba sus propias cartas, se conserven las 28 cartas y el orden de los asientos y se confirme una sola reanudación. La primera apuesta de 20.000 centavos aumenta el pozo de 700.000 a 720.000, deja un solo débito adicional y pasa el turno al segundo jugador.
 
 ```bash
 python3 supabase/rehearsal/recovery_e2e.py --schema /ruta/schema.sql [--after 20261107180947]
@@ -153,27 +205,50 @@ El script arranca PostgreSQL por socket privado y ejecuta
 `RECOVERY_E2E=1`. Sin esa variable la prueba se omite, así que
 `vitest run` y la cobertura normales no necesitan PostgreSQL.
 
-Escenario: depósitos, apuestas y liquidación de pique en el ledger mediante sus
-RPC reales; checkpoint 7; caída del proceso original; incidente y claim con las
-RPC reales; reingreso de los tres jugadores a la `MesaRoom` recuperada con token
-verificado y `userId` del roster (se rechazan un token ajeno y un admin); paso
-durable (turno 9); caída de esa sala; elección de sucesor; arranque que
-materializa la captura 10; primer descarte en `RecoveredDiscardRoom` con el
-acuse perdido tras el COMMIT, caída del proceso y reintento con la misma
-operación. Las capturas 10 y 11 se comparan con lo que produce `MesaRoom`
-(oráculo). Al final, ledger, wallets y deudas de pique son idénticos a los de
-antes de la caída, un admin autenticado no ve el estado privado y el arranque de
-producción sobre una copia de la base abre el incidente y lo deja en
-`manual_review`, porque `financialStateAllowsRecovery()` sigue deshabilitado.
+El lanzador enciende `MESA_AUTOMATIC_RECOVERY` únicamente en el proceso de ensayo. Los casos E-008 generan capturas del motor sobre apuestas insertadas por las RPC reales. Comprueban el arranque desde las ocho fases, la privacidad de las cartas, el orden de reingreso, el paso en descarte, la carta del fondo, el turno sin reloj, la pérdida de un acuse, una segunda caída, el rechazo al servidor anterior y un único premio final.
 
-Sustituido: el `fetch` de supabase-js (cada RPC y ruta REST se traduce a psql
-sobre la misma base; una ruta no prevista hace fallar la prueba), Supabase Auth
-(tokens opacos emitidos por la prueba) y Redis. No cubre: una mano jugada en vivo
-hasta el checkpoint (el estado de partida es sintético, las apuestas sí van al
-ledger), un `SIGKILL` real (la caída es el cierre del servidor Colyseus dentro
-del mismo proceso Node), el paso del gate financiero (la sala recuperada se crea
-con las mismas RPC que el ciclo de reemplazo, sin ese gate) ni PostgREST o
-GoTrue reales.
+El ensayo con un jugador ausente adelanta el vencimiento en el clon y verifica las devoluciones por cuenta. También comprueba la revisión manual con la función desactivada y cuando cambia la secuencia del ledger sin variar el saldo. `rehearse.py` ejecuta `20261228185048_automatic_game_recovery.test.sql`, que inyecta un fallo en el segundo recibo y verifica la reversión completa y el reintento. La [prueba concurrente](../../supabase/tests/20261228185048_automatic_game_recovery_races.test.sql) bloquea una billetera y lanza dos vencimientos desde sesiones PostgreSQL independientes. Las dos deben confirmar el mismo cierre con una única devolución por participante.
+
+Se conserva la prueba privada anterior de `RecoveredDiscardRoom` y la revisión manual para una copia antigua sin sello. En el ensayo se sustituyen Auth, Redis y el transporte de PostgREST. Las RPC se ejecutan por `psql`. La suite simula las caídas con instancias de servicio, cierre de salas y vencimiento de permisos en el mismo proceso Node.
+
+**Comprobaciones locales adicionales del 28 de diciembre de 2026.** Se usó un clon aislado de la edición comercial con GoTrue, PostgREST, Redis y Colyseus. Estas comprobaciones se realizaron fuera de la suite automatizada, con usuarios y saldos sintéticos. Se mantuvieron separados los datos de la beta. La voz, las estadísticas y el guardado de repeticiones quedaron fuera del ensayo.
+
+- Con tres jugadores en `GUERRA_JUEGO`, se interrumpió el proceso con `SIGKILL` tras confirmar una apuesta por WebSocket. Otro proceso esperó el vencimiento real del permiso. Recuperó el pozo de 320.000 centavos, el turno del segundo jugador, las cartas privadas y los cuatro débitos. Los dos rivales igualaron y se pagó un solo premio. La consulta de sala dejó de devolver un destino tras el cierre.
+- En otra partida volvieron dos de tres jugadores. La mesa bloqueó sus apuestas durante los 120 segundos completos. Los tres recuperaron sus aportes de 100.000, 80.000 y 30.000 centavos. Repetir el vencimiento mantuvo tres recibos y los mismos saldos.
+
+### Caída y reinicio con tres o siete jugadores en Chromium
+
+El [recorrido de navegador](../../e2e/caida-servidor.e008.ts) requiere el clon desechable comercial del ensayo de Playwright, `MESA_SB_WORKDIR` y un árbol limpio. Cada comando inicia su propio motor con recuperación activa y envía la señal únicamente a su grupo de procesos.
+
+```bash
+pnpm test:e2e:local recovery
+pnpm test:e2e:local recovery-seven
+pnpm test:e2e:local restart
+pnpm test:e2e:local refund
+```
+
+- `recovery` mata el proceso con `SIGKILL` después de confirmar en PostgreSQL un pique de 5.000 COP, su único débito y la captura con evidencia financiera.
+- `recovery-seven` hace el mismo corte con siete jugadores que entran con 50.000 COP cada uno. Retiene la navegación del séptimo hasta que los otros seis vean la cuenta regresiva. Corta solo el WebSocket de quien pagó el pique y verifica el retorno por token. Después cierra esa pestaña y abre el enlace original en otra con la misma cuenta y 45.000 COP. El jugador debe recuperar su plaza por identidad. Ambos regresos deben conservar el plazo, el saldo y el débito inicial. Al volver los siete se comparan las manos y el turno con el estado previo a la caída.
+- `restart` envía `SIGTERM` en el mismo punto y exige que el motor confirme la salida con código cero tras cerrar las salas.
+- `refund` provoca la misma caída que `recovery` y cierra la pestaña de uno de los jugadores que todavía no ha apostado. Los otros dos esperan los 120 segundos reales. Se exige un único reembolso, los tres saldos iniciales, la pantalla de cancelación en ambas sesiones y el importe solo en la del titular del abono. El jugador que pagó comprueba el reembolso en su historial. El ausente vuelve a abrir el enlace original y debe ver el cierre sin reservar otro asiento.
+
+El motor queda fuera de servicio seis segundos antes de iniciar el reemplazo. En `recovery` y `restart`, tres sesiones independientes deben recuperar la misma partida sin intervención del jugador. Se comparan las cartas privadas, el turno, el ledger y los saldos anteriores al corte. El recorrido termina la mano y verifica el reparto, la repetición y la conciliación del premio, la devolución y la comisión.
+
+En `recovery-seven`, todos igualan el pique de 5.000 COP y el jugador que abre la apuesta de cuatro cartas queda sin rival. Se comprueban las 28 cartas, el regreso de siete jugadores a la sala de espera y los once asientos contables. Se esperan siete débitos de pique, una apuesta principal, la devolución de esa apuesta, un premio de 35.000 COP y una comisión de 1.500 COP. Este cierre sin disputa no genera repetición.
+
+Los informes de estos cuatro modos se guardan en `coverage/e008/<commit>/<ejecución>/`, separados de las tres matrices de `verify`. Las comprobaciones dirigidas durante el desarrollo se hicieron en un clon aislado con datos sintéticos. La certificación exige repetirlas sobre el commit candidato. Los despliegues programados siguen requiriendo mesas vacías.
+
+El 28 de diciembre de 2026 se ejecutaron los tres casos de mesa de tres jugadores sobre `ada3f015` con los cambios locales de integridad y recibos. Tras detectar el incidente, el motor registró la reanudación en 1,785 s con `SIGKILL` y en 1,154 s con `SIGTERM`. Esos intervalos empiezan cuando el reemplazo detecta la caída y excluyen el tiempo sin servicio. Con un ausente, el cierre se confirmó a los 120,006 s. Se conciliaron las nueve cuentas, dos premios, dos comisiones, dos repeticiones y un único recibo de recuperación. No quedaron asientos reservados, diferencias de saldo ni referencias duplicadas por jugador.
+
+El 29 de diciembre de 2026 (UTC), sobre la misma base con cambios locales, pasaron diez ejecuciones consecutivas con siete jugadores, 100.000 COP por cuenta y reconexión por token durante la espera. Cada ejecución tuvo un solo intento y conservó los 120 segundos del incidente. Desde la detección hasta la reanudación se midieron entre 8,185 y 11,729 s, con mediana de 8,624 s. El intervalo incluye la espera provocada del séptimo jugador. El ensayo preliminar se excluyó de estas diez mediciones.
+
+En una ejecución adicional con el mínimo de entrada se comprobaron ambos regresos. La cuenta ganadora terminó con 78.500 COP y las otras seis con 45.000 COP cada una. En las doce partidas de siete jugadores, incluido el ensayo preliminar, se conciliaron 84 cuentas y 216 movimientos. Las 12 manos cerraron con 11 movimientos cada una. Los 84 movimientos restantes correspondían a los saldos de prueba. No quedaron reservas, referencias duplicadas por cuenta ni diferencias entre las billeteras y el ledger.
+
+Para que la web muestre el resultado, se requiere la [migración del recibo](../../supabase/migrations/20261229035800_player_recovery_receipt.sql). La [prueba SQL](../../supabase/tests/20261229035800_player_recovery_receipt.test.sql) valida la consulta con el rol de jugador, sin abrir las tablas de recuperación. Un administrador, una cuenta ajena y una sala desconocida no reciben datos. Un vínculo incorrecto al ledger no acredita una devolución.
+
+Con `--benchmark`, `rehearse.py` añade 25.000 incidentes de otras cuentas al clon del recibo. Descarta una lectura inicial y mide 30 consultas por identificador. El 28 de diciembre de 2026 la mediana local fue de 0,026 ms tanto para la sala original como para su reemplazo. Los percentiles 95 fueron de 0,063 y 0,031 ms, respectivamente. Estas cifras miden la función en PostgreSQL con caché caliente, sin incluir transporte, autenticación ni navegador.
+
+La activación y la comprobación del servicio desplegado siguen sujetas al [procedimiento comercial](../deployment/README.md#validación-comercial).
 
 ## Ubicacion de Tests
 
@@ -195,23 +270,23 @@ Antes de cerrar cambios relevantes:
 
 Objetivo para estable y Beta 1 en cada aplicación y en cada archivo ejecutable. Debe quedar **cero deuda en sentencias, ramas, funciones y líneas**. El porcentaje redondeado no decide el cierre. La evidencia funcional y las mutaciones se revisan por separado.
 
-### Medición local del 23 de diciembre de 2026
+### Medición de GitHub Actions del 25 de diciembre de 2026
 
-Cada SHA identifica el árbol verificado en local, sin cambios pendientes. El informe local de cada edición indica el SHA y si había cambios pendientes. Estos resultados no acreditan una ejecución de GitHub Actions ni una publicación. Cada fila aporta el inventario y las cuatro métricas del último informe completo.
+Los informes de [estable](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51801658767) y [Beta 1](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51826475278) corresponden a los commits fusionados. El número de ramas puede variar entre versiones de V8. Se comprueba que el total cubierto coincida con el medido en cada ejecución.
 
 | Edición y commit | Aplicación | Archivos | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Estable `76b8dd8a` | Web | 348 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Estable `76b8dd8a` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Beta 1 `82c4a28c` | Web | 362 | 100 % | 100 % | 100 % | 100 % | 0 |
-| Beta 1 `82c4a28c` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `1a319e1c` | Web | 348 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Estable `1a319e1c` | Motor | 70 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `50fa1664` | Web | 362 | 100 % | 100 % | 100 % | 100 % | 0 |
+| Beta 1 `50fa1664` | Motor | 84 | 100 % | 100 % | 100 % | 100 % | 0 |
 
-La web cubre las 10.929 ramas de estable y las 11.682 de Beta 1. El motor cubre las 7.258 y las 8.195 ramas respectivas antes y después de combinar los resultados de recuperación. Las tres secciones de `__tests__/limits.json` exigen cero pendientes en las cuatro métricas. El control compara el inventario de Git con el informe. La interfaz `IGamePhase.ts` permanece en el inventario sin sentencias ejecutables. La huella de su contenido en `typesOnly` exige revisarla si cambia. La certificación de un candidato exige además repetir las integraciones, los escenarios y las mutaciones para ese mismo commit.
+La web cubre las 10.951 ramas de estable y las 11.705 de Beta 1. El motor cubre las 7.260 y las 8.197 ramas respectivas antes y después de combinar los resultados de recuperación. Las tres secciones de `__tests__/limits.json` exigen cero pendientes en las cuatro métricas. El control compara el inventario de Git con el informe. La interfaz `IGamePhase.ts` permanece en el inventario sin sentencias ejecutables. La huella de su contenido en `typesOnly` exige revisarla si cambia. La certificación de un candidato exige además repetir las integraciones, los escenarios y las mutaciones para ese mismo commit.
 
-| `MesaRoom.ts` | Sentencias cubiertas | Ramas cubiertas | Funciones cubiertas | Líneas cubiertas |
+| `MesaRoom.ts` en la medición local del mismo código | Sentencias cubiertas | Ramas cubiertas | Funciones cubiertas | Líneas cubiertas |
 |---|---:|---:|---:|---:|
-| Estable | 2.972 / 2.972 | 2.412 / 2.412 | 502 / 502 | 2.491 / 2.491 |
-| Beta 1 | 3.040 / 3.040 | 2.536 / 2.536 | 513 / 513 | 2.538 / 2.538 |
+| Estable | 2.974 / 2.974 | 2.414 / 2.414 | 502 / 502 | 2.492 / 2.492 |
+| Beta 1 | 3.042 / 3.042 | 2.538 / 2.538 | 513 / 513 | 2.539 / 2.539 |
 
 La comprobación del layout distingue la hidratación normal de la reconstrucción del documento tras una respuesta 404. En Beta 1 se verificaron las 28 rutas del panel en dos temas y tres tamaños, incluidas las dos rutas retiradas. Este recorrido aislado no certifica la matriz completa.
 
@@ -225,7 +300,7 @@ La recuperación comprueba que la Mano y el turno siguen al titular aunque cambi
 
 Las pruebas de liquidación provocan fallos de transporte después del recibo. Verifican el cargo y el abono completos, la limpieza del bote y un único reinicio. Si cambia el titular, el saldo disponible deja de cubrir el cargo o cambia el bote, se conserva la referencia para conciliación y se bloquea la mesa sin aplicar fichas.
 
-Se aprobaron 3.605 y 3.825 pruebas de web y 3.095 y 3.519 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
+Se aprobaron 3.610 y 3.830 pruebas de web y 3.097 y 3.520 de motor, respectivamente. Las 1.873 y 1.874 pruebas separadas de recuperación pasaron con PostgreSQL. Los informes de producto conservan la medición reproducible sin esquema privado. La medición adicional compara los nombres de todos los casos y une los contadores de las dos suites de motor. El bloque `postgres` de `__tests__/limits.json` impide que aumente la cantidad pendiente en cualquier métrica combinada.
 
 | Motor con PostgreSQL | Sentencias | Ramas | Funciones | Líneas | Ramas sin cubrir |
 |---|---:|---:|---:|---:|---:|
@@ -249,6 +324,41 @@ Se aprobaron 3.605 y 3.825 pruebas de web y 3.095 y 3.519 de motor, respectivame
 
 `coverage/product/report.json` identifica edición, SHA, cambios locales, fecha, resultados, pruebas separadas y ubicaciones pendientes. Comparar la misma superficie y conservar los artefactos de cada ejecución. El inventario se contrasta con Git. Los scripts públicos se toman del índice y de los archivos nuevos sin ignorar. Tras compilar, se verifica que las copias de MapLibre sean idénticas a las instaladas. Se mide el código fuente del worker de la PWA una sola vez, sin volver a contar los paquetes que genera Workbox. Incluye el arranque del motor, workers, esquemas, configuración de Next, instrumentación, scripts propios, layouts, errores y UI compartida. Los máximos absolutos de `__tests__/limits.json` se reducen después de verificar una mejora. Mantener los controles históricos en paralelo. Objetivos sucesivos por métrica de 90, 95, 98, 99 y 100 %, sin rebajar los mínimos existentes.
 
+### Comprobación local del 29 de diciembre de 2026 (UTC)
+
+El ensayo reunió los cambios locales de registro, integridad y notificaciones sobre la base comercial `ada3f015`. Los informes indican `dirty: true`. El SHA identifica la base. Para certificar el resultado hay que repetir la verificación sobre el commit definitivo con el árbol limpio.
+
+| Comprobación | Resultado |
+|---|---|
+| Web con Jest | 3.824 pruebas, 358 archivos de producto |
+| Motor con Vitest | 3.240 pruebas, 71 archivos de producto |
+| Recuperación en PostgreSQL | 1.889 pruebas ejecutadas por separado con PostgreSQL local |
+| Restauración y contratos SQL | 43 en el ensayo, 14 independientes y 22 con pgTAP (286 aserciones) |
+| Mutaciones dirigidas antes del cotejo de recargas y retiros | 155 de 155 detectadas |
+| Stryker antes del mismo cambio | 57 detectadas y una equivalente justificada en `combinations.ts` |
+
+El ensayo usó la estructura local `20261204000000`, las migraciones posteriores y datos sintéticos. `pnpm test:integration` comprobó la restauración antes de la matriz de recuperación. `pnpm test:coverage:postgres` contrasta los nombres de cada caso y los archivos instrumentados. Es la misma matriz, se cuenta una sola vez.
+
+La [prueba de sala de espera](../../apps/web/src/components/game/__tests__/WaitingRoom.test.tsx) reproduce la llegada de la sala antes del asiento, una desconexión y un jugador en espera. Verifica que «Estoy listo» y las acciones de pique aparezcan al confirmar el asiento, que el recuento excluya a quienes siguen esperando y que una pulsación envíe una sola confirmación.
+
+Después de ajustar la sincronización se repitieron el motor y la recuperación. La web conservó los mismos archivos y pruebas de la ejecución completa tras el cotejo de recargas y retiros. El total fue de 8.953 pruebas aprobadas entre Jest, Vitest y PostgreSQL. El control estricto sobre los informes de la web y el motor no encontró líneas, ramas, sentencias ni funciones sin cubrir. Las pruebas de propiedades se ejecutaron con `PROPERTY_RUNS=1000`.
+
+En un intento de ID-28 con otras pruebas simultáneas, dos casos de `GUERRA_LATERAL` superaron el límite de 15 s del ensayo. Ambos correspondían a la tercera posición en una mesa de cinco, uno por salida voluntaria y otro por vencimiento de la gracia. Al separar el piloto táctil se completaron los 1.889 casos de PostgreSQL con los mismos límites. La gracia de reconexión del jugador sigue siendo de 60 s.
+
+En la primera prueba dirigida de [ID-40](../../e2e/qa-etapa3-lote16.spec.ts) hubo una reconexión en la sala de espera y otra durante el reparto. La cuenta regresiva empezó una sola vez. El cierre dejó una grabación y el estado `finished`, pero faltaba `finished_at` y la métrica diaria del panel omitía la partida. La prueba no identifica la causa del fallo intermitente anterior al marcar «Estoy listo».
+
+La [migración de cierre](../../supabase/migrations/20261229084732_commercial_game_finished_at.sql) registra la fecha en las nuevas finalizaciones. La [prueba SQL](../../supabase/tests/20261229084732_commercial_game_finished_at.test.sql) verifica el contador del panel, la inserción de respaldo, la fecha explícita y el reintento sobre una fila histórica. Las pruebas antitrampas fijan la hora del cierre para diferenciar un envío al cumplirse una hora de otro un segundo después.
+
+El [control de la mano](../../e2e/helpers/qa-etapa3.ts) ahora exige una fecha de cierre. La segunda prueba de seis jugadores pasó en un intento de 160,73 s. Hubo una grabación, 18 apuestas, dos premios y ninguna referencia duplicada por usuario. El contador diario incluyó la nueva partida y la anterior conservó su fecha vacía.
+
+En una comprobación posterior del mismo día se volvieron a combinar las ramas locales. Pasaron 3.830 pruebas web en 267 suites y las 17 pruebas del lanzador de navegador. Jest incluyó el control de visibilidad de la pantalla y la verificación local de los permisos de voz. La ejecución posterior de `pnpm test:coverage:strict` confirmó 3.830 pruebas web y 3.240 del motor con las cuatro métricas al 100 % sobre 358 y 71 archivos de producto, respectivamente. El informe separa las 1.889 pruebas de recuperación con PostgreSQL. Los 43 archivos SQL y el ensayo de restauración pasaron después de excluir de la detección las manos que siguen en revisión por caída. Los resultados se obtuvieron con cambios locales.
+
+Con la [validación del recibo de cada premio](../../supabase/migrations/20261229123038_validar_recibo_premio.sql), el 29 de diciembre de 2026 se ejecutó `pnpm test:integration` en la copia local de `ada3f015` con los cambios en desarrollo. Pasaron 3.240 pruebas del motor y, en la ejecución de integración, 1.891 casos con PostgreSQL, 47 archivos SQL del ensayo con restauración, 14 independientes y 22 de pgTAP con 286 aserciones. Los dos casos nuevos de ID-27 se probaron también sobre `c06a35fe` con solo la corrección de premios, junto con 36 archivos de pruebas SQL. El motor retuvo el pozo y emitió una sola alerta por liquidación ante una comisión ausente o un segundo titular de la misma referencia.
+
+En la edición comercial, [la prueba con dos conexiones](../../supabase/tests/20261229125133_compatibilidad_premio_comercial_races.test.sql) verificó que, al repetir la misma operación desde la versión anterior, se devuelve el recibo original sin abonar de nuevo el premio. Cuando el cierre de la partida se confirmó primero, la solicitud pendiente terminó sin mover el saldo. Al enfrentar el pago de toda la partida con un pago por ganador, solo se aplicó la primera solicitud en ambos órdenes, incluso con destinatarios distintos. La [prueba de compatibilidad](../../supabase/tests/20261229125133_compatibilidad_premio_comercial.test.sql) verificó también un abono neto histórico y el reparto entre dos ganadores.
+
+Se repitió el [ensayo comercial de carga](../admin/seguimiento-rendimiento-summary-replays.md) después de corregir los reintentos. Se conciliaron los 231.000 asientos de 25.000 manos de siete jugadores, 4.000 solicitudes de recarga y retiro y 1.000 transferencias. Los 50 reintentos de premio y los 1.000 de transferencia dejaron intactos los saldos. El resumen de repeticiones tuvo un percentil 95 de 141,887 ms en PostgreSQL local. Las cinco conciliaciones tardaron entre 922 y 1.001 ms. Los seis análisis de integridad tardaron entre 470 y 586 ms y produjeron en conjunto 2.000 avisos únicos, 1.000 de ellos críticos. Estos tiempos excluyen la red y el navegador.
+
 ### Propiedades y mutaciones
 
 Las dos ediciones usan `fast-check` 4.11.1 y StrykerJS 10.2.0 con Node 24. Se comprobó la carga de los generadores tanto en Jest 30 como en Vitest 5. La semilla predeterminada es `20261222`. Cada propiedad ejecuta 100 ejemplos en los PR y 1.000 por la noche. Conservar la semilla, la ruta de reducción y el contraejemplo mínimo junto con el nombre del caso. Repetir **solo** la propiedad que falló, porque otra propiedad puede interpretar la ruta de forma diferente.
@@ -261,6 +371,8 @@ PROPERTY_SEED="$SEMILLA" PROPERTY_PATH="$RUTA" pnpm --filter web exec jest repla
 Las pruebas detectaron 148 mutaciones dirigidas en estable y 146 en Beta 1, incluidas las que alteran el cobro parcial, la sustitución del titular y la lectura de saldo durante el cobro. Incluyen el residuo del reparto, las cartas de un espectador, la reconexión a los 59 segundos, la identidad del transporte y la operación financiera. En `MesaRoom` las pruebas detectaron un vencimiento obsoleto, la pérdida del reloj tras recuperar una sesión, la aceptación de una respuesta sin acuse, la omisión del recibo obligatorio y un segundo pago simultáneo. También detectaron cambios de titular, cargos sin saldo, turnos a jugadores en espera, pérdida de prioridad de la Mano y revelaciones sin avance al volver durante la gracia. Los nuevos casos detectan una sanción sin titular, una apuesta fraccionaria superior al saldo, la sustitución del autor de una respuesta y la entrega del principal durante la gracia de otro rival. Beta comprueba el cupo de nuevo al confirmar el pago. El servicio financiero rechazó asientos duplicados, saldos que no enlazan y saldos finales incoherentes. Beta también rechazó una centésima adicional.
 
 Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 22 del reparto y 31 adicionales del presupuesto de mano en Beta. En ambas ediciones sobrevivió una mutación equivalente en `splitAmount`. Si se suprime el retorno anticipado para cero destinatarios, el `map` vacío sigue devolviendo una lista vacía. La división y el resto no se utilizan. El control exige la misma función, posición, operador y sustitución. Cualquier otro superviviente, espera agotada, ausencia de cobertura o fallo del ejecutor invalida el resultado. Las reglas del resto de los dominios aún requieren campañas más amplias. El generador de Babel falló al instrumentar `MesaRoom.ts` y `PotManager.ts`. Para esos archivos se introducen cambios dirigidos en una copia temporal y se exige que falle la aserción prevista. A `MesaRoom.ts` le corresponden 52 en estable y 50 en Beta 1.
+
+El 28 de diciembre, `pnpm test:mutation` detectó las 155 mutaciones dirigidas de la rama comercial de integridad. Los controles pasaron antes de alterar la copia temporal. Las cinco pruebas nuevas de E-008 detectaron el cierre de colas antes que las salas, la pérdida de asientos, la salida sin esperar la captura, el cambio de un aporte y la omisión del cierre en la base.
 
 ### Qué se corrigió al reproducir los fallos
 
@@ -280,6 +392,63 @@ Stryker detectó 35 mutaciones de lectura y privacidad de replays por edición, 
 - La reconexión web exige que la reserva guardada corresponda al usuario actual. Una reserva antigua sin titular requiere volver a elegir mesa. En estable, publicar el motor antes de la web para que `lookup-player` devuelva el `requestId` que comprueba el cliente nuevo. El motor admite clientes anteriores.
 - El reintento de una transferencia conserva su referencia al cerrar y abrir el diálogo en la misma sesión de la pestaña. Si se recarga la página tras perder la respuesta, comprobar el historial antes de repetir la operación. La referencia en memoria no sobrevive a la recarga.
 
+- Al reiniciar, el cierre de las conexiones podía sustituir la captura de tres jugadores por otra con uno solo y sin turno. El motor conserva la captura pendiente de escritura y espera su resultado. En un abandono con devolución, confirma también el cierre para que la partida devuelta deje de figurar entre las recuperables.
+
+### Ensayos de dinero e integridad en la edición comercial
+
+El 29 de diciembre de 2026 (UTC), el primer ensayo en un clon vacío se detuvo en el panel. Había doce partidas terminadas y ninguna repetición. Tras añadir la preparación de ID-36, un nuevo clon sobre `ada3f015` con los cambios locales de integridad, registro y notificaciones completó los 71 casos de navegador en un intento por caso. ID-36 quedó registrado por separado. La vista de detalle de una repetición respondió en móvil, tableta y escritorio con los dos temas.
+
+Al cierre se conciliaron 94 movimientos de 39 billeteras con los saldos inicial y final de cada asiento. Las seis transferencias tuvieron un débito y un crédito del mismo importe. Las dos recargas de prueba, en espera y durante el pique, se correspondieron con sus aprobaciones y abonos. No quedaron diferencias de saldo, referencias repetidas por cuenta ni plazas ocupadas. El incidente creado por la prueba del panel quedó en revisión manual, como se esperaba.
+
+La preparación y el recorrido de navegador finalizaron sin avisos de `Wake Lock error`. La ruta de voz devolvió HTTP 500 en el clon sin credenciales de LiveKit. Los casos anteriores acreditan la interfaz y los movimientos en el clon. La certificación por commit y la prueba de audio en vivo se realizan por separado.
+
+En la rama de integridad del 28 de diciembre pasaron en local 3.675 pruebas web, 3.187 del motor y 1.889 de recuperación con PostgreSQL. El informe combinado comprobó que los 1.889 casos separados correspondían exactamente a los que se omiten sin base de datos. La cobertura de producto incluyó los archivos nuevos y alcanzó el 100 % en las cuatro métricas. La prueba de alertas con siete cuentas, los cuatro recorridos de transferencias y los dos [reinicios con tres jugadores](#caída-y-reinicio-con-tres-o-siete-jugadores-en-chromium) se ejecutaron por separado en clones aislados. La certificación por commit requiere repetir la matriz completa sobre la versión que se vaya a publicar.
+
+Con el clon local del esquema comercial, `pnpm test:e2e:local browser` incluye los siguientes recorridos. Usar cuentas sintéticas y un árbol limpio. Estos casos no sustituyen las diez vueltas multijugador de la matriz completa.
+
+- [Aprobación de recargas](../../e2e/admin-recargas.spec.ts). Un administrador con segundo factor aprueba dos solicitudes de $20.000. La primera se envía desde la sala de espera. La segunda espera a que el jugador reciba dos cartas de pique. Antes de cada aprobación se verifica que el comprobante no haya generado crédito. Después se cotejan el titular, el importe, el revisor y la referencia del asiento con la solicitud y la decisión auditada. Se exige un solo abono por solicitud y que el jugador vea el saldo sin recargar la página. El cierre temprano sin repetición se prueba por separado en el lote 12.
+- [Identidad de la mesa](../../apps/game-server/src/services/__tests__/SupabaseBoundary.test.ts). El motor busca un único nombre activo antes de repartir y conserva la mesa asignada al cerrar la mano, incluso si cambia de nombre. Si el nombre está desactivado o hay varias coincidencias activas, la mano no empieza. Para mesas abiertas desde la sala que no figuran en el catálogo, la migración comercial añade `reserve_temporary_game_table`. La [prueba SQL](../../supabase/tests/20261228213124_game_integrity.test.sql) comprueba que dos motores reciban el mismo identificador privado sin publicar otra mesa ni reactivar una deshabilitada. Aplicar la migración antes de actualizar el motor.
+- [Transferencias entre dos cuentas](../../e2e/transferencias.spec.ts). El interruptor general permanece apagado. Cada prueba añade y retira solo sus dos cuentas. Comprueba el saldo de la mesa, la billetera abierta y los pares de asientos. Dos variantes cubren Realtime y la desconexión del canal de la billetera. Una tercera repite diez veces la misma orden sin entregar el recibo al navegador, agota el cupo y comprueba que el reintento devuelve un único par de asientos. La cuarta recarga la página con saldo cero y recupera el recibo por consulta. En ambas simulaciones de corte debe poder abrirse un formulario vacío después de cerrar el resultado. El recorrido de recargas de saldo se verifica por separado.
+- [Cuota de consultas por emisor](../../supabase/tests/20261229015051_transfer_lookup_limits.test.sql). Aplicar la [migración](../../supabase/migrations/20261229015051_transfer_lookup_limits.sql) antes de probar web y motor. Dos sesiones disputan la última de diez búsquedas por minuto. El ensayo verifica caducidad, permisos y compatibilidad.
+- [Directorio y uso compartido de dispositivos](../../supabase/tests/20261229051314_admin_shared_device_directory.test.sql). Con 1.206 perfiles sintéticos se comprueban el segundo factor, relaciones caducadas, credenciales repetidas de un mismo titular y búsquedas por nombre, apodo, teléfono e identificador. La lista final debe contener exactamente los 1.204 jugadores en 25 páginas, sin administradores ni duplicados, incluso cuando las fechas coinciden o faltan. El ensayo verifica que se conserven los saldos y las sanciones.
+- [Clasificación y apertura de expedientes](../../supabase/tests/20261229055336_collusion_reviews_races.test.sql). El 29 de diciembre de 2026 (UTC) pasaron 42 archivos SQL y la restauración del clon comercial. Dos sesiones con segundo factor esperaron por el mismo aviso y obtuvieron el mismo expediente. Un fallo provocado al auditar revirtió el cierre y la apertura. Se verificaron los recuentos de 30 días sin mezclar motivos ni clasificar retroactivamente los cierres antiguos. Chromium recorrió el aviso, el expediente y el enlace de regreso a 390 píxeles de ancho sobre `ada3f015` con los cambios locales. La prueba dirigida se ejecutó fuera de la certificación de tres ensayos consecutivos.
+- [Del resumen a la alerta](../../e2e/admin-integridad.spec.ts). El 29 de diciembre de 2026 (UTC) pasaron los 41 archivos SQL con restauración y el recorrido dirigido en Chromium sobre la base `ada3f015` con los cambios locales. En 12,97 segundos, un administrador con segundo factor encontró las dos cuentas de siete con dispositivo compartido, buscó por apodo y resolvió un único aviso crítico entre 250 posteriores. Las billeteras conservaron su saldo. La coincidencia de dispositivo se inyectó con la RPC de servicio. La prueba de componente usó dos respuestas del clon en seis anchos entre 320 y 1.280 píxeles.
+- [Alertas de integridad](../../supabase/tests/20261228213124_game_integrity.test.sql). El ensayo SQL comprueba permisos y privacidad, señales y umbrales, una auditoría que falla y dos barridos simultáneos que compiten por la misma alerta. Para la [señal de tres cuentas](../security/mejoras_anti_colusion.md#12-revisión-de-partidas-cerradas) compara importes, orden de los envíos, un recibo sin abono verificable, el límite de una hora y las anulaciones. El 29 de diciembre (UTC) pasaron los 38 archivos SQL del ensayo comercial con restauración y 3.690 pruebas web. La prueba de componente en Chromium utilizó la respuesta del clon local y transporte simulado. Los tres enlaces apuntaron a los historiales correctos sin desbordamiento a 320, 360, 390, 768 y 1.280 píxeles de ancho.
+- [Conciliación comercial](../../supabase/tests/20261229044902_commercial_ledger_reconciliation.test.sql). El clon tiene 1.205 cuentas. Se prueban permisos, diferencias opuestas, referencias repetidas, discontinuidades, comisiones ausentes y envíos sin recibo o con un abono incorrecto. Las vistas de prueba cambian el importe de una recarga y simulan nueve anomalías de retiro sin modificar el libro mayor. La [prueba concurrente](../../supabase/tests/20261229044902_commercial_ledger_reconciliation_races.test.sql) enfrenta dos aprobaciones de una recarga mientras otra sesión concilia. Se exige una sola decisión auditada, un abono y cero falsas alarmas. También se comprueba que dos barridos simultáneos registren una sola vez cada alerta. La [revisión del motor](../../apps/game-server/src/cron/__tests__/integrityCheck.test.ts) comprueba lecturas incompletas, reintentos y notificaciones.
+- [Rendimiento y conciliación](../admin/seguimiento-rendimiento-summary-replays.md). El parámetro opcional `--benchmark` de `rehearse.py` usa una base adicional de solo ensayo. Comprueba 2.000 recargas, 2.000 retiros, 25.000 partidas, 1.000 transferencias y 1.050 reintentos entre premios y envíos. Contrasta el resumen del administrador con el del motor y verifica la continuidad de los 231.000 asientos. El 29 de diciembre de 2026 (UTC) pasaron los 43 archivos de pruebas SQL y el ensayo de restauración. Los cinco barridos financieros tardaron de 887 a 1.008 ms con mediana de 949 ms. Seis análisis seguidos de colusión conservaron los saldos y las solicitudes sin duplicar alertas.
+
+El 29 de diciembre de 2026 (UTC), en un clon comercial sobre `ada3f015` con los cambios locales, la prueba de ambas recargas pasó en un intento de 112,49 s. La mano terminó en la mesa original con una sola repetición. Al salir no quedaron asientos ocupados ni referencias duplicadas por jugador.
+
+En el mismo clon se simuló un retiro aprobado sin débito. La diferencia neta entre las billeteras y el libro mayor seguía en cero. En Chromium a 360 × 800 píxeles, el panel pasó de «Sin diferencias» a «Movimientos por revisar» e identificó una solicitud afectada. Dos revisiones del motor produjeron una sola alerta crítica y una sola entrada de auditoría. Los saldos se conservaron. Esta prueba dirigida requiere un clon desechable y queda fuera de la serie de certificación.
+
+### Tres mesas simultáneas y moderación
+
+La [prueba de regreso a una mesa llena](../../e2e/carga-mesas.spec.ts) reúne dos jugadores en contextos independientes de Chromium y otros cinco por WebSocket. Cierra las dos pestañas a la vez, espera ambas reservas y comprueba que una octava cuenta no pueda entrar. Los titulares vuelven desde pestañas nuevas sin reutilizar el token de la mesa. Los cinco clientes confirman siete asientos conectados, sin las sesiones antiguas y con los mismos saldos. Por último, ambos titulares salen por el menú y los cinco clientes que quedan confirman la liberación de los puestos.
+
+El 28 de diciembre de 2026 pasaron diez repeticiones locales consecutivas de este caso en Chromium con un solo trabajador y sin reintentos. El resultado es una comprobación dirigida y no sustituye la certificación por commit.
+
+La prueba del [límite de sincronización](../../e2e/carga-mesas.spec.ts) envía tres grupos de doce peticiones en menos de un minuto. Comprueba que se respondan diez por grupo, que el rival reciba su propia respuesta y que se pueda cambiar el estado de preparación. Al reconectar, el titular conserva el asiento y puede solicitar la configuración de inmediato. Los dos saldos se mantienen. Solo se guardan una señal y un aviso, sin sala, partida, fase, cartas ni identificador de la conexión.
+
+El 29 de diciembre de 2026 (UTC) pasaron los tres casos de ese archivo en el mismo clon comercial, sin reintentos. El regreso a la mesa llena tomó 14,82 s, la prueba del límite 19,63 s y la de tres mesas 117,73 s. Al cierre, la conciliación de 36 cuentas y 68 movimientos dio una diferencia de cero. Hubo 35 depósitos de prueba, 24 apuestas, tres devoluciones, tres premios y tres comisiones. No quedaron plazas reservadas ni referencias repetidas por usuario.
+
+El [ensayo de carga](../../e2e/carga-mesas.spec.ts) se ejecuta en la vuelta multijugador. Conecta 21 clientes del SDK de Colyseus al motor local con Redis y PostgreSQL. Espera a que las tres mesas tengan siete jugadores y corta la conexión de quien tiene el turno en cada una. La reentrada debe conservar el asiento y la mano. Después de completar el reparto comprueba las 28 cartas únicas de cada baraja. El cierre exige por mesa siete piques, una apuesta sin rival, su devolución, un premio y una comisión. Cada uno de los siete clientes debe ver los saldos de los siete participantes.
+
+El 28 de diciembre, en el clon comercial, el segundo ensayo completo dejó estas medidas en el adjunto de Playwright `latencias-ms`. Los tiempos abarcan la entrada a la mesa, la reentrada desde el intento de conexión hasta recuperar turno y cartas, y la propagación de cada jugada hasta que los siete clientes reciben el cambio de turno o fase. Se comprueba el estado cada 10 ms. La muestra de reconexiones es pequeña.
+
+| Medición local | Muestra | Mediana | Percentil 95 | Máximo |
+|---|---:|---:|---:|---:|
+| Entrada | 21 | 47,6 ms | 118,0 ms | 153,9 ms |
+| Reconexión | 3 | 49,7 ms | 53,0 ms | 53,0 ms |
+| Jugada | 42 | 51,0 ms | 71,0 ms | 174,2 ms |
+
+En el clon de Beta 1, sobre `665ec027`, se repitió la carga con un guion temporal adaptado a la sesión de campaña y las fichas de bienvenida. El código de la rama quedó intacto. Las tres partidas cerraron con 54 movimientos, incluidos 21 abonos de bienvenida. Ninguna referencia se repitió y las 21 billeteras conciliaron. El percentil 95 de 42 jugadas fue de 61,6 ms y las tres reconexiones terminaron en 59,4 ms o menos.
+
+El [recorrido de administración](../../e2e/admin-pique.spec.ts) usa tres navegadores de jugador y una sesión de administrador con segundo factor. La Mano vuelve a la partida automáticamente tras perder el enlace. Al pasar, el siguiente jugador cobra $4.000 de banda y recupera los $5.000 del pique. El tercero recibe la Mano, apuesta $5.000 y se comprueba la expulsión del cobrador desde el panel. La base devuelve la apuesta pendiente una sola vez y conserva la banda. El jugador retirado ve que ya no ocupa el asiento y los otros dos regresan a la sala. El panel no recibe cartas.
+
+En el [lote 14](../../e2e/qa-etapa3-lote14.spec.ts), cuatro jugadores descartan de una a cuatro cartas. Antes de entregar el primer reemplazo se corta la conexión de la Mano. Al reconectarla se verifica que quien sigue todavía espere sus cartas, que la Mano mantenga sus tres cartas retenidas y que los cuatro jugadores reciban manos privadas y sin duplicados. Pasó con el motor y la web comerciales en el clon local.
+
+Estos ensayos de desarrollo no acreditan la latencia de la red pública, la voz ni la certificación de tres ejecuciones completas de un commit.
+
 ### Escenarios y evidencias
 
 El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificadores de [GAME_SCENARIOS.md](../game/GAME_SCENARIOS.md) y exige por cada uno una prueba concreta aprobada en el informe de Vitest. Si se añade o se retira una regla, actualizar la relación en esa edición. El control encontró una prueba aprobada para cada uno de los 18 identificadores de estable y los 21 de Beta 1. Queda por verificar cada variante y los recorridos completos en navegador. E-014 aparece en el cuerpo del documento. E-018 cambia de significado según la edición. La tabla incluye otras pruebas relacionadas.
@@ -289,9 +458,10 @@ El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificad
 | Ambas | E-001, E-002, E-005, E-007 · paso, canto, cruzado y recogida | `MesaRoom.test.ts`, `e2e/qa-etapa3-lote13.spec.ts` |
 | Ambas | E-003, E-004, E-017 · juego simultáneo y destino del pique | `JuegoValidation.test.ts`, `MesaRoom.test.ts`, `e2e/qa-etapa3-lote14.spec.ts` |
 | Ambas | E-006 · siete jugadores | `DeckManager.test.ts`, `e2e/qa-etapa3-lote17.spec.ts` |
-| Ambas | E-008 · caída y revisión manual | `CrashRecoveryService.test.ts`, `recovery-e2e.pg.test.ts`, `20260713040000_game_recovery_idempotent_refunds.test.sql` |
+| Comercial | E-008 · reanudación, vencimiento y revisión | `CrashRecoveryService.test.ts`, `recovery-e2e.pg.test.ts`, `20261228185048_automatic_game_recovery.test.sql`, [caída y reinicio en Chromium](../../e2e/caida-servidor.e008.ts) |
 | Ambas | E-009 · empate y reparto | `invariants.test.ts`, `ShowdownCommand.test.ts`, lotes 15 y 16 |
 | Ambas | E-010, E-011 · moderación, cancelación, banda y rotación | `AdminCommand.test.ts`, `MesaRoom.test.ts`, `SupabaseFinancialFlows.test.ts` |
+| Comercial | E-010 a E-013 · expulsión, rotación y reconexión durante pique y reposición | `e2e/admin-pique.spec.ts`, `e2e/carga-mesas.spec.ts`, `e2e/qa-etapa3-lote14.spec.ts` |
 | Ambas | E-012, E-013 · reemplazo y gracia | `ReemplazoDescartePhase.test.ts`, `ConnectionManagerReconnection.test.ts`, `e2e/gameplay.spec.ts` |
 | Ambas | E-014, E-015, E-016 · transferencias, quórum y reapertura | `TransferCommand.test.ts`, `WaitingRoomBroke.test.ts`, `MesaRoom.test.ts`, lote 12 |
 | Estable | E-018 · Saldos y confirmación | `MesaRoom.test.ts`, `e2e/qa-etapa3-lote15.spec.ts` y ensayos de movimientos del ledger |
@@ -300,11 +470,21 @@ El control de [escenarios](../../__tests__/scenarios.mjs) extrae los identificad
 
 Las pruebas HTTP usan Express en el equipo local, con el montaje de Colyseus y las dependencias externas simuladas. Cubren los rechazos de acceso y la lectura interna de replays, los avisos y el estado del motor. Las de voz de comunidad simulan el transporte de LiveKit, incluyendo la publicación que termina después de soltar el micrófono.
 
-El ensayo principal con restauración pasó 32 archivos en estable y 57 en Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. En Beta 1 también pasaron los ensayos de Auth, REST, Storage y recuperación administrativa en un clon local, el cierre de altas y las cuotas de SMS de 30 y 0 en clones independientes.
+El ensayo principal con restauración pasó 37 archivos en la rama comercial de integridad el 28 de diciembre y 57 en la última ejecución documentada de Beta 1. En estable, dos sesiones concurrentes de PostgreSQL reclaman el mismo bono. Se comprueban el bloqueo, el rechazo del duplicado, un único asiento y el saldo conciliado. Los otros 36 se ejecutan por separado en cada edición. Pasaron los 14 independientes y los 22 de pgTAP (286 aserciones en estable y 257 en Beta). Los contratos históricos se adaptaron a la revisión manual sin reembolso automático, MFA y las restricciones de campaña. El entorno usa usuarios sintéticos y tablas auxiliares de Auth y Storage. En Beta 1 también pasaron los ensayos de Auth, REST, Storage y recuperación administrativa en un clon local, el cierre de altas y las cuotas de SMS de 30 y 0 en clones independientes.
 
 ### Evidencia de navegador y cierre
 
-El 23 de diciembre, `pnpm test:e2e:local once` aprobó 12 pruebas multijugador y 60 de navegador en cada edición, todas al primer intento. Los cierres corresponden a estable `8eff51b5` y Beta 1 `dcebfc3d`, antes de corregir el bloqueo por apuestas rechazadas. Los ensayos usan cuentas sintéticas y un clon local. El caso de supervisión comprueba que se han repartido cartas privadas a los jugadores mientras el espectador recibe solo información pública.
+El 23 de diciembre pasaron 12 pruebas multijugador y 60 de navegador en estable `8eff51b5` y en Beta 1 `dcebfc3d` con cuentas sintéticas y un clon local. El caso de supervisión comprueba que los jugadores reciben cartas privadas y el espectador solo ve información pública.
+
+El 25 de diciembre pasaron diez vueltas de doce pruebas multijugador y otros 60 casos de navegador por edición. Cada caso se ejecutó una vez por vuelta. Se verificaron aparte diez repeticiones de comunidad con Redis por edición.
+
+La [primera matriz de Beta 1](https://github.com/joseCarlos1342/Mesa_primera/actions/runs/51801663542) agotó los 20 minutos de ID-40 en la novena vuelta. En una nueva matriz del mismo commit, el caso tardó entre 158 y 160 segundos en cada vuelta. El informe original no identifica la operación que se bloqueó. Solo se repitió el trabajo SQL de esta segunda matriz por un límite de descarga de PostgreSQL previo a pgTAP. Estos resultados no acreditan tres cierres consecutivos.
+
+En ID-38, el motor da 30 segundos para responder a la validación simultánea. Al agotarse el plazo puede pasar automáticamente por los jugadores que falten. El ensayo observa una invitación y una respuesta por asiento en los cuatro navegadores y comprueba que los cuatro botones estén visibles antes de pulsarlos juntos. Solo cuenta los mensajes del motor. Si falla, consultar la fase en el informe y comprobar si otras matrices competían por memoria en el mismo equipo.
+
+ID-40 comprueba que seis jugadores mantienen sus asientos y la privacidad de sus cartas durante una recarga simultánea con la última apuesta del pique. Tras el empate verifica un único crédito y una comisión por ganador, y compara los premios netos y las comisiones. El empate programado es divisible. La propiedad E-009 de `invariants.test.ts` y las pruebas de `MesaRoom.test.ts` verifican quién recibe los centavos sobrantes. Si se interrumpe un paso, consultar `failurePhase`, `failedStep`, `failureFile` y `failureLine` del informe. Una fase ausente indica que no se pudo identificar. El registro solo admite etiquetas fijas de fase y omite los mensajes privados de Playwright.
+
+**Criterio de aceptación.** Ejecutar `pnpm test:e2e:local verify` desde el árbol limpio del candidato en su edición. Los informes de otra revisión, las ejecuciones parciales y la cobertura por sí sola no acreditan el cierre. No consta una serie certificada para `main` en `c06a35fe` ni para Beta 1 en `50fa1664` en el material revisado.
 
 El informe de producto vincula 18 identificadores de escenario en estable y 21 en Beta 1 a casos aprobados. Para cerrar un candidato hay que revisar los escenarios y mutaciones de esa edición, conservar la revisión independiente de los cambios críticos y completar tres ejecuciones consecutivas del mismo SHA. Cada ejecución exige el modo `full` con diez vueltas multijugador y la serie de navegador, además de cobertura, propiedades, integraciones y mutaciones. Una prueba sin requisitos, un reintento o una validación incompleta impiden certificarlo.
 
@@ -314,7 +494,7 @@ El informe de producto vincula 18 identificadores de escenario en estable y 21 e
 - Game server: el umbral oficial lo gobierna `apps/game-server`.
 - `MesaRoom` y sus fases son zona critica: cualquier cambio en flujo de juego, reconexion, payout o apuestas debe venir con pruebas especificas.
 - El roadmap detallado de cobertura web vive en `docs/testing/WEB_COVERAGE_ROADMAP.md`.
-- Frentes flojos actuales de game-server: `MesaRoom.ts` por volumen de reglas, `AdminCommand.ts`, `CrashRecoveryService.ts` y `notification-dispatcher.ts` por ramas de error/dispatch. `RecoveryService.ts` y `ReplayPhaseService.ts` no existen en el árbol actual y no deben usarse como objetivos.
+- Por su impacto operativo, priorizar las pruebas de regresión de `MesaRoom.ts` por volumen de reglas, `AdminCommand.ts`, `CrashRecoveryService.ts` y `notification-dispatcher.ts` por ramas de error/dispatch. `RecoveryService.ts` y `ReplayPhaseService.ts` no existen en el árbol actual y no deben usarse como objetivos.
 - Bitácora de mediciones y endurecimientos anteriores: `docs/archive/testing/coverage-log-2026.md`.
 - Gate operativo actual (fuente: `apps/web/jest.config.*` y `apps/game-server/vitest.config.ts`):
   - Web: `99%` statements, `91%` branches, `98%` functions, `99%` lines. Este control preserva el alcance del checkpoint 155 en statements, functions y lines.
@@ -325,17 +505,7 @@ El informe de producto vincula 18 identificadores de escenario en estable y 21 e
 
 ## Roadmap de Cobertura Web
 
-Para el esfuerzo de mediano y largo plazo sobre `apps/web`, usar como fuente viva:
-
-- `docs/testing/WEB_COVERAGE_ROADMAP.md`
-
-Ese documento define:
-
-- baseline real de coverage;
-- objetivo final y metas intermedias;
-- frentes de trabajo por dominio;
-- checklists por modulo;
-- procedimiento de ejecucion y checkpoints.
+La [guía de mantenimiento](WEB_COVERAGE_ROADMAP.md) conserva la estrategia y el historial. Los umbrales anteriores corresponden al control histórico de Jest y Vitest. La medición ampliada de producto exige cero elementos pendientes en cada métrica.
 
 ## Casos Sensibles Que Deben Mantenerse Cubiertos
 

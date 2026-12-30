@@ -1,6 +1,6 @@
 # Seguridad y Permisos del Administrador — Mesa Primera
 
-> **Versión:** 1.0 — _Abril 2026_
+> Revisión de permisos y despliegue del 28 de diciembre de 2026 · versión comercial.
 > **Audiencia:** Equipos de seguridad, auditores técnicos y desarrolladores que necesiten revisar los mecanismos de autorización, restricciones de acceso a datos y trazabilidad del perfil administrativo.
 > **Relacionado:** [ADMIN.md](ADMIN.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
@@ -187,21 +187,27 @@ WITH CHECK (
 );
 ```
 
-### Perfiles y sanciones · pendiente de despliegue
+### Validación de permisos por edición
+
+Las migraciones están integradas en `main`. Confirmar su aplicación y los permisos efectivos en el nuevo entorno comercial. La evidencia de la campaña corresponde a otra instalación. Ver [estado de publicación](../deployment/README.md#estado-de-la-campaña).
+
+Probar con jugador, administrador sin segundo factor y administrador con AAL2. Comprobar que se deniegan las acciones sensibles sin el nivel requerido, que la supervisión mantiene oculta la mano y que la consulta de una repetición se restringe al historial permitido. Verificar tanto las acciones web como las RPC y políticas aplicables.
+
+### Perfiles y sanciones
 
 `20261213000000_profile_privacy.sql` retira la lectura general de perfiles. La sesión puede leer su propia fila; para leer otras filas privadas necesita rol administrativo y AAL2. `search_player_aliases` y `my_player_friendships` no devuelven nombre real ni teléfono.
 
-La edición directa se limita a `username`, `full_name` y `avatar_url`. `sync_my_auth_profile` consulta Auth, `rotate_my_profile_device` genera el identificador y `set_player_ban` exige admin AAL2 y registra la sanción en la misma transacción. La prueba `supabase/tests/20261213000000_profile_privacy.test.sql` verifica estos límites en PostgreSQL desechable. No implica que la migración esté aplicada en producción.
+La edición directa se limita a `username`, `full_name` y `avatar_url`. `sync_my_auth_profile` consulta Auth, `rotate_my_profile_device` genera el identificador y `set_player_ban` exige admin AAL2 y registra la sanción en la misma transacción. La prueba `supabase/tests/20261213000000_profile_privacy.test.sql` verifica estos límites en PostgreSQL desechable.
 
-### Supervisión, difusiones y ajustes · pendiente de despliegue
+### Supervisión, difusiones y ajustes
 
 `admin-guard.ts` comprueba el nivel actual de la sesión, no el nivel al que podría ascender. Se requiere admin con AAL2 para emitir tokens de supervisión, enviar o consultar difusiones y ajustar reclamos. Si falla la comprobación MFA, la acción se deniega.
 
-`20261213184434_admin_aal2_guards.sql` exige también AAL2 en las políticas de difusión y en `resolve_support_issue_adjustment`. La función interna no concede ejecución a clientes. Las notificaciones sociales se generan por RPC o triggers; el destinatario solo puede actualizar `read_at` e `is_read`. Ensayo local: `supabase/tests/20261213184434_admin_aal2_guards.test.sql`. Despliegue pendiente.
+`20261213184434_admin_aal2_guards.sql` exige también AAL2 en las políticas de difusión y en `resolve_support_issue_adjustment`. La función interna no concede ejecución a clientes. Las notificaciones sociales se generan por RPC o triggers; el destinatario solo puede actualizar `read_at` e `is_read`. Ensayo local: `supabase/tests/20261213184434_admin_aal2_guards.test.sql`.
 
-### Replays · pendiente de despliegue
+### Replays
 
-`20261213185901_replay_rpc_only.sql` retira las políticas de lectura directa de `game_replays` y los privilegios de `anon` y `authenticated`. El motor conserva la inserción y los clientes consultan las RPC de historial. La prueba homónima comprueba que ni siquiera un `GRANT SELECT` accidental exponga filas a jugadores o administradores. Este cambio no añade MFA a las RPC administrativas históricas ni está desplegado.
+`20261213185901_replay_rpc_only.sql` retira las políticas de lectura directa de `game_replays` y los privilegios de `anon` y `authenticated`. El motor conserva la inserción y los clientes consultan las RPC de historial. La prueba homónima comprueba que ni siquiera un `GRANT SELECT` accidental exponga filas a jugadores o administradores. Este cambio no añade MFA a las RPC administrativas históricas.
 
 ### Función auxiliar de verificación
 
@@ -289,6 +295,8 @@ aplica la misma separación mediante el primer segmento de `storage.objects.name
 
 La conexión de supervisión recibe un esquema vacío. El servidor excluye a los espectadores de los cambios de estado y las difusiones de juego. El mensaje `admin:overview` contiene el estado general y la lista de asistentes con identificador de sesión, alias y conexión. Los avisos de moderación viajan por separado. La prueba de integración conecta un jugador y un espectador, comprueba el estado inicial y posterior, y verifica que el espectador no reciba una revelación.
 
+En E-008 la sala en recuperación rechaza supervisión y solo admite identidades de jugador del grupo original. La función `resolve_player_recovery_room` solo informa del destino, el estado y el plazo a un participante de la mano abierta. La tabla `game_recovery_authority` tiene RLS y carece de permisos directos para los clientes y `service_role`. Las funciones de reanudación y devolución se ejecutan desde el motor.
+
 La sala privada de descarte recuperado no admite supervisión ni cuentas admin.
 `game_recovery_discard_actions` y `game_recovery_hand_steps` (descartes restantes
 y reparto de reemplazos) no conceden lectura directa ni a `service_role`:
@@ -334,28 +342,11 @@ El test E2E `e2e/admin-blindness.spec.ts` valida que el WebSocket del admin no f
 
 ### El ledger como fuente de verdad
 
-El ledger (`public.ledger`) es la tabla de registro histórico de todas las operaciones financieras. Su inmutabilidad está garantizada a nivel de base de datos mediante políticas RLS explícitas:
+El historial de `public.ledger` es de solo inserción. Las políticas `ledger_no_update` y `ledger_no_delete` no conceden acceso a filas para modificar o borrar. Al revisar permisos hay que comprobar también las demás políticas, los privilegios y las funciones con permisos elevados. RLS por sí sola no protege las operaciones de `service_role` ni las de una función `SECURITY DEFINER` ejecutada con un propietario que pueda omitirla.
 
-```sql
--- Migration: 20260328000000_immutable_ledger_and_replays.sql
-CREATE POLICY "ledger_no_update" ON public.ledger
-  FOR UPDATE USING (false);
+### Operaciones de saldo
 
-CREATE POLICY "ledger_no_delete" ON public.ledger
-  FOR DELETE USING (false);
-```
-
-`USING (false)` hace que la política se evalúe como falsa para todas las filas, bloqueando la operación para **todos los roles**, incluido el admin.
-
-### Único punto de entrada para mutaciones de saldo
-
-La RPC `process_ledger_entry()` es la funcion central que inserta entradas en el ledger. Corre como `SECURITY DEFINER`, serializa escrituras por usuario y valida:
-
-1. `direction` debe ser `'credit'` o `'debit'`.
-2. `p_amount_cents` debe ser mayor que cero.
-3. Si la operación es un débito, el balance resultante (`v_new_balance`) no puede ser negativo.
-4. Actualiza `wallets.balance_cents` en la misma transaccion para mantener sincronia.
-5. En su version actual admite tambien `transfer` y `bonus` como tipos validos.
+Las RPC financieras, entre ellas `process_ledger_entry` y `award_pot`, registran el asiento y actualizan `wallets.balance_cents` dentro de la misma transacción. Cada operación usa una referencia estable para que un reintento recupere el resultado confirmado una sola vez. No se permiten saldos negativos. Una corrección exige un asiento inverso con referencia propia. Si falta la confirmación, el motor conserva las fichas anteriores.
 
 ### Consecuencia para el administrador
 
@@ -569,6 +560,25 @@ Si el rol temporal remoto `cli_login_postgres` falla, configurar `SUPABASE_DB_PA
 - El ajuste manual del admin usa `admin_adjust_user_balance`, una RPC con guard interno `public.is_admin()` que delega en `process_ledger_entry` sin exponer la primitiva financiera cruda.
 - RPCs legacy remotas como `record_ledger_entry`, si existen, quedan revocadas para clientes y limitadas a `service_role`.
 
+#### Referencias de dinero real
+
+La migración `20261216025709_referencias_dinero_real.sql` añade una etiqueta pública por operación. El UUID y la referencia de idempotencia siguen identificando la operación en las RPC. La referencia bancaria y los datos de pago permanecen separados del código visible.
+
+| Código de ejemplo | Alcance |
+|---|---|
+| `DEP-1`, `RET-1` | Solicitud de depósito o retiro. Una aprobación vincula el asiento al mismo número. Un rechazo conserva el número sin crear un asiento. |
+| `TRF-1` | Envío desde billetera o mesa. El emisor y el receptor consultan el mismo código en su propio movimiento. Los reintentos usan el mismo UUID de operación. |
+| `AJU-1`, `COMP-1`, `REE-1` | Ajuste, compensación aprobada por investigación y reembolso sin mano, respectivamente. |
+| `BON-1` | Bono con asiento confirmado. La migración conserva las reglas de pago. En el esquema local de diciembre de 2026, `claim_bonus` solicita el tipo `bonus` y `process_ledger_entry` lo rechaza. |
+| `J-1`, `M-1`, `SAL-1` | Jugador, mesa de catálogo y sala del motor. Si el nombre no identifica una única mesa activa, se muestra la sala. |
+| `MAN-27`, `MAN-27/3` | Mano y tercer asiento de la mano. Los reembolsos de juego también llevan este formato. |
+| `CAS-1`, `INV-1`, `INC-1` | Caso de soporte, investigación e incidente de recuperación. El chat, los reclamos y la ayuda en mesa comparten la serie de casos. |
+| `ALE-1`, `SAN-1`, `AUD-1`, `DIF-1` | Alerta, sanción, registro de auditoría y difusión. |
+
+Cada serie empieza en 1 y puede tener saltos tras una reversión. Al instalar, se numeran los perfiles de jugador por antigüedad, las mesas activas por posición, las manos abiertas por identificador y las solicitudes pendientes por fecha. Los movimientos anteriores conservan sus identificadores. La instalación no modifica saldos ni asientos.
+
+La tabla `tracking_references` tiene RLS y carece de permisos directos para los clientes. La RPC `tracking_labels` limita la consulta a 500 identificadores por lote y aplica los permisos del solicitante. Solo el motor puede registrar una sala. El panel requiere segundo factor para resolver un código y solo puede localizar manos finalizadas. La política restrictiva `admin_ledger_finished_games` aplica el mismo límite a las consultas directas del panel sobre el ledger, incluso por UUID. En Consultas, `trf1` y `TRF-1` recuperan los dos asientos. Para buscar el apodo homónimo se usa `@trf1`.
+
 ### 11.9 Superficie RPC interna reducida
 
 **Descripción:** Funciones internas de trigger y agregados financieros aparecían como ejecutables desde roles cliente por grants heredados de PostgreSQL.
@@ -606,14 +616,11 @@ solo en Pro o superior).
 
 ## 12. Modelo de Amenazas y Defensas
 
-### Anti-colusion actual
+### Revisión de colusión en la edición comercial en pruebas
 
-El sistema actual no hace bloqueo preventivo en tiempo real, pero si tiene deteccion operativa activa:
+Cada dos horas, `apps/game-server/src/cron/antiCollusion.ts` llama a `scan_game_integrity()`. Analiza siete días de partidas cerradas y registra las [señales de coincidencia](../security/mejoras_anti_colusion.md#12-revisión-de-partidas-cerradas). Los movimientos y dispositivos aportan contexto. Una familia puede compartir un equipo.
 
-- `apps/game-server/src/cron/antiCollusion.ts` ejecuta un cron cada 2 horas.
-- Llama a la RPC `detect_potential_collusion(threshold := 10)`.
-- La RPC analiza coincidencia de parejas en partidas de los ultimos 7 dias y marca pares con superposicion mayor al 80%.
-- Cuando encuentra casos, emite alertas operativas y registra eventos en `admin_audit_log` para revision manual.
+El panel y la RPC exigen un administrador con segundo factor. Para abrir un expediente se verifican las dos o tres cuentas, la referencia del aviso y, si corresponde, la partida finalizada. El expediente conserva la referencia histórica sin copiar el estado de juego. La decisión queda auditada y no aplica sanciones ni mueve fondos. Dos revisores del mismo aviso no pueden sobrescribir la decisión inicial.
 
 ### Amenazas consideradas y mitigaciones activas
 
@@ -644,4 +651,4 @@ El sistema actual no hace bloqueo preventivo en tiempo real, pero si tiene detec
 *Ver también:*
 - [ADMIN.md](ADMIN.md) — Guía funcional completa del administrador.
 - [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md) — Referencia técnica de server actions, RPCs y tipos.
-- [plan_primera.md](../../plan_primera.md) — Contexto arquitectónico y decisiones de diseño originales.
+- [Plan original de Mesa Primera](../archive/audits/plan_primera_v3.md) · referencia histórica.

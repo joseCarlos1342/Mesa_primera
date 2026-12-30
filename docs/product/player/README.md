@@ -1,6 +1,6 @@
-# Guía del Jugador
+# Guía del jugador · versión comercial
 
-Base documental para tutoriales, soporte y futuros videos del recorrido del jugador en Mesa Primera. Esta guía describe la interfaz actual desde el registro hasta la entrada a la mesa, y prioriza los flujos confirmados en la aplicación sobre supuestos de producto.
+**Versión comercial.** El registro y los pagos dependen de la configuración del destino. Las recargas aprobadas actualizan las fichas en mesa. El envío entre jugadores queda limitado al piloto hasta su validación. Consulta las [rutas disponibles](../ROUTES.md) y el [estado de la edición](../../README.md) antes de preparar instrucciones de soporte.
 
 ## Alcance
 
@@ -65,6 +65,10 @@ La experiencia del jugador vive dentro de un layout común con cabecera, navegac
 - Botón `Notificaciones`: abre la lista de avisos con el número sin leer.
 - Botón para activar notificaciones push, solo mientras el permiso del navegador no se ha decidido.
 
+Al abrir la campana, espera a que termine la carga. Si falla, pulsa `Reintentar`. Los avisos recibidos mientras tanto siguen en la lista. Cerrar la campana conserva los avisos sin leer.
+
+`Marcar todas como leídas` actualiza los avisos que confirma el servidor. Los que llegan después siguen sin leer. `Borrar` retira el aviso cuando se confirma la eliminación. Si falla, el aviso sigue disponible para volver a intentarlo. `Abrir` lleva al destino aunque falle el borrado.
+
 `Cerrar sesión` ya no está en la cabecera: vive al final del `Perfil` y pide confirmación.
 
 ### Navegación inferior
@@ -100,7 +104,7 @@ La billetera es uno de los recorridos más importantes porque condiciona el acce
 - Visualización del saldo.
 - Acción principal `Cargar saldo`.
 - Acceso a `Retirar`.
-- Acceso a `Transferir` (hoja en 4 pasos: buscar por celular, confirmar jugador, monto y revisión).
+- Cuando está habilitado, acceso a `Transferir` (hoja en 4 pasos: buscar por celular, confirmar jugador, monto y revisión).
 - `Carga rápida` con montos fijos y `Otro monto`.
 - Entrada a `Historial` (con filtros `Todos`, `Cargas`, `Retiros`, `Transferencias`, `Otros`, agrupado por mes).
 - Detalle de cada movimiento en una hoja inferior (fecha, canal, saldo después, referencia y comprobante).
@@ -114,7 +118,7 @@ La UI actual permite recargar de dos formas:
 
 En el formulario de recarga actual, la app muestra estas condiciones operativas:
 
-- Destino de transferencia actual: Nequi `3125822841`.
+- Verifica el destino de la transferencia en el formulario antes de enviar dinero.
 - Monto mínimo: `$10.000 COP`.
 - Monto máximo: `$50.000.000 COP`.
 - Comprobante obligatorio.
@@ -122,7 +126,9 @@ En el formulario de recarga actual, la app muestra estas condiciones operativas:
 - Peso máximo del archivo: `5 MB`.
 - Campo opcional de nota.
 
-Cuando el envío sale bien, el mensaje de producto deja claro que la solicitud fue enviada y que la acreditación no es instantánea: se acredita después de validación.
+Al enviar el comprobante queda una solicitud en revisión. **Cuando el administrador aprueba la recarga**, el saldo del jugador sentado se actualiza automáticamente en la sala de espera o durante la mano. Puedes seguir en la mesa sin actualizar la página ni volver a entrar.
+
+Si falla el aviso, el saldo puede tardar en reflejarse hasta la siguiente sincronización en espera o al reconectar. Revisa el historial de Billetera y conserva la referencia para soporte. Evita repetir la solicitud por un retraso en pantalla.
 
 ### Retirar saldo
 
@@ -136,17 +142,9 @@ Este flujo debe explicarse siempre como un proceso de solicitud, no como una sal
 
 ### Transferir saldo
 
-La transferencia existe en dos contextos:
+El envío está sujeto a habilitación. En el piloto, puedes enviar desde Billetera si estás fuera de mesa. En la mesa se permite en la sala de espera sin cuenta atrás o al esperar la próxima partida. No se puede enviar mientras participas en la mano.
 
-- Desde la billetera.
-- Desde la mesa de juego.
-
-Reglas visibles hoy:
-
-- Monto mínimo: `$1.000`.
-- No puede exceder el saldo disponible.
-- Requiere confirmación final.
-- Se presenta como una acción irreversible.
+Elige al jugador y revisa los datos antes de confirmar. El envío es irreversible. El importe va de $1.000 a $500.000, en múltiplos de $1.000, sujeto al saldo y a los [límites diarios](../../finance/transferencias-protocolo.md).
 
 ### Historial y estados
 
@@ -240,13 +238,19 @@ La Mano recibe `+1` solo para el desempate. Si el empate continúa, se divide el
 
 La sección `Estadísticas` se abre desde `Inicio` y desde `Perfil`. Tiene dos pestañas: `Mis números` (partidas, porcentaje de victorias, racha, manos especiales Segunda/Chivo/Primera con sus cartas y `Bono del mes`) y `Ranking` (categorías `Partidas`, `Rachas`, `Especiales`, con la fila del jugador marcada como `Tú`).
 
+### Comunidad e invitaciones
+
+Desde Inicio o Mesas, «Busco mesa» muestra tu apodo y avatar a otros jugadores. Puedes invitar a alguien desde la sala de espera. La invitación vence a los 60 segundos. Al aceptarla, el servidor comprueba si queda plaza y si el saldo permite entrar.
+
+El chat global ofrece voz al mantener pulsado el botón para hablar. Al entrar en la mesa, el chat global se cierra y se usa el audio de la mesa. Consulta los [detalles de comunidad](../ROUTES.md#comunidad-de-jugadores).
+
 ### Amigos
 
 La sección `Amigos` sirve para:
 
 - Ver contactos con su estado en texto (`En línea`, `En partida`, `Desconectado`).
 - Gestionar solicitudes (`Aceptar` / `Rechazar`).
-- Agregar nuevos amigos con el botón `Agregar` (búsqueda por nombre, apodo o celular).
+- Buscar por apodo en `Jugadores` o tocar el avatar de otro jugador en la mesa para enviar o aceptar una solicitud.
 - Enviar `Mensaje` (chat a pantalla completa en móvil) e `Invitar` a jugar.
 - Cambiar el apodo de un amigo.
 - Eliminar un amigo, con confirmación.
@@ -348,16 +352,9 @@ La experiencia de mesa añade dos condiciones importantes:
 
 ### Requisitos técnicos de la puerta de entrada
 
-Antes de entrar a la mesa, la app comprueba el entorno y bloquea si algo obligatorio falta:
+La mesa comprueba la conexión segura, la compatibilidad del navegador, WebSocket y el almacenamiento. Si algo impide entrar, abre el enlace en el navegador del sistema y revisa el aviso. Puedes volver a la lista de mesas.
 
-- `Conexión segura`: la página debe abrirse por HTTPS.
-- `Navegador compatible`: se bloquean los navegadores in-app (Instagram, Facebook, TikTok, WhatsApp…). El mensaje indica abrir el juego en el navegador del sistema.
-- `App instalada`: se recomienda instalar la PWA. En iPhone/iPad es obligatoria, porque los avisos push solo existen dentro de la app instalada. La guía explica `Compartir → Añadir a pantalla de inicio` (iOS) o el menú `Instalar app` (Android).
-- `Conexión en tiempo real` (WebSocket), `Chat de voz` (WebRTC + micrófono), `Audio`, `Avisos de turno` (permiso de notificaciones), `Notificaciones push` y `Almacenamiento`: si el navegador no los soporta, se bloquea.
-- `Micrófono`: se solicita con `Permitir micrófono y avisos`. Si el jugador lo niega, el aviso indica habilitarlo en los ajustes del navegador.
-- `Dispositivo suficiente`: mínimo 2 núcleos, 2 GB de memoria y 256 MB de heap disponible. Cuando el navegador no expone ese dato (Safari), no se bloquea.
-
-El botón `Volver a las mesas` sale de la mesa si el dispositivo no puede cumplir los requisitos.
+La instalación, el chat de voz, el micrófono, el audio y los avisos de turno son opcionales. Puedes jugar con los permisos denegados. En iPhone o iPad, instalar la aplicación permite recibir avisos compatibles. La comprobación de recursos del equipo es orientativa.
 
 ## 10. Acciones disponibles durante la partida
 
@@ -372,7 +369,7 @@ Se abre con el botón `Opciones de la mesa` (arriba a la izquierda, en sala de e
 - `Audio de jugadores`.
 - `Reglas del juego`.
 - `Llamar al admin`.
-- `Transferir saldo`.
+- `Transferir saldo`, si está habilitado y la fase lo permite.
 - `Cargar saldo`.
 - `Pantalla completa`.
 - `Abandonar partida`.
@@ -395,17 +392,15 @@ La salida de mesa pide confirmación (`¿Abandonar la mesa?` → `Sí, salir`) y
 
 Todas las confirmaciones del jugador (cerrar sesión, abandonar la mesa, eliminar amigo, cerrar mesa en el lobby) usan la misma hoja de la app: sube desde abajo en móvil y aparece centrada en pantallas grandes, con `Cancelar` y la acción en rojo. La app ya no usa ventanas nativas del navegador (`alert` / `confirm`) en la zona del jugador. Si otra persona inicia sesión con la misma cuenta, la mesa se cierra y el login muestra el aviso de sesión iniciada en otro dispositivo.
 
-## 11. Reconexion y continuidad
+## 11. Reconexión y continuidad
 
-La experiencia actual opera con una ventana de reconexión de `60 segundos`.
+Si pierdes la red, dispones de **60 segundos** de gracia para recuperar el asiento. La app intenta reconectarte. También puedes volver con la misma cuenta desde el enlace de la mesa. Cuando vence la reserva, la sala resuelve la salida según la fase de juego.
 
-Si el jugador pierde conexión:
+Si se cae el servidor y está habilitada la [recuperación automática](../../game/GAME_SCENARIOS.md#e-008-crash-recovery-con-roster-bloqueado), el motor comprueba la última jugada guardada y los saldos. El grupo tiene **120 segundos** desde que se detecta la caída para volver. Durante la espera no se puede apostar.
 
-- La app intenta preservar la sesión de la mesa.
-- Puede regresar usando el mismo enlace o la misma sesion.
-- Si no vuelve a tiempo, la sala aplica el flujo de expiracion correspondiente y el jugador pierde proteccion de reconexion.
+Si falta alguien y el servidor confirma la cancelación, verás «Partida cancelada». Solo verás un importe si hay una devolución acreditada a tu cuenta. Pulsa «Ver movimientos» para consultar el historial o «Volver a las mesas» para salir. Si la espera termina sin confirmación, comprueba tu saldo antes de volver a jugar. Los casos que el servidor no puede verificar pasan a revisión.
 
-## 12. Datos operativos confirmados hoy
+## 12. Valores de referencia de la edición comercial
 
 Resumen corto para tutoriales, soporte y material audiovisual:
 
@@ -416,7 +411,7 @@ Resumen corto para tutoriales, soporte y material audiovisual:
 - Capacidad máxima por mesa: `7 jugadores`.
 - Inicio de primera partida con `3` listos; luego con `2`.
 - Recarga manual entre `$10.000` y `$50.000.000`.
-- Transferencia mínima visible: `$1.000`.
+- Cuando se habilitan transferencias, el mínimo es de `$1.000`.
 - Reconexión disponible durante `60 segundos`.
 
 ## 13. Orden sugerido para futuros videos

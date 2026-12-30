@@ -85,6 +85,9 @@ async function gracefulShutdown(signal: string, requestedCode = 0): Promise<void
 
     try {
         await close("recuperación", () => crashRecoveryService.stop());
+        // false deja al proceso decidir cuándo salir. Colyseus debe esperar
+        // las devoluciones de onDispose antes de cerrar los demás recursos.
+        await close("salas", () => app.gracefullyShutdown(false));
         await close("voz", () => stopVoiceRemovals?.());
         const io = socketIo;
         if (io) {
@@ -114,6 +117,7 @@ async function gracefulShutdown(signal: string, requestedCode = 0): Promise<void
 
 process.on("SIGTERM", () => { void gracefulShutdown("SIGTERM"); });
 process.on("SIGINT", () => { void gracefulShutdown("SIGINT"); });
+process.on("SIGUSR2", () => { void gracefulShutdown("SIGUSR2"); });
 installCrashProcessHandlers({
     drain: (source) => { void gracefulShutdown(source, 1); },
 });

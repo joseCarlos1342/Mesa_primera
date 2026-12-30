@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Ayuda · Los 4 Ases</title>
+<style>
+@font-face{font-family:A;src:url(trabajo/recursos/assets/alegreya-normal.woff2);font-weight:100 900}
+@font-face{font-family:S;src:url(trabajo/recursos/assets/source-sans-3-normal.woff2);font-weight:100 900}
+body{margin:0;background:#080e0a}canvas{max-height:100vh;display:block;margin:auto}
+</style></head><body>
+<div id="guia" data-composition-id="guia" data-start="0" data-duration="47.5" data-width="1080" data-height="1920"><canvas width="1080" height="1920"></canvas></div>
+<script src="trabajo/recursos/assets/gsap.min.js"></script>
+<script src="escenas.js"></script>
+<script>
+window.__timelines = window.__timelines || {}
+if (location.protocol !== 'file:') {
+  const datos = nombre => fetch('trabajo/' + nombre + '.json').then(r => r.json())
+  Promise.all([datos('register-1'), datos('capturas/cajas')]).then(([escenas, cajas]) =>
+    preparar({ escenas, cajas, indice: 1, titulo: 'Crear su|cuenta', nombre: 'register-1', offset: 0, total: 8 }))
+}
+</script>
+</body></html>

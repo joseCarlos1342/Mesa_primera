@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Play, X } from 'lucide-react'
 import {
   formatTutorialDuration,
   getTutorialDefinition,
-  VISIBLE_TUTORIALS,
+  TUTORIAL_CATALOG,
   type TutorialKey,
 } from '../tutorialCatalog'
 import { TutorialVideoPlayer } from '../tutorials/TutorialVideoPlayer'
@@ -19,9 +19,11 @@ const ORIENTATION_LABEL = {
   mixed: 'Vertical y mesa horizontal',
 } as const
 
-export function TutorialDialog({ tutorial, onClose }: { tutorial: TutorialKey; onClose: () => void }) {
+export function TutorialDialog({ tutorial, onSelect, onClose }: { tutorial: TutorialKey; onSelect: (key: TutorialKey) => void; onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const definition = getTutorialDefinition(tutorial)
+
+  const next = TUTORIAL_CATALOG[TUTORIAL_CATALOG.findIndex(item => item.key === tutorial) + 1]
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -77,7 +79,8 @@ export function TutorialDialog({ tutorial, onClose }: { tutorial: TutorialKey; o
             <X className="size-5" aria-hidden="true" /> Cerrar
           </button>
         </div>
-        <TutorialVideoPlayer tutorial={definition} onClose={onClose} />
+        <TutorialVideoPlayer tutorial={definition} onClose={onClose}
+          next={next && { title: next.title, open: () => onSelect(next.key) }} />
       </div>
     </div>
   )
@@ -108,7 +111,7 @@ export function TutorialsSection({ onOpen }: TutorialsSectionProps) {
               Tutoriales
             </h2>
             <p className="mt-3 max-w-[44ch] text-base text-text-body-warm md:text-lg">
-              Sigue cada guía en video con subtítulos en español.
+              Escucha las guías con subtítulos en español o sigue los pasos por escrito.
             </p>
           </div>
           <div className="hidden gap-3 md:flex">
@@ -137,13 +140,13 @@ export function TutorialsSection({ onOpen }: TutorialsSectionProps) {
         className={`${styles.rail} mt-5 flex list-none flex-col px-5 sm:px-8 md:mt-10 md:scroll-px-8 md:flex-row md:gap-5 md:overflow-x-auto md:pb-6 lg:scroll-px-14 lg:px-14`}
         aria-label="Tutoriales disponibles"
       >
-        {VISIBLE_TUTORIALS.map((tutorial) => {
+        {TUTORIAL_CATALOG.map((tutorial) => {
           return (
             <li key={tutorial.key} className="w-full border-t border-border-brass/60 max-md:last:border-b md:w-[19rem] md:shrink-0 md:border-0">
               <button
                 type="button"
                 id={tutorial.key === 'install' ? 'instalar-app' : undefined}
-                onClick={event => onOpen(tutorial.key as TutorialKey, event.currentTarget)}
+                onClick={event => onOpen(tutorial.key, event.currentTarget)}
                 aria-label={`Abrir tutorial: ${tutorial.title}`}
                 data-testid="tutorial-card"
                 className="group flex h-full min-h-14 w-full items-center gap-3 py-3 text-left transition-colors md:flex-col md:items-stretch md:gap-0 md:rounded-2xl md:border md:border-border-brass/50 md:bg-surface-wood md:p-4 md:hover:border-brand-gold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light"
@@ -154,15 +157,15 @@ export function TutorialsSection({ onOpen }: TutorialsSectionProps) {
                     alt=""
                     loading="lazy"
                     decoding="async"
-                    width={1280}
-                    height={720}
+                    width={640}
+                    height={360}
                     className="h-full w-full object-contain motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.03]"
                   />
                   <span className="absolute bottom-3 right-3 flex h-11 w-11 items-center justify-center rounded-full bg-brand-gold text-[#0a0a0a] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.7)] motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105" aria-hidden="true">
                     <Play className="ml-0.5 h-5 w-5" fill="currentColor" />
                   </span>
                   <span className="absolute left-2 bottom-2 rounded-full bg-black/75 px-2.5 py-1 font-mono text-xs tabular-nums text-text-premium">
-                    {formatTutorialDuration(tutorial.video.duration)} · {tutorial.stepCount} pasos
+                    {formatTutorialDuration(tutorial.video.duration)} · {tutorial.steps.length} pasos
                   </span>
                 </span>
                 <span className={`min-w-0 flex-1 text-lg font-semibold leading-tight group-hover:text-brand-gold-light md:mt-4 md:flex-none md:text-xl md:font-bold ${

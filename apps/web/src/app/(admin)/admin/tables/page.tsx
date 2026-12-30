@@ -13,6 +13,8 @@ import { EmptyState } from "@/components/admin/ui/empty-state";
 import { PageHeader, SectionHeading } from "@/components/admin/ui/page-header";
 import Link from "next/link";
 import { TableActiveToggle } from "@/components/admin/TableActiveToggle";
+import { AdminPagination } from "@/components/admin/AdminPagination";
+import { ADMIN_PAGE_SIZE, adminPage } from "@/lib/admin-pagination";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,14 +31,33 @@ const formatDate = (iso: string | null | undefined, withTime = true) =>
     ? new Date(iso).toLocaleDateString("es-CO", { day: "2-digit", month: "short", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}) })
     : "Sin actividad";
 
-export default async function AdminTablesPage() {
+type PageProps = { searchParams?: Promise<Record<string, string | string[] | undefined>> };
+
+function tablesHref(results: number, catalog: number, anchor: "fin-title" | "cfg-title") {
+  const params = new URLSearchParams();
+  if (results > 1) params.set("resultados", String(results));
+  if (catalog > 1) params.set("catalogo", String(catalog));
+  return `/admin/tables${params.size ? "?" + params : ""}#${anchor}`;
+}
+
+export default async function AdminTablesPage({ searchParams }: PageProps) {
+  const params = await searchParams;
+  const resultsPage = adminPage(params?.resultados);
+  const catalogPage = adminPage(params?.catalogo);
   let games: Awaited<ReturnType<typeof getActiveGames>> = [];
   let tables: Awaited<ReturnType<typeof getTablesList>> = [];
   let financials: Awaited<ReturnType<typeof getTableFinancials>> = [];
-  const [live, catalog, totals] = await Promise.allSettled([getActiveGames({ requireComplete: true }), getTablesList(), getTableFinancials()]);
+  const [live, catalog, totals] = await Promise.allSettled([
+    getActiveGames({ requireComplete: true }),
+    getTablesList(undefined, catalogPage),
+    getTableFinancials(resultsPage),
+  ]);
   if (live.status === "fulfilled") games = live.value;
-  if (catalog.status === "fulfilled") tables = catalog.value;
-  if (totals.status === "fulfilled") financials = totals.value;
+  if (catalog.status === "fulfilled") tables = catalog.value.slice(0, ADMIN_PAGE_SIZE);
+  if (totals.status === "fulfilled") financials = totals.value.slice(0, ADMIN_PAGE_SIZE);
+  const catalogDescription = catalog.status === "rejected" ? "Catálogo no disponible"
+    : catalogPage > 1 || catalog.value.length > ADMIN_PAGE_SIZE ? `Página ${catalogPage} del catálogo`
+    : tables.length === 1 ? "1 mesa en el local" : `${tables.length} mesas en el local`;
 
   return (
     <div className="space-y-10">
@@ -75,7 +96,7 @@ export default async function AdminTablesPage() {
                         <p className="truncate text-[14px] font-semibold text-adm-fg">{game.name}</p>
                         <Badge tone={status.tone}>{status.label}</Badge>
                       </div>
-                      <p className="mt-0.5 font-mono text-[12px] text-adm-fg-subtle">Sala {game.id.split("-")[0]}</p>
+                      <p className="mt-0.5 font-mono text-[12px] text-adm-fg-subtle">{game.display_reference ?? game.id.split("-")[0]}</p>
                     </div>
                     <Link className="text-sm text-adm-accent" href={`/admin/spectate/${game.id}`}>Supervisar</Link>
                     <TableControls gameId={`${game.id}:${game.gameId}`} currentStatus={game.status} />
@@ -143,8 +164,8 @@ export default async function AdminTablesPage() {
           ]}
           data={financials}
           keyExtractor={(f) => f.table_id}
-          emptyMessage={totals.status === "rejected" ? "No se pudieron cargar los resultados" : "Aún no hay resultados"}
-          emptyDescription="Los totales aparecen cuando se juega la primera partida en una mesa."
+          emptyMessage={totals.status === "rejected" ? "No se pudieron cargar los resultados" : resultsPage > 1 ? "No hay resultados en esta página" : "Aún no hay resultados"}
+          emptyDescription={totals.status === "fulfilled" && resultsPage === 1 ? "Los totales aparecen cuando se juega la primera partida en una mesa." : undefined}
           renderCard={(f) => (
             <div className="space-y-2.5">
               <div className="flex items-start justify-between gap-3">
@@ -164,10 +185,14 @@ export default async function AdminTablesPage() {
             </div>
           )}
         />
+        <AdminPagination
+          label="Páginas de resultados" page={resultsPage} count={totals.status === "fulfilled" ? totals.value.length : 0}
+          href={(page) => tablesHref(page, catalogPage, "fin-title")}
+        />
       </section>
 
       <section aria-labelledby="cfg-title">
-        <SectionHeading id="cfg-title" title="Configuración de mesas" description={catalog.status === "rejected" ? "Catálogo no disponible" : `${tables.length} mesas en el local`} />
+        <SectionHeading id="cfg-title" title="Configuración de mesas" description={catalogDescription} />
         <ResponsiveDataView
           caption="Mesas configuradas"
           columns={[
@@ -177,7 +202,7 @@ export default async function AdminTablesPage() {
               render: (table) => (
                 <div className="min-w-0">
                   <p className="truncate font-medium text-adm-fg">{table.name}</p>
-                  <p className="font-mono text-[12px] text-adm-fg-subtle">{table.id.substring(0, 8)}</p>
+                  <p id={`table-${table.id}`} className="font-mono text-[12px] text-adm-fg-subtle">{table.display_reference ?? table.id.substring(0, 8)}</p>
                 </div>
               ),
             },
@@ -204,14 +229,14 @@ export default async function AdminTablesPage() {
           ]}
           data={tables}
           keyExtractor={(table) => table.id}
-          emptyMessage={catalog.status === "rejected" ? "No se pudo cargar el catálogo" : "No hay mesas configuradas"}
-          emptyDescription="Crea la primera mesa con el botón Nueva mesa."
+          emptyMessage={catalog.status === "rejected" ? "No se pudo cargar el catálogo" : catalogPage > 1 ? "No hay mesas en esta página" : "No hay mesas configuradas"}
+          emptyDescription={catalog.status === "fulfilled" && catalogPage === 1 ? "Crea la primera mesa con el botón Nueva mesa." : undefined}
           emptyIcon={<LayoutGrid />}
           renderCard={(table) => (
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <p className="truncate font-medium text-adm-fg">{table.name}</p>
+                  <p className="truncate font-medium text-adm-fg">{table.display_reference && `${table.display_reference} · `}{table.name}</p>
                   <Badge>{table.game_type}</Badge>
                 </div>
                 <p className="mt-0.5 font-mono text-[12px] tabular-nums text-adm-fg-muted">
@@ -223,6 +248,10 @@ export default async function AdminTablesPage() {
               <DeleteTableButton tableId={table.id} size="sm" />
             </div>
           )}
+        />
+        <AdminPagination
+          label="Páginas de configuración" page={catalogPage} count={catalog.status === "fulfilled" ? catalog.value.length : 0}
+          href={(page) => tablesHref(resultsPage, page, "cfg-title")}
         />
       </section>
     </div>

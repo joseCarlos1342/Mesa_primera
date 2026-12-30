@@ -1,5 +1,6 @@
-'use server'
+import 'server-only'
 
+import { createHash } from 'node:crypto'
 import { createClient } from '@/utils/supabase/server'
 import { getClientIp, checkRateLimit } from '@/utils/redis'
 
@@ -7,6 +8,7 @@ import { getClientIp, checkRateLimit } from '@/utils/redis'
  * Registers an unknown device fingerprint into the database
  */
 export async function registerDevice(fingerprint: string) {
+  'use server'
   const supabase = await createClient()
   
   const { data: { user } } = await supabase.auth.getUser()
@@ -34,20 +36,17 @@ export async function registerDevice(fingerprint: string) {
   return { success: true }
 }
 
-/**
- * Protege una acción bloqueando por Rate Limiting si excede la IP de origen
- * @param actionName El nombre de la acción (e.g. 'login', 'withdraw')
- * @param limit Limite máximo de llamadas permitidas
- * @param windowSecs Ventana de tiempo (en segundos)
- */
-export async function enforceRateLimiting(actionName: string, limit: number = 5, windowSecs: number = 60) {
-  const ip = await getClientIp()
-  const key = `rate_limit:${actionName}:${ip}`
-  
+// Solo los módulos de servidor eligen la acción, los topes y el titular.
+// Antes de autenticar se usa el teléfono normalizado. Con sesión se usa su id.
+export async function enforceRateLimiting(actionName: string, limit = 5, windowSecs = 60, subject?: string) {
+  const scope = subject === undefined
+    ? await getClientIp()
+    : 'subject:' + createHash('sha256').update(subject).digest('hex')
+  const key = `rate_limit:${actionName}:${scope}`
   const result = await checkRateLimit(key, limit, windowSecs)
-  
+
   if (!result.success) {
-    console.warn(`[ANTI-FRAUD] Rate Limit Exceeded for IP ${ip} on action ${actionName}`)
+    console.warn('[ANTI-FRAUD] Límite de intentos alcanzado', actionName)
     return { error: 'Demasiados intentos. Por favor espera antes de volver a intentar.' }
   }
   

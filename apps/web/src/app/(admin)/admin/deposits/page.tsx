@@ -16,7 +16,7 @@ export default async function AdminDepositsPage(props: { searchParams?: Promise<
   const supabase = await createClient()
 
   const title = requestId ? 'Depósitos encontrados' : 'Depósitos pendientes'
-  const description = 'Revisa el comprobante de Nequi antes de aprobar: el saldo se acredita al instante.'
+  const description = requestId ? 'Consulta el estado y la referencia de la solicitud.' : 'Revisa el comprobante de Nequi antes de aprobar: el saldo se acredita al instante.'
 
   if (result.error) {
     return (
@@ -42,7 +42,7 @@ export default async function AdminDepositsPage(props: { searchParams?: Promise<
       <PageHeader
         title={title}
         description={description}
-        actions={depositsWithUrls.length > 0 ? <Badge tone="warning" dot>{depositsWithUrls.length} en cola</Badge> : null}
+        actions={!requestId && depositsWithUrls.length > 0 ? <Badge tone="warning" dot>{depositsWithUrls.length} en cola</Badge> : null}
       />
 
       {depositsWithUrls.length === 0 ? (
@@ -61,10 +61,12 @@ export default async function AdminDepositsPage(props: { searchParams?: Promise<
               userName={dep.userName}
               createdAt={dep.created_at}
               requestId={dep.id}
+              reference={dep.display_reference}
               balanceCents={dep.userBalance}
               amountCents={dep.amount}
               amountLabel="Depósito"
               direction="credit"
+              status={dep.status}
               actions={<DepositActions depositId={dep.id} />}
             >
               <div className="grid gap-4 md:grid-cols-[minmax(0,16rem)_1fr]">

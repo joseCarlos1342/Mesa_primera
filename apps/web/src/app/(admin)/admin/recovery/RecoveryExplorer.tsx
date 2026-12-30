@@ -217,8 +217,8 @@ export function RecoveryExplorer({ page, filters }: RecoveryExplorerProps) {
               <li key={incident.gameId} className="overflow-hidden rounded-xl border border-adm-line bg-adm-surface transition-colors hover:border-adm-line">
                 <article className="grid grid-cols-1 gap-6 p-5 md:grid-cols-12 md:p-6">
                   <div className="min-w-0 space-y-2 md:col-span-4">
-                    <div className="flex items-center gap-2"><span className="text-[12px] font-semibold text-adm-fg-subtle">Sala</span><span className="truncate font-mono text-sm font-bold text-adm-fg">{incident.roomId}</span></div>
-                    <p className="truncate font-mono text-[12px] text-adm-fg-muted" title={incident.gameId}>Juego {incident.gameId}</p>
+                    <div className="flex items-center gap-2"><span className="text-[12px] font-semibold text-adm-fg-subtle">Sala</span><span className="truncate font-mono text-sm font-bold text-adm-fg">{incident.roomReference ?? incident.roomId}</span></div>
+                    <p className="truncate font-mono text-[12px] text-adm-fg-muted" title={incident.gameId}>{incident.display_reference && `${incident.display_reference} · `}Juego {incident.gameReference ?? incident.gameId}</p>
                     <span className="inline-flex items-center rounded-full border border-adm-line-strong bg-adm-surface-2 px-2 py-0.5 font-mono text-[12px] text-adm-fg-muted">{incident.cause}</span>
                   </div>
                   <div className="space-y-2 md:col-span-3"><span className="text-xs font-medium text-adm-fg-subtle">Estado</span><div><StatusBadge status={incident.status} /></div><p className="text-xs leading-5 text-adm-fg-muted">{incident.resolutionReason ?? 'Sin motivo registrado'}</p></div>

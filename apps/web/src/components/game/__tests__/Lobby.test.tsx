@@ -711,6 +711,17 @@ describe('Lobby', () => {
     expect(screen.getByRole('button', { name: 'Mesa llena' })).toBeDisabled()
   })
 
+  it('no ofrece plazas extra cuando dos jugadores conservan sus asientos durante la reconexión', async () => {
+    render(<Lobby lobbyTables={{ common: [], custom: [] }} />)
+    await waitFor(() => expect(onMessageMock).toHaveBeenCalledWith('rooms', expect.any(Function)))
+    act(() => getHandler('rooms')([{
+      roomId: 'gracia', clients: 7, maxClients: 9,
+      metadata: { tableName: 'Mesa #1', maxPlayers: 7, totalReservedSeats: 7, activePlayers: 5 },
+    }]))
+    expect(screen.getByText('5/7')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mesa llena' })).toBeDisabled()
+  })
+
   it('crea una mesa placeholder con config de DB y guarda token de reconexión', async () => {
     render(
       <Lobby

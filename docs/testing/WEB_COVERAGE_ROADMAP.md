@@ -1,19 +1,10 @@
-# Roadmap de Cobertura Web
+# Cobertura web · mantenimiento y evidencia
 
-## Objetivo del Documento
+## Estado del 25 de diciembre de 2026
 
-Este documento define el estado actual de cobertura de `apps/web`, el objetivo deseado, la estrategia de ejecucion, la forma de dividir el trabajo y los checklists de verificacion para avanzar de manera sostenible hacia una cobertura global de alta confianza.
+La medición de GitHub Actions en estable `1a319e1c` y Beta 1 `50fa1664` alcanzó el **100 % de sentencias, ramas, funciones y líneas**. Consultar [los informes por edición](TESTING.md#medición-de-github-actions-del-25-de-diciembre-de-2026) para los recuentos. Recalcular al cambiar el código. La [certificación de una entrega](TESTING.md#evidencia-de-navegador-y-cierre) añade pruebas funcionales y de integración.
 
-No es un documento aspiracional generico. Es una hoja de ruta operativa para que el equipo pueda tomar el trabajo por fases, medir avance real y evitar inflar coverage con pruebas de poco valor.
-
-## Estado del producto medido el 23 de diciembre de 2026
-
-La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas ediciones. Ver [medición y escenarios](TESTING.md#cobertura-de-producto-al-100) para las bases y los comandos. La medición local usa la superficie ampliada. Los SHA corresponden a los informes guardados de cada edición.
-
-| Web | Sentencias | Ramas | Funciones | Líneas | Ramas pendientes | Funciones pendientes | Líneas pendientes |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Estable `76b8dd8a` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
-| Beta 1 `82c4a28c` | 100 % | 100 % | 100 % | 100 % | 0 | 0 | 0 |
+## Qué hacer en cada cambio
 
 1. Comprobar que `coverage/product/report.json` mantiene vacío el inventario de pendientes. Los límites por archivo ya protegen `auth-actions.ts`, `admin-issues.ts`, `support.ts`, `SupportChat.tsx`, la autorización de voz y la supervisión de salas al 100 % en las cuatro métricas.
 2. Para cada condición indicar si es alcanzable, defensiva, dependiente del entorno o redundante. Probar el comportamiento observable y la ausencia de efectos indebidos ante un fallo. Justificar cualquier retirada de código.
@@ -22,9 +13,10 @@ La meta es **100 % de sentencias, ramas, funciones y líneas** en ambas edicione
 
 ## Mediciones históricas anteriores a la ampliación
 
-> **Fuente de verdad operativa:** este bloque debe actualizarse con una corrida
-> completa asociada a un commit SHA. Los checkpoints históricos de este archivo
-> no sustituyen una medición reproducible.
+Las fases, objetivos, casillas y mediciones siguientes reflejan la planificación anterior a la cobertura ampliada. Se conservan para interpretar ejecuciones antiguas. Usar el inventario de la revisión que se evalúa para decidir qué pruebas faltan.
+
+<details>
+<summary>Consultar los objetivos y las bitácoras anteriores</summary>
 
 Fecha de referencia documentada: `2026-08-12` (Checkpoint 170).
 Commits de evidencia: `0779187`, `7f3bce0`, `eb43126`, `adb3971`, `4140f77`, `c71ce69`.
@@ -3374,3 +3366,5 @@ Criterios de salida:
   de SupportChat, lease de recovery y el contrato oficial de reconexión de `60s`.
 - Siguiente lote: corregir el login passkey server-side antes de tocar SQL o
   el enrolamiento biométrico de navegador.
+
+</details>

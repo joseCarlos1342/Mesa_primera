@@ -1,5 +1,6 @@
 'use client';
 
+import { labels, tracked } from '@/lib/tracking'
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { getActiveGames } from '@/app/actions/admin-tables';
@@ -13,6 +14,8 @@ import { PageHeader, SectionHeading } from '@/components/admin/ui/page-header';
 import { cn } from '@/lib/utils';
 
 interface HelpRequest {
+  display_reference?: string;
+  room_reference?: string;
   id: string;
   user_id: string;
   room_id: string;
@@ -25,6 +28,14 @@ interface HelpRequest {
   admin_notes: string | null;
   // joined
   username?: string;
+}
+
+async function numberRequests(client: ReturnType<typeof createClient>, rows: HelpRequest[]) {
+  const [requests, rooms] = await Promise.all([
+    tracked(client, 'help', rows, row => row.id),
+    labels(client, 'room', rows.map(row => row.room_id)),
+  ]);
+  return requests.map(row => ({ ...row, room_reference: rooms.get(row.room_id) }));
 }
 
 const REASON_META: Record<string, { label: string; icon: typeof AlertTriangle; tone: Tone }> = {
@@ -106,13 +117,15 @@ export default function AdminAlertsPage() {
         .order('created_at', { ascending: false })
         .limit(100);
 
-      if (filter === 'active') {
+      const requestId = new URLSearchParams(window.location.search).get('request');
+      if (requestId) query.eq('id', requestId);
+      else if (filter === 'active') {
         query.in('status', ['pending', 'attending']);
       }
 
       const { data: rows, error } = await query;
       if (error || !Array.isArray(rows)) throw new Error('No se pudieron consultar las solicitudes');
-      const data = rows;
+      const data = await numberRequests(supabase, rows as HelpRequest[]);
       if (loadRequestId !== loadRequestIdRef.current) return;
       // Fetch usernames
       const userIds = [...new Set(data.map((r: HelpRequest) => r.user_id))];
@@ -172,9 +185,10 @@ export default function AdminAlertsPage() {
               } catch {
                 // La alerta sigue siendo visible aunque el perfil ya no exista.
               }
+              const [numbered] = await numberRequests(supabase, [newReq]);
               const latestEvent = realtimeRequestsRef.current.get(newReq.id) || existing;
               const mergedRequest = {
-                ...newReq,
+                ...numbered,
                 ...latestEvent,
                 username: profile?.username || latestEvent?.username || 'Desconocido',
               } as HelpRequest;
@@ -282,7 +296,7 @@ export default function AdminAlertsPage() {
               <Card key={room.id} className="flex items-center gap-3 p-4">
                 <StatusDot tone="success" pulse />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-[12px] text-adm-fg-subtle">Mesa {room.id.split('-')[0]}</p>
+                  <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{room.display_reference ?? `Mesa ${room.id.split('-')[0]}`}</p>
                   <p className="mt-0.5 flex items-center gap-1.5 text-[14px] font-medium text-adm-fg">
                     <Users className="size-3.5 text-adm-fg-muted" aria-hidden /> {room.players.length} jugadores
                   </p>
@@ -366,8 +380,8 @@ export default function AdminAlertsPage() {
                         </span>
                       </div>
                       <p className="flex flex-wrap items-center gap-x-2 text-[13px]">
-                        <span className="font-medium text-adm-fg">{req.username}</span>
-                        <span className="break-all font-mono text-[12px] text-adm-fg-muted">Mesa: {req.room_id}</span>
+                        <span className="font-medium text-adm-fg">{req.display_reference && `${req.display_reference} · `}{req.username}</span>
+                        <span className="break-all font-mono text-[12px] text-adm-fg-muted">Sala {req.room_reference ?? req.room_id}</span>
                       </p>
                       {req.message && (
                         <p className="rounded-[6px] border border-adm-line bg-adm-surface-2 px-3 py-2 text-[13px] leading-relaxed text-adm-fg">

@@ -4,6 +4,15 @@ Documento base para onboarding, operación diaria, soporte interno y futuros vid
 
 **Complementos:** [ADMIN.md](ADMIN.md) · [ADMIN_SECURITY.md](ADMIN_SECURITY.md) · [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md)
 
+**Versión comercial.** La caja y sus comprobantes pertenecen a `main`. Beta 1 opera con fichas de prueba y tiene los pagos reales deshabilitados.
+
+## Piloto con jugadores
+
+1. Comprobar el segundo factor y que **Resumen** muestre datos del motor. Si aparece una estimación histórica, registrar que falta el dato en vivo.
+2. En **Mesas**, separar las tres mesas configuradas de las salas ocupadas. Comparar el recuento con las personas que se sentaron y con las que recuperan su plaza durante los 60 segundos de gracia.
+3. Con cuentas de prueba, comprobar pausa y reanudación. En un ensayo controlado probar la expulsión y el cierre, el resultado de la orden y la conciliación. Ver [E-010](../game/GAME_SCENARIOS.md). Una respuesta incierta requiere revisar la auditoría antes de reintentar.
+4. Confirmar que la supervisión no revela cartas, apuestas ni estado privado de la mano. Probar voz y recepción del reporte con equipos físicos. Registrar fecha y versiones sin adjuntar información del jugador.
+
 ## Alcance
 
 - Acceso privilegiado y MFA.
@@ -229,6 +238,10 @@ Antes de aprobar, el admin debería validar:
 - Que el monto coincida con la solicitud.
 - Que el usuario correcto reciba la acreditación.
 - Que no haya una observación del jugador que cambie el contexto.
+
+### Tras la aprobación de una recarga
+
+La base confirma el movimiento y el motor recibe un aviso. Quien esté en la sala de espera o en una mano puede ver el saldo nuevo sin salir ni recargar la página. Si tarda en reflejarse, contrastar la solicitud y su asiento antes de investigar la conexión. No aprobar de nuevo ni crear un ajuste por el retraso de la pantalla. Ver [sincronización de la billetera](ADMIN_TECHNICAL.md#admin-walletts).
 
 ### Señal visual importante
 
@@ -458,7 +471,9 @@ La ruta `/admin/recovery` permite investigar incidentes de recuperación que ya 
 - abrir la auditoría y replay solo cuando este existe.
 - abrir el detalle terminal de refunds y su ledger asociado;
 - conciliar refunds pendientes con confirmación, motivo e idempotencia;
-- reconocer un `manual_review`, cerrarlo cuando los refunds tienen evidencia ledger y exportar el resultado filtrado a CSV.
+- reconocer un `manual_review` y exportar el resultado filtrado a CSV.
+
+**El cierre de incidentes nuevos está bloqueado.** Aunque se hayan conciliado las devoluciones, conservar el caso en revisión y escalarlo con su referencia. La [RPC de cierre](ADMIN_TECHNICAL.md#admin-recoveryts) solo devuelve un cierre anterior al repetir la misma operación.
 
 Los contadores corresponden al resultado filtrado y los refunds de la página actual. Un crash puede no tener replay; ese estado se informa explícitamente. Las acciones operativas solo aceptan incidentes terminales y aplican controles de autorización, auditoría, idempotencia y rate limit.
 
@@ -475,6 +490,20 @@ Los contadores corresponden al resultado filtrado y los refunds de la página ac
 ### Qué resuelve este módulo
 
 Es la consola de incidentes en mesa. Une información de salas activas con solicitudes de ayuda en tiempo real.
+
+### Cómo buscar un aviso del motor
+
+En la edición comercial en pruebas, abre `/admin/server-log` con segundo factor. Puedes filtrar por gravedad o categoría y buscar por texto o por identificador completo de alerta, sala, partida o jugador. La búsqueda abarca el historial y presenta 50 resultados por página, del más reciente al más antiguo.
+
+En **Colusión**, busca por el identificador de cualquiera de las dos o tres cuentas. Abre sus movimientos y contrasta las [señales de partidas cerradas](../security/mejoras_anti_colusion.md#12-revisión-de-partidas-cerradas). Pulsa **Revisar aviso** y elige el resultado antes de confirmar.
+
+- **Sin indicios** cuando los datos revisados explican la coincidencia.
+- **Información insuficiente** cuando falta evidencia para decidir.
+- **Abrir investigación** cuando corresponde reunir más pruebas en un expediente. La opción requiere referencias válidas. El panel permite volver del expediente al aviso original.
+
+El cierre conserva los saldos y el acceso. Para volver a verlo, pulsa **Mostrar resueltas** o abre su enlace directo. Los cierres anteriores sin motivo figuran como **Sin clasificar**. Las demás categorías conservan **Resolver**.
+
+Para comparar resultados, deja seleccionada **Colusión**, borra la búsqueda y elige **Todos** en severidad. En la primera página, despliega **Revisión de colusión · 30 días**. Incluye los avisos creados en ese plazo aunque la lista oculte los resueltos. Cada aviso puede incluir varias señales. Usa el total para contar avisos distintos.
 
 ### Qué ve el admin en alertas
 
@@ -722,7 +751,7 @@ Si hay un problema en vivo, el admin puede supervisar y decidir, pero no romper 
 - [ADMIN_SECURITY.md](ADMIN_SECURITY.md): restricciones, ceguera administrativa y superficie de seguridad.
 - [ADMIN_TECHNICAL.md](ADMIN_TECHNICAL.md): rutas, server actions, RPCs y trazabilidad técnica.
 - [Archivo de summary cards de replays](../archive/admin/MEJORAS_SUMMARY_CARDS_REPLAYS_2026-07-18.md): implementación del agregado terminal de replays.
-- [Seguimiento de rendimiento del summary de replays](seguimiento-rendimiento-summary-replays.md): medición requerida antes de optimizar el agregado histórico.
+- [Seguimiento de rendimiento del summary de replays](seguimiento-rendimiento-summary-replays.md): medición local del agregado y criterio para repetirla.
 - [Archivo de acciones de recovery](../archive/admin/MEJORAS_RECOVERY_ACTIONS_2026-07-18.md): implementación histórica del detalle terminal, conciliación, cierre y exportación.
 - [Archivo de valores personalizados de mesa](../archive/admin/MEJORAS_CREATE_TABLE_PERSONALIZADOS_2026-07-17.md): mejora ya implementada en `CreateTableModal`.
 

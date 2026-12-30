@@ -83,7 +83,7 @@ describe('GET /api/admin/recovery/export', () => {
     }])
     const response = await GET(new Request('http://localhost/api/admin/recovery/export?from=2026-07-02'))
     expect(getAdminRecoveryIncidentExport).toHaveBeenCalledWith(expect.objectContaining({ from: '2026-07-02', to: undefined }))
-    expect((await response.text()).split('\r\n')[1]).toBe('"Mesa ""A""","g1","caída","manual_review","","0","2","2026-07-03",""')
+    expect((await response.text()).split('\r\n')[1]).toBe('"Mesa ""A""","g1","caída","manual_review","","0","2","2026-07-03","","","",""')
   })
 
   it('rechaza filtros inválidos sin consultar exportación', async () => {

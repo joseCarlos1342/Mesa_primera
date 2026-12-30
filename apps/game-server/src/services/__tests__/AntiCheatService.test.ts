@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { AlertService } from '../AlertService';
 
 // ── Hoisted: mock Redis and Supabase before module evaluation ──
 const { mockRedisIncr, mockRedisExpire, mockRedisTtl, mockInsert, mockFrom } = vi.hoisted(() => {
@@ -52,6 +53,74 @@ describe('AntiCheatService', () => {
     consoleWarnSpy.mockRestore();
     consoleErrorSpy.mockRestore();
   });
+
+  describe('Resincronización de la conexión vigente', () => {
+    it('respeta el límite sin una identidad y sin disponer del registro de señales', async () => {
+      vi.resetModules()
+      try {
+        await import('../AlertService')
+        const {createClient} = await import('@supabase/supabase-js')
+        vi.mocked(createClient).mockImplementationOnce(() => { throw new Error('configuración-privada') })
+        const {AntiCheatService: local} = await import('../AntiCheatService')
+        expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('iniciar el registro'))
+        expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('configuración-privada')
+        const connection = {}
+        for (let i=0; i<30; i++) expect(local.allowResync(connection, '', i*1000)).toBe(true)
+        expect(local.allowResync(connection, '', 30000)).toBe(false)
+        expect(mockInsert).not.toHaveBeenCalled()
+        expect(consoleWarnSpy).not.toHaveBeenCalled()
+      } finally { vi.resetModules() }
+    })
+
+    it('limita las ráfagas a diez en cinco segundos y solo emite una señal por minuto', () => {
+      const connection = {}
+      const ask = (time:number) => AntiCheatService.allowResync(connection, 'titular', time)
+      for (let i=0; i<10; i++) expect(ask(i)).toBe(true)
+      for (let i=0; i<100; i++) expect(ask(4999)).toBe(false)
+      expect(ask(5000)).toBe(true)
+      expect(ask(5000)).toBe(false)
+      expect(AntiCheatService.allowResync({}, 'titular', 5000)).toBe(true)
+      expect(mockInsert).toHaveBeenCalledExactlyOnceWith({
+        player_id:'titular', signal_type:'resync_abuse', severity:'warning',
+        session_id:'omitida', message_type:'request-resync', evidence:{reason:'burst'},
+        room_id:null, game_id:null, phase:null,
+      })
+      expect(mockRedisIncr).not.toHaveBeenCalled()
+      expect(JSON.stringify(consoleWarnSpy.mock.calls)).not.toContain('titular')
+      for (let i=0; i<10; i++) expect(ask(65000)).toBe(true)
+      expect(ask(65000)).toBe(false)
+      expect(mockInsert).toHaveBeenCalledTimes(2)
+    })
+
+    it('avisa una vez por exceso sostenido, sin partida, y permite el siguiente minuto', async () => {
+      const alert = vi.spyOn(AlertService,'emitAsync').mockRejectedValueOnce(new Error('fallo-privado'))
+      try {
+        const connection = {}
+        const ask = (time:number) => AntiCheatService.allowResync(connection, 'titular', time)
+        for (let i=0; i<30; i++) expect(ask(i*1000)).toBe(true)
+        expect(ask(30000)).toBe(false)
+        expect(ask(59999)).toBe(false)
+        expect(ask(60000)).toBe(true)
+        expect(mockInsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({evidence:{reason:'rate_limit'}}))
+        expect(alert).toHaveBeenCalledExactlyOnceWith({
+          severity:'warning', category:'anti_cheat', player_id:'titular',
+          title:expect.stringContaining('sincronización'), message:expect.stringContaining('conexión'),
+          dedupe_key:expect.stringMatching(/^resync:titular:\d+$/),
+        })
+        await vi.waitFor(() => expect(consoleErrorSpy).toHaveBeenCalled())
+        expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toMatch(/fallo-privado|titular/)
+      } finally { alert.mockRestore() }
+    })
+
+    it('mantiene el límite aunque falle la escritura de la señal', async () => {
+      mockInsert.mockRejectedValueOnce(new Error('valor-privado'))
+      const connection = {}
+      for (let i=0; i<11; i++) AntiCheatService.allowResync(connection, 'titular', 0)
+      expect(AntiCheatService.allowResync(connection, 'titular', 1)).toBe(false)
+      await vi.waitFor(() => expect(consoleErrorSpy).toHaveBeenCalled())
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toMatch(/valor-privado|titular/)
+    })
+  })
 
   // ── checkRateLimit ─────────────────────────────────────
 
@@ -160,7 +229,7 @@ describe('AntiCheatService', () => {
       );
     });
 
-    it('logs signal to console', () => {
+    it('registra el tipo de señal sin incluir identidad ni evidencia', () => {
       AntiCheatService.recordSignal({
         signal_type: 'server_override',
         severity: 'info',
@@ -168,11 +237,12 @@ describe('AntiCheatService', () => {
         player_id: 'player-2',
         session_id: 'session-2',
         message_type: 'declarar-juego',
+        evidence: { request: 'dato-privado' },
       });
 
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[AntiCheat]'),
-      );
+      const diagnostic = JSON.stringify(consoleWarnSpy.mock.calls);
+      expect(diagnostic).toContain('server_override');
+      expect(diagnostic).not.toMatch(/player-2|session-2|dato-privado/);
     });
 
     it('includes evidence in persisted record', () => {
@@ -211,7 +281,7 @@ describe('AntiCheatService', () => {
       );
     });
 
-    it('does not throw on Supabase error', () => {
+    it('does not throw on Supabase error', async () => {
       mockInsert.mockReturnValueOnce({
         then: (cb: any) => cb({ error: { message: 'DB error' } }),
       });
@@ -227,7 +297,7 @@ describe('AntiCheatService', () => {
         });
       }).not.toThrow();
 
-      expect(consoleErrorSpy).toHaveBeenCalled();
+      await vi.waitFor(() => expect(consoleErrorSpy).toHaveBeenCalled());
     });
   });
 

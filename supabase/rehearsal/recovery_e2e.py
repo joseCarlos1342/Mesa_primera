@@ -66,7 +66,7 @@ def main() -> None:
         run(f'{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}', path.read_text())
     print(f'   {len(pending)} migraciones aplicadas', flush=True)
 
-    env = dict(os.environ, RECOVERY_E2E='1', PSQL=str(pg / 'psql'),
+    env = dict(os.environ, RECOVERY_E2E='1', MESA_AUTOMATIC_RECOVERY='true', PSQL=str(pg / 'psql'),
                SUPABASE_URL='https://recovery-e2e.invalid', SUPABASE_SERVICE_ROLE_KEY='synthetic-test-only',
                PGOPTIONS='-c statement_timeout=30000')
     env.pop('NEXT_PUBLIC_SUPABASE_URL', None)

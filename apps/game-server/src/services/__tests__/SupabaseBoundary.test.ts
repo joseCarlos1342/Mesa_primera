@@ -202,6 +202,10 @@ describe('Conexión no disponible', () => {
     expect(from).not.toHaveBeenCalled();
   });
 
+  it('no consulta referencias sin credenciales del servidor', async () => {
+    await expect(db.trackingRoom('sala', 'mesa')).resolves.toBeUndefined();
+  });
+
   it.each([
     ['apuesta sin fase', () => db.recordBet('p1', 100, 'g')],
     ['premio sin exigir recibo', () => db.awardPot('p1', 95, 5, 'g')],
@@ -245,7 +249,7 @@ describe('Conexión no disponible', () => {
     await expect(db.getWalletSnapshot('p1')).resolves.toBeNull();
     await expect(db.getExternalWalletMovements('p1', 4)).resolves.toBeNull();
     await expect(db.hasPendingDepositRequest('p1')).resolves.toBeNull();
-    await expect(db.lookupUserByPhone('3000000000')).resolves.toMatchObject({ success: false });
+    await expect(db.lookupUserByPhone('3000000000', 'sender-1')).resolves.toMatchObject({ success: false });
     await expect(db.releaseTableSeats('r', ['p1'])).resolves.toBe(false);
   });
 
@@ -270,6 +274,7 @@ describe('Conexión no disponible', () => {
       baseStateHash: 'h3', rosterUserIds: ['p1'], privateState: {},
     };
     await expect(db.reserveExpiredResumedReviews('a')).rejects.toThrow('conexión autorizada');
+    await expect(db.validateGameRecoveryClaim('g',4,'h4','a',3)).resolves.toBe(false);
     await expect(db.recordRecoveryRosterCheckpoint(checkpoint)).resolves.toBe(false);
     await expect(db.saveRecoveryCheckpoint(checkpoint)).resolves.toEqual({ success: false, error: 'service_role_unconfigured' });
     await expect(db.confirmRecoveryResumed(mapping, 4, 'h4')).resolves.toBe(false);
@@ -510,8 +515,7 @@ describe('Cierre, estadísticas y respaldo de la mano', () => {
     save.mockReturnValueOnce(saved);
     const insert = vi.fn().mockResolvedValue({ error: null });
     const upsert = vi.fn().mockResolvedValue({ error: saved ? new Error('cuadros no disponibles') : null });
-    selection({ id: 'table' });
-    from.mockReturnValueOnce({ upsert: vi.fn().mockResolvedValue({ error: new Error('error al cerrar') }) });
+    Object.assign(selection(null, new Error('error al cerrar')), { update: vi.fn().mockReturnThis() });
     from.mockReturnValueOnce({ insert }).mockReturnValueOnce({ upsert });
     await storeReplay();
     expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ game_id: 'g', version: 2, frames }));
@@ -526,8 +530,7 @@ describe('Cierre, estadísticas y respaldo de la mano', () => {
   it('si falla el replay no intenta insertar cuadros huérfanos y comunica la pérdida de ambos respaldos', async () => {
     const report = vi.spyOn(console, 'error').mockImplementation(() => {});
     save.mockReturnValueOnce(false);
-    selection({ id: 'table' });
-    from.mockReturnValueOnce({ upsert: vi.fn().mockResolvedValue({ error: null }) });
+    Object.assign(selection({ id: 'g' }), { update: vi.fn().mockReturnThis() });
     from.mockReturnValueOnce({ insert: vi.fn().mockResolvedValue({ error: 'offline' }) });
     await storeReplay();
     expect(from).toHaveBeenCalledWith('game_replays');
@@ -537,25 +540,153 @@ describe('Cierre, estadísticas y respaldo de la mano', () => {
 });
 
 describe('Mesa inicial del catálogo', () => {
-  it('crea una mesa cuando el catálogo está vacío y reutiliza su identificador', async () => {
+  it('reserva la referencia de una mesa temporal sin publicar una mesa nueva', async () => {
     selection(null);
-    const create = Object.assign(selection({ id: 'new' }), { insert: vi.fn().mockReturnThis() });
+    rpc.mockResolvedValueOnce({ data: 'id-temporal', error: null });
     const upsert = vi.fn().mockResolvedValue({ error: null });
-    from.mockReturnValueOnce({ upsert }).mockReturnValueOnce({ upsert });
+    from.mockReturnValueOnce({ upsert });
     await expect(db.createGameSession('g', 'Mesa inicial')).resolves.toBe(true);
-    await expect(db.createGameSession('g2', 'Mesa inicial')).resolves.toBe(true);
-    expect(create.insert).toHaveBeenCalledExactlyOnceWith({ name: 'Mesa inicial', game_type: 'Mesa' });
-    expect(from.mock.calls).toEqual([['tables'], ['tables'], ['games'], ['games']]);
-    expect(upsert.mock.calls).toEqual([
-      [{ id: 'g', table_id: 'new', status: 'in_progress' }],
-      [{ id: 'g2', table_id: 'new', status: 'in_progress' }],
-    ]);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('reserve_temporary_game_table', { p_name: 'Mesa inicial' });
+    expect(upsert).toHaveBeenCalledExactlyOnceWith({ id: 'g', table_id: 'id-temporal', status: 'in_progress' });
+  });
+
+  it('asocia cada partida a su propia mesa activa en el mismo proceso', async () => {
+    const upsert = vi.fn().mockResolvedValue({ error: null });
+    for (const name of ['Uno', 'Dos']) {
+      const lookup = selection({ id: 'id-' + name });
+      from.mockReturnValueOnce({ upsert });
+      await expect(db.createGameSession('g-' + name, name)).resolves.toBe(true);
+      expect(lookup.eq.mock.calls).toEqual([['name', name], ['is_active', true]]);
+      expect(lookup.maybeSingle).toHaveBeenCalledOnce();
+      expect(upsert).toHaveBeenLastCalledWith({ id: 'g-' + name, table_id: 'id-' + name, status: 'in_progress' });
+    }
+  });
+
+  it('rechaza un nombre ambiguo sin crear mesas ni partidas', async () => {
+    selection(null, new Error('varias filas'));
+    await expect(db.createGameSession('g', 'Duplicada')).resolves.toBe(false);
+    expect(from.mock.calls).toEqual([['tables']]);
+  });
+
+  it('cierra por identificador de partida aunque cambie el nombre del catálogo', async () => {
+    const close = Object.assign(selection({ id: 'g' }), { update: vi.fn().mockReturnThis() });
+    from.mockReturnValueOnce({ insert: vi.fn().mockResolvedValue({ error: null }) });
+    await db.saveReplay('g', 'seed', [], [], undefined, undefined, undefined, 'r', 'Nombre anterior');
+    expect(close.update).toHaveBeenCalledExactlyOnceWith({ status: 'finished' });
+    expect(close.eq).toHaveBeenCalledExactlyOnceWith('id', 'g');
+    expect(from.mock.calls).toEqual([['games'], ['game_replays']]);
+  });
+
+  it.each([null, new Error('rechazo')])('si falta la partida intenta insertar sin sobrescribir otra sesión (%#)', async error => {
+    Object.assign(selection(null), { update: vi.fn().mockReturnThis() });
+    selection({ id: 'a' });
+    const insert = vi.fn().mockResolvedValue({ error });
+    from.mockReturnValueOnce({ insert }).mockReturnValueOnce({ insert: vi.fn().mockResolvedValue({ error: null }) });
+    await db.saveReplay('g', 'seed', [], []);
+    expect(insert).toHaveBeenCalledExactlyOnceWith({ id: 'g', table_id: 'a', status: 'finished' });
+    expect(from.mock.calls.some(([table]) => table === 'game_replays')).toBe(!error);
   });
 
   it.each([null, new Error('rechazo')])('no crea una partida sin confirmación de la mesa (%#)', async error => {
     selection(null);
-    Object.assign(selection(null, error), { insert: vi.fn().mockReturnThis() });
+    rpc.mockResolvedValueOnce({ data: null, error });
     await expect(db.createGameSession('g', 'Mesa inicial')).resolves.toBe(false);
-    expect(from.mock.calls).toEqual([['tables'], ['tables']]);
+    expect(from.mock.calls).toEqual([['tables']]);
+  });
+});
+
+
+describe('Partidas verificadas tras el reinicio', () => {
+  const writer = { roomId: 'r2', ownerId: 'a', fence: 3 };
+  const checkpoint = {
+    ...writer, gameId: 'g', checkpointVersion: 4, baseVersion: 3, stateHash: 'h4',
+    baseStateHash: 'h3', rosterUserIds: ['p1','p2'], privateState: { recoveryProtocol: 2 },
+  };
+
+  it('exige un permiso literal y vuelve a enviar la misma captura si se pierde el acuse', async () => {
+    for (const [data, error, expected] of [[true,null,true], [1,null,false], [true,{},false]] as const) {
+      timed(data,error);
+      expect(await db.validateGameRecoveryClaim('g',4,'h4','a',3)).toBe(expected);
+      expect(rpc).toHaveBeenLastCalledWith('validate_game_recovery_claim', {
+        p_game_id:'g',p_version:4,p_hash:'h4',p_owner_id:'a',p_fence:3,
+      });
+    }
+    rpc.mockRejectedValueOnce(Error('acuse perdido')).mockResolvedValueOnce({ data:true });
+    expect(await db.resumeVerifiedGame(checkpoint)).toBe(true);
+    expect(rpc.mock.calls[3]).toEqual(rpc.mock.calls[4]);
+    rpc.mockResolvedValueOnce({ data:{ saved:true } });
+    expect(await db.resumeVerifiedGame(checkpoint)).toBe(false);
+    rpc.mockResolvedValueOnce({ data:{ renewed:false, inactive:true } });
+    expect(await db.renewRecoveredRoomMappingLease(mapping)).toEqual({renewed:false,inactive:true});
+  });
+
+  it('distingue un resultado comprobado de errores y respuestas incompletas de PostgreSQL', async () => {
+    timed('verified');
+    expect(await db.checkGameRecovery(checkpoint)).toBe('verified');
+    timed('cancelled_crash');
+    expect(await db.expireVerifiedGame(checkpoint)).toBe('cancelled_crash');
+    timed(2);
+    expect(await db.reopenExpiredRecoveredGames()).toBe(2);
+    for (const error of [null, {code:'timeout'}]) {
+      timed('desconocido',error);
+      await expect(db.checkGameRecovery(checkpoint)).rejects.toThrow('Verificación');
+      timed(null,error);
+      await expect(db.expireVerifiedGame(checkpoint)).rejects.toThrow('Vencimiento');
+      timed(null,error);
+      await expect(db.reopenExpiredRecoveredGames()).rejects.toThrow('Barrido');
+    }
+    timed(-1);
+    await expect(db.reopenExpiredRecoveredGames()).rejects.toThrow('Barrido');
+  });
+
+  it.each(['error','excepción','sin confirmación'])('reconsulta el mismo cierre ante %s de transporte', async mode => {
+    const first = timed(null,{code:'timeout'});
+    if (mode === 'excepción') first.mockRejectedValueOnce(Error('red'));
+    timed({finished:true}, mode === 'sin confirmación' ? {code:'timeout'} : null);
+    expect(await db.finishGameSession('g',writer)).toBe(mode !== 'sin confirmación');
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[1]);
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('renueva y cierra solo con la identidad de la generación y confirmación expresa', async () => {
+    for (const [data,error,expected] of [[{renewed:true,finished:true},null,true],
+      [null,null,false],[null,{code:'timeout'},false]] as const) {
+      const signal = new AbortController().signal;
+      const renew = timed(data,error);
+      expect(await db.renewVerifiedGame('g',writer,signal)).toBe(expected);
+      expect(renew).toHaveBeenCalledWith(signal);
+      timed(data,error);
+      if (error) timed(data,error);
+      expect(await db.finishGameSession('g',writer)).toBe(expected);
+      const operations = error ? ['renew','finish','finish'] : ['renew','finish'];
+      for (const [i,op] of operations.entries()) {
+        expect(rpc.mock.calls.at(i-operations.length)).toEqual(['write_recovered_game',{
+          p_game_id:'g',p_room_id:'r2',p_owner_id:'a',p_fence:3,p_operation:op,p_payload:{p_game_id:'g'},
+        }]);
+      }
+    }
+    expect(from).not.toHaveBeenCalled();
+  });
+});
+
+describe('Referencias públicas de sala', () => {
+  const refs = { room: 'SAL-8', table: 'M-3', game: 'MAN-2' };
+  it.each([
+    { data: refs, game: 'mano', expected: refs },
+    { data: refs, game: undefined, expected: { ...refs, game: undefined } },
+    { data: { room: refs.room, table: 'M-0', game: 'privado' }, game: 'mano',
+      expected: { room: refs.room, table: undefined, game: undefined } },
+    { data: { room: 'SAL-0' }, game: 'mano', expected: undefined },
+    { data: null, game: undefined, expected: undefined },
+  ])('valida las etiquetas antes de publicarlas para $data', async ({ data, game, expected }) => {
+    const signal = timed(data);
+    await expect(db.trackingRoom('sala', 'mesa', game)).resolves.toStrictEqual(expected);
+    expect(rpc).toHaveBeenCalledWith('tracking_room', { p_room: 'sala', p_table_name: 'mesa', p_game: game ?? null });
+    expect(signal).toHaveBeenCalledWith(expect.any(AbortSignal));
+  });
+  it('rechaza datos acompañados por un error', async () => {
+    timed(refs, new Error('interrumpido'));
+    await expect(db.trackingRoom('sala', 'mesa', 'mano')).resolves.toBeUndefined();
   });
 });

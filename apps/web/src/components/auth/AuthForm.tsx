@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useId, type ButtonHTMLAttributes, type ClipboardEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { AlertCircle, Check, Info, Loader2 } from 'lucide-react'
 import landing from '@/components/landing/landing.module.css'
 
@@ -28,6 +28,14 @@ const fieldBase =
   'w-full rounded-lg border bg-[#120806] text-text-premium caret-brand-gold placeholder:text-[#8a8478] outline-none transition-colors duration-200 focus:ring-2 disabled:opacity-60'
 
 /* ── AuthField ─────────────────────────────────────────────────────────── */
+
+// maxLength truncaría un número internacional antes de quitarle el prefijo.
+export function pasteNationalPhone(event: ClipboardEvent<HTMLInputElement>, update: (phone: string) => void) {
+  const digits = event.clipboardData.getData('text').replace(/\D/g, '')
+  if (digits.length < 10) return
+  event.preventDefault()
+  update(digits.replace(/^57(?=\d{10}$)/, ''))
+}
 
 interface AuthFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'prefix'> {
   readonly label: ReactNode

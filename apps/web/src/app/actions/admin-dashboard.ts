@@ -11,8 +11,8 @@ export type AdminDashboardStats = {
   activeUsers: number | null;
   totalLedgerBalance: number | null;
   totalUsersBalance: number | null;
-  totalRake: number;
-  fraudAccountsCount: number;
+  totalRake: number | null;
+  fraudAccountsCount: number | null;
   pendingDeposits: number;
   pendingWithdrawals: number;
   activeGames: number | null;
@@ -20,7 +20,7 @@ export type AdminDashboardStats = {
   activeGamesSource: "motor" | "estimacion" | "sin_datos";
   ledgerIntegrityStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" | "DESCONOCIDO";
   ledgerIntegrityDiff: number | null;
-  volume24h: number;
+  volume24h: number | null;
   pendingSupport: number;
   pendingAlerts: number;
   vaultStatus: "OPERATIVO" | "ALERTA" | "CRÍTICO" | "DESCONOCIDO";
@@ -32,18 +32,30 @@ export type AdminDashboardStats = {
   fetchedAt: string;
 };
 
-const cents = z.union([z.number(), z.string().regex(/^-?\d+$/).transform(Number)]).pipe(z.int())
-const walletRows = z.array(z.object({ balance_cents: cents }))
-const ledgerRows = z.array(z.object({ amount_cents: cents, direction: z.enum(["credit", "debit"]) }))
+const count = z.int().nonnegative();
+const snapshotSchema = z.strictObject({
+  accounts: count, checked: count, ledger_entries: count, checked_entries: count,
+  invalid_accounts: count, invalid_entries: count, invalid_requests: count, invalid_transfers: count, invalid_games: count,
+  wallet_cents: count, ledger_cents: z.int(), difference_cents: z.int(),
+  rake_cents: count, volume_24h_cents: count,
+}).refine(row =>
+  row.checked === row.accounts && row.checked_entries === row.ledger_entries &&
+  row.invalid_accounts <= row.accounts && row.invalid_entries <= row.ledger_entries &&
+  row.ledger_cents - row.wallet_cents === row.difference_cents &&
+  (row.accounts > 0 || (row.ledger_entries === 0 && row.wallet_cents === 0)) &&
+  (row.ledger_entries > 0 || (row.ledger_cents === 0 && row.rake_cents === 0 && row.volume_24h_cents === 0))
+);
 
-// PostgREST puede devolver una página truncada sin error. El recuento debe
-// corresponder a la misma consulta que las filas que estamos sumando.
-function checkedTotal<T>(result: { data: unknown; count: number | null; error: unknown },
-  schema: z.ZodType<T[]>, amount: (row: T) => number) {
-  const rows = schema.safeParse(result.data);
-  if (result.error || !rows.success || result.count !== rows.data.length) return null;
-  const total = rows.data.reduce((sum, row) => sum + BigInt(amount(row)), BigInt(0));
-  return Number.isSafeInteger(Number(total)) ? Number(total) : null;
+// Dos lecturas separadas pueden quedar a ambos lados de un depósito.
+// La RPC compara todas las cuentas en la misma instantánea de PostgreSQL.
+async function readSnapshot(supabase: Awaited<ReturnType<typeof createClient>>) {
+  try {
+    const { data, error } = await supabase.rpc("commercial_ledger_snapshot");
+    const result = snapshotSchema.safeParse(data);
+    return !error && result.success ? result.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
@@ -115,40 +127,26 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       : "El recuento de mesas es una estimación basada en las partidas abiertas de las últimas 24 horas.");
   }
 
-  const users = await supabase.rpc("get_total_users_balance");
-  let totalUsersBalance: number | null;
-  if (!users.error && Number.isSafeInteger(users.data)) {
-    totalUsersBalance = users.data;
+  const snapshot = await readSnapshot(supabase);
+  const totalUsersBalance = snapshot?.wallet_cents ?? null;
+  const totalLedgerBalance = snapshot?.ledger_cents ?? null;
+  const totalRake = snapshot?.rake_cents ?? null;
+  const volume24h = snapshot?.volume_24h_cents ?? null;
+  const ledgerIntegrityDiff = snapshot?.difference_cents ?? null;
+  let ledgerIntegrityStatus: AdminDashboardStats["ledgerIntegrityStatus"] = "DESCONOCIDO";
+  if (!snapshot) {
+    warnings.push("Conciliación no disponible. No se pudo verificar el libro mayor completo.");
   } else {
-    warnings.push("get_total_users_balance sin lectura válida. Se consultaron las billeteras.");
-    const wallets = await supabase.from("wallets").select("balance_cents", { count: "exact" });
-    totalUsersBalance = checkedTotal(wallets, walletRows, row => row.balance_cents);
+    const { invalid_accounts, invalid_entries, invalid_requests, invalid_transfers, invalid_games, difference_cents } = snapshot;
+    const invalidOperations = invalid_entries > 0 || invalid_requests > 0 || invalid_transfers > 0 || invalid_games > 0;
+    if (invalidOperations || invalid_accounts > 0 || difference_cents !== 0) {
+      const smallDifference = Math.abs(difference_cents) > 0 && Math.abs(difference_cents) <= 100;
+      ledgerIntegrityStatus = smallDifference && invalid_accounts <= 1 && !invalidOperations ? "ALERTA" : "CRÍTICO";
+      warnings.push(`Revisa la conciliación. Cuentas afectadas (${invalid_accounts}), asientos (${invalid_entries}), recargas y retiros (${invalid_requests}), transferencias (${invalid_transfers}) y partidas (${invalid_games}).`);
+    } else {
+      ledgerIntegrityStatus = "OPERATIVO";
+    }
   }
-
-  const ledger = await supabase.rpc("get_ledger_net_balance");
-  let totalLedgerBalance: number | null;
-  if (!ledger.error && Number.isSafeInteger(ledger.data)) {
-    totalLedgerBalance = ledger.data;
-  } else {
-    warnings.push("get_ledger_net_balance sin lectura válida. Se consultaron los asientos.");
-    const entries = await supabase.from("ledger").select("amount_cents, direction", { count: "exact" }).eq("status", "completed");
-    totalLedgerBalance = checkedTotal(entries, ledgerRows, entry =>
-      entry.direction === "credit" ? entry.amount_cents : -entry.amount_cents);
-  }
-
-  const ledgerIntegrityDiff = totalUsersBalance === null || totalLedgerBalance === null
-    ? null : totalLedgerBalance - totalUsersBalance;
-  const ledgerIntegrityStatus = ledgerIntegrityDiff === null ? "DESCONOCIDO"
-    : ledgerIntegrityDiff === 0 ? "OPERATIVO"
-    : Math.abs(ledgerIntegrityDiff) <= 100 ? "ALERTA" : "CRÍTICO";
-
-  // Volume 24h (total amount moved in deposits + bets)
-  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const { data: recentLedger } = await supabase
-    .from("ledger")
-    .select("amount_cents")
-    .gte("created_at", yesterday.toISOString());
-  const volume24h = recentLedger?.reduce((acc, entry) => acc + (entry.amount_cents || 0), 0) || 0;
 
   // Pending support tickets visible to admins on the support board.
   const { count: pendingSupportCount } = await supabase
@@ -162,34 +160,15 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     .select('*', { count: 'exact', head: true })
     .in('status', ['pending', 'attending']);
 
-  // Total Rake (House earnings)
-  const { data: rakeData } = await supabase
-    .from("ledger")
-    .select("amount_cents")
-    .eq("type", "rake")
-    .eq("status", "completed");
-  
-  const totalRake = rakeData?.reduce((acc, entry) => acc + (entry.amount_cents || 0), 0) || 0;
-
-  // Fraud Detection Count (Users sharing fingerprints)
-  const { data: allDevices } = await supabase
-    .from("user_devices")
-    .select("fingerprint, user_id");
-  
-  const fingerprintMap = new Map<string, Set<string>>();
-  allDevices?.forEach(d => {
-    if (d.fingerprint) {
-      if (!fingerprintMap.has(d.fingerprint)) fingerprintMap.set(d.fingerprint, new Set());
-      fingerprintMap.get(d.fingerprint)!.add(d.user_id);
-    }
-  });
-
-  const fraudUserIds = new Set<string>();
-  fingerprintMap.forEach(users => {
-    if (users.size > 1) {
-      users.forEach(uid => fraudUserIds.add(uid));
-    }
-  });
+  // El directorio y este contador usan los mismos titulares, sin descargar huellas.
+  let fraudAccountsCount: number | null = null;
+  try {
+    const { data, error } = await supabase.rpc("admin_shared_device_count");
+    if (!error && Number.isSafeInteger(data) && data >= 0) fraudAccountsCount = data;
+  } catch {
+    // Mantener el resto del panel si no llega la respuesta.
+  }
+  if (fraudAccountsCount === null) warnings.push("No se pudo verificar el recuento de cuentas con dispositivo compartido.");
 
   // Vault Status (Bóveda: deposits vs withdrawals coverage)
   let vaultCoverage = 0;
@@ -218,14 +197,14 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       vaultStatus = vaultBalance >= user_balances ? "ALERTA" : "CRÍTICO";
     }
   }
-  if (vaultStatus === "DESCONOCIDO") warnings.push("get_vault_status sin lectura válida — estado desconocido");
+  if (vaultStatus === "DESCONOCIDO") warnings.push("No se pudo confirmar la cobertura de la bóveda.");
 
   return {
     activeUsers,
     totalLedgerBalance,
     totalUsersBalance,
     totalRake,
-    fraudAccountsCount: fraudUserIds.size,
+    fraudAccountsCount,
     pendingDeposits: pendingDepositsCount || 0,
     pendingWithdrawals: pendingWithdrawalsCount || 0,
     activeGames,

@@ -191,6 +191,19 @@ describe('páginas secundarias de billetera', () => {
     expect(routerPush).not.toHaveBeenCalled()
   })
 
+  it('conserva el comprobante de retiro hasta que el jugador vuelve a la billetera', async () => {
+    const user = userEvent.setup()
+    mockRequestWithdrawal.mockResolvedValueOnce({ success: true, display_reference: 'RET-3' } as never)
+    render(<WithdrawPage />)
+    await user.type(screen.getByPlaceholderText('0'), '25000')
+    await user.type(screen.getByPlaceholderText(/ana pérez/i), 'Nequi 3001234567')
+    await user.click(screen.getByRole('button', { name: /confirmar retiro/i }))
+    expect(await screen.findByText('RET-3')).toBeVisible()
+    expect(routerPush).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: /volver a la billetera/i }))
+    expect(routerPush).toHaveBeenCalledWith('/wallet')
+  })
+
   it('withdraw solicita retiro y vuelve a la billetera en éxito', async () => {
     const user = userEvent.setup()
     mockRequestWithdrawal.mockResolvedValue({ error: null } as never)

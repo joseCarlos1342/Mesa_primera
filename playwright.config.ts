@@ -25,6 +25,9 @@ export default defineConfig({
   projects: [
     { name: 'admin', testMatch: ['**/admin-*.spec.ts', '**/broadcast.spec.ts'], workers: 1, fullyParallel: false },
     { name: 'general', testIgnore: ['**/admin-*.spec.ts', '**/broadcast.spec.ts'] },
+    ...(isLocalTarget && process.env.E2E_CRASH_MARKER
+      ? [{ name: 'recuperacion', testMatch: '**/caida-servidor.e008.ts', workers: 1 }]
+      : []),
   ],
   retries: 0,
   workers: process.env.CI ? 1 : undefined,

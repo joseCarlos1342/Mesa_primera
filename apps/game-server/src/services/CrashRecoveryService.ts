@@ -1,3 +1,4 @@
+import { isPlayableRecoverySnapshot } from '../rooms/core/RecoverySnapshot';
 import { matchMaker } from "colyseus";
 import { createHash, randomUUID } from "node:crypto";
 import { AlertService } from "./AlertService";
@@ -19,6 +20,9 @@ import {
 } from "./SupabaseService";
 
 export interface CrashRecoveryDependencies {
+  checkGameRecovery?: typeof SupabaseService.checkGameRecovery;
+  expireVerifiedGame?: typeof SupabaseService.expireVerifiedGame;
+  reopenExpiredRecoveredGames?: typeof SupabaseService.reopenExpiredRecoveredGames;
   applyRecoveredDiscard?: (cmd: RecoveredDiscardCommand) => Promise<boolean>;
   applyNextRecoveredDiscard?: (cmd: RecoveredDiscardCommand) => Promise<boolean>;
   dealRecoveredReplacements?: (cmd: RecoveredReplacementsCommand) => Promise<boolean>;
@@ -34,7 +38,7 @@ export interface CrashRecoveryDependencies {
   createRecoveryIncident: (input: RecoveryIncidentInput) => Promise<{ success: boolean; recoveryDeadlineAt?: Date; error?: string }>;
   claimRecoveryIncident: (input: RecoveryClaimInput) => Promise<{ claimed: boolean; fence?: number; error?: string }>;
   saveRecoveredRoomMapping: (input: RecoveredRoomMappingInput) => Promise<{ success: boolean; error?: string }>;
-  renewRecoveredRoomMappingLease: (input: RecoveredRoomMappingInput) => Promise<{ renewed: boolean; error?: string }>;
+  renewRecoveredRoomMappingLease: (input: RecoveredRoomMappingInput) => Promise<{ renewed: boolean; inactive?: boolean; error?: string }>;
   createReplacementRoom: (options: {
     recovery: Record<string, unknown>;
     recoveryContext: RecoveryRoomContext;
@@ -112,15 +116,17 @@ const defaultDependencies: CrashRecoveryDependencies = {
   acceptSuccessorCheck: (input,witness) => SupabaseService.acceptSuccessorCheck(input,witness),
   reserveExpiredResumedReviews: reviewerId => SupabaseService.reserveExpiredResumedReviews(reviewerId),
   loadPendingRecoveryCheckpoints: () => SupabaseService.loadPendingRecoveryCheckpoints(),
-  // No existe todavía una prueba persistida y atómica que relacione el
-  // checkpoint con todas las operaciones financieras. Fallar cerrado.
+  checkGameRecovery: checkpoint => SupabaseService.checkGameRecovery(checkpoint),
+  expireVerifiedGame: checkpoint => SupabaseService.expireVerifiedGame(checkpoint),
+  reopenExpiredRecoveredGames: () => SupabaseService.reopenExpiredRecoveredGames(),
   hasUnresolvedFinancialOperation: async () => ({ success: false, error: "No existe evidencia financiera suficiente para recuperar el checkpoint" }),
   createRecoveryIncident: (input) => SupabaseService.createRecoveryIncident(input),
   claimRecoveryIncident: (input) => SupabaseService.claimRecoveryIncident(input),
   saveRecoveredRoomMapping: (input) => SupabaseService.saveRecoveredRoomMapping(input),
   renewRecoveredRoomMappingLease: (input) => SupabaseService.renewRecoveredRoomMappingLease(input),
   async createReplacementRoom(options) {
-    const reservation = await matchMaker.create("mesa", options);
+    // Crear una sala sin reservar un asiento ficticio para el proceso.
+    const reservation = await matchMaker.createRoom("mesa", options);
     return { roomId: reservation.roomId };
   },
   async disposeReplacementRoom(roomId) {
@@ -222,7 +228,9 @@ export class CrashRecoveryService {
   async start(): Promise<Record<string, string>> {
     if (!this.expiryScanStarted && !this.stopped && (this.dependencies.reserveExpiredResumedReviews || this.dependencies.materializeSuccessorDiscards)) {
       this.expiryScanStarted = true;
-      const [rooms] = await Promise.all([this.recoverPendingCheckpoints(), this.inspectExpiredResumedRooms()]);
+      // Hacer visible una segunda caída antes de leer las capturas de arranque.
+      if (this.dependencies.reopenExpiredRecoveredGames) await this.reopenExpiredGames();
+      const [rooms] = await Promise.all([this.recoverPendingCheckpoints(), this.inspectExpiredResumedRooms(true)]);
       return rooms;
     }
     return this.recoverPendingCheckpoints();
@@ -258,7 +266,19 @@ export class CrashRecoveryService {
       ownerId:this.recoveryOwnerId,actorId,operationId});
   }
 
-  private async inspectExpiredResumedRooms(): Promise<void> {
+  private async reopenExpiredGames(): Promise<number | null> {
+    try {
+      return await this.dependencies.reopenExpiredRecoveredGames?.() ?? 0;
+    } catch {
+      this.observer.record({level: 'error', event: 'checkpoint_load_failed', errCode: 'recovery_reopen_failed'});
+      // El cambio a pendiente pudo confirmarse aunque se perdiera el acuse.
+      return null;
+    }
+  }
+
+  private async inspectExpiredResumedRooms(initial = false): Promise<void> {
+    if (this.stopped) return;
+    if (!initial && await this.reopenExpiredGames() !== 0) await this.recoverPendingCheckpoints(true);
     try {
       await this.dependencies.reserveExpiredResumedReviews?.(this.recoveryOwnerId);
     } catch {
@@ -304,7 +324,7 @@ export class CrashRecoveryService {
     return cancel;
   }
 
-  async recoverPendingCheckpoints(): Promise<Record<string, string>> {
+  async recoverPendingCheckpoints(onlyOpened = false): Promise<Record<string, string>> {
     const recoveredRooms: Record<string, string> = {};
     if (this.stopped) return recoveredRooms;
     let checkpoints: PendingRecoveryCheckpoint[];
@@ -318,7 +338,7 @@ export class CrashRecoveryService {
       this.observer.record({ level: "error", event: "checkpoint_load_failed", errCode: "checkpoint_load_failed" });
       markRecoveryDegraded("checkpoint_load_failed");
       this.scheduleTask(
-        () => this.recoverPendingCheckpoints().then(() => undefined),
+        () => this.recoverPendingCheckpoints(onlyOpened).then(() => undefined),
         this.retryDelay(this.checkpointLoadRetries++),
       );
       void Promise.resolve().then(() => this.dependencies.emitRecoveryInfrastructureAlert({ event: "checkpoint_load_failed", reason })).catch(() => {
@@ -335,6 +355,8 @@ export class CrashRecoveryService {
 
     for (const checkpoint of checkpoints) {
       if (this.stopped) break;
+      // Un barrido periódico nunca debe declarar caída otra mesa en juego.
+      if (onlyOpened && (!checkpoint.recoveryDeadlineAt || checkpoint.recoveredRoomId)) continue;
       const context = {
         roomId: hasNonEmptyString(checkpoint.roomId) ? checkpoint.roomId : undefined,
         gameId: hasNonEmptyString(checkpoint.gameId) ? checkpoint.gameId : undefined,
@@ -393,7 +415,7 @@ export class CrashRecoveryService {
   private async continueOpenedIncident(checkpoint: PendingRecoveryCheckpoint, cause: 'invalid_checkpoint' | 'unsupported_phase' | 'process_restart', deadline?: Date): Promise<string | undefined> {
     let recovery: (PendingRecoveryCheckpoint & { recoveryDeadlineAt: Date }) | undefined;
     return continueIncident(cause, {
-      gate: async () => !this.stopped && await this.financialStateAllowsRecovery(checkpoint) && !this.stopped,
+      gate: async () => !this.stopped && await this.financialStateAllowsRecovery({ ...checkpoint, recoveryDeadlineAt: deadline ?? checkpoint.recoveryDeadlineAt }) && !this.stopped,
       invalid: async () => { if (!this.stopped) await this.markManualReview(checkpoint, 'Checkpoint inválido o no recuperable'); },
       deadline: async () => {
         if (this.stopped) return false;
@@ -496,8 +518,13 @@ export class CrashRecoveryService {
     delayMs = 10_000,
   ): void {
     this.scheduleTask(async () => {
+      if (this.dependencies.checkGameRecovery && this.replacementRoomIds.get(mapping.gameId) !== mapping.recoveredRoomId) return;
       await coordinateLeaseAttempt(this.leaseRenewalRetries.get(mapping.gameId) ?? 0, bindLeaseRenewal(mapping, {
-        renew: (input) => this.dependencies.renewRecoveredRoomMappingLease(input),
+        renew: async input => {
+          const result = await this.dependencies.renewRecoveredRoomMappingLease(input);
+          if (result.inactive) this.leaseRenewalRetries.delete(mapping.gameId);
+          return result;
+        },
         schedule: (nextDelay, nextAttempts) => {
           if (nextAttempts === 0) this.leaseRenewalRetries.delete(mapping.gameId);
           else this.leaseRenewalRetries.set(mapping.gameId, nextAttempts);
@@ -528,6 +555,27 @@ export class CrashRecoveryService {
   }
 
   private async expireRecovery(checkpoint: PendingRecoveryCheckpoint): Promise<void> {
+    if (this.stopped) return;
+    if (this.dependencies.expireVerifiedGame) {
+      try {
+        const status = await this.dependencies.expireVerifiedGame(checkpoint);
+        if (status === 'cancelled_crash' || status === 'manual_review') {
+          await this.disposeReplacementRoom(checkpoint.gameId);
+        } else if (status === 'review') {
+          const room = this.replacementRoomIds.get(checkpoint.gameId);
+          if (room) this.deferredReviewCleanup.add(checkpoint.gameId, room);
+          await this.markManualReview(checkpoint, 'Cambió la evidencia financiera al vencer la recuperación');
+        } else if (status === 'resumed' || status === 'inactive') {
+          this.replacementRoomIds.delete(checkpoint.gameId);
+        } else if (status === 'recovery_pending') {
+          this.scheduleTask(() => this.expireRecovery(checkpoint), 1_000);
+        }
+      } catch {
+        // La respuesta pudo perderse tras el commit. Reconsultar el mismo recibo.
+        this.scheduleTask(() => this.expireRecovery(checkpoint), 5_000);
+      }
+      return;
+    }
     const roomId = this.replacementRoomIds.get(checkpoint.gameId);
     if (roomId) this.deferredReviewCleanup.add(checkpoint.gameId, roomId);
     await coordinateGuardedExpiration({
@@ -555,10 +603,29 @@ export class CrashRecoveryService {
   }
 
   private async financialStateAllowsRecovery(checkpoint: PendingRecoveryCheckpoint): Promise<boolean> {
-    // Ni una consulta negativa ni el hash del snapshot prueban que todas las
-    // escrituras y el checkpoint compartan transacción y fence. No reanudar ni
-    // derivar refunds hasta disponer de esa evidencia durable.
-    const reason = "No existe evidencia financiera durable vinculada al checkpoint y fence";
+    const snapshot = checkpoint.privateState;
+    if (process.env.MESA_AUTOMATIC_RECOVERY === 'true'
+        && this.dependencies.checkGameRecovery && isPlayableRecoverySnapshot(snapshot)
+        && snapshot.currentGameId === checkpoint.gameId
+        && stableJson(snapshot.rosterUserIds) === stableJson(checkpoint.rosterUserIds)) {
+      try {
+        const state = await this.dependencies.checkGameRecovery(checkpoint);
+        if (state === 'verified') return true;
+        if (state === 'inactive') return false;
+        if (state === 'stale') {
+          this.scheduleTask(async () => { await this.recoverPendingCheckpoints(true); }, 1_000);
+          return false;
+        }
+      } catch {
+        this.scheduleTask(async () => {
+          await this.continueOpenedIncident(checkpoint, 'process_restart', checkpoint.recoveryDeadlineAt);
+        }, 1_000);
+        return false;
+      }
+    }
+    const reason = process.env.MESA_AUTOMATIC_RECOVERY !== 'true' && isPlayableRecoverySnapshot(snapshot)
+      ? 'Recuperación automática desactivada en el motor'
+      : 'No existe evidencia financiera durable vinculada al checkpoint y fence';
     await this.markManualReview(checkpoint, reason);
     return false;
   }

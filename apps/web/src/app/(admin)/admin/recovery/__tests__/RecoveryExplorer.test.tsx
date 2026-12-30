@@ -17,7 +17,7 @@ const mockAcknowledgeRecoveryIncident = acknowledgeRecoveryIncident as jest.Mock
 const page = {
   incidents: [
     {
-      gameId: '00000000-0000-4000-8000-000000000111',
+      gameId: '00000000-0000-4000-8000-000000000111', display_reference: 'INC-3',
       roomId: 'mesa-vip-01',
       cause: 'process_restart',
       detectedAt: '2026-07-17T15:00:00.000Z',
@@ -74,6 +74,7 @@ describe('RecoveryExplorer', () => {
   it('exporta el intervalo y la causa aplicados sin incluir el cursor de paginación', () => {
     const filters = { cause: 'process_restart', from: '2026-07-01', to: '2026-07-31' }
     render(<RecoveryExplorer page={page} filters={filters} />)
+    expect(screen.getByText(/INC-3 · Juego/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Exportar CSV' })).toHaveAttribute(
       'href', '/api/admin/recovery/export?cause=process_restart&from=2026-07-01&to=2026-07-31'
     )

@@ -65,4 +65,17 @@ describe('RecoveryPinPage', () => {
     expect(screen.getByText('No coincide')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /guardando/i })).toBeDisabled()
   })
+  it('quita el mensaje del servidor al corregir la confirmación y acepta una clave con cero inicial', () => {
+    mockUseActionState.mockReturnValue([{ fieldErrors: { pinConfirm: 'Las claves no coinciden' } }, formAction, false])
+    const { container } = render(<RecoveryPinPage />)
+    const inputs = screen.getAllByLabelText(/dígito 1 de 6/i)
+    fireEvent.change(inputs[0], { target: { value: '012345' } })
+    fireEvent.change(inputs[1], { target: { value: '012345' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('Las claves coinciden')).toBeVisible()
+    expect(container.querySelector('[name=pin]')).toHaveValue('012345')
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar confirmación' }))
+    expect(inputs[1]).toHaveAttribute('type', 'text')
+  })
+
 })

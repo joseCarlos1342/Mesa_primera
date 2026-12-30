@@ -1,12 +1,10 @@
-# Mejoras Futuras: Sistema Anti-Trampas Avanzado para Mesa Primera
+# Prevención de colusión y abuso
 
-> Este es el roadmap maestro para todas las medidas anti-trampas de la plataforma: multi-cuenta, colusión, chip dumping, ban real-time y score de riesgo. Recopila lo que ya se ha hecho, lo que falta del plan original (`mejoras_anti_colusion.md` ya implementado parcialmente) y nuevas medidas resultado de revisar el código actual.
+Ver el [estado de las medidas](README.md) para distinguir lo implementado de lo propuesto. La detección de coincidencias, los avisos y las investigaciones ya tienen soporte en el código. Las fases y estimaciones siguientes sirven para priorizar futuras entregas. Ninguna señal aislada justifica una sanción automática.
 
-El sistema actual tiene fragmentos dispersos de anti-trampas, pero no hay un motor coherente: la colusión se chequea con un cron cada 2 horas, el `AntiCheatService` solo hace rate-limiting y registro post-hoc, el "fraude" del dashboard solo es multi-cuenta por fingerprint, y nada bloquea a un jugador sospechoso de seguir jugando. Este documento es el plan para consolidar todo en un sistema accionable.
+## 0. Partidas y riesgos
 
-## 0. Mesa Primera: cómo juega y dónde se puede hacer trampa
-
-Mesa Primera es un juego de cartas con apuestas (Primera), dominó, parqués y más. En Primera los jugadores apuestan fichas en rondas con un pote. Las formas de trampa más relevantes:
+En Primera los participantes apuestan fichas durante la mano. Los principales riesgos incluyen el uso de varias cuentas, la coordinación entre jugadores y los movimientos de saldo indebidos.
 
 - **Multi-cuenta stalking:** un mismo humano crea varias cuentas para sentarse en la misma mesa e impulsar pote sin riesgo.
 - **Colusión en mesa:** dos jugadores (no necesariamente multi-cuenta) intercambian señas de cartas o coordinan folds para miel-brillar a un tercero y repartirse ganancias.
@@ -20,68 +18,74 @@ Este roadmap cubre los cuatro frentes (multi-cuenta, colusión en directo, abuso
 
 ## 1. Estado actual (qué se ha hecho del plan original)
 
-### 1.1 Multi-cuenta por dispositivo compartido (parcialmente hecho)
+### 1.1 Cuentas que comparten un navegador
 
-- **Tabla `user_devices`** activa desde Sprint 1, con `fingerprint`, `device_id`, `trusted_until`, `credential_id` (passkey) y columnas para WebAuthn.
-- **`registerDevice` en `anti-fraud.ts`** persiste el fingerprint del navegador al iniciar sesión.
-- **Dashboard KPI "Alertas de Fraude"** (`apps/web/src/app/actions/admin-dashboard.ts:162-180`): cuenta usuarios con `fingerprint` compartido. Es solo un **conteo** — no hay scoring ni vista detallada.
-- **Link del KPI** lleva a `/admin/users?q=fraud` que filtra por multi-cuenta en la lista de usuarios. No es una vista de investigación, solo un filtro del directorio.
+La versión comercial en pruebas comprueba el identificador de confianza anterior al registrar uno nuevo tras verificar la cuenta. Solo el servidor puede llamar a `note_previous_device`. La función comprueba que el identificador pertenezca a otro jugador, siga vigente y sea de confianza. La tabla privada `integrity_device_pairs` guarda los dos identificadores de cuenta ordenados y la fecha de última coincidencia. El barrido descarta relaciones de 30 días o más. No se añade la cookie, la huella ni la dirección IP al aviso.
 
-**Estado:** detección pasiva post-hoc. El sistema sabe que dos cuentas comparten dispositivo, pero **las deja sentarse juntas en la misma mesa**. Nadie lo impide en tiempo real.
+Un cambio de navegador, la eliminación de la cookie y los dispositivos ya vencidos pueden ocultar relaciones. Una familia puede compartir un equipo legítimamente. La coincidencia aporta contexto para revisar partidas en común. La verificación de acceso funciona aunque falle el registro de esta señal.
 
-### 1.2 Colusión por emparejamiento frecuente (parcialmente hecho)
+En una comprobación local del 28 de diciembre, se simuló un equipo compartido entre dos cuentas sintéticas después de una mano cerrada. Dos barridos produjeron un único aviso de dispositivo compartido. A 390 píxeles de ancho, el panel con segundo factor permitió abrir los dos historiales por separado sin desplazamiento horizontal ni cartas visibles. El ensayo parte de la señal almacenada. La rotación de la cookie se prueba en las acciones de autenticación.
 
-- **Cron anti-colusión** (`apps/game-server/src/cron/antiCollusion.ts`): corre cada 2 horas, ejecuta el RPC `detect_potential_collusion` y genera alertas.
-- **RPC `detect_potential_collusion`** (`supabase/migrations/20260408000001_detect_potential_collusion_rpc.sql`):
-  - Ventana: 7 días.
-  - Threshold: 10 juegos compartidos.
-  - Overlap: >80% (de los juegos del jugador con menos juegos totales).
-  - Devuelve pares `(player_1, player_2, games_together, total_games_p1, total_games_p2, overlap_pct)`.
-- **`AlertService.collusion`** emite alerta `warning` a `server_alerts`.
-- **Auditoría:** cada par detectado se inserta en `admin_audit_log` con acción `SYSTEM_ANTI_COLLUSION_ALERT`.
-- **Tests:** cubierto en `antiCollusion.test.ts`.
+En el [directorio comercial](../admin/ADMIN_TECHNICAL.md#admin-usersts), el indicador de uso compartido cuenta jugadores distintos en los últimos 30 días, aunque todavía no hayan coincidido en una partida. Para que el motor emita un aviso de colusión por esta señal sí debe haber partidas cerradas en común. Resolver una alerta conserva la señal hasta que vence. El panel muestra «Sin datos» si no consigue verificar el recuento.
 
-**Limitaciones críticas:**
+### 1.2 Revisión de partidas cerradas
 
-1. Es **batch post-hoc**, no real-time. Dos jugadores pueden coludir 50 minutos antes de que el cron despierte.
-2. Solo mira **frecuencia**, no patrones financieros. No detecta chip dumping ni soft-play.
-3. El threshold fijo de 10 juegos/80% puede no servir para mesas VIP de bajo volumen.
-4. El alert va a `server_alerts` pero no tiene acción asociada. El admin ve el alert, abre la alerta, y... listo. No hay link directo a las partidas afectadas, no hay bloqueo de los involucrados, no hay marcado de caso.
+Cada dos horas, el [motor](../../apps/game-server/src/cron/antiCollusion.ts) solicita `scan_game_integrity()`. La [migración](../../supabase/migrations/20261228213124_game_integrity.sql) incluye una consulta compatible con la firma previa de `detect_potential_collusion`. Requiere el esquema comercial de recuperación E-008. Aplicar el esquema antes de desplegar el motor y la web.
 
-### 1.3 Anti-cheat en game server (hecho, pero solo rate-limiting y logging)
+El análisis toma siete días de partidas finalizadas. Usa la fecha de creación cuando falta la de cierre. Excluye manos anuladas y partidas con incidencias pendientes, canceladas, bajo revisión manual o cerradas por el administrador. Una partida reanudada que luego termina sí cuenta. En la [prueba de recuperación](../../supabase/tests/20261228213124_game_integrity.test.sql), una caída en revisión mantiene 12 de 15 manos compartidas. Solo después de reanudar y liquidar otra mano se alcanza 13 de 16 y se genera un aviso. Reconstruye cada asiento una sola vez a partir de movimientos confirmados o participantes registrados. Así incluye las manos que el motor cierra sin llenar `game_participants`. No consulta cartas ni el estado activo.
 
-- **`AntiCheatService`** en `apps/game-server/src/services/AntiCheatService.ts`:
-  - **Rate limit por sesión WebSocket** (Redis): 30 mensajes/minuto, 10 burst/5s por tipo.
-  - **Señales** que persiste en `anti_cheat_events`:
-    - `rate_limit` y `burst` (warning) — excede velocidad.
-    - `out_of_turn` (warning) — intenta actuar fuera de turno.
-    - `invalid_payload` — payload ilegal.
-    - `server_override` (warning) — cliente mintió y el server forzó la verdad (ej. cliente dice "no tengo primera", server resuelve "sí tienes primera").
-    - `resync_abuse` — abusa de la petición de resincronización.
-  - **Escalado a `AlertService`** solo cuando la severidad es `critical`. Hoy ninguna señal se marca como `critical`.
-  - **Fails open**: si Redis cae, permite el mensaje para no bloquear gameplay.
+| Señal | Condición |
+|---|---|
+| Frecuencia | Diez o más partidas comunes y más del 80 % de las manos del jugador con menor participación. La comparación precede al redondeo. |
+| Dispositivo | Relación vigente entre dos jugadores que compartieron al menos una partida cerrada. |
+| Ganancias en una dirección | Al menos tres manos de dos participantes con ganancia neta de uno y pérdida del otro, sin resultados en sentido contrario. Se descuentan las comisiones y se excluyen ganancias que superen la pérdida de la contraparte. |
+| Transferencias directas | Una o más entre ambos en siete días. Solo eleva la prioridad de otra señal. |
+| Envíos por una tercera cuenta | Después de tres o más victorias en una dirección con premio confirmado, el ganador envía a una tercera cuenta y esta envía el mismo importe al otro jugador. Ambos envíos deben ocurrir dentro de la hora posterior al último premio. El importe debe caber en la ganancia neta acumulada de esas manos. |
 
-**Limitaciones:**
+Una señal genera una advertencia. Si coinciden varias, el aviso es crítico. El barrido registra la alerta y su auditoría de sistema en una sola transacción. Deduplica por pareja, día UTC de la última partida común y conjunto de señales. Una revisión posterior puede detectar una combinación nueva. Un fallo del análisis genera una alerta técnica como máximo una vez al día.
 
-1. **Persiste señales, pero no toma acciones.** Si un jugador dispara 30 `server_override` en 20 minutos, el sistema lo loguea pero no lo kickea ni banea.
-2. **No hay umbral de strike acumulativo.** No existe "3 strikes = ban temporal" ni nada similar.
-3. **No hay alertas `critical` activas.** Todas las señales críticas requieren código nuevo en `MesaRoom` que llame a `recordSignal` con `severity: 'critical'`.
-4. **No hay prevención.** Es puramente telemetría.
+Para cada envío, el análisis cruza el recibo con su débito y abono confirmados. Verifica cuentas, contrapartes, importe, referencia y orden de los asientos. Si hay varias rutas por terceros, destaca la primera que se completó para esa pareja. El orden y los importes coincidentes no prueban el origen del dinero ni la intención de los jugadores.
 
-### 1.4 Rate limiting web (hecho, pero simple)
+En `/admin/server-log`, filtrar por **Colusión** y abrir los movimientos de cada cuenta. Las cuentas 1 y 2 corresponden a los jugadores. La cuenta 3, cuando aparece, intervino en los envíos y pudo no haber jugado. El aviso indica el sentido de los dos envíos. Contrastar los importes y la frecuencia con el tamaño de la comunidad y las mesas disponibles. Abrir una [investigación interna](../admin/ADMIN.md#11-investigaciones-internas) si procede. El monitor de notificaciones agrupa las alertas críticas recientes en un aviso interno para los administradores. Las alertas por sí solas no cambian el acceso ni el dinero.
 
-- **`enforceRateLimiting`** en `apps/web/src/app/actions/anti-fraud.ts`:
-  - Rate limit por IP (no por usuario) para login, retiro y OTP.
-  - Single-action configurable (limit/windowSecs).
-  - Falla abierto si Redis no contesta.
-- **Test coverage:** bueno.
+**Cuándo cerrar o investigar.** Si los mismos siete jugadores completan diez partidas, se forman 21 parejas. El aviso aclara cuándo todas las coincidencias ocurrieron en mesas de siete. Si la frecuencia se explica por el grupo y no hay otros indicios, documentar el contexto y resolver el aviso. Si además se repite un dispositivo o aparecen movimientos relacionados, revisar los recibos y abrir un caso con los hechos comprobados. Un envío aislado no genera alerta. Una victoria en sentido contrario descarta la señal de ganancias unidireccionales en esa ventana.
 
-**Lo que no cubre:**
+En el [panel comercial](../admin/README.md#cómo-buscar-un-aviso-del-motor), registrar el resultado de la revisión. Para calibrar la frecuencia, consultar por separado la señal de mesas completas y el total de avisos de 30 días. Las señales se superponen. La vista cuenta avisos distintos en el total y mantiene separados los casos sin clasificar. Los avisos con información insuficiente y las investigaciones abiertas no acreditan fraude ni descartan indicios.
 
-- No limita por usuario autenticado, solo por IP. Un botnet con IPs distribuidas no se ve afectado.
-- No limita creación de cuentas (registro) por IP.
-- No limita intentos de passkey fallidos por usuario.
-- No es rate-limit en seating (sentarse en mesa) — ahí todo el control le toca al game server.
+Antes de publicar el panel comercial, aplicar también las migraciones de [historial](../../supabase/migrations/20261229011030_admin_alert_feed.sql) y [revisión](../../supabase/migrations/20261229055336_collusion_reviews.sql). La consulta exige segundo factor, conserva las políticas de acceso y solo devuelve los identificadores de las dos o tres cuentas dentro de los metadatos de colusión. La [prueba de paginación](../../supabase/tests/20261229011030_admin_alert_feed.test.sql) cubre la búsqueda por cualquiera de los tres identificadores, avisos con la misma fecha y la resolución de un aviso entre páginas. La [prueba de navegador](../../e2e/admin-integridad.spec.ts) verificó en local que se encuentra el aviso crítico por el identificador de la segunda cuenta aun después de 250 avisos nuevos.
+
+La [prueba SQL](../../supabase/tests/20261228213124_game_integrity.test.sql) reproduce dos motores concurrentes, rollback de la auditoría, permisos, umbral exacto, relaciones inválidas, notificación única y conciliación. La [medición de carga](../admin/seguimiento-rendimiento-summary-replays.md) documenta el coste local. Falta calibrar los umbrales y revisar los falsos positivos antes de considerar medidas adicionales.
+
+### 1.3 Peticiones de sincronización de la mesa
+
+En la versión local, [RoomLifecycleCommand](../../apps/game-server/src/rooms/commands/RoomLifecycleCommand.ts) comprueba que quien pide sincronizar sea la conexión vigente de un asiento conectado. Solo los jugadores que participan en la mano reciben sus cartas. Una cuenta que espera la siguiente mano recibe la configuración. La supervisión administrativa queda fuera de este canal.
+
+[AntiCheatService](../../apps/game-server/src/services/AntiCheatService.ts) admite hasta diez peticiones de `request-resync` en cinco segundos y treinta en un minuto por conexión. Las ventanas son móviles. Solo cuentan las peticiones aceptadas. El motor conserva hasta treinta instantes por conexión en memoria y decide antes de reenviar la mano, sin esperar a Redis ni a la base. La reconexión validada dispone de su propio cupo. Una ráfaga de peticiones descartadas no prolonga la espera.
+
+- El primer exceso registra una señal `resync_abuse` en `anti_cheat_events`. Se registra como máximo una por minuto y conexión. El motivo distingue una ráfaga de un exceso por minuto.
+- Al exceder el máximo por minuto, el motor solicita además un aviso de categoría `anti_cheat` y gravedad `warning`. El registro deduplica los avisos de la cuenta en el mismo minuto UTC. Revisar la conectividad del jugador antes de atribuir intenciones.
+- La señal y el aviso identifican la cuenta. Se omiten sala, partida, fase, cartas y datos del transporte. La columna obligatoria `session_id` recibe el texto `omitida`. Un fallo de escritura puede dejar el exceso sin registro. El límite sigue activo y las acciones de juego conservan su turno.
+
+Las [pruebas del servicio](../../apps/game-server/src/services/__tests__/AntiCheatService.test.ts) cubren los bordes de ambas ventanas y los fallos de registro. El contador genérico de mensajes en Redis existe como auxiliar. Los topes anteriores solo se aplican a la petición de sincronización. No hay sanciones automáticas por estos avisos.
+
+### 1.4 Límites de acceso y transferencias
+
+En la rama comercial en pruebas, el [servidor web](../../apps/web/src/app/actions/anti-fraud.ts) cuenta los intentos por acción e IP. Para los trámites de la tabla añade una segunda comprobación. Las claves por titular se derivan con SHA-256 del teléfono normalizado o del identificador de cuenta. Tratar esas claves como datos sensibles. El contador incluye intentos válidos que terminan con éxito.
+
+| Acción | Límite por IP | Segunda comprobación |
+|---|---|---|
+| Alta por teléfono o finalización con Google | 3 cada 5 min por vía | 21 por hora entre ambas vías por IP después de validar el formulario |
+| Acceso con clave o verificación del código SMS | 5 por minuto por vía | 5 cada 5 min por teléfono y vía |
+| Reenvío del código | 3 cada 5 min | 1 por minuto por teléfono |
+| Inicio de recuperación | 3 cada 5 min | 3 cada 5 min por teléfono |
+| Guardar clave | 5 cada 5 min | 5 cada 5 min por usuario de la sesión |
+| Verificar passkey | 5 por minuto | 5 cada 5 min por titular del dispositivo identificado |
+| Buscar destinatario desde la web | 30 por minuto | 10 por minuto por emisor, con otra comprobación compartida en SQL |
+| Enviar desde la web | 10 por minuto | 10 por minuto por emisor, además de los topes diarios en SQL |
+
+[Redis](../../apps/web/src/utils/redis.ts) incrementa y establece el vencimiento de la ventana en una sola operación. Repara un contador sin caducidad y conserva el vencimiento al repetir. Cada orden tiene un plazo de tres segundos. Si Redis falla, estas acciones usan hasta 10.000 contadores por proceso. En ese modo el cupo puede variar entre instancias y se pierde en un reinicio. Los controles que exigen un límite distribuido rechazan la solicitud cuando Redis no confirma. Las [reglas de transferencias](../finance/transferencias-protocolo.md#5-límites-y-anticolusión) se aplican también en PostgreSQL.
+
+Los límites de alta son provisionales. El umbral horario equivale a tres mesas de siete jugadores. Antes de publicarlo, medir los rechazos en redes compartidas y verificar que el proxy entregue la IP del cliente. Estos contadores no identifican a una persona ni justifican bloquear a un grupo de jugadores.
 
 ### 1.5 Admin blindness
 
@@ -103,15 +107,9 @@ El plan original pedía **bloqueos pre-juego**:
 
 **Coste estimado:** 2-3 días. Modifica `MesaRoom.onAuth` + nueva RPC `users_share_device(user_ids[])` + tests + policy.
 
-### 2.2 Prevención de "Chip Dumping" algorítmico (no implementado)
+### 2.2 Detección de traspasos de fichas
 
-- **Modelos estadísticos ML:** NO existe ningún modelo. No se analiza el patrón de folds consecutivos, manos ganadoras foldeadas ni comparación histórica de agresividad.
-- **Rastreo de Flujo Financiero Cruzado:** NO existe RPC ni query que detecte "X% de las fichas perdidas por A acabaron en B vía folds". El ledger no se cruza con `game_participants` para identificar dumping.
-
-**Coste estimado:**
-
-- **Versión simple (post-game batch, sin ML):** 3-5 días. RPC nuevo que, dada una partida, analice la secuencia de acciones (`game_actions` o timeline del replay) y detecte (a) folds de manos con equity alta según ranking de Primera, (b) transferencia neta positiva A→B tras folds. Sin ML, solo heurística.
-- **Versión ML:** 4-6 semanas. Modelado + entrenamiento + integración. Fuera de alcance del corto plazo.
+La versión comercial en pruebas analiza los resultados netos de partidas entre dos jugadores, transferencias directas y dos envíos por una tercera cuenta. El ensayo local del 29 de diciembre de 2026 (UTC) comparó 1.000 grupos sintéticos con tres victorias cada uno. Hubo 500 alertas críticas cuando la cuenta intermedia recibió antes de enviar y 500 advertencias por las victorias cuando los envíos ocurrieron en el orden inverso. Seis barridos de 113 a 140 ms conservaron una sola auditoría por grupo, 2.000 recibos, 19.000 asientos y los saldos. Queda evaluar la ventana de una hora y la frecuencia de coincidencias legítimas con casos revisados, además de estudiar cadenas más largas y acciones de juego tras el cierre.
 
 ### 2.3 Resolución automatizada "Zero Tolerance" (no implementado)
 
@@ -122,12 +120,12 @@ El plan original pedía **bloqueos pre-juego**:
 **Coste estimado:**
 
 - **Lock de wallets:** 1 día para añadir `is_locked boolean not null default false` a `wallets` + RLS que niegue INSERT en `ledger` desde esa wallet + UI para lock/unlock.
-- **Auto-kick del game server:** 2-3 días para在那个当 `AntiCheatService.recordSignal` detecta strike grave, llamar a `client.kick(4001, "Suspended for ToS violation")` de `MesaRoom` + crear `banned_session` en Redis con TTL.
+- **Auto-kick del game server:** 2-3 días para que cuando `AntiCheatService.recordSignal` detecta strike grave, llamar a `client.kick(4001, "Suspended for ToS violation")` de `MesaRoom` + crear `banned_session` en Redis con TTL.
 - **Confiscación de saldo:** 1-2 sprints. Requiere diseño del ledger (¿tipo `confiscation`?, ¿quién firma el crédito a la casa?) y conversación con producto/legal.
 
 ---
 
-## 3. Lo que NO estaba en el plan original y vamos a añadir
+## 3. Propuestas adicionales
 
 Estos son frentes nuevos que surgieron al auditar el código:
 
@@ -168,17 +166,9 @@ El score se muestra en `/admin/users` como badge y en el nuevo `/admin/fraud` co
 
 **Coste estimado:** 3-5 días (RPC + cron de recálculo + UI badge).
 
-### 3.3 Notificación proactiva al admin cuando se detecta fraude
+### 3.3 Avisos al administrador
 
-Hoy si el cron detecta colusión o el `AntiCheatService` persiste una señal `warning`, el admin **no se entera** hasta que abre el dashboard. Necesitamos:
-
-- **Broadcast al admin** cuando:
-  - Cron detecta un par de colusión nuevo (no detectado en run previo).
-  - `AlertService.emit` con `severity: 'critical'` (`settlement`, `refund`, `discrepancy`, `anti_cheat` critical).
-  - `AntiCheatService.recordSignal` con `severity: 'critical'`.
-- **Canal:** usar el broadcast ya existente (`/admin/broadcast`) orientado a admins, o un email simple a los admins registrados, o push notification via service worker del dashboard.
-
-**Coste estimado:** 2-3 días. Reusa el `/admin/broadcast` con un `target_role = 'admin'` y un popover de notificación en el header cuando el admin tenga sesión abierta.
+El monitor de entrega ya cubre los avisos críticos en la bandeja administrativa. La notificación contiene una indicación para consultar el registro. Cualquier canal externo adicional requiere decidir antes los destinatarios, la frecuencia, la privacidad y el tratamiento de fallos.
 
 ### 3.4 Sistema de strikes acumulativos con auto-ban temporal
 
@@ -224,15 +214,9 @@ Mientras no entremos en ML, implementamos heurística post-game:
 
 **Coste estimado:** 1-2 sprints. Requiere acceso a `game_timeline` estructurado (campos de acción, jugador, pote, equity estimada). Si la equity no se está calculando hoy, hay que añadirla o estimarla via heurística de Primera.
 
-### 3.8 Rate limiting por usuario autenticado en web
+### 3.8 Calibrar los límites por cuenta
 
-Hoy `enforceRateLimiting` solo mira IP. Necesitamos también rate limit por `user.id`:
-
-- Login fallido por user → limita intentos.
-- Intentos de passkey fallidos → limita.
-- Creación de cuentas por IP por hora → evita account farming.
-
-**Coste estimado:** 1-2 días. Mismo patrón que `enforceRateLimiting`, añadiendo un key `by_user` opcional.
+Los [límites de la rama comercial](#14-límites-de-acceso-y-transferencias) tienen pruebas locales. En un ensayo aislado, Redis admitió 10 de 500 solicitudes simultáneas al mismo contador. Al pausar Redis se comprobó tanto la denegación de los controles estrictos como el respaldo local. Antes del piloto, comparar las tasas agregadas de rechazo por vía, los reenvíos de SMS y las altas completadas en redes compartidas. Evitar incluir teléfonos, códigos y direcciones en la evidencia.
 
 ### 3.9 KYC opcional para mesas VIP
 
@@ -274,28 +258,22 @@ Publicarlas en el dashboard admin en una sub-ruta `/admin/anti-cheat/telemetry`.
 
 ## 4. Plan de ejecución priorizado
 
-### Fase 1 (1-2 sprints) — "Cerrar el ciclo básico"
+### Fase 1. Validar las señales disponibles
 
-Objetivo: que lo que ya existe pase de "log y alerta" a "acción accionable".
+1. El clon comercial entregó la alerta crítica al panel con segundo factor. Se verificaron la búsqueda por cualquiera de las cuentas en SQL y la apertura auditada de una investigación desde el navegador.
+2. La mesa llena y los resultados en sentido contrario tienen pruebas de control. El resumen separa los resultados en mesas completas. Falta medirlos con revisiones reales en la edición que incorpore el detector.
+3. Los límites por cuenta, red y emisor se ensayaron en local. Queda comprobar el entorno de publicación y calibrar las cuotas.
 
-1. **3.4 Strikethem y auto-ban temporal** — el `AntiCheatService` ya registra, ahora toma acciones.
-2. **2.3 Lock de wallets** — añadir `is_locked` a wallets, negar retiros de wallets locked, UI para lock/unlock.
-3. **3.3 Notificación proactiva al admin** — alerts criticals se notifican activamente.
-4. **3.8 Rate limit por user en web** — sin nuevo esquema, solo copy-paste del patrón IP.
+### Fase 2. Consolidar las investigaciones
 
-**Reversibilidad:** todo se controla por flags en settings (`risk_engine_enabled`, `auto_ban_enabled`, `wallet_lock_enabled`) para que se pueda apagar en producción sin deploy.
+4. Desde el aviso se accede a las cuentas y al expediente vinculado. Evaluar si hace falta agrupar varios avisos en una sola investigación.
+5. Medir el valor de agrupar señales adicionales sin identificar hogares o conexiones compartidas como infracciones.
+6. Someter cualquier restricción de acceso o dinero a una decisión de producto, con revisión y reversión documentadas.
 
-### Fase 2 (2-3 sprints) — "Deducción en tiempo real y vista consolidada"
+### Fase 3. Calibrar el análisis posterior a la partida
 
-5. **3.1 Página `/admin/fraud`** consolidada — ya hay bastante telemetría generada, ahora se consume.
-6. **3.2 Score de riesgo por jugador** — para priorizar, no para automatizar.
-7. **3.6 Multi-cuenta por IP + § 3.5 validación en matchmaker** — cubre más surface attack que el fingerprint.
-8. **2.1 Bloqueo pre-juego por dispositivo compartido** — en el `MesaRoom.onAuth` usando datos que ya existen.
-
-### Fase 3 (2-3 sprints) — "Chip dumping post-game analizis"
-
-9. **3.7 Análisis post-game de chip dumping por heurística** — el primer paso hacia anti soft-play sin ML.
-10. **2.2.1 Rastreo de flujo financiero cruzado** — RPC SQL sobre el ledger + `game_participants`.
+7. Los recuentos por señal y motivo de cierre se comprobaron con casos sintéticos. Contrastar las rachas y los envíos por terceros con el resultado final de los expedientes reales antes de cambiar umbrales.
+8. Evaluar el análisis de decisiones sobre partidas cerradas solo si el historial disponible permite distinguirlas de jugadas legítimas.
 
 ### Fase 4 (no priorizar hasta tener volumen) — "ML + legal + KYC"
 
@@ -349,14 +327,6 @@ Cualquier fase que se ejecute debe actualizar:
 
 ---
 
-## 9. Resumen ejecutivo para founders/producto
+## 9. Resumen operativo
 
-| Frente | Estado hoy | Lo crítico en 1 sprint | ML/legal | Sugerencia |
-|---|---|---|---|---|
-| Multi-cuenta (dispositivo) | Detección post-hoc, no bloquea | Bloquear en `onAuth` del MesaRoom | No | **Hacer ya** |
-| Colusión por emparejamiento | Cron cada 2h, no accionable | Lock de wallets + auto-kick | No | **Hacer ya** |
-| Chip dumping / soft-play | No existe | RPC heurístico post-game | Sí (largo plazo) | Fase 3 |
-| Ban real-time | Manual desde UI | Strike counter + auto-kick | No | **Hacer ya** |
-| Vista consolidada de fraude | No existe (solo filtro de users) | Página `/admin/fraud` con tabs | No | Fase 2 |
-| Score de riesgo | No existe | RPC con heurística simple | Sí (mejora modelaje) | Fase 2 |
-| Confiscación de saldo | No existe | Requires rol + ledger | Sí (legal) | Fase 4 |
+El análisis comercial en pruebas prioriza señales que se pueden contrastar con movimientos y partidas cerradas. La revisión humana decide si se abre una investigación. Las propuestas de sanción automática, bloqueo de fondos y evaluación por IP siguen fuera de la implementación. El piloto Beta 1 tiene un protocolo de dinero y una validación independientes.

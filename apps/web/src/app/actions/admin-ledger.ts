@@ -2,10 +2,13 @@
 
 import { ensureAdminWithAal2 } from './admin-guard'
 
+import { labels, tracked, findReference, normalizeReference } from '@/lib/tracking';
+import { z } from 'zod';
 import { createClient } from "@/utils/supabase/server";
 
 export type AdminLedgerEntry = {
   id: string;
+  display_reference?: string;
   game_id: string | null;
   user_id: string | null;
   amount_cents: number;
@@ -25,6 +28,7 @@ export type AdminLedgerEntry = {
 
 export type UserWithBalance = {
   id: string;
+  display_reference?: string;
   display_name: string;
   username: string | null;
   balance: number;
@@ -45,22 +49,33 @@ export async function getLedgerEntries(limit = 100, entryId?: string): Promise<A
   const baseQuery = supabase
     .from("ledger")
     .select(`
-      id, user_id, amount_cents, type, direction, balance_before_cents, balance_after_cents,
+      id, game_id, user_id, amount_cents, type, direction, balance_before_cents, balance_after_cents,
       reference_id, description, metadata, status, created_at,
       user:profiles!ledger_user_id_fkey(full_name, username)
     `);
 
-  const { data: entries, error } = entryId
-    ? await baseQuery.or(`id.eq.${entryId},reference_id.eq.${entryId}`).limit(limit)
-    : await baseQuery.order("sequence", { ascending: false }).limit(limit);
+  const code = normalizeReference(entryId ?? '')
+  if (code) {
+    const hit = await findReference(supabase, code)
+    if (!hit) return []
+    if (hit.entries.length) baseQuery.in('id', hit.entries)
+    else if (hit.kind === 'game') baseQuery.eq('game_id', hit.id)
+    else return []
+  } else if (entryId) {
+    if (z.uuid().safeParse(entryId).success) {
+      baseQuery.or(`id.eq.${entryId},reference_id.eq.${entryId},game_id.eq.${entryId}`)
+    } else baseQuery.eq('reference_id', entryId)
+  }
+  const { data: entries, error } = await baseQuery.order("sequence", { ascending: false }).limit(limit);
 
   if (error) throw error;
 
-  return entries.map((en: any) => {
+  const rows = await tracked(supabase, 'ledger', entries ?? [], e => e.id)
+  return rows.map((en) => {
     const pInfo = en.user ? (Array.isArray(en.user) ? en.user[0] : en.user) : null;
     return {
       ...en,
-      game_id: en.reference_id || null, 
+      game_id: en.game_id ?? null,
       user: pInfo ? { display_name: pInfo.full_name || pInfo.username || 'Desconocido' } : null
     };
   }) as AdminLedgerEntry[];
@@ -73,7 +88,9 @@ export async function getUsersWithBalances(): Promise<UserWithBalance[]> {
 
   if (error) throw error;
 
-  return (data || []).map((row: any) => ({
+  const numbered = await tracked(supabase, 'player', (data || []) as UserWithBalance[], row => row.id);
+  return numbered.map((row) => ({
+    display_reference: row.display_reference,
     id: row.id,
     display_name: row.display_name || 'Desconocido',
     username: row.username || null,
@@ -90,7 +107,7 @@ export async function getUserLedger(userId: string, limit = 200): Promise<AdminL
   const { data: entries, error } = await supabase
     .from("ledger")
     .select(`
-      id, user_id, amount_cents, type, direction, balance_before_cents, balance_after_cents,
+      id, game_id, user_id, amount_cents, type, direction, balance_before_cents, balance_after_cents,
       reference_id, description, metadata, status, created_at
     `)
     .eq("user_id", userId)
@@ -99,9 +116,10 @@ export async function getUserLedger(userId: string, limit = 200): Promise<AdminL
 
   if (error) throw error;
 
-  return (entries || []).map((en: any) => ({
+  const rows = await tracked(supabase, 'ledger', entries ?? [], e => e.id)
+  return rows.map((en) => ({
     ...en,
-    game_id: en.reference_id || null,
+    game_id: en.game_id ?? null,
     user: null
   })) as AdminLedgerEntry[];
 }
@@ -121,8 +139,10 @@ export async function getUserProfile(userId: string) {
     .eq("user_id", userId)
     .maybeSingle();
 
+  const reference = (await labels(supabase, 'player', [userId])).get(userId);
   return {
     ...profile,
+    ...(reference && { display_reference: reference }),
     balance: wallet?.balance_cents || 0
   };
 }

@@ -1,13 +1,6 @@
 # VPS de Mesa Primera: aprovisionamiento seguro y operación
 
-> Estado (2026-12-13): **VPS activo y en operación** (host compartido con el
-> servicio web de préstamos `loan-web.service`, aislado de Docker y `/etc/mesa`).
-> Mesa Primera corre mediante `mesa-backend` (imagen `ghcr.io/josecarlos1342/mesa-game-server:main`,
-> desplegada con `/usr/local/bin/mesa-deploy` + `mesa-deploy.timer`) y `mesa-redis`
-> en la red privada `mesa-internal` detrás de Caddy TLS. Usuarios operativos SSH
-> separados: `mesaops` (Mesa Primera, fuera del grupo `docker`) y `prestamosops`
-> (préstamos, con `sudo` acotado a `loan-web.service` y Caddy). No registrar IP,
-> host key ni credenciales en este documento.
+> **Instalación comercial.** La configuración de referencia del 13 de diciembre quedó detenida al pasar a Beta 1 según el [parte del 17 de diciembre](README.md#estado-de-la-campaña). Este procedimiento no autoriza reactivar el motor estable. Confirmar el entorno y el impacto en los demás servicios del host antes de intervenir. No guardar credenciales ni datos del host en Git.
 
 Esta guía separa el **bootstrap inicial**, que requiere la consola del proveedor,
 de la operación diaria con un usuario dedicado. El objetivo es exponer únicamente

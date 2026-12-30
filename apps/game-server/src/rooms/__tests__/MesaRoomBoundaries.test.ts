@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Client } from 'colyseus'
 import { ClientState, Deferred, Room, SchemaSerializer } from 'colyseus'
 import * as actions from '../commands/PlayerActionCommand'
+import { handlePasoJuegoResponse } from '../commands/ShowdownCommand'
 import { registerDeal } from '../core/DealParticipants'
 import { MesaRoom } from '../MesaRoom'
 import { GameState, Player } from '../../schemas/GameState'
@@ -9,9 +10,10 @@ import { LiveKitModerationService } from '../../services/LiveKitModerationServic
 
 const db = vi.hoisted(() => ({
   validateSupervisionToken:vi.fn(),checkTableAccess:vi.fn(),upsertTableSeats:vi.fn(),renewTableSeats:vi.fn(),getExternalWalletMovements:vi.fn(),
-  saveReplay:vi.fn(), updatePlayerStats:vi.fn(),
+  trackingRoom:vi.fn(), saveReplay:vi.fn(), updatePlayerStats:vi.fn(),
   finishRoomCommand:vi.fn(), finishGameSession:vi.fn(), validateRecoveryIdentity:vi.fn(),
   settlePiqueRestart:vi.fn(), awardPot:vi.fn(), refundPlayer:vi.fn(), recordBet:vi.fn(), releaseTableSeats:vi.fn(),
+  validateGameRecoveryClaim:vi.fn(), renewVerifiedGame:vi.fn(), resumeVerifiedGame:vi.fn(),
   renewResumedGameLease:vi.fn(), saveRecoveryCheckpoint:vi.fn(), recordRecoveryNextTurn:vi.fn(), verifyRecoveryFinancials:vi.fn(),
   cancelActiveHand:vi.fn(), createGameSession:vi.fn(),
 }))
@@ -121,6 +123,218 @@ it('un transporte desconocido no recibe cartas ni se registra por pedir resincro
   send('request-resync',stranger)
   expect(room.clientMap.has('fuera')).toBe(false)
   expect(stranger.send).not.toHaveBeenCalled()
+})
+
+describe('Titular de la conexión privada', () => {
+  it('si el asiento desaparece en la cola no cobra ni cambia el turno', async () => {
+    const current = room.clientMap.get('a')!
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'a'
+    const action = send('action', current, {action:'voy', amount:100})
+    room.state.players.delete('a')
+    await action
+    expect(db.recordBet).not.toHaveBeenCalled()
+    expect(room.currentTimeline).toHaveLength(0)
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(actors[0].chips).toBe(1200)
+  })
+
+  it('el comando interno de paso no registra una respuesta si ya no existe el jugador', () => {
+    const current = room.clientMap.get('a')!
+    room.state.phase = 'APUESTA_4_CARTAS'
+    room.pendingPasoJuegoPhase = 'APUESTA_4_CARTAS'
+    room.pendingPasoJuegoPlayerId = 'a'
+    room.state.players.delete('a')
+    handlePasoJuegoResponse(room, current, {llevaJuego:false})
+    expect(room.currentTimeline).toHaveLength(0)
+    expect(room.pendingPasoJuegoPlayerId).toBe('a')
+    expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+  })
+
+  it('conserva al titular si falla el primer envío tras confirmar su regreso', async () => {
+    const old = room.clientMap.get('a')!
+    const next = client('a')
+    const reservation = new Deferred<Client>()
+    vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'b'
+    actors[0].cards = '1-O,2-O'
+    vi.mocked(next.send).mockImplementationOnce(() => { throw Error('envío interrumpido') })
+    const leaving = room.onLeave(old, 1006)
+    reservation.resolve(next)
+    await leaving
+    expect(next.send).toHaveBeenCalledTimes(1)
+    expect(room.state.players.get('a')).toBe(actors[0])
+    expect(actors[0].connected).toBe(true)
+    expect(room.clientMap.get('a')).toBe(next)
+    send('request-resync', next)
+    expect(next.send).toHaveBeenNthCalledWith(2, 'private-cards', ['1-O','2-O'])
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(old.send).not.toHaveBeenCalled()
+  })
+
+  it('descarta búsquedas y transferencias del transporte anterior y responde a la conexión vigente', async () => {
+    const stale = client('a')
+    const current = room.clientMap.get('a')!
+    room.state.phase = 'LOBBY'
+    for (const type of ['lookup-player', 'transfer']) {
+      await send(type, stale, {})
+      expect(stale.send).not.toHaveBeenCalled()
+      await send(type, current, {})
+      expect(current.send).toHaveBeenCalled()
+      vi.mocked(current.send).mockClear()
+    }
+    expect(room.transfersInFlight).toBe(0)
+    expect(actors[0].chips).toBe(1200)
+  })
+
+  it('reenvía la opción privada de paso si la primera petición llegó antes de validar', async () => {
+    const prior = room.clientMap.get('a')!
+    const restored = client('a')
+    const reservation = new Deferred<Client>()
+    vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    vi.spyOn(room, 'startTurnTimer').mockImplementation(() => {})
+    room.state.phase = 'APUESTA_4_CARTAS'
+    room.state.turnPlayerId = room.pendingPasoJuegoPlayerId = 'a'
+    actors[0].cards = '1-O,2-O,3-O,4-O'
+    const leaving = room.onLeave(prior, 1006)
+    send('request-resync', restored)
+    expect(restored.send).not.toHaveBeenCalled()
+    reservation.resolve(restored)
+    await leaving
+    const option = {hasJuego:true, handType:expect.any(String)}
+    expect(restored.send).toHaveBeenCalledWith('paso-juego-choice', option)
+    expect(prior.send).not.toHaveBeenCalled()
+    vi.mocked(restored.send).mockClear()
+    send('request-resync', restored)
+    expect(restored.send).toHaveBeenCalledWith('paso-juego-choice', option)
+    expect(admin.send).not.toHaveBeenCalled()
+    expect(room.startTurnTimer).toHaveBeenCalledTimes(1)
+  })
+
+  it('al regresar en espera no recibe cartas anteriores ni decisiones privadas', async () => {
+    const old = room.clientMap.get('a')!
+    const next = client('a')
+    const reservation = new Deferred<Client>()
+    vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    Object.assign(actors[0], {isWaiting:true, cards:'1-O,2-O,3-O,4-O'})
+    room.state.phase = 'GUERRA'
+    room.state.turnPlayerId = 'b'
+    const leaving = room.onLeave(old, 1006)
+    reservation.resolve(next)
+    await leaving
+    expect(next.send).toHaveBeenCalledExactlyOnceWith('room-config', expect.any(Object))
+  })
+
+  it('acota las peticiones de cartas sin agotar el cupo de otro titular ni el del regreso', () => {
+    vi.useFakeTimers()
+    const first = room.clientMap.get('a')!
+    const other = room.clientMap.get('b')!
+    room.state.phase = 'PIQUE'
+    actors[0].cards = '1-O,2-O'
+    actors[1].cards = '1-C,2-C'
+    for (let i=0; i<50; i++) send('request-resync', first)
+    const deals = () => vi.mocked(first.send).mock.calls.filter(([name]) => name === 'private-cards')
+    expect(deals()).toHaveLength(10)
+    send('request-resync', other)
+    expect(other.send).toHaveBeenCalledWith('private-cards', ['1-C','2-C'])
+    vi.advanceTimersByTime(5000)
+    send('request-resync', first)
+    expect(deals()).toHaveLength(11)
+    const next = client('a')
+    room.clientMap.set('a', next)
+    send('request-resync', next)
+    expect(next.send).toHaveBeenCalledWith('private-cards', ['1-O','2-O'])
+    expect(admin.send).not.toHaveBeenCalled()
+  })
+
+  it('ignora el transporte anterior incluso si Colyseus conserva el identificador del asiento', async () => {
+    const old = room.clientMap.get('a')!
+    const current = client('a')
+    const player = actors[0]
+    player.cards = '2-O,3-O'
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = player.id
+    room.clientMap.set(player.id, current)
+    send('request-resync', old)
+    expect(old.send).not.toHaveBeenCalled()
+    expect(room.clientMap.get('a')).toBe(current)
+    const allow = vi.spyOn(room, 'allowReconnection')
+    await room.onLeave(old, 4000)
+    expect(allow).not.toHaveBeenCalled()
+    expect(player.connected).toBe(true)
+    expect(room.state.players.get('a')).toBe(player)
+    send('request-resync', current)
+    expect(current.send).toHaveBeenCalledWith('private-cards', ['2-O', '3-O'])
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(admin.send).not.toHaveBeenCalled()
+  })
+
+  it('durante los 60 s de gracia solo devuelve las cartas al confirmar el regreso', async () => {
+    const old = room.clientMap.get('a')!
+    const next = client('a')
+    const reservation = new Deferred<Client>()
+    const reconnect = vi.spyOn(room, 'allowReconnection').mockReturnValueOnce(reservation)
+    room.state.phase = 'PIQUE'
+    room.state.turnPlayerId = 'b'
+    actors[0].cards = '1-O,2-O'
+    const leaving = room.onLeave(old, 1006)
+    expect(reconnect).toHaveBeenCalledWith(old, 60)
+    send('request-resync', next)
+    send('request-resync', old)
+    room.sendPrivateCards('a')
+    expect(old.send).not.toHaveBeenCalled()
+    expect(next.send).not.toHaveBeenCalled()
+    expect(room.clientMap.has('a')).toBe(false)
+    reservation.resolve(next)
+    await leaving
+    expect(room.clientMap.get('a')).toBe(next)
+    expect(next.send).toHaveBeenCalledWith('private-cards', ['1-O', '2-O'])
+    expect(next.send).toHaveBeenCalledWith('room-config', expect.any(Object))
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(db.recordBet).not.toHaveBeenCalled()
+  })
+
+  it('un asiento en espera solo recibe la configuración aunque queden cartas de la mano anterior', () => {
+    const waiting = room.clientMap.get('a')!
+    Object.assign(actors[0], {isWaiting:true, cards:'1-O,2-O,3-O,4-O'})
+    room.state.phase = 'DECLARAR_JUEGO'
+    room.pendingPasoJuegoPlayerId = 'a'
+    send('request-resync', waiting)
+    expect(waiting.send).toHaveBeenCalledExactlyOnceWith('room-config', expect.any(Object))
+  })
+
+  it('los mensajes tardíos no cambian la preparación ni expulsan al titular que volvió', () => {
+    const current = room.clientMap.get('a')!
+    const stale = client('a')
+    room.state.phase = 'LOBBY'
+    const remove = vi.spyOn(room,'removePlayer').mockImplementation(() => {})
+    const countdown = vi.spyOn(room,'checkStartCountdown').mockImplementation(() => {})
+    send('toggleReady', stale, {isReady:false})
+    send('abandon', stale)
+    expect(actors[0].isReady).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
+    expect(countdown).not.toHaveBeenCalled()
+    send('toggleReady', current, {isReady:false})
+    expect(actors[0].isReady).toBe(false)
+    expect(countdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('descarta la decisión en cola si el transporte cambió antes de iniciar el cobro', async () => {
+    const old = room.clientMap.get('a')!
+    const queue = deferred<void>()
+    room.actionQueue = queue.promise
+    Object.assign(room.state, {phase:'PIQUE', turnPlayerId:'a', activeManoId:'a', minPique:100})
+    db.recordBet.mockResolvedValue({success:false})
+    const pending = send('action', old, {action:'voy', amount:100})
+    room.clientMap.set('a',client('a'))
+    queue.resolve()
+    await pending
+    expect(db.recordBet).not.toHaveBeenCalled()
+    expect(room.state.turnPlayerId).toBe('a')
+    expect(actors[0].chips).toBe(1200)
+    expect(room.currentTimeline).toEqual([])
+  })
 })
 
 describe('Reparto ante cortes del transporte privado',()=>{
@@ -1550,6 +1764,50 @@ describe('Principal reservado y cierre del lateral', () => {
     expect(room.hasPendingApuesta4Credit('usuario-b')).toBe(false)
   }
 
+  it.each([true,false])('el lateral de la mesa recuperada espera la confirmación de cierre %s',async ack=>{
+    open()
+    resumeHand()
+    db.finishGameSession.mockResolvedValueOnce(ack)
+    await close()
+    expect(db.finishGameSession).toHaveBeenCalledWith('partida',expectedWriter)
+    expect(room.state.phase==='SHOWDOWN').toBe(ack)
+    expect(room.financialReviewLocked).toBe(!ack)
+  })
+
+  it.each(['reingreso','destruida','saldo','bloqueada','recuperación'])(
+    'revalida la mesa y los asientos tras confirmar el cierre del lateral con %s', async change=>{
+      open()
+      resumeHand()
+      const previous=actors[0]
+      vi.mocked(room.setPrivate).mockImplementationOnce(async()=>{
+        if(change==='destruida') Object.assign(room,{roomDisposed:true})
+        if(change==='saldo') previous.chips++
+        if(change==='bloqueada') room.lockForFinancialReview('En revisión')
+        if(change==='recuperación') room.recoveryLocked=true
+        if(change==='reingreso') {
+          db.checkTableAccess.mockResolvedValue({blocked:false})
+          db.upsertTableSeats.mockResolvedValue(true)
+          db.renewTableSeats.mockResolvedValue(true)
+          db.getExternalWalletMovements.mockResolvedValue([])
+          previous.connected=false
+          await room.onJoin(client('otra'),{userId:previous.supabaseUserId,nickname:previous.nickname,chips:previous.chips})
+        }
+      })
+      await close()
+      expect(db.awardPot).toHaveBeenCalledTimes(2)
+      expect(previous.chips).toBe(change==='saldo'?1:0)
+      if(change==='reingreso') {
+        expect(room.state.players.get('otra')?.chips).toBe(290_000)
+        expect(room.state.phase).toBe('SHOWDOWN')
+        expect(db.saveReplay).toHaveBeenCalledOnce()
+      } else {
+        expect(room.state.phase).toBe('GUERRA_LATERAL')
+        expect(db.saveReplay).not.toHaveBeenCalled()
+        expect(room.financialReviewLocked).toBe(change!=='destruida')
+      }
+    },
+  )
+
   it('la ventaja de Mano empata el lateral y conserva cada centésima sin duplicar premios',async()=>{
     // B suma 25 + 1 por Mano. C suma 26. Ninguno tiene combinación.
     actors[1].cards='2-C,3-C,1-B,5-E'
@@ -1853,7 +2111,9 @@ describe('Inicio de mano y confirmaciones atrasadas',()=>{
     const ack=deferred<boolean>()
     db.createGameSession.mockReturnValueOnce(ack.promise)
     room.state.isFirstGame=first
+    room.references={room:'SAL-8',game:'MAN-1'}
     room.startNewGame()
+    expect(room.references.game).toBeUndefined()
     if(first) clock.mock.calls.find(([,delay])=>delay===5000)![0]()
     expect(room.state.phase).toBe('BARAJANDO')
     const deal=clock.mock.calls.find(([,delay])=>delay===12000)![0]()
@@ -2644,6 +2904,77 @@ describe('Devoluciones por origen al interrumpir la mesa',()=>{
     alert.refundFailed.mockResolvedValue(undefined)
   })
 
+  it.each(['cierre', 'desconexión', 'reinicio'])('cierra la partida persistida tras los dos recibos en %s',async path=>{
+    Object.assign(room,{recoveryGameSessionReady:true})
+    const ack=deferred<boolean>()
+    db.finishGameSession.mockReturnValueOnce(ack.promise)
+    const task=path==='cierre'?room.onDispose():path==='reinicio'?room.resetRoomState():room.refundAllActiveBets()
+    await vi.waitFor(()=>expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida'))
+    expect(db.refundPlayer).toHaveBeenCalledTimes(2)
+    expect(db.refundPlayer.mock.invocationCallOrder[1]).toBeLessThan(db.finishGameSession.mock.invocationCallOrder[0])
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+    expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+    expect(room.refundAllActiveBets()).toBeUndefined()
+    ack.resolve(true)
+    await task
+    expect(actors.map(p=>p.chips)).toEqual([1500,1400,1200])
+    expect(room.state.pot).toBe(0)
+    expect(room.state.piquePot).toBe(0)
+    expect(room['recoveryGameSessionReady']).toBe(false)
+    expect(room['closedGameId']).toBe('partida')
+    expect(alert.recoveryManualReview).not.toHaveBeenCalled()
+  })
+
+  it.each(['rechazo', 'respuesta perdida', 'cambió la mano'])('no vuelve al lobby sin cierre confirmado tras devolver (%s)', async outcome=>{
+    Object.assign(room,{recoveryGameSessionReady:true})
+    db.finishGameSession.mockImplementationOnce(async()=>{
+      if(outcome==='respuesta perdida') throw Error('sin acuse')
+      if(outcome==='cambió la mano') room.currentGameId='siguiente'
+      return outcome==='cambió la mano'
+    })
+    await room.refundAllActiveBets()
+    expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+    expect(room.state.phase).toBe('APUESTA_4_CARTAS')
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+    expect(room.financialReviewLocked).toBe(outcome!=='cambió la mano')
+    expect(room['closedGameId']).toBeUndefined()
+    expect(db.refundPlayer).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['aporte distinto','revisión'])('no cierra si cambia la mano en el último recibo (%s)',async cause=>{
+    Object.assign(room,{recoveryGameSessionReady:true})
+    // Si se omitiera la revisión, la base aceptaría cerrar la partida.
+    db.finishGameSession.mockResolvedValue(true)
+    db.refundPlayer.mockResolvedValueOnce({success:true}).mockImplementationOnce(async()=>{
+      if(cause==='revisión') room.financialReviewLocked=true
+      else actors[0].totalMainBet++
+      return {success:true}
+    })
+    await room.refundAllActiveBets()
+    expect(db.refundPlayer).toHaveBeenCalledTimes(2)
+    expect(db.finishGameSession).not.toHaveBeenCalled()
+    expect(actors.map(p=>p.chips)).toEqual([1200,1200,1200])
+    expect(room.financialReviewLocked).toBe(true)
+  })
+
+  it('cierra el reparto sin apuestas al abandonar la sala y omite cualquier crédito',async()=>{
+    room.state.pot=room.state.piquePot=actors[0].totalMainBet=0
+    room.piqueContributions.clear()
+    Object.assign(room,{recoveryGameSessionReady:true})
+    db.finishGameSession.mockResolvedValueOnce(true)
+    await room.onDispose()
+    expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+  })
+
+  it('deja en revisión el lote parcial de una partida real sin cerrarla',async()=>{
+    Object.assign(room,{recoveryGameSessionReady:true})
+    db.refundPlayer.mockResolvedValueOnce({success:true}).mockResolvedValueOnce({success:false})
+    await room.onDispose()
+    expect(db.finishGameSession).not.toHaveBeenCalled()
+    expect(room.financialReviewLocked).toBe(true)
+  })
+
   it.each(['duplicado','sin titular','aporte principal','aporte pique','otra partida','descarte','revisión'])(
     'no publica la devolución parcial si cambia %s durante el primer acuse',async change=>{
       const ack=deferred<{success:true}>()
@@ -3310,7 +3641,9 @@ describe('Descarte sin transporte y pistas de repetición',()=>{
     actors[0].hasActed=true
     actors[1].hasActed=state==='completo'
     actors[2].isWaiting=true
+    const persist=vi.spyOn(room,'persistRecoveryCheckpoint')
     room.advanceTurnPhaseDescarte(state==='sucesor'?'a':'ausente')
+    expect(persist).toHaveBeenCalledOnce()
     expect(room.state.turnPlayerId).toBe(state==='primer pendiente'?'b':'a')
     expect(room.turnTimer).toBeUndefined()
     expect(room.state.phase).toBe('DESCARTE')
@@ -3377,6 +3710,157 @@ describe('Interrupciones en el registro y en el relevo',()=>{
     db.saveRecoveryCheckpoint.mockResolvedValue({success:true})
   })
 
+  it('espera la última captura y conserva los tres asientos al cerrar el motor',async()=>{
+    vi.stubEnv('MESA_AUTOMATIC_RECOVERY','true')
+    const stop=vi.spyOn(Room.prototype,'onBeforeShutdown').mockImplementation(()=>{})
+    const allow=vi.spyOn(room,'allowReconnection')
+    room.state.piquePot=200
+    room.piqueContributions.set('a',200)
+    const ack=deferred<{success:boolean}>()
+    db.saveRecoveryCheckpoint.mockReturnValueOnce(ack.promise)
+    const saved=room.persistRecoveryCheckpoint()
+    room.onBeforeShutdown()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(room.isDisposedForJoin).toBe(true)
+    for(const player of actors) await room.onLeave(room.clientMap.get(player.id)!,1001)
+    expect(room.clientMap.size).toBe(0)
+    expect(allow).not.toHaveBeenCalled()
+    expect(room.state.players.size).toBe(3)
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(await room.persistRecoveryCheckpoint()).toBe(false)
+    const disposed=vi.fn()
+    const closing=Promise.resolve(room.onDispose()).then(disposed)
+    await vi.waitFor(()=>expect(db.saveRecoveryCheckpoint).toHaveBeenCalledTimes(1))
+    expect(disposed).not.toHaveBeenCalled()
+    ack.resolve({success:true})
+    expect(await saved).toBe(true)
+    await closing
+    expect(disposed).toHaveBeenCalledTimes(1)
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(db.releaseTableSeats).not.toHaveBeenCalled()
+    expect(db.finishGameSession).not.toHaveBeenCalled()
+    expect(alert.recoveryManualReview).not.toHaveBeenCalled()
+  })
+
+  it('no elimina al ausente cuando el apagado rechaza una reserva anterior de 60 s',async()=>{
+    vi.stubEnv('MESA_AUTOMATIC_RECOVERY','true')
+    db.finishGameSession.mockResolvedValue(true)
+    vi.spyOn(Room.prototype,'onBeforeShutdown').mockImplementation(()=>{})
+    await room.persistRecoveryCheckpoint()
+    const reservation=new Deferred<Client>()
+    const allow=vi.spyOn(room,'allowReconnection').mockReturnValueOnce(reservation)
+    const previous=room.clientMap.get('b')!
+    const leaving=room.onLeave(previous,1006)
+    expect(allow).toHaveBeenCalledExactlyOnceWith(previous,60)
+    room.onBeforeShutdown()
+    reservation.reject()
+    await leaving
+    await room.onDispose()
+    expect(room.state.players.get('b')).toBe(actors[1])
+    expect(room.state.turnPlayerId).toBe('b')
+    expect(db.saveRecoveryCheckpoint).toHaveBeenCalledTimes(1)
+    expect(db.finishGameSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['confirmada','sin acuse'])('conserva las apuestas si falla la captura durante el apagado y la alerta queda %s',async status=>{
+    vi.stubEnv('MESA_AUTOMATIC_RECOVERY','true')
+    vi.spyOn(Room.prototype,'onBeforeShutdown').mockImplementation(()=>{})
+    db.saveRecoveryCheckpoint.mockRejectedValueOnce(Error('sin conexión'))
+    if(status==='sin acuse') alert.recoveryManualReview.mockRejectedValueOnce(Error('servicio de alertas sin conexión'))
+    db.finishGameSession.mockResolvedValue(true)
+    const saved=room.persistRecoveryCheckpoint()
+    room.onBeforeShutdown()
+    await room.onDispose()
+    expect(await saved).toBe(false)
+    expect(alert.recoveryManualReview).toHaveBeenCalledExactlyOnceWith('partida','mesa')
+    expect(db.refundPlayer).not.toHaveBeenCalled()
+    expect(db.finishGameSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['desactivado','sin captura','fase no recuperable'])('mantiene el cierre normal con el relevo %s',async cause=>{
+    vi.stubEnv('MESA_AUTOMATIC_RECOVERY',cause==='desactivado'?'false':'true')
+    const stop=vi.spyOn(Room.prototype,'onBeforeShutdown').mockImplementation(()=>{})
+    if(cause!=='sin captura') await room.persistRecoveryCheckpoint()
+    if(cause==='fase no recuperable') room.state.phase='STARTING'
+    db.finishGameSession.mockResolvedValueOnce(true)
+    room.onBeforeShutdown()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(room.isDisposedForJoin).toBe(false)
+    await room.onDispose()
+    expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
+    expect(db.releaseTableSeats).toHaveBeenCalledTimes(1)
+  })
+
+  it('conserva la captura privada aunque aún no haya metadatos de la sala',async()=>{
+    vi.spyOn(room,'metadata','get').mockReturnValue(undefined)
+    expect(await room.persistRecoveryCheckpoint()).toBe(true)
+    const [saved]=db.saveRecoveryCheckpoint.mock.calls[0]
+    expect(saved.privateState).toMatchObject({recoveryProtocol:2,currentGameId:'partida',gameState:{phase:'PIQUE'}})
+    expect(saved.privateState).not.toHaveProperty('table')
+  })
+
+  it.each(['antigua','sin reserva','reserva ajena'])('rechaza la creación pública con captura %s',async cause=>{
+    const recovery=room['createRecoverySnapshot']()
+    if(cause!=='antigua') recovery.recoveryProtocol=2
+    const replacement=new MesaRoom()
+    vi.spyOn(replacement,'setMetadata').mockResolvedValue(undefined)
+    db.validateGameRecoveryClaim.mockResolvedValue(false)
+    try {
+      await expect(replacement.onCreate({recovery,requireRecoveryClaim:true,
+        recoveryContext:cause==='sin reserva'?undefined:{ownerId:'otro',fence:2,checkpointVersion:5},
+      })).rejects.toThrow(/autorización|permiso/)
+      expect(db.verifyRecoveryFinancials).not.toHaveBeenCalled()
+    } finally { replacement.clock.clear() }
+  })
+
+  it.each([true,false])('espera el transporte vivo y confirma la nueva generación, con metadatos %s',async withTable=>{
+    room.state.activeManoId=room.state.dealerId='a'
+    const recovery=room['createRecoverySnapshot']()
+    recovery.recoveryProtocol=2
+    if(withTable) recovery.table={tableName:'T',minEntry:100,minPique:10,disabledChips:[],isCustom:true}
+    const next=new MesaRoom()
+    next.roomId='nueva'
+    vi.spyOn(next,'setMetadata').mockResolvedValue(undefined)
+    vi.spyOn(next,'metadata','get').mockReturnValue(room.metadata)
+    vi.spyOn(next,'setPrivate').mockResolvedValue(undefined)
+    db.verifyRecoveryFinancials.mockResolvedValue({verified:true,gameId:'partida',digest:'válido'})
+    db.validateGameRecoveryClaim.mockResolvedValue(true)
+    db.resumeVerifiedGame.mockResolvedValue(true)
+    db.renewVerifiedGame.mockResolvedValue(true)
+    try {
+      await next.onCreate({recovery, requireRecoveryClaim:true, recoveryContext:{ownerId:'dueño',fence:3,checkpointVersion:7}})
+      expect(next.setPrivate).toHaveBeenCalledWith(true)
+      if(withTable) expect(next.setMetadata).toHaveBeenCalledWith(recovery.table)
+      for(const player of next.state.players.values()) player.connected=true
+      for(const id of next.seatOrder) {
+        const c=Object.assign(client(id),{ref:{}})
+        await next.unlockRecoveryWhenRosterReturns()
+        next.clientMap.set(id,c)
+        await next.unlockRecoveryWhenRosterReturns()
+        next.clients.push(c)
+        await next.unlockRecoveryWhenRosterReturns()
+        Object.assign(c.ref,{readyState:WebSocket.CLOSED})
+        await next.unlockRecoveryWhenRosterReturns()
+        expect(db.resumeVerifiedGame).not.toHaveBeenCalled()
+        Object.assign(c.ref,{readyState:WebSocket.OPEN})
+      }
+      await next.unlockRecoveryWhenRosterReturns()
+      const writer={roomId:'nueva',ownerId:'dueño',fence:3}
+      expect(db.resumeVerifiedGame).toHaveBeenCalledWith(expect.objectContaining({...writer,baseVersion:7}))
+      expect(next.state.recoveryLocked).toBe(false)
+      expect(next.recoveryWriter).toEqual(writer)
+      expect(db.renewVerifiedGame).toHaveBeenCalledWith('partida',writer,expect.any(AbortSignal))
+      await next.recordCompletedRecoveryTurn('partida','a',0)
+      expect(db.recordRecoveryNextTurn).not.toHaveBeenCalled()
+      expect(db.saveRecoveryCheckpoint).toHaveBeenCalledWith(expect.objectContaining({recoveryWriter:writer,checkpointVersion:9}))
+      next.currentGameId='otra'
+      expect(next.recoveryWriter).toBeUndefined()
+    } finally {
+      clearTimeout(next['leaseTimer'])
+      next.clock.clear()
+    }
+  })
+
   it('sin evidencia financiera conserva el código de fallo y no restaura las fichas',async()=>{
     room.state.activeManoId=room.state.dealerId='a'
     const recovery=room['createRecoverySnapshot']()
@@ -3423,6 +3907,7 @@ describe('Interrupciones en el registro y en el relevo',()=>{
 
   it('al desechar la sala aborta la renovación actual aunque la solicitud anterior ya respondió',async()=>{
     vi.useFakeTimers()
+    db.finishGameSession.mockResolvedValueOnce(true)
     const identity={gameId:'partida',recoveredRoomId:'mesa',ownerId:'propietario',fence:8}
     const context=room as unknown as {renewResumedLease(id:typeof identity):Promise<boolean>}
     const first=deferred<boolean>()
@@ -3437,6 +3922,7 @@ describe('Interrupciones en el registro y en el relevo',()=>{
     expect(newSignal.aborted).toBe(false)
     await room.onDispose()
     expect(newSignal.aborted).toBe(true)
+    expect(db.finishGameSession).toHaveBeenCalledExactlyOnceWith('partida')
     expect(await late).toBe(false)
     await vi.advanceTimersByTimeAsync(15_000)
     expect(db.renewResumedGameLease).toHaveBeenCalledTimes(2)
@@ -3451,6 +3937,7 @@ describe('Interrupciones en el registro y en el relevo',()=>{
     await room.onDispose()
     await room.onDispose()
     expect(alert.recoveryManualReview).toHaveBeenCalledExactlyOnceWith('partida','mesa')
+    expect(db.finishGameSession).not.toHaveBeenCalled()
     expect(db.refundPlayer).not.toHaveBeenCalled()
     expect(room.piqueContributions.get('a')).toBe(200)
     expect(room.state.piquePot).toBe(200)
@@ -4262,5 +4749,92 @@ describe('Reingreso con token agotado', () => {
     expect(actors[1].connected).toBe(false)
     expect(room.clientMap.get('b')).not.toBe(incoming)
     expect(metadata).not.toHaveBeenCalled()
+  })
+})
+
+
+const expectedWriter={roomId:'mesa',ownerId:'propietario',fence:2}
+function resumeHand() {
+  Object.assign(room,{verifiedRecovery:true,restoredGameId:'partida',recoveryGameSessionReady:true,
+    recoveryContext:{...expectedWriter,checkpointVersion:5}})
+  vi.spyOn(room,'setPrivate').mockResolvedValue(undefined)
+}
+
+describe('Final de una mano recuperada',()=>{
+  beforeEach(()=>{
+    room.state.phase='GUERRA'
+    resumeHand()
+  })
+
+  it.each(['éxito','falló','cambió'])('el cierre protege la publicación cuando el acuse %s',async mode=>{
+    db.finishGameSession.mockImplementation(async()=>{
+      if(mode==='cambió') room.state.phase='CANTICOS'
+      return mode!=='falló'
+    })
+    db.awardPot.mockResolvedValue({success:true})
+    const publish=vi.fn()
+    await payments.runClosingAwards([{player:actors[0],payout:95,rake:5,operationId:'premio'}],publish,true)
+    expect(db.finishGameSession).toHaveBeenCalledWith('partida',expectedWriter)
+    expect(publish).toHaveBeenCalledTimes(Number(mode==='éxito'))
+    expect(room.setPrivate).toHaveBeenCalledTimes(Number(mode!=='falló'))
+  })
+
+  it.each(['cerrada','fallida','destruida'])('limpia la mesa solo tras cierre verificado con sala %s',async mode=>{
+    const cleanup=vi.spyOn(room,'cleanupRound')
+    db.finishGameSession.mockResolvedValueOnce(mode!=='fallida')
+    vi.mocked(room.setPrivate).mockImplementationOnce(async()=>{
+      if(mode==='destruida') Object.assign(room,{roomDisposed:true})
+    })
+    room.cleanupRound()
+    await vi.waitFor(()=>expect(room['closingAwardsInFlight']).toBe(false))
+    expect(db.finishGameSession).toHaveBeenCalledWith('partida',expectedWriter)
+    expect(cleanup).toHaveBeenCalledTimes(mode==='cerrada'?2:1)
+  })
+
+  it('resincroniza la decisión pendiente de paso solo al titular conectado con cartas',()=>{
+    room.pendingPasoJuegoPlayerId='a'
+    const c=room.clientMap.get('a')!
+    send('request-resync',c)
+    actors[0].cards='1-O,2-O,3-O,4-O'
+    actors[0].connected=false
+    send('request-resync',c)
+    expect(c.send).not.toHaveBeenCalledWith('paso-juego-choice',expect.anything())
+    actors[0].connected=true
+    send('request-resync',c)
+    expect(c.send).toHaveBeenCalledWith('paso-juego-choice',{hasJuego:true,handType:expect.any(String)})
+  })
+})
+
+describe('Publicación de referencias de la mesa', () => {
+  const refs={room:'SAL-8',table:'M-3',game:'MAN-2'}
+  it.each(['LOBBY','PIQUE'] as const)('solo identifica a jugadores vigentes en %s',async phase=>{
+    room.state.phase=phase
+    const absent=client('ausente')
+    room.clientMap.set(absent.sessionId,absent)
+    room.spectators.set('b',room.clientMap.get('b')!)
+    db.trackingRoom.mockResolvedValueOnce({...refs})
+    await room['publishReferences'](room.currentGameId)
+    expect(room.clientMap.get('a')!.send).toHaveBeenCalledWith('room-references',{
+      ...refs,game:phase==='LOBBY'?undefined:refs.game,
+    })
+    expect(room.clientMap.get('b')!.send).not.toHaveBeenCalled()
+    expect(absent.send).not.toHaveBeenCalled()
+  })
+  it.each(['otra mano','sala cerrada','respuesta del vestíbulo'])('descarta la consulta tardía de %s',async reason=>{
+    db.trackingRoom.mockResolvedValueOnce({room:'SAL-1'})
+    room.references=refs
+    const pending=room['publishReferences'](reason==='respuesta del vestíbulo'?undefined:room.currentGameId)
+    if(reason==='otra mano') room.currentGameId='otra'
+    if(reason==='sala cerrada') Object.assign(room,{roomDisposed:true})
+    await pending
+    expect(room.references).toBe(refs)
+    expect(room.clientMap.get('a')!.send).not.toHaveBeenCalled()
+  })
+  it('usa el nombre predeterminado y conserva la etiqueta de sala sin mano',async ()=>{
+    vi.spyOn(room,'metadata','get').mockReturnValue(undefined)
+    db.trackingRoom.mockResolvedValueOnce({room:refs.room})
+    await room['publishReferences']()
+    expect(db.trackingRoom).toHaveBeenCalledWith('mesa','Mesa VIP',undefined)
+    expect(room.references).toEqual({room:refs.room})
   })
 })

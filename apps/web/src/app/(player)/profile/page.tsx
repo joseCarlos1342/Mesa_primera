@@ -1,5 +1,7 @@
 'use client';
 
+import { labels } from '@/lib/tracking';
+import { Reference } from '@/components/player/Reference';
 import { useState, useEffect, useRef } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { useRouter } from 'next/navigation';
@@ -21,6 +23,7 @@ export default function ProfilePage() {
   const supabase = createClient();
   const router = useRouter();
   const { isEnabled: lockEnabled, isSupported: lockSupported, enroll: enrollLock, disable: disableLock } = useAppLock();
+  const [code, setCode] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -54,6 +57,7 @@ export default function ProfilePage() {
         return;
       }
       setUser(user);
+      void labels(supabase, 'player', [user.id]).then(codes => setCode(codes.get(user.id)));
 
       const [profileRes, statsRes] = await Promise.all([
         supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
@@ -263,6 +267,7 @@ export default function ProfilePage() {
 
         <div className="min-w-0 space-y-12">
           <Section id="perfil-datos" title="Tus datos">
+            {code && <div>ID de jugador · <Reference code={code} /></div>}
             <form onSubmit={handleSubmit} className="mt-5 space-y-6">
               <div className="grid gap-6 sm:grid-cols-2">
                 <AuthField

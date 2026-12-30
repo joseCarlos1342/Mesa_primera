@@ -109,7 +109,11 @@ DO $$ DECLARE change text; BEGIN
   END LOOP;
 END $$;
 BEGIN;
+-- Simular una mano ya cerrada sin autorizar un cierre directo de un
+-- incidente reanudado. Restaurar el estado del incidente antes de probar.
+UPDATE public.game_recovery_incidents SET status='manual_review';
 UPDATE public.games SET status='finished';
+UPDATE public.game_recovery_incidents SET status='resumed';
 SELECT turn_test.expect(turn_test.save(8,turn_test.snapshot(9)),'{"saved":false}','partida terminada');
 ROLLBACK;
 

@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import { stableJson } from '../RecoveryPolicy';
 import type { RecoverySnapshotV1 } from '../../rooms/MesaRoom';
 import {boot} from '@colyseus/testing';
+import { getAvailableTestPort } from '../../rooms/__tests__/mesa-room-test-helpers';
 import type { Client } from 'colyseus';
 import config from '@colyseus/tools';
 import { createRecoveredDiscardRoom } from '../../rooms/RecoveredDiscardRoom';
@@ -409,7 +410,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       return {data:{accepted:true,operation_id:operationId},error:null};
     });
     const RoomClass = createRecoveredDiscardRoom(service,input);
-    const server = await boot(config({initializeGameServer:s => {s.define('descarte',RoomClass);}}),25687);
+    const server = await boot(config({initializeGameServer:s => {s.define('descarte',RoomClass);}}), await getAvailableTestPort());
     try {
       const room = await server.createRoom('descarte');
       const join = (i:number) => server.connectTo(room,{userId:ids[i],accessToken:ids[i]});
@@ -587,7 +588,7 @@ describe('recibo privado del sucesor en el adaptador PostgreSQL', () => {
       token === 'admin' ? {userId:ids[0],role:'admin'} : ids.includes(String(token)) ? {userId:String(token),role:'player'} : null);
     const access = vi.spyOn(SupabaseService,'checkTableAccess').mockResolvedValue({blocked:false});
     const service = new CrashRecoveryService();
-    const server = await boot(config({initializeGameServer:s => {s.define('reemplazos',createRecoveredDiscardRoom(service,input));}}),25688);
+    const server = await boot(config({initializeGameServer:s => {s.define('reemplazos',createRecoveredDiscardRoom(service,input));}}), await getAvailableTestPort());
     try {
       const room = await server.createRoom('reemplazos');
       await expect(server.connectTo(room,{userId:ids[0],accessToken:'admin'})).rejects.toThrow();

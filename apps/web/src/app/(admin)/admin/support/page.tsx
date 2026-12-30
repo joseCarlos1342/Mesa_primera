@@ -1,3 +1,5 @@
+import { tracked } from '@/lib/tracking';
+import { listAllTickets } from '@/app/actions/support';
 import { createClient } from '@/utils/supabase/server';
 import { SupportConversationList } from '@/components/admin/SupportConversationList';
 import { AlertCircle } from 'lucide-react';
@@ -32,6 +34,12 @@ export default async function AdminSupportPage(props: { searchParams?: Promise<{
     );
   }
 
+  const initial = await tracked(supabase, 'ticket', tickets ?? [], ticket => ticket.id);
+  if (selectedTicketId && !initial.some(ticket => ticket.id === selectedTicketId)) {
+    const selected = await listAllTickets(undefined, selectedTicketId);
+    if (selected.data?.[0]) initial.unshift(selected.data[0]);
+  }
+
   // Get current admin user
   const { data: { user } } = await supabase.auth.getUser();
 
@@ -42,7 +50,7 @@ export default async function AdminSupportPage(props: { searchParams?: Promise<{
         description="Responde en tiempo real a las consultas de los jugadores."
         actions={<Badge tone="success" dot>Servicio en línea</Badge>}
       />
-      <SupportConversationList initialTickets={tickets || []} adminId={user?.id || ''} initialTicketId={selectedTicketId} />
+      <SupportConversationList initialTickets={initial} adminId={user?.id || ''} initialTicketId={selectedTicketId} />
     </div>
   );
 }

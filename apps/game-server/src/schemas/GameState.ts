@@ -110,4 +110,6 @@ export class GameState extends Schema {
   @type([LateralAward]) lateralAwards = new ArraySchema<LateralAward>();
   /** Referencia de confirmación. Vacía cuando el actor no puede ir con todo. */
   @type("string") saldosDecision: string = "";
+  /** El cliente espera el mismo desbloqueo que exige el motor para aceptar acciones. */
+  @type("boolean") recoveryLocked = false;
 }

@@ -33,7 +33,7 @@ import { logoutOneSignalUser } from '@/components/OneSignalPushOptIn'
 import { WaitingRoom } from '@/components/game/WaitingRoom'
 import { TableSurface } from '@/components/game/TableSurface'
 import { getPlayRoomShellClassName } from './play-room-shell'
-import { resolveRecoveredRoom, type RecoveredRoom } from '@/app/actions/recovery'
+import { readRecoveryReceipt, resolveRecoveredRoom, type RecoveredRoom, type RecoveryReceipt } from '@/app/actions/recovery'
 
 // Cierre WebSocket con el que el servidor libera un asiento que ya no reconoce
 // (ConnectionManager y AdminCommand). No implica por sí solo una expulsión.
@@ -71,7 +71,11 @@ function GameRoomSession() {
   const [showTransfer, setShowTransfer] = useState(false)
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [recovery, setRecovery] = useState<RecoveredRoom | null>(null)
+  const [receipt, setReceipt] = useState<RecoveryReceipt | null>(null)
   const [recoverySecondsRemaining, setRecoverySecondsRemaining] = useState<number | null>(null)
+
+  type RoomReferences = { room?: string; table?: string; game?: string }
+  const [references, setReferences] = useState<RoomReferences>({})
 
   // Game State
   const [gameState, setGameState] = useState({
@@ -272,6 +276,7 @@ function GameRoomSession() {
     const cancelled = () => disposed || abandonedRef.current
     let reload: ReturnType<typeof setTimeout> | undefined
     let hydration: ReturnType<typeof setTimeout> | undefined
+    let retryDeadline: ReturnType<typeof setTimeout> | undefined
     let activeRoom: Room | undefined;
 
     const supabase = createClient()
@@ -288,6 +293,8 @@ function GameRoomSession() {
     function accountChanged() {
       abandonedRef.current = true
       clearTimeout(reload)
+      clearTimeout(hydration)
+      clearTimeout(retryDeadline)
       void activeRoom?.leave(false)
       setRoom(null)
       setMyCards('')
@@ -301,7 +308,42 @@ function GameRoomSession() {
       if (event === 'SIGNED_OUT' || (account && account !== session?.user.id)) accountChanged()
     })
 
-    async function joinRoom() {
+    let waitUntil = 0
+    let waitingForRoster = false
+    let rosterDeadline = 0
+
+    // La reconexión nativa puede devolver la sala privada directamente. Leer
+    // el plazo del incidente sin volver a solicitar un asiento ni reiniciar el reloj.
+    async function restoreDeadline(connected: Room, retry = true) {
+      const incident = await resolveRecoveredRoom(roomId).catch(() => null)
+      if (cancelled() || activeRoom !== connected || !waitingForRoster) return
+      if (!incident) {
+        if (retry) retryDeadline = setTimeout(() => void restoreDeadline(connected, false), 2_000)
+        return
+      }
+      if (incident.status !== 'recovery_pending' || incident.recoveredRoomId !== connected.roomId) return
+      rosterDeadline = Date.parse(incident.deadline)
+      setRecovery(incident)
+    }
+
+    // Al vencer el plazo el motor cierra la sala. Consultar el recibo antes
+    // de interpretar ese cierre como otra caída o una pérdida del asiento.
+    async function checkReceipt(id: string) {
+      if (!account) return false
+      const result = await readRecoveryReceipt(id, account).catch(() => null)
+      if (cancelled()) return true
+      if (!result) return false
+      clearTimeout(reload)
+      clearSeatSession(roomId)
+      sessionStorage.setItem(`returnOnly_${roomId}`, 'released')
+      setError('')
+      setRecovery(null)
+      setReceipt(result)
+      setIsReconnecting(false)
+      return true
+    }
+
+    async function joinRoom(retrying = false) {
       try {
 
         // Always fetch Supabase user for features that need it (e.g. table help requests)
@@ -311,20 +353,21 @@ function GameRoomSession() {
           setError('No se pudo verificar tu sesión. Vuelve a intentarlo.')
           return
         }
+        if (retrying && account !== sbUser?.id) return accountChanged()
         account = sbUser?.id
         if (sbUser) setSupabaseUserId(sbUser.id);
 
         let joinedRoom: Room | undefined;
-        let nativeReconnectFailed = false;
+        let nativeReconnectFailed = retrying;
         const tokenKey = `reconnectionToken_${roomId}`;
         const nickKey = `nickname_${roomId}`;
 
         const savedToken = sessionStorage.getItem(tokenKey);
         // Recargar una URL antigua no equivale a elegir de nuevo la mesa en el lobby.
-        if (!savedToken && sessionStorage.getItem(`returnOnly_${roomId}`) === 'released') return seatReleased()
+        if (!retrying && !savedToken && sessionStorage.getItem(`returnOnly_${roomId}`) === 'released') return seatReleased()
         let nick = sessionStorage.getItem(nickKey);
 
-        if (savedToken) {
+        if (!retrying && savedToken) {
           if (!ownsSeat(roomId, account)) return accountChanged()
           try {
             joinedRoom = await client.reconnect(savedToken);
@@ -354,17 +397,8 @@ function GameRoomSession() {
         if (!joinedRoom) {
           let recovered = nativeReconnectFailed ? await resolveRecoveredRoom(roomId) : null
           if (cancelled()) return
+          let recentSeat = false
           const recoveryLookupDone = nativeReconnectFailed
-          if (recovered?.status === 'recovery_pending' && new Date(recovered.deadline).getTime() <= Date.now()) {
-            setRecovery(recovered)
-            setIsReconnecting(true)
-            return
-          }
-          if (recovered) {
-            setRecovery(recovered)
-            setIsReconnecting(true)
-          }
-
           // Sync with Supabase session first
           let avatarUrl = sessionStorage.getItem(`avatarUrl_${roomId}`);
           if (!avatarUrl) {
@@ -385,10 +419,24 @@ function GameRoomSession() {
               return
             }
             const balance = wallet.balance_cents
-            // El motor reconoce la plaza por userId antes de aplicar el mínimo a altas nuevas.
+            // Una pestaña nueva puede no tener token. Antes de exigir el
+            // mínimo, comprobar si la apuesta ya salió de una plaza reservada.
             if (balance < 5_000_000 && !nativeReconnectFailed) {
-              setError("Fondos insuficientes. Se requiere un saldo mínimo de $50,000 para entrar a una mesa. Por favor, recargue su cuenta.")
-              return
+              recovered = await resolveRecoveredRoom(roomId)
+              if (cancelled()) return
+              if (!recovered) {
+                if (await checkReceipt(roomId)) return
+                // El motor sigue activo durante un corte de red sin incidente de recuperación.
+                // La señal de presencia solo permite pedir el regreso, nunca crear otro asiento.
+                const { data, error } = await supabase.rpc('has_my_recent_table_seat', { p_room_id: roomId })
+                if (cancelled()) return
+                if (error || data !== true) {
+                  setError(error ? 'No se pudo verificar tu asiento. Vuelve a intentarlo.'
+                    : 'Fondos insuficientes. Se requiere un saldo mínimo de $50,000 para entrar a una mesa. Por favor, recargue su cuenta.')
+                  return
+                }
+                recentSeat = true
+              }
             }
             sessionStorage.setItem(`chips_${roomId}`, balance.toString())
 
@@ -396,6 +444,17 @@ function GameRoomSession() {
               nick = sbUser.user_metadata.username
               sessionStorage.setItem(nickKey, nick!)
             }
+          }
+
+          if (recovered?.status === 'recovery_pending' && new Date(recovered.deadline).getTime() <= Date.now()) {
+            if (await checkReceipt(recovered.recoveredRoomId)) return
+            setRecovery(recovered)
+            setIsReconnecting(true)
+            return
+          }
+          if (recovered) {
+            setRecovery(recovered)
+            setIsReconnecting(true)
           }
 
           if (!nick) {
@@ -432,7 +491,7 @@ function GameRoomSession() {
           }
           if (session?.user.id !== account) return accountChanged()
           const joinOptions = {
-            returnOnly: nativeReconnectFailed,
+            returnOnly: nativeReconnectFailed || recentSeat || Boolean(recovered),
             nickname: nick,
             deviceId: deviceId,
             avatarUrl: avatarUrl,
@@ -444,12 +503,28 @@ function GameRoomSession() {
           try {
             joinedRoom = await client.joinById(recovered?.recoveredRoomId ?? roomId, joinOptions)
           } catch (originalJoinError) {
-            if (cancelled() || recovered || recoveryLookupDone) throw originalJoinError
+            if (cancelled()) return
+            if (!recovered && !retrying && originalJoinError instanceof Error &&
+                /room.*(not found|doesn.t exist|not available)/i.test(originalJoinError.message) &&
+                await checkReceipt(roomId)) return
+            // El servidor puede tardar en publicar la sala o en retomar el
+            // permiso anterior. Solo reintentar el asiento del titular.
+            if (nativeReconnectFailed && account && originalJoinError instanceof Error
+                && /room.*(not found|doesn.t exist|not available)|network|fetch|connection|timeout|unavailable|ECONNREFUSED/i.test(originalJoinError.message)) {
+              if (!waitUntil) waitUntil = Date.now() + 120_000
+              if (Date.now() < waitUntil) {
+                setIsReconnecting(true)
+                reload = setTimeout(() => { if (!cancelled()) void joinRoom(true) }, 2_000)
+                return
+              }
+            }
+            if (recovered || recoveryLookupDone) throw originalJoinError
 
             recovered = await resolveRecoveredRoom(roomId)
             if (cancelled() || !recovered) throw originalJoinError
 
             if (recovered.status === 'recovery_pending' && new Date(recovered.deadline).getTime() <= Date.now()) {
+              if (await checkReceipt(recovered.recoveredRoomId)) return
               setRecovery(recovered)
               setIsReconnecting(true)
               return
@@ -457,13 +532,15 @@ function GameRoomSession() {
 
             setRecovery(recovered)
             setIsReconnecting(true)
-            joinedRoom = await client.joinById(recovered.recoveredRoomId, joinOptions)
+            joinedRoom = await client.joinById(recovered.recoveredRoomId, { ...joinOptions, returnOnly: true })
           }
 
           if (cancelled()) {
             void joinedRoom.leave(false)
             return
           }
+          waitingForRoster = recovered?.status === 'recovery_pending'
+          if (recovered && waitingForRoster) rosterDeadline = Date.parse(recovered.deadline)
           // Guardar el token para permitir reconexiones si se recarga la página (F5)
           if (account) saveSeatToken(roomId, account, joinedRoom.reconnectionToken);
         }
@@ -473,13 +550,8 @@ function GameRoomSession() {
         activeRoom = joinedRoom;
         setRoom(joinedRoom)
 
-        joinedRoom.onLeave((code) => {
-          if (cancelled() || activeRoom !== joinedRoom) return
-          activeRoom = undefined
-          clearTimeout(hydration)
+        function handleDisconnect(code: number) {
           setRecovery(null)
-          setRoom(null)
-          setMyCards('')
           // El motor cierra con 4000 la pestaña a la que sustituyó otra conexión.
           if (code === SEAT_RELEASED_CLOSE_CODE || code === 4000 || code === 1000) return seatReleased()
           setError('')
@@ -487,6 +559,20 @@ function GameRoomSession() {
           reload = setTimeout(() => {
             window.location.reload()
           }, 3000)
+        }
+
+        joinedRoom.onLeave((code) => {
+          if (cancelled() || activeRoom !== joinedRoom) return
+          activeRoom = undefined
+          clearTimeout(hydration)
+          clearTimeout(retryDeadline)
+          setRoom(null)
+          setMyCards('')
+          if (!waitingForRoster) return handleDisconnect(code)
+          void checkReceipt(joinedRoom.roomId).then(confirmed => {
+            if (confirmed || cancelled() || (rosterDeadline && Date.now() >= rosterDeadline)) return
+            handleDisconnect(code)
+          })
         })
 
         joinedRoom.onError((code, message) => {
@@ -498,6 +584,19 @@ function GameRoomSession() {
         // State Listeners
         joinedRoom.onStateChange((state: any) => {
           if (cancelled() || activeRoom !== joinedRoom) return
+          if (state.recoveryLocked === true) {
+            if (!waitingForRoster) {
+              waitingForRoster = true
+              void restoreDeadline(joinedRoom)
+            }
+            clearTimeout(hydration)
+            setIsReconnecting(true)
+          } else if (waitingForRoster && state.recoveryLocked === false) {
+            waitingForRoster = false
+            clearTimeout(retryDeadline)
+            setRecovery(null)
+            setIsReconnecting(false)
+          }
           // Convert MapSchema to Array for React rendering
           const playersArray: any[] = []
           state.players.forEach((player: any) => {
@@ -549,6 +648,7 @@ function GameRoomSession() {
           prevPhaseRef.current = state.phase;
           // Limpiar opción de juego solo al salir de DECLARAR_JUEGO o volver a LOBBY
           // (evita borrar un mensaje privado que llega antes del patch de cambio de fase).
+          if (state.phase === 'LOBBY' && prevPhase !== 'LOBBY') setReferences(prev => ({ ...prev, game: undefined }))
           if ((prevPhase === 'DECLARAR_JUEGO' && state.phase !== 'DECLARAR_JUEGO') || state.phase === 'LOBBY') {
             setValidJuegoOption(null);
           }
@@ -590,8 +690,8 @@ function GameRoomSession() {
         // Cartas privadas: solo el dueño recibe sus cartas reales
         listen("private-cards", (cards: string[]) => {
           setMyCards(cards.join(','));
-          // Reconnect hydration complete — cards have been restored
-          setIsReconnecting(false);
+          // Las cartas pueden llegar antes de la confirmación del último asiento.
+          if (!waitingForRoster) setIsReconnecting(false);
         })
 
         // Moderación de voz: apagar la publicación local de LiveKit.
@@ -629,7 +729,9 @@ function GameRoomSession() {
         })
 
         // Configuración de la sala (chips deshabilitados, etc.)
-        listen("room-config", (config: { disabledChips?: number[] }) => {
+        listen("room-references", (value: RoomReferences) => setReferences(value))
+        listen("room-config", (config: { disabledChips?: number[]; references?: RoomReferences }) => {
+          if (config.references) setReferences(config.references)
           setDisabledChips(config.disabledChips || []);
         })
 
@@ -710,6 +812,7 @@ function GameRoomSession() {
       window.clearTimeout(start)
       clearTimeout(reload)
       clearTimeout(hydration)
+      clearTimeout(retryDeadline)
       // Si el jugador ya abandonó explícitamente, no hacer nada (ya se limpió)
       if (abandonedRef.current) return;
       // Desmontaje no intencional (navegación, refresh): NO borrar el token
@@ -758,6 +861,46 @@ function GameRoomSession() {
     )
   }
 
+  if (receipt || (isReconnecting && recovery?.status === 'recovery_pending' && recoverySecondsRemaining === 0)) {
+    function exitRecovery(href: '/wallet/history' | '/lobby') {
+      abandonedRef.current = true
+      void room?.leave(false)
+      router.push(href)
+    }
+    return (
+      <main className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-surface-wood p-4">
+        <TableSurface />
+        <section className="relative z-10 w-full max-w-md rounded-xl border border-border-brass bg-surface-wood p-6 text-center">
+          <div role="status">
+            <h1 className="font-display text-3xl font-bold text-text-premium">
+              {receipt ? 'Partida cancelada' : 'Terminó la espera'}
+            </h1>
+            <p className="mt-3 text-lg leading-relaxed text-text-premium">
+              {receipt
+                ? 'No todos los jugadores volvieron a tiempo.'
+                : 'El plazo de recuperación terminó. Consulta el historial de movimientos para comprobar tu saldo.'}
+            </p>
+            {receipt?.refundCents && (
+              <p className="mt-2 text-lg font-semibold text-brand-gold-light">
+                Te devolvimos ${formatAmount(receipt.refundCents)} a tu billetera.
+              </p>
+            )}
+          </div>
+          <div className="mt-6 grid gap-3">
+            <button type="button" onClick={() => exitRecovery('/wallet/history')}
+              className="min-h-14 rounded-lg bg-brand-gold px-4 text-lg font-bold text-text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-gold">
+              Ver movimientos
+            </button>
+            <button type="button" onClick={() => exitRecovery('/lobby')}
+              className="min-h-14 rounded-lg border border-border-brass px-4 text-lg font-semibold text-text-premium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-gold">
+              Volver a las mesas
+            </button>
+          </div>
+        </section>
+      </main>
+    )
+  }
+
   if (isReconnecting && !room && !recovery) {
     return <ReconnectOverlay isVisible message="Sincronizando tu mesa..." />
   }
@@ -790,7 +933,7 @@ function GameRoomSession() {
       )}
 
       {/* HEADER */}
-      <GameHeader onMenuClick={leaveTable} />
+      <GameHeader tableCode={references.table ?? references.room} handCode={phase === 'LOBBY' ? undefined : references.game} onMenuClick={leaveTable} />
 
       {/* MAIN GAME AREA */}
       {gameState.adminPaused && (
@@ -884,9 +1027,7 @@ function GameRoomSession() {
       <ReconnectOverlay
         isVisible={isReconnecting}
         message={recovery
-          ? recoverySecondsRemaining === 0
-            ? 'La recuperación fue cancelada. Tu partida pasará a revisión manual.'
-            : `Recuperando tu mesa... La mesa se reanudó.${recoverySecondsRemaining !== null ? ` Tiempo restante: ${Math.floor(recoverySecondsRemaining / 60)}:${String(recoverySecondsRemaining % 60).padStart(2, '0')}.` : ''}`
+          ? `Recuperando tu mesa... ${recovery.status === 'resumed' ? 'La mesa se reanudó.' : 'Esperando a los demás jugadores.'}${recoverySecondsRemaining !== null ? ` Tiempo restante: ${Math.floor(recoverySecondsRemaining / 60)}:${String(recoverySecondsRemaining % 60).padStart(2, '0')}.` : ''}`
           : 'Sincronizando tu mesa...'}
       />
       <DepositModal
@@ -896,7 +1037,9 @@ function GameRoomSession() {
         onSubmitted={() => room?.send('broke-choice', { choice: 'recharge_submitted' })}
       />
       <GameTransferModal
-        isOpen={showTransfer}
+        key={supabaseUserId}
+        senderId={supabaseUserId}
+        isOpen={showTransfer && !!supabaseUserId}
         onClose={() => setShowTransfer(false)}
         room={room}
         myChips={players.find(p => p.id === room?.sessionId)?.chips ?? 0}

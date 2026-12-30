@@ -14,6 +14,10 @@ function createRedisClient() {
     lazyConnect: true,
     enableOfflineQueue: false,
     maxRetriesPerRequest: 1,
+    // Una conexión abierta también puede dejar de responder. No repetir
+    // automáticamente un incremento o consumo cuyo resultado se perdió.
+    commandTimeout: 3000,
+    autoResendUnfulfilledCommands: false,
   })
 
   let lastRedisError = ''
@@ -60,20 +64,31 @@ function waitForRedis(client: Redis) {
   return firstConnection
 }
 
-// In-memory fallback rate limiter (per-process; used when Redis is unavailable)
-const _memFallback = new Map<string, { count: number; resetAt: number }>()
+// Respaldo por proceso para controles que admiten operar sin Redis.
+// Al llenarse, denegar claves nuevas en lugar de expulsar contadores activos.
+const localLimits = new Map<string, { count: number; resetAt: number }>()
+const maxLocalLimits = 10_000
+let nextSweep = 0
 
-function _checkMemFallback(key: string, limit: number, windowSecs: number) {
+function rateResult(count: number, limit: number, windowSecs: number) {
+  return { success: count <= limit, limit, remaining: Math.max(0, limit - count), reset: windowSecs }
+}
+
+function localRateLimit(key: string, limit: number, windowSecs: number) {
   const now = Date.now()
-  const entry = _memFallback.get(key)
-  const count = (!entry || entry.resetAt < now) ? 1 : entry.count + 1
-  _memFallback.set(key, { count, resetAt: (!entry || entry.resetAt < now) ? now + windowSecs * 1000 : entry.resetAt })
-  return {
-    success: count <= limit,
-    limit,
-    remaining: Math.max(0, limit - count),
-    reset: windowSecs,
+  if (now >= nextSweep) {
+    for (const [id, entry] of localLimits) {
+      if (entry.resetAt <= now) localLimits.delete(id)
+    }
+    nextSweep = now + 1000
   }
+  let entry = localLimits.get(key)
+  if (!entry && localLimits.size >= maxLocalLimits) return rateResult(limit + 1, limit, windowSecs)
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + windowSecs * 1000 }
+    localLimits.set(key, entry)
+  }
+  return rateResult(++entry.count, limit, windowSecs)
 }
 
 export const redis = {
@@ -115,36 +130,27 @@ export const redis = {
   },
 }
 
-/**
- * Ticker Token Bucket Rate Limiter
- * @param key Identificador (IP o User ID)
- * @param limit Máximo número de requests
- * @param window Tiempo en segundos
- */
+/** Ventana fija con respaldo local. Los límites estrictos llaman a checkDistributedRateLimit. */
 export async function checkRateLimit(key: string, limit: number, windowSecs: number) {
-  if (!redisClient) {
-    // No Redis configured — use in-memory fallback (per-process, not distributed)
-    return _checkMemFallback(key, limit, windowSecs)
-  }
-
-  try {
-    await waitForRedis(redisClient)
-    const current = await redisClient.incr(key)
-    if (current === 1) {
-      await redisClient.expire(key, windowSecs)
+  if (redisClient) {
+    try {
+      return await checkDistributedRateLimit(key, limit, windowSecs)
+    } catch {
+      console.warn('[REDIS_FALLBACK] Se aplicará el límite de intentos local.')
     }
-    
-    return {
-      success: current <= limit,
-      limit,
-      remaining: Math.max(0, limit - current),
-      reset: windowSecs
-    }
-  } catch (e: any) {
-    console.warn('[REDIS_FALLBACK] Redis error in rate limit — using memory fallback:', e.message)
-    return _checkMemFallback(key, limit, windowSecs)
   }
+  return localRateLimit(key, limit, windowSecs)
 }
+
+// TTL = -1 cubre tanto las claves nuevas como los contadores anteriores sin
+// caducidad. Una clave con plazo vigente conserva su vencimiento original.
+const incrementWindow = `
+  local current = redis.call("INCR", KEYS[1])
+  if redis.call("TTL", KEYS[1]) == -1 then
+    redis.call("EXPIRE", KEYS[1], ARGV[1])
+  end
+  return current
+`
 
 export async function checkDistributedRateLimit(key: string, limit: number, windowSecs: number) {
   if (!redisClient) {
@@ -153,22 +159,12 @@ export async function checkDistributedRateLimit(key: string, limit: number, wind
 
   try {
     await waitForRedis(redisClient)
-    const current = await redisClient.eval(
-      'local current = redis.call("INCR", KEYS[1]); if current == 1 then redis.call("EXPIRE", KEYS[1], ARGV[1]); end; return current',
-      1,
-      key,
-      windowSecs,
-    );
+    const current = await redisClient.eval(incrementWindow, 1, key, windowSecs)
     // El script devuelve el entero de INCR. Una respuesta ausente no acredita un intento.
     if (typeof current !== 'number' || !Number.isSafeInteger(current) || current < 1) {
       throw new Error('Invalid Redis rate limit result');
     }
-    return {
-      success: current <= limit,
-      limit,
-      remaining: Math.max(0, limit - current),
-      reset: windowSecs,
-    };
+    return rateResult(current, limit, windowSecs)
   } catch (error) {
     throw new Error('Distributed rate limiter unavailable', { cause: error });
   }

@@ -79,7 +79,7 @@ describe('admin user moderation controls', () => {
 
   it('distingue el retiro sin fondos del que agota exactamente el saldo', () => {
     const request = (amountCents: number) => (
-      <RequestCard userName="Ana" createdAt="2026-01-02T00:00:00Z" requestId="retiro" balanceCents={250000}
+      <RequestCard userName="Ana" createdAt="2026-01-02T00:00:00Z" requestId="retiro" status="pending" balanceCents={250000}
         amountCents={amountCents} amountLabel="Retiro" direction="debit" actions={<button>Revisar</button>} />
     )
     const view = render(request(250001))
@@ -337,7 +337,7 @@ describe('admin user moderation controls', () => {
   })
 
   it('conserva una sanción sin vencimiento si se cancela la revocación', async () => {
-    const legacy = { ...sanction, sanction_type: 'anterior' as SanctionRecord['sanction_type'], expires_at: null }
+    const legacy = { ...sanction, display_reference: 'SAN-4', sanction_type: 'anterior' as SanctionRecord['sanction_type'], expires_at: null }
     mockGetActiveSanctions.mockResolvedValueOnce([legacy])
     window.confirm = jest.fn(() => false)
     render(<UserBanControl userId="user-1" userName="Ana" isBanned={false} />)
@@ -346,7 +346,7 @@ describe('admin user moderation controls', () => {
     expect(screen.queryByText(/Expira:/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /revocar/i }))
     expect(mockRevokeSanction).not.toHaveBeenCalled()
-    expect(screen.getByText(/Abuso de chat/)).toBeVisible()
+    expect(screen.getByText('SAN-4 · Abuso de chat')).toBeVisible()
   })
 
   it('descarta las sanciones anteriores al pasar a otro usuario', async () => {

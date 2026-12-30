@@ -314,32 +314,23 @@ describe('AlertService', () => {
     });
   });
 
-  describe('collusion', () => {
-    it('emits a warning alert listing suspicious pairs', () => {
-      const pairs = [
-        { player_1: 'A', player_2: 'B', count: 15 },
-        { player_1: 'C', player_2: 'D', count: 12 },
-      ];
-      AlertService.collusion(pairs);
-
-      expect(mockInsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          severity: 'warning',
-          category: 'collusion',
-          metadata: expect.objectContaining({ pairs }),
-        }),
-      );
-    });
-
-    it('includes pair count in title', () => {
-      AlertService.collusion([{ player_1: 'A', player_2: 'B', count: 10 }]);
-
-      expect(mockInsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: expect.stringContaining('1 pares'),
-        }),
-      );
-    });
+  it('envía un fallo de análisis sin información de cuentas y con clave diaria', async () => {
+    const emit = vi.spyOn(AlertService, 'emitAsync').mockResolvedValue(undefined);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-28T20:00:00Z'));
+      await AlertService.integrityScanFailed();
+      await AlertService.integrityScanFailed();
+      expect(emit).toHaveBeenCalledTimes(2);
+      expect(emit.mock.calls[0]).toEqual(emit.mock.calls[1]);
+      expect(emit.mock.calls[0][0]).toEqual({
+        severity:'critical', category:'system', title:'No se pudo verificar la integridad de las partidas',
+        dedupe_key:'integrity-scan:2026-12-28',
+      });
+    } finally {
+      emit.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   // ── emitAsync ───────────────────────────────────────────

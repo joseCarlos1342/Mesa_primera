@@ -262,6 +262,15 @@ describe('LandingContent', () => {
     expect(aviso).toHaveFocus()
   })
 
+  it('devuelve el foco al acceso de instalación visible si cambia el ancho', async () => {
+    render(<LandingContent />)
+    const [desktop, mobile] = screen.getAllByRole('button', { name: /disponible como app/i })
+    fireEvent.click(desktop)
+    desktop.style.display = 'none'
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(mobile).toHaveFocus()
+  })
+
   it('abre, navega y cierra el menú móvil', () => {
     render(<LandingContent />)
 
@@ -398,7 +407,7 @@ describe('LandingContent', () => {
 
     const section = tutorialsSection()
     expect(within(section).getAllByTestId('tutorial-card')).toHaveLength(8)
-    expect(within(section).getByText('0:18 · 5 pasos')).toBeInTheDocument()
+    expect(within(section).getByText('0:31 · 5 pasos')).toBeInTheDocument()
     expect(within(section).getAllByText('Celular vertical')).toHaveLength(6)
     expect(within(section).getByText('Mesa horizontal')).toBeInTheDocument()
     expect(within(section).getAllByTestId('tutorial-card')[0]).toHaveAccessibleName('Abrir tutorial: Cómo registrarte')
@@ -418,7 +427,7 @@ describe('LandingContent', () => {
     fireEvent.click(card)
 
     const dialog = screen.getByRole('dialog', { name: /cómo instalar la app/i })
-    expect(dialog.querySelector('video source')).toHaveAttribute('src', '/tutorials/install-1.mp4')
+    expect(dialog.querySelector('video source')).toHaveAttribute('src', '/noprecache/guias/install-1.mp4')
     expect(document.body.style.overflow).toBe('hidden')
 
     fireEvent.click(within(dialog).getByRole('heading', { name: /cómo instalar la app/i }))
@@ -437,8 +446,8 @@ describe('LandingContent', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo registrarte/i }))
     const video = screen.getByRole('dialog').querySelector('video')
-    expect(video).toHaveAttribute('poster', '/tutorials/register-poster.jpg')
-    expect(video?.querySelector('track')).toHaveAttribute('src', '/tutorials/register-1.vtt')
+    expect(video).toHaveAttribute('poster', '/noprecache/guias/register-1.jpg')
+    expect(video?.querySelector('track')).toHaveAttribute('src', '/noprecache/guias/register-1.vtt')
 
     fireEvent.keyDown(document, { key: 'a' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -475,6 +484,19 @@ describe('LandingContent', () => {
     expect(dialog).toHaveFocus()
     fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
     expect(back).toHaveFocus()
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+    expect(back).toHaveFocus()
+  })
+
+  it('abre la guía siguiente solo al solicitarla al final del vídeo', async () => {
+    render(<LandingContent />)
+    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo instalar la app/i }))
+    const current = screen.getByRole('dialog')
+    fireEvent.ended(current.querySelector('video')!)
+    const next = within(current).getByRole('button', { name: /otra guía/i })
+    const title = next.textContent!.split(' · ')[1]!
+    await act(async () => { fireEvent.click(next) })
+    expect(screen.getByRole('dialog', { name: title })).not.toBe(current)
   })
 
   it('muestra 8 tarjetas con póster real y oculta la transferencia desactivada', () => {
@@ -483,10 +505,11 @@ describe('LandingContent', () => {
 
     const cards = within(section).getAllByTestId('tutorial-card')
     expect(cards).toHaveLength(8)
+    expect(section.querySelector('video')).toBeNull()
     expect(within(section).queryByRole('button', { name: /abrir tutorial: cómo transferir saldo/i })).not.toBeInTheDocument()
     const firstGame = within(section).getByRole('button', { name: /abrir tutorial: cómo jugar tu primera partida/i })
-    expect(firstGame.querySelector('img')).toHaveAttribute('src', '/tutorials/first-game-poster.jpg')
-    expect(firstGame).toHaveTextContent('1:42 · 19 pasos')
+    expect(firstGame.querySelector('img')).toHaveAttribute('src', '/noprecache/guias/first-game-poster.jpg')
+    expect(firstGame).toHaveTextContent('1:40 · 11 pasos')
     expect(firstGame).toHaveTextContent('Vertical y mesa horizontal')
   })
 
@@ -495,7 +518,7 @@ describe('LandingContent', () => {
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo cargar saldo/i })) })
     const dialog = screen.getByRole('dialog')
-    dialog.querySelectorAll('button, video').forEach((el) => el.remove())
+    dialog.querySelectorAll('button, video, summary, input').forEach((el) => el.remove())
     dialog.focus()
     expect(fireEvent.keyDown(dialog, { key: 'Tab' })).toBe(false)
     expect(dialog).toHaveFocus()

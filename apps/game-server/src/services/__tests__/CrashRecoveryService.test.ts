@@ -1,11 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { createDeck } from "../../rooms/core/DeckManager";
+import { isPlayableRecoverySnapshot } from "../../rooms/core/RecoverySnapshot";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 // Los tests inyectan dependencias; impedir la inicialización de clientes reales.
 import * as coordination from '../RecoveryCoordination';
 import { IncompleteRecoveryBatch } from '../RecoveryCoordination';
 const replacements = vi.hoisted(() => ({
-  rooms: {create:vi.fn(), remoteRoomCall:vi.fn()},
+  rooms: {createRoom:vi.fn(), remoteRoomCall:vi.fn()},
   db: {
+    checkGameRecovery:vi.fn(), expireVerifiedGame:vi.fn(),
     claimRecoveryIncident:vi.fn(), saveRecoveredRoomMapping:vi.fn(), renewRecoveredRoomMappingLease:vi.fn(),
     deriveRecoveryRefunds:vi.fn(), expireRecoveryIncidentAndRefund:vi.fn(),
   },
@@ -1202,13 +1205,13 @@ describe('Continuidad de incidentes y permisos de recuperación', () => {
     db.renewRecoveredRoomMappingLease.mockResolvedValueOnce({renewed:false});
     db.deriveRecoveryRefunds.mockResolvedValueOnce({success:true,refunds:[{userId:'ana',amountCents:345}]});
     db.expireRecoveryIncidentAndRefund.mockResolvedValueOnce({success:true,status:'cancelled_crash'});
-    rooms.create.mockResolvedValueOnce({roomId,privateState:'no publicar'});
+    rooms.createRoom.mockResolvedValueOnce({roomId,privateState:'no publicar'});
     try{
       expect(await ports.hasUnresolvedFinancialOperation(gameId)).toEqual({success:false,error:expect.stringContaining('evidencia financiera')});
       expect(await ports.claimRecoveryIncident({gameId,ownerId})).toEqual({claimed:true,fence:9});
       expect(db.claimRecoveryIncident).toHaveBeenCalledExactlyOnceWith({gameId,ownerId});
       expect(await ports.createReplacementRoom({recovery:privateState,recoveryContext:context})).toEqual({roomId});
-      expect(rooms.create).toHaveBeenCalledExactlyOnceWith('mesa',{recovery:privateState,recoveryContext:context});
+      expect(rooms.createRoom).toHaveBeenCalledExactlyOnceWith('mesa',{recovery:privateState,recoveryContext:context});
       expect(await ports.saveRecoveredRoomMapping(mapping)).toEqual({success:true});
       expect(db.saveRecoveredRoomMapping).toHaveBeenCalledExactlyOnceWith(mapping);
       expect(await ports.renewRecoveredRoomMappingLease(mapping)).toEqual({renewed:false});
@@ -1452,5 +1455,188 @@ describe('Continuidad de incidentes y permisos de recuperación', () => {
     expect(deps.disposeReplacementRoom).toHaveBeenCalledExactlyOnceWith('recovered-room-1');
     expect(internal.replacementRoomIds.get('game-1')).toBe('sala-nueva');
     service.stop();
+  });
+});
+
+describe('Recuperación automática de las decisiones estables', () => {
+  const capture = () => {
+    const deck = createDeck();
+    const players = validCheckpoint.rosterUserIds.map((supabaseUserId, index) => {
+      const id = 'seat-' + index;
+      return {
+        sessionId:id, publicState:{id, chips:500, roundBet:10, cardCount:4},
+        serverState:{supabaseUserId, pendingDiscardCards:[], totalMainBet:10, cards:deck.splice(0,4).join(',')},
+      };
+    });
+    return {
+      recoveryProtocol:2, version:1, currentGameId:validCheckpoint.gameId, players, deck,
+      rosterUserIds:validCheckpoint.rosterUserIds, seatOrder:players.map(p=>p.sessionId),
+      gameState:{phase:'GUERRA', turnPlayerId:'seat-0', activeManoId:'seat-1', bottomCard:deck.shift(),
+        currentMaxBet:10, pot:20, piquePot:2},
+      runtime:{
+        apuesta4OriginalManoId:'seat-1', pasoPendienteIds:[], currentTimeline:[], rngCounter:0,
+        juegoCallers:[], pendingPiqueWinnerId:'', pendingPiqueWinnerIds:[], pendingPiqueContestantIds:[],
+        pendingPiqueContinuation:'DESCARTE',pendingPiqueReopenCallers:[], pendingLlevoJuegoPlayerId:'',
+        piqueVoters:[], piqueProposerId:'', piquePassPlayerIds:[], piquePreBetPasserIds:[],
+        piqueReopenActive:false, piqueReopenPendingIds:[], dealerRotatedThisGame:false, piqueRestartCount:0,
+        piqueFoldCount:[], forcedShowdownRevealWinnerId:'', pendingPasoJuegoPlayerId:'', pendingPasoJuegoPhase:'',
+        phaseBeforePiqueReveal:'', piqueContributions:[['seat-0',1],['seat-1',1]], piqueStaked:[],
+      },
+    };
+  };
+  const state = capture();
+  const checkpoint = {...validCheckpoint, privateState:state, stateHash:createHash('sha256').update(stableJson(state)).digest('hex')};
+  const automatic = (overrides:Partial<CrashRecoveryDependencies> = {}) => {
+    const deps = createDependencies({
+      loadPendingRecoveryCheckpoints:vi.fn().mockResolvedValue([checkpoint]),
+      checkGameRecovery:vi.fn().mockResolvedValue('verified'),
+      expireVerifiedGame:vi.fn().mockResolvedValue('cancelled_crash'),
+      ...overrides,
+    });
+    const service = new CrashRecoveryService(deps);
+    const tick = async (delay:number) => {
+      const calls = vi.mocked(deps.schedule).mock.calls;
+      const index = calls.findIndex(([, ms])=> ms===delay);
+      expect(index).toBeGreaterThanOrEqual(0);
+      await calls.splice(index,1)[0][0]();
+    };
+    return {deps, service, tick};
+  };
+  beforeEach(() => { vi.stubEnv('MESA_AUTOMATIC_RECOVERY','true'); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('distingue la baraja íntegra de cartas, asientos o aportes corruptos', () => {
+    expect(isPlayableRecoverySnapshot(state)).toBe(true);
+    const withoutBottom = capture();
+    withoutBottom.deck.push(withoutBottom.gameState.bottomCard!);
+    withoutBottom.gameState.bottomCard = '';
+    expect(isPlayableRecoverySnapshot(withoutBottom)).toBe(true);
+    const invalid: Array<(s:ReturnType<typeof capture>)=>void> = [
+      s => { s.recoveryProtocol = 1; },
+      s => { s.gameState.turnPlayerId = 'ausente'; },
+      s => { s.gameState.activeManoId = 'ausente'; },
+      s => { Reflect.deleteProperty(s.runtime,'piqueContributions'); },
+      s => { Reflect.deleteProperty(s.runtime,'piqueStaked'); },
+      s => { s.players[0].publicState.id = 'otro'; },
+      s => { Reflect.deleteProperty(s.players[0].serverState,'cards'); },
+      s => { s.players[0].publicState.cardCount--; },
+      s => { s.players[0].serverState.cards += ','+s.deck.pop(); s.players[0].publicState.cardCount++; },
+      s => { s.runtime.piqueContributions.push(['seat-0',2]); },
+      s => { s.runtime.piqueContributions[0][0]='ausente'; },
+      s => { s.runtime.piqueContributions[0][1]=-2; },
+      s => { s.gameState.pot=-2; },
+      s => { s.gameState.pot=0.5; },
+      s => { s.deck.pop(); },
+      s => { s.deck[0]=s.deck[1]; },
+      s => { s.deck[0]='carta desconocida'; },
+    ];
+    for (const damage of invalid) {
+      const broken = capture();
+      damage(broken);
+      expect(isPlayableRecoverySnapshot(broken), String(damage)).toBe(false);
+    }
+  });
+
+  it('con la recuperación apagada deja constancia de la causa aun si la captura está íntegra',async()=>{
+    vi.stubEnv('MESA_AUTOMATIC_RECOVERY',undefined);
+    const {service,deps} = automatic();
+    expect(await service.start()).toEqual({});
+    expect(deps.checkGameRecovery).not.toHaveBeenCalled();
+    expect(deps.createReplacementRoom).not.toHaveBeenCalled();
+    expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledWith(expect.objectContaining({
+      gameId:checkpoint.gameId, reason:'Recuperación automática desactivada en el motor',
+    }));
+    service.stop();
+  });
+
+  it('publica una sola vez y deja de renovar cuando PostgreSQL confirma el cambio de propietario', async () => {
+    const {deps,service,tick} = automatic({renewRecoveredRoomMappingLease:vi.fn().mockResolvedValue({renewed:false,inactive:true})});
+    expect(await service.start()).toEqual({[checkpoint.roomId]:'recovered-room-1'});
+    await tick(10_000);
+    expect(deps.renewRecoveredRoomMappingLease).toHaveBeenCalledOnce();
+    await tick(120_000);
+    expect(deps.disposeReplacementRoom).toHaveBeenCalledWith('recovered-room-1');
+    expect(deps.markRecoveryIncidentManualReview).not.toHaveBeenCalled();
+    service.stop();
+  });
+
+  it.each(['resumed','inactive','manual_review','review','stale'])('un temporizador tardío respeta el resultado %s', async status => {
+    const {deps,service,tick} = automatic({expireVerifiedGame:vi.fn().mockResolvedValue(status)});
+    await service.start();
+    await tick(120_000);
+    await tick(10_000);
+    expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledTimes(Number(status==='review'));
+    expect(deps.disposeReplacementRoom).toHaveBeenCalledTimes(Number(['manual_review','review'].includes(status)));
+    expect(deps.deriveRecoveryRefunds).not.toHaveBeenCalled();
+    service.stop();
+  });
+
+  it('conserva la referencia al reconsultar tras vencimiento prematuro o acuse perdido', async () => {
+    const expire = vi.fn().mockResolvedValueOnce('recovery_pending').mockRejectedValueOnce(Error('red')).mockResolvedValue('review');
+    const {service,tick,deps} = automatic({expireVerifiedGame:expire,now:()=>new Date('2026-07-12T12:03:00Z')});
+    await service.start();
+    await tick(1_000);
+    await tick(5_000);
+    expect(expire.mock.calls.map(([c])=>c)).toEqual([checkpoint,checkpoint,checkpoint]);
+    expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+    service.stop();
+    await service['expireRecovery'](checkpoint);
+    await service['inspectExpiredResumedRooms']();
+    expect(expire).toHaveBeenCalledTimes(3);
+  });
+
+  it('rescata el incidente si se pierde el acuse de la reapertura y el siguiente barrido devuelve cero', async () => {
+    const reopen = vi.fn().mockResolvedValueOnce(0).mockRejectedValueOnce(Error('acuse perdido')).mockResolvedValue(0);
+    const {service, deps, tick} = automatic({
+      reopenExpiredRecoveredGames: reopen,
+      reserveExpiredResumedReviews: vi.fn().mockResolvedValue([]),
+      loadPendingRecoveryCheckpoints: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([
+        {...checkpoint, recoveryDeadlineAt:undefined}, {...checkpoint, recoveredRoomId:'viva'}, checkpoint,
+      ]),
+    });
+    await service.start();
+    await tick(15_000);
+    await tick(15_000);
+    expect(reopen).toHaveBeenCalledTimes(3);
+    expect(deps.createReplacementRoom).toHaveBeenCalledOnce();
+    expect(deps.checkGameRecovery).toHaveBeenCalledOnce();
+    service.stop();
+  });
+
+  it('relee el estado tras error o cambio de versión y omite mesas vivas durante el barrido', async () => {
+    const check = vi.fn().mockRejectedValueOnce(Error('red')).mockResolvedValueOnce('stale')
+      .mockResolvedValueOnce('inactive').mockResolvedValueOnce('review');
+    const {deps,service,tick} = automatic({
+      checkGameRecovery:check,reopenExpiredRecoveredGames:vi.fn().mockResolvedValue(1),
+      loadPendingRecoveryCheckpoints:vi.fn().mockResolvedValueOnce([checkpoint]).mockResolvedValue([
+        {...checkpoint,recoveryDeadlineAt:undefined}, {...checkpoint,recoveredRoomId:'viva'}, checkpoint,
+      ]),
+    });
+    await service.start();
+    await tick(1_000);
+    await tick(1_000);
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(deps.markRecoveryIncidentManualReview).not.toHaveBeenCalled();
+    await service['inspectExpiredResumedRooms']();
+    expect(check).toHaveBeenCalledTimes(4);
+    expect(deps.markRecoveryIncidentManualReview).toHaveBeenCalledOnce();
+    expect(deps.claimRecoveryIncident).not.toHaveBeenCalled();
+    service.stop();
+  });
+
+  it('descarta una captura ajena antes de consultar la base y delega las consultas válidas', async () => {
+    const service = new CrashRecoveryService();
+    replacements.db.checkGameRecovery.mockResolvedValueOnce('verified');
+    replacements.db.expireVerifiedGame.mockResolvedValueOnce('inactive');
+    expect(await service['financialStateAllowsRecovery'](checkpoint)).toBe(true);
+    await service['expireRecovery'](checkpoint);
+    expect(replacements.db.expireVerifiedGame).toHaveBeenCalledWith(checkpoint);
+    service.stop();
+    const {service:other,deps} = automatic();
+    for (const item of [{...checkpoint,gameId:'otro'},{...checkpoint,rosterUserIds:['otro']}]) {
+      expect(await other['financialStateAllowsRecovery'](item)).toBe(false);
+    }
+    expect(deps.checkGameRecovery).not.toHaveBeenCalled();
+    other.stop();
   });
 });

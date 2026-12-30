@@ -49,7 +49,7 @@ export default async function ArchivePage() {
                     </div>
                     <p className="mt-0.5 truncate text-[13px] text-adm-fg-muted">{ticket.description}</p>
                     <p className="mt-1 truncate font-mono text-[12px] text-adm-fg-subtle">
-                      {ticket.transaction_reference || ticket.table_reference || ticket.id}
+                      {ticket.display_reference || ticket.transaction_reference || ticket.table_reference || ticket.id}
                     </p>
                   </div>
                   <ChevronRight className="size-4 shrink-0 text-adm-fg-subtle" aria-hidden />

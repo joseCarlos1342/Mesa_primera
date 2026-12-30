@@ -362,7 +362,7 @@ describe('SupportChat', () => {
 
   it('permite revisar y cerrar un reclamo abierto del jugador', async () => {
     const issue = {
-      id: 'issue-1', user_id: 'user-1', category: 'table_error', description: 'La mesa quedó bloqueada',
+      id: 'issue-1', display_reference: 'CAS-7', user_id: 'user-1', category: 'table_error', description: 'La mesa quedó bloqueada',
       transaction_reference: null, table_reference: 'room-1', occurred_at: '2026-07-16T10:00:00.000Z',
       status: 'open', resolution_notes: null, created_at: '2026-07-16T10:00:00.000Z', updated_at: '2026-07-16T10:00:00.000Z',
     }
@@ -495,11 +495,12 @@ describe('SupportChat', () => {
   })
 
   it('muestra la lista de tickets del jugador y abre el historial seleccionado', async () => {
+    ;(getSupportTicket as jest.Mock).mockResolvedValueOnce({ data: { status: 'pending', display_reference: 'CAS-3' } })
     ;(listUserTickets as jest.Mock).mockResolvedValue({
       data: [
         {
           id: 'ticket-1',
-          last_message_preview: 'Consulta sobre deposito pendiente',
+          display_reference: 'CAS-3', last_message_preview: 'Consulta sobre deposito pendiente',
           created_at: '2026-05-24T10:00:00.000Z',
           status: 'attended',
         },
@@ -512,7 +513,7 @@ describe('SupportChat', () => {
       window.dispatchEvent(new Event('open-support-chat'))
     })
 
-    expect(await screen.findByText(/Consulta sobre deposito/i)).toBeInTheDocument()
+    expect(await screen.findByText(/CAS-3 · Consulta sobre deposito/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /consulta sobre deposito/i }))
 
     expect(await screen.findByText('Necesito ayuda con mi mesa')).toBeInTheDocument()
@@ -1112,6 +1113,9 @@ describe('SupportChat', () => {
   })
 
   it('crea una consulta desde el chat flotante no embebido', async () => {
+    ;(createSupportTicket as jest.Mock).mockResolvedValueOnce({
+      data: { ticket_id: 'uuid-ticket', message_id: 'msg-new', display_reference: 'CAS-8' },
+    })
     ;(getSupportTicketHistory as jest.Mock).mockResolvedValue({ data: { messages: [], attachments: [] } })
     render(<SupportChat userId="user-1" />)
 
@@ -1126,6 +1130,7 @@ describe('SupportChat', () => {
     fireEvent.submit(input.closest('form')!)
 
     await waitFor(() => expect(createSupportTicket).toHaveBeenCalledWith('uuid-ticket', 'Consulta desde flotante'))
+    expect(await screen.findByText('CAS-8')).toBeInTheDocument()
     expect(socket.emit).toHaveBeenCalledWith('support:ticket-created', expect.objectContaining({
       ticketId: 'uuid-ticket',
       preview: 'Consulta desde flotante',

@@ -1,21 +1,25 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { Room } from '@colyseus/sdk'
 import { GameTransferModal } from '../TransferModal'
+import { getTransferReceipt } from '@/app/actions/transfer'
+
+jest.mock('@/app/actions/transfer', () => ({ getTransferReceipt: jest.fn() }))
 
 jest.mock('@/utils/avatars', () => ({
   getAvatarSvg: jest.fn((avatarId?: string | null) => (avatarId === 'avatar-ok' ? <svg data-testid="game-transfer-avatar" /> : null)),
 }))
 
 type MessageData = {
-  success: boolean
+  success: boolean | 'true' // El transporte también puede entregar un acuse inválido.
   requestId?: string
   operationId?: string
+  display_reference?: string
   retryable?: boolean
   userId?: string
   name?: string
   recipientName?: string
   amountCents?: number
-  newBalance?: number
+  newBalance?: number | null
   avatar_url?: string | null
   error?: string
 }
@@ -56,15 +60,85 @@ async function goToAmountStep(room: MockRoom) {
 }
 
 describe('GameTransferModal', () => {
+  beforeEach(() => sessionStorage.clear())
+
+  it('un corte al enviar desde la mesa permite revisar el recibo en una vista nueva sin otro envío', async () => {
+    const room = makeRoom()
+    const onClose = jest.fn()
+    const modal = <GameTransferModal senderId="user-1" isOpen onClose={onClose} room={asRoom(room)} myChips={100000} />
+    const first = render(modal)
+    const op = await reachReviewAndSend(room)
+    first.unmount()
+    expect(Object.values(sessionStorage)).toEqual([op])
+    const second = render(modal)
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
+    expect(Object.values(sessionStorage)).toEqual([op])
+    second.unmount()
+    render(modal)
+    jest.mocked(getTransferReceipt).mockRejectedValueOnce(new Error('Red'))
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar recibo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ya revisé mis movimientos' }))
+    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(sessionStorage).toHaveLength(0)
+    expect(room.send).toHaveBeenCalledTimes(2)
+  })
+
+  it('una respuesta tardía de una vista anterior conserva una referencia más reciente', async () => {
+    const room = makeRoom()
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={100000} />)
+    const op = await reachReviewAndSend(room)
+    const recent = crypto.randomUUID()
+    sessionStorage.setItem(sessionStorage.key(0)!, recent)
+    room.emitMessage('transfer-result', { success: true, operationId: op, amountCents: 100000 })
+    expect(Object.values(sessionStorage)).toEqual([recent])
+  })
+
+  it('exige múltiplos de mil y respeta el tope por envío incluso al pulsar Enter', async () => {
+    const room = makeRoom()
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={60000000} />)
+    await goToAmountStep(room)
+    const input = screen.getByLabelText('Monto a enviar')
+    const next = screen.getByRole('button', { name: 'Continuar' })
+    fireEvent.change(input, { target: { value: '1500' } })
+    expect(screen.getByText('Usa múltiplos de $1.000')).toBeVisible()
+    expect(next).toBeDisabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: '501000' } })
+    expect(screen.getByText('Máximo por envío: $500.000')).toBeVisible()
+    expect(next).toBeDisabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: '500000' } })
+    expect(next).toBeEnabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByText(/Revisar y confirmar/)).toBeVisible()
+  })
+
+  it('permite reintentar con la misma referencia si se corta la conexión al enviar', async () => {
+    const room = makeRoom()
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    const send = jest.mocked(room.send)
+    send.mockImplementationOnce(() => { throw new Error('desconectado') })
+    fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
+    expect(screen.getByText(/No recibimos respuesta de la mesa/)).toBeVisible()
+    send.mockImplementationOnce(() => undefined).mockImplementationOnce(() => { throw new Error('desconectado') })
+    const op = await reachReviewAndSend(room)
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(send).toHaveBeenLastCalledWith('transfer', { operationId: op, recipientUserId: 'user-2', amountCents: 100000 })
+    room.emitMessage('transfer-result', { success: true, operationId: op, amountCents: 100000 })
+    expect(screen.getByText('Transferencia exitosa')).toBeVisible()
+  })
+
   it('no renderiza cuando está cerrado', () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen={false} onClose={jest.fn()} room={asRoom(room)} myChips={100000} />)
+    render(<GameTransferModal senderId="user-1" isOpen={false} onClose={jest.fn()} room={asRoom(room)} myChips={100000} />)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('muestra el título y la descripción con el paso actual', () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={100000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={100000} />)
 
     expect(screen.getByRole('heading', { name: 'Transferir saldo' })).toBeInTheDocument()
     expect(screen.getByText(/Paso 1 de 4/)).toBeInTheDocument()
@@ -73,7 +147,7 @@ describe('GameTransferModal', () => {
 
   it('busca jugador por teléfono sanitizado y maneja lookup fallido', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={100000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={100000} />)
 
     const phoneInput = screen.getByPlaceholderText('3001234567')
     fireEvent.change(phoneInput, { target: { value: '300-123-4567abc' } })
@@ -88,7 +162,7 @@ describe('GameTransferModal', () => {
 
   it('recorre lookup, confirmación, monto y envía la transferencia', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.keyDown(screen.getByPlaceholderText('3001234567'), { key: 'Enter' })
@@ -130,7 +204,7 @@ describe('GameTransferModal', () => {
 
   it('solo acepta dígitos en el monto', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     await goToAmountStep(room)
 
@@ -141,7 +215,7 @@ describe('GameTransferModal', () => {
 
   it('avanza a la confirmación al presionar Enter con un monto válido', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     await goToAmountStep(room)
 
@@ -159,7 +233,7 @@ describe('GameTransferModal', () => {
     ['superior al balance', '3000'],
   ])('no avanza con Enter cuando el monto es %s', async (_scenario, amount) => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     await goToAmountStep(room)
 
@@ -175,22 +249,21 @@ describe('GameTransferModal', () => {
   it('muestra resultado exitoso, fichas restantes y cierra reseteando estado', async () => {
     const room = makeRoom()
     const onClose = jest.fn()
-    render(<GameTransferModal isOpen onClose={onClose} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={onClose} room={asRoom(room)} myChips={250000} />)
 
-    await goToAmountStep(room)
-    fireEvent.change(screen.getByLabelText('Monto a enviar'), { target: { value: '1000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    const operationId = await reachReviewAndSend(room)
 
     room.emitMessage('transfer-result', {
       success: true,
-      operationId: (room.send as jest.Mock).mock.calls.find(([type]) => type === 'transfer')![1].operationId,
+      operationId,
+      display_reference: 'TRF-9',
       recipientName: 'Ana',
       amountCents: 100000,
       newBalance: 150000,
     })
 
     expect(await screen.findByText('Transferencia exitosa')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copiar TRF-9' })).toBeVisible()
     expect(screen.getByText(/enviados a/i)).toBeInTheDocument()
     expect(screen.getByText(/Fichas restantes/i)).toBeInTheDocument()
 
@@ -200,7 +273,7 @@ describe('GameTransferModal', () => {
 
   it('muestra error de transferencia en AuthAlert y permite cancelar hacia el monto', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     await goToAmountStep(room)
     fireEvent.change(screen.getByLabelText('Monto a enviar'), { target: { value: '1000' } })
@@ -217,7 +290,7 @@ describe('GameTransferModal', () => {
 
   it('navega hacia atrás con el botón "Volver al paso anterior"', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
@@ -244,7 +317,7 @@ describe('GameTransferModal', () => {
 
   it('permite buscar otro jugador y limpia el destinatario previo', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
@@ -259,7 +332,7 @@ describe('GameTransferModal', () => {
 
   it('muestra avatar custom cuando lookup lo devuelve', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
@@ -270,7 +343,7 @@ describe('GameTransferModal', () => {
 
   it('muestra errores por defecto cuando el servidor no envía detalle', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
@@ -295,7 +368,7 @@ describe('GameTransferModal', () => {
   it('cierra la transferencia desde el botón de cerrar', () => {
     const room = makeRoom()
     const onClose = jest.fn()
-    render(<GameTransferModal isOpen onClose={onClose} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={onClose} room={asRoom(room)} myChips={250000} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar transferencia' }))
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -303,7 +376,7 @@ describe('GameTransferModal', () => {
 
   it('desregistra listeners al desmontar mientras está abierto', () => {
     const room = makeRoom()
-    const { unmount } = render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    const { unmount } = render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
 
     expect(room.onMessage).toHaveBeenCalledWith('transfer-result', expect.any(Function))
     expect(room.onMessage).toHaveBeenCalledWith('lookup-result', expect.any(Function))
@@ -316,7 +389,7 @@ describe('GameTransferModal', () => {
   })
 
   it('no busca ni transfiere si falta room', () => {
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={null} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={null} myChips={250000} />)
 
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '3001234567' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
@@ -333,20 +406,37 @@ describe('GameTransferModal', () => {
     return call[1].operationId as string
   }
 
-  it.each(['sin operación', 'importe incorrecto'])('ignora un acuse de éxito incompleto o ajeno (%s) y espera el correcto', async reason => {
+  it.each([
+    { operationId: undefined }, { amountCents: 200000 }, { error: 'Inconsistente' },
+    { newBalance: -1 }, { newBalance: null }, { success: 'true' as const },
+  ])('ignora un acuse de éxito incompleto o ajeno (%j) y espera el correcto', async invalid => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
     const op = await reachReviewAndSend(room)
     const ack = { success: true, amountCents: 100000, recipientName: 'Ana' }
-    room.emitMessage('transfer-result', reason === 'sin operación' ? ack : { ...ack, operationId: op, amountCents: 200000 })
+    room.emitMessage('transfer-result', { ...ack, operationId: op, ...invalid })
     expect(screen.queryByText('Transferencia exitosa')).not.toBeInTheDocument()
     room.emitMessage('transfer-result', { ...ack, operationId: op })
     expect(await screen.findByText('Transferencia exitosa')).toBeVisible()
   })
 
+  it('conserva la orden si empieza una mano antes de recuperar el recibo de la mesa', async () => {
+    const room = makeRoom()
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    const operationId = await reachReviewAndSend(room)
+    room.emitMessage('transfer-result', { success: false, operationId, retryable: true, error: 'Sin respuesta' })
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    room.emitMessage('transfer-result', { success: false, operationId, error: 'Podrás transferir cuando termine la mano' })
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(room.send).toHaveBeenLastCalledWith('transfer', { operationId, recipientUserId: 'user-2', amountCents: 100000 })
+    room.emitMessage('transfer-result', { success: true, operationId, amountCents: 100000 })
+    expect(await screen.findByText('Transferencia exitosa')).toBeVisible()
+  })
+
   it('detiene la confirmación si ya no hay fichas suficientes en la mesa', async () => {
     const room = makeRoom()
-    const view = (myChips: number) => <GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={myChips} />
+    const view = (myChips: number) => <GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={myChips} />
     const { rerender } = render(view(250000))
     await goToAmountStep(room)
     fireEvent.change(screen.getByLabelText('Monto a enviar'), { target: { value: '1000' } })
@@ -359,7 +449,7 @@ describe('GameTransferModal', () => {
 
   it('puede presentar una respuesta del motor con un número corto', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
     fireEvent.change(screen.getByPlaceholderText('3001234567'), { target: { value: '12345' } })
     fireEvent.click(screen.getByRole('button', { name: 'Buscar jugador' }))
     room.emitMessage('lookup-result', { requestId: currentLookup(room), success: true, userId: 'id', name: 'Ana' })
@@ -373,7 +463,7 @@ describe('GameTransferModal', () => {
       const next = makeRoom()
       const onClose = jest.fn()
       const view = (current: MockRoom, isOpen = true) =>
-        <GameTransferModal isOpen={isOpen} onClose={onClose} room={asRoom(current)} myChips={250000} />
+        <GameTransferModal senderId="user-1" isOpen={isOpen} onClose={onClose} room={asRoom(current)} myChips={250000} />
       const { rerender } = render(view(room))
       const op = await reachReviewAndSend(room)
       room.emitMessage('lookup-result', { success: true, userId: 'otra', name: 'Otro' })
@@ -402,7 +492,7 @@ describe('GameTransferModal', () => {
     jest.useFakeTimers()
     try {
       const room = makeRoom()
-      render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+      render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
       const input = screen.getByPlaceholderText('3001234567')
       const search = (value: string) => {
         fireEvent.change(input, { target: { value } })
@@ -432,7 +522,7 @@ describe('GameTransferModal', () => {
     jest.useFakeTimers()
     try {
       const room = makeRoom()
-      render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+      render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
       const input = screen.getByPlaceholderText('3001234567')
       fireEvent.change(input, { target: { value: '3001234567' } })
       fireEvent.keyDown(input, { key: 'Enter' })
@@ -449,11 +539,14 @@ describe('GameTransferModal', () => {
 
   it('reintenta con el mismo operationId e ignora respuestas de otra operación', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
     const op = await reachReviewAndSend(room)
 
     room.emitMessage('transfer-result', { success: true, operationId: 'otra', amountCents: 1 })
+    room.emitMessage('transfer-result', { success: true, display_reference: 'TRF-3', amountCents: 100000 })
+    room.emitMessage('transfer-result', { success: true, operationId: op, display_reference: 'TRF-3', amountCents: 200000 })
     expect(screen.queryByText('Transferencia exitosa')).not.toBeInTheDocument()
+    expect(screen.queryByText('TRF-3')).not.toBeInTheDocument()
 
     room.emitMessage('transfer-result', { success: false, operationId: op, error: 'Error interno', retryable: true })
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
@@ -469,7 +562,7 @@ describe('GameTransferModal', () => {
     jest.useFakeTimers()
     try {
       const room = makeRoom()
-      render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+      render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
       await reachReviewAndSend(room)
       act(() => { jest.advanceTimersByTime(15_000) })
       expect(screen.getByText(/No recibimos respuesta de la mesa/)).toBeInTheDocument()
@@ -481,7 +574,7 @@ describe('GameTransferModal', () => {
 
   it('un error de negocio no ofrece reintentar y cancelar crea una operación nueva', async () => {
     const room = makeRoom()
-    render(<GameTransferModal isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
+    render(<GameTransferModal senderId="user-1" isOpen onClose={jest.fn()} room={asRoom(room)} myChips={250000} />)
     const op = await reachReviewAndSend(room)
     room.emitMessage('transfer-result', { success: false, operationId: op, error: 'Podrás transferir cuando termine la mano' })
     expect(screen.getByText('Podrás transferir cuando termine la mano')).toBeInTheDocument()

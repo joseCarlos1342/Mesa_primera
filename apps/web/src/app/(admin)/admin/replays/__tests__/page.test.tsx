@@ -8,6 +8,7 @@ jest.mock('@/app/actions/replays', () => ({
 }))
 
 type ReplayEntry = {
+  display_reference?: string
   game_id: string
   played_at: string
   total_pot: number
@@ -55,11 +56,12 @@ describe('AdminReplaysPage', () => {
 
   it('mantiene la partida consultable cuando no hay resumen financiero', async () => {
     mockGetAllReplays.mockResolvedValue([{
-      game_id: 'game-55', played_at: '2026-05-25T02:00:00.000Z', total_pot: 1000,
+      game_id: 'game-55', display_reference: 'MAN-55', played_at: '2026-05-25T02:00:00.000Z', total_pot: 1000,
       total_rake: 0, winner_id: null, players: [],
     }] as Awaited<ReturnType<typeof getAllReplays>>)
     mockGetAdminReplaysSummary.mockResolvedValueOnce(null)
     render(await AdminReplaysPage())
+    expect(screen.getAllByText(/MAN-55 ·/)).toHaveLength(2)
     expect(screen.getByText(/resumen no disponible/)).toBeVisible()
     expect(screen.getAllByText('No disponible')).toHaveLength(3)
     expect(screen.getAllByRole('link', { name: /ver/i })[0]).toHaveAttribute('href', '/admin/replays/game-55')

@@ -4,7 +4,6 @@ import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { enforceRateLimiting } from '@/app/actions/anti-fraud'
-import { checkRateLimit } from '@/utils/redis'
 import {
   registerPlayerSchema,
   loginPlayerSchema,
@@ -57,10 +56,25 @@ type ProfileSeedCandidate = {
  * Genera y persiste un device_trusted_id en cookie httpOnly (30 días)
  * y lo registra como dispositivo confiable en la BD.
  */
-async function registerTrustedDevice(_userId: string) {
+async function registerTrustedDevice(userId: string) {
   const deviceId = crypto.randomUUID()
   const cookieStore = await cookies()
 
+  // El OTP ya se verificó. Si no se confirma el alta del dispositivo,
+  // conservar la cookie anterior y omitir la señal para el panel.
+  const supabase = await createClient()
+  try {
+    const registered = await supabase.rpc('register_trusted_device', {
+      p_device_id: deviceId,
+      p_trust_days: DEVICE_TRUST_DAYS,
+    })
+    if (registered?.error !== null) return
+  } catch {
+    console.error('[Integridad] No se pudo confirmar el dispositivo de confianza.')
+    return
+  }
+
+  const previous = cookieStore.get(DEVICE_COOKIE_NAME)?.value
   cookieStore.set(DEVICE_COOKIE_NAME, deviceId, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -69,13 +83,21 @@ async function registerTrustedDevice(_userId: string) {
     maxAge: DEVICE_COOKIE_MAX_AGE,
   })
 
-  const supabase = await createClient()
-  await supabase.rpc('register_trusted_device', {
-    p_device_id: deviceId,
-    p_trust_days: DEVICE_TRUST_DAYS,
-  })
-
-  return deviceId
+  // La cookie anterior ya fue reemplazada. Solo una cuenta verificada
+  // puede aportar una señal y el análisis nunca condiciona su acceso.
+  if (previous && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(previous)) {
+    try {
+      const { createAdminClient } = await import('@/utils/supabase/server')
+      const admin = await createAdminClient({ isolated: true })
+      const { error } = await admin.rpc('note_previous_device', {
+        p_user_id: userId,
+        p_previous_device: previous,
+      }).abortSignal(AbortSignal.timeout(2500))
+      if (error) throw new Error('Señal sin confirmar')
+    } catch {
+      console.error('[Integridad] No se pudo comprobar el dispositivo anterior.')
+    }
+  }
 }
 
 /**
@@ -173,7 +195,7 @@ async function getPhoneProfileCandidate(phone: string) {
     .maybeSingle()
 
   if (error) {
-    console.error('[AUTH_RECOVERY] No fue posible consultar perfil por teléfono (%s): %s', phone, error.message)
+    console.error('[AUTH_RECOVERY] No fue posible consultar perfil por teléfono.')
     return null
   }
 
@@ -233,11 +255,11 @@ async function provisionMissingPhoneAuthUser(phone: string) {
       return { recovered: true as const, reason: 'already_exists' as const }
     }
 
-    console.error('[AUTH_RECOVERY] No fue posible crear auth.user faltante para %s: %s', phone, createError.message)
+    console.error('[AUTH_RECOVERY] No fue posible restaurar el acceso.')
     return { recovered: false as const, reason: 'create_failed' as const }
   }
 
-  console.info('[AUTH_RECOVERY] Usuario auth restaurado para teléfono %s', phone)
+  console.info('[AUTH_RECOVERY] Acceso restaurado.')
 
   return { recovered: true as const, reason: 'created' as const }
 }
@@ -270,13 +292,16 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
+  const hourly = await enforceRateLimiting('register_hourly', 21, 3600)
+  if (!hourly.success) return { error: hourly.error }
+
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
   // Verificar si el teléfono ya está registrado antes de enviar OTP
   const { data: phoneExists } = await supabase.rpc('check_phone_exists', { p_phone: phone })
   if (phoneExists) {
-    return { fieldErrors: { phone: ['Este número ya está registrado. Por favor, inicia sesión.'] } }
+    return { fieldErrors: { phone: 'Este número ya está registrado. Por favor, inicia sesión.' } }
   }
 
   const { error } = await supabase.auth.signInWithOtp({
@@ -293,8 +318,6 @@ export async function registerPlayer(prevState: unknown, formData: FormData) {
   })
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en registro (%s): %s', phone, error.message, error)
-
     if (isSupabaseLegacyKeyDisabled(error.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
     }
@@ -334,8 +357,11 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
-  const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
+  const account = await enforceRateLimiting('login_player', 5, 300, phone)
+  if (!account.success) return { error: account.error }
+
+  const supabase = await createClient()
 
   // Authenticate with password (PIN)
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -344,7 +370,7 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
   })
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en login PIN (%s): %s', phone, error.message)
+    console.error('[AUTH_ERROR] Falló el acceso con clave.')
     if (isSupabaseLegacyKeyDisabled(error.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
     }
@@ -395,7 +421,7 @@ export async function loginWithPin(prevState: unknown, formData: FormData) {
   })
 
   if (otpError) {
-    console.error('[AUTH_ERROR] Error enviando OTP para 2FA (%s): %s', phone, otpError.message)
+    console.error('[AUTH_ERROR] Falló el envío del código del dispositivo.')
 
     if (isSupabaseLegacyKeyDisabled(otpError.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
@@ -460,7 +486,7 @@ export async function loginWithPhone(prevState: unknown, formData: FormData) {
   }
 
   if (error) {
-    console.error('[AUTH_ERROR] Error en login (%s): %s', phone, error.message)
+    console.error('[AUTH_ERROR] Falló el acceso con SMS.')
 
     if (isSupabaseLegacyKeyDisabled(error.message)) {
       return { error: SUPABASE_KEY_OUTAGE_MESSAGE }
@@ -495,6 +521,9 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
     return { fieldErrors: { token: tokenParsed.error.issues?.[0]?.message ?? 'Código inválido' } }
   }
 
+  const account = await enforceRateLimiting('verify_otp', 5, 300, normalizePhone(phone))
+  if (!account.success) return { error: account.error }
+
   const supabase = await createClient()
 
   const { data, error } = await supabase.auth.verifyOtp({
@@ -503,9 +532,10 @@ export async function verifyOtp(prevState: unknown, formData: FormData) {
     type: 'sms',
   })
 
-  if (error) {
-    return { error: error.message }
+  if (error?.code === 'otp_expired' || error?.message === 'Token has expired or is invalid') {
+    return { fieldErrors: { token: 'El código es incorrecto o ha vencido. Solicita otro si lo necesitas.' } }
   }
+  if (error) return { error: 'No pudimos verificar el código. Intenta de nuevo en unos minutos.' }
 
   if (!data.user) {
     return { error: 'Error de verificación. Intenta de nuevo.' }
@@ -575,7 +605,7 @@ export async function resendOtp(
   if (!rlIp.success) return { error: rlIp.error ?? 'Demasiados intentos. Espera antes de volver a intentar.' }
 
   // Cuota por teléfono independiente de la IP para evitar abuso distribuido (CWE-799).
-  const rlPhone = await checkRateLimit(`rate_limit:resend_otp_phone:${phone}`, 1, 60)
+  const rlPhone = await enforceRateLimiting('resend_otp_phone', 1, 60, phone)
   if (!rlPhone.success) return { error: 'Espera 60 segundos antes de solicitar otro código.' }
 
   const supabase = await createClient()
@@ -878,6 +908,9 @@ export async function setPlayerPin(prevState: unknown, formData: FormData) {
     redirect('/login/player')
   }
 
+  const account = await enforceRateLimiting('set_pin', 5, 300, user.id)
+  if (!account.success) return { error: account.error }
+
   // Set the password (PIN) on the auth user
   const { error } = await supabase.auth.updateUser({
     password: parsed.data.pin,
@@ -924,8 +957,11 @@ export async function startPinRecovery(prevState: unknown, formData: FormData) {
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
-  const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
+  const account = await enforceRateLimiting('pin_recovery', 3, 300, phone)
+  if (!account.success) return { error: account.error }
+
+  const supabase = await createClient()
 
   // Check if phone exists
   const { data: phoneExists } = await supabase.rpc('check_phone_exists', { p_phone: phone })
@@ -1023,6 +1059,9 @@ export async function completeGoogleRegistration(prevState: unknown, formData: F
     return { fieldErrors: flattenZodErrors(parsed.error) }
   }
 
+  const hourly = await enforceRateLimiting('register_hourly', 21, 3600)
+  if (!hourly.success) return { error: hourly.error }
+
   const supabase = await createClient()
   const phone = normalizePhone(parsed.data.phone)
 
@@ -1041,7 +1080,7 @@ export async function completeGoogleRegistration(prevState: unknown, formData: F
     if (userPhone !== cleanPhone) {
       return {
         fieldErrors: {
-          phone: ['Este número ya está registrado con otra cuenta. Inicia sesión con tu teléfono y vincula Google desde tu perfil.']
+          phone: 'Este número ya está registrado con otra cuenta. Inicia sesión con tu teléfono y vincula Google desde tu perfil.'
         }
       }
     }
@@ -1105,7 +1144,7 @@ export async function completeGoogleRegistration(prevState: unknown, formData: F
   })
 
   if (otpError) {
-    console.error('[GOOGLE_REG] OTP send failed for %s: %s', phone, otpError.message)
+    console.error('[GOOGLE_REG] Falló el envío del código.')
     if (isOtpProviderDisabled(otpError.message)) {
       return { error: 'El servicio de SMS no está disponible. Inténtalo más tarde.' }
     }

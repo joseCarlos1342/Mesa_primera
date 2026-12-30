@@ -1,63 +1,81 @@
-# Rutas del Proyecto
+# Rutas del proyecto · versión comercial
 
-Mapa de rutas reales segun `apps/web/src/app`.
+El mapa recoge las páginas de `apps/web/src/app`. «Activa» indica que la ruta está implementada bajo las condiciones de su sección. La [publicación](../deployment/README.md#estado-de-la-campaña) se verifica por separado.
 
-## Publicas y legales
+| Sección | Acceso |
+|---|---|
+| Portada y documentos legales | Públicos. La aplicación puede redirigir una sesión ya iniciada. |
+| Acceso y recuperación | Entrada pública. Verificación, clave y registro dependen del paso anterior y del estado de la cuenta. |
+| Aplicación del jugador | Sesión válida y comprobación de dispositivo. El motor valida el asiento y el saldo al entrar. |
+| Administración | Inicio de sesión y alta por invitación. El panel exige rol administrativo y segundo factor. Las acciones sensibles vuelven a comprobar permisos. |
+| Desarrollo | `/play/demo` es una previsualización local. Fuera de desarrollo responde 404. |
 
-| Ruta | Descripcion | Estado |
+La acción de alta y el reenvío de verificación de registro consultan `PLAYER_REGISTRATION_MODE` en [auth-actions.ts](<../../apps/web/src/app/(auth)/auth-actions.ts>). El modo `open` permite el alta y es el valor por defecto si falta la variable. Verificar la configuración efectiva del destino y los controles de Auth antes de abrir. La ruta de registro puede existir con las altas cerradas.
+
+## Públicas y legales
+
+| Ruta | Descripción | Estado |
 |---|---|---|
 | `/` | Landing / entrada principal | Activa |
-| `/privacy` | Politica de privacidad | Activa |
-| `/terms` | Terminos y condiciones | Activa |
-| `/rules` | Reglas publicas | Activa |
-| `/security-policy` | Politica de seguridad publica | Activa |
-| `/primera-riverada-los-4-ases` | Landing SEO/campana | Activa |
+| `/jugar` | Invitación del QR del club por correo o redirección temporal al destino configurado | Activa |
+| `/privacy` | Política de privacidad | Activa |
+| `/terms` | Términos y condiciones | Activa |
+| `/rules` | Reglas públicas | Activa |
+| `/security-policy` | Política de seguridad pública | Activa |
+| `/primera-riverada-los-4-ases` | Landing SEO de campaña | Activa |
 
-## Auth jugador
+El QR de la web estable admite `GET` y `HEAD`. Con `MESA_QR_DESTINO=beta` abre `/register/player` solo si `MESA_BETA_WEB_ORIGIN` es el origen HTTPS del subdominio `beta` del club, opcionalmente seguido de dígitos. Con `oficial` vuelve a la portada. Cualquier otra configuración muestra la invitación por correo. Los enlaces de destino se construyen en el servidor y omiten los parámetros de la solicitud.
 
-| Ruta | Descripcion | Estado |
+## Acceso del jugador
+
+| Ruta | Descripción | Estado |
 |---|---|---|
-| `/login/player` | Inicio de sesion jugador | Activa |
-| `/login/player/verify` | Verificacion OTP jugador | Activa |
-| `/login/player/device-verify` | Verificacion de dispositivo confiable | Activa |
-| `/register/player` | Registro de jugador | Activa |
-| `/register/player/verify` | Verificacion de registro | Activa |
-| `/register/player/pin` | Creacion de PIN | Activa |
-| `/register/player/biometric` | Alta de passkey/biometria | Activa |
+| `/login/player` | Inicio de sesión jugador | Activa |
+| `/login/player/verify` | Verificación OTP jugador | Activa |
+| `/login/player/device-verify` | Verificación de dispositivo confiable | Activa |
+| `/register/player` | Registro de jugador | Condicionado al modo de registro |
+| `/register/player/verify` | Verificación de registro | Activa |
+| `/register/player/pin` | Creación de PIN | Activa |
+| `/register/player/biometric` | Alta de passkey/biometría | Activa |
 | `/register/player/complete` | Cierre del onboarding | Activa |
-| `/recovery` | Recuperacion de cuenta jugador | Activa |
-| `/recovery/verify` | Verificacion OTP de recuperacion | Activa |
-| `/recovery/pin` | Reasignacion de PIN | Activa |
+| `/recovery` | Recuperación de cuenta jugador | Activa |
+| `/recovery/verify` | Verificación OTP de recuperacion | Activa |
+| `/recovery/pin` | Reasignación de PIN | Activa |
 
-## Auth admin
+## Acceso administrativo
 
-| Ruta | Descripcion | Estado |
+| Ruta | Descripción | Estado |
 |---|---|---|
 | `/login/admin` | Login admin con email/password | Activa |
 | `/login/admin/recovery` | Solicitud de recuperacion admin | Activa |
 | `/login/admin/password` | Definicion de nueva password admin | Activa |
-| `/login/admin/mfa` | Verificacion MFA admin | Activa |
+| `/login/admin/mfa` | Verificación MFA admin | Activa |
 | `/login/admin/mfa/setup` | Setup inicial de MFA admin | Activa |
 | `/register/admin` | Alta asistida con invitación y asignación externa del rol | Activa |
 
-## App jugador
+## Aplicación del jugador
 
-| Ruta | Descripcion | Estado |
+| Ruta | Descripción | Estado |
 |---|---|---|
 | `/dashboard` | Home operativa del jugador | Activa |
 | `/lobby` | Lobby y listado de mesas | Activa |
+| `/play/demo` | Vista previa de la mesa | Solo desarrollo |
 | `/play/[id]` | Mesa de juego en vivo | Activa |
 | `/wallet` | Wallet del jugador | Activa |
-| `/wallet/deposit` | Solicitud de deposito | Activa |
+| `/wallet/deposit` | Solicitud de depósito | Activa |
 | `/wallet/withdraw` | Solicitud de retiro | Activa |
 | `/wallet/history` | Historial de wallet | Activa |
 | `/profile` | Perfil y seguridad del jugador | Activa |
-| `/stats` | Estadisticas del jugador | Activa |
+| `/stats` | Estadísticas del jugador | Activa |
 | `/friends` | Sistema social de amistades | Activa |
-| `/leaderboard` | Ranking / salon de la fama | Activa |
+| `/leaderboard` | Ranking / salón de la fama | Activa |
 | `/replays` | Listado de replays del jugador | Activa |
 | `/replays/[gameId]` | Replay individual | Activa |
 | `/replays/mesa/[roomId]` | Replays agrupados por mesa | Activa |
+
+### Billetera y mesa
+
+La solicitud de depósito queda pendiente de revisión. Tras la aprobación, el servidor [sincroniza el saldo](../admin/ADMIN_TECHNICAL.md#admin-walletts) del jugador sentado tanto en la espera como en una mano activa. El envío entre jugadores está condicionado por `transfers_enabled` y el [piloto de dos cuentas](../finance/transferencias-protocolo.md).
 
 ### Comunidad de jugadores
 
@@ -71,18 +89,18 @@ El chat conserva hasta 50 mensajes de los últimos 15 minutos. La voz de LiveKit
 
 El canal autenticado de Socket.IO `/community` usa un proceso del motor por entorno para cruzar conexiones y asientos. Main y beta usan prefijos separados en Redis y salas de voz distintas. Para distribuir un entorno entre varios procesos habría que compartir la presencia y el enrutamiento de invitaciones entre ellos.
 
-## App admin
+## Panel administrativo
 
-| Ruta | Descripcion | Estado |
+| Ruta | Descripción | Estado |
 |---|---|---|
 | `/admin` | Dashboard admin | Activa |
-| `/admin/users` | Gestion de usuarios | Activa |
+| `/admin/users` | Gestión de usuarios | Activa |
 | `/admin/ledger` | Ledger global | Activa |
 | `/admin/ledger/[userId]` | Ledger por usuario | Activa |
 | `/admin/tables` | Control de mesas y lobby | Activa |
-| `/admin/deposits` | Revision de depositos | Activa |
-| `/admin/withdrawals` | Revision de retiros | Activa |
-| `/admin/ganancias` | Rake y metricas financieras | Activa |
+| `/admin/deposits` | Revisión de depósitos | Activa |
+| `/admin/withdrawals` | Revisión de retiros | Activa |
+| `/admin/ganancias` | Rake y métricas financieras | Activa |
 | `/admin/consultas` | Consultas y búsqueda global | Activa |
 | `/admin/consultas/archive` | Archivo de consultas | Activa |
 | `/admin/consultas/[issueId]` | Conversación y adjuntos de una consulta | Activa |
@@ -91,7 +109,7 @@ El canal autenticado de Socket.IO `/community` usa un proceso del motor por ento
 | `/admin/disputes` | Investigaciones internas (URL legacy) | Activa |
 | `/admin/disputes/new` | Alta de investigación interna | Activa |
 | `/admin/disputes/[id]` | Expediente de investigación | Activa |
-| `/admin/audit` | Auditoria administrativa | Activa |
+| `/admin/audit` | Auditoría administrativa | Activa |
 | `/admin/security` | Seguridad admin y recovery codes | Activa |
 | `/admin/broadcast` | Broadcast masivo | Activa |
 | `/admin/broadcast/history` | Historial de broadcast | Activa |
@@ -103,12 +121,12 @@ El canal autenticado de Socket.IO `/community` usa un proceso del motor por ento
 | `/admin/replays/[gameId]` | Replay individual admin | Activa |
 | `/admin/spectate/[roomId]` | Supervisión de presencia y voz, sin acceso a la mano | Activa |
 
-## Notas de Mantenimiento
+## Notas de mantenimiento
 
 - Este archivo debe actualizarse cada vez que cambie `apps/web/src/app`.
-- Antes de agregar o mantener una ruta aqui, verificar que exista realmente en `apps/web/src/app`.
+- Antes de agregar o mantener una ruta aquí, verificar que exista realmente en `apps/web/src/app`.
 
-## Documentacion Relacionada
+## Documentación relacionada
 
 - [ADMIN.md](../admin/ADMIN.md)
 - [ADMIN_SECURITY.md](../admin/ADMIN_SECURITY.md)

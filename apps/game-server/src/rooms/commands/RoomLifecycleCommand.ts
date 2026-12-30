@@ -1,12 +1,14 @@
 import { Client } from "colyseus";
 import type { MesaRoom } from "../MesaRoom";
+import type { Player } from "../../schemas/GameState";
+import { AntiCheatService } from "../../services/AntiCheatService";
+import { evaluateHand } from '../combinations';
 import { sendDeclarationOption } from "../phases/DeclararJuegoPhase";
 import { MIN_BALANCE_CENTS } from "../core/constants";
 
 /**
  * RoomLifecycleCommand — handlers cortos de ciclo de vida del jugador en sala.
  * Agrupa: `toggleReady`, `abandon`, `request-resync` (Fase 2.3 extendida).
- * Comportamiento idéntico al original embebido en `MesaRoom.onCreate()`.
  */
 
 type RoomCtx = MesaRoom;
@@ -56,27 +58,37 @@ export function handleAbandon(room: MesaRoom, client: Client): void {
   r.removePlayer(client.sessionId);
 }
 
+/** Solo el ingreso y la reconexión confirmada pueden asociar un transporte al asiento. */
+export function connectedPlayer(room: MesaRoom, client: Client) {
+  const id = client.sessionId;
+  if (room.isDisposedForJoin || room.spectators.has(id) || room.clientMap.get(id) !== client) return;
+  const player = room.state.players.get(id);
+  return player?.connected ? player : undefined;
+}
+
+export function sendPendingPasoChoice(room: MesaRoom, player: Player, client: Client): void {
+  if (room.pendingPasoJuegoPlayerId === client.sessionId && player.cards) {
+    client.send('paso-juego-choice', { hasJuego: true, handType: evaluateHand(player.cards).type });
+  }
+}
+
 export function handleRequestResync(room: MesaRoom, client: Client): void {
   const r: RoomCtx = room;
-  if (r.spectators.has(client.sessionId)) return; // Admin blindness: no cards for spectators
-  const player = r.state.players.get(client.sessionId);
-  if (!player) return;
-  // Mantener clientMap actualizado: tras reconnect el transport cambia
-  r.clientMap.set(client.sessionId, client);
-  if (player.cards) {
-    console.log(`[MesaRoom] Resync cartas privadas → ${player.nickname}`);
-    // Enviar directamente por el client live (no depender de clientMap lookup)
-    const cards = player.cards.split(",").filter(Boolean);
-    client.send("private-cards", cards);
-  }
-  if (r.state.phase === 'DECLARAR_JUEGO' && player.connected && !player.isWaiting && !player.isFolded && !player.hasActed) {
-    sendDeclarationOption(client, player);
+  const player = connectedPlayer(r, client);
+  if (!player || !AntiCheatService.allowResync(client, player.supabaseUserId)) return;
+  if (!player.isWaiting) {
+    if (player.cards) room.sendPrivateCards(client.sessionId);
+    sendPendingPasoChoice(room, player, client);
+    if (r.state.phase === 'DECLARAR_JUEGO' && !player.isFolded && !player.hasActed) {
+      sendDeclarationOption(client, player);
+    }
   }
 
   // Colyseus 0.18 ya no conserva mensajes enviados antes de registrar callbacks.
   // Reenviar también la configuración una vez que el cliente confirma sus handlers.
   const meta = r.metadata as MesaMetadataLike;
   client.send("room-config", {
+    ...(r.references && { references: { ...r.references, game: r.state.phase === 'LOBBY' ? undefined : r.references.game } }),
     disabledChips: meta?.disabledChips || [],
     minEntry: meta?.minEntry || MIN_BALANCE_CENTS,
     minPique: r.state.minPique,

@@ -1,3 +1,4 @@
+import { createDeck } from './DeckManager';
 import type { PendingPiqueSettlement, RecoverySnapshotV1 } from '../MesaRoom';
 import { isRecoverableGamePhase } from '../../services/RecoveryPolicy';
 
@@ -90,4 +91,28 @@ function isStringBooleanEntries(value: unknown): value is Array<[string, boolean
 
 function isStringNumberEntries(value: unknown): value is Array<[string, number]> {
   return Array.isArray(value) && value.every((entry) => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && Number.isSafeInteger(entry[1]));
+}
+
+/** Solo el protocolo actual conserva el inventario y todas las referencias de cobro. */
+export function isPlayableRecoverySnapshot(value: unknown): value is RecoverySnapshotV1 {
+  if (!isRecoverySnapshotV1(value) || value.recoveryProtocol !== 2 || value.runtime.pendingPiqueSettlement
+      || !value.seatOrder.includes(value.gameState.turnPlayerId) || !value.seatOrder.includes(value.gameState.activeManoId)
+      || !Array.isArray(value.runtime.piqueContributions) || !Array.isArray(value.runtime.piqueStaked)) return false;
+  const amounts = [value.gameState.pot, value.gameState.piquePot, value.gameState.currentMaxBet];
+  const cards = [...value.deck];
+  if (value.gameState.bottomCard) cards.push(value.gameState.bottomCard);
+  for (const player of value.players) {
+    if (player.publicState?.id !== player.sessionId || typeof player.serverState.cards !== 'string') return false;
+    const hand = player.serverState.cards.split(',').filter(Boolean);
+    if (hand.length !== player.publicState.cardCount || hand.length > 4) return false;
+    cards.push(...hand);
+    amounts.push(player.publicState.chips,player.publicState.roundBet,player.serverState.totalMainBet);
+  }
+  for (const entries of [value.runtime.piqueContributions, value.runtime.piqueStaked]) {
+    if (new Set(entries.map(([id]) => id)).size !== entries.length
+        || entries.some(([id,amount]) => !value.seatOrder.includes(id) || amount < 0)) return false;
+  }
+  const deck = createDeck();
+  return amounts.every(amount => Number.isSafeInteger(amount) && amount >= 0)
+    && cards.length === deck.length && new Set(cards).size === cards.length && deck.every(card => cards.includes(card));
 }

@@ -1,38 +1,88 @@
 "use server";
 
+import { labels, tracked } from '@/lib/tracking'
 import { ensureAdminWithAal2 } from './admin-guard'
 
 import { createClient } from "@/utils/supabase/server";
 import { z } from "zod";
 
-export type ServerAlert = {
-  id: string;
-  severity: "critical" | "warning" | "info";
-  category: string;
-  title: string;
-  message: string | null;
-  metadata: Record<string, any>;
-  room_id: string | null;
-  game_id: string | null;
-  player_id: string | null;
-  resolved: boolean;
-  resolved_at: string | null;
-  resolved_by: string | null;
-  created_at: string;
-};
+const cursor = z.object({ id: z.uuid(), created_at: z.iso.datetime({ offset: true }) });
+const filters = z.strictObject({
+  query: z.string().trim().max(160).default(""),
+  severity: z.enum(["all", "critical", "warning", "info"]).default("all"),
+  category: z.string().min(1).max(64).default("all"),
+  showResolved: z.boolean().default(false),
+  before: cursor.optional(),
+});
 
-export async function getServerAlerts(limit = 100): Promise<ServerAlert[]> {
+const decision = z.enum(["no_evidence", "insufficient", "investigation"]);
+const receipt = z.object({
+  outcome: decision,
+  case_id: z.uuid().nullable(),
+  resolved_at: z.iso.datetime({ offset: true }),
+}).refine(row => (row.outcome === "investigation") === (row.case_id !== null));
+const count = z.int().nonnegative();
+const reviewSummary = z.record(
+  z.enum(["all", "frequent", "full_table", "device", "one_way", "direct", "indirect"]),
+  z.object({ pending: count, no_evidence: count, insufficient: count, investigation: count, unclassified: count }),
+);
+const alertPage = z.object({
+  items: z.array(cursor.extend({
+    severity: z.enum(["critical", "warning", "info"]),
+    category: z.string(),
+    title: z.string(),
+    message: z.string().nullable(),
+    metadata: z.object({ player_1: z.string().optional(), player_2: z.string().optional(), player_3: z.string().optional() }),
+    room_id: z.string().nullable(),
+    game_id: z.string().nullable(),
+    player_id: z.string().nullable(),
+    resolved: z.boolean(),
+    resolved_at: z.string().nullable(),
+    resolved_by: z.string().nullable(),
+    review_outcome: decision.nullish(),
+    review_case_id: z.uuid().nullish(),
+  })).max(50),
+  review_summary: reviewSummary.optional(),
+  categories: z.array(z.string()),
+  more: z.boolean(),
+});
+
+export type AlertFilters = z.input<typeof filters>;
+export type AlertCursor = z.infer<typeof cursor>;
+type ParsedPage = z.infer<typeof alertPage>;
+export type ServerAlert = ParsedPage["items"][number] & {
+  display_reference?: string;
+  room_reference?: string;
+  game_reference?: string;
+};
+export type AlertPage = Omit<ParsedPage, "items"> & { items: ServerAlert[] };
+export type ReviewOutcome = z.infer<typeof decision>;
+export type ReviewReceipt = z.infer<typeof receipt>;
+
+export async function getServerAlerts(input: AlertFilters = {}): Promise<AlertPage> {
+  const filter = filters.parse(input);
   const supabase = await createClient();
   await ensureAdminWithAal2(supabase);
-
-  const { data, error } = await supabase
-    .from("server_alerts")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(limit);
-
+  const { data, error } = await supabase.rpc("admin_alert_feed", {
+    p_query: filter.query,
+    p_category: filter.category,
+    p_severity: filter.severity,
+    p_resolved: filter.showResolved,
+    p_before_at: filter.before?.created_at ?? null,
+    p_before_id: filter.before?.id ?? null,
+  });
   if (error) throw error;
-  return (data || []) as ServerAlert[];
+  const page = alertPage.parse(data);
+  const [items, rooms, games] = await Promise.all([
+    tracked(supabase, 'alert', page.items, row => row.id),
+    labels(supabase, 'room', page.items.flatMap(row => row.room_id ? [row.room_id] : [])),
+    labels(supabase, 'game', page.items.flatMap(row => row.game_id ? [row.game_id] : [])),
+  ]);
+  return { ...page, items: items.map(row => ({
+    ...row,
+    room_reference: rooms.get(row.room_id ?? ''),
+    game_reference: games.get(row.game_id ?? ''),
+  })) };
 }
 
 export async function resolveAlert(alertId: string): Promise<string> {
@@ -43,6 +93,19 @@ export async function resolveAlert(alertId: string): Promise<string> {
     throw new Error('No se pudo confirmar la resolución de la alerta.');
   }
   return data;
+}
+
+export async function reviewCollusion(alertId: string, outcome: ReviewOutcome): Promise<ReviewReceipt | null> {
+  const params = { p_alert_id: z.uuid().parse(alertId), p_outcome: decision.parse(outcome) };
+  const supabase = await createClient();
+  await ensureAdminWithAal2(supabase);
+  const { data, error } = await supabase.rpc("admin_review_collusion", params);
+  if (error?.code === "P0409") return null;
+  const result = receipt.safeParse(data);
+  if (error || !result.success || result.data.outcome !== outcome) {
+    throw new Error("No se pudo confirmar la revisión.");
+  }
+  return result.data;
 }
 
 export async function getUnresolvedAlertCount(): Promise<number> {

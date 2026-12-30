@@ -43,16 +43,16 @@ function setBiometricSupport(value: boolean | Promise<boolean>) {
 
 describe('BiometricSetupPage', () => {
   const push = jest.fn()
+  const replace = jest.fn()
 
   beforeEach(() => {
     jest.clearAllMocks()
     jest.useFakeTimers()
-    mockUseRouter.mockReturnValue({ push })
+    mockUseRouter.mockReturnValue({ push, replace })
     setBiometricSupport(true)
     mockGetPasskeyRegistrationOptions.mockResolvedValue({ options: { challenge: 'challenge-1' } } as never)
     mockStartRegistration.mockResolvedValue({ id: 'registration-1' } as never)
     mockVerifyPasskeyRegistration.mockResolvedValue({ ok: true, credentialId: 'credential-1' } as never)
-    Object.defineProperty(document, 'cookie', { configurable: true, value: 'device_trusted_id=device-1' })
   })
 
   afterEach(() => {
@@ -66,27 +66,49 @@ describe('BiometricSetupPage', () => {
     expect(screen.getByText(/verificando compatibilidad/i)).toBeInTheDocument()
   })
 
-  it('redirige al inicio si el dispositivo no soporta biometria', async () => {
+  it('omite la huella una sola vez sin dejar el paso incompatible en el historial', async () => {
     setBiometricSupport(false)
 
     render(<BiometricSetupPage />)
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(push).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toHaveTextContent('Entrando…')
   })
 
-  it('registra passkey con device cookie, hace bypass y redirige despues del exito', async () => {
+  it('envía solo la respuesta, confirma la activación y sale del registro', async () => {
     render(<BiometricSetupPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: /sí, activar huella/i }))
 
-    await waitFor(() => expect(mockVerifyPasskeyRegistration).toHaveBeenCalledWith({ id: 'registration-1' }, 'device-1'))
+    await waitFor(() => expect(mockVerifyPasskeyRegistration).toHaveBeenCalledWith({ id: 'registration-1' }))
     expect(mockSetAuthBypass).toHaveBeenCalledTimes(1)
     expect(screen.getByText('¡Listo!')).toBeInTheDocument()
 
     act(() => {
       jest.advanceTimersByTime(1500)
     })
-    expect(push).toHaveBeenCalledWith('/')
+    expect(replace).toHaveBeenCalledWith('/')
+  })
+
+  it('no cambia de página si el jugador salió después de confirmar', async () => {
+    const { unmount } = render(<BiometricSetupPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /sí, activar huella/i }))
+    await screen.findByText('¡Listo!')
+    unmount()
+    act(() => { jest.advanceTimersByTime(1500) })
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('permite seguir mientras la comprobación del dispositivo sigue pendiente', async () => {
+    let finish!: (supported: boolean) => void
+    setBiometricSupport(new Promise<boolean>(resolve => { finish = resolve }))
+    render(<BiometricSetupPage />)
+    fireEvent.click(screen.getByRole('button', { name: /continuar sin activar/i }))
+    await act(async () => { finish(false) })
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(mockGetPasskeyRegistrationOptions).not.toHaveBeenCalled()
   })
 
   it('permite saltar biometria sin registrar passkey', async () => {
@@ -95,8 +117,18 @@ describe('BiometricSetupPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /ahora no/i }))
 
     expect(mockSetAuthBypass).toHaveBeenCalledTimes(1)
-    expect(push).toHaveBeenCalledWith('/')
+    expect(replace).toHaveBeenCalledWith('/')
     expect(mockGetPasskeyRegistrationOptions).not.toHaveBeenCalled()
+  })
+
+  it('retira el aviso de cancelación al volver a intentarlo', async () => {
+    mockStartRegistration.mockRejectedValueOnce(new DOMException('Se cerró el diálogo', 'NotAllowedError'))
+    render(<BiometricSetupPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /sí, activar huella/i }))
+    expect(await screen.findByText(/verificación cancelada/i)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /sí, activar huella/i }))
+    expect(screen.queryByText(/verificación cancelada/i)).not.toBeInTheDocument()
+    expect(await screen.findByText('¡Listo!')).toBeVisible()
   })
 
   it('muestra error si el usuario cancela la verificacion biometrica', async () => {
@@ -112,7 +144,10 @@ describe('BiometricSetupPage', () => {
     if (cause === 'sin API') Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: undefined })
     else setBiometricSupport(Promise.reject(new Error('sin acceso al sensor')))
     render(<BiometricSetupPage />)
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(push).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toHaveTextContent('Entrando…')
     expect(mockStartRegistration).not.toHaveBeenCalled()
     expect(mockVerifyPasskeyRegistration).not.toHaveBeenCalled()
   })
@@ -122,7 +157,6 @@ describe('BiometricSetupPage', () => {
     ['confirmación', 'Dispositivo no confirmado'],
     ['sensor', 'Error al configurar la biometría. Puedes intentar de nuevo.'],
   ])('no activa el acceso biométrico tras un fallo de %s', async (stage, message) => {
-    Object.defineProperty(document, 'cookie', { configurable: true, value: '' })
     if (stage === 'opciones') mockGetPasskeyRegistrationOptions.mockResolvedValueOnce({} as never)
     if (stage === 'confirmación') mockVerifyPasskeyRegistration.mockResolvedValueOnce({ error: message })
     if (stage === 'sensor') mockStartRegistration.mockRejectedValueOnce({})
@@ -130,9 +164,9 @@ describe('BiometricSetupPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /sí, activar huella/i }))
     expect(await screen.findByText(message)).toBeVisible()
     if (stage === 'confirmación') {
-      expect(mockVerifyPasskeyRegistration).toHaveBeenCalledWith({ id: 'registration-1' }, expect.stringMatching(/^[0-9a-f-]{36}$/))
+      expect(mockVerifyPasskeyRegistration).toHaveBeenCalledWith({ id: 'registration-1' })
     } else expect(mockVerifyPasskeyRegistration).not.toHaveBeenCalled()
     expect(mockSetAuthBypass).not.toHaveBeenCalled()
-    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
   })
 })

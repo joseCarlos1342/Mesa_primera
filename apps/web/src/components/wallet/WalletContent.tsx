@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
+import { createClient } from '@/utils/supabase/client'
 import { ArrowRightLeft, ArrowUpRight, Plus, ReceiptText } from 'lucide-react'
 import { TransactionModal } from './TransactionModal'
 import { TransferModal } from './TransferModal'
@@ -11,7 +12,7 @@ import { EmptyState, PageHeader, RowList, Section, playerButton, playerTextLink 
 import { TransactionRow, type PlayerTransaction } from '@/components/player/transactions'
 
 interface WalletContentProps {
-  wallet: { user_id?: string; balance_cents?: number | null } | null;
+  wallet: { user_id?: string; balance_cents?: number | null; updated_at?: string | null } | null;
   transactions: readonly PlayerTransaction[];
 }
 
@@ -25,6 +26,60 @@ export function WalletContent({ wallet, transactions }: WalletContentProps) {
   const [showTransfer, setShowTransfer] = useState(false)
 
   const balance = wallet?.balance_cents ?? 0
+
+  const userId = wallet?.user_id
+  const walletChanged = useEffectEvent((current: number, revision?: string | null) =>
+    current !== balance || (wallet?.updated_at && revision && revision !== wallet.updated_at))
+
+  useEffect(() => {
+    if (!userId) return
+    const db = createClient()
+    let active = true
+    let connected = false
+    let checking = false
+    let retry = false
+    const refresh = () => {
+      if (active && !document.hidden) router.refresh()
+    }
+
+    // El evento solo pide una lectura nueva. Saldo e historial siguen viniendo juntos del servidor.
+    async function reconcile() {
+      if (!active || document.hidden || checking) return
+      checking = true
+      retry = false
+      try {
+        const { data, error } = await db.from('wallets').select('balance_cents,updated_at').eq('user_id', userId)
+          .abortSignal(AbortSignal.timeout(6000)).maybeSingle()
+        if (error || !data || !Number.isSafeInteger(data.balance_cents)) retry = true
+        else if (active && walletChanged(data.balance_cents, data.updated_at)) refresh()
+      } catch {
+        retry = true
+      } finally {
+        checking = false
+      }
+    }
+    const channel = db.channel(`wallet-${userId}`)
+      .on('postgres_changes', {
+        schema: 'public', table: 'wallets', event: 'UPDATE', filter: `user_id=eq.${userId}`,
+      }, refresh)
+      .subscribe((status: string) => {
+        connected = status === 'SUBSCRIBED'
+        if (connected && checking) retry = true
+        else if (connected) void reconcile()
+      })
+    const timer = window.setInterval(() => {
+      if (!connected || retry) void reconcile()
+    }, 8000)
+    window.addEventListener('online', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('online', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+      void db.removeChannel(channel)
+    }
+  }, [router, userId])
 
   const handleTxClick = (tx: PlayerTransaction) => {
     setSelectedTx(tx)

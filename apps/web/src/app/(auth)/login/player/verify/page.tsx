@@ -1,18 +1,16 @@
 "use client"
 
 import { useSearchParams } from 'next/navigation'
-import { useActionState, Suspense } from 'react'
-import { verifyOtp, type ResendOtpFlow } from '../../../auth-actions'
+import { Suspense } from 'react'
+import { PlayerOtpForm } from '@/components/auth/player-otp-form'
 import { AuthShell } from '@/components/auth/AuthShell'
-import { CodeInput } from '@/components/auth/CodeInput'
-import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
-import { OtpResendControl } from '@/components/auth/OtpResendControl'
 
 function VerifyContent() {
   const searchParams = useSearchParams()
   const phone = searchParams.get('phone') || ''
-  const flow = searchParams.get('flow') || 'login'
-  const [state, formAction, isPending] = useActionState(verifyOtp, null)
+  const requested = searchParams.get('flow')
+  const flow = requested === 'register' || requested === 'login-set-pin' ||
+    requested === 'device-verify' || requested === 'recovery' ? requested : 'login'
 
   return (
     <AuthShell
@@ -28,26 +26,7 @@ function VerifyContent() {
         </p>
       }
     >
-      {state?.error && <AuthAlert className="mb-6">{state.error}</AuthAlert>}
-
-      <form action={formAction} className="space-y-7">
-        <input type="hidden" name="phone" value={phone} />
-        <input type="hidden" name="flow" value={flow} />
-
-        <CodeInput name="token" label="Código del SMS" oneTimeCode autoFocus />
-
-        <AuthButton type="submit" pending={isPending}>
-          {isPending ? 'Autenticando…' : 'Confirmar código'}
-        </AuthButton>
-      </form>
-
-      <AuthFooter>
-        <OtpResendControl
-          phone={phone}
-          flow={(flow === 'register' || flow === 'login-set-pin' || flow === 'device-verify' || flow === 'recovery' ? flow : 'login') as ResendOtpFlow}
-          changePhoneHref="/login/player"
-        />
-      </AuthFooter>
+      <PlayerOtpForm phone={phone} flow={flow} changePhoneHref="/login/player" />
     </AuthShell>
   )
 }

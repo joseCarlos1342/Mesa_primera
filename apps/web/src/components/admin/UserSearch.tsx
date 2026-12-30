@@ -11,13 +11,19 @@ export function UserSearch() {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const [query, setQuery] = useState(searchParams.get("q") || "");
+  const raw = searchParams.get("q") || "";
+  const legacy = !searchParams.has("device") && raw.trim().toLowerCase() === "fraud";
+  const current = legacy ? "" : raw;
+  const [query, setQuery] = useState(current);
 
   useEffect(() => {
-    if (query === (searchParams.get("q") ?? "")) return;
+    if (query === current) return;
     const timer = setTimeout(() => {
       startTransition(() => {
         const params = new URLSearchParams(searchParams.toString());
+        params.delete("before");
+        params.delete("at");
+        if (legacy) params.set("device", "shared");
         if (query) {
           params.set("q", query);
         } else {
@@ -29,14 +35,15 @@ export function UserSearch() {
     }, 300); // 300ms debounce
 
     return () => clearTimeout(timer);
-  }, [query, searchParams, pathname, router]);
+  }, [query, current, legacy, searchParams, pathname, router]);
 
   return (
     <Input
       leading={<Search className={isPending ? "animate-pulse" : undefined} />}
       type="search"
+      maxLength={160}
       aria-label="Buscar usuario"
-      placeholder="Buscar nombre o teléfono..."
+      placeholder="Nombre, @apodo o teléfono"
       className="md:w-64"
       value={query}
       onChange={(e) => setQuery(e.target.value)}

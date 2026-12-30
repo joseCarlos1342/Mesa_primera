@@ -5,7 +5,7 @@
  *
  * Reales: PostgreSQL, todas las RPC y tablas del ledger y de recuperación,
  * MesaRoom, RecoveredDiscardRoom, CrashRecoveryService, SupabaseService y los
- * transportes WebSocket de Colyseus de los tres jugadores.
+ * transportes WebSocket de Colyseus de hasta siete jugadores.
  * Sustituidos: el `fetch` de supabase-js (PostgREST se traduce a psql sobre la
  * misma base), Supabase Auth (`/auth/v1/user` resuelve tokens opacos emitidos
  * por la prueba) y Redis (sustituido por un doble en memoria).
@@ -65,6 +65,8 @@ const issueToken = (userId: string) => { const t = `tok-${randomUUID()}`; tokens
 // ── PostgREST → psql. Rutas no previstas se registran y hacen fallar la prueba ─
 const calls: { name: string; args: Record<string, unknown> }[] = [];
 const unexpected: string[] = [];
+let loseResumeResponse = false;
+let loseFinishResponse = false;
 let awardResponse: ((args: Record<string, unknown>, execute: () => Response) => Promise<Response>) | undefined;
 let ledgerResponse: typeof awardResponse;
 let transferResponse: typeof awardResponse;
@@ -115,6 +117,16 @@ async function postgrest(req: Request): Promise<Response> {
     const args = JSON.parse((await req.text()) || '{}');
     calls.push({ name, args });
     const execute = () => Response.json(invoke(name, args));
+    if (name === 'write_recovered_game' && args.p_operation === 'finish' && loseFinishResponse) {
+      loseFinishResponse = false;
+      execute();
+      throw new TypeError('Sin respuesta del cierre');
+    }
+    if (name === 'resume_verified_game' && loseResumeResponse) {
+      loseResumeResponse = false;
+      execute(); // PostgreSQL confirmó el roster, se pierde solo el acuse HTTP.
+      throw new TypeError('Sin respuesta de la activación');
+    }
     const respond = name === 'award_pot'
       ? awardResponse
       : name === 'process_ledger_entry'
@@ -123,6 +135,18 @@ async function postgrest(req: Request): Promise<Response> {
           ? transferResponse
           : undefined;
     return respond ? respond(args, execute) : execute();
+  }
+  if (route === 'PATCH /rest/v1/games') {
+    const id = u.searchParams.get('id') ?? '';
+    assert.match(id, /^eq\.[0-9a-f-]{36}$/);
+    assert.equal(u.searchParams.get('status'), 'in.(in_progress,finished)');
+    assert.equal(u.searchParams.get('select'), 'id,status');
+    assert.deepEqual(await req.json(), { status: 'finished' });
+    const closed = json(`with changed as (
+      update public.games set status='finished' where id=:'game' and status in ('in_progress','finished')
+      returning id,status
+    ) select coalesce(jsonb_agg(to_jsonb(changed)), '[]') from changed`, { game: id.slice(3) }, true);
+    return Response.json(req.headers.get('accept')?.includes('object') ? closed[0] : closed);
   }
   if (route === 'GET /rest/v1/player_transfers') {
     assert.equal(u.searchParams.get('select'), 'operation_id');
@@ -261,7 +285,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
   const ledger = (game: string) => json(`select coalesce(jsonb_agg(to_jsonb(l) order by id),'[]')
     from public.ledger l where game_id=:'game'`, { game });
   const inventory = (room: MesaRoom) => expect([
-    ...room.deck, ...room.getPlayers().flatMap(p => p.cards.split(',').filter(Boolean)),
+    ...room.deck, ...(room.state.bottomCard ? [room.state.bottomCard] : []), ...room.getPlayers().flatMap(p => p.cards.split(',').filter(Boolean)),
   ].sort()).toEqual(createDeck().sort());
 
   async function setup(main: number[], pique: number[] = [], shortStacks: boolean | number[] = false) {
@@ -330,6 +354,382 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
     const chips = () => players.map(p => p.chips);
     return { room, players, game, opening, replay, stats, dismiss, showMuck, wallets, chips };
   }
+
+  it('E-008 automático publica una única mesa, exige el roster y acepta solo apuestas del dueño vigente', async () => {
+    const { CrashRecoveryService } = await import('../../services/CrashRecoveryService');
+    const { matchMaker } = await import('colyseus');
+    const db = process.env.PGDATABASE;
+    sql('create database automatic_recovery template postgres');
+    process.env.PGDATABASE = 'automatic_recovery';
+    const { room, players, game, wallets } = await setup([100_000, 100_000, 100_000]);
+    const users = players.map(p => p.supabaseUserId);
+    room.state.phase = 'GUERRA_JUEGO';
+    players.forEach(player => { player.declaredJuego = true; });
+    room.recoveryRosterUserIds = users;
+    room['recoveryGameSessionReady'] = true;
+    const server = await boot({ initializeGameServer: srv => { srv.define('mesa', MesaRoom); } }, 25694);
+    const service = new CrashRecoveryService();
+    const competitor = new CrashRecoveryService();
+    const successor = new CrashRecoveryService();
+    try {
+      expect(await room.persistRecoveryCheckpoint()).toBe(true);
+      expect(rows("game_recovery_authority")).toMatchObject([{financial_digest: expect.any(String)}]);
+      const [saved] = await SupabaseService.loadPendingRecoveryCheckpoints();
+      expect((await import("../core/RecoverySnapshot")).isRecoverySnapshotV1(saved.privateState)).toBe(true);
+      const mapping = await service.start();
+      expect(rows("game_recovery_incidents")).toMatchObject([{resolution_reason:null}]);
+      expect(mapping[game]).toBeTruthy();
+      expect(await competitor.start()).toEqual({});
+      const recovered = matchMaker.getLocalRoomById(mapping[game]) as MesaRoom;
+      expect(recovered.recoveryLocked).toBe(true);
+      await expect(server.connectTo(recovered, { userId: users[0], accessToken: issueToken(users[1]) })).rejects.toThrow();
+      const join = (userId: string) => server.connectTo(recovered, { userId, accessToken: issueToken(userId) });
+      const first = await join(users[0]);
+      const inbox = listen(first);
+      const second = await join(users[1]);
+      listen(second);
+      expect(recovered.recoveryLocked).toBe(true);
+      loseResumeResponse = true;
+      listen(await join(users[2]));
+      await vi.waitFor(() => expect(recovered.recoveryLocked).toBe(false));
+      expect(calls.filter(c => c.name === 'resume_verified_game' && c.args.p_game_id === game)).toHaveLength(2);
+      expect(rows('game_recovery_roster_checkpoints')).toHaveLength(1);
+      expect(await SupabaseService.renewRecoveredRoomMappingLease({
+        gameId: game, originalRoomId: game, recoveredRoomId: recovered.roomId,
+        ownerId: recovered.recoveryWriter!.ownerId, fence: recovered.recoveryWriter!.fence,
+      })).toEqual({ renewed: false, inactive: true });
+      expect(recovered.state.turnPlayerId).toBe(first.sessionId);
+      first.send('request-resync');
+      await vi.waitFor(() => expect(inbox).toContainEqual({type:'private-cards',data:players[0].cards.split(',')}));
+      expect(inbox.filter(m => m.type==='private-cards').every(m => stableJson(m.data)===stableJson(players[0].cards.split(',')))).toBe(true);
+      expect(await SupabaseService.recordBet(users[0], 20_000, game, undefined, {
+        phase: 'GUERRA_JUEGO', operationId: randomUUID(), roomId: game,
+      })).toMatchObject({ success: false });
+      expect(wallets()).toEqual([900_000,900_000,900_000]);
+      await handlePlayerAction(recovered, { sessionId: first.sessionId } as Client, { action: 'voy', amount: 20_000 });
+      expect(wallets()).toEqual([880_000,900_000,900_000]);
+      expect(recovered.state.pot).toBe(320_000);
+      expect(ledger(game)).toHaveLength(4);
+      const writer = recovered.recoveryWriter!;
+      expect(writer.fence).toBe(1);
+      expect(await SupabaseService.expireVerifiedGame(saved)).toBe('resumed');
+      expect(await recovered['recoveryCheckpointQueue']).toBe(true);
+      expect(rows("game_recovery_authority")).toMatchObject([{financial_digest: expect.any(String)}]);
+      // El proceso anterior sigue vivo pero pierde ambos permisos. Desde el
+      // último turno guardado, otro proceso recupera el mismo juego.
+      service.stop();
+      competitor.stop();
+      sql(`update public.game_recovery_incidents set recovery_claim_expires_at=now()-interval '1 second',
+        recovered_room_lease_expires_at=now()-interval '1 second' where game_id=:'g'`, {g:game});
+      const secondMap = await successor.start();
+      expect(secondMap[game]).toBeTruthy();
+      const next = matchMaker.getLocalRoomById(secondMap[game]) as MesaRoom;
+      expect(next.roomId).not.toEqual(recovered.roomId);
+      const clients = [];
+      for (const userId of users) {
+        const c = await server.connectTo(next, { userId, accessToken: issueToken(userId) });
+        listen(c);
+        clients.push(c);
+      }
+      await vi.waitFor(() => expect(next.recoveryLocked).toBe(false));
+      expect(next.state.turnPlayerId).toBe(clients[1].sessionId);
+      expect(next.recoveryWriter?.fence).toBe(2);
+      const closingWriter = next.recoveryWriter!;
+      loseFinishResponse = true;
+      expect(await SupabaseService.recordBet(users[1], 20_000, game, undefined, {
+        phase: 'GUERRA_JUEGO', operationId: randomUUID(), recoveryWriter: writer,
+      })).toMatchObject({success:false});
+      expect(await SupabaseService.finishGameSession(game, writer)).toBe(false);
+      expect(ledger(game)).toHaveLength(4);
+      for (const c of clients.slice(1)) {
+        await handlePlayerAction(next, next.clientMap.get(c.sessionId)!, { action: 'igualar' });
+      }
+      await vi.waitFor(() => expect(next.state.players.get(clients[0].sessionId)?.chips).toBe(1_228_000));
+      handleDismissShowdown(next, next.clientMap.get(clients[0].sessionId)!);
+      next.clock.currentTime -= 3_001;
+      next.clock.tick();
+      await vi.waitFor(() => expect(next.state.phase).toBe('LOBBY'), {timeout:6000});
+      expect(wallets()).toEqual([1_228_000,880_000,880_000]);
+      expect(rows('games')).toMatchObject([{status:'finished'}]);
+      expect(ledger(game).filter((x: {type: string}) => x.type==='win')).toHaveLength(1);
+      expect(await SupabaseService.loadPendingRecoveryCheckpoints()).toEqual([]);
+      expect(loseFinishResponse).toBe(false);
+      expect(await SupabaseService.finishGameSession(game,closingWriter)).toBe(true);
+      expect(await SupabaseService.finishGameSession(game,writer)).toBe(false);
+      expect(await SupabaseService.finishGameSession(game,{...closingWriter,roomId:'otra'})).toBe(false);
+      expect(await SupabaseService.finishGameSession(game,{...closingWriter,ownerId:randomUUID()})).toBe(false);
+      expect(await SupabaseService.renewVerifiedGame(game,closingWriter,new AbortController().signal)).toBe(false);
+    } finally {
+      loseFinishResponse = false;
+      loseResumeResponse = false;
+      successor.stop();
+      service.stop();
+      competitor.stop();
+      await server.shutdown();
+      process.env.PGDATABASE = db;
+      vi.restoreAllMocks();
+    }
+  }, 30_000);
+
+  it('E-008 mesa llena permite volver por identidad tras otra caída durante la espera de siete jugadores', async () => {
+    const { CrashRecoveryService } = await import('../../services/CrashRecoveryService');
+    const { matchMaker } = await import('colyseus');
+    const db = process.env.PGDATABASE;
+    sql('create database full_roster template postgres');
+    process.env.PGDATABASE = 'full_roster';
+    const { room, players, game, wallets } = await setup(Array(7).fill(100_000));
+    const users = players.map(player => player.supabaseUserId);
+    room.state.phase = 'GUERRA_JUEGO';
+    players.forEach(player => { player.declaredJuego = true; });
+    room.recoveryRosterUserIds = users;
+    room['recoveryGameSessionReady'] = true;
+    const service = new CrashRecoveryService();
+    const server = await boot({ initializeGameServer: srv => { srv.define('mesa', MesaRoom, { requireRecoveryClaim: true }); } }, 25697);
+    try {
+      expect(await room.persistRecoveryCheckpoint()).toBe(true);
+      const mapping = await service.start();
+      const restored = matchMaker.getLocalRoomById(mapping[game]) as MesaRoom;
+      const join = async (userId: string) => {
+        const client = await server.connectTo(restored, { userId, accessToken: issueToken(userId), returnOnly: true });
+        const inbox = listen(client);
+        client.send('request-resync');
+        const hand = players[users.indexOf(userId)].cards.split(',');
+        await vi.waitFor(() => expect(inbox).toContainEqual({ type: 'private-cards', data: hand }));
+        expect(inbox.filter(message => message.type === 'private-cards').every(message => stableJson(message.data) === stableJson(hand))).toBe(true);
+        return client;
+      };
+      const first = await join(users[0]);
+      first.reconnection.enabled = false;
+      await first.leave(false);
+      await vi.waitFor(() => expect(restored.state.players.get(first.sessionId)?.connected).toBe(false));
+      const others = await Promise.all(users.slice(1).reverse().map(join));
+      expect(restored.state.recoveryLocked).toBe(true);
+      expect(ledger(game)).toHaveLength(7);
+      expect(rows('game_recovery_roster_checkpoints')).toHaveLength(0);
+      const replacement = await join(users[0]);
+      await vi.waitFor(() => expect(restored.state.recoveryLocked).toBe(false));
+      const clients = [replacement, ...others.reverse()];
+      expect(restored.state.players.size).toBe(7);
+      expect(restored.clientMap.size).toBe(7);
+      expect(restored.state.players.has(first.sessionId)).toBe(false);
+      expect(restored.seatOrder).toEqual(clients.map(client => client.sessionId));
+      expect(restored.state.turnPlayerId).toBe(replacement.sessionId);
+      expect(rows('game_recovery_roster_checkpoints')).toHaveLength(1);
+      inventory(restored);
+      replacement.send('action', { action: 'voy', amount: 20_000 });
+      await vi.waitFor(() => expect(restored.state.turnPlayerId).toBe(clients[1].sessionId));
+      expect(restored.state.pot).toBe(720_000);
+      expect(wallets()).toEqual([880_000, ...Array(6).fill(900_000)]);
+      expect(ledger(game)).toHaveLength(8);
+      expect(restored.financialReviewLocked).toBe(false);
+    } finally {
+      service.stop();
+      await server.shutdown();
+      process.env.PGDATABASE = db;
+      vi.restoreAllMocks();
+    }
+  }, 30_000);
+
+  it('E-008 automático mantiene la revisión manual con la activación apagada', async () => {
+    const { CrashRecoveryService } = await import('../../services/CrashRecoveryService');
+    const db = process.env.PGDATABASE;
+    sql('create database recovery_disabled template postgres');
+    process.env.PGDATABASE = 'recovery_disabled';
+    const { room, players, game } = await setup([100_000,80_000,20_000]);
+    room.recoveryRosterUserIds = players.map(player => player.supabaseUserId);
+    room['recoveryGameSessionReady'] = true;
+    const service = new CrashRecoveryService();
+    vi.stubEnv('MESA_AUTOMATIC_RECOVERY', undefined);
+    try {
+      expect(await room.persistRecoveryCheckpoint()).toBe(true);
+      const before = ledger(game);
+      expect(await service.start()).toEqual({});
+      expect(rows('game_recovery_incidents')).toMatchObject([{status:'manual_review'}]);
+      expect(ledger(game)).toEqual(before);
+    } finally {
+      vi.unstubAllEnvs();
+      service.stop();
+      process.env.PGDATABASE = db;
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each([false, true])('E-008 automático al vencer con un ausente, movimiento posterior = %s', async changed => {
+    const { CrashRecoveryService } = await import('../../services/CrashRecoveryService');
+    const { stableRecoveryRefundOperationId } = await import('../../services/RecoveryCoordination');
+    const db = process.env.PGDATABASE;
+    const name = changed ? 'expired_stale' : 'expired_verified';
+    sql('create database ' + name + ' template postgres');
+    process.env.PGDATABASE = name;
+    const { room, players, game, wallets } = await setup([100_000, 80_000, 0], [30_000, 30_000, 30_000]);
+    const users = players.map(p => p.supabaseUserId);
+    room.recoveryRosterUserIds = users;
+    room['recoveryGameSessionReady'] = true;
+    const service = new CrashRecoveryService();
+    try {
+      expect(await room.persistRecoveryCheckpoint()).toBe(true);
+      const [checkpoint] = await SupabaseService.loadPendingRecoveryCheckpoints();
+      if (changed) {
+        // Mismo saldo final pero secuencia distinta. Una comparación solo de
+        // importes no detectaría este cambio tras el checkpoint.
+        expect(await SupabaseService.recordBet(users[1], 1_000, game, undefined,
+          {phase:'GUERRA',operationId:randomUUID()})).toMatchObject({success:true});
+        expect(await SupabaseService.refundPlayer(users[1], 1_000, game,
+          {operationId:randomUUID()})).toMatchObject({success:true});
+      }
+      const detectedAt = new Date(Date.now() - 125_000);
+      const opened = await SupabaseService.createRecoveryIncident({ gameId:game, roomId:game, detectedAt, causeCode:'process_restart' });
+      expect(opened.recoveryDeadlineAt?.getTime()).toEqual(detectedAt.getTime()+120_000);
+      const before = ledger(game);
+      expect(await service.start()).toEqual({});
+      expect(rows('game_recovery_incidents')).toMatchObject([{status: changed ? 'manual_review' : 'cancelled_crash'}]);
+      if (changed) {
+        expect(ledger(game)).toEqual(before);
+        expect(rows('game_recovery_refunds')).toEqual([]);
+        return;
+      }
+      expect(wallets()).toEqual([initial,initial,initial]);
+      const after = ledger(game);
+      expect(after).toHaveLength(before.length+3);
+      const refunds = rows('game_recovery_refunds');
+      expect(refunds).toHaveLength(3);
+      for (const [index,userId] of users.entries()) {
+        expect(refunds).toContainEqual(expect.objectContaining({
+          user_id:userId, status:'completed', amount_cents:[130_000,110_000,30_000][index],
+          operation_id:stableRecoveryRefundOperationId(game,userId),
+        }));
+      }
+      expect(await SupabaseService.expireVerifiedGame(checkpoint)).toBe('cancelled_crash');
+      expect(await service.recoverPendingCheckpoints()).toEqual({});
+      expect(ledger(game)).toEqual(after);
+      expect(wallets()).toEqual([initial,initial,initial]);
+    } finally {
+      service.stop();
+      process.env.PGDATABASE = db;
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each(['DESCARTE','DECLARAR_JUEGO','PIQUE','PIQUE_REVEAL','CANTICOS','GUERRA','APUESTA_4_CARTAS'])(
+    'E-008 automático conserva el turno de %s y las cartas privadas', async phase => {
+      const { CrashRecoveryService } = await import('../../services/CrashRecoveryService');
+      const { matchMaker } = await import('colyseus');
+      const db = process.env.PGDATABASE;
+      const name = 'phase_' + phase.toLowerCase();
+      sql('create database ' + name + ' template postgres');
+      process.env.PGDATABASE = name;
+      const noClock = phase === 'DECLARAR_JUEGO';
+      const { room, players, game, wallets } = await setup([100_000,100_000,100_000], [], noClock ? [0] : false);
+      const users = players.map(p => p.supabaseUserId);
+      const before = wallets();
+      room.state.phase = phase;
+      room.recoveryRosterUserIds = users;
+      room['recoveryGameSessionReady'] = true;
+      const service = new CrashRecoveryService();
+      const server = await boot({ initializeGameServer: srv => { srv.define('mesa', MesaRoom, { requireRecoveryClaim: true }); } }, 25695);
+      try {
+        expect(await room.persistRecoveryCheckpoint()).toBe(true);
+        const mapping = await service.start();
+        const next = matchMaker.getLocalRoomById(mapping[game]) as MesaRoom;
+        expect(next.state.recoveryLocked).toBe(true);
+        const connections = new Map<string, string>();
+        for (const userId of [...users].reverse()) {
+          const c = await server.connectTo(next, { userId, accessToken:issueToken(userId),returnOnly:true });
+          connections.set(userId,c.sessionId);
+          const inbox = listen(c);
+          c.send('request-resync');
+          await vi.waitFor(() => expect(inbox).toContainEqual({
+            type:'private-cards', data: players[users.indexOf(userId)].cards.split(','),
+          }));
+        }
+        await vi.waitFor(() => expect(next.state.recoveryLocked).toBe(false));
+        expect(next.seatOrder).toEqual(users.map(user => connections.get(user)));
+        expect(next.state.turnPlayerId).toBe(next.seatOrder[0]);
+        expect(next.state.phase).toBe(phase);
+        expect(!!next.turnTimer?.active).toBe(!noClock);
+        inventory(next);
+        if (phase === 'DESCARTE') {
+          const clients = next.seatOrder.map(id => next.clientMap.get(id)!);
+          await handlePlayerAction(next,clients[0],{action:'paso'});
+          expect(next.state.players.get(clients[0].sessionId)?.isFolded).toBe(true);
+          const following = next.state.players.get(clients[2].sessionId)!;
+          following.connected = false;
+          await handlePlayerAction(next,clients[1],{ action:'discard',droppedCards:['1-C'] });
+          const paused = rows('game_recovery_checkpoints')[0].private_state;
+          expect(paused.gameState.turnPlayerId).toBe(following.id);
+          expect(paused.players[1].serverState.pendingDiscardCards).toEqual(['1-C']);
+          expect(paused.players[1].serverState.cards.split(',')).not.toContain('1-C');
+          expect(paused.deck).toContain('1-C');
+          expect((await import('../core/RecoverySnapshot')).isPlayableRecoverySnapshot(paused)).toBe(true);
+          following.connected = true;
+          await handlePlayerAction(next,clients[2],{ action:'discard',droppedCards:[] });
+          expect(next.state.phase).toBe('COMPLETAR_DESCARTE');
+          await vi.waitFor(() => {
+            next.clock.currentTime -= 1_001;
+            next.clock.tick();
+            expect(next.state.phase).toBe('REVELAR_CARTA');
+          });
+          expect(next.state.bottomCard).toBeTruthy();
+          next.clock.currentTime -= 3_001;
+          next.clock.tick();
+          expect(next.state.phase).toBe('GUERRA');
+          await next['recoveryCheckpointQueue'];
+          const saved = rows('game_recovery_checkpoints')[0].private_state;
+          expect(saved.gameState.phase).toBe('GUERRA');
+          expect(saved.deck).toContain('1-C');
+          expect((await import('../core/RecoverySnapshot')).isPlayableRecoverySnapshot(saved)).toBe(true);
+          inventory(next);
+        }
+        expect(wallets()).toEqual(before);
+      } finally {
+        service.stop();
+        await server.shutdown();
+        process.env.PGDATABASE = db;
+        vi.restoreAllMocks();
+      }
+    }, 20_000);
+
+  it('E-008 automático cancela una mesa con dos de tres jugadores y confirma un solo lote de devoluciones', async () => {
+    const { CrashRecoveryService } = await import('../../services/CrashRecoveryService');
+    const { matchMaker } = await import('colyseus');
+    const db = process.env.PGDATABASE;
+    sql('create database partial_roster template postgres');
+    process.env.PGDATABASE = 'partial_roster';
+    const { room, players, game, wallets } = await setup([100_000,80_000,30_000]);
+    const users = players.map(p => p.supabaseUserId);
+    room.recoveryRosterUserIds = users;
+    room['recoveryGameSessionReady'] = true;
+    const service = new CrashRecoveryService();
+    const server = await boot({ initializeGameServer: srv => { srv.define('mesa', MesaRoom, { requireRecoveryClaim: true }); } }, 25696);
+    try {
+      expect(await room.persistRecoveryCheckpoint()).toBe(true);
+      const [saved] = await SupabaseService.loadPendingRecoveryCheckpoints();
+      const mapping = await service.start();
+      const locked = matchMaker.getLocalRoomById(mapping[game]) as MesaRoom;
+      const [one,two] = await Promise.all(users.slice(0,2).map(userId =>
+        server.connectTo(locked, { userId, accessToken:issueToken(userId),returnOnly:true })));
+      listen(one);
+      listen(two);
+      expect(locked.state.recoveryLocked).toBe(true);
+      await handlePlayerAction(locked,locked.clientMap.get(one.sessionId)!,{action:'voy',amount:10000});
+      expect(wallets()).toEqual([900_000,920_000,970_000]);
+      expect(await SupabaseService.expireVerifiedGame(saved)).toBe('recovery_pending');
+      sql(`update public.game_recovery_incidents set detected_at=now()-interval '121 seconds',
+        recovery_deadline_at=now()-interval '1 second' where game_id=:'g'`, {g:game});
+      await service['expireRecovery'](saved);
+      await vi.waitFor(() => expect(matchMaker.getLocalRoomById(mapping[game])).toBeUndefined());
+      expect(wallets()).toEqual([initial,initial,initial]);
+      expect(rows('game_recovery_refunds')).toHaveLength(3);
+      expect(rows('games')).toMatchObject([{status:'finished'}]);
+      await service['expireRecovery'](saved);
+      expect(ledger(game)).toHaveLength(6);
+    } finally {
+      service.stop();
+      await server.shutdown();
+      process.env.PGDATABASE = db;
+      vi.restoreAllMocks();
+    }
+  }, 20_000);
 
   const scenarios = [2, 3, 4, 5, 6, 7].flatMap(count => {
     type Path = { name: string; count: number; main: number[]; gross: number[]; fee: number[]; pique?: number[]; refund?: number[] };
@@ -879,6 +1279,57 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
   });
 
   // ── ID-27: una sola liquidación por negocio, reembolsos por origen ─────────
+  it.each(['falta la comisión', 'otro ganador'] as const)(
+    'ID-27 retiene el pozo y alerta si encuentra un recibo en conflicto (%s)', async conflict => {
+      const f = await setup([100_000, 100_000, 100_000]);
+      const { room, players, game } = f;
+      onTestFinished(() => { awardResponse = undefined; room.clock.clear(); vi.restoreAllMocks(); });
+      const before = f.chips();
+      const reference = `showdown-${game}-${players[0].id}`;
+      let seed: unknown;
+      let rejection: unknown;
+      let attempts = 0;
+      awardResponse = async (args, execute) => {
+        // Reproducir el recibo previo con las RPC reales y el plan exacto del motor.
+        // No simular la respuesta que recibe la sala.
+        if (++attempts === 1) {
+          seed = conflict === 'otro ganador'
+            ? invoke('award_pot', { ...args, p_winner_id: players[1].supabaseUserId })
+            : invoke('process_ledger_entry', {
+                p_user_id: args.p_winner_id, p_game_id: game, p_amount_cents: 300_000,
+                p_type: 'win', p_direction: 'credit', p_description: 'Ganancia bruta de pozo',
+                p_reference_id: `pot-win-${reference}`,
+                p_metadata: {
+                  ...(args.p_pot_details as Record<string, unknown>), settlement_operation_id: reference,
+                  payout_gross: 300_000, payout_net: 290_000,
+                },
+              });
+        }
+        const result = execute();
+        rejection = await result.clone().json();
+        return result;
+      };
+      await room.startPhase6Showdown();
+      expect(seed).toMatchObject({ success: true });
+      expect(rejection).toMatchObject({ error_code: 'pot_receipt_conflict' });
+      expect(room.financialReviewLocked).toBe(true);
+      expect(room.handAwardsPublished).toBe(false);
+      f.dismiss();
+      expect(room.state.pot).toBe(300_000);
+      expect(f.chips()).toEqual(before);
+      expect(f.wallets()).toEqual(conflict === 'otro ganador'
+        ? [900_000, 1_190_000, 900_000] : [1_200_000, 900_000, 900_000]);
+      expect(ledger(game)).toHaveLength(conflict === 'otro ganador' ? 5 : 4);
+      expect(f.replay).not.toHaveBeenCalled();
+      inventory(room);
+      await vi.waitFor(() => expect(json(`select coalesce(jsonb_agg(metadata),'[]') from public.server_alerts
+        where game_id=:'game' and category='settlement' and severity='critical'`, { game })).toEqual([
+        { confirmed: [], unconfirmed: reference, notSent: [] },
+      ]));
+      expect(attempts).toBe(1);
+    },
+  );
+
   it('ID-27 reintenta el mismo identificador y rechaza otro payload con la misma referencia', async () => {
     const f = await setup([100_000, 100_000]);
     inventory(f.room);
@@ -1099,6 +1550,26 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
     if (path === 'reset') return room.resetRoomState();
     return room.onDispose();
   }
+
+  it.each(refundClosers)('E-008 cierre con devolución en %s no deja una mano resucitable al arrancar', async path => {
+    const { room, players, game, opening, wallets, chips } = await setup([0, 0, 0], [500_000, 0, 0]);
+    room.state.phase = 'PIQUE';
+    room.recoveryRosterUserIds = players.map(p => p.supabaseUserId);
+    room['recoveryGameSessionReady'] = true;
+    expect(await room.persistRecoveryCheckpoint()).toBe(true);
+    const pending = () => sql(`select count(*) from public.load_pending_game_recovery_checkpoints_v2()
+      where game_id=:'game'`, { game }, true);
+    expect(pending()).toBe('1');
+    await closeForRefund(room, path);
+    expect(sql("select status from public.games where id=:'game'", { game })).toBe('finished');
+    expect(pending()).toBe('0');
+    expect(wallets()).toEqual(opening);
+    expect(chips()).toEqual(opening);
+    expect(ledger(game)).toHaveLength(2);
+    await room.onDispose();
+    expect(ledger(game)).toHaveLength(2);
+    expect(pending()).toBe('0');
+  });
 
   it.each(refundClosers.flatMap(path => (['rechazo', 'acuse perdido'] as const).map(outcome => ({ path, outcome }))))(
     'ID-27 $path conserva la mano si falla el segundo reembolso ($outcome)', async ({ path, outcome }) => {
@@ -2634,7 +3105,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
     );
 
     it.each([2, 3, 4, 5, 6, 7])(
-      'ID-30 ingreso ajeno durante mano activa queda en espera sin robar dealerId ni recibir cartas (N=%i)',
+      'ID-30 ingreso ajeno solo con plaza libre, sin robar dealerId ni recibir cartas (N=%i)',
       async n => {
         const f = await setup(Array<number>(n).fill(100_000));
         const { room, players, game } = f;
@@ -2649,14 +3120,18 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
         const seatOrderBefore = [...room.seatOrder];
 
         const outsiderClient = makeClient('outsider-late');
-        await handleConnectionJoin(room, outsiderClient, {
+        const join = handleConnectionJoin(room, outsiderClient, {
           userId: randomUUID(), nickname: 'Tardio', chips: 10_000_000,
         });
-
-        const outsider = room.state.players.get('outsider-late')!;
-        expect(outsider).toBeDefined();
-        expect(outsider.isWaiting).toBe(true);
-        expect(outsider.cards).toBe('');
+        if (n === 7) {
+          await expect(join).rejects.toThrow('Mesa llena');
+          expect(room.state.players.has('outsider-late')).toBe(false);
+          expect(room.state.players.size).toBe(7);
+          expect(outsiderClient.send).not.toHaveBeenCalled();
+        } else {
+          await join;
+          expect(room.state.players.get('outsider-late')).toMatchObject({ isWaiting: true, cards: '' });
+        }
         expect(room.seatOrder).toEqual(seatOrderBefore);
         expect(room.state.dealerId).toBe(dealerBefore);
         expect((outsiderClient.send as ReturnType<typeof vi.fn>)).not.toHaveBeenCalledWith('private-cards', expect.anything());
@@ -2893,16 +3368,24 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
         room.state.phase = 'DECLARAR_JUEGO';
 
         const specClient = makeClient('spec-resync');
-        await handleConnectionJoin(room, specClient, { spectator: true, supervisionToken: 'tok-valid' });
+        const watch = handleConnectionJoin(room, specClient, { spectator: true, supervisionToken: 'tok-valid' });
+        if (n === 7) await expect(watch).rejects.toThrow('Mesa llena');
+        else await watch;
+        expect(room.spectators.has('spec-resync')).toBe(n < 7);
+        expect(specClient.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
         (specClient.send as ReturnType<typeof vi.fn>).mockClear();
         handleRequestResync(room, specClient);
         expect(room.state.players.has('spec-resync')).toBe(false);
         expect(specClient.send).not.toHaveBeenCalled();
 
         const waitClient = makeClient('wait-resync');
-        await handleConnectionJoin(room, waitClient, {
+        const join = handleConnectionJoin(room, waitClient, {
           userId: randomUUID(), nickname: 'EnEspera', chips: 10_000_000,
         });
+        if (n >= 6) await expect(join).rejects.toThrow('Mesa llena');
+        else await join;
+        expect(room.state.players.has('wait-resync')).toBe(n < 6);
+        expect(waitClient.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
         (waitClient.send as ReturnType<typeof vi.fn>).mockClear();
         handleRequestResync(room, waitClient);
         expect(waitClient.send).not.toHaveBeenCalledWith('private-cards', expect.anything());
@@ -2914,6 +3397,11 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
           const own = p.cards.split(',');
           const foreign = allCards.filter(c => !own.includes(c));
           const c = makeClient(p.id);
+          room.clientMap.set(p.id, c);
+          const stale = makeClient(p.id);
+          handleRequestResync(room, stale);
+          expect(stale.send).not.toHaveBeenCalled();
+          expect(room.clientMap.get(p.id)).toBe(c);
           handleRequestResync(room, c);
           const sent = (c.send as ReturnType<typeof vi.fn>).mock.calls;
           expect(sent).toContainEqual(['private-cards', own]);
@@ -3256,7 +3744,7 @@ describe.skipIf(!enabled)('QA Lote 8 (sala y PostgreSQL real)', () => {
       const beforeWallets = f.wallets();
       const beforeLedger = ledger(game);
 
-      // 1. Caída pública: checkpoint válido en PIQUE_REVEAL (doble botada mismo palo) → gate manual, 0 replacement, 0 refund.
+      // 1. Caída pública: checkpoint antiguo sin sello en PIQUE_REVEAL (doble botada mismo palo) → gate manual, 0 replacement, 0 refund.
       const revealState = {
         version: 1,
         currentGameId: game,
@@ -4100,7 +4588,7 @@ describe.skipIf(!enabled)('E2E recuperación tras caída (PostgreSQL real, tres 
     console.log('DESPUÉS', JSON.stringify(audit(after)));
 
     // Sonda: el arranque de producción sobre el estado tras la caída abre el
-    // incidente y cierra en revisión manual (financialStateAllowsRecovery sigue deshabilitado).
+    // incidente y cierra en revisión manual al carecer del sello del protocolo 2.
     process.env.PGDATABASE = 'recovery_gate_probe';
     try {
       const probeBefore = money();

@@ -59,6 +59,7 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
   const phase = room.state.phase;
   const game = room.currentGameId;
   const turn = room.state.turnPlayerId;
+  const transport = room.clientMap.get(client.sessionId);
   const lateralDecision = phase === 'GUERRA_LATERAL' ? room.state.lateralDecision : null;
   // La reapertura puede devolverle el turno al mismo asiento inmediatamente.
   // Un mensaje en cola de la vuelta anterior no es una decisión de la nueva.
@@ -67,6 +68,8 @@ export async function handlePlayerAction(room: MesaRoom, client: Client, message
   } : null;
   const operation = room.actionQueue.then(async () => {
     if (room.state.adminPaused || room.recoveryLocked || room.financialReviewLocked) return;
+    // Descartar decisiones pendientes del transporte anterior antes del primer débito.
+    if (transport !== room.clientMap.get(client.sessionId)) return;
     // Una decisión solo vale para la partida, fase y turno en que llegó.
     if (room.isDisposedForJoin || game !== room.currentGameId || phase !== room.state.phase
         || turn !== client.sessionId || room.state.turnPlayerId !== turn) return;
@@ -135,7 +138,7 @@ async function handlePiqueBet(room: MesaRoom, client: Client, player: Player, am
   if (actualBet > 0) {
     const gameId = room.currentGameId;
     const roundNo = room.piqueRoundNo;
-    const meta = { roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
+    const meta = { recoveryWriter: room.recoveryWriter, roomId: room.roomId, tableName: room.metadata?.tableName, phase: 'PIQUE', operationId: piqueBetReference(gameId, roundNo) };
     // Esperar directamente la promesa de la RPC. Otra microtarea entre el acuse
     // y la publicación permitiría procesar una baja antes de registrar el aporte.
     beginOpeningDebit(room, userId);
@@ -312,7 +315,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
     }
     r.clearTurnTimer();
     player.hasActed = true;
-    r.recordEvent({ event: 'action', phase: 'DESCARTE', player: client.sessionId, action, droppedCards, time: Date.now(), rng_state: r.getRngState() });
+    r.recordEvent({ event: 'action', phase: 'DESCARTE', player: client.sessionId, action, droppedCards, time: Date.now(), rng_state: r.getRngState() }, { checkpoint: false });
 
     if (action === "discard") {
       if (droppedCards && Array.isArray(droppedCards) && droppedCards.length > 0) {
@@ -375,7 +378,7 @@ async function handlePlayerActionUnlocked(room: MesaRoom, client: Client, messag
       else r.ledgerWritesInFlight += 1;
       try {
         result = await SupabaseService.recordBet(player.supabaseUserId, cents, gameId, undefined,
-          { roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId });
+          { recoveryWriter: r.recoveryWriter, roomId: r.roomId, tableName: r.metadata?.tableName, phase, operationId });
       } catch (cause) {
         result = { success: false, uncertain: true, error: String(cause) };
       } finally {

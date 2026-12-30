@@ -5,7 +5,7 @@ import { UserBanControl } from "@/components/admin/UserBanControl";
 import { UserMessageControl } from "@/components/admin/UserMessageControl";
 import { UserBalanceControl } from "@/components/admin/UserBalanceControl";
 import { UserSearch } from "@/components/admin/UserSearch";
-import { getUsersList } from "@/app/actions/admin-users";
+import { getUsersList, type AdminUserView as UserRow } from "@/app/actions/admin-users";
 import { ResponsiveDataView, type ColumnDef } from "@/components/admin/ResponsiveDataView";
 import { Badge } from "@/components/admin/ui/badge";
 import { ButtonLink, buttonClasses } from "@/components/admin/ui/button";
@@ -21,7 +21,16 @@ type PageProps = {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }
 
-type UserRow = Awaited<ReturnType<typeof getUsersList>>[number] & { sharesDevice: boolean };
+function directoryHref(query: string, shared: boolean, cursor?: UserRow) {
+  const params = new URLSearchParams();
+  if (shared) params.set("device", "shared");
+  if (query) params.set("q", query);
+  if (cursor) {
+    params.set("before", cursor.id);
+    if (cursor.created_at) params.set("at", cursor.created_at);
+  }
+  return params.size ? `/admin/users?${params}` : "/admin/users";
+}
 
 function Avatar({ user }: { user: UserRow }) {
   return (
@@ -43,58 +52,65 @@ function Identity({ user }: { user: UserRow }) {
           <span className="truncate">{user.display_name}</span>
           {user.role === "admin" && <Badge tone="accent">Admin</Badge>}
         </p>
-        <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{user.phone || user.id.substring(0, 8)}</p>
+        <p className="truncate font-mono text-[12px] text-adm-fg-subtle">{user.display_reference && `${user.display_reference} · `}{user.phone || user.id.substring(0, 8)}</p>
       </div>
     </div>
   );
 }
 
 function Status({ user }: { user: UserRow }) {
-  if (user.is_banned) {
-    return (
-      <div className="min-w-0 space-y-1">
-        <Badge tone="danger" dot>Sancionado</Badge>
-        {user.ban_reason ? <p className="break-words text-[12px] text-adm-fg-muted" title={user.ban_reason}>&quot;{user.ban_reason}&quot;</p> : null}
-      </div>
-    );
-  }
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <Badge tone="success" dot>Activo</Badge>
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {user.is_banned ? <Badge tone="danger" dot>Sancionado</Badge> : <Badge tone="success" dot>Activo</Badge>}
       {user.sharesDevice && (
         <Badge tone="warning">
-          <span className="inline-flex items-center gap-1"><Smartphone className="size-3" aria-hidden /> Multi-cuenta sospechosa</span>
+          <span className="inline-flex items-center gap-1"><Smartphone className="size-3" aria-hidden /> Uso compartido</span>
         </Badge>
+      )}
+      {user.is_banned && user.ban_reason && (
+        <p className="w-full break-words text-[12px] text-adm-fg-muted" title={user.ban_reason}>&quot;{user.ban_reason}&quot;</p>
       )}
     </div>
   );
 }
 
+function balance(user: UserRow) {
+  return user.balance_cents === null ? "Sin saldo verificado" : formatCurrency(user.balance_cents);
+}
+
 export default async function AdminUsersPage(props: PageProps) {
   const searchParams = await props.searchParams;
-  const q = typeof searchParams.q === 'string' ? searchParams.q.toLowerCase() : '';
+  const raw = typeof searchParams.q === "string" ? searchParams.q.trim() : "";
+  const legacy = !searchParams.device && raw.toLowerCase() === "fraud";
+  const query = legacy ? "" : raw;
+  const sharedOnly = legacy || searchParams.device === "shared";
+  const before = typeof searchParams.before === "string" ? {
+    id: searchParams.before,
+    created_at: typeof searchParams.at === "string" ? searchParams.at : null,
+  } : undefined;
   const header = (
     <PageHeader
       title="Usuarios"
-      description="Jugadores, saldos, sanciones y señales de multi-cuenta."
-      actions={<UserSearch />}
+      description={sharedOnly
+        ? "Cuentas que compartieron un dispositivo de confianza en los últimos 30 días. Revisa el contexto antes de tomar medidas."
+        : "Jugadores, saldos, sanciones y uso compartido de dispositivos."}
+      actions={<UserSearch key={String(sharedOnly)} />}
     >
       <SegmentedTabs
         label="Filtro de usuarios"
         tabs={[
-          { href: "/admin/users", label: "Todos", active: q !== "fraud" },
-          { href: "/admin/users?q=fraud", label: "Dispositivo compartido", active: q === "fraud" },
+          { href: directoryHref(query, false), label: "Todos", active: !sharedOnly },
+          { href: directoryHref(query, true), label: "Dispositivo compartido", active: sharedOnly },
         ]}
       />
     </PageHeader>
   );
 
-  let users: Awaited<ReturnType<typeof getUsersList>>;
+  let page: Awaited<ReturnType<typeof getUsersList>>;
   try {
-    users = await getUsersList();
+    page = await getUsersList({ query, sharedOnly, before });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Error desconocido";
-    const needsMfa = /multifactor/i.test(message);
+    const needsMfa = error instanceof Error && /multifactor/i.test(error.message);
     return (
       <div>
         {header}
@@ -103,38 +119,19 @@ export default async function AdminUsersPage(props: PageProps) {
             tone={needsMfa ? "neutral" : "danger"}
             icon={needsMfa ? <ShieldAlert /> : <Ban />}
             title={needsMfa ? "Verifica tu 2FA para ver los usuarios" : "No se pudo cargar el directorio"}
-            description={needsMfa ? "El directorio muestra saldos y teléfonos: exige una sesión verificada con el código de tu app autenticadora." : message}
-            action={needsMfa ? <ButtonLink href="/login/admin/mfa" variant="primary">Verificar código</ButtonLink> : undefined}
+            description={needsMfa
+              ? "Verifica el código de tu aplicación para consultar los saldos y teléfonos."
+              : "No se pudo verificar la lista. Vuelve al directorio e inténtalo de nuevo."}
+            action={needsMfa ? <ButtonLink href="/login/admin/mfa" variant="primary">Verificar código</ButtonLink>
+              : <ButtonLink href="/admin/users">Volver al directorio</ButtonLink>}
           />
         </Card>
       </div>
     );
   }
 
-  // Detección básica de fraude: usuarios que comparten huella de dispositivo
-  const deviceCounts = new Map<string, number>();
-  users.forEach(u => {
-     u.devices?.forEach(d => {
-       if (d.fingerprint) {
-         deviceCounts.set(d.fingerprint, (deviceCounts.get(d.fingerprint) || 0) + 1);
-       }
-     });
-  });
-
-  if (q === 'fraud') {
-    users = users.filter(u => u.devices?.some(d => (deviceCounts.get(d.fingerprint) || 0) > 1));
-  } else if (q) {
-    users = users.filter(u =>
-      u.display_name.toLowerCase().includes(q) ||
-      (u.phone && u.phone.toLowerCase().includes(q)) ||
-      u.id.toLowerCase().includes(q)
-    );
-  }
-
-  const rows: UserRow[] = users.map(u => ({
-    ...u,
-    sharesDevice: u.devices?.some(d => (deviceCounts.get(d.fingerprint) || 0) > 1) ?? false,
-  }));
+  const rows = page.items;
+  const next = page.more ? rows.at(-1) : undefined;
 
   const columns: ColumnDef<UserRow>[] = [
     { key: "user", header: "Usuario", render: (user) => <Identity user={user} /> },
@@ -143,15 +140,15 @@ export default async function AdminUsersPage(props: PageProps) {
       key: "balance",
       header: "Saldo",
       align: "right",
-      render: (user) => <span className="whitespace-nowrap font-mono tabular-nums text-adm-fg">{formatCurrency(user.balance_cents)}</span>,
+      render: (user) => <span className="font-mono tabular-nums text-adm-fg">{balance(user)}</span>,
     },
     {
       key: "activity",
       header: "Actividad",
       render: (user) => (
         <div className="text-[12px] text-adm-fg-muted">
-          <p><span className="font-mono text-adm-fg">{user.stats?.games_played || 0}</span> partidas</p>
-          <p>Alta {user.last_login ? new Date(user.last_login).toLocaleDateString('es-CO') : 'N/A'}</p>
+          <p><span className="font-mono text-adm-fg">{user.games_played}</span> partidas</p>
+          <p>Alta {user.created_at ? new Date(user.created_at).toLocaleDateString('es-CO') : 'N/A'}</p>
         </div>
       ),
     },
@@ -167,7 +164,7 @@ export default async function AdminUsersPage(props: PageProps) {
           {user.role !== 'admin' && (
             <>
               <UserMessageControl userId={user.id} userName={user.username || user.display_name} />
-              <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} />
+              {user.balance_cents !== null && <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} />}
               <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} />
             </>
           )}
@@ -184,34 +181,40 @@ export default async function AdminUsersPage(props: PageProps) {
         columns={columns}
         data={rows}
         keyExtractor={(user) => user.id}
-        emptyMessage={q ? "Ningún usuario coincide" : "No hay usuarios registrados."}
+        emptyMessage={query || sharedOnly ? "Ningún usuario coincide" : "No hay usuarios registrados."}
         emptyIcon={<Users />}
         rowClassName={(user) => user.is_banned ? 'bg-adm-danger/5' : ''}
         renderCard={(user) => (
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-3">
               <Identity user={user} />
-              <p className="shrink-0 font-mono text-[15px] tabular-nums text-adm-fg">{formatCurrency(user.balance_cents)}</p>
+              <p className="max-w-[46%] text-right font-mono text-[15px] tabular-nums text-adm-fg">{balance(user)}</p>
             </div>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <Status user={user} />
-              <p className="shrink-0 text-[12px] text-adm-fg-muted"><span className="font-mono text-adm-fg">{user.stats?.games_played || 0}</span> partidas</p>
+              <p className="shrink-0 text-[12px] text-adm-fg-muted"><span className="font-mono text-adm-fg">{user.games_played}</span> partidas</p>
             </div>
-            <Link href={`/admin/ledger/${user.id}`} className={buttonClasses({ className: "w-full" })}>
+            <Link href={`/admin/ledger/${user.id}`} className={buttonClasses({ className: "min-h-11 w-full" })}>
               Ver historial financiero
             </Link>
             {user.role !== 'admin' && (
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-3 grid">
+              <div className="grid grid-cols-2 gap-2 [&_button]:min-h-11 [&_button]:px-1.5">
+                <div className={user.balance_cents === null ? "col-span-2 grid" : "grid"}>
                   <UserMessageControl userId={user.id} userName={user.username || user.display_name} />
                 </div>
-                <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} layout="mobile-split" />
+                {user.balance_cents !== null && <UserBalanceControl userId={user.id} userName={user.display_name} currentBalance={user.balance_cents} layout="mobile-split" />}
                 <UserBanControl userId={user.id} isBanned={user.is_banned} userName={user.display_name} layout="mobile-split" />
               </div>
             )}
           </div>
         )}
       />
+      {(before || next) && (
+        <nav aria-label="Páginas del directorio" className="mt-4 flex flex-wrap justify-end gap-2">
+          {before && <ButtonLink href={directoryHref(query, sharedOnly)}>Primera página</ButtonLink>}
+          {next && <ButtonLink href={directoryHref(query, sharedOnly, next)}>Siguiente</ButtonLink>}
+        </nav>
+      )}
     </div>
   );
 }

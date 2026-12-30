@@ -1,6 +1,7 @@
 'use server'
 
 import { ensureAdminWithAal2 } from './admin-guard'
+import { findReference, normalizeReference, tracked, labels } from '@/lib/tracking'
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 
@@ -26,9 +27,11 @@ export async function requestWithdrawal(amount: number, bankDetails: string) {
   if (Number(wallet.balance_cents) < amount_cents) return { error: 'Saldo insuficiente' }
 
   // 1. Create PENDING withdrawal request
+  const id = crypto.randomUUID()
   const { error } = await supabase
     .from('withdrawal_requests')
     .insert({
+      id,
       user_id: user.id,
       amount_cents: amount_cents,
       bank_info: trimmedBankDetails,
@@ -39,7 +42,8 @@ export async function requestWithdrawal(amount: number, bankDetails: string) {
 
   
   revalidatePath('/wallet')
-  return { success: true }
+  const code = (await labels(supabase, 'withdrawal', [id])).get(id)
+  return { success: true, ...(code && { display_reference: code }) }
 }
 
 export async function getPendingWithdrawals(requestId?: string) {
@@ -51,6 +55,12 @@ export async function getPendingWithdrawals(requestId?: string) {
     return { error: error instanceof Error ? error.message : 'Acceso denegado' }
   }
 
+  const code = normalizeReference(requestId ?? '')
+  if (code) {
+    const hit = await findReference(supabase, code)
+    if (hit?.kind !== 'withdrawal') return { withdrawals: [] }
+    requestId = hit.id
+  }
   const requestsResult = requestId
     ? await supabase
       .from('withdrawal_requests')
@@ -85,7 +95,8 @@ export async function getPendingWithdrawals(requestId?: string) {
   const profileMap = new Map(profiles?.map(p => [p.id, p]))
   const walletMap = new Map(wallets?.map(w => [w.user_id, w.balance_cents]))
 
-  const adaptedData = requests.map((w: any) => {
+  const numbered = await tracked(supabase, 'withdrawal', requests, row => row.id)
+  const adaptedData = numbered.map((w) => {
     const profile = profileMap.get(w.user_id)
     const rawUsername = profile?.username || 'Jugador'
     const cleanUsername = rawUsername.startsWith('@') ? rawUsername.substring(1) : rawUsername

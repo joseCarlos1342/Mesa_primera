@@ -70,6 +70,7 @@ export type TableState = 'free' | 'waiting' | 'full'
 export interface LobbyTableView {
   readonly key: string
   readonly name: string
+  readonly display_reference?: string
   readonly isPlaceholder: boolean
   readonly isCustom: boolean
   readonly occupied: number
@@ -111,6 +112,7 @@ export function LobbyTableCard({ table, busy, disabled, onPlay, onClose }: Lobby
       <div className="flex items-start justify-between gap-3">
         <h3 id={headingId} className="font-display text-[1.875rem] font-bold leading-tight text-text-premium">
           {table.name}
+          {table.display_reference && <span className="ml-2 inline-block font-mono text-base">{table.display_reference}</span>}
         </h3>
         <span className={`mt-1.5 shrink-0 rounded-full border bg-[#0a0a0a]/40 px-2.5 py-0.5 text-sm font-semibold ${look.className}`}>
           {look.label}
@@ -187,13 +189,15 @@ export function toTableView(room: {
   const meta = (room.metadata ?? {}) as Record<string, unknown>
   const db = room._dbConfig
   const isPlaceholder = meta.isPlaceholder === true
-  const capacity = Number(room.maxClients || db?.max_players || 7)
+  // Una reconexión puede ocupar temporalmente dos conexiones para una misma plaza.
+  const capacity = Number(meta.maxPlayers || room.maxClients || db?.max_players || 7)
   const occupied = isPlaceholder ? 0 : Number((meta.activePlayers as number | undefined) ?? room.clients ?? 0)
   const reserved = Number((meta.totalReservedSeats as number | undefined) ?? occupied)
   const disabledChips = Array.isArray(meta.disabledChips) ? meta.disabledChips.length : (db?.disabled_chips?.length ?? 0)
   const isCustom = meta.isCustom === true || db?.table_category === 'custom'
   return {
     key: room.roomId,
+    display_reference: db?.display_reference,
     name: String(meta.tableName || db?.name || 'Mesa'),
     isPlaceholder,
     isCustom,

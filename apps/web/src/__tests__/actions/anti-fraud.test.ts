@@ -69,6 +69,29 @@ describe('Anti-Fraud Server Actions', () => {
   // ── enforceRateLimiting ────────────────────────────────
 
   describe('enforceRateLimiting', () => {
+    it('usa un contador estable por cuenta aunque cambie la red y omite los datos personales de los avisos', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const ip = '192.0.2.18';
+      const account = 'cuenta-de-prueba';
+      try {
+        jest.mocked(getClientIp).mockResolvedValue(ip);
+        jest.mocked(checkRateLimit).mockResolvedValue({ success: false, limit: 10, remaining: 0, reset: 60 });
+        await enforceRateLimiting('transfer_player', 10, 60, account);
+        jest.mocked(getClientIp).mockResolvedValue('192.0.2.19');
+        await enforceRateLimiting('transfer_player', 10, 60, account);
+        await enforceRateLimiting('transfer_player', 10, 60, 'otra-cuenta');
+        const keys = jest.mocked(checkRateLimit).mock.calls.map(([key]) => key);
+        expect(keys[0]).toMatch(/^rate_limit:transfer_player:subject:[a-f0-9]{64}$/);
+        expect(keys[1]).toEqual(keys[0]);
+        expect(keys[2]).not.toEqual(keys[0]);
+        expect(getClientIp).not.toHaveBeenCalled();
+        await enforceRateLimiting('transfer_player', 10, 60);
+        expect(JSON.stringify(warn.mock.calls)).not.toMatch(/cuenta-de-prueba|192\.0\.2\./);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it('returns success when under rate limit', async () => {
       (checkRateLimit as jest.Mock).mockResolvedValue({
         success: true,

@@ -1,42 +1,11 @@
 "use client"
 
-import { useActionState, useState } from 'react'
-import { setPlayerPin } from '../../../auth-actions'
-import { pinSchema } from '@/lib/validations'
 import { AuthShell } from '@/components/auth/AuthShell'
 import { REGISTER_STEPS } from '@/components/auth/AuthStepper'
-import { CodeInput } from '@/components/auth/CodeInput'
-import { AuthAlert, AuthButton, AuthFooter } from '@/components/auth/AuthForm'
-
-type PinState = { error?: string; fieldErrors?: Record<string, string> } | null
+import { PlayerPinForm } from '@/components/auth/player-pin-form'
+import { AuthFooter } from '@/components/auth/AuthForm'
 
 export default function SetPinPage() {
-  const [state, formAction, isPending] = useActionState(setPlayerPin, null)
-  const [pin, setPin] = useState('')
-  const [pinConfirm, setPinConfirm] = useState('')
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  const [touched, setTouched] = useState<Record<string, boolean>>({})
-
-  const typedState = state as PinState
-  const serverErrors = typedState?.fieldErrors ?? {}
-
-  function validatePin(value: string) {
-    const result = pinSchema.safeParse(value)
-    setErrors(prev => ({
-      ...prev,
-      pin: result.success ? '' : (result.error.issues[0].message),
-    }))
-  }
-
-  function displayError(field: string) {
-    const mismatch = field === 'pinConfirm' && touched.pinConfirm && pinConfirm !== pin
-    return serverErrors[field] || (mismatch ? 'Las claves no coinciden' : errors[field]) || undefined
-  }
-
-  function isValid(field: string) {
-    return Boolean(touched[field]) && !displayError(field)
-  }
-
   return (
     <AuthShell
       steps={{ labels: REGISTER_STEPS, current: 3 }}
@@ -45,55 +14,12 @@ export default function SetPinPage() {
           Crea tu <span className="italic text-brand-gold-light">clave</span>
         </>
       }
-      lead={
-        <p>
-          Elige una clave de 6 dígitos para entrar a tu cuenta. Úsala como la clave de tu tarjeta bancaria.
-        </p>
-      }
+      lead="Elige una clave de 6 dígitos distinta a la de tu banco."
     >
-      {typedState?.error && <AuthAlert className="mb-6">{typedState.error}</AuthAlert>}
-
-      <form action={formAction} className="space-y-7">
-        <input type="hidden" name="flow" value="register" />
-
-        <CodeInput
-          name="pin"
-          label="Clave de 6 dígitos"
-          masked
-          autoFocus
-          value={pin}
-          onChange={digits => {
-            setPin(digits)
-            if (touched.pin) validatePin(digits)
-          }}
-          onBlur={() => {
-            setTouched(prev => ({ ...prev, pin: true }))
-            validatePin(pin)
-          }}
-          error={displayError('pin')}
-          valid={isValid('pin')}
-        />
-
-        <CodeInput
-          name="pinConfirm"
-          label="Repite tu clave"
-          masked
-          value={pinConfirm}
-          onChange={setPinConfirm}
-          onBlur={() => {
-            setTouched(prev => ({ ...prev, pinConfirm: true }))
-          }}
-          error={displayError('pinConfirm')}
-          valid={isValid('pinConfirm')}
-        />
-
-        <AuthButton type="submit" pending={isPending}>
-          {isPending ? 'Configurando…' : 'Guardar mi clave'}
-        </AuthButton>
-      </form>
+      <PlayerPinForm flow="register" />
 
       <AuthFooter>
-        <p>Esta clave se usará cada vez que inicies sesión. Si la olvidas, podrás recuperarla con un SMS.</p>
+        <p>Si olvidas tu clave, podrás recuperarla por SMS.</p>
       </AuthFooter>
     </AuthShell>
   )

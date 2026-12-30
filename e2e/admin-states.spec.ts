@@ -32,6 +32,15 @@ for (const theme of ['dark', 'light'] as const) {
     // Usuarios: diálogos de saldo y sanciones opacos y legibles
     await page.getByRole('link', { name: 'Usuarios', exact: true }).click()
     await expect(page).toHaveURL(/\/admin\/users$/)
+    // Escribir en dos pasos debe conservar el foco al recibir la primera respuesta.
+    const search = page.getByRole('searchbox', { name: 'Buscar usuario' })
+    await search.fill('Prueba')
+    await expect(page).toHaveURL(/\/admin\/users\?q=Prueba$/)
+    await expect(search).toBeFocused()
+    await page.keyboard.type('Mesa')
+    await expect(page).toHaveURL(/\/admin\/users\?q=PruebaMesa$/)
+    await search.clear()
+    await expect(page).toHaveURL(/\/admin\/users$/)
     const balance = page.getByRole('button', { name: 'Ajustar saldo' }).first()
     await expect(balance).toBeVisible()
     await balance.click()
