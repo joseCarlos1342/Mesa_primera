@@ -92,9 +92,8 @@ export function TutorialsSection({ onOpen }: TutorialsSectionProps) {
 
   const scrollRail = useCallback((direction: 1 | -1) => {
     const rail = railRef.current
-    if (!rail) return
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    rail.scrollBy({ left: direction * rail.clientWidth * 0.8, behavior: reduceMotion ? 'instant' : 'smooth' })
+    rail?.scrollBy({ left: direction * rail.clientWidth * 0.8, behavior: reduceMotion ? 'instant' : 'smooth' })
   }, [])
 
   return (
