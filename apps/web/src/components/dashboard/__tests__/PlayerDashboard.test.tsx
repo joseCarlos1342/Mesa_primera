@@ -144,11 +144,24 @@ describe('PlayerDashboard', () => {
 
   it('vuelve a consultar saldo y recibos tras recuperarse de un fallo inicial', async () => {
     mockGetWalletData.mockRejectedValueOnce(new Error('sin red')).mockResolvedValueOnce(initialData as never)
-      .mockResolvedValueOnce({ ...initialData, sync: { ...initialData.sync, updatedAt: 'revisión posterior' } } as never)
+      .mockResolvedValueOnce({
+        wallet: { balance_cents: 150000 },
+        transactions: [
+          { id: 'tx-5', type: 'refund', status: 'completed', amount_cents: 25000, created_at: '2025-01-05T10:00:00.000Z' },
+          ...initialData.transactions,
+        ],
+        sync: { ...initialData.sync, updatedAt: 'revisión posterior' },
+      } as never)
     render(<PlayerDashboard />)
     fireEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
-    fireEvent.click(await screen.findByText(initialData.sync.updatedAt))
+    const refresh = await screen.findByText(initialData.sync.updatedAt)
+    expect(screen.getByText('1.250')).toBeVisible()
+    expect(screen.queryByText('Reembolso')).toBeNull()
+    fireEvent.click(refresh)
     expect(await screen.findByText('revisión posterior')).toBeInTheDocument()
+    expect(screen.getByText('1.500')).toBeVisible()
+    fireEvent.click(screen.getByText('Reembolso'))
+    expect(screen.getByTestId('transaction-modal')).toHaveTextContent('tx:tx-5')
     expect(mockGetWalletData).toHaveBeenCalledTimes(3)
   })
 
