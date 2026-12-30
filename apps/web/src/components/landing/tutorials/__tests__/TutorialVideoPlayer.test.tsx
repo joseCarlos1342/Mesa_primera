@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { getTutorialDefinition as recording } from '../../tutorialCatalog'
 import { parseVtt, TutorialVideoPlayer } from '../TutorialVideoPlayer'
 
@@ -135,6 +135,16 @@ describe('TutorialVideoPlayer', () => {
     expect(screen.getByRole('list')).toHaveAttribute('aria-label', 'Pasos del tutorial')
   })
 
+  it('conserva la posición si el catálogo no contiene el paso de la plataforma', () => {
+    const guide = recording('install')
+    const steps = guide.steps.filter(item => !item.text.startsWith('iPhone'))
+    const { container } = render(<TutorialVideoPlayer tutorial={{ ...guide, steps }} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    video.currentTime = 3
+    fireEvent.click(screen.getByRole('button', { name: 'iPhone' }))
+    expect(video.currentTime).toBe(3)
+  })
+
   it('respeta la posición elegida mientras se carga la mesa', async () => {
     const { container } = render(<TutorialVideoPlayer tutorial={recording('first-game')} onClose={jest.fn()} />)
     await screen.findByText('En Inicio')
@@ -183,6 +193,75 @@ describe('TutorialVideoPlayer', () => {
     fireEvent(video, new Event('webkitendfullscreen'))
     expect(video.controls).toBe(false)
     expect(track.mode).toBe('disabled')
+  })
+
+  it.each([true, false])('recupera los controles tras salir o fallar el modo de pantalla completa (%s)', async allowed => {
+    const { container } = render(<TutorialVideoPlayer tutorial={recording('register')} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    const enter = jest.fn(async () => {
+      if (!allowed) throw new Error('No disponible')
+    })
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+    Object.defineProperty(video, 'requestFullscreen', { value: enter })
+    try {
+      fireEvent.loadedMetadata(video)
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pantalla completa' })))
+      expect(enter).toHaveBeenCalledTimes(1)
+      if (allowed) {
+        Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: video })
+        fireEvent(video, new Event('fullscreenchange'))
+        expect(video.controls).toBe(true)
+        Reflect.deleteProperty(document, 'fullscreenElement')
+        fireEvent(video, new Event('fullscreenchange'))
+      } else {
+        expect(screen.queryByRole('button', { name: 'Pantalla completa' })).toBeNull()
+      }
+      expect(video.controls).toBe(false)
+    } finally {
+      Reflect.deleteProperty(document, 'fullscreenEnabled')
+      Reflect.deleteProperty(document, 'fullscreenElement')
+    }
+  })
+
+  it('al volver a reproducir empieza desde el primer paso', () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={recording('install')} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    fireEvent.ended(video)
+    fireEvent.click(screen.getByRole('button', { name: 'Ver de nuevo' }))
+    expect(video.currentTime).toBe(0)
+    expect(video.play).toHaveBeenCalled()
+  })
+
+  it('conserva un salto y la orden de reproducir si los metadatos llegan tarde', async () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={recording('first-game')} onClose={jest.fn()} />)
+    await screen.findByText('En Inicio')
+    fireEvent.click(screen.getByRole('button', { name: /Parte 2/ }))
+    const video = container.querySelector('video')!
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    const selected = video.currentTime
+    expect(selected).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Reproducir con voz' }))
+    video.currentTime = 0
+    fireEvent.loadedMetadata(video)
+    expect(video.currentTime).toBe(selected)
+    expect(video.play).toHaveBeenCalled()
+  })
+
+  it('pausa el vídeo al desplegar la transcripción y conserva el paso si falla el vídeo', () => {
+    const { container } = render(<TutorialVideoPlayer tutorial={recording('register')} onClose={jest.fn()} />)
+    const video = container.querySelector('video')!
+    video.pause = jest.fn()
+    const details = container.querySelector('details')!
+    fireEvent.playing(video)
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    expect(video.pause).toHaveBeenCalledTimes(1)
+    fireEvent.pause(video)
+    details.open = false
+    fireEvent(details, new Event('toggle'))
+    fireEvent.error(video)
+    expect(details.open).toBe(true)
+    expect(screen.getByRole('button', { name: /10 dígitos/ })).toBeDisabled()
   })
 
   it('permite reintentar si el navegador bloquea el audio', async () => {

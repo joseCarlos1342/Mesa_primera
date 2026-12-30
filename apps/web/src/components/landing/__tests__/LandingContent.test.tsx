@@ -407,6 +407,21 @@ describe('LandingContent', () => {
     dialog.focus()
     fireEvent.keyDown(dialog, { key: 'Tab' })
     expect(dialog).toHaveFocus()
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+    expect(back).toHaveFocus()
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+    expect(back).toHaveFocus()
+  })
+
+  it('abre la guía siguiente solo al solicitarla al final del vídeo', async () => {
+    render(<LandingContent />)
+    fireEvent.click(screen.getByRole('button', { name: /abrir tutorial: cómo instalar la app/i }))
+    const current = screen.getByRole('dialog')
+    fireEvent.ended(current.querySelector('video')!)
+    const next = within(current).getByRole('button', { name: /otra guía/i })
+    const title = next.textContent!.split(' · ')[1]!
+    await act(async () => { fireEvent.click(next) })
+    expect(screen.getByRole('dialog', { name: title })).not.toBe(current)
   })
 
   it('muestra 8 tarjetas con póster real y oculta la transferencia desactivada', () => {
