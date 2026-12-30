@@ -10,7 +10,9 @@ jest.mock('@/app/actions/wallet', () => ({
 }))
 
 jest.mock('../../wallet/wallet-updates', () => ({
-  WalletUpdates: ({ sync }: { sync: { updatedAt: string } }) => <span>{sync.updatedAt}</span>,
+  WalletUpdates: ({ sync, onBalanceChange }: { sync: { updatedAt: string }; onBalanceChange?: () => void }) => (
+    <button type="button" onClick={onBalanceChange}>{sync.updatedAt}</button>
+  ),
 }))
 
 jest.mock('../../wallet/TransactionModal', () => ({
@@ -138,6 +140,16 @@ describe('PlayerDashboard', () => {
       expect(mockGetWalletData).toHaveBeenCalledTimes(1)
       expect(screen.getByText('Bienvenida a Beta 1')).toBeInTheDocument()
     })
+  })
+
+  it('vuelve a consultar saldo y recibos tras recuperarse de un fallo inicial', async () => {
+    mockGetWalletData.mockRejectedValueOnce(new Error('sin red')).mockResolvedValueOnce(initialData as never)
+      .mockResolvedValueOnce({ ...initialData, sync: { ...initialData.sync, updatedAt: 'revisión posterior' } } as never)
+    render(<PlayerDashboard />)
+    fireEvent.click(await screen.findByRole('button', { name: /reintentar/i }))
+    fireEvent.click(await screen.findByText(initialData.sync.updatedAt))
+    expect(await screen.findByText('revisión posterior')).toBeInTheDocument()
+    expect(mockGetWalletData).toHaveBeenCalledTimes(3)
   })
 
   it('trata el cero real con lista vacía como éxito', () => {

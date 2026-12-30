@@ -106,11 +106,14 @@ export function useLobbyBalance(userId: string | undefined, update: (cents: numb
 }
 
 /** Las páginas de servidor vuelven a cargar saldo, cupos y recibos como un conjunto. */
-export function WalletUpdates({ sync }: { sync: Revision }) {
+export function WalletUpdates({ sync, onBalanceChange }: { sync: Revision; onBalanceChange?: () => void }) {
   const router = useRouter()
   useConfirmedChanges<Balance | History>(sync.userId, 'movementId' in sync ? readLatest : readBalance, value => {
     if ('movementId' in sync && 'movementId' in value && sync.movementId !== value.movementId) router.refresh()
-    if ('updatedAt' in sync && 'updatedAt' in value && sync.updatedAt !== value.updatedAt) router.refresh()
+    if ('updatedAt' in sync && 'updatedAt' in value && sync.updatedAt !== value.updatedAt) {
+      if (onBalanceChange) onBalanceChange()
+      else router.refresh()
+    }
   })
   return null
 }

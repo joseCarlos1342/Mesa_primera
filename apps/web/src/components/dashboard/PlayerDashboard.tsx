@@ -138,7 +138,7 @@ export function PlayerDashboard({ initialData, initialAccessError, stats }: Play
               </>
             )}
           >
-            {snapshot.sync && <WalletUpdates sync={snapshot.sync} />}
+            {snapshot.sync && <WalletUpdates sync={snapshot.sync} onBalanceChange={normalizeSnapshot(initialData) ? undefined : load} />}
             {balanceActions}
           </BalancePanel>
         ) : (
