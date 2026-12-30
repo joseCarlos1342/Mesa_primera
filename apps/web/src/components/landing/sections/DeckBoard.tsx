@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, ChevronRight, Smartphone } from 'lucide-react'
+import { ChevronRight, Smartphone } from 'lucide-react'
 import { PlayingCard } from '../PlayingCard'
 import {
   CARD_POINTS,
@@ -44,8 +44,22 @@ function useActiveStep(rootRef: React.RefObject<HTMLElement | null>): BoardStep 
       },
       { rootMargin: '-45% 0px -45% 0px' },
     )
-    targets.forEach((target) => observer.observe(target))
-    return () => observer.disconnect()
+    // En móvil cada ejemplo lleva sus propias cartas. La baraja se ve siempre completa.
+    const desktop = window.matchMedia?.('(min-width: 64rem)')
+    const syncBoard = () => {
+      if (desktop && !desktop.matches) {
+        observer.disconnect()
+        setStep('deal')
+      } else {
+        targets.forEach(target => observer.observe(target))
+      }
+    }
+    syncBoard()
+    desktop?.addEventListener('change', syncBoard)
+    return () => {
+      desktop?.removeEventListener('change', syncBoard)
+      observer.disconnect()
+    }
   }, [rootRef])
 
   return step
@@ -69,16 +83,19 @@ export function DeckBoardGrid({ step }: { step: BoardStep }) {
       aria-label="Baraja española de 28 cartas: cuatro palos del As al 7 con sus puntos oficiales"
     >
       <div className="grid grid-cols-[3.1rem_repeat(7,minmax(0,1fr))] gap-x-1 gap-y-2 sm:grid-cols-[4rem_repeat(7,minmax(0,1fr))] sm:gap-x-2 lg:gap-x-2.5 lg:gap-y-3">
-        <span aria-hidden="true" />
+        <span aria-hidden="true" className="flex flex-col text-[15px] font-semibold leading-[1.4] text-brand-gold-light sm:text-[16px] sm:leading-[21px]">
+          <span>Carta</span>
+          <span className="text-text-premium">Puntos</span>
+        </span>
         {RANKS.map((rank) => (
           <span
             key={rank}
             aria-hidden="true"
             data-lit={litRanks.has(rank) || undefined}
-            className={`${styles.colHead} flex flex-col items-center leading-none text-[#c5a059]`}
+            className={`${styles.colHead} flex flex-col items-center leading-none text-brand-gold-light`}
           >
-            <span className="font-display text-sm font-bold sm:text-base">{rankLabel(rank)}</span>
-            <span className="mt-1 font-mono text-xs tabular-nums text-text-secondary sm:text-[0.8rem]">{CARD_POINTS[rank]}</span>
+            <span className="font-display text-[17px] font-bold leading-[21px] sm:text-base">{rankLabel(rank)}</span>
+            <span className="font-mono text-[15px] leading-[21px] tabular-nums text-text-premium sm:text-base">{CARD_POINTS[rank]}</span>
           </span>
         ))}
 
@@ -87,7 +104,7 @@ export function DeckBoardGrid({ step }: { step: BoardStep }) {
             <span
               aria-hidden="true"
               data-lit={litSuits.has(suit) || undefined}
-              className={`${styles.rowHead} self-center text-[0.68rem] font-bold text-[#c5a059] sm:text-xs sm:uppercase sm:tracking-[0.08em]`}
+              className={`${styles.rowHead} self-center text-[15px] font-semibold text-brand-gold-light sm:text-base`}
             >
               {SUIT_LABEL[suit]}
             </span>
@@ -116,27 +133,27 @@ export function DeckBoardGrid({ step }: { step: BoardStep }) {
   )
 }
 
-function InstallHint({ onClick, className }: { onClick: () => void; className: string }) {
+function InstallHint({ onClick, className }: { onClick: (button: HTMLButtonElement) => void; className: string }) {
   return (
     <button
       type="button"
-      onClick={onClick}
-      className={`group w-full max-w-sm items-center gap-4 rounded-sm border-t border-[#8b6b2e]/50 pt-5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${className}`}
+      onClick={event => onClick(event.currentTarget)}
+      className={`group w-full max-w-sm items-center gap-4 rounded-sm border-t border-border-brass/50 pt-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light ${className}`}
     >
       <Smartphone className="h-7 w-7 shrink-0 text-brand-gold" strokeWidth={1.5} aria-hidden="true" />
       <span className="min-w-0 flex-1">
         <span className="block text-base font-semibold text-text-premium transition-colors group-hover:text-brand-gold-light">
-          Disponible como app.
+          Disponible como app
         </span>
-        <span className="mt-0.5 block text-sm text-[#bdb7a6]">Ver tutorial de instalación para navegador</span>
+        <span className="mt-0.5 block text-sm text-text-muted-warm">Cómo instalarla en tu celular</span>
       </span>
-      <ChevronRight className="h-5 w-5 shrink-0 text-[#bdb7a6] transition-transform group-hover:translate-x-1" aria-hidden="true" />
+      <ChevronRight className="h-5 w-5 shrink-0 text-text-muted-warm transition-transform motion-safe:group-hover:translate-x-1" aria-hidden="true" />
     </button>
   )
 }
 
 interface DeckBoardProps {
-  readonly onInstallHint: () => void
+  readonly onInstallHint: (button: HTMLButtonElement) => void
 }
 
 export function DeckBoard({ onInstallHint }: DeckBoardProps) {
@@ -145,67 +162,62 @@ export function DeckBoard({ onInstallHint }: DeckBoardProps) {
 
   return (
     <div ref={rootRef} className={`${styles.felt} ${styles.rim} relative`}>
-      <div className="mx-auto grid max-w-[90rem] grid-cols-1 gap-x-12 px-5 pb-16 pt-20 sm:px-8 sm:pt-24 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:px-14 lg:pb-0 lg:pt-0 xl:gap-x-20">
+      <div className="mx-auto grid max-w-[90rem] grid-cols-1 gap-x-12 px-5 pb-16 pt-20 sm:max-lg:max-w-[37rem] sm:px-8 sm:pt-24 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:px-14 lg:pb-0 lg:pt-0 xl:gap-x-20">
         {/* ═══ Hero ═══ */}
         <section
           id="inicio"
           data-board-step="deal"
           aria-labelledby="hero-title"
-          className="flex flex-col justify-center lg:col-start-1 lg:row-start-1 lg:min-h-[100svh] lg:pt-20"
+          className={`${styles.hero} flex flex-col justify-center lg:col-start-1 lg:row-start-1 lg:min-h-[100svh] lg:pt-20`}
         >
           <h1
             id="hero-title"
-            className="font-display font-bold leading-[0.95] tracking-[-0.02em] text-text-premium [font-size:clamp(2.6rem,7.4vw,6rem)]"
+            className="font-display font-bold leading-none tracking-[-0.02em] text-text-premium [font-size:clamp(2rem,11.5vw,3.2rem)] lg:[font-size:clamp(2.5rem,5.7vw_-_0.75rem,4.5rem)]"
           >
             Primera Riverada
             <span className="mt-1 block italic text-brand-gold-light">los 4 Ases</span>
           </h1>
 
-          <p className="mt-5 max-w-[34ch] text-base leading-relaxed text-[#d9d3bf] sm:text-lg md:mt-6 md:text-xl">
-            Practica la Primera Riverada de Neiva en tu celular. La Beta 1 gratuita usa fichas de prueba sin valor en dinero.
+          <p className="mt-4 max-w-[36ch] text-pretty text-base leading-[1.42] text-text-body-warm md:mt-6 md:text-xl">
+            Practica con el club de Neiva en tu celular. La Beta 1 gratuita usa fichas de prueba sin valor en dinero.
           </p>
-          <p>
-            <a href="#promo" className="inline-flex min-h-11 items-center font-semibold text-brand-gold-light underline underline-offset-4">
-              Ver límites de la beta
+
+          <Link
+            id="hero-cta"
+            data-landing-register
+            href="/register/player"
+            className="mt-5 inline-flex min-h-14 w-full items-center justify-center rounded-lg bg-brand-gold px-6 text-lg font-bold text-text-on-primary hover:bg-brand-gold-light active:bg-brand-gold-dark focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-gold-light sm:w-fit md:mt-8"
+          >
+            Crear cuenta gratis
+          </Link>
+          <p className="mt-1 flex flex-wrap justify-center gap-x-3 font-semibold text-brand-gold-light underline-offset-4 sm:justify-start">
+            <a href="#promo" className="inline-flex min-h-11 items-center underline hover:text-text-premium">
+              Ver límites de la Beta 1
             </a>
-            <a href="#video" className="ml-5 inline-flex min-h-11 items-center font-semibold text-brand-gold-light underline underline-offset-4">Ver videos</a>
+            <a href="#video" className="inline-flex min-h-11 items-center underline hover:text-text-premium">
+              Ver videos
+            </a>
           </p>
 
-          <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 md:mt-9">
-            <Link
-              id="hero-cta"
-              href="/register/player"
-              className="group inline-flex min-h-[3.25rem] items-center gap-2.5 rounded-lg bg-brand-gold px-6 text-lg font-bold sm:px-7 text-[#0a0a0a] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.7)] transition-colors duration-200 hover:bg-brand-gold-light active:bg-brand-gold-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a2c20]"
-            >
-              Crear cuenta gratis
-              <ArrowRight className="h-5 w-5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
-            </Link>
-            <Link
-              href="/login/player"
-              className="inline-flex min-h-11 items-center text-lg font-semibold text-text-premium underline decoration-brand-gold/50 underline-offset-[6px] transition-colors hover:text-brand-gold-light hover:decoration-brand-gold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold-light rounded"
-            >
-              Iniciar sesión
-            </Link>
-          </div>
-
-          <InstallHint onClick={onInstallHint} className="mt-10 hidden lg:flex" />
+          <InstallHint onClick={onInstallHint} className="mt-7 hidden lg:flex" />
         </section>
 
         {/* ═══ Tablero (fijo en desktop mientras se leen las manos) ═══ */}
-        <div className="mt-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0">
+        <div className="mt-5 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0">
           <div className="lg:sticky lg:top-0 lg:flex lg:h-[100svh] lg:items-center lg:pt-16">
             <div className="mx-auto w-full lg:max-w-[calc((100svh-9rem)*1.18)]">
               <DeckBoardGrid step={step} />
             </div>
           </div>
-          <InstallHint onClick={onInstallHint} className="mt-10 flex lg:hidden" />
+          <InstallHint onClick={onInstallHint} className="mt-7 flex lg:hidden" />
         </div>
 
         {/* ═══ Cómo se gana ═══ */}
         <section
           id="como-se-gana"
+          tabIndex={-1}
           aria-labelledby="como-se-gana-title"
-          className="mt-20 lg:col-start-1 lg:row-start-2 lg:mt-0 lg:pb-[14svh]"
+          className="mt-14 scroll-mt-20 md:scroll-mt-24 lg:col-start-1 lg:row-start-2 lg:mt-0 lg:pb-[14svh]"
         >
           <h2
             id="como-se-gana-title"
@@ -213,31 +225,29 @@ export function DeckBoard({ onInstallHint }: DeckBoardProps) {
           >
             Cómo se <span className="italic text-brand-gold-light">gana</span>
           </h2>
-          <p className="mt-4 max-w-[38ch] text-lg leading-relaxed text-[#d9d3bf]">
-            Cada jugador arma una mano de cuatro cartas. Primero se compara la combinación; solo entre manos del mismo tipo
-            se comparan los puntos.
+          <p className="mt-4 max-w-[38ch] text-base leading-relaxed text-text-body-warm md:text-lg">
+            Cada mano tiene cuatro cartas. Gana la mejor combinación. Si dos manos son del mismo tipo, gana la de más puntos.
           </p>
 
-          <ol className="mt-10 list-none space-y-14 p-0 lg:mt-0 lg:space-y-0">
+          <ol className="mt-7 list-none divide-y divide-border-brass/50 p-0 lg:mt-0 lg:divide-y-0">
             {TEACHING_HANDS.map((hand, index) => (
               <li
                 key={hand.kind}
                 data-board-step={hand.kind}
-                className="lg:flex lg:min-h-[78svh] lg:flex-col lg:justify-center"
+                className="py-6 first:pt-0 lg:flex lg:min-h-[56svh] lg:flex-col lg:justify-center lg:py-0"
               >
                 <article aria-labelledby={`mano-${hand.kind}`}>
-                  <p className="flex items-baseline gap-3 text-sm font-bold uppercase tracking-[0.1em] text-[#c5a059]">
-                    <span>Mano {index + 1} de 4</span>
-                    <span className="h-px flex-1 bg-[#8b6b2e]/50" aria-hidden="true" />
+                  <p className="text-base font-semibold text-brand-gold-light">
+                    Mano {index + 1} de {TEACHING_HANDS.length}
                   </p>
                   <h3
                     id={`mano-${hand.kind}`}
-                    className="mt-3 font-display text-4xl font-bold text-text-premium md:text-[2.75rem]"
+                    className="mt-1 font-display text-4xl font-bold text-text-premium md:text-[2.75rem]"
                   >
                     {hand.title}
                   </h3>
                   <p className="mt-3 max-w-[36ch] text-xl leading-snug text-text-premium">{hand.rule}</p>
-                  <p className="mt-2 text-base text-[#bdb7a6]">{hand.example}</p>
+                  <p className="mt-2 text-base text-text-muted-warm">{hand.example}</p>
 
                   {/* En móvil cada mano lleva sus propias cartas; en desktop las muestra el tablero. */}
                   <div className="mt-6 flex gap-2 sm:gap-3 lg:hidden">
@@ -255,7 +265,7 @@ export function DeckBoard({ onInstallHint }: DeckBoardProps) {
             ))}
           </ol>
 
-          <p className="mt-14 text-base text-[#d9d3bf] lg:mt-0">
+          <p className="mt-4 text-base text-text-body-warm lg:mt-0">
             ¿Empates, apuestas y pozos?{' '}
             <Link
               href="/rules"
