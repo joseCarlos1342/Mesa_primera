@@ -66,16 +66,16 @@ describe('TutorialVideoPlayer', () => {
 
     expect(await screen.findByRole('button', { name: /Escribe tu número de celular/ })).toBeInTheDocument()
     expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Escribe tu número de celular')
-    expect(screen.getByText('Paso 1 de 5')).toBeInTheDocument()
+    expect(screen.getByText('Instrucción 1 de 5')).toBeInTheDocument()
     expect(screen.getByTestId('tutorial-caption-text').className).not.toContain('line-clamp')
   })
 
   it('muestra la plataforma del paso grabado y conserva el salto desde la barra', async () => {
     const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('install')} onClose={jest.fn()} />)
-    expect(await screen.findByText('Paso 1 de 6 · Android · Chrome')).toBeInTheDocument()
+    expect(await screen.findByText('Instrucción 1 de 6 · Android · Chrome')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Paso 5: Instrucción 5' }))
     expect(container.querySelector('video')?.currentTime).toBe(4)
-    expect(screen.getByRole('status')).toHaveTextContent('Paso 5 de 6 · iPhone · Safari')
+    expect(screen.getByRole('status')).toHaveTextContent('Instrucción 5 de 6 · iPhone · Safari')
     expect(screen.getByRole('button', { name: 'Paso 5: Instrucción 5' })).toHaveAttribute('aria-current', 'step')
     expect(screen.queryByText(/grabado en la app real/i)).not.toBeInTheDocument()
   })
@@ -87,9 +87,9 @@ describe('TutorialVideoPlayer', () => {
     let video = container.querySelector('video') as HTMLVideoElement
     setTime(video, 6)
     expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Un texto largo que ocupa dos líneas del bloque')
-    expect(screen.getByText('Paso 2 de 19')).toBeInTheDocument()
+    expect(screen.getByText('Instrucción 2 de 19')).toBeInTheDocument()
     setTime(video, 20)
-    expect(screen.getByText('Paso 2 de 19')).toBeInTheDocument()
+    expect(screen.getByText('Instrucción 2 de 19')).toBeInTheDocument()
 
     act(() => { fireEvent.ended(video) })
     const phone = screen.getByTestId('tutorial-phone')
@@ -99,7 +99,7 @@ describe('TutorialVideoPlayer', () => {
     expect(video.querySelector('source')).toHaveAttribute('src', '/tutorials/first-game-2.mp4')
     expect(video).not.toHaveAttribute('poster')
     expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Sala de espera')
-    expect(screen.getByText('Paso 3 de 19')).toBeInTheDocument()
+    expect(screen.getByText('Instrucción 3 de 19')).toBeInTheDocument()
 
     // El último tramo no avanza más.
     act(() => { fireEvent.ended(video) })
@@ -119,7 +119,7 @@ describe('TutorialVideoPlayer', () => {
     expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent(/En Inicio toca/)
     setTime(video, 13)
     expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent(/Un texto largo/)
-    expect(screen.getByRole('status')).toHaveTextContent('Paso 2')
+    expect(screen.getByRole('status')).toHaveTextContent('Instrucción 2')
   })
 
   it('respeta el tiempo del video antes del primer subtítulo', async () => {
@@ -127,7 +127,7 @@ describe('TutorialVideoPlayer', () => {
     const { container } = render(<TutorialVideoPlayer tutorial={getTutorialDefinition('login')} onClose={jest.fn()} />)
     await screen.findByRole('button', { name: /Inicio tardío/ })
     setTime(container.querySelector('video')!, 1)
-    expect(screen.getByRole('status')).toHaveTextContent('Paso 1')
+    expect(screen.getByRole('status')).toHaveTextContent('Instrucción 1')
     expect(screen.getByTestId('tutorial-caption-text')).toHaveTextContent('Inicio tardío')
   })
 
@@ -179,7 +179,7 @@ describe('TutorialVideoPlayer', () => {
     const video = container.querySelector('video') as HTMLVideoElement
     fireEvent.click(screen.getByRole('button', { name: /un texto largo/i }))
     expect(video.currentTime).toBe(4)
-    expect(screen.getByText('Paso 2 de 19')).toBeInTheDocument()
+    expect(screen.getByText('Instrucción 2 de 19')).toBeInTheDocument()
 
     // Otro tramo: cambia de video y busca al cargar los metadatos.
     fireEvent.click(screen.getByRole('button', { name: /sala de espera/i }))
@@ -187,7 +187,7 @@ describe('TutorialVideoPlayer', () => {
     const next = container.querySelector('video') as HTMLVideoElement
     fireEvent.loadedMetadata(next)
     expect(next.currentTime).toBe(0)
-    expect(screen.getByText('Paso 3 de 19')).toBeInTheDocument()
+    expect(screen.getByText('Instrucción 3 de 19')).toBeInTheDocument()
     fireEvent.loadedMetadata(next)
   })
 

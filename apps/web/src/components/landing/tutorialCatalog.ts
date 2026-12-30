@@ -53,6 +53,14 @@ function video(key: string, segments: ReadonlyArray<readonly [SegmentOrientation
 // stepCount y las duraciones deben coincidir con captions/<key>.json de esa carpeta.
 export const TUTORIAL_CATALOG = [
   {
+    key: 'register',
+    title: 'Cómo registrarte',
+    description: 'Crea tu cuenta con tu nombre, apodo y celular.',
+    stepCount: 6,
+    orientation: 'portrait',
+    video: video('register', [['portrait', 16.8]]),
+  },
+  {
     key: 'install',
     title: 'Cómo instalar la app',
     description: 'Agrega Mesa Primera a tu celular, en Android o iPhone.',
@@ -63,14 +71,6 @@ export const TUTORIAL_CATALOG = [
     ],
     orientation: 'portrait',
     video: video('install', [['portrait', 16.4]]),
-  },
-  {
-    key: 'register',
-    title: 'Cómo registrarte',
-    description: 'Crea tu cuenta con tu nombre, apodo y celular.',
-    stepCount: 6,
-    orientation: 'portrait',
-    video: video('register', [['portrait', 16.8]]),
   },
   {
     key: 'login',

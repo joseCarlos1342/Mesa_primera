@@ -144,13 +144,8 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
   return (
     <>
       <div data-testid="tutorial-player" className={styles.tutorialPanel}>
-        <div className="hidden md:col-start-1 md:row-start-1 md:block">
-          <p className="text-sm font-bold tracking-wide text-brand-gold">Primera Riverada los 4 Ases · Tutorial</p>
-          <p aria-hidden="true" className="mt-1 font-display text-4xl font-bold leading-tight text-text-premium">{tutorial.title}</p>
-        </div>
-
         {segments.length > 1 && (
-          <div role="group" aria-label="Partes del tutorial" className="order-last flex flex-wrap justify-center gap-2 md:col-start-1 md:row-start-2 md:justify-start">
+          <div role="group" aria-label="Partes del tutorial" className="order-last flex flex-wrap justify-center gap-2 md:col-start-1 md:row-start-1 md:justify-start">
             {segments.map((item, index) => (
               <button
                 key={item.src}
@@ -172,7 +167,7 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
         <div
           data-testid="tutorial-phone"
           data-orientation={segment.orientation}
-          className={`${styles.tutorialPhone} rounded-[2rem] border border-brand-gold-dark bg-[#120806] p-2 shadow-xl md:col-start-2 md:row-span-4 md:row-start-1 md:place-self-center`}
+          className={`${styles.tutorialPhone} rounded-[2rem] border border-brand-gold-dark bg-[#120806] p-2 shadow-xl md:col-start-2 md:row-span-3 md:row-start-1 md:place-self-center`}
         >
           <div data-testid="tutorial-screen" className={`relative block overflow-hidden bg-[#0a0a0a] ${frame.screen}`}>
             <video
@@ -203,10 +198,10 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
           id="tutorial-caption"
           role="status"
           aria-live="polite"
-          className="w-full max-w-xl px-2 text-center md:col-start-1 md:row-start-3 md:self-center md:px-0 md:text-left"
+          className="w-full max-w-xl px-2 text-center md:col-start-1 md:row-start-2 md:self-center md:px-0 md:text-left"
         >
           <p className="text-sm font-semibold text-brand-gold-light">
-            {stepNumber ? `Paso ${stepNumber} de ${tutorial.stepCount}${platform ? ` · ${platform}` : ''}` : `${tutorial.stepCount} pasos`}
+            {stepNumber ? `Instrucción ${stepNumber} de ${tutorial.stepCount}${platform ? ` · ${platform}` : ''}` : `${tutorial.stepCount} pasos`}
           </p>
           <p
             data-testid="tutorial-caption-text"
@@ -216,7 +211,7 @@ export function TutorialVideoPlayer({ tutorial, onClose }: TutorialVideoPlayerPr
           </p>
         </div>
 
-        <ol aria-label="Pasos del tutorial" className="hidden md:col-start-1 md:row-start-4 md:flex">
+        <ol aria-label="Pasos del tutorial" className="hidden md:col-start-1 md:row-start-3 md:flex">
           {steps.map(({ index, cue, cueNo }, n) => {
             const active = index === segmentIndex && cueNo === cueIndex
             const fraction = active
