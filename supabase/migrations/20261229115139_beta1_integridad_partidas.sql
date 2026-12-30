@@ -74,14 +74,22 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
       greatest(a.net,b.net) AS gain, greatest(a.last_entry,b.last_entry) AS last_entry,
       CASE WHEN a.net>b.net THEN a.paid_at ELSE b.paid_at END AS paid_at
     FROM players a JOIN players b ON a.id=b.id AND a.user_id<b.user_id
+  ), chronology AS (
+    -- beta_one_send_per_player garantiza como máximo un débito por ganador.
+    -- El corte del retorno es ese envío, aunque se jueguen más manos antes
+    -- del barrido. Las demás señales conservan el historial de siete días.
+    SELECT r.*, r.won IS NOT NULL AND r.paid_at IS NOT NULL
+      AND (d.id IS NULL OR r.last_entry<d.sequence) AS prior_payout
+    FROM results r LEFT JOIN public.ledger d ON d.type='demo_transfer' AND d.direction='debit'
+      AND d.user_id=CASE r.won WHEN 1 THEN r.p1 WHEN 2 THEN r.p2 END
   ), pairs AS (
     SELECT p1,p2,count(*) AS games,max(ended) AS latest,count(*) FILTER (WHERE seats=7) AS full_games,
       count(*) FILTER (WHERE won=1) AS wins1,count(*) FILTER (WHERE won=2) AS wins2,
-      sum(gain) FILTER (WHERE won IS NOT NULL AND paid_at IS NOT NULL) AS net_won,
-      max(paid_at) FILTER (WHERE won IS NOT NULL) AS last_payout,
-      max(last_entry) FILTER (WHERE won IS NOT NULL) AS last_sequence,
-      count(paid_at) FILTER (WHERE won IS NOT NULL) AS payouts
-    FROM results GROUP BY p1,p2
+      sum(gain) FILTER (WHERE prior_payout) AS net_won,
+      max(paid_at) FILTER (WHERE prior_payout) AS last_payout,
+      max(last_entry) FILTER (WHERE prior_payout) AS last_sequence,
+      count(*) FILTER (WHERE prior_payout) AS payouts
+    FROM chronology GROUP BY p1,p2
   )
   SELECT p.p1,p.p2,p.games,a.hands,b.hands,
     round(100.0*p.games/least(a.hands,b.hands),1),

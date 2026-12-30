@@ -280,6 +280,32 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- Una victoria posterior al primer envío no borra la secuencia ya completada.
+BEGIN;
+SELECT qa.send(3,10);
+SELECT qa.send(10,4);
+SELECT qa.hand(3,4,3,100000);
+DO $$ DECLARE result jsonb:=public.scan_game_integrity(); BEGIN
+  IF result IS DISTINCT FROM '{"created":1,"critical":1}'::jsonb
+    OR NOT EXISTS (SELECT FROM public.server_alerts WHERE metadata->>'player_3'=qa.uid(10)::text) THEN
+    RAISE EXCEPTION 'Una victoria posterior ocultó el retorno de fichas %',result;
+  END IF;
+END $$;
+ROLLBACK;
+
+-- El premio posterior tampoco puede financiar retrospectivamente los envíos.
+BEGIN;
+SELECT qa.send(3,10,200000);
+SELECT qa.send(10,4,200000);
+SELECT qa.hand(3,4,3,100000);
+DO $$ BEGIN
+  PERFORM public.scan_game_integrity();
+  IF EXISTS (SELECT FROM public.server_alerts WHERE metadata->>'player_3'=qa.uid(10)::text) THEN
+    RAISE EXCEPTION 'El retorno usó ganancias posteriores al primer envío';
+  END IF;
+END $$;
+ROLLBACK;
+
 -- Una cuenta solo puede enviar una vez. Probar variantes en transacciones separadas.
 BEGIN;
 SELECT qa.send(10,4);
