@@ -17,6 +17,7 @@ En Beta 1, la admisión requiere campaña activa, filtro de alta y el modo de re
 | Ruta | Descripción | Estado |
 |---|---|---|
 | `/` | Landing / entrada principal | Activa |
+| `/jugar` | QR anterior del club. Las visitas GET y HEAD redirigen a `/` sin parámetros para respetar el estado de la campaña y la sesión. | Redirección temporal 307 |
 | `/privacy` | Política de privacidad | Activa |
 | `/terms` | Términos y condiciones | Activa |
 | `/rules` | Reglas públicas | Activa |

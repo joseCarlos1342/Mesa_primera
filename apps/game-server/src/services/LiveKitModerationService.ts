@@ -1,4 +1,4 @@
-import { RoomServiceClient } from "livekit-server-sdk";
+import { RoomServiceClient, TrackSource } from "livekit-server-sdk";
 
 import { betaVoiceOrigin } from "./beta-integrations";
 
@@ -77,8 +77,15 @@ export class LiveKitModerationService {
       );
       const complete = tracks.every(track => track.status === "fulfilled");
       if (!muted && !complete) return false;
+      // LiveKit sustituye los permisos completos. Al silenciar se conserva la escucha.
       await roomService.updateParticipant(roomName, identity, {
-        permission: { canPublish: !muted },
+        permission: {
+          canSubscribe: true,
+          canPublish: !muted,
+          canPublishSources: muted ? [] : [TrackSource.MICROPHONE],
+          canPublishData: false,
+          canUpdateMetadata: false,
+        },
       });
       return complete;
     } catch (error) {

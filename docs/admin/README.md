@@ -386,7 +386,7 @@ La ruta `/admin/recovery` permite investigar incidentes de recuperación que ya 
 - conciliar refunds pendientes con confirmación, motivo e idempotencia;
 - reconocer un `manual_review` y exportar el resultado filtrado a CSV.
 
-**El cierre de incidentes nuevos está bloqueado.** Aunque se hayan conciliado las devoluciones, conservar el caso en revisión y escalarlo con su referencia. La [RPC de cierre](ADMIN_TECHNICAL.md#admin-recoveryts) solo devuelve un cierre anterior al repetir la misma operación.
+**El cierre de incidentes nuevos está bloqueado.** Después de marcar el caso como revisado, el panel muestra el motivo del bloqueo y una referencia para soporte. Usar la referencia del incidente o, si aún no está disponible, la de la partida. Aunque se hayan conciliado las devoluciones, conservar el caso en revisión. La [RPC de cierre](ADMIN_TECHNICAL.md#admin-recoveryts) solo devuelve un cierre anterior al repetir la misma operación.
 
 Los contadores corresponden al resultado filtrado y los refunds de la página actual. Un crash puede no tener replay; ese estado se informa explícitamente. Las acciones operativas solo aceptan incidentes terminales y aplican controles de autorización, auditoría, idempotencia y rate limit.
 

@@ -2,13 +2,13 @@
 
 ## Estado de la campaña
 
-**Último parte operativo del 17 de diciembre de 2026, consolidado el 28 de diciembre.** El registro de apertura anticipada corresponde a `beta1-demo`. Las versiones siguientes identifican las comprobaciones de ese día. Antes de intervenir, identificar las revisiones que están sirviendo tráfico y conservar los datos de reversión de forma privada.
+**Última comprobación de despliegue del 31 de diciembre de 2026.** El acceso anticipado comenzó el 17 de diciembre. Antes de intervenir, identificar las revisiones que están sirviendo tráfico y conservar los datos de reversión de forma privada.
 
 | Componente | Evidencia del corte | Pendiente en destino |
 |---|---|---|
-| Web y acceso | Promoción inicial de `a1e07aa` y actualización a `daf4afce`. Alta con teléfono y filtro de admisión, primer dispositivo y acceso administrativo con segundo factor. | Confirmar la web publicada y completar el flujo desde cero con una cuenta nueva. |
-| Motor y puente | Se preparó el puente en `a1e07aa`. El motor beta de esa revisión respondió por WebSocket con TLS. Se detuvo la instalación estable. | Cotejar las dos versiones, medir coordinación y alarmas con jugadores, y probar la reversión. |
-| Supabase | Respaldo cifrado de PostgreSQL y Storage restaurado en aislamiento. Historial de desarrollo separado. Se aplicaron 31 migraciones hasta `20261216195121`. La primera bienvenida se concilió sin diferencias. | Comparar el inventario antes de nuevos cambios. Conservar aparte el [histórico de abril](../finance/ledger-duplicados-2026-04.md). |
+| Web y acceso | El dominio principal y www correspondían a `ba4defb3` de `beta1-demo`. La portada y el registro respondieron y las rutas privadas exigieron sesión. | Completar un registro nuevo por teléfono y comprobar el regreso en el mismo equipo. |
+| Motor y puente | Se comprobó la revisión `ba4defb3` en el despliegue del motor y el puente. El motor respondió por HTTPS y WebSocket. | Medir coordinación y alarmas con jugadores y probar la reversión. |
+| Supabase | Se aplicaron siete migraciones hasta `20261229131407`. La copia cifrada previa al lote se restauró con los tres archivos de Storage en una instancia aislada. | Programar la siguiente copia para cubrir la actividad posterior y comprobar su restauración. |
 | Aforo | Se configuraron tres mesas de siete plazas. | Empezar por una mano con tres personas y reconexión. Después medir 21 jugadores simultáneos. |
 
 [Seguimiento de la campaña](../product/BETA1_SEGUIMIENTO.md#próximos-bloques-y-criterio-de-apertura) · [Corte y reversión](vps_actualizacion_motor.md#beta-1) · [Pendientes por edición](../README.md).

@@ -214,7 +214,9 @@ Cada ejecución escribe en `coverage/e2e/<commit>/<ejecución>/` los nombres, re
 
 ### Permisos de voz con el SDK instalado
 
-Ejecutar `pnpm --filter web exec jest --runInBand --runTestsByPath src/app/api/livekit/__tests__/route.test.ts`. Dos [casos de la ruta de voz](../../apps/web/src/app/api/livekit/__tests__/route.test.ts) firman y verifican la autorización con credenciales aleatorias que solo existen durante la prueba. El permiso dura cinco minutos y corresponde a la sala y al asiento del jugador. Un jugador silenciado puede entrar y tiene deshabilitada la publicación de audio.
+Ejecutar `pnpm --filter web exec jest --runInBand --runTestsByPath src/app/api/livekit/__tests__/route.test.ts`. Dos [casos de la ruta de voz](../../apps/web/src/app/api/livekit/__tests__/route.test.ts) firman y verifican la autorización con credenciales aleatorias que solo existen durante la prueba. El permiso dura cinco minutos y corresponde a la sala y al asiento del jugador. Solo se permite publicar el micrófono. El silencio conserva la escucha e impide publicar.
+
+Ejecutar `pnpm --filter game-server test -- src/services/__tests__/LiveKitModerationService.test.ts` para verificar que la moderación conserva la escucha y solo restituye el micrófono al reactivar la voz. La prueba comprueba los permisos enviados al SDK, incluidos los bloqueos de datos y cambios de metadatos.
 
 Se simulan la sesión, la respuesta del motor y la moderación en Redis. La prueba no usa un micrófono ni conecta con un servidor de audio.
 

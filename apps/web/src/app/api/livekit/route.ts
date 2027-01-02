@@ -1,4 +1,4 @@
-import { AccessToken } from 'livekit-server-sdk';
+import { AccessToken, TrackSource } from 'livekit-server-sdk';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { validRedisDestination } from '@/lib/security/beta-publication';
@@ -168,7 +168,15 @@ export async function POST(request: NextRequest) {
       ttl: '5m',
     });
 
-    at.addGrant({ roomJoin: true, room: roomName, canPublish: !isMuted });
+    at.addGrant({
+      roomJoin: true,
+      room: roomName,
+      canSubscribe: true,
+      canPublish: !isMuted,
+      canPublishSources: isMuted ? [] : [TrackSource.MICROPHONE],
+      canPublishData: false,
+      canUpdateOwnMetadata: false,
+    });
 
     const token = await at.toJwt();
     if (performance.now() - authorizationStart >= 10_000) {

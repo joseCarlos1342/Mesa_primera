@@ -38,6 +38,7 @@ export function BetaNotice({ clock }: { readonly clock: Availability }) {
   const notice = betaNotice(clock)
   if (!notice) return null
   const ended = clock.phase === 'ended'
+  const registrationClosed = clock.phase === 'registration_closed'
   return (
     <AuthShell
       nav={null}
@@ -47,11 +48,15 @@ export function BetaNotice({ clock }: { readonly clock: Availability }) {
       lead={notice.text}
     >
       {'nextMs' in clock && <BetaRefresh nextMs={clock.nextMs} />}
-      {ended && <Link href="/rules" className={playerButton.primary}>Consultar las reglas</Link>}
-      {clock.phase === 'registration_closed' && (
-        <Link href="/login/player" className={playerButton.primary}>Iniciar sesión</Link>
-      )}
-      {!ended && clock.phase !== 'registration_closed' && <RetryBeta />}
+      <div className="flex flex-col items-start gap-3">
+        {ended && <Link href="/rules" className={playerButton.primary}>Consultar las reglas</Link>}
+        {!ended && !registrationClosed && <RetryBeta />}
+        {(registrationClosed || clock.phase === 'paused' || ended) && (
+          <Link href="/login/player" className={registrationClosed ? playerButton.primary : playerTextLink}>
+            Iniciar sesión
+          </Link>
+        )}
+      </div>
       <nav aria-label="Información del club" className="mt-5 flex flex-wrap gap-x-6">
         <Link href="/privacy" className={playerTextLink}>Privacidad</Link>
         <Link href="/terms" className={playerTextLink}>Términos</Link>

@@ -25,6 +25,12 @@ describe('LandingPage', () => {
     jest.mocked(betaCampaignClock).mockResolvedValue(phase === 'unavailable' ? { phase } : { phase, nextMs: 45 })
     render(await LandingPage())
     expect(screen.getByRole('heading', { name: title })).toBeVisible()
+    if (phase === 'paused') {
+      expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login/player')
+      expect(screen.queryByRole('link', { name: /crear cuenta/i })).not.toBeInTheDocument()
+    } else {
+      expect(screen.queryByRole('link', { name: 'Iniciar sesión' })).not.toBeInTheDocument()
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Volver a consultar' }))
     expect(mockRouter.refresh).toHaveBeenCalledTimes(1)
     expect(screen.queryByText(/terminó/)).toBeNull()
@@ -68,6 +74,8 @@ describe('LandingPage', () => {
     jest.mocked(betaCampaignClock).mockResolvedValue({ phase: 'ended' })
     render(await LandingPage())
     expect(screen.getByRole('heading', { level: 1, name: 'La Beta 1 terminó' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login/player')
+    expect(screen.getByRole('link', { name: 'Consultar las reglas' })).toHaveAttribute('href', '/rules')
     expect(screen.queryByText('Landing de Primera Riverada')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /crear cuenta/i })).not.toBeInTheDocument()
     expect((await generateMetadata()).description).toContain('terminó')

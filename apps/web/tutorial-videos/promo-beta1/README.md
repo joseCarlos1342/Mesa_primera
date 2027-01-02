@@ -10,9 +10,13 @@ Los archivos sin sufijo contienen música y efectos, o las voces finales cuando 
 
 ## QR permanente del televisor
 
+En `beta1-demo` el QR anterior de `/jugar` redirige a la portada al publicar esta corrección. Para materiales nuevos, usar directamente [la portada del club](https://primerariveradalos4ases.com/). Antes de exhibir el anuncio, escanearlo desde un teléfono sin sesión y comprobar que muestra las opciones de acceso o el aviso de campaña correspondiente.
+
 Para regenerar el anuncio del televisor use `bash scripts/producir.sh https://primerariveradalos4ases.com/jugar`. La franja muestra el QR durante los 120 segundos. El cierre reutiliza la toma `35-redes`. El generador admite únicamente esa URL exacta dentro del dominio estable. Sin argumento produce el corte informativo anterior.
 
-El destino se configura en el servidor de la web estable. Cada cambio requiere aplicar la configuración a esa web. El MP4 y el cartel se conservan.
+### Configuración histórica de la web estable
+
+Estas variables pertenecen a la web estable. La edición `beta1-demo` resuelve la entrada en su propio [proxy](../../src/proxy.ts) y usa el calendario de la campaña.
 
 - Sin configuración o con `MESA_QR_DESTINO=espera`, la página abre el correo del visitante con una solicitud preparada. La persona debe enviarla. No se crea una cuenta ni se guarda una lista de espera.
 - Al confirmar que el registro está abierto, usar `MESA_QR_DESTINO=beta` y el origen HTTPS confirmado de la beta en `MESA_BETA_WEB_ORIGIN`. Se admite el subdominio beta del club, con o sin sufijo numérico. Se redirige a `/register/player`. Un origen inválido conserva la página de espera.

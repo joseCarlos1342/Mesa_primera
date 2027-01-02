@@ -21,16 +21,23 @@ export async function proxy(request: NextRequest) {
   requestHeaders.set('x-nonce', nonce)
   requestHeaders.set('Content-Security-Policy', contentSecurityPolicy)
 
-  const { hostname } = request.nextUrl
-  const shouldRedirect =
-    (request.method === 'GET' || request.method === 'HEAD') &&
-    REDIRECT_HOSTS.has(hostname)
+  const { hostname, pathname } = request.nextUrl
+  const isRead = request.method === 'GET' || request.method === 'HEAD'
+  const isClubQr = pathname === '/jugar'
+  const needsCanonicalHost = REDIRECT_HOSTS.has(hostname)
 
-  if (shouldRedirect) {
-    const canonicalUrl = request.nextUrl.clone()
-    canonicalUrl.protocol = 'https'
-    canonicalUrl.hostname = CANONICAL_HOST
-    const response = NextResponse.redirect(canonicalUrl, 308)
+  if (isRead && (isClubQr || needsCanonicalHost)) {
+    const destination = request.nextUrl.clone()
+    if (needsCanonicalHost) {
+      destination.protocol = 'https'
+      destination.hostname = CANONICAL_HOST
+    }
+    if (isClubQr) {
+      // El QR impreso siempre va a la portada, que ya aplica el calendario y la sesión.
+      destination.pathname = '/'
+      destination.search = ''
+    }
+    const response = NextResponse.redirect(destination, isClubQr ? 307 : 308)
     response.headers.set('Content-Security-Policy', contentSecurityPolicy)
     return response
   }

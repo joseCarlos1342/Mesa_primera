@@ -146,6 +146,26 @@ describe('RecoveryExplorer', () => {
     expect(screen.getByRole('button', { name: /marcar como revisado/i })).toBeInTheDocument()
   })
 
+  it('orienta al administrador tras la revisión sin ofrecer un cierre bloqueado por conciliación', () => {
+    const incident = {
+      ...page.incidents[0],
+      incidentId: '00000000-0000-4000-8000-000000000131',
+      display_reference: 'INC-00131',
+      acknowledgedAt: '2026-07-17T15:05:00.000Z',
+    }
+    const { rerender } = render(<RecoveryExplorer page={{ ...page, incidents: [incident] }} filters={{}} />)
+
+    expect(screen.queryAllByText(/cerrar incidente/i)).toHaveLength(0)
+    expect(screen.queryByText(/motivo de cierre/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/conciliación financiera/i)).toBeInTheDocument()
+    expect(screen.getByText('INC-00131')).toBeInTheDocument()
+    expect(screen.getByText('Revisado')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /marcar como revisado/i })).not.toBeInTheDocument()
+
+    rerender(<RecoveryExplorer page={{ ...page, incidents: [{ ...incident, status: 'closed' }] }} filters={{}} />)
+    expect(screen.queryByText(/conciliación financiera/i)).not.toBeInTheDocument()
+  })
+
   it('refresca el historial después de reconocer un incidente', async () => {
     mockAcknowledgeRecoveryIncident.mockResolvedValue({
       data: {

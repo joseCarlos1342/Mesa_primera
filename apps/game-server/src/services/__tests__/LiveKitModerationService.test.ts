@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TrackSource } from "livekit-server-sdk";
 
 const { getParticipant, mutePublishedTrack, updateParticipant, removeParticipant, RoomServiceClient } = vi.hoisted(() => ({
   getParticipant: vi.fn(),
@@ -8,7 +9,8 @@ const { getParticipant, mutePublishedTrack, updateParticipant, removeParticipant
   RoomServiceClient: vi.fn(),
 }));
 
-vi.mock("livekit-server-sdk", () => ({
+vi.mock("livekit-server-sdk", async (importOriginal) => ({
+  TrackSource: (await importOriginal<typeof import("livekit-server-sdk")>()).TrackSource,
   RoomServiceClient: class {
     constructor(...args: unknown[]) {
       RoomServiceClient(...args);
@@ -429,26 +431,34 @@ describe("LiveKitModerationService", () => {
     track.resolve();
     await expect(Promise.all([first, last])).resolves.toEqual([false, true]);
     expect(calls).toBe(1);
-    expect(updateParticipant).toHaveBeenLastCalledWith("mesa", "asiento", { permission: { canPublish: false } });
+    expect(updateParticipant).toHaveBeenLastCalledWith("mesa", "asiento", {
+      permission: expect.objectContaining({ canPublish: false, canSubscribe: true, canPublishData: false }),
+    });
   });
 
-  it("silencia todas las pistas publicadas por el jugador", async () => {
+  it("silencia todas las pistas sin quitar la escucha al jugador", async () => {
     await expect(LiveKitModerationService.muteParticipant("room-1", "user-1")).resolves.toBe(true);
 
     expect(RoomServiceClient).toHaveBeenCalledWith("https://voice.example.com", "key", "secret");
     expect(getParticipant).toHaveBeenCalledWith("room-1", "user-1");
     expect(mutePublishedTrack).toHaveBeenCalledWith("room-1", "user-1", "TR_AUDIO", true);
     expect(updateParticipant).toHaveBeenCalledWith("room-1", "user-1", {
-      permission: { canPublish: false },
+      permission: {
+        canPublish: false, canSubscribe: true, canPublishSources: [],
+        canPublishData: false, canUpdateMetadata: false,
+      },
     });
   });
 
-  it("reactiva publicación y desmutea las pistas del jugador", async () => {
+  it("reactiva solo el micrófono y mantiene la escucha sin conceder otros permisos", async () => {
     await expect(LiveKitModerationService.unmuteParticipant("room-1", "user-1")).resolves.toBe(true);
 
     expect(mutePublishedTrack).toHaveBeenCalledWith("room-1", "user-1", "TR_AUDIO", false);
     expect(updateParticipant).toHaveBeenCalledWith("room-1", "user-1", {
-      permission: { canPublish: true },
+      permission: {
+        canPublish: true, canSubscribe: true, canPublishSources: [TrackSource.MICROPHONE],
+        canPublishData: false, canUpdateMetadata: false,
+      },
     });
   });
 
