@@ -255,7 +255,7 @@ Instrumental original en seis por ocho, con tiple, guitarra y percusión suave d
 
 - **Campaña.** El seguimiento de Beta 1, apartados 67.7 a 67.9, registra acceso anticipado, cupos y una primera alta completada. El calendario distingue la apertura oficial del acceso anticipado. Las locuciones quedan sin fechas. Evitar prometer plaza o treinta días por persona.
 - **Registro.** El único MP4 del catálogo público de la rama es register-1, de 16,8 s. Aún muestra alternativas antiguas. Recapturar los tres pasos actuales, incluidos avatar, invitación opcional y consentimientos. Los tutoriales archivados solo sirven de referencia.
-- **Acceso.** Usar https://primerariveradalos4ases.com/ en el QR y en las publicaciones. La portada muestra «Crear cuenta gratis». El botón abre /register/player, donde aparece «Reclamar mi lugar». La ruta /jugar lleva al inicio de sesión. Verificar ambas entradas antes de rodar.
+- **Acceso.** Usar https://primerariveradalos4ases.com/ en el QR y en las publicaciones. Con la campaña y el registro abiertos, «Crear cuenta gratis» conduce a `/register/player`, donde aparece «Reclamar mi lugar». Antes de rodar, verificar que el QR anterior de `/jugar` también lleva a la portada en la versión publicada.
 - **Partida.** Base técnica beta1-demo, revisión daf4afce. TutorialCatalog, DESIGN-player, reglamento oficial, escenarios E-019 a E-021, controles de acción, evaluación de manos y fase de declaración. El historial de trabajo del 17 de diciembre añade el estado de la apertura.
 
 ### Plan por bloques

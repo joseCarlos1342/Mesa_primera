@@ -43,6 +43,27 @@ describe('proxy', () => {
     },
   )
 
+  it.each([
+    ['GET', 'https://primerariveradalos4ases.com/jugar', 'https://primerariveradalos4ases.com/'],
+    ['HEAD', 'https://www.primerariveradalos4ases.com/jugar?next=https://example.org', 'https://primerariveradalos4ases.com/'],
+    ['GET', 'https://mesa-primera-web.vercel.app/jugar', 'https://primerariveradalos4ases.com/'],
+    ['GET', 'http://localhost:3000/jugar?code=ejemplo', 'http://localhost:3000/'],
+  ])('abre la portada de campaña desde el QR sin tocar la sesión (%s %s)', async (method, url, target) => {
+    const response = await proxy(new NextRequest(url, { method }))
+    expect(response.status).toBe(307)
+    expect(response.headers.get('location')).toBe(target)
+    expect(response.headers.get('Content-Security-Policy')).toContain('script-src')
+    expect(mockUpdateSession).not.toHaveBeenCalled()
+  })
+
+  it.each([['POST', '/jugar'], ['GET', '/jugar/privado'], ['GET', '/jugador']])(
+    'conserva los controles de sesión fuera del QR (%s %s)', async (method, path) => {
+      const request = new NextRequest('https://primerariveradalos4ases.com' + path, { method })
+      await proxy(request)
+      expect(mockUpdateSession).toHaveBeenCalledWith(request, expect.any(Headers))
+    },
+  )
+
   it('redirects GET requests from redirect hosts while preserving path and query', async () => {
     const request = new NextRequest('http://www.primerariveradalos4ases.com/mesa/7?tab=chat')
 
