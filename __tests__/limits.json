@@ -202,7 +202,7 @@
       "apps/web/src/app/(admin)/admin/ganancias/page.tsx",
       "apps/web/src/app/(admin)/admin/ledger/page.tsx",
       "apps/web/src/app/(admin)/admin/ledger/[userId]/page.tsx",
-      "apps/web/src/app/(admin)/admin/recovery/CloseRecoveryIncident.tsx",
+      "apps/web/src/app/(admin)/admin/recovery/RecoveryClosureNotice.tsx",
       "apps/web/src/app/(admin)/admin/recovery/RecoveryExplorer.tsx",
       "apps/web/src/app/(admin)/admin/recovery/[gameId]/refunds/RefundReconciliation.tsx",
       "apps/web/src/app/(admin)/admin/users/page.tsx",

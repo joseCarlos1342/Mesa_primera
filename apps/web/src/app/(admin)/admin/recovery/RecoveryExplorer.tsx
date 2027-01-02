@@ -11,7 +11,7 @@ import type {
   RecoveryIncidentPage,
 } from '@/app/actions/admin-recovery'
 import { acknowledgeRecoveryIncident } from '@/app/actions/admin-recovery'
-import { CloseRecoveryIncident } from './CloseRecoveryIncident'
+import { RecoveryClosureNotice } from './RecoveryClosureNotice'
 
 type RecoveryExplorerProps = {
   page: RecoveryIncidentPage
@@ -225,7 +225,9 @@ export function RecoveryExplorer({ page, filters }: RecoveryExplorerProps) {
                   <div className="md:col-span-2"><RefundsBar completed={incident.completedRefunds} total={incident.totalRefunds} />{incident.completedRefunds < incident.totalRefunds && <Link href={`/admin/recovery/${incident.gameId}/refunds`} className="mt-3 inline-flex text-xs font-medium text-adm-accent hover:underline">Ver refunds afectados</Link>}</div>
                   <div className="space-y-2 md:col-span-3 md:border-l md:border-adm-line md:pl-6"><span className="text-[12px] font-semibold text-adm-fg-subtle">Resolución</span><div className="space-y-1.5 font-mono text-[12px] text-adm-fg-muted"><div className="flex items-center gap-1.5"><Clock3 className="size-3 shrink-0 text-adm-info" /><span><span className="text-adm-fg-subtle">Detectado: </span>{formatTimestamp(incident.detectedAt)}</span></div><div className="flex items-center gap-1.5"><Clock3 className="size-3 shrink-0 text-adm-success" /><span><span className="text-adm-fg-subtle">Resuelto: </span>{formatTimestamp(incident.resolvedAt)}</span></div></div><div className="flex flex-wrap gap-2 pt-2">{incident.replayAvailable ? <Link href={`/admin/replays/${incident.gameId}`} className={buttonClasses({ size: 'sm' })}>Ver auditoría y replay</Link> : <span className="text-[12px] font-bold text-adm-fg-subtle">Replay no disponible</span>}{incident.status === 'manual_review' && incident.incidentId && !incident.acknowledgedAt && <button type="button" onClick={() => acknowledge(incident.incidentId!)} disabled={acknowledgingId === incident.incidentId} className={buttonClasses({ size: 'sm', variant: 'ghost' })}>{acknowledgingId === incident.incidentId ? 'Guardando…' : 'Marcar como revisado'}</button>}{incident.acknowledgedAt && <span className="inline-flex items-center rounded-lg border border-adm-success/30 bg-adm-success/10 px-3 py-2 text-[12px] font-semibold text-adm-success">Revisado</span>}</div></div>
                 </article>
-                {incident.status === 'manual_review' && incident.incidentId && incident.acknowledgedAt && <CloseRecoveryIncident incidentId={incident.incidentId} />}
+                {incident.status === 'manual_review' && incident.incidentId && incident.acknowledgedAt && (
+                  <RecoveryClosureNotice incident={incident} />
+                )}
               </li>
             ))}
           </ul>
