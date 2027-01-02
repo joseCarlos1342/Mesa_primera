@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { randomBytes } from 'node:crypto'
-import { AccessToken } from 'livekit-server-sdk'
+import { AccessToken, TrackSource } from 'livekit-server-sdk'
 import { POST } from '../route'
 import { createClient } from '@/utils/supabase/server'
 import { checkDistributedRateLimit, getClientIp, redis } from '@/utils/redis'
@@ -11,6 +11,7 @@ const addGrant = jest.fn()
 const toJwt = jest.fn(async () => 'livekit-jwt')
 
 jest.mock('livekit-server-sdk', () => ({
+  TrackSource: jest.requireActual<typeof import('livekit-server-sdk')>('livekit-server-sdk').TrackSource,
   AccessToken: jest.fn(() => ({ addGrant, toJwt })),
 }))
 
@@ -137,7 +138,10 @@ describe('POST /api/livekit', () => {
     expect(AccessToken).toHaveBeenCalledWith('api-key', 'api-secret', {
       identity: 'user-auth-1', name, ttl: '5m',
     })
-    expect(addGrant).toHaveBeenCalledWith({ roomJoin: true, room: 'mesa-1', canPublish: false })
+    expect(addGrant).toHaveBeenCalledWith(expect.objectContaining({
+      roomJoin: true, room: 'mesa-1', canPublish: false, canSubscribe: true,
+      canPublishSources: [], canPublishData: false, canUpdateOwnMetadata: false,
+    }))
     expect(response.headers.get('cache-control')).toBe('no-store')
   })
 
@@ -230,7 +234,7 @@ describe('POST /api/livekit', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])('el SDK verifica la sala, la vigencia y el permiso de publicar con silencio %s', async muted => {
+  it.each([false, true])('el SDK comprueba escucha, vigencia y permiso exclusivo de micrófono con silencio %s', async muted => {
     // Solo se sustituye el constructor en esta petición. La firma y la verificación son locales.
     const sdk = jest.requireActual<typeof import('livekit-server-sdk')>('livekit-server-sdk')
     const key = randomBytes(16).toString('hex')
@@ -247,7 +251,10 @@ describe('POST /api/livekit', () => {
     const { token } = await response.json()
     const claims = await new sdk.TokenVerifier(key, secret).verify(token)
     expect(claims.sub).toBe('seat-12345678-1234-4234-8234-123456789abc')
-    expect(claims.video).toEqual({ room: 'mesa-1', roomJoin: true, canPublish: !muted })
+    expect(claims.video).toEqual({
+      room: 'mesa-1', roomJoin: true, canPublish: !muted, canSubscribe: true,
+      canPublishSources: muted ? [] : ['microphone'], canPublishData: false, canUpdateOwnMetadata: false,
+    })
     expect(claims.exp).toBeGreaterThanOrEqual(start + 300)
     expect(claims.exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 300)
   })
@@ -268,7 +275,10 @@ describe('POST /api/livekit', () => {
       name: 'Ana Mesa',
       ttl: '5m',
     })
-    expect(addGrant).toHaveBeenCalledWith({ roomJoin: true, room: 'mesa-1', canPublish: true })
+    expect(addGrant).toHaveBeenCalledWith({
+      roomJoin: true, room: 'mesa-1', canPublish: true, canSubscribe: true,
+      canPublishSources: [TrackSource.MICROPHONE], canPublishData: false, canUpdateOwnMetadata: false,
+    })
   })
 
   it('rechaza requests no autenticados antes de generar tokens', async () => {
@@ -299,7 +309,10 @@ describe('POST /api/livekit', () => {
 
     await POST(request as any)
 
-    expect(addGrant).toHaveBeenCalledWith({ roomJoin: true, room: 'mesa-1', canPublish: false })
+    expect(addGrant).toHaveBeenCalledWith({
+      roomJoin: true, room: 'mesa-1', canPublish: false, canSubscribe: true,
+      canPublishSources: [], canPublishData: false, canUpdateOwnMetadata: false,
+    })
   })
 
   it('rechaza a un usuario autenticado que no pertenece a la sala', async () => {
