@@ -1,14 +1,14 @@
 # Beta 1 · Seguimiento de la campaña con fichas
 
-**Corte documental del 28 de diciembre de 2026.** El último parte operativo del **17 de diciembre** registró la apertura anticipada de registro y juego con cupos. El calendario oficial va del 18 de diciembre de 2026 a las 08:00 al 17 de enero de 2027 a las 08:00, hora de Colombia. Tres mesas de siete puestos. La campaña usa solo fichas demo.
+**Corte del 1 de enero de 2027.** La beta abrió por anticipado el 17 de diciembre. El calendario oficial va del 18 de diciembre de 2026 a las 08:00 al 17 de enero de 2027 a las 08:00, hora de Colombia. Tres mesas de siete puestos. La campaña usa solo fichas demo.
 
-**Para continuar**, ir a [los cinco bloques abiertos](#próximos-bloques-y-criterio-de-apertura). La prioridad es confirmar las versiones desplegadas y completar una mano con tres personas antes de ampliar la convocatoria. El [índice general](../README.md) separa este piloto de la preparación comercial.
+**Para continuar**, seguir el [guion del piloto](#piloto-con-tres-personas) y anotar los resultados antes de ampliar la convocatoria. El [índice general](../README.md) separa este piloto de la preparación comercial.
 
 | Evidencia | Último registro de esta revisión |
 |---|---|
-| Entorno público | Web `daf4afce` y motor `a1e07aa` al 17 de diciembre. Se verificó la primera cuenta después de una interrupción. Falta repetir el alta completa con otra cuenta. |
-| Cambios integrados después de esa web | [Bienvenida y registro](https://github.com/joseCarlos1342/Mesa_primera/pull/19), [entrada a la aplicación](https://github.com/joseCarlos1342/Mesa_primera/pull/22), [nueve tutoriales](https://github.com/joseCarlos1342/Mesa_primera/pull/23) y [comunidad, voz y amistades](https://github.com/joseCarlos1342/Mesa_primera/pull/25). Confirmar la revisión publicada antes de dar estas funciones por disponibles. |
-| Pruebas | [Mediciones y criterio de cierre](../testing/TESTING.md#evidencia-de-navegador-y-cierre) hasta `50fa1664`. La aprobación de CI por sí sola no certifica la campaña en dispositivos físicos. |
+| Entorno público | El 31 de diciembre la web y el motor coincidieron en `ba4defb3` de [Beta 1](https://github.com/joseCarlos1342/Mesa_primera/pull/32). Se comprobaron la portada, la entrada de registro y la protección de rutas privadas. |
+| Datos | Se aplicaron siete migraciones hasta `20261229131407`. La restauración aislada de la copia previa al lote permitió comprobar 131 tablas y secuencias y los tres objetos de Storage. No incluye movimientos posteriores a la captura. |
+| Pruebas | Cuatro series consecutivas de 230 ejecuciones sobre `ba4defb3`, sin omisiones ni reintentos. Se ensayaron tres mesas llenas 40 veces en el clon. Registro, voz y notificaciones requieren además verificación física. [Criterios de cierre](../testing/TESTING.md#evidencia-de-navegador-y-cierre). |
 
 ## Cómo leer la bitácora
 
@@ -2408,11 +2408,25 @@ El propietario confirmó la creación de la cuenta desde el celular y el funcion
 
 La web publicada coincide con la revisión aprobada y la ejecución de CI posterior a la fusión terminó correctamente. El motor respondió a las comprobaciones de disponibilidad y WebSocket. Las tres mesas están configuradas. A las 10:52 de Colombia aún no había partidas finalizadas. El siguiente ensayo debe cubrir una cuenta nueva, una mano entre varios jugadores, una reconexión y la comprobación de los saldos y del recuento en el panel. El reporte describe el corte del 17 de diciembre y no acredita la actividad posterior.
 
+### Piloto con tres personas
+
+Reservar una mesa y tres cuentas de prueba, una nueva. Usar un iPhone, un Android y un equipo de escritorio. Para observar el panel, asignar otra sesión a un responsable con segundo factor. Antes de empezar, confirmar el cupo de SMS y la versión publicada. Identificar los equipos como A, B y C en las notas.
+
+| Paso | Comprobación | Resultado que permite continuar |
+|---|---|---|
+| 1. Acceso | A escanea el QR del club, abre el registro y completa la verificación y la clave. Sale y vuelve a entrar en el mismo teléfono. | La campaña admite el alta. Se acredita una sola bienvenida y el segundo acceso no exige otro SMS. |
+| 2. Avisos | Con permiso del participante, A activa las notificaciones. A y B confirman la amistad. B invita a jugar a A con la aplicación de A en segundo plano. | Registrar por separado la suscripción, la aceptación del proveedor, la recepción en el teléfono y la lectura dentro de la aplicación. |
+| 3. Mesa y voz | Los tres se sientan. A y B prueban audio de ida y vuelta. C rechaza el micrófono y sigue jugando. En el panel, silenciar y volver a habilitar a B. | B sigue oyendo mientras está silenciado. Los demás solo lo oyen al reactivar el micrófono. El panel cuenta tres puestos y mantiene ocultas las cartas. |
+| 4. Reconexión | Durante una mano, A cambia de wifi a datos móviles y vuelve antes de 60 segundos. | A recupera el mismo asiento, conserva la mano y aparece una sola vez. El panel vuelve a indicar tres jugadores. |
+| 5. Liquidación | Finalizar la mano. Revisar saldos iniciales y finales, movimientos, premios, comisión, historial y ocupación. | Las fichas cuadran con los movimientos y cada operación figura una sola vez. No quedan puestos fantasmas al salir. |
+
+Registrar fecha, versiones, dispositivo, red, duración del corte y resultado de cada paso. Ante una diferencia de saldo, un asiento duplicado o una exposición de información privada, detener la ampliación y conservar la referencia del caso. No adjuntar teléfonos, códigos SMS, cartas privadas ni credenciales. Solo después del piloto satisfactorio, probar tres mesas simultáneas en equipos reales.
+
 ### Próximos bloques y criterio de apertura
 
 El acceso anticipado consta en §67.7. Para ampliar la convocatoria registrar fecha, edición, versiones de web, puente y motor, dispositivos, resultado esperado y observado, y evidencias sin identificadores privados.
 
-- [ ] **64. Infraestructura.** Comprobar las revisiones activas y la elegibilidad del plan de Vercel. Medir latencia y respuestas 429 y 503 del puente con Redis y el motor bajo carga. Ensayar alarmas y reversión en una ventana autorizada.
+- [ ] **64. Infraestructura.** Antes de ampliar la convocatoria, volver a cotejar las versiones activas y confirmar la elegibilidad del plan de Vercel. Medir latencia y respuestas 429 y 503 del puente bajo carga. Ensayar alarmas y reversión en una ventana autorizada.
 - [ ] **65. Identidad.** Registrar una cuenta nueva sin interrupciones con Turnstile y verificación telefónica. Comprobar un solo abono, nuevo acceso con clave sin repetir SMS en el mismo equipo, recuperación, cambio de dispositivo y pausa de solicitudes directas.
 - [ ] **67–69. Piloto.** Completar una mano con tres personas y una reconexión dentro de 60 segundos. Conciliar movimientos, historial y ocupación. Probar [las órdenes administrativas](../admin/README.md#piloto-con-jugadores) y la privacidad de la mano. Validar audio, permisos opcionales, cambio de red y reportes en iPhone, Android y escritorio. Si se habilitan las notificaciones, confirmar suscripción, aceptación de OneSignal, entrega y lectura desde un dispositivo real. Después probar tres mesas llenas, 21 puestos en total.
 - [ ] **70. Operación.** Asignar responsable y registrar versión, reproducción y comprobación de cada corrección según §62. Atender de inmediato seguridad, saldo o privacidad, priorizar acceso y juego en 24 horas y agrupar los demás reportes semanalmente. Revisar actividad, reconexiones, abandono, consumo de fichas y SMS.

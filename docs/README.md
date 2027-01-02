@@ -1,6 +1,6 @@
 # Mesa Primera · Avances y pendientes
 
-**Corte documental del 28 de diciembre de 2026 · Beta 1.** Esta rama contiene la demo con fichas. Los depósitos y retiros están deshabilitados.
+**Corte documental del 1 de enero de 2027 · Beta 1.** Esta rama contiene la demo con fichas. Los depósitos y retiros están deshabilitados.
 
 ## Qué está hecho
 
@@ -10,8 +10,7 @@
 | 17 dic | El parte operativo registra respaldo restaurado, 31 migraciones aplicadas, web y motor de Beta 1 publicados, acceso anticipado con cupos y primera cuenta completada. | Un abono de bienvenida, conciliación sin diferencias y acceso administrativo con segundo factor. [Evidencia y límites](deployment/README.md#estado-de-la-campaña). |
 | 21–25 dic | Se integraron comunidad, voz y amistades en las dos ramas. La beta incorporó nueve tutoriales narrados. | La [medición del 25 de diciembre](testing/TESTING.md#medición-de-github-actions-del-25-de-diciembre-de-2026) registró 100 % en web y motor de ambas ediciones. |
 | 28 dic | [PR 30](https://github.com/joseCarlos1342/Mesa_primera/pull/30) integrado en `main` (`c06a35fe`). | Las recargas comerciales aprobadas se sincronizan en la mesa y la sala de espera. Falta verificar la entrega en el entorno comercial. |
-
-El último parte de operación es del **17 de diciembre**. Hay cambios de código posteriores. Antes de atribuirlos al entorno público, comprobar la revisión de web, motor y puente que recibe el tráfico. [Bitácora y criterios del piloto](product/BETA1_SEGUIMIENTO.md#próximos-bloques-y-criterio-de-apertura).
+| 30–31 dic | [PR 32](https://github.com/joseCarlos1342/Mesa_primera/pull/32) en `beta1-demo` (`ba4defb3`). Se verificaron la web, el motor y el lote de siete migraciones. | En el clon pasaron cuatro series de 230 ejecuciones consecutivas. Sigue pendiente el [piloto con tres personas](product/BETA1_SEGUIMIENTO.md#piloto-con-tres-personas). |
 
 ## Beta 1
 
